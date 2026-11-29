@@ -1,4 +1,8 @@
-use super::{Theme, interview, view};
+use super::{
+    Theme,
+    decision_queue::{Answer, QueueId, Subject, Submit},
+    interview, view,
+};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     Frame,
@@ -34,7 +38,7 @@ pub struct InboxView<'a> {
     pub items: &'a [(Target, String, String)],
     pub approvals: &'a [view::PendingApproval],
     pub form: Option<&'a mut interview::Form>,
-    pub statuses: &'a std::collections::HashMap<String, ApprovalStatus>,
+    pub statuses: &'a std::collections::HashMap<String, Submit>,
 }
 
 impl Inbox {
@@ -208,7 +212,7 @@ impl Inbox {
                         frame,
                         columns[1],
                         approval,
-                        statuses.get(request).cloned(),
+                        statuses.get(request).cloned().unwrap_or(Submit::Idle),
                         theme,
                     );
                 }
@@ -221,7 +225,7 @@ impl Inbox {
         frame: &mut Frame,
         area: Rect,
         approval: &view::PendingApproval,
-        status: Option<ApprovalStatus>,
+        status: Submit,
         theme: &Theme,
     ) {
         let inner = Block::default()
@@ -282,22 +286,20 @@ impl Inbox {
         }
         lines.push(Line::raw(String::new()));
         lines.push(match status {
-            Some(ApprovalStatus::Sending { .. }) => {
-                Line::from(Span::styled("Sending…", theme.dim()))
-            }
-            Some(ApprovalStatus::Accepted { .. }) => Line::from(Span::styled(
+            Submit::Sending { .. } => Line::from(Span::styled("Sending…", theme.dim())),
+            Submit::Accepted { .. } => Line::from(Span::styled(
                 theme.chrome("Sent · waiting for resolution"),
                 theme.dim(),
             )),
-            Some(ApprovalStatus::Failed { error, .. }) => Line::from(Span::styled(
+            Submit::Failed { error, .. } => Line::from(Span::styled(
                 format!("Error: {error} {} retry with Enter", theme.glyphs().dot),
                 theme.warning(),
             )),
-            None if approval.orchestrator => Line::from(Span::styled(
+            Submit::Idle if approval.orchestrator => Line::from(Span::styled(
                 "Waiting for orchestrator; you may still decide.",
                 theme.dim(),
             )),
-            None => Line::from(Span::styled(
+            Submit::Idle => Line::from(Span::styled(
                 theme.chrome("Enter: send · 0: decide later · Tab: inbox"),
                 theme.dim(),
             )),
@@ -324,6 +326,7 @@ mod tests {
     fn approval(request: &str) -> view::PendingApproval {
         view::PendingApproval {
             request: request.into(),
+            seq: 1,
             role: "worker:t1".into(),
             provider: "Codex".into(),
             summary: "Run the requested validation command in the assigned checkout.".into(),
@@ -486,10 +489,13 @@ mod tests {
     #[test]
     fn approval_result_requires_the_matching_session_request_and_operation() {
         let mut app = crate::lean::tui::App::test_app();
-        app.approval_submissions.insert(
-            ("session-a".into(), "r1".into()),
-            ApprovalStatus::Sending {
+        let answered = ("session-a".into(), QueueId::Approval("r1".into()));
+        let other = ("session-b".into(), QueueId::Approval("r1".into()));
+        app.decision_submissions.insert(
+            answered.clone(),
+            Submit::Sending {
                 operation_id: "op-new".into(),
+                answer: Answer::Choice("allow-once".into()),
             },
         );
         app.apply_approval_result(crate::lean::tui::Update::ApprovalResult {
@@ -498,7 +504,7 @@ mod tests {
             operation_id: "op-old".into(),
             result: Err("late failure".into()),
         });
-        assert!(app.approval_submissions[&("session-a".into(), "r1".into())].pending());
+        assert!(app.decision_submissions[&answered].pending());
         app.apply_approval_result(crate::lean::tui::Update::ApprovalResult {
             conversation: "session-b".into(),
             request: "r1".into(),
@@ -512,23 +518,27 @@ mod tests {
             result: Err("raw daemon error".into()),
         });
         assert_eq!(
-            app.approval_submissions[&("session-a".into(), "r1".into())].error(),
+            app.decision_submissions[&answered].error(),
             Some("raw daemon error")
         );
-        assert!(
-            !app.approval_submissions
-                .contains_key(&("session-b".into(), "r1".into()))
+        assert_eq!(
+            app.decision_submissions[&answered].answer(),
+            Some(&Answer::Choice("allow-once".into())),
+            "the failure keeps the answer a retry must resubmit"
         );
+        assert!(!app.decision_submissions.contains_key(&other));
     }
 
     #[test]
     fn accepted_decision_waits_without_resubmitting_and_defer_keeps_request_open() {
         let mut app = crate::lean::tui::App::test_app();
         app.view.approvals.push(approval("r1"));
-        app.approval_submissions.insert(
-            (app.conversation.clone(), "r1".into()),
-            ApprovalStatus::Accepted {
+        let submitted = (app.conversation.clone(), QueueId::Approval("r1".into()));
+        app.decision_submissions.insert(
+            submitted.clone(),
+            Submit::Accepted {
                 operation_id: "op1".into(),
+                answer: Answer::Choice("allow-once".into()),
             },
         );
         app.open_decision_inbox();
@@ -536,8 +546,8 @@ mod tests {
         assert_eq!(app.decision_inbox.as_ref().unwrap().detail_scroll, 5);
         assert!(app.key_inner(key(KeyCode::Enter)));
         assert!(matches!(
-            app.approval_submissions[&(app.conversation.clone(), "r1".into())],
-            ApprovalStatus::Accepted { .. }
+            app.decision_submissions[&submitted],
+            Submit::Accepted { .. }
         ));
         assert!(app.key_inner(key(KeyCode::Char('0'))));
         assert!(app.decision_inbox.is_none());
@@ -562,32 +572,6 @@ pub enum InboxAction {
     Details(KeyEvent),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ApprovalStatus {
-    Sending { operation_id: String },
-    Accepted { operation_id: String },
-    Failed { operation_id: String, error: String },
-}
-
-impl ApprovalStatus {
-    pub fn operation(&self) -> &str {
-        match self {
-            Self::Sending { operation_id }
-            | Self::Accepted { operation_id }
-            | Self::Failed { operation_id, .. } => operation_id,
-        }
-    }
-    pub fn pending(&self) -> bool {
-        matches!(self, Self::Sending { .. } | Self::Accepted { .. })
-    }
-    pub fn error(&self) -> Option<&str> {
-        match self {
-            Self::Failed { error, .. } => Some(error),
-            _ => None,
-        }
-    }
-}
-
 impl super::App {
     pub(super) fn draw_decision_inbox(&mut self, frame: &mut Frame, theme: &Theme) {
         if self.help.is_some()
@@ -600,10 +584,13 @@ impl super::App {
         let items = self.decision_items();
         let approvals = self.view.approvals.clone();
         let statuses = self
-            .approval_submissions
+            .decision_submissions
             .iter()
             .filter(|((conversation, _), _)| conversation == &self.conversation)
-            .map(|((_, request), status)| (request.clone(), (*status).clone()))
+            .filter_map(|((_, id), submit)| match id {
+                QueueId::Approval(request) => Some((request.clone(), submit.clone())),
+                _ => None,
+            })
             .collect::<std::collections::HashMap<_, _>>();
         let Some(inbox) = self.decision_inbox.as_mut() else {
             return;
@@ -629,16 +616,14 @@ impl super::App {
             .approvals
             .iter()
             .map(|approval| {
-                let status = self
-                    .approval_submissions
-                    .get(&(self.conversation.clone(), approval.request.clone()));
-                let label = if status.is_some_and(ApprovalStatus::pending) {
-                    if matches!(status, Some(ApprovalStatus::Accepted { .. })) {
+                let submit = self.submission(&QueueId::Approval(approval.request.clone()));
+                let label = if submit.pending() {
+                    if matches!(submit, Submit::Accepted { .. }) {
                         "Sent - waiting"
                     } else {
                         "Sending"
                     }
-                } else if status.and_then(ApprovalStatus::error).is_some() {
+                } else if submit.error().is_some() {
                     "Error"
                 } else if approval.orchestrator {
                     "Waiting"
@@ -652,13 +637,7 @@ impl super::App {
                 )
             })
             .collect::<Vec<_>>();
-        if let Some((event, question)) = self.view.interview_question.as_ref()
-            && self
-                .interview_forms
-                .get(&self.conversation)
-                .is_some_and(|form| form.event == *event && !form.sent)
-        {
-            let form = &self.interview_forms[&self.conversation];
+        if let Some(form) = self.live_question() {
             let status = if form.sending {
                 "Sending"
             } else if form.error.is_some() {
@@ -667,8 +646,8 @@ impl super::App {
                 "Needs answer"
             };
             items.push((
-                Target::Interview(*event),
-                question.question.clone(),
+                Target::Interview(form.event),
+                form.question.question.clone(),
                 status.to_owned(),
             ));
         }
@@ -725,15 +704,18 @@ impl super::App {
                         self.decision_inbox = None;
                         return Some(true);
                     }
-                    let status_key = (self.conversation.clone(), request.clone());
+                    let status_key = (
+                        self.conversation.clone(),
+                        QueueId::Approval(request.clone()),
+                    );
                     if key.code == KeyCode::PageUp {
                         inbox.detail_scroll = inbox.detail_scroll.saturating_sub(5);
                     } else if key.code == KeyCode::PageDown {
                         inbox.detail_scroll = inbox.detail_scroll.saturating_add(5);
                     } else if !self
-                        .approval_submissions
+                        .decision_submissions
                         .get(&status_key)
-                        .is_some_and(ApprovalStatus::pending)
+                        .is_some_and(Submit::pending)
                     {
                         match key.code {
                             KeyCode::Up => {
@@ -744,9 +726,15 @@ impl super::App {
                                     .min(approval.options.len().saturating_sub(1))
                             }
                             KeyCode::Enter if !approval.options.is_empty() => {
-                                let option = &approval.options
-                                    [inbox.selected_option.min(approval.options.len() - 1)];
-                                self.send_approval_decision(request.clone(), option.0.clone());
+                                // Enter confirms the highlighted option, and the
+                                // queue owns what that answer is.
+                                if let Some(Answer::Choice(choice)) = Subject::Approval(approval)
+                                    .option_answer(
+                                        inbox.selected_option.min(approval.options.len() - 1),
+                                    )
+                                {
+                                    self.send_approval_decision(request.clone(), &choice);
+                                }
                             }
                             _ => {}
                         }
@@ -758,17 +746,26 @@ impl super::App {
         Some(true)
     }
 
-    fn send_approval_decision(&mut self, request: String, choice: String) {
+    /// Send this conversation's answer to `request`. `choice` is the option id
+    /// the caller resolved through [`Subject::option_answer`], so the modal and
+    /// the later routing surface pin the same answer.
+    pub(super) fn send_approval_decision(&mut self, request: String, choice: &str) {
         let conversation = self.conversation.clone();
         let operation_id = crate::id();
-        self.approval_submissions.insert(
-            (conversation.clone(), request.clone()),
-            ApprovalStatus::Sending {
+        // Pin the answer to this operation: the daemon repeats an approval
+        // answer only while the choice and answerer match the first attempt, so
+        // a retry must resubmit this choice rather than the highlighted one.
+        let answer = Answer::Choice(choice.to_owned());
+        self.decision_submissions.insert(
+            (conversation.clone(), QueueId::Approval(request.clone())),
+            Submit::Sending {
                 operation_id: operation_id.clone(),
+                answer,
             },
         );
         let client = self.client.clone();
         let updates = self.updates.clone();
+        let choice = choice.to_owned();
         std::thread::spawn(move || {
             let result = client
                 .call(&crate::lean::daemon::Request::Conversation(
@@ -776,7 +773,7 @@ impl super::App {
                         conversation: conversation.clone(),
                         operation_id: Some(operation_id.clone()),
                         request: request.clone(),
-                        choice,
+                        choice: choice.clone(),
                     },
                 ))
                 .map(|_| ())
@@ -800,23 +797,32 @@ impl super::App {
         else {
             unreachable!()
         };
-        let key = (conversation, request);
-        let Some(status) = self.approval_submissions.get(&key) else {
+        let key = (conversation, QueueId::Approval(request));
+        let Some(status) = self.decision_submissions.get(&key) else {
             return;
         };
-        if status.operation() != operation_id {
+        if status.operation() != Some(&operation_id) {
             return;
         }
+        let Some(answer) = status.answer().cloned() else {
+            return;
+        };
         match result {
             Ok(()) => {
-                self.approval_submissions
-                    .insert(key, ApprovalStatus::Accepted { operation_id });
+                self.decision_submissions.insert(
+                    key,
+                    Submit::Accepted {
+                        operation_id,
+                        answer,
+                    },
+                );
             }
             Err(error) => {
-                self.approval_submissions.insert(
+                self.decision_submissions.insert(
                     key,
-                    ApprovalStatus::Failed {
+                    Submit::Failed {
                         operation_id,
+                        answer,
                         error,
                     },
                 );

@@ -240,6 +240,7 @@ mod tests {
     fn approval() -> PendingApproval {
         PendingApproval {
             request: "r1".into(),
+            seq: 1,
             role: "worker:t1".into(),
             provider: "claude".into(),
             summary: "Bash command\ntouch /tmp/x".into(),

@@ -17,6 +17,7 @@ impl App {
         if conversation == self.conversation && generation == self.generation {
             self.observer = observer;
             self.apply_active_event_batch(&events, idle);
+            self.restore_session_action_status(&conversation);
         }
     }
 

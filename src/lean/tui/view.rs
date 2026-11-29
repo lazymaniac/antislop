@@ -103,6 +103,11 @@ pub enum TranscriptCard {
     },
     Completion {
         sent_at: Option<i64>,
+        /// Event sequence that queued this completion; orders it in the
+        /// decision queue. `created_ms` is neither monotonic nor unique, so it
+        /// cannot order items that arrived in the same millisecond. An event
+        /// without a sequence reuses the last sequence the view projected.
+        seq: u64,
         branch: Option<String>,
         summary: String,
         actions: Vec<CompletionActionState>,
@@ -173,6 +178,12 @@ pub(in crate::lean::tui) struct ProgressEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingApproval {
     pub request: String,
+    /// Event sequence that queued this dialog; orders it in the decision queue.
+    /// A re-published dialog keeps the sequence of the request the user first
+    /// saw, so it keeps its position; an escalation re-stamps it to the
+    /// `approval_escalated` sequence, the moment the user becomes responsible.
+    /// An event without a sequence reuses the last sequence the view projected.
+    pub seq: u64,
     pub role: String,
     pub provider: String,
     pub summary: String,
@@ -465,6 +476,18 @@ mod tests {
         json!({"seq": seq, "turn_id": turn, "kind": kind, "payload": payload})
     }
 
+    /// Result recorded for one action kind, so assertions follow the action
+    /// rather than its position in the card.
+    fn result_for(
+        actions: &[CompletionActionState],
+        kind: crate::lean::daemon::SessionActionKind,
+    ) -> Option<crate::lean::daemon::SessionActionResult> {
+        actions
+            .iter()
+            .find(|action| action.kind == kind)
+            .and_then(|action| action.result.clone())
+    }
+
     #[test]
     fn completed_session_card_preserves_branch_summary_and_action_mapping() {
         let mut view = View::default();
@@ -475,6 +498,8 @@ mod tests {
             branch,
             summary,
             actions,
+            selected,
+            seq,
             ..
         } = &view.cards[0]
         else {
@@ -483,13 +508,19 @@ mod tests {
         assert_eq!(branch.as_deref(), Some("antislop/session/abc"));
         assert_eq!(view.session_branch.as_deref(), Some("antislop/session/abc"));
         assert_eq!(summary, "Added completion actions and tests");
+        assert_eq!(*seq, 1, "the event sequence orders the card in the queue");
         assert_eq!(
             actions.iter().map(|action| action.kind).collect::<Vec<_>>(),
             [
+                crate::lean::daemon::SessionActionKind::ContinueWork,
                 crate::lean::daemon::SessionActionKind::CreatePr,
                 crate::lean::daemon::SessionActionKind::MergeWithMain,
-                crate::lean::daemon::SessionActionKind::ContinueWork,
             ]
+        );
+        assert_eq!(
+            actions[*selected].kind,
+            crate::lean::daemon::SessionActionKind::ContinueWork,
+            "the highlighted action is the one Enter runs"
         );
     }
 
@@ -512,7 +543,7 @@ mod tests {
             panic!("expected completion card")
         };
         assert_eq!(
-            actions[0].result,
+            result_for(actions, crate::lean::daemon::SessionActionKind::CreatePr),
             Some(crate::lean::daemon::SessionActionResult::Failed {
                 details: "gh: authentication failed".into()
             })
@@ -531,7 +562,10 @@ mod tests {
             panic!("expected completion card")
         };
         assert_eq!(
-            actions[1].result,
+            result_for(
+                actions,
+                crate::lean::daemon::SessionActionKind::MergeWithMain
+            ),
             Some(crate::lean::daemon::SessionActionResult::MissingInputs {
                 inputs: vec!["local main branch".into()]
             })

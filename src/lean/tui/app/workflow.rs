@@ -57,10 +57,12 @@ impl App {
         else {
             return false;
         };
-        self.view.set_session_action_result(
-            kind,
-            crate::lean::daemon::SessionActionResult::Queued { message: 0 },
-        );
+        let queued = crate::lean::daemon::SessionActionResult::Queued { message: 0 };
+        // The daemon learns of the choice only from the request below, so the
+        // fact that it was made is kept here: switching conversations and
+        // rebuilding the view must still show the action as queued.
+        self.record_session_action(&self.conversation.clone(), kind, &queued);
+        self.view.set_session_action_result(kind, queued);
         let conversation = self.conversation.clone();
         let client = self.client.clone();
         let updates = self.updates.clone();

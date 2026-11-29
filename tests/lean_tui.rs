@@ -6114,13 +6114,15 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
     let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
     app.conversation = conversation.into();
+    // The order the completion card offers, and the key that runs each action.
     let kinds = [
+        antislop::lean::daemon::SessionActionKind::ContinueWork,
         antislop::lean::daemon::SessionActionKind::CreatePr,
         antislop::lean::daemon::SessionActionKind::MergeWithMain,
-        antislop::lean::daemon::SessionActionKind::ContinueWork,
     ];
-    app.view.cards.push(TranscriptCard::Completion {
+    let card = || TranscriptCard::Completion {
         sent_at: None,
+        seq: 3,
         branch: Some("antislop/session/example".into()),
         summary: "Implemented the completion card".into(),
         actions: kinds
@@ -6129,9 +6131,12 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
             .collect(),
         selected: 0,
         latest_result: None,
-    });
-
+    };
     for (index, kind) in kinds.into_iter().enumerate() {
+        // Each key answers the session's live completion card, and continuing
+        // the session withdraws the card it was sent on, so every key runs
+        // against a session that has just completed.
+        app.view.cards.push(card());
         app.key(KeyEvent::new(
             KeyCode::Char(char::from(b'1' + index as u8)),
             KeyModifiers::NONE,
@@ -6146,7 +6151,9 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
                     antislop::lean::daemon::SessionActionKind::MergeWithMain => "merge_with_main",
                     antislop::lean::daemon::SessionActionKind::ContinueWork => "continue_work",
                 }
-            })
+            }),
+            "key {} runs the action offered at that position",
+            index + 1
         );
         let update = updates.recv_timeout(Duration::from_secs(3)).unwrap();
         assert!(matches!(

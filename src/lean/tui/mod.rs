@@ -37,6 +37,7 @@ pub mod consent;
 mod contracts;
 mod dashboard;
 mod decision_inbox;
+mod decision_queue;
 pub mod details;
 pub mod diffview;
 pub mod document;

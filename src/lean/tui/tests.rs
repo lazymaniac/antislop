@@ -1990,6 +1990,7 @@ fn f2_opens_decision_inbox_with_deferred_approval_available() {
     let mut app = test_app();
     app.view.approvals.push(view::PendingApproval {
         request: "r1".into(),
+        seq: 5,
         role: "worker:t1".into(),
         provider: "codex".into(),
         summary: "Allow the requested action?".into(),
@@ -3896,10 +3897,18 @@ fn workbench_completion_key_marks_the_selected_action_as_pending_for_this_sessio
         panic!("completion card remains the source of action state");
     };
     assert_eq!(*selected, 1);
-    assert!(matches!(
-        actions[1].result,
-        Some(crate::lean::daemon::SessionActionResult::Queued { .. })
-    ));
+    assert_eq!(
+        actions
+            .iter()
+            .filter(|action| matches!(
+                action.result,
+                Some(crate::lean::daemon::SessionActionResult::Queued { .. })
+            ))
+            .map(|action| action.kind)
+            .collect::<Vec<_>>(),
+        vec![crate::lean::daemon::SessionActionKind::CreatePr],
+        "the second key runs the second action of the new order"
+    );
 }
 
 #[test]
@@ -4135,6 +4144,7 @@ fn footer_clicks_use_rendered_hit_areas_after_unicode_project_names() {
     let mut app = test_app();
     app.view.approvals.push(view::PendingApproval {
         request: "r1".into(),
+        seq: 5,
         role: ORCHESTRATOR.into(),
         provider: "codex".into(),
         summary: "Allow command?".into(),
@@ -4783,6 +4793,7 @@ fn modal_input_decision_filter_and_recovery_isolate_search_and_drafts() {
             0 => {
                 app.view.approvals.push(view::PendingApproval {
                     request: "permission".into(),
+                    seq: 6,
                     role: "worker:t1".into(),
                     provider: "codex".into(),
                     summary: "Allow?".into(),

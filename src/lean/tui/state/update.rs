@@ -27,6 +27,7 @@ impl App {
                 action,
                 result,
             } => {
+                self.record_session_action(&conversation, action, &result);
                 if conversation == self.conversation {
                     self.view.set_session_action_result(action, result);
                 }
@@ -138,6 +139,9 @@ impl App {
             update @ Update::CommentResult { .. } => self.apply_comment_result(update),
             update @ Update::PlanRevisionResult { .. } => self.apply_plan_revision_result(update),
         }
+        // A decision leaves the queue by being answered, resolved or continued;
+        // its submit state leaves with it.
+        self.prune_decision_submissions();
     }
 }
 

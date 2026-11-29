@@ -314,7 +314,7 @@ pub(super) fn on_scope_revision_resolved(
 
 pub(super) fn on_session_completed(
     view: &mut View,
-    _event: &Value,
+    event: &Value,
     payload: &Value,
     _key: String,
     _turn: &str,
@@ -329,12 +329,13 @@ pub(super) fn on_session_completed(
         .unwrap_or_else(|| "Summary unavailable: completion event did not include one.".into());
     view.cards.push(TranscriptCard::Completion {
         sent_at: view.event_created_ms,
+        seq: arrival_seq(view, event),
         branch,
         summary,
         actions: [
+            crate::lean::daemon::SessionActionKind::ContinueWork,
             crate::lean::daemon::SessionActionKind::CreatePr,
             crate::lean::daemon::SessionActionKind::MergeWithMain,
-            crate::lean::daemon::SessionActionKind::ContinueWork,
         ]
         .into_iter()
         .map(|kind| CompletionActionState { kind, result: None })

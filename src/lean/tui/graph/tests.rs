@@ -1320,6 +1320,7 @@ fn grouped_stages_keep_retry_identity_and_member_problems_decisions_and_filters(
     assert_eq!(unit.id, after.for_stage("reviewer:t1").unwrap().id);
     view.approvals.push(super::super::view::PendingApproval {
         request: "approval".into(),
+        seq: 4,
         role: "reviewer:t1".into(),
         provider: "codex".into(),
         summary: "Approve command".into(),

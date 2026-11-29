@@ -35,6 +35,13 @@ pub(super) fn apply(view: &mut View, event: &Value) {
     }
 }
 
+/// Arrival key of the event being projected: the sequence the daemon assigned.
+/// An event without a sequence reuses the last sequence this view projected,
+/// so it keeps the position of the event it arrived with rather than jumping.
+pub(super) fn arrival_seq(view: &View, event: &Value) -> u64 {
+    event["seq"].as_u64().unwrap_or(view.after)
+}
+
 fn event_is_visible(kind: &str, payload: &Value, key: &str) -> bool {
     (kind != "agent_final" || matches!(key, crate::lean::PLANNER | ORCHESTRATOR))
         && kind != "agent_tool_rejected"

@@ -877,12 +877,13 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.details.as_mut().expect("session details").scroll = usize::MAX;
             app.view.cards.push(TranscriptCard::Completion {
                 sent_at: None,
+                seq: 42,
                 branch: Some("feature/capture".into()),
                 summary: "Capture session completed".into(),
                 actions: [
+                    crate::lean::daemon::SessionActionKind::ContinueWork,
                     crate::lean::daemon::SessionActionKind::CreatePr,
                     crate::lean::daemon::SessionActionKind::MergeWithMain,
-                    crate::lean::daemon::SessionActionKind::ContinueWork,
                 ]
                 .into_iter()
                 .map(|kind| view::CompletionActionState { kind, result: None })
@@ -1116,6 +1117,7 @@ fn apply_fixture(app: &mut App, id: &str) {
                 .approvals
                 .push(crate::lean::tui::view::PendingApproval {
                     request: "approval-fixture-42".into(),
+                    seq: 42,
                     role: "worker:t1".into(),
                     provider: "codex".into(),
                     summary: "Run the focused renderer capture check".into(),
@@ -1425,10 +1427,14 @@ fn apply_fixture(app: &mut App, id: &str) {
         }
         "decision-inbox-error" => {
             apply_fixture(app, "cli-approval");
-            app.approval_submissions.insert(
-                (app.conversation.clone(), "approval-fixture-42".into()),
-                decision_inbox::ApprovalStatus::Failed {
+            app.decision_submissions.insert(
+                (
+                    app.conversation.clone(),
+                    decision_queue::QueueId::Approval("approval-fixture-42".into()),
+                ),
+                decision_queue::Submit::Failed {
                     operation_id: "capture-approval-operation".into(),
+                    answer: decision_queue::Answer::Choice("1".into()),
                     error: "Fixture approval delivery failed".into(),
                 },
             );
@@ -1717,9 +1723,12 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
             .get(&app.conversation)
             .is_some_and(|form| form.error.is_some()),
         "decision-inbox-error" => app
-            .approval_submissions
-            .get(&(app.conversation.clone(), "approval-fixture-42".into()))
-            .is_some_and(|status| matches!(status, decision_inbox::ApprovalStatus::Failed { .. })),
+            .decision_submissions
+            .get(&(
+                app.conversation.clone(),
+                decision_queue::QueueId::Approval("approval-fixture-42".into()),
+            ))
+            .is_some_and(|submit| matches!(submit, decision_queue::Submit::Failed { .. })),
         "flow-editor-empty" => app.flow_editor.as_ref().is_some_and(|editor| {
             editor.title_input.text.is_empty() && editor.goal_input.text.is_empty()
         }),

@@ -210,6 +210,7 @@ fn actual_draw_mode_child() {
         let mut approval = app();
         approval.view.approvals.push(view::PendingApproval {
             request: "a1".into(),
+            seq: 3,
             role: "worker:t1".into(),
             provider: "codex".into(),
             summary: "Run check".into(),

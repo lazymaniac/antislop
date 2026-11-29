@@ -440,6 +440,7 @@ mod tests {
             },
             TranscriptCard::Completion {
                 sent_at: None,
+                seq: 6,
                 branch: None,
                 summary: "session completed".into(),
                 actions: Vec::new(),

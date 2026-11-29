@@ -32,6 +32,16 @@ impl View {
         None
     }
 
+    /// Arrival sequence of the completion the user can still act on. That
+    /// sequence is the one identity a completion action belongs to: a result
+    /// recorded for an earlier completion must not appear on a later one.
+    pub(in crate::lean::tui) fn active_completion_seq(&self) -> Option<u64> {
+        match self.active_completion() {
+            Some(TranscriptCard::Completion { seq, .. }) => Some(*seq),
+            _ => None,
+        }
+    }
+
     pub fn comment_state(&self, id: u64) -> &str {
         match self.comments.get(&id) {
             Some(comment) if comment.status != "open" => &comment.status,

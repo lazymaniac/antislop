@@ -10,13 +10,6 @@ pub(in crate::lean::tui) enum Action {
     Session(usize),
 }
 
-fn question(app: &App) -> Option<&interview::Form> {
-    let (event, _) = app.view.interview_question.as_ref()?;
-    app.interview_forms
-        .get(&app.conversation)
-        .filter(|form| form.event == *event && !form.sent)
-}
-
 fn editing(app: &App) -> bool {
     app.interview_visible()
         || app.navigation.focus == NavigationFocus::Composer
@@ -24,7 +17,7 @@ fn editing(app: &App) -> bool {
 }
 
 fn extension_height(app: &App, viewport: Rect) -> u16 {
-    if let Some(form) = question(app) {
+    if let Some(form) = app.live_question() {
         let preferred = if app.view.scope_confirmation_summary.is_some() {
             16
         } else if app.interview_visible() {
@@ -46,7 +39,8 @@ fn extension_height(app: &App, viewport: Rect) -> u16 {
 
 pub(in crate::lean::tui) fn footer_height(app: &App, viewport: Rect) -> u16 {
     let lines = if app.interview_visible() {
-        question(app).map_or(1, |form| form.input.text.lines().take(5).count().max(1))
+        app.live_question()
+            .map_or(1, |form| form.input.text.lines().take(5).count().max(1))
     } else if let Some(details) = app.details.as_ref().filter(|details| details.editing) {
         details
             .drafts
@@ -148,7 +142,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme) {
     app.direction_input_area = inner;
     let wrap_width = usize::from(inner.width.saturating_sub(1)).max(1);
     let (input, recipient, mode, status) = if answering {
-        let form = question(app).unwrap();
+        let form = app.live_question().unwrap();
         (
             form.input.clone(),
             "Answer to antislop".to_owned(),
@@ -267,7 +261,7 @@ fn draw_extension(app: &mut App, frame: &mut Frame, area: Rect, theme: &Theme) {
     }
     frame.render_widget(Block::default().style(theme.card()), area);
     if app.interview_visible()
-        || (question(app).is_some() && app.view.scope_confirmation_summary.is_some())
+        || (app.live_question().is_some() && app.view.scope_confirmation_summary.is_some())
     {
         if let Some(form) = app.interview_forms.get_mut(&app.conversation) {
             form.draw_inline(frame, area, theme);
@@ -281,7 +275,7 @@ fn draw_extension(app: &mut App, frame: &mut Frame, area: Rect, theme: &Theme) {
         return;
     }
     let mut choices = Vec::new();
-    if let Some(form) = question(app) {
+    if let Some(form) = app.live_question() {
         choices.push(("QUESTION FOR YOU".to_owned(), None));
         choices.push((form.question.question.clone(), None));
         choices.extend(

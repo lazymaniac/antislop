@@ -157,8 +157,29 @@ pub struct App {
     /// Approvals the user put off; they stay open and the palette lists them.
     pub(super) approval_hidden: std::collections::HashSet<String>,
     pub(super) decision_inbox: Option<super::decision_inbox::Inbox>,
-    pub(super) approval_submissions:
-        std::collections::HashMap<(String, String), super::decision_inbox::ApprovalStatus>,
+    /// How far sending each queued decision's answer has gotten, keyed by
+    /// conversation and queue item so a failure survives a conversation switch
+    /// and a retry repeats the pinned answer.
+    pub(super) decision_submissions: std::collections::HashMap<
+        (String, super::decision_queue::QueueId),
+        super::decision_queue::Submit,
+    >,
+    /// What this frontend told the user about each conversation's current
+    /// session completion, keyed by that completion's arrival sequence:
+    /// choosing an action and the outcome of a request that failed before it
+    /// became a daemon event are known only here, so they survive a
+    /// conversation switch and a view rebuilt from the event stream. A record
+    /// for an older completion is dropped rather than shown on a newer one.
+    pub(super) session_action_status: std::collections::HashMap<
+        String,
+        (
+            u64,
+            Vec<(
+                crate::lean::daemon::SessionActionKind,
+                crate::lean::daemon::SessionActionResult,
+            )>,
+        ),
+    >,
     /// The graph filter menu, while it is open.
     pub(super) graph_filters: Option<super::graph_filters::FilterMenu>,
     /// Direct DAG flow editor for in-place task contract and dependency edits.
@@ -301,7 +322,8 @@ macro_rules! initial_app {
             approval: None,
             approval_hidden: std::collections::HashSet::new(),
             decision_inbox: None,
-            approval_submissions: Default::default(),
+            decision_submissions: Default::default(),
+            session_action_status: Default::default(),
             graph_filters: None,
             flow_editor: None,
             graph_link_source: None,

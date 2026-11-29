@@ -568,3 +568,39 @@ mod navigation_tests {
         assert_eq!(app.navigation.background_focus, Focus::Graph);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pending_approval_carries_its_arrival_seq() {
+        // The queue orders every kind of decision by one key, so the projected
+        // approval must keep the sequence of the event that queued it.
+        let mut view = crate::lean::tui::view::View::default();
+        view.apply(&serde_json::json!({
+            "seq": 17,
+            "kind": "approval_requested",
+            "payload": {
+                "request": "r-17",
+                "role": "worker:t1",
+                "provider": "codex",
+                "summary": "Allow the requested command?",
+                "decider": "user",
+                "options": [{"id": "allow", "label": "Allow", "decision": "allow_once"}]
+            }
+        }));
+        assert_eq!(view.approvals[0].seq, 17);
+        // An event without a sequence keeps the last key the view projected.
+        view.apply(&serde_json::json!({
+            "kind": "approval_requested",
+            "payload": {
+                "request": "r-unseen",
+                "role": "worker:t1",
+                "provider": "codex",
+                "summary": "Allow?",
+                "decider": "user",
+                "options": []
+            }
+        }));
+        assert_eq!(view.approvals[1].seq, 17);
+    }
+}
