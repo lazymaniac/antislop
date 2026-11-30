@@ -3793,9 +3793,15 @@ fn a_stopped_step_can_be_unblocked_from_a_key_a_command_and_the_header() {
     app.editor = None;
 
     // The header offers it whenever a step is stuck.
-    assert!(app.header_status().ends_with("[Unblock]"));
+    assert!(
+        app.header_status(app.decisions_waiting())
+            .ends_with("[Unblock]")
+    );
     app.view.tasks.retain(|t| t.status == "approved");
-    assert!(!app.header_status().contains("[Unblock]"));
+    assert!(
+        !app.header_status(app.decisions_waiting())
+            .contains("[Unblock]")
+    );
 }
 
 #[test]
@@ -3914,6 +3920,16 @@ fn workbench_completion_key_marks_the_selected_action_as_pending_for_this_sessio
 #[test]
 fn completion_actions_expire_when_work_continues_and_return_for_the_next_completion() {
     use crate::lean::daemon::{SessionActionKind, SessionActionResult};
+    // The dock shows the queue head as the question it asks, and highlights the
+    // option a confirm sends. The polish the renderer applies to its own text
+    // is applied to the expectation too, so this holds in ascii mode.
+    let chrome = Theme::from_env();
+    let question = chrome.chrome("orchestrator question \u{b7} 1 of 1");
+    let highlighted = chrome.chrome("> Continue work");
+    let head_shown = |terminal: &Terminal<TestBackend>| {
+        let screen = terminal_text(terminal);
+        screen.contains(&question) && screen.contains(&highlighted)
+    };
     for workbench in [false, true] {
         for resumed_by in ["acknowledgement", "replay", "failure"] {
             let mut app = test_app();
@@ -3925,16 +3941,17 @@ fn completion_actions_expire_when_work_continues_and_return_for_the_next_complet
             app.view.apply(&completed(1));
             let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
             terminal.draw(|frame| app.draw(frame)).unwrap();
-            assert!(terminal_text(&terminal).contains("AVAILABLE ACTIONS"));
+            assert!(head_shown(&terminal));
             let previous = workbench_summary::project(&app.view, "conversation");
             match resumed_by {
                 "acknowledgement" => {
                     app.view.set_session_action_result(
+                        view::CompletionTarget::Sequence(1),
                         SessionActionKind::ContinueWork,
                         SessionActionResult::Queued { message: 0 },
                     );
                     terminal.draw(|frame| app.draw(frame)).unwrap();
-                    assert!(terminal_text(&terminal).contains("AVAILABLE ACTIONS"));
+                    assert!(head_shown(&terminal));
                     app.apply_update(Update::SessionAction {
                         conversation: app.conversation.clone(),
                         action: SessionActionKind::ContinueWork,
@@ -3956,14 +3973,11 @@ fn completion_actions_expire_when_work_continues_and_return_for_the_next_complet
             }
             terminal.draw(|frame| app.draw(frame)).unwrap();
             if resumed_by == "failure" {
-                assert!(terminal_text(&terminal).contains("AVAILABLE ACTIONS"));
+                assert!(head_shown(&terminal));
                 assert!(terminal_text(&terminal).contains("socket disconnected"));
                 continue;
             }
-            assert!(
-                !terminal_text(&terminal).contains("AVAILABLE ACTIONS"),
-                "{resumed_by}"
-            );
+            assert!(!head_shown(&terminal), "{resumed_by}");
             assert!(
                 !app.select_session_action(2),
                 "historical actions cannot be resubmitted"
@@ -3981,7 +3995,7 @@ fn completion_actions_expire_when_work_continues_and_return_for_the_next_complet
             assert_eq!(app.input.text, "Retained draft 👩‍💻");
             app.view.apply(&completed(5));
             terminal.draw(|frame| app.draw(frame)).unwrap();
-            assert!(terminal_text(&terminal).contains("AVAILABLE ACTIONS"));
+            assert!(head_shown(&terminal));
         }
     }
 }
@@ -4365,14 +4379,20 @@ fn a_window_another_frontend_steers_says_it_only_watches() {
         })
     };
     follow(&mut app, true);
-    assert!(app.header_status().contains("observer"));
+    assert!(
+        app.header_status(app.decisions_waiting())
+            .contains("observer")
+    );
     app.run_workflow(Command::TakeControl);
     assert!(
         app.observer,
         "a request is not confirmation of a lease change"
     );
     follow(&mut app, false);
-    assert!(!app.header_status().contains("observer"));
+    assert!(
+        !app.header_status(app.decisions_waiting())
+            .contains("observer")
+    );
 }
 
 #[test]

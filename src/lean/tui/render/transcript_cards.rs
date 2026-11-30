@@ -119,11 +119,7 @@ fn standard_card_rows(entry: &TranscriptCard, found: bool, width: u16, theme: &T
                 "{branch_line}\n\nWork summary: {summary}\nReports and retained evidence remain available in session history.\n\nNext action (press 1, 2 or 3):\n"
             );
             for (index, action) in actions.iter().enumerate() {
-                let label = match action.kind {
-                    crate::lean::daemon::SessionActionKind::CreatePr => "Create PR",
-                    crate::lean::daemon::SessionActionKind::MergeWithMain => "Merge with main",
-                    crate::lean::daemon::SessionActionKind::ContinueWork => "Continue work",
-                };
+                let label = view::session_action_name(action.kind);
                 text.push_str(&format!(
                     "{} [{}] {}",
                     if index == *selected { ">" } else { " " },
@@ -131,19 +127,7 @@ fn standard_card_rows(entry: &TranscriptCard, found: bool, width: u16, theme: &T
                     label
                 ));
                 if let Some(result) = &action.result {
-                    text.push_str(&format!(
-                        " — {}",
-                        match result {
-                            crate::lean::daemon::SessionActionResult::Queued { .. } =>
-                                "queued".to_owned(),
-                            crate::lean::daemon::SessionActionResult::Succeeded { summary } =>
-                                format!("succeeded: {summary}"),
-                            crate::lean::daemon::SessionActionResult::Failed { details } =>
-                                format!("failed: {details}"),
-                            crate::lean::daemon::SessionActionResult::MissingInputs { inputs } =>
-                                format!("missing inputs: {}", inputs.join(", ")),
-                        }
-                    ));
+                    text.push_str(&format!(" — {}", view::session_action_words(result)));
                 }
                 text.push('\n');
             }

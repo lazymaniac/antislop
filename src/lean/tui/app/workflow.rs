@@ -5,21 +5,24 @@ fn selected_session_action_request(
     conversation: &str,
     index: usize,
 ) -> Option<(
+    u64,
     crate::lean::daemon::SessionActionKind,
     crate::lean::daemon::Request,
 )> {
-    let kind = view.cards.iter_mut().rev().find_map(|card| {
-        if let crate::lean::tui::TranscriptCard::Completion {
-            actions, selected, ..
-        } = card
-        {
+    let (completion, kind) = match view.active_completion_mut() {
+        Some(crate::lean::tui::TranscriptCard::Completion {
+            seq,
+            actions,
+            selected,
+            ..
+        }) => {
             *selected = index;
-            actions.get(index).map(|action| action.kind)
-        } else {
-            None
+            actions.get(index).map(|action| (*seq, action.kind))
         }
-    })?;
+        _ => None,
+    }?;
     Some((
+        completion,
         kind,
         crate::lean::daemon::Request::Session(crate::lean::daemon::SessionRequest::SessionAction {
             conversation: conversation.to_owned(),
@@ -30,15 +33,12 @@ fn selected_session_action_request(
 
 impl App {
     pub(in crate::lean::tui) fn select_session_action(&mut self, index: usize) -> bool {
-        if self.view.active_completion().is_none() {
-            return false;
-        }
-        if let Some(crate::lean::tui::TranscriptCard::Completion { actions, .. }) = self
-            .view
-            .cards
-            .iter()
-            .rev()
-            .find(|card| matches!(card, crate::lean::tui::TranscriptCard::Completion { .. }))
+        // A choice already queued on this card is waiting on the daemon's own
+        // reply, so a second one would leave the user unsure which action is
+        // running. The queued marker is also what routes that reply back to
+        // this card, so the guard and the result read one state.
+        if let Some(crate::lean::tui::TranscriptCard::Completion { actions, .. }) =
+            self.view.active_completion()
             && actions.iter().any(|action| {
                 matches!(
                     action.result,
@@ -52,7 +52,7 @@ impl App {
             );
             return true;
         }
-        let Some((kind, request)) =
+        let Some((completion, kind, request)) =
             selected_session_action_request(&mut self.view, &self.conversation, index)
         else {
             return false;
@@ -60,9 +60,15 @@ impl App {
         let queued = crate::lean::daemon::SessionActionResult::Queued { message: 0 };
         // The daemon learns of the choice only from the request below, so the
         // fact that it was made is kept here: switching conversations and
-        // rebuilding the view must still show the action as queued.
-        self.record_session_action(&self.conversation.clone(), kind, &queued);
-        self.view.set_session_action_result(kind, queued);
+        // rebuilding the view must still show the action as queued. The record
+        // and the marker go onto the completion the user chose on, which is
+        // where the daemon's answer then has to be routed.
+        self.record_session_action(&self.conversation.clone(), Some(completion), kind, &queued);
+        self.view.set_session_action_result(
+            view::CompletionTarget::Sequence(completion),
+            kind,
+            queued,
+        );
         let conversation = self.conversation.clone();
         let client = self.client.clone();
         let updates = self.updates.clone();
@@ -148,7 +154,9 @@ impl App {
         }
     }
 
-    /// The header as drawn, which is also what a click on it is read from.
+    /// The header as it reads, which is also what a click on it is read from.
+    /// A frame paints its header from the queue head it already built, so this
+    /// entry - the one read outside a frame - counts the queue for itself.
     pub fn header_line(&self, width: u16) -> Line<'static> {
         self.header_line_themed(width, &Theme::from_env())
     }
@@ -163,10 +171,11 @@ impl App {
             Focus::Graph => PanelFocus::Graph,
         };
         let label = self.header_project_label(theme);
+        let waiting = self.decisions_waiting();
         let mut line = view::render_header_themed(
             &label,
             &self.conversation,
-            &theme.chrome(self.header_status().trim_end_matches(" · ")),
+            &theme.chrome(self.header_status(waiting).trim_end_matches(" · ")),
             panel_focus,
             width,
             self.view.controls(),
@@ -199,14 +208,17 @@ impl App {
         }
     }
 
-    /// The header's status text: the stage, then what is going on.
-    pub(in crate::lean::tui) fn header_status(&self) -> String {
-        let waiting = self.view.approvals.len();
+    /// The header's status text: the stage, then what is going on. `waiting`
+    /// is the queue's count of what waits on the user - a frame's header reads
+    /// it from the head it built, [`App::decisions_waiting`] counts it outside
+    /// one - so the header and the dock never disagree about it and no frame
+    /// counts twice.
+    pub(in crate::lean::tui) fn header_status(&self, waiting: usize) -> String {
         let status = [
             self.observer.then(|| "observer".to_owned()),
             self.view.paused.then(|| "paused".to_owned()),
             self.view.autonomous.then(|| "approvals: auto".to_owned()),
-            (waiting > 0).then(|| format!("{waiting} approval(s) waiting")),
+            (waiting > 0).then(|| format!("{waiting} decision(s) waiting")),
             view::Usage::total(self.view.agents.values())
                 .short()
                 .map(|usage| format!("tokens {usage}")),

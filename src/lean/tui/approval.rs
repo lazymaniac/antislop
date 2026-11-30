@@ -331,7 +331,14 @@ mod tests {
             assert!(app.decision_inbox.is_none());
             assert_eq!(app.navigation, navigation);
         }
-        assert!(app.header_status().contains("approval(s) waiting"));
+        // One count of what waits on the user, in one wording: the dialog the
+        // orchestrator still owns is not a decision this user owes, and the
+        // header cannot disagree with the dock's head about the rest.
+        assert_eq!(app.decision_queue().len(), 1);
+        assert!(
+            app.header_status(app.decisions_waiting())
+                .contains("1 decision(s) waiting")
+        );
         app.show_pending_approvals();
         assert!(app.decision_inbox.is_some());
         assert_eq!(app.input.text, "draft 👩‍💻 é");

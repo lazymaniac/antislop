@@ -3,11 +3,31 @@ mod progress;
 use progress::{is_running, progress_line};
 
 impl View {
-    /// Completion actions belong to the finished work, not its continued session.
-    /// Derive this from retained history so reconnecting restores the same state.
+    /// The completion the user can still act on: the newest completion card,
+    /// unless the user has sent a message since it landed or its work has
+    /// already been continued. Derived from retained history so reconnecting
+    /// restores the same state.
+    ///
+    /// This is the one rule that decides which completion a choice belongs to:
+    /// every surface that reads that card or moves its cursor goes through it,
+    /// so a card the user has written to since can never be offered an action.
     pub(in crate::lean::tui) fn active_completion(&self) -> Option<&TranscriptCard> {
+        let index = self.active_completion_index()?;
+        self.cards.get(index)
+    }
+
+    /// The same completion card, ready to record a choice on it.
+    pub(in crate::lean::tui) fn active_completion_mut(&mut self) -> Option<&mut TranscriptCard> {
+        let index = self.active_completion_index()?;
+        self.cards.get_mut(index)
+    }
+
+    /// Index of the card [`View::active_completion`] describes, or `None` when
+    /// the user has sent a message since the session finished or its work has
+    /// already been continued.
+    fn active_completion_index(&self) -> Option<usize> {
         use crate::lean::daemon::{SessionActionKind, SessionActionResult};
-        for card in self.cards.iter().rev() {
+        for (index, card) in self.cards.iter().enumerate().rev() {
             match card {
                 TranscriptCard::Message(message)
                     if message.kind == "user"
@@ -24,7 +44,7 @@ impl View {
                                 _ => false,
                             }
                     });
-                    return (!continued).then_some(card);
+                    return (!continued).then_some(index);
                 }
                 _ => {}
             }
@@ -32,14 +52,65 @@ impl View {
         None
     }
 
-    /// Arrival sequence of the completion the user can still act on. That
-    /// sequence is the one identity a completion action belongs to: a result
-    /// recorded for an earlier completion must not appear on a later one.
-    pub(in crate::lean::tui) fn active_completion_seq(&self) -> Option<u64> {
-        match self.active_completion() {
+    /// Move the session completion card's cursor without asking the daemon for
+    /// anything: a raised option is shown, not sent. Distinct from
+    /// [`App::select_session_action`], which is the confirm that does ask.
+    pub(in crate::lean::tui) fn raise_completion_action(&mut self, index: usize) {
+        if let Some(TranscriptCard::Completion {
+            actions, selected, ..
+        }) = self.active_completion_mut()
+        {
+            *selected = index.min(actions.len().saturating_sub(1));
+        }
+    }
+
+    /// Arrival sequence of the completion card `target` names. That sequence
+    /// is the one identity a completion action belongs to: a result recorded
+    /// for an earlier completion must not appear on a later one.
+    pub(in crate::lean::tui) fn completion_seq(&self, target: &CompletionTarget) -> Option<u64> {
+        match self.completion_for(target) {
             Some(TranscriptCard::Completion { seq, .. }) => Some(*seq),
             _ => None,
         }
+    }
+
+    /// The completion card `target` names, for a reader that has to look at it
+    /// before recording on it.
+    pub(in crate::lean::tui) fn completion_for(
+        &self,
+        target: &CompletionTarget,
+    ) -> Option<&TranscriptCard> {
+        self.cards.get(self.completion_target_index(target)?)
+    }
+
+    /// Index of the completion card `target` names: the card queued at that
+    /// sequence, or the newest one still carrying a queued marker for the
+    /// awaited action. An `Awaiting` target no card carries is the newest
+    /// completion, because that is the one the user is being asked about — a
+    /// transcript rebuilt from its events carries no queued marker on any card.
+    pub(super) fn completion_target_index(&self, target: &CompletionTarget) -> Option<usize> {
+        use crate::lean::daemon::SessionActionResult;
+        let mut newest_completion = None;
+        for (index, card) in self.cards.iter().enumerate().rev() {
+            let TranscriptCard::Completion { seq, actions, .. } = card else {
+                continue;
+            };
+            // Scanned newest first, so the first completion seen is the newest.
+            newest_completion.get_or_insert(index);
+            match target {
+                CompletionTarget::Sequence(wanted) if *seq == *wanted => return Some(index),
+                CompletionTarget::Awaiting(kind)
+                    if actions.iter().any(|action| {
+                        action.kind == *kind
+                            && matches!(action.result, Some(SessionActionResult::Queued { .. }))
+                    }) =>
+                {
+                    return Some(index);
+                }
+                _ => {}
+            }
+        }
+        newest_completion.filter(|_| matches!(target, CompletionTarget::Awaiting(_)))
     }
 
     pub fn comment_state(&self, id: u64) -> &str {

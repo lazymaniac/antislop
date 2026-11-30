@@ -1,5 +1,7 @@
 use super::super::*;
 mod click;
+#[cfg(test)]
+mod tests;
 use super::super::input_owner::{InputKind, InputOwner};
 
 impl App {
@@ -136,22 +138,21 @@ impl App {
                 .copied()
         {
             match action {
-                render::direction::Action::Answer(index) => {
-                    if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
-                        form.selected = index;
-                        form.visible = true;
+                render::direction::Action::Highlight(index) => {
+                    // A first click only raises the option, so nothing is sent
+                    // until a click lands on the option the dock highlights.
+                    if let Some(head) = self.decision_queue().into_iter().next() {
+                        let id = head.id.clone();
+                        self.raise_head_option(&id, index);
                     }
                 }
+                render::direction::Action::Answer(index) => self.confirm_head_option(index),
                 render::direction::Action::Review => {
                     if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
                         form.visible = true;
                     }
                 }
-                render::direction::Action::Decisions => self.open_decision_inbox(),
                 render::direction::Action::Plan => self.run_workflow(Command::Plan),
-                render::direction::Action::Session(index) => {
-                    self.select_session_action(index);
-                }
             }
             return true;
         }

@@ -112,6 +112,19 @@ pub(in crate::lean::tui) enum Subject<'a> {
     Completion(&'a view::TranscriptCard),
 }
 
+impl Decision<'_> {
+    /// How many options a confirm can choose: an interview question counts its
+    /// free-text answer as one, because the dock offers it as a row.
+    pub(in crate::lean::tui) fn option_count(&self) -> usize {
+        match self.subject {
+            Subject::Approval(approval) => approval.options.len(),
+            Subject::Question(form) => form.question.options.len() + 1,
+            Subject::Completion(view::TranscriptCard::Completion { actions, .. }) => actions.len(),
+            Subject::Completion(_) => 0,
+        }
+    }
+}
+
 impl Subject<'_> {
     /// The answer that confirms this decision's `option`, or `None` when the
     /// item has no such option. A question is answered by its option label; a
@@ -175,6 +188,14 @@ impl super::App {
         queue
     }
 
+    /// How many decisions wait on the user right now. Out of a frame, where no
+    /// dock head exists to carry the count, this is how to ask; inside one the
+    /// head's own count is used, so the queue is built once a frame and the
+    /// header can never disagree with the dock about what is queued.
+    pub(in crate::lean::tui) fn decisions_waiting(&self) -> usize {
+        self.decision_queue().len()
+    }
+
     /// The question this conversation still owes an answer: the view shows it,
     /// and its form belongs to this event and has not been sent.
     pub(in crate::lean::tui) fn live_question(&self) -> Option<&interview::Form> {
@@ -206,6 +227,51 @@ impl super::App {
         let conversation = &self.conversation;
         self.decision_submissions
             .retain(|(owner, id), _| owner != conversation || queued.contains(id));
+        self.raised_options
+            .retain(|(owner, id), _| owner != conversation || queued.contains(id));
+    }
+
+    /// The option the dock highlights for `decision`: the one the user raised
+    /// with an earlier click, or the decision's own default — the interview
+    /// form's cursor, the completion card's choice, and for a CLI approval the
+    /// first option. Always an index into [`Decision::option_count`].
+    pub(in crate::lean::tui) fn head_option(&self, decision: &Decision<'_>) -> usize {
+        let default = match decision.subject {
+            Subject::Question(form) => form.selected,
+            Subject::Completion(view::TranscriptCard::Completion { selected, .. }) => *selected,
+            // An approval, and a completion card that is not the active one,
+            // start on their first option.
+            _ => 0,
+        };
+        let raised = self
+            .raised_options
+            .get(&(self.conversation.clone(), decision.id.clone()))
+            .copied()
+            .unwrap_or(default);
+        // A re-published dialog or a rebuilt card can offer fewer options than
+        // the one raised, so the highlight falls back instead of pointing past
+        // the rows the dock paints.
+        raised.min(decision.option_count().saturating_sub(1))
+    }
+
+    /// Record that the user raised `option` of the queued decision `id` as the
+    /// one to confirm. Only a click on the raised option posts, so the raise has
+    /// to show wherever that decision carries its own cursor: the interview
+    /// form and the session completion card.
+    pub(in crate::lean::tui) fn raise_head_option(&mut self, id: &QueueId, option: usize) {
+        self.raised_options
+            .insert((self.conversation.clone(), id.clone()), option);
+        match id {
+            QueueId::Question(event) => {
+                if let Some(form) = self.interview_forms.get_mut(&self.conversation)
+                    && form.event == *event
+                {
+                    form.selected = option;
+                }
+            }
+            QueueId::Completion => self.view.raise_completion_action(option),
+            QueueId::Approval(_) => {}
+        }
     }
 
     /// Record what this conversation was told about an action on its session
@@ -214,28 +280,35 @@ impl super::App {
     /// landed is known only here, so without this record the failure vanishes
     /// when the view is rebuilt after a conversation switch.
     ///
-    /// The record belongs to one completion, named by its arrival sequence:
-    /// the sequence comes from the live card when this conversation is shown,
-    /// and from the record otherwise. A result for a completion that has no
-    /// record yet is left to the daemon's event.
+    /// The completion a record is about: `completion` when the caller knows
+    /// it, as the confirm that just chose on a card does; otherwise the record
+    /// already kept for this conversation, which is the choice still waiting on
+    /// an answer; and failing that the completion awaiting this action, which
+    /// for the confirm that first made the choice is the card the dock showed.
+    /// Returns that sequence, so the caller can record the same answer on the
+    /// same card, or `None` when nothing names one: a result about a
+    /// conversation this view is not showing with no earlier record to key it
+    /// to.
     pub(in crate::lean::tui) fn record_session_action(
         &mut self,
         conversation: &str,
+        completion: Option<u64>,
         action: crate::lean::daemon::SessionActionKind,
         result: &crate::lean::daemon::SessionActionResult,
-    ) {
-        let completion = self
-            .view
-            .active_completion_seq()
-            .filter(|_| conversation == self.conversation)
+    ) -> Option<u64> {
+        let completion = completion
             .or_else(|| {
                 self.session_action_status
                     .get(conversation)
                     .map(|(completion, _)| *completion)
+            })
+            .or_else(|| {
+                (conversation == self.conversation).then(|| {
+                    self.view
+                        .completion_seq(&view::CompletionTarget::Awaiting(action))
+                })?
             });
-        let Some(completion) = completion else {
-            return;
-        };
+        let completion = completion?;
         match self.session_action_status.get_mut(conversation) {
             Some((seen, results)) if *seen == completion => {
                 match results.iter_mut().find(|(kind, _)| *kind == action) {
@@ -250,22 +323,74 @@ impl super::App {
                 );
             }
         }
+        Some(completion)
+    }
+
+    /// Send the answer that confirms `option` of the queue head. The dock calls
+    /// this only for the option it already highlights, so the click that first
+    /// raised an option never gets here. A question's own-answer option opens
+    /// the answer surface instead of sending: until the user types there is no
+    /// answer to confirm. An approval keeps its own guard, because the dock
+    /// repaints its confirm row until the daemon resolves the dialog.
+    pub(in crate::lean::tui) fn confirm_head_option(&mut self, option: usize) {
+        let Some(head) = self.decision_queue().into_iter().next() else {
+            return;
+        };
+        match head.subject {
+            Subject::Question(form) => {
+                let (event, own) = (form.event, option == form.question.options.len());
+                if own {
+                    if let Some(form) = self
+                        .interview_forms
+                        .get_mut(&self.conversation)
+                        .filter(|form| form.event == event)
+                    {
+                        form.selected = option;
+                        form.visible = true;
+                    }
+                    return;
+                }
+                let Some(Answer::Reply(answer)) = head.subject.option_answer(option) else {
+                    return;
+                };
+                self.send_interview_answer(answer);
+            }
+            Subject::Approval(approval) => {
+                let (request, choice) = (
+                    approval.request.clone(),
+                    approval.options.get(option).map(|(id, ..)| id.clone()),
+                );
+                let Some(choice) = choice else { return };
+                self.send_approval_decision(request, &choice);
+            }
+            Subject::Completion(_) => {
+                if !self.select_session_action(option) {
+                    self.notice = Some("That completion no longer waits for a choice.".into());
+                }
+            }
+        }
     }
 
     /// Re-apply what this conversation was told about its session completion
-    /// after its view was rebuilt from the event stream, and drop the record
-    /// once the completion it belongs to is no longer the one to act on.
+    /// after its view was rebuilt from the event stream. Each result goes back
+    /// onto the completion it was recorded for, and the record goes away once
+    /// no card of that completion is left to record on: a rebuilt transcript
+    /// carries no queued marker of the frontend's, so the recorded sequence is
+    /// the only thing that ties a result to its card.
     pub(in crate::lean::tui) fn restore_session_action_status(&mut self, conversation: &str) {
         let recorded = self.session_action_status.get(conversation).cloned();
         let Some((completion, results)) = recorded else {
             return;
         };
-        if self.view.active_completion_seq() != Some(completion) {
-            self.session_action_status.remove(conversation);
-            return;
-        }
         for (action, result) in results {
-            self.view.set_session_action_result(action, result);
+            if !self.view.set_session_action_result(
+                view::CompletionTarget::Sequence(completion),
+                action,
+                result,
+            ) {
+                self.session_action_status.remove(conversation);
+                return;
+            }
         }
     }
 }
@@ -593,10 +718,15 @@ mod tests {
         // The user chose Create PR while this conversation was on screen. The
         // daemon learns of the choice only from the request the frontend sends,
         // so the frontend keeps the fact that it was made.
-        app.record_session_action(
-            &shown,
-            SessionActionKind::CreatePr,
-            &SessionActionResult::Queued { message: 0 },
+        assert_eq!(
+            app.record_session_action(
+                &shown,
+                None,
+                SessionActionKind::CreatePr,
+                &SessionActionResult::Queued { message: 0 },
+            ),
+            Some(4),
+            "the choice is keyed to the completion the dock was showing"
         );
         // The user switches to another session, which drops this view and
         // rebuilds it from that session's events, and the raw failure arrives.
@@ -647,12 +777,17 @@ mod tests {
         let mut app = App::test_app();
         let shown = app.conversation.clone();
         app.view.apply(&session_completed(4));
-        app.record_session_action(
-            &shown,
-            SessionActionKind::CreatePr,
-            &SessionActionResult::Failed {
-                details: "gh: authentication failed".into(),
-            },
+        assert_eq!(
+            app.record_session_action(
+                &shown,
+                None,
+                SessionActionKind::CreatePr,
+                &SessionActionResult::Failed {
+                    details: "gh: authentication failed".into(),
+                },
+            ),
+            Some(4),
+            "the failure is keyed to the completion the choice was made on"
         );
         // The session completed again, so the recorded result belongs to work
         // the user has already moved past.
@@ -677,6 +812,124 @@ mod tests {
         assert!(
             !app.session_action_status.contains_key(&shown),
             "a record for a completion the user moved past is dropped"
+        );
+    }
+
+    #[test]
+    fn a_result_reaches_the_completion_whose_action_retired_it() {
+        let mut app = App::test_app();
+        let shown = app.conversation.clone();
+        app.view.apply(&session_completed(4));
+        // The user confirmed the completion's second option, Create PR, which
+        // is the confirm the dock's raised row makes.
+        assert!(
+            app.select_session_action(1),
+            "the dock's confirm chose the completion's second option"
+        );
+        // The daemon's own route posts the action as a user message, and a card
+        // the user has written to is no longer offered for a choice.
+        app.view.apply(&event(
+            5,
+            "message",
+            json!({"author": "user", "text": "Create a pull request for this session"}),
+        ));
+        assert!(
+            app.decision_queue().is_empty(),
+            "the completion left the queue the moment its action was sent"
+        );
+        // Then the daemon reports what the action did.
+        app.view.apply(&event(
+            6,
+            "session_action_result",
+            json!({"action": "create_pr",
+                   "result": {"status": "succeeded", "summary": "PR #12 opened"}}),
+        ));
+        let reported = app
+            .view
+            .cards
+            .iter()
+            .find_map(|card| match card {
+                view::TranscriptCard::Completion {
+                    seq,
+                    actions,
+                    latest_result,
+                    ..
+                } if *seq == 4 => Some((
+                    result_for(actions, SessionActionKind::CreatePr),
+                    latest_result.clone(),
+                )),
+                _ => None,
+            })
+            .expect("the completion the action was taken on is in the transcript");
+        let (created, latest_result) = reported;
+        assert_eq!(
+            created,
+            Some(SessionActionResult::Succeeded {
+                summary: "PR #12 opened".into()
+            }),
+            "the result reaches the card that asked for it rather than being \
+             dropped because its queue entry is gone"
+        );
+        assert_eq!(
+            latest_result.as_deref(),
+            Some("PR #12 opened"),
+            "the card reads the daemon's own summary"
+        );
+        assert_eq!(
+            app.record_session_action(
+                &shown,
+                None,
+                SessionActionKind::CreatePr,
+                &SessionActionResult::Succeeded {
+                    summary: "PR #12 opened".into()
+                },
+            ),
+            Some(4),
+            "the record of the choice stays keyed to the completion it was made on"
+        );
+    }
+
+    #[test]
+    fn a_result_does_not_move_onto_a_completion_that_never_asked() {
+        let mut app = App::test_app();
+        app.view.apply(&session_completed(4));
+        assert!(
+            app.select_session_action(1),
+            "Create PR was confirmed on the first completion"
+        );
+        app.view.apply(&event(
+            5,
+            "message",
+            json!({"author": "user", "text": "Create a pull request for this session"}),
+        ));
+        // The session completed again while that action was still running, so a
+        // newer card is queued now and never had an action sent from it.
+        app.view.apply(&session_completed(9));
+        app.view.apply(&event(
+            10,
+            "session_action_result",
+            json!({"action": "create_pr",
+                   "result": {"status": "succeeded", "summary": "PR #12 opened"}}),
+        ));
+        let result = |seq| {
+            app.view.cards.iter().find_map(|card| match card {
+                view::TranscriptCard::Completion {
+                    seq: at, actions, ..
+                } if *at == seq => result_for(actions, SessionActionKind::CreatePr),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            result(9),
+            None,
+            "the newer completion is not credited with an action it never took"
+        );
+        assert_eq!(
+            result(4),
+            Some(SessionActionResult::Succeeded {
+                summary: "PR #12 opened".into()
+            }),
+            "the answer reaches the card that is still waiting on it"
         );
     }
 

@@ -3,17 +3,22 @@ use super::super::*;
 mod editor;
 mod modal;
 
-pub(super) fn draw_remaining(app: &mut App, frame: &mut Frame, theme: &Theme) {
+pub(super) fn draw_remaining(
+    app: &mut App,
+    frame: &mut Frame,
+    theme: &Theme,
+    head: Option<&super::direction::Head>,
+) {
     draw_selection(app, frame);
     if editor::draw_editor(app, frame, theme) {
         return;
     }
     if let Some(flow_editor) = &app.flow_editor {
-        flow_editor.draw(frame, theme);
+        flow_editor.draw(frame, theme, head.is_some());
         draw_foreground(app, frame, theme);
         return;
     }
-    super::direction::draw(app, frame, theme);
+    super::direction::draw(app, frame, theme, head);
     draw_interview(app, frame, theme);
     modal::draw_unblock(app, frame);
     modal::draw_graph_filters(app, frame);

@@ -749,7 +749,16 @@ impl super::App {
     /// Send this conversation's answer to `request`. `choice` is the option id
     /// the caller resolved through [`Subject::option_answer`], so the modal and
     /// the later routing surface pin the same answer.
+    ///
+    /// One answer is owed per decision: while a send is in flight, or once the
+    /// daemon has taken it, the answer it pinned is still the answer to this
+    /// request, so confirming again posts nothing. A failed send is not pending,
+    /// so the retry the user can see still resubmits that same choice.
     pub(super) fn send_approval_decision(&mut self, request: String, choice: &str) {
+        let id = QueueId::Approval(request.clone());
+        if self.submission(&id).pending() {
+            return;
+        }
         let conversation = self.conversation.clone();
         let operation_id = crate::id();
         // Pin the answer to this operation: the daemon repeats an approval
@@ -757,7 +766,7 @@ impl super::App {
         // a retry must resubmit this choice rather than the highlighted one.
         let answer = Answer::Choice(choice.to_owned());
         self.decision_submissions.insert(
-            (conversation.clone(), QueueId::Approval(request.clone())),
+            (conversation.clone(), id),
             Submit::Sending {
                 operation_id: operation_id.clone(),
                 answer,

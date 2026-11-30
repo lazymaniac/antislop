@@ -27,9 +27,20 @@ impl App {
                 action,
                 result,
             } => {
-                self.record_session_action(&conversation, action, &result);
-                if conversation == self.conversation {
-                    self.view.set_session_action_result(action, result);
+                // The record of the choice is kept whichever conversation the
+                // session belongs to, keyed to the completion the daemon
+                // answered for. Only a conversation this view is showing has
+                // rows to mark, and only a named completion has a row: a reply
+                // about work this rebuilt transcript holds no card for stays in
+                // the event stream the view is rebuilt from, where it is read
+                // again with the card.
+                let completion = self.record_session_action(&conversation, None, action, &result);
+                if let Some(completion) = completion.filter(|_| conversation == self.conversation) {
+                    self.view.set_session_action_result(
+                        view::CompletionTarget::Sequence(completion),
+                        action,
+                        result,
+                    );
                 }
             }
             Update::ResultDocument {

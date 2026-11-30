@@ -24,8 +24,8 @@ pub(super) use goals::task_goal;
 pub use header::*;
 pub use model::*;
 pub use presentation::{
-    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, status_label,
-    target_name, truncate, wrap,
+    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,
+    session_action_words, status_label, target_name, truncate, wrap,
 };
 pub(super) use presentation::{bounded_coverage, bounded_landing};
 
@@ -76,6 +76,23 @@ pub struct MessageEntry {
 pub struct CompletionActionState {
     pub kind: crate::lean::daemon::SessionActionKind,
     pub result: Option<crate::lean::daemon::SessionActionResult>,
+}
+
+/// Which completion card a session action's result belongs to. The daemon's
+/// `session_action_result` event names the action but never the completion it
+/// was taken on, and the frontend's own record of a choice names the
+/// completion but has to be re-applied to a rebuilt transcript, so the two
+/// callers cannot resolve the card the same way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionTarget {
+    /// The card queued at this arrival sequence, and no other: a record of a
+    /// choice knows which completion the user acted on, and its result must
+    /// not follow onto work the user has moved past.
+    Sequence(u64),
+    /// The newest card still carrying the confirm's queued marker for this
+    /// action, or the newest completion card when no card carries one. What an
+    /// event arriving in sequence order describes.
+    Awaiting(crate::lean::daemon::SessionActionKind),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -294,55 +311,63 @@ pub fn dim() -> Style {
 }
 
 impl View {
+    /// Record what the daemon said about one completion action on the card
+    /// `target` names, and say whether the transcript held that card.
+    ///
+    /// The card is deliberately not always [`View::active_completion`]: taking
+    /// an action makes the daemon post a message on the user's behalf, and a
+    /// card the user has written to is no longer offered for a choice even
+    /// though its result is still on the way. A caller that kept its own
+    /// record of the action uses the answer to drop it rather than keep
+    /// repeating a result no card is waiting for.
     pub fn set_session_action_result(
         &mut self,
+        target: CompletionTarget,
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
-    ) {
-        if let Some(TranscriptCard::Completion {
+    ) -> bool {
+        use crate::lean::daemon::SessionActionResult::{Failed, MissingInputs, Queued, Succeeded};
+        let Some(index) = self.completion_target_index(&target) else {
+            return false;
+        };
+        let Some(TranscriptCard::Completion {
             actions,
             selected,
             latest_result,
             ..
-        }) = self
-            .cards
-            .iter_mut()
-            .rev()
-            .find(|card| matches!(card, TranscriptCard::Completion { .. }))
-        {
-            *selected = actions
+        }) = self.cards.get_mut(index)
+        else {
+            return false;
+        };
+        *selected = actions
+            .iter()
+            .position(|entry| entry.kind == action)
+            .unwrap_or(*selected);
+        let reported = |entry: &CompletionActionState| {
+            matches!(
+                entry.result,
+                Some(Succeeded { .. } | Failed { .. } | MissingInputs { .. })
+            )
+        };
+        // A late "queued" reply cannot undo an outcome the card reported, and
+        // must not rewrite the summary of what it reported.
+        if matches!(result, Queued { .. })
+            && actions
                 .iter()
-                .position(|entry| entry.kind == action)
-                .unwrap_or(*selected);
-            if let Some(entry) = actions.iter_mut().find(|entry| entry.kind == action) {
-                if matches!(
-                    result,
-                    crate::lean::daemon::SessionActionResult::Queued { .. }
-                ) && matches!(
-                    entry.result,
-                    Some(
-                        crate::lean::daemon::SessionActionResult::Succeeded { .. }
-                            | crate::lean::daemon::SessionActionResult::Failed { .. }
-                            | crate::lean::daemon::SessionActionResult::MissingInputs { .. }
-                    )
-                ) {
-                    return;
-                }
-                entry.result = Some(result.clone());
-            }
-            *latest_result = Some(match result {
-                crate::lean::daemon::SessionActionResult::Queued { .. } => {
-                    "Action queued for the existing session orchestrator.".into()
-                }
-                crate::lean::daemon::SessionActionResult::Succeeded { summary } => summary,
-                crate::lean::daemon::SessionActionResult::Failed { details } => {
-                    format!("Failed: {details}")
-                }
-                crate::lean::daemon::SessionActionResult::MissingInputs { inputs } => {
-                    format!("Missing inputs: {}", inputs.join(", "))
-                }
-            });
+                .any(|entry| entry.kind == action && reported(entry))
+        {
+            return true;
         }
+        if let Some(entry) = actions.iter_mut().find(|entry| entry.kind == action) {
+            entry.result = Some(result.clone());
+        }
+        *latest_result = Some(match result {
+            Queued { .. } => "Action queued for the existing session orchestrator.".into(),
+            Succeeded { summary } => summary,
+            Failed { details } => format!("Failed: {details}"),
+            MissingInputs { inputs } => format!("Missing inputs: {}", inputs.join(", ")),
+        });
+        true
     }
 
     pub fn apply(&mut self, event: &Value) {

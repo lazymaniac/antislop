@@ -164,6 +164,12 @@ pub struct App {
         (String, super::decision_queue::QueueId),
         super::decision_queue::Submit,
     >,
+    /// Which option of a queued decision the user raised with a first click.
+    /// The dock confirms only the option it already highlights, so the raise is
+    /// keyed by conversation and queue item like [`Self::decision_submissions`]:
+    /// it survives a view rebuild, and a decision leaving the queue drops it.
+    pub(super) raised_options:
+        std::collections::HashMap<(String, super::decision_queue::QueueId), usize>,
     /// What this frontend told the user about each conversation's current
     /// session completion, keyed by that completion's arrival sequence:
     /// choosing an action and the outcome of a request that failed before it
@@ -323,6 +329,7 @@ macro_rules! initial_app {
             approval_hidden: std::collections::HashSet::new(),
             decision_inbox: None,
             decision_submissions: Default::default(),
+            raised_options: Default::default(),
             session_action_status: Default::default(),
             graph_filters: None,
             flow_editor: None,

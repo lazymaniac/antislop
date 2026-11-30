@@ -361,19 +361,23 @@ pub(super) fn on_session_action_result(
     let action = payload.get("action").and_then(|value| {
         serde_json::from_value::<crate::lean::daemon::SessionActionKind>(value.clone()).ok()
     });
-    if let Some(TranscriptCard::Completion {
+    // One rule picks the completion card the result belongs to, so an answer
+    // reaches the card that asked for it even after the message the action
+    // itself posted retired that card from the queue. An event that named no
+    // action is read from that card's own cursor.
+    let target = CompletionTarget::Awaiting(
+        action.unwrap_or(crate::lean::daemon::SessionActionKind::CreatePr),
+    );
+    let Some(TranscriptCard::Completion {
         actions, selected, ..
-    }) = view
-        .cards
-        .iter()
-        .rev()
-        .find(|card| matches!(card, TranscriptCard::Completion { .. }))
-    {
-        let action = action
-            .or_else(|| actions.get(*selected).map(|entry| entry.kind))
-            .unwrap_or(crate::lean::daemon::SessionActionKind::CreatePr);
-        view.set_session_action_result(action, result);
-    }
+    }) = view.completion_for(&target)
+    else {
+        return;
+    };
+    let action = action
+        .or_else(|| actions.get(*selected).map(|entry| entry.kind))
+        .unwrap_or(crate::lean::daemon::SessionActionKind::CreatePr);
+    view.set_session_action_result(target, action, result);
 }
 
 pub(super) fn on_session_finalizing(
