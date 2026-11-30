@@ -7,6 +7,7 @@ use crossterm::event::{
     PushKeyboardEnhancementFlags,
 };
 use ratatui::{layout::Rect, style::Style};
+use std::io::IsTerminal;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -15,11 +16,33 @@ pub fn run(options: &Options, client: Client) -> Result<()> {
     let rendering = Rendering::from_environment();
     let mut terminal = ratatui::init();
     enable_capture();
+    app.enhanced_keyboard = enhanced_keyboard();
     let result = run_loop(&mut app, &mut terminal, &received, rendering);
     app.stop_poller.store(true, Ordering::SeqCst);
     disable_capture();
     ratatui::restore();
     result
+}
+
+/// Whether this terminal reports Ctrl+Enter as a chord of its own. The flag
+/// `enable_capture` pushed only pays off where the terminal answers the query
+/// that reports the enhanced keyboard state, and answering it reads a reply from
+/// the keyboard, so the question belongs here: after raw mode and the flag,
+/// before `run_loop` reads an event, and asked once, because a reply arriving
+/// between two keys would change the rule under the user's hands.
+fn enhanced_keyboard() -> bool {
+    keyboard_enhancement(std::io::stdin().is_terminal(), || {
+        crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
+    })
+}
+
+/// The probe as a rule over whether a keyboard is there to be asked and what it
+/// answered, so the rule can be read without one. A keyboard that is not there,
+/// and a terminal that declines the question, record the same degraded answer:
+/// Ctrl+Enter arrives as Ctrl+M, or not at all, so a plain Enter keeps the
+/// draft it was given and the send goes to a chord of its own.
+fn keyboard_enhancement(asked: bool, answer: impl FnOnce() -> bool) -> bool {
+    asked && answer()
 }
 
 struct Rendering {
@@ -170,6 +193,46 @@ mod tests {
     use super::*;
     use crate::lean::tui::{Update, update_channel};
     use std::sync::mpsc;
+
+    /// The startup probe is a rule over whether a keyboard is there to be
+    /// asked and what it answers: asked once, before the event loop reads
+    /// stdin, because a reply landing between two keys would change the rule
+    /// under the user's hands. Every key binding that depends on telling
+    /// Ctrl+Enter from Enter reads the answer through this one function.
+    #[test]
+    fn the_probe_records_degraded_where_the_enhancement_was_not_confirmed() {
+        for (asked, answered, expected) in [
+            // No keyboard to ask: the query is never made, so nothing may be
+            // reported as confirmed.
+            (false, true, false),
+            (false, false, false),
+            // A terminal that declines the question, or answers it with an
+            // error the probe swallows, is degraded in the same way.
+            (true, false, false),
+            // Only a terminal that says yes gets the chord.
+            (true, true, true),
+        ] {
+            let calls = std::cell::Cell::new(0usize);
+            let answer = || {
+                calls.set(calls.get() + 1);
+                answered
+            };
+            assert_eq!(
+                keyboard_enhancement(asked, answer),
+                expected,
+                "the probe recorded {asked:?} {answered:?} wrongly"
+            );
+            assert_eq!(
+                calls.get(),
+                usize::from(asked),
+                "the probe asked a keyboard that was not there, or never asked \
+                 the one that was"
+            );
+        }
+        // A frontend built for a test starts on the enhanced rule, so the
+        // degraded branch is asked for rather than inherited from this process.
+        assert!(App::test_app().enhanced_keyboard);
+    }
 
     /// Run inside a PTY and send Ctrl+Right, Tab, Shift+Tab, Ctrl+Left,
     /// Ctrl+K, Esc, Tab, waiting for each STEP before sending the next key.

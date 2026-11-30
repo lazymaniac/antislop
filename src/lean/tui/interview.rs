@@ -52,7 +52,11 @@ pub struct Form {
     pub sent: bool,
     pub error: Option<String>,
     pub(in crate::lean::tui) choice_areas: Vec<(ratatui::layout::Rect, usize)>,
-    scroll: usize,
+    /// How far this body is scrolled down. `Form` moves it itself, and the
+    /// decision queue pages it through [`Form::scroll_question_rows`] while its
+    /// head holds the page keys, which is why the value is readable across the
+    /// frontend rather than private to this module.
+    pub(in crate::lean::tui) scroll: usize,
     scroll_step: usize,
     manual_scroll: bool,
 }
@@ -116,6 +120,24 @@ mod tests {
 
     fn form() -> Form {
         Form::new(7, serde_json::from_value(serde_json::json!({"id":"scope","context":"This determines delivery time.","question":"Which scope?","options":[{"label":"Small","description":"Earlier delivery"},{"label":"Full","description":"More complete"}]})).unwrap())
+    }
+
+    /// The queue head owns PgUp and PgDn while it waits, and a question is the
+    /// only head with more rows than its head line: those keys page this
+    /// body, by the same step the form's own PgUp and PgDn use, and never the
+    /// transcript behind it.
+    #[test]
+    fn the_queue_head_pages_the_question_it_offers() {
+        let mut form = form();
+        let step = form.scroll_step;
+        assert!(step > 0, "a body with no step cannot be paged");
+        form.scroll_question_rows(true);
+        assert_eq!(form.scroll, step, "PgDn did not page by the form's step");
+        assert!(form.manual_scroll, "a paged body still follows the tail");
+        form.scroll_question_rows(false);
+        assert_eq!(form.scroll, 0, "PgUp did not come back up the body");
+        // Paging never touches what the user was writing.
+        assert!(form.input.text.is_empty());
     }
 
     #[test]

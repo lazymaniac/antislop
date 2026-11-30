@@ -209,13 +209,16 @@ fn append_help_word(current: &mut String, word: &str, width: usize, out: &mut Ve
 
 fn help_chat() -> &'static [&'static str] {
     &[
-        "Enter            send to the displayed recipient",
+        // A decision that waits for an answer owns the keys below until it is
+        // answered, which is the one exception each of these lines carries.
+        "Enter            send to the displayed recipient, or confirm a waiting decision's highlighted choice",
+        "Ctrl+Enter       send while a waiting decision holds Enter",
         "Ctrl+V           attach an image from the system clipboard",
         "Alt+Backspace    remove the latest pending image",
         "@t2 text         message worker t2 (copied in chat)",
         "Alt+Enter, Ctrl+J  newline in draft",
-        "↑/↓              line in draft; sent history at edges",
-        "PgUp/PgDn        scroll conversation",
+        "↑/↓              line in draft; sent history at edges (a waiting decision moves its choice while the draft is empty)",
+        "PgUp/PgDn        scroll conversation (a decision with a body of its own pages that body)",
         SELECTION_HELP,
         "Ctrl+D / Ctrl+U  half page down / up (empty draft)",
         "Ctrl+R           change recipient (including broadcast)",
@@ -376,7 +379,8 @@ fn help_global() -> &'static [&'static str] {
         "Global workflow actions (also available through Ctrl+P):",
         "Ctrl+N / Ctrl+O  new / switch conversation",
         "Ctrl+G / Ctrl+L  project picker / plan",
-        "Ctrl+M / Ctrl+Enter  workflow rigor (Ctrl+M where distinct from Enter)",
+        "Ctrl+M           workflow rigor",
+        "Enter            send chat, or confirm the decision waiting for an answer",
         "F3 / F4 / F5     interview question / plan history / task actions",
         "F6 / F7 / F8     pause-continue / reject plan / configuration",
         "Ctrl+X           cancel running work",

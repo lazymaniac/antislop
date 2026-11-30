@@ -38,6 +38,13 @@ pub struct App {
     pub input_shown: usize,
     pub input_width: usize,
     pub editor_width: usize,
+    /// Whether the terminal answered the enhanced-keyboard query at startup, so
+    /// a Ctrl+Enter reaches the frontend as its own chord. `shell::run` probes
+    /// it once before the event loop reads stdin, and a terminal that does not
+    /// answer is recorded as `false`, which leaves a plain Enter as chat's send
+    /// while a draft is written. A test app starts `true`, so the degraded
+    /// rule has to be asked for rather than inherited.
+    pub enhanced_keyboard: bool,
     /// Lines scrolled up from the bottom of the transcript.
     pub scroll: usize,
     /// The transcript entry a search led to: shown at the top, highlighted
@@ -227,6 +234,7 @@ macro_rules! initial_app {
             input_shown: 0,
             input_width: 80,
             editor_width: 80,
+            enhanced_keyboard: true,
             scroll: 0,
             found: None,
             notice: None,

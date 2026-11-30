@@ -5,9 +5,9 @@ use antislop::lean::{
     daemon::{Client, Request, socket as daemon_socket},
     diff::ReviewerProfile,
     tui::{
-        App, CardProps, Command, Details, DiffView, Editor, Focus, Help, InputBuffer, Kind, Picker,
-        Relations, Scope, Screen, Theme, TranscriptCard, Update, UpdateReceiver, WorkbenchTarget,
-        card,
+        App, CardProps, Command, Details, DiffView, Editor, Focus, Help, InputBuffer, Kind,
+        NavigationFocus, Picker, Relations, Scope, Screen, Theme, TranscriptCard, Update,
+        UpdateReceiver, WorkbenchTarget, card,
         diffview::diff_header_with_reviewer,
         draw_rows,
         editor::{
@@ -2637,6 +2637,80 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
         app.pending_comment.as_ref().unwrap().input.text,
         "comment line1\ncomment line2\ncomment line3"
     );
+
+    // 5. The chat rule a waiting decision adds: it holds Enter, so the draft
+    // goes out on Ctrl+Enter, Alt+Enter keeps its newline, and the dock's own
+    // hint says so rather than promising a send the decision has taken.
+    let mut queued = App::test_app();
+    queued.enhanced_keyboard = true;
+    queued.view.apply(&json!({
+        "seq": 3,
+        "kind": "approval_requested",
+        "payload": {
+            "request": "deploy",
+            "role": "worker:t1",
+            "provider": "codex",
+            "summary": "Deploy to staging",
+            "decider": "user",
+            "options": [
+                {"id": "allow", "label": "Allow", "decision": "allow"},
+                {"id": "deny", "label": "Deny", "decision": "deny"}
+            ]
+        }
+    }));
+    queued.set_focus(Focus::Chat);
+    queued.navigation.focus = NavigationFocus::Composer;
+    queued.input = InputBuffer::with_text("ctrl enter sends");
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| queued.draw(frame)).unwrap();
+    let hint: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        hint.contains("enter confirm") && hint.contains("ctrl enter send"),
+        "the dock did not name the keys a waiting decision leaves to chat: {hint:?}"
+    );
+    assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
+    assert_eq!(
+        queued.pending_send.as_deref(),
+        Some("ctrl enter sends"),
+        "Ctrl+Enter did not send the draft while a decision waited"
+    );
+    assert!(
+        queued.picker.is_none(),
+        "Ctrl+Enter opened a picker instead of sending the draft"
+    );
+
+    // Enter itself is the decision's, so the draft stays exactly where it was.
+    queued.pending_send = None;
+    queued.sending = false;
+    queued.input = InputBuffer::with_text("enter belongs to the decision");
+    assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(
+        queued.pending_send.is_none() && !queued.sending,
+        "Enter sent the draft a waiting decision was holding"
+    );
+    assert_eq!(queued.input.text, "enter belongs to the decision");
+
+    // Alt+Enter is never a confirm, on either surface.
+    assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)));
+    assert_eq!(
+        queued.input.text, "enter belongs to the decision\n",
+        "Alt+Enter confirmed the decision instead of breaking the line"
+    );
+    assert!(queued.pending_send.is_none(), "Alt+Enter sent chat");
+
+    // With nothing queued, Enter is chat's own send again, and the standing
+    // keys come back to the hint.
+    let mut quiet = App::test_app();
+    quiet.set_focus(Focus::Chat);
+    quiet.input = InputBuffer::with_text("enter sends here");
+    assert!(quiet.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert_eq!(quiet.pending_send.as_deref(), Some("enter sends here"));
 }
 
 #[test]
@@ -6141,6 +6215,25 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
             KeyCode::Char(char::from(b'1' + index as u8)),
             KeyModifiers::NONE,
         ));
+        // The queue head owns the digit, so it raises the action shown at that
+        // position instead of posting it: the raise is visible on the card, and
+        // nothing has been asked of the daemon until the confirm.
+        let raised = app
+            .view
+            .cards
+            .iter()
+            .rev()
+            .find_map(|card| match card {
+                TranscriptCard::Completion { selected, .. } => Some(*selected),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(raised, index, "the digit did not raise the action");
+        assert!(
+            matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)),
+            "a raise sent a request the user had not confirmed"
+        );
+        assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
         assert_eq!(
             requests.recv_timeout(Duration::from_secs(3)).unwrap(),
             json!({

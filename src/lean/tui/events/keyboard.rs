@@ -3,6 +3,8 @@ use super::super::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 mod graph_keys;
+#[cfg(test)]
+mod tests;
 
 impl App {
     pub(in crate::lean::tui) fn key_inner(&mut self, key: KeyEvent) -> bool {
@@ -61,6 +63,13 @@ impl App {
         }
         if key.code == KeyCode::Esc && (self.editor.is_some() || self.plan_view.is_some()) {
             return self.route_screen(key).unwrap_or(true);
+        }
+        // The queue head owns the chat keys for as long as it waits, so that it
+        // is asked before the composer and before any navigation shortcut:
+        // every key it leaves to those surfaces keeps its meaning today, and
+        // each key reaches exactly one consumer either way.
+        if let Some(result) = self.route_head_keys(key) {
+            return result;
         }
         if self.navigation.focus == NavigationFocus::Composer
             && self.editor.is_none()
@@ -840,7 +849,10 @@ impl App {
 
     fn route_global_shortcut(&mut self, key: KeyEvent) -> bool {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
-        if control && (key.code == KeyCode::Char('m') || key.code == KeyCode::Enter) {
+        // Ctrl+M is the only route to the rigor picker. Ctrl+Enter belongs to
+        // chat: the queue head takes it when a decision waits, and a terminal
+        // that encodes Ctrl+Enter as Ctrl+M keeps that chord for the picker.
+        if control && key.code == KeyCode::Char('m') {
             self.run_workflow(Command::OpenRigorPicker);
             return true;
         }

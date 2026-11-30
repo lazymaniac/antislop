@@ -2084,6 +2084,7 @@ src
     Answer(E{Choice,Reply,Action})
     Decision(C{id,seq,subject})
      option_count():usize > len
+    HeadKeys(C{confirm,selection})
     QueueId,Subject(E{Approval,Question,Completion})
      Subject: option_answer(option):Option<Answer>
     Submit(E{Idle,Sending,Accepted,Failed})
@@ -2091,7 +2092,11 @@ src
      pending():bool
      error():Option<&str>
      answer():Option<&Answer>
-    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue; live_question():Option<&interview::Form>; submission(id):Submit; prune_decision_submissions() > decision_queue; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; record_session_action(conversation,completion,action,result):Option<u64> > completion_seq; confirm_head_option(option) > decision_queue,len,{option,send_interview}_answer,send_approval_decision,select_session_action; restore_session_action_status(conversation) > set_session_action_result,remove
+    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue; live_question():Option<&interview::Form>; submission(id):Submit; prune_decision_submissions() > decision_queue; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; record_session_action(conversation,completion,action,result):Option<u64> > completion_seq; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,highlight}_head_option,scroll_head_body; question_body_is_shown(form):bool; completion_heads_the_queue():bool > decision_queue; restore_session_action_status(conversation) > set_session_action_result,remove
+    = NONE
+    - Confirmation,HeadSnapshot
+    - HeadSnapshot: confirmable,stepped,named
+    - super::App: pinned_option
    details
     checks
      check_rows(stored):Vec<CheckRow> > obligations,make_check_row
@@ -2513,6 +2518,7 @@ src
     Form(C{event,question,scope_{summary,revision,source_revision,cache},selected,input,visible,sending,sent,error,choice_areas,scroll,scroll_step,manual_scroll})
      key(key):Option<String> > key_global,insert_char,navigate_choice,submit_or_insert_newline,edit_key,insert_character
      scroll_by(down,lines)
+     scroll_question_rows(down) > scroll_by
      draw(frame,screen,theme) > draw_layout
      draw_inline(frame,screen,theme,compact) > draw_layout
      new(event,question):Self
@@ -2667,14 +2673,14 @@ src
      panel_wrap_width(area):usize > panel_editor_area
      Panel(C{title,status,lines,focused,cursor})
     direction
-     draw(app,frame,theme,head) ~157 > claimed,extension_height,areas,draw_extension,editing,direction,raised,Theme.{fit,clean,dim,chrome},accent,visual_text_lines
+     draw(app,frame,theme,head) ~163 > claimed,extension_height,areas,draw_extension,editing,direction,raised,Theme.{fit,clean,dim,chrome},accent,visual_text_lines
      footer_height(app,viewport,head):u16 > interview_visible,editing,extension_height
-     keybar(app,frame,area,theme,head):bool > claimed,paint_head_line,editing
+     keybar(app,frame,area,theme,head):bool ~65 > claimed,paint_head_line,editing
      paint_head_line(frame,area,head,theme) > head_line,Theme.decision
      reserve_head_row(area,queued):(Rect,Rect)
      Action(E{Highlight,Answer,Review,Plan})
-     Head(C{waiting,raised,option,rows,question_body,scope_summary})
-      docked(app):Option<Self> ~101 > Offering,verbatim,Text.chrome,Row
+     Head(C{waiting,raised,option,rows,question_body,scope_summary,keys,failure})
+      docked(app):Option<Self> ~108 > Offering,verbatim,Text.chrome,Row
      - Text,Mark,painted,completion_option,paint_row
      - Text: filled
     overlays
@@ -2778,8 +2784,8 @@ src
     - VisibleGrapheme,PinnedSelection,is_double_click
     - VisibleGrapheme: document_position,contains
    shell
-    run(options,client):Result<()> > initialize,from_environment,enable_capture,run_loop,store,disable_capture
-    - Rendering,RawMode,apply_pending,{advance,draw}_frame,copy_clipboard,handle_events,dispatch_event
+    run(options,client):Result<()> > initialize,from_environment,enable_capture,enhanced_keyboard,run_loop,store,disable_capture
+    - Rendering,RawMode,keyboard_enhancement,apply_pending,{advance,draw}_frame,copy_clipboard,handle_events,dispatch_event
     - RawMode: drop
    state
     update_delivery
@@ -2789,7 +2795,7 @@ src
     update_records
      - {save,apply_saved}_config
    state.rs
-    App(C{native_views,workbench_sessions,workbench_sessions_{request_id,inflight,pending,after,fetch_after},conversations_request_id,conversation_deletions,plan_history,graph_layout_cache,transcript_layout,text_{selection,area,origin},pending_clipboard,config_{editor,drafts},agent_drafts,client,project,conversation,generation,stop_poller,tick,view,interview_forms,input,input_{shown,width},editor_width,scroll,found,notice,updates,result_fetch,navigation,navigation_revision,send_navigation,selected,relations,offset,details,diff,plan_view,editor,picker,rigor_recommendations_shown,help,help_scroll,terminal_area,history,history_{path,index,draft,draft_cursor,draft_preferred_col,item_cursors},sending,sending_comment,pending_{send,comment},{send,comment,diff,task}_request_id,failed_send,image_drafts,send_{images,operation_keys},failed_comment,{conversation,comment}_drafts,{comment,send}_operations,observer,comment_draft_cursors,conversation_{states,projects},graph_{scope,visibility_exception,revealed,collapsed,grouping,expanded},animate_graph,graph_{anim,anim_anchor,tab,inspector_visible},chrome_keys,workbench_tabs,direction_{actions,area,input_area,choices},inspector_{hits,messages},graph_card_{scroll,area},{detail,diff}_states,{details_scroll,workbench,details_query}_memory,{graph,now}_area,now_click_targets,phase_action_{area,command},chat_area,workbench_{areas,dragging},graph_viewport,unblock,recovery_consent,approval,approval_hidden,decision_{inbox,submissions},raised_options,session_action_status,graph_filters,flow_editor,graph_link_source,projects,active_project,new_conversation_request_id,deleted_conversations})
+    App(C{native_views,workbench_sessions,workbench_sessions_{request_id,inflight,pending,after,fetch_after},conversations_request_id,conversation_deletions,plan_history,graph_layout_cache,transcript_layout,text_{selection,area,origin},pending_clipboard,config_{editor,drafts},agent_drafts,client,project,conversation,generation,stop_poller,tick,view,interview_forms,input,input_{shown,width},editor_width,enhanced_keyboard,scroll,found,notice,updates,result_fetch,navigation,navigation_revision,send_navigation,selected,relations,offset,details,diff,plan_view,editor,picker,rigor_recommendations_shown,help,help_scroll,terminal_area,history,history_{path,index,draft,draft_cursor,draft_preferred_col,item_cursors},sending,sending_comment,pending_{send,comment},{send,comment,diff,task}_request_id,failed_send,image_drafts,send_{images,operation_keys},failed_comment,{conversation,comment}_drafts,{comment,send}_operations,observer,comment_draft_cursors,conversation_{states,projects},graph_{scope,visibility_exception,revealed,collapsed,grouping,expanded},animate_graph,graph_{anim,anim_anchor,tab,inspector_visible},chrome_keys,workbench_tabs,direction_{actions,area,input_area,choices},inspector_{hits,messages},graph_card_{scroll,area},{detail,diff}_states,{details_scroll,workbench,details_query}_memory,{graph,now}_area,now_click_targets,phase_action_{area,command},chat_area,workbench_{areas,dragging},graph_viewport,unblock,recovery_consent,approval,approval_hidden,decision_{inbox,submissions},raised_options,session_action_status,graph_filters,flow_editor,graph_link_source,projects,active_project,new_conversation_request_id,deleted_conversations})
      open_unblock(named) > agent_key,audit_retryable,auditor,targets_orchestrator,orchestrator,unblock_task,Unblock.new
      unblock_choice(state,choice) > open_unblock_note,start_unblock_recovery
      run_workflow(command) ~40 > open_{interview_answer,plan_history,current_plan},reject_plan,resume_plan,request_cancel,set_paused,open_{config,unblock},show_pending_approvals,take_control,new_conversation,{open_conversation,open_projects}_picker,apply_rigor_team,rigor,open_flow_{edit,add_dependent,split},toggle_flow_hold,open_{flow_retire,live_steer},accept_plan,trigger_direct_execute,toggle_flow_link
@@ -2873,7 +2879,7 @@ src
      graph_for_key():Graph > new_with_expanded
      toggle_focus() > cycle_work_stage,set_focus
      route_graph(key):bool > graph_{command,key}
-     key_inner(key):bool ~116 > route_native_or_history,sync_{approval,rigor_recommendation},input_owner,route_{overlays,decision_inbox},show_help,route_{screen,selection_and_config,exit,interview},{details,chat}_key,route_{workbench_navigation,navigation_escape,frontend_shortcut,global_shortcut,base_layout}
+     key_inner(key):bool ~123 > route_native_or_history,sync_{approval,rigor_recommendation},input_owner,route_{overlays,decision_inbox},show_help,route_{screen,selection_and_config,exit,interview},details_key,route_head_keys,chat_key,route_{workbench_navigation,navigation_escape,frontend_shortcut,global_shortcut,base_layout}
      workbench_step_agent(down) ~46 > sidebar,open_details
      workbench_select_tab(next):bool ~48 > open_diff,fetch_workbench_sessions
      paste(text) > paste_native_or_overlay,sync_interview,paste_{form,details},chat_paste_enabled,attach_dropped_images,paste_picker_editor_or_chat
@@ -2885,7 +2891,7 @@ src
      recall_history(older) > save_history_cursor,history_target,restore_history_input
      load_history(state) > history.load
      record_history(text) > len,remove,history.append
-     chat_key(key):bool ~40 > select_session_action,paste_clipboard_image,remove_last_image_attachment,chat_escape,move_home,chat_history_or_resume,run_workflow,chat_{buffer_end,up,down}
+     chat_key(key):bool ~50 > completion_heads_the_queue,select_session_action,paste_clipboard_image,remove_last_image_attachment,chat_escape,move_home,chat_history_or_resume,run_workflow,chat_{buffer_end,up,down}
      chat_escape() > restored_buffer
      editor_key(key) > save_comment_draft,submit_comment,move_{up,down}
      input_owner(kind):InputOwner ~57 > interview_visible
@@ -3431,7 +3437,7 @@ work/visualizations
      verdicts_and_bounds:*verdict
    tui
     capture
-    tests
+    tests:*raised
     theme_modes_tests
     app
      pointer
@@ -3510,6 +3516,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 191,483 LOC · input 1,778,560 · output 53,331 tokens · state dd430c7e57d6 · targets AGENTS.md
+· 192,923 LOC · input 1,794,899 · output 53,456 tokens · state d780fbbe721c · targets AGENTS.md
 ```
 <!-- hologram:end -->

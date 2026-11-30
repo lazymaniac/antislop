@@ -2037,17 +2037,36 @@ fn ctrl_m_opens_workflow_rigor_picker_from_chat_and_graph() {
 }
 
 #[test]
-fn ctrl_enter_opens_workflow_rigor_picker_for_terminals_that_encode_ctrl_m_as_enter() {
+fn ctrl_enter_sends_chat_where_ctrl_m_keeps_the_workflow_rigor_picker() {
+    // The dock splits confirm and send between Enter and Ctrl+Enter, so the
+    // chord that opens the rigor picker has to be the one the keyboard
+    // distinction cannot take: Ctrl+M, which no terminal reports as Enter.
     let mut app = test_app();
     app.set_focus(Focus::Graph);
-    let key = event::KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+    let enter = event::KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
 
-    assert!(app.key(key));
+    assert!(app.key(enter));
+    assert!(app.picker.is_none(), "Ctrl+Enter still opened a picker");
+
+    app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
+    app.input = InputBuffer::with_text("send this, do not open a picker");
+    assert!(app.key(enter));
+    assert!(app.picker.is_none(), "Ctrl+Enter still opened a picker");
+    assert_eq!(
+        app.pending_send.as_deref(),
+        Some("send this, do not open a picker")
+    );
+    assert!(app.graph_expanded.is_none());
+
+    // Ctrl+M answers for every terminal, including the composer that owns the
+    // draft the send above took.
+    app.navigation.focus = NavigationFocus::Chat;
+    assert!(app.key(key_ctrl('m')));
     assert!(matches!(
         app.picker.as_ref().map(|picker| picker.kind),
         Some(Kind::Rigor)
     ));
-    assert!(app.graph_expanded.is_none());
 }
 
 #[test]
@@ -5358,5 +5377,77 @@ fn merged_scope_dock_scroll_and_click_resume_after_help() {
     assert_eq!(app.offset, offset);
     assert_eq!(app.input.text, "session draft 👩‍💻 é");
 }
+/// Which option of the queued decision `id` the frontend has raised as the one
+/// a confirm posts, which is the option the dock highlights: the same record
+/// the dock reads, since a head nobody moved keeps the answer it arrived with.
+pub(in crate::lean::tui) fn raised(app: &App, id: &decision_queue::QueueId) -> usize {
+    app.raised_options
+        .get(&(app.conversation.clone(), id.clone()))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// The chat surface with one CLI approval waiting as the head of the decision
+/// queue: the two options a dialog offers, nothing written to send, and the
+/// focus the queue's rule reads.
+pub(in crate::lean::tui) fn chat_app_with_a_queued_approval() -> App {
+    let mut app = test_app();
+    app.set_focus(Focus::Chat);
+    app.view.apply(&serde_json::json!({
+        "seq": 3,
+        "kind": "approval_requested",
+        "payload": {
+            "request": "capture",
+            "role": "worker:t1",
+            "provider": "codex",
+            "summary": "Run the capture check",
+            "decider": "user",
+            "options": [
+                {"id": "allow", "label": "Allow", "decision": "allow_once"},
+                {"id": "deny", "label": "Deny", "decision": "deny"}
+            ]
+        }
+    }));
+    app
+}
+
+/// The chat surface with a session completion at the head of the queue instead
+/// of a dialog: the actions the daemon's completion event offers, in the order
+/// it offers them, so a digit names the action the dock shows beside it. A
+/// completion queued behind another decision is the subject of
+/// `a_digit_behind_the_head_is_text_and_not_an_action`.
+pub(in crate::lean::tui) fn chat_app_with_a_queued_completion() -> App {
+    let mut app = test_app();
+    app.set_focus(Focus::Chat);
+    app.view.apply(&serde_json::json!({
+        "seq": 9,
+        "kind": "session_completed",
+        "payload": {"branch": "session/demo",
+                    "summary": "The work is committed on the session branch."}
+    }));
+    app
+}
+
+/// The interview-question event a queue question head is built from, at the
+/// sequence that queues it.
+pub(in crate::lean::tui) fn interview_question_event(seq: u64) -> serde_json::Value {
+    serde_json::json!({"seq": seq, "kind": "interview_question",
+        "payload": {"id": "scope", "context": "Confirm the work scope.",
+            "question": "Which scope should the team take?",
+            "options": [{"label": "Queue only"}, {"label": "Queue and render"}]}})
+}
+
+/// The chat surface with an interview question waiting as the head of the
+/// decision queue: its form exists and has not been answered, and it is not on
+/// screen, so the head's keys are held by the queue's rule rather than by the
+/// form's own keyboard.
+pub(in crate::lean::tui) fn chat_app_with_a_queued_question() -> App {
+    let mut app = test_app();
+    app.set_focus(Focus::Chat);
+    app.view.apply(&interview_question_event(5));
+    app.sync_interview();
+    app
+}
+
 #[path = "tests/workbench_regressions.rs"]
 mod workbench_regressions;

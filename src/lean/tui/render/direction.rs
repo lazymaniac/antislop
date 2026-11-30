@@ -1,5 +1,5 @@
 //! One bottom dock for direction, editing, questions and contextual actions.
-use super::super::decision_queue::Subject;
+use super::super::decision_queue::{HeadKeys, Subject};
 use super::super::sanitize::sanitize_bounded;
 use super::super::*;
 
@@ -146,6 +146,16 @@ pub(in crate::lean::tui) struct Head {
     /// That answer surface is the scope-confirmation summary, which reproduces
     /// a whole paragraph and so asks for more rows than an option list needs.
     scope_summary: bool,
+    /// What this head claims of the chat surface's keys, read from the same
+    /// state the keyboard applies them from. The hint below names these, so it
+    /// can never promise a key the head left with the composer, and a frame
+    /// reads the queue once for the head rather than once per surface that
+    /// asks.
+    keys: HeadKeys,
+    /// The raw failure that keeps this head unanswered, as the daemon wrote it.
+    /// The status line shows it ahead of the chat notice, so the reason a retry
+    /// is needed is the daemon's own words; resolved with the head itself.
+    failure: Option<String>,
 }
 
 /// The row that offers a typed reply instead of one of the question's options.
@@ -210,11 +220,13 @@ impl Head {
             Subject::Completion(_) => return None,
         };
         // A question's expanded form paints the body, and a scope-confirmation
-        // summary is one whether or not the form was opened for it.
+        // summary is one whether or not the form was opened for it. Which of
+        // them asks for the rows is the dock's own count; whether the body is
+        // shown at all is the one rule the head's PgUp/PgDn page by.
         let scope_summary = matches!(head.subject, Subject::Question(_))
             && app.view.scope_confirmation_summary.is_some();
         let question_body = match head.subject {
-            Subject::Question(form) => form.visible || scope_summary,
+            Subject::Question(form) => app.question_body_is_shown(form),
             _ => false,
         };
         let Offering { detail, options } = offering;
@@ -255,6 +267,11 @@ impl Head {
             rows,
             question_body,
             scope_summary,
+            // What the head claims of the chat keys, and the failure that keeps
+            // it waiting: both read here, with the queue already built, so
+            // neither the key hint nor the status line asks the queue again.
+            keys: app.head_keys(),
+            failure: app.submission(&head.id).error().map(str::to_owned),
         })
     }
 }
@@ -371,11 +388,38 @@ pub(super) fn keybar(
     if !editing(app) {
         return false;
     }
+    let claim = head.map_or(HeadKeys::NONE, |head| head.keys);
     let keys = if app.interview_visible() {
         vec![
             ("enter answer", KeyCode::Enter, KeyModifiers::NONE),
             ("tab choices", KeyCode::Tab, KeyModifiers::NONE),
             ("PgDn review", KeyCode::PageDown, KeyModifiers::NONE),
+            ("esc back", KeyCode::Esc, KeyModifiers::NONE),
+            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
+        ]
+    } else if claim.confirm {
+        // A queued decision holds Enter, so the hint says what the keys do now
+        // rather than promising a send the head has taken. The send keeps a
+        // chord of its own only where the terminal can tell it from Enter;
+        // where it cannot, the draft goes with Ctrl+S.
+        let send = if app.enhanced_keyboard {
+            ("ctrl enter send", KeyCode::Enter, KeyModifiers::CONTROL)
+        } else {
+            ("ctrl s send", KeyCode::Char('s'), KeyModifiers::CONTROL)
+        };
+        // The head does not hold every key while a draft is written: the keys
+        // that name or move a highlighted option stay with the composer, so the
+        // hint names the one the head really has rather than promising a Tab
+        // the composer was given.
+        let choice = if claim.selection {
+            ("tab choice", KeyCode::Tab, KeyModifiers::NONE)
+        } else {
+            ("alt enter newline", KeyCode::Enter, KeyModifiers::ALT)
+        };
+        vec![
+            ("enter confirm", KeyCode::Enter, KeyModifiers::NONE),
+            send,
+            choice,
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
             ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
         ]
@@ -517,20 +561,26 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             .unwrap_or(ORCHESTRATOR)
             .to_owned();
         let images = app.image_drafts.get(&app.conversation).map_or(0, Vec::len);
+        // A failure that keeps the queue head unanswered outranks the chat
+        // notice: the dock is asking the user to answer that decision, so it
+        // says why the last answer did not land. The head carries it already,
+        // resolved with the queue this frame read.
+        let status = head
+            .and_then(|head| head.failure.clone())
+            .or_else(|| app.failed_send.clone())
+            .or_else(|| app.notice.clone())
+            .unwrap_or_else(|| {
+                if images > 0 {
+                    format!("{images} images attached")
+                } else {
+                    String::new()
+                }
+            });
         (
             app.input.clone(),
             recipient,
             app.navigation.session_delivery.name().to_owned(),
-            app.failed_send
-                .clone()
-                .or_else(|| app.notice.clone())
-                .unwrap_or_else(|| {
-                    if images > 0 {
-                        format!("{images} images attached")
-                    } else {
-                        String::new()
-                    }
-                }),
+            status,
         )
     };
     frame.render_widget(Block::default().style(theme.raised()), input_area);
@@ -851,6 +901,8 @@ mod tests {
             }],
             question_body: false,
             scope_summary: false,
+            keys: HeadKeys::NONE,
+            failure: None,
         };
         for (color, ascii) in [(true, false), (false, true)] {
             let theme = Theme::new(color, ascii);
@@ -895,6 +947,8 @@ mod tests {
             rows: vec![],
             question_body: false,
             scope_summary: false,
+            keys: HeadKeys::NONE,
+            failure: None,
         };
         let ascii = Theme::new(false, true);
         let narrow = head_line(&head, 10, &ascii);
@@ -955,6 +1009,178 @@ mod tests {
             .map(|row| super::painted(&row.label, width as usize, &theme))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// The dock's key hint is the only place the frontend states who owns
+    /// Enter, so it has to name the rule the queue applies rather than the one
+    /// the keyboard was written for: a waiting head holds the key and posts the
+    /// option it highlights, the send keeps a chord of its own only where the
+    /// terminal can tell that chord from Enter, the keys the head leaves to a
+    /// draft are named as the draft's own, and the standing keys come back the
+    /// moment nothing waits.
+    #[test]
+    fn the_key_hint_names_the_rule_the_gate_applies() {
+        let theme = Theme::from_env();
+        // The rules differ only in the keys they name, so the pairs read as
+        // strings cannot tell them apart: the labels the rows carry decide, and
+        // the rows are the only place any of these rules appears.
+        for (enhanced, draft, confirm, send, choice) in [
+            (true, "", true, "ctrl enter send", "tab choice"),
+            (false, "", true, "ctrl s send", "tab choice"),
+            // A draft the head may confirm because the send has a chord of its
+            // own still keeps the keys that edit it, so the hint names the
+            // newline rather than promise a Tab the composer was given.
+            (
+                true,
+                "a draft waiting for its send",
+                true,
+                "ctrl enter send",
+                "alt enter newline",
+            ),
+            // Written text is a send the head may not make, and without the
+            // enhancement it has no chord of its own: the draft keeps Enter.
+            (
+                false,
+                "a draft waiting for its send",
+                false,
+                "",
+                "alt enter newline",
+            ),
+        ] {
+            let mut app = app_with(&[approval(3, "run", "Run the capture check")]);
+            app.enhanced_keyboard = enhanced;
+            app.set_focus(Focus::Chat);
+            app.navigation.focus = NavigationFocus::Composer;
+            if !draft.is_empty() {
+                app.input = InputBuffer::with_text(draft);
+            }
+            let screen = painted(&draw(&mut app, 100, 30, &theme));
+            let rule = if confirm {
+                "enter confirm"
+            } else {
+                "enter send"
+            };
+            assert!(
+                screen.contains(&theme.chrome(rule)),
+                "the hint named no Enter for a head at {enhanced} with {draft:?}: \
+                 {screen:?}"
+            );
+            if confirm {
+                assert!(
+                    screen.contains(&theme.chrome(send)),
+                    "the hint named no way to send at {enhanced} with {draft:?}: \
+                     {screen:?}"
+                );
+                assert!(
+                    screen.contains(&theme.chrome(choice)),
+                    "the hint forgot the key {choice:?} the head left alone at \
+                     {enhanced} with {draft:?}: {screen:?}"
+                );
+                for delegated in ["ctrl r recipient", "ctrl t mode"] {
+                    assert!(
+                        !screen.contains(&theme.chrome(delegated)),
+                        "the head's hint still promised chat's {delegated:?} key: \
+                         {screen:?}"
+                    );
+                }
+            } else {
+                assert!(
+                    screen.contains(&theme.chrome("alt enter newline")),
+                    "the draft's own hint lost its newline: {screen:?}"
+                );
+                assert!(
+                    !screen.contains(&theme.chrome("enter confirm")),
+                    "a draft the head cannot confirm still promised its confirm: \
+                     {screen:?}"
+                );
+            }
+            // A Tab the head was given is never promised while the keyboard
+            // left it to the composer, and the reverse holds too.
+            assert_eq!(
+                screen.contains(&theme.chrome("tab choice")),
+                choice == "tab choice",
+                "the hint named a highlight the gate left elsewhere at {enhanced} \
+                 with {draft:?}: {screen:?}"
+            );
+            for standing in ["esc back", "F1 help"] {
+                assert!(
+                    screen.contains(&theme.chrome(standing)),
+                    "the rule lost the key {standing:?} has always had: {screen:?}"
+                );
+            }
+            // The rule the hint paints is the one the head itself carries, so
+            // the keyboard and the dock can never disagree about a key.
+            let keys = Head::docked(&app).expect("the decision is queued").keys;
+            assert_eq!(
+                (keys.confirm, keys.selection),
+                (confirm, choice == "tab choice"),
+                "the hint and the gate disagreed at {enhanced} with {draft:?}"
+            );
+        }
+        // With nothing queued the standing keys come back, and the head's rule
+        // names nothing at all.
+        let mut idle = App::test_app();
+        idle.set_focus(Focus::Chat);
+        idle.navigation.focus = NavigationFocus::Composer;
+        let screen = painted(&draw(&mut idle, 100, 30, &theme));
+        assert!(
+            screen.contains(&theme.chrome("enter send")),
+            "an empty queue did not give Enter back to chat: {screen:?}"
+        );
+        assert!(
+            !screen.contains(&theme.chrome("enter confirm")),
+            "a hint named a head that was never queued: {screen:?}"
+        );
+        assert_eq!(
+            Head::docked(&idle).map_or(HeadKeys::NONE, |head| head.keys),
+            HeadKeys::NONE,
+            "a queue with nothing in it still claimed a key: {screen:?}"
+        );
+    }
+
+    /// A daemon's own words are the reason a retry is needed, so the head
+    /// carries them to the status line with the rest of the frame's reading of
+    /// the queue: ahead of the chat notice, and without asking the queue again.
+    #[test]
+    fn a_failed_answer_reaches_the_status_line_as_the_daemon_wrote_it() {
+        let mut app = app_with(&[approval(3, "run", "Run the capture check")]);
+        app.set_focus(Focus::Chat);
+        app.navigation.focus = NavigationFocus::Composer;
+        let dialog = QueueId::Approval("run".into());
+        assert_eq!(app.decision_queue()[0].id, dialog);
+        // Answer it, then let the daemon fail that answer, and give chat a
+        // notice of its own the head's failure has to outrank.
+        app.confirm_head_option(0);
+        let operation = match app.submission(&dialog) {
+            Submit::Sending { operation_id, .. } => operation_id,
+            other => panic!("a confirm posted nothing: {other:?}"),
+        };
+        app.notice = Some("2 images attached".into());
+        app.apply_approval_result(crate::lean::tui::Update::ApprovalResult {
+            conversation: app.conversation.clone(),
+            request: "run".into(),
+            operation_id: operation,
+            result: Err("socket closed".into()),
+        });
+        // The decision stays at the head while its answer waits, which is what
+        // gives the dock a head to carry those words on.
+        assert_eq!(app.decision_queue()[0].id, dialog);
+        let head = Head::docked(&app).expect("the dialog still waits at the head");
+        assert_eq!(
+            head.failure.as_deref(),
+            Some("socket closed"),
+            "the raw failure is what the head has to carry"
+        );
+        let theme = Theme::from_env();
+        let screen = painted(&draw(&mut app, 100, 30, &theme));
+        assert!(
+            screen.contains("socket closed"),
+            "the status line hid the daemon's own reason: {screen:?}"
+        );
+        assert!(
+            !screen.contains("2 images attached"),
+            "the chat notice outranked the failure it has to yield to: {screen:?}"
+        );
     }
 
     /// A completion that has already reported something says so on its row, in

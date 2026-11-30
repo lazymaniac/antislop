@@ -7,8 +7,14 @@
 //! event that queued it. No arrival log, cursor or age is kept per item — an
 //! escalated approval is re-stamped to the escalation event, and an elapsed
 //! time would then disagree with the position that re-stamping produced.
+//!
+//! The head also owns the chat surface's keys for as long as it waits, which is
+//! what keeps one key reaching exactly one consumer: see [`App::route_head_keys`]
+//! for the split and [`App::head_keys`] for the rule the dock names in its key
+//! hint.
 
-use super::{interview, view};
+use super::{Focus, NavigationFocus, interview, view};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// Which decision a queue slot or a submit state refers to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -145,6 +151,91 @@ impl Subject<'_> {
                 .map(|action| Answer::Action(action.kind)),
             Self::Completion(_) => None,
         }
+    }
+}
+
+/// Where the answer to one queue head goes, and what it says: the head read off
+/// the queue as owned data, because the queue borrows the view that answering
+/// changes.
+enum Confirmation {
+    /// Answer this CLI approval dialog with this option id.
+    Approval { request: String, choice: String },
+    /// Answer this interview or scope question with this text.
+    Question { answer: String },
+    /// Choose this action of the session's active completion.
+    Completion { index: usize },
+    /// Raise the option that asks the user to write the answer, and open the
+    /// surface that collects it, because no option of a question carries text
+    /// the user has not typed yet.
+    OpenAnswer { event: u64, option: usize },
+}
+
+/// How far the queue head reaches into the chat surface's keys, read from the
+/// state that decides it so that the dock's hint and the keyboard apply one
+/// rule rather than two that can drift apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::lean::tui) struct HeadKeys {
+    /// Whether a plain Enter confirms the head instead of sending chat.
+    pub(in crate::lean::tui) confirm: bool,
+    /// Whether the keys that name or move a highlighted option — the arrows,
+    /// the tabs, the digits and the page keys — belong to the head.
+    pub(in crate::lean::tui) selection: bool,
+}
+
+impl HeadKeys {
+    /// The claim of a surface no decision holds: nothing, so every key keeps
+    /// the meaning the chat surface gives it.
+    pub(in crate::lean::tui) const NONE: Self = Self {
+        confirm: false,
+        selection: false,
+    };
+}
+
+/// The queue head as far as one keystroke needs it: which decision waits,
+/// how many options it offers, which one the dock highlights now, and what
+/// that lets it claim of the chat keys. `None` while nothing waits at the
+/// head, or while another surface holds the keys. Reading the queue once for
+/// the whole key is what keeps the rule a key is tested against from
+/// disagreeing with the option that key names.
+struct HeadSnapshot {
+    id: QueueId,
+    options: usize,
+    raised: usize,
+    keys: HeadKeys,
+    /// The event that queued this head's own painted body, when the dock paints
+    /// one under it. Only a question's does, and only while its answer surface
+    /// or scope summary is on screen; `None` for every other head, including a
+    /// question that waits behind one, whose rows the dock never shows.
+    body: Option<u64>,
+}
+
+impl HeadSnapshot {
+    /// The option a confirm posts for this head, or `None` while it offers
+    /// nothing to confirm at all.
+    fn confirmable(&self) -> Option<usize> {
+        (self.options > 0).then_some(self.raised)
+    }
+
+    /// The option an arrow or tab step names from the one highlighted now, or
+    /// `None` where the list has no further option to move to. At either end
+    /// of the list the head cannot answer the key, so the key keeps the
+    /// meaning the chat surface gives it — a head already at its first option
+    /// never swallows the history recall an Up performs, and one already at
+    /// its last never swallows the restore a Down performs.
+    fn stepped(&self, backwards: bool) -> Option<usize> {
+        let option = if backwards {
+            self.raised.saturating_sub(1)
+        } else {
+            self.raised + 1
+        };
+        (option < self.options && option != self.raised).then_some(option)
+    }
+
+    /// The option a `1`-`9` digit names, or `None` where it counts past the
+    /// options this head offers and so is the chat text it has always been.
+    fn named(&self, digit: char) -> Option<usize> {
+        let option = usize::from(digit as u8 - b'1');
+        (option < self.options).then_some(option)
     }
 }
 
@@ -327,48 +418,280 @@ impl super::App {
     }
 
     /// Send the answer that confirms `option` of the queue head. The dock calls
-    /// this only for the option it already highlights, so the click that first
-    /// raised an option never gets here. A question's own-answer option opens
-    /// the answer surface instead of sending: until the user types there is no
-    /// answer to confirm. An approval keeps its own guard, because the dock
-    /// repaints its confirm row until the daemon resolves the dialog.
+    /// this for the row the user clicked and the keyboard step for the option it
+    /// already highlights, so a click and a key post the same answer. A question's
+    /// own-answer option opens the answer surface instead of sending: until the
+    /// user types there is no answer to confirm. An approval keeps its own
+    /// guard, because the dock repaints its confirm row until the daemon
+    /// resolves the dialog.
     pub(in crate::lean::tui) fn confirm_head_option(&mut self, option: usize) {
-        let Some(head) = self.decision_queue().into_iter().next() else {
+        let Some(confirmation) = self.head_confirmation(option) else {
             return;
         };
-        match head.subject {
-            Subject::Question(form) => {
-                let (event, own) = (form.event, option == form.question.options.len());
-                if own {
-                    if let Some(form) = self
-                        .interview_forms
-                        .get_mut(&self.conversation)
-                        .filter(|form| form.event == event)
-                    {
-                        form.selected = option;
-                        form.visible = true;
-                    }
-                    return;
-                }
-                let Some(Answer::Reply(answer)) = head.subject.option_answer(option) else {
-                    return;
-                };
-                self.send_interview_answer(answer);
+        self.apply_confirmation(confirmation);
+    }
+
+    /// What answering `option` of the queue head amounts to: where the answer
+    /// goes and what it says, or `None` while no head waits or offers that
+    /// option. Where a send is in flight or has failed the head answers with
+    /// the option that send pinned, which is the option the dock still
+    /// highlights unless a later step moved it: the daemon repeats an approval
+    /// answer only while the choice and the answerer match the first attempt,
+    /// so re-deriving the answer from a highlight the user has since moved
+    /// would post a second, different answer. Read off the queue before any
+    /// effect, because the queue borrows the view that answering changes.
+    fn head_confirmation(&self, option: usize) -> Option<Confirmation> {
+        let head = self.decision_queue().into_iter().next()?;
+        let option = self.pinned_option(&head).unwrap_or(option);
+        match (&head.id, head.subject) {
+            // The dialog answers with one of its own option ids. The daemon
+            // rejects free text here, which is why a reply the user typed never
+            // reaches this arm.
+            (QueueId::Approval(request), Subject::Approval(approval)) => {
+                let choice = approval.options.get(option).map(|(id, ..)| id.clone())?;
+                Some(Confirmation::Approval {
+                    request: (*request).clone(),
+                    choice,
+                })
             }
-            Subject::Approval(approval) => {
-                let (request, choice) = (
-                    approval.request.clone(),
-                    approval.options.get(option).map(|(id, ..)| id.clone()),
-                );
-                let Some(choice) = choice else { return };
+            // A question answers with an option label, or opens the surface that
+            // collects a typed reply when its own-answer row is the one raised:
+            // there is nothing to send until the user writes one.
+            (QueueId::Question(event), Subject::Question(form)) => {
+                if option == form.question.options.len() {
+                    return Some(Confirmation::OpenAnswer {
+                        event: *event,
+                        option,
+                    });
+                }
+                let answer = form.question.options.get(option)?.label.clone();
+                Some(Confirmation::Question { answer })
+            }
+            // A session action names itself, and the completion that offered it
+            // still has to be offering it.
+            (QueueId::Completion, Subject::Completion(card)) => {
+                let view::TranscriptCard::Completion { actions, .. } = card else {
+                    // The queue offers a completion card as a decision and
+                    // nothing else, so any other card was withdrawn between the
+                    // queue being built and this answer.
+                    return None;
+                };
+                (option < actions.len()).then_some(Confirmation::Completion { index: option })
+            }
+            // A queue slot always names its own kind of decision, so an answer
+            // meant for another kind has no head here to answer.
+            _ => None,
+        }
+    }
+
+    /// The option whose answer this head has already been sent: the pinned
+    /// answer, compared against the answers the head offers. `None` while
+    /// nothing is pinned, or while the pinned answer names an option the head no
+    /// longer offers — a re-published dialog or a rebuilt card — where the
+    /// option in front of the user answers instead.
+    fn pinned_option(&self, head: &Decision<'_>) -> Option<usize> {
+        let submission = self.submission(&head.id);
+        let pinned = submission.answer()?;
+        (0..head.option_count())
+            .find(|option| head.subject.option_answer(*option).as_ref() == Some(pinned))
+    }
+
+    /// Post one decision's answer. The decision still has to be waiting: the
+    /// daemon may have settled it, or the completion may have withdrawn itself,
+    /// between the highlight and the confirm.
+    fn apply_confirmation(&mut self, confirmation: Confirmation) {
+        match confirmation {
+            Confirmation::Approval { request, choice } => {
                 self.send_approval_decision(request, &choice);
             }
-            Subject::Completion(_) => {
-                if !self.select_session_action(option) {
+            Confirmation::Question { answer } => self.send_interview_answer(answer),
+            Confirmation::Completion { index } => {
+                if !self.select_session_action(index) {
                     self.notice = Some("That completion no longer waits for a choice.".into());
                 }
             }
+            Confirmation::OpenAnswer { event, option } => {
+                if let Some(form) = self
+                    .interview_forms
+                    .get_mut(&self.conversation)
+                    .filter(|form| form.event == event)
+                {
+                    form.selected = option;
+                    form.visible = true;
+                }
+            }
         }
+    }
+
+    /// The chat surface the queue head may hold, and nothing else: the graph,
+    /// the workbench panes and the attached CLI, the agent composer, the plan
+    /// review and an open comment editor each keep their own Enter and their own
+    /// digits, and an expanded graph card keeps the dock's rows. The focus test
+    /// is what protects the workbench tab digits: leaving the composer for the
+    /// workbench content leaves `background_focus` on chat, so a focus-blind
+    /// rule would take a digit that belongs to a tab.
+    fn chat_surface_holds_keys(&self) -> bool {
+        self.navigation.background_focus == Focus::Chat
+            && matches!(
+                self.navigation.focus,
+                NavigationFocus::Chat | NavigationFocus::Composer
+            )
+            && self.editor.is_none()
+            && self.plan_view.is_none()
+            && !self.details.as_ref().is_some_and(|details| details.editing)
+            && self.graph_expanded.is_none()
+    }
+
+    /// What the decision at the head of the queue claims of the chat surface's
+    /// keys, for a caller that already knows a decision waits — a frame reads
+    /// that off the head it built, a keystroke off the snapshot it read.
+    ///
+    /// `confirm` is a plain Enter; `selection` is the keys that name or move a
+    /// highlighted option. The two differ in exactly one state: something is
+    /// written to send and the terminal tells Ctrl+Enter from Enter. There the
+    /// draft keeps its own send, so the head takes only the Enter the send no
+    /// longer needs, and the keys that edit a draft — history recall, the focus
+    /// cycle, the transcript scroll — stay with the composer. Anywhere else the
+    /// head either holds everything or nothing at all.
+    pub(in crate::lean::tui) fn head_keys(&self) -> HeadKeys {
+        let held = self.chat_surface_holds_keys();
+        let drafted = !self.input.is_empty();
+        HeadKeys {
+            confirm: held && (!drafted || self.enhanced_keyboard),
+            selection: held && !drafted,
+        }
+    }
+
+    /// Give one chat key to the queue head, or delegate it. `Some` is the head
+    /// consuming the key, so no second surface sees it.
+    ///
+    /// Enter confirms the option the dock highlights. Ctrl+Enter, its partner
+    /// for sending chat, goes to chat. Alt+Enter is delegated so that it keeps
+    /// inserting a newline and can never gain a confirm or a scroll meaning.
+    /// Up/Down and Tab/BackTab move the highlight and a digit names one,
+    /// PgUp/PgDn page the body the dock paints under this head — all only while
+    /// nothing is written to send, so a draft keeps today's history recall,
+    /// focus cycle and transcript scroll. A head the dock shows as its rows
+    /// alone has no such body, so those keys stay the transcript's. Esc is
+    /// never claimed: it keeps the draft-stash and navigation effects it has
+    /// today, so it can neither answer a head nor take one out of the queue.
+    pub(in crate::lean::tui) fn route_head_keys(&mut self, key: KeyEvent) -> Option<bool> {
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        // One read of the queue for the whole key: the head, the option it
+        // highlights and what it claims of these keys all come from that one
+        // state, so a key is never claimed by a rule that disagrees with the
+        // option it names.
+        let head = self.keystroke_head()?;
+        if key.code == KeyCode::Enter && !alt && head.keys.confirm {
+            if control {
+                self.submit();
+            } else if let Some(option) = head.confirmable() {
+                // The keyboard confirms what the dock highlights; there is no
+                // row to name a slot for.
+                self.confirm_head_option(option);
+            }
+            return Some(true);
+        }
+        if !head.keys.selection {
+            return None;
+        }
+        match key.code {
+            KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => {
+                let option = head.stepped(matches!(key.code, KeyCode::Up | KeyCode::BackTab))?;
+                self.highlight_head_option(&head, option);
+                Some(true)
+            }
+            KeyCode::Char(digit @ '1'..='9') if !control && !alt => {
+                let option = head.named(digit)?;
+                self.highlight_head_option(&head, option);
+                Some(true)
+            }
+            KeyCode::PageUp | KeyCode::PageDown => {
+                self.scroll_head_body(head.body?, key.code == KeyCode::PageDown);
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
+    /// The queue head, what it offers and what it claims, read once for one
+    /// keystroke. `None` while nothing waits at the head or another surface
+    /// holds the keys, which is every chat key the head leaves alone. A
+    /// snapshot of the queue rather than a borrow of it, because raising an
+    /// option changes the view the queue reads.
+    fn keystroke_head(&self) -> Option<HeadSnapshot> {
+        let queue = self.decision_queue();
+        let head = queue.first()?;
+        let keys = self.head_keys();
+        if keys == HeadKeys::NONE {
+            return None;
+        }
+        // The body these keys page is the one the dock paints under this head,
+        // which is the head's own rows or nothing: a question queued behind a
+        // dialog has its answer surface in the view but no body on screen, and
+        // paging it would take a page key away from the transcript while
+        // nothing on screen moved.
+        let body = match head.subject {
+            Subject::Question(form) if self.question_body_is_shown(form) => Some(form.event),
+            _ => None,
+        };
+        Some(HeadSnapshot {
+            id: head.id.clone(),
+            options: head.option_count(),
+            raised: self.head_option(head),
+            keys,
+            body,
+        })
+    }
+
+    /// Raise `option` of the snapshot head as the one a confirm posts, where
+    /// `option` is already one this head offers because the caller named it
+    /// from the head's own snapshot. Moving the highlight starts a new
+    /// decision: the answer a failed submit pinned belonged to the option it
+    /// was made on, and the daemon reads a different choice as a second answer
+    /// to the same dialog, so the pin goes with the option it was pinned to.
+    fn highlight_head_option(&mut self, head: &HeadSnapshot, option: usize) {
+        self.raise_head_option(&head.id, option);
+        if option != head.raised && matches!(self.submission(&head.id), Submit::Failed { .. }) {
+            self.decision_submissions
+                .remove(&(self.conversation.clone(), head.id.clone()));
+        }
+    }
+
+    /// Whether the dock paints a question's own body under the head line: its
+    /// answer surface is open, or a scope summary reproduces a paragraph there.
+    /// One rule, read by the frame that reserves the rows for it and by the
+    /// keys that page it, so a page key can never name a body the dock is not
+    /// painting.
+    pub(in crate::lean::tui) fn question_body_is_shown(&self, form: &interview::Form) -> bool {
+        form.visible || self.view.scope_confirmation_summary.is_some()
+    }
+
+    /// Page the body the dock paints under the queue head, named by the event
+    /// that queued it. Only a question head has one; every other head leaves
+    /// PgUp and PgDn as the transcript scroll `chat_key` gives them.
+    fn scroll_head_body(&mut self, event: u64, down: bool) {
+        if let Some(form) = self
+            .interview_forms
+            .get_mut(&self.conversation)
+            .filter(|form| form.event == event)
+        {
+            form.scroll_question_rows(down);
+        }
+    }
+
+    /// Whether a `1`-`9` digit still names an action of the session completion
+    /// rather than an option of whatever decision heads the queue. Either no
+    /// decision waits, which is the chat surface with nothing queued, or the
+    /// completion itself heads it. A completion queued behind another decision
+    /// keeps its digits as the chat text they have always been, because only
+    /// the head answers a digit and a digit that raised an action the user
+    /// never confirmed is a request the daemon has to undo.
+    pub(in crate::lean::tui) fn completion_heads_the_queue(&self) -> bool {
+        self.decision_queue()
+            .first()
+            .is_none_or(|head| matches!(head.id, QueueId::Completion))
     }
 
     /// Re-apply what this conversation was told about its session completion
@@ -399,8 +722,39 @@ impl super::App {
 mod tests {
     use super::*;
     use crate::lean::daemon::{SessionActionKind, SessionActionResult};
-    use crate::lean::tui::{App, Update, View};
+    use crate::lean::tui::{App, InputBuffer, Update, View};
     use serde_json::{Value, json};
+
+    /// One plain key press, as the frontend's own route receives it.
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    /// The chat surface with one CLI approval waiting as the head of the
+    /// decision queue: the two options a dialog offers, nothing written to
+    /// send, and the focus whose keys the head may hold.
+    fn chat_app_with_a_queued_approval() -> App {
+        let mut app = App::test_app();
+        app.set_focus(Focus::Chat);
+        app.view.apply(&approval_requested(
+            3,
+            "capture",
+            "user",
+            "Run the capture check",
+        ));
+        app
+    }
+
+    /// Which option of the queued decision `id` the frontend has raised as the
+    /// one a confirm posts, which is the option the dock highlights: the same
+    /// record the dock reads, since a head nobody moved keeps the answer it
+    /// arrived with.
+    fn raised(app: &App, id: &QueueId) -> usize {
+        app.raised_options
+            .get(&(app.conversation.clone(), id.clone()))
+            .copied()
+            .unwrap_or(0)
+    }
 
     fn event(seq: u64, kind: &str, payload: Value) -> Value {
         json!({"seq": seq, "kind": kind, "payload": payload})
@@ -930,6 +1284,555 @@ mod tests {
                 summary: "PR #12 opened".into()
             }),
             "the answer reaches the card that is still waiting on it"
+        );
+    }
+
+    /// A confirm posts the answer the daemon was already given, rather than one
+    /// built from wherever the highlight has moved to: the daemon repeats an
+    /// approval answer only while the choice and the answerer match the first
+    /// attempt, so a retry that re-read the highlight would be read as a second
+    /// answer to the same dialog.
+    #[test]
+    fn a_retry_answers_with_the_choice_the_daemon_was_first_given() {
+        let mut app = App::test_app();
+        let conversation = app.conversation.clone();
+        app.set_focus(Focus::Chat);
+        app.view
+            .apply(&approval_requested(3, "cli", "user", "Allow?"));
+        let cli = QueueId::Approval("cli".into());
+        // Deny is the option raised, and the answer naming it failed. The tab
+        // key the dock's hint names is what raises it.
+        assert!(
+            app.key(key(KeyCode::Tab)),
+            "the head would not take the key that raises its second option"
+        );
+        assert_eq!(
+            app.raised_options
+                .get(&(conversation.clone(), cli.clone()))
+                .copied(),
+            Some(1),
+            "the key raised something other than the second option"
+        );
+        app.confirm_head_option(1);
+        let (first, operation) = match app.submission(&cli) {
+            Submit::Sending {
+                answer,
+                operation_id,
+            } => (answer, operation_id),
+            other => panic!("a raised option posted nothing: {other:?}"),
+        };
+        assert_eq!(first, Answer::Choice("deny".into()));
+        app.apply_approval_result(Update::ApprovalResult {
+            conversation: conversation.clone(),
+            request: "cli".into(),
+            operation_id: operation.clone(),
+            result: Err("socket closed".into()),
+        });
+        assert_eq!(
+            app.submission(&cli).error(),
+            Some("socket closed"),
+            "the raw failure is what the dock has to show"
+        );
+        // The decision stays at the head while it waits unanswered, which is
+        // what gives the dock a head to carry those words on.
+        assert_eq!(
+            app.decision_queue()
+                .first()
+                .map(|decision| decision.id.clone()),
+            Some(cli.clone()),
+            "a failed answer took the decision out of the queue it still waits in"
+        );
+
+        // Retrying a decision whose answer is still in flight asks for the same
+        // bytes, even from a confirm naming the other option.
+        app.confirm_head_option(0);
+        let resent = match app.submission(&cli) {
+            Submit::Sending { answer, .. } => answer,
+            other => panic!("the retry posted nothing: {other:?}"),
+        };
+        assert_eq!(resent, first, "the retry posted an answer of its own");
+
+        // Once the answer landed the dialog stops repeating it, so the same
+        // confirm posts nothing rather than a second answer.
+        let settled = match app.submission(&cli) {
+            Submit::Sending { operation_id, .. } => operation_id,
+            _ => unreachable!("the retry recorded its own operation"),
+        };
+        app.apply_approval_result(Update::ApprovalResult {
+            conversation: conversation.clone(),
+            request: "cli".into(),
+            operation_id: settled,
+            result: Ok(()),
+        });
+        let settled_state = app.submission(&cli);
+        assert!(
+            matches!(settled_state, Submit::Accepted { .. }),
+            "the daemon's reply did not settle the dialog: {settled_state:?}"
+        );
+        app.confirm_head_option(0);
+        assert_eq!(
+            app.submission(&cli),
+            settled_state,
+            "a settled dialog was answered twice"
+        );
+
+        // A settled dialog asks for nothing further: the same confirm repeats
+        // the answer the daemon already took rather than inventing a second one.
+        app.confirm_head_option(1);
+        assert_eq!(
+            app.submission(&cli),
+            settled_state,
+            "a settled dialog was answered a second time"
+        );
+
+        // A decision queued on its own, with nothing settled about it,
+        // answers the option in front of the user rather than repeating an
+        // answer another dialog was given.
+        let mut fresh = App::test_app();
+        fresh.set_focus(Focus::Chat);
+        fresh.view.apply(&approval_requested(
+            6,
+            "another",
+            "user",
+            "Allow the second command?",
+        ));
+        assert!(
+            fresh.key(key(KeyCode::Down)),
+            "the second option was not raised"
+        );
+        assert_eq!(
+            fresh
+                .raised_options
+                .get(&(
+                    fresh.conversation.clone(),
+                    QueueId::Approval("another".into())
+                ))
+                .copied(),
+            Some(1),
+            "the key raised something other than the second option"
+        );
+        fresh.confirm_head_option(1);
+        match fresh.submission(&QueueId::Approval("another".into())) {
+            Submit::Sending {
+                answer: Answer::Choice(choice),
+                ..
+            } => assert_eq!(
+                choice, "deny",
+                "a fresh dialog answered with another decision's choice"
+            ),
+            other => panic!("a fresh decision answered nothing: {other:?}"),
+        }
+    }
+
+    /// The degraded rule: a terminal that never answered the enhanced-keyboard
+    /// query reports Ctrl+Enter as Ctrl+M, so a plain Enter keeps the draft it
+    /// was given — the send has no chord of its own to go to. An empty composer
+    /// leaves that Enter to the head, and the flag is the only difference
+    /// between this and the enhanced rule.
+    #[test]
+    fn degraded_enter_sends_text_and_empty_enter_answers_the_head() {
+        let head = QueueId::Approval("capture".into());
+        let mut app = chat_app_with_a_queued_approval();
+        app.enhanced_keyboard = false;
+        app.input = InputBuffer::with_text("a draft with no chord of its own");
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(
+            app.pending_send.as_deref(),
+            Some("a draft with no chord of its own"),
+            "a degraded terminal lost the only send it has"
+        );
+        assert_eq!(
+            app.submission(&head),
+            Submit::Idle,
+            "a degraded Enter answered the head while a draft waited"
+        );
+        // Nothing written leaves the key to the head, as the dock's own row
+        // promises, and the send already in flight stays the one request chat
+        // made.
+        app.input.clear();
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(
+            app.pending_send.as_deref(),
+            Some("a draft with no chord of its own"),
+            "the head's Enter made a second chat request"
+        );
+        assert!(
+            matches!(app.submission(&head), Submit::Sending { .. }),
+            "an empty Enter answered nothing"
+        );
+
+        // The flag is the only thing that changed: an enhanced terminal hands
+        // the same draft to Ctrl+Enter and gives the key to the head.
+        let mut enhanced = chat_app_with_a_queued_approval();
+        enhanced.input = InputBuffer::with_text("a draft with no chord of its own");
+        assert!(enhanced.key(key(KeyCode::Enter)));
+        assert!(
+            enhanced.pending_send.is_none(),
+            "the head's Enter let the draft send anyway"
+        );
+        assert!(matches!(enhanced.submission(&head), Submit::Sending { .. }));
+        assert_eq!(
+            enhanced.input.text, "a draft with no chord of its own",
+            "the head's Enter took the draft it was not given"
+        );
+    }
+
+    /// Ctrl+Enter is the chat send while a decision waits, on either keyboard
+    /// rule, at either chat focus. It never answers the head and never opens
+    /// the rigor picker, which Ctrl+M still does.
+    #[test]
+    fn ctrl_enter_sends_chat_while_a_decision_is_queued() {
+        let head = QueueId::Approval("capture".into());
+        for enhanced in [true, false] {
+            let mut app = chat_app_with_a_queued_approval();
+            app.enhanced_keyboard = enhanced;
+            app.navigation.focus = NavigationFocus::Composer;
+            app.input = InputBuffer::with_text("the draft, never the answer");
+            assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
+            assert_eq!(
+                app.pending_send.as_deref(),
+                Some("the draft, never the answer"),
+                "Ctrl+Enter did not send while the terminal reported {enhanced}"
+            );
+            assert_eq!(
+                app.submission(&head),
+                Submit::Idle,
+                "Ctrl+Enter answered the head at {enhanced}"
+            );
+            assert!(
+                app.picker.is_none(),
+                "Ctrl+Enter opened a picker at {enhanced}"
+            );
+        }
+    }
+
+    /// The keys that move the queue head's highlight never reach into the
+    /// composer. While nothing is written they move the highlight and nothing
+    /// else; once a draft is written the head keeps only the Enter it cannot
+    /// take from a send, so every other key keeps the chat meaning that made
+    /// it — Up and Down recall history, Tab cycles the surface, the page keys
+    /// scroll the transcript and a digit is text. An arrow at either end of the
+    /// options has no highlight left to move, so it stays the chat surface's
+    /// even with nothing written. Alt+Enter confirms nothing on
+    /// either surface, and Esc neither answers a head nor takes one out of the
+    /// queue: it keeps the draft stash it makes today, and the stash it brings
+    /// back.
+    #[test]
+    fn highlight_movement_leaves_the_draft_and_history_untouched() {
+        let head = QueueId::Approval("capture".into());
+        let mut app = chat_app_with_a_queued_approval();
+        assert_eq!(raised(&app, &head), 0);
+        for (key, expected) in [
+            (key(KeyCode::Tab), 1),
+            (key(KeyCode::BackTab), 0),
+            (key(KeyCode::Down), 1),
+            (key(KeyCode::Up), 0),
+            (key(KeyCode::Char('2')), 1),
+            (key(KeyCode::Char('1')), 0),
+        ] {
+            app.history = vec!["an earlier message".into()];
+            let code = key.code;
+            assert!(app.key(key), "the head would not take {code:?}");
+            assert_eq!(
+                raised(&app, &head),
+                expected,
+                "{code:?} did not move the highlight"
+            );
+            assert!(app.input.text.is_empty(), "{code:?} wrote into the draft");
+            assert!(
+                app.history_index.is_none(),
+                "{code:?} recalled chat history"
+            );
+            assert!(app.pending_send.is_none(), "{code:?} sent an empty draft");
+        }
+
+        // A digit past the options the head offers is the chat text it always
+        // was, and a highlight already at the top of a draft stays put.
+        assert!(app.key(key(KeyCode::Char('7'))));
+        assert_eq!(
+            app.input.text, "7",
+            "a digit the head cannot name was stolen from the draft"
+        );
+        assert_eq!(raised(&app, &head), 0);
+
+        // At either end of its options the head has no further highlight to
+        // move, so the arrow keeps the chat meaning it has always had: at the
+        // first option an Up still recalls the earlier message, and at the
+        // last a Down still belongs to the chat surface.
+        let mut first = chat_app_with_a_queued_approval();
+        first.history = vec!["an earlier message".into()];
+        assert_eq!(raised(&first, &head), 0);
+        assert!(
+            first.key(key(KeyCode::Up)),
+            "the head swallowed the Up its first option cannot answer"
+        );
+        assert_eq!(
+            raised(&first, &head),
+            0,
+            "an Up at the first option moved the highlight"
+        );
+        assert_eq!(
+            first.input.text, "an earlier message",
+            "the head's first option cost the chat surface its history recall"
+        );
+        assert!(
+            first.history_index.is_some(),
+            "the recall the head left alone did not record itself"
+        );
+
+        let mut last = chat_app_with_a_queued_approval();
+        assert!(last.key(key(KeyCode::Tab)), "the head would not take Tab");
+        assert_eq!(raised(&last, &head), 1);
+        assert!(
+            last.key(key(KeyCode::Down)),
+            "the head swallowed the Down its last option cannot answer"
+        );
+        assert_eq!(
+            raised(&last, &head),
+            1,
+            "a Down at the last option moved the highlight"
+        );
+        assert!(
+            last.input.text.is_empty(),
+            "a delegated Down wrote into the draft"
+        );
+        assert!(
+            last.pending_send.is_none(),
+            "a delegated Down sent an empty draft"
+        );
+
+        // Alt+Enter is delegated, so it keeps inserting a newline and can never
+        // gain a confirm or a scroll meaning.
+        assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)));
+        assert_eq!(
+            app.input.text, "7\n",
+            "Alt+Enter confirmed the head instead of breaking the line"
+        );
+
+        // Esc never answers a head nor takes one out of the queue: it keeps
+        // the draft stash it performs today.
+        assert!(app.key(key(KeyCode::Esc)));
+        assert_eq!(
+            app.history_draft, "7\n",
+            "Esc stopped stashing the draft it stashes today"
+        );
+        assert!(app.input.is_empty(), "Esc left the draft on screen");
+        assert_eq!(app.submission(&head), Submit::Idle, "Esc answered the head");
+        assert_eq!(
+            app.decision_queue().len(),
+            1,
+            "Esc took the decision out of the queue"
+        );
+
+        // With a draft written the head claims only that Enter, so every key it
+        // leaves alone keeps the meaning that edits a draft: Up and Down are
+        // history recall, and neither the highlight nor the queue moved.
+        let mut drafted = chat_app_with_a_queued_approval();
+        drafted.history = vec!["an earlier message".into()];
+        drafted.input = InputBuffer::with_text("a draft waiting for its send");
+        assert!(drafted.key(key(KeyCode::Up)), "the draft lost Up");
+        assert_eq!(
+            drafted.input.text, "an earlier message",
+            "Up did not recall the history a drafted composer recalls today"
+        );
+        assert_eq!(
+            drafted.history_draft, "a draft waiting for its send",
+            "the recalled message discarded the draft it was recalled over"
+        );
+        assert_eq!(
+            raised(&drafted, &head),
+            0,
+            "the head moved the highlight a draft was editing"
+        );
+        assert_eq!(
+            drafted.submission(&head),
+            Submit::Idle,
+            "a drafted Up answered the head"
+        );
+        assert!(
+            drafted.pending_send.is_none(),
+            "a drafted Up sent the draft it was given"
+        );
+        assert!(drafted.key(key(KeyCode::Down)), "the draft lost Down");
+        assert_eq!(
+            drafted.input.text, "a draft waiting for its send",
+            "Down did not return to the draft history recall had stashed"
+        );
+        assert!(
+            drafted.history_index.is_none(),
+            "Down left the history recall open"
+        );
+
+        // The page keys stay the transcript scroll they are today, and a digit
+        // is text the user typed rather than an option the head named.
+        assert!(drafted.key(key(KeyCode::PageUp)), "the draft lost PgUp");
+        assert_eq!(
+            drafted.scroll, 10,
+            "the head paged its own body instead of leaving the transcript scroll"
+        );
+        assert!(drafted.key(key(KeyCode::Char('2'))));
+        assert_eq!(
+            drafted.input.text, "a draft waiting for its send2",
+            "a digit was taken from a draft instead of typed into it"
+        );
+        assert_eq!(raised(&drafted, &head), 0);
+
+        // Alt+Enter is delegated on this surface too, so a draft keeps its
+        // newline where the head holds its Enter.
+        let written = drafted.input.text.clone();
+        assert!(drafted.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)));
+        assert_eq!(
+            drafted.input.text,
+            format!("{written}\n"),
+            "Alt+Enter confirmed the head instead of breaking the line a draft was written in"
+        );
+        assert_eq!(
+            drafted.submission(&head),
+            Submit::Idle,
+            "Alt+Enter answered the head a draft was editing"
+        );
+
+        // Esc answers nothing either: with a recall open it brings back exactly
+        // the draft that recall stashed, and leaves the queue and its head be.
+        let mut restored = chat_app_with_a_queued_approval();
+        restored.history = vec!["an earlier message".into()];
+        restored.input = InputBuffer::with_text("a draft waiting for its send");
+        assert!(restored.key(key(KeyCode::Up)));
+        let stashed = restored.history_draft.clone();
+        assert_eq!(
+            restored
+                .decision_queue()
+                .first()
+                .map(|decision| decision.id.clone()),
+            Some(head.clone()),
+            "history recall changed which decision heads the queue"
+        );
+        assert!(restored.key(key(KeyCode::Esc)), "the draft lost Esc");
+        assert_eq!(
+            restored.input.text, stashed,
+            "Esc did not restore the draft it restores today"
+        );
+        assert!(
+            restored.history_index.is_none(),
+            "Esc left the history recall open"
+        );
+        assert_eq!(
+            restored.decision_queue().len(),
+            1,
+            "Esc took the decision out of the queue"
+        );
+        assert_eq!(
+            restored.decision_queue()[0].id,
+            head,
+            "Esc changed which decision heads the queue"
+        );
+        assert_eq!(
+            restored.submission(&head),
+            Submit::Idle,
+            "Esc answered the head"
+        );
+
+        // At the chat surface a draft's Tab is still the cycle to the graph;
+        // at the composer it is a key the composer ignores. Either way the
+        // head never answers it, and raises nothing.
+        let mut cycled = chat_app_with_a_queued_approval();
+        cycled.input = InputBuffer::with_text("a draft waiting for its send");
+        assert!(cycled.key(key(KeyCode::Tab)), "the draft lost Tab");
+        assert_eq!(
+            cycled.navigation.background_focus,
+            Focus::Graph,
+            "the head took the focus cycle a draft's Tab performs"
+        );
+        assert_eq!(raised(&cycled, &head), 0);
+
+        let mut composer = chat_app_with_a_queued_approval();
+        composer.navigation.focus = NavigationFocus::Composer;
+        composer.input = InputBuffer::with_text("a draft waiting for its send");
+        assert!(composer.key(key(KeyCode::Tab)), "the composer lost Tab");
+        assert_eq!(
+            composer.input.text, "a draft waiting for its send",
+            "the head took a Tab the composer was editing"
+        );
+        assert_eq!(raised(&composer, &head), 0);
+        assert_eq!(
+            composer.navigation.background_focus,
+            Focus::Chat,
+            "a composer Tab left the chat surface it began on"
+        );
+    }
+
+    /// One CLI dialog offering a single option answers a digit and a confirm,
+    /// and nothing else: its highlight is already at both ends of a list of one,
+    /// so Up and Down reach the chat surface rather than moving the highlight
+    /// they cannot move. This is the same rule the queue applies at the ends of
+    /// a longer list, applied where the clamp has nowhere to go.
+    #[test]
+    fn a_head_with_one_option_answers_no_arrow_it_cannot_move() {
+        let head = QueueId::Approval("confirm".into());
+        let mut app = App::test_app();
+        app.set_focus(Focus::Chat);
+        app.view.apply(&event(
+            3,
+            "approval_requested",
+            json!({
+                "request": "confirm",
+                "role": "worker:t1",
+                "provider": "codex",
+                "summary": "Continue the session on its session branch?",
+                "decider": "user",
+                "options": [
+                    {"id": "continue", "label": "Continue work", "decision": "allow_once"}
+                ]
+            }),
+        ));
+        assert_eq!(
+            app.decision_queue().len(),
+            1,
+            "the one-option dialog is not the queue head"
+        );
+        app.history = vec!["an earlier message".into()];
+
+        assert!(
+            app.key(key(KeyCode::Up)),
+            "the head swallowed the Up its only option cannot answer"
+        );
+        assert_eq!(raised(&app, &head), 0, "an Up moved a lone option");
+        assert_eq!(
+            app.input.text, "an earlier message",
+            "the head cost the chat surface its history recall"
+        );
+        assert!(
+            app.history_index.is_some(),
+            "the recall the head left alone did not record itself"
+        );
+        assert_eq!(
+            app.submission(&head),
+            Submit::Idle,
+            "an arrow answered the head"
+        );
+
+        assert!(
+            app.key(key(KeyCode::Down)),
+            "the head swallowed the Down its only option cannot answer"
+        );
+        assert_eq!(raised(&app, &head), 0, "a Down moved a lone option");
+        assert!(
+            app.input.text.is_empty(),
+            "the Down left the recalled message in the draft it restores from"
+        );
+        assert!(
+            app.history_index.is_none(),
+            "the Down left the history recall open"
+        );
+
+        // The keys that do name its option still answer it: the digit raises
+        // the lone option, and Enter posts exactly that answer.
+        assert!(app.key(key(KeyCode::Char('1'))), "the head lost '1'");
+        assert!(app.key(key(KeyCode::Enter)), "the head lost Enter");
+        assert!(
+            matches!(app.submission(&head), Submit::Sending { .. }),
+            "a one-option head answered nothing: {:?}",
+            app.submission(&head)
         );
     }
 
