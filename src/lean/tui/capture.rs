@@ -251,6 +251,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
             "decision-queue-head",
             "decision-queue-no-options",
             "decision-queue-failure",
+            "decision-queue-12x5",
         ],
     ),
     (
@@ -576,6 +577,11 @@ const FIXTURES: &[Fixture] = &[
     },
     Fixture {
         id: "decision-queue-head",
+        view: "decision-queue-head",
+        state: "waiting",
+    },
+    Fixture {
+        id: "decision-queue-12x5",
         view: "decision-queue-head",
         state: "waiting",
     },
@@ -1120,6 +1126,27 @@ fn apply_fixture(app: &mut App, id: &str) {
                     summary: "Run the focused renderer capture check".into(),
                     options: vec![
                         ("1".into(), "Allow once".into(), "allow_once".into()),
+                        ("2".into(), "Deny".into(), "deny".into()),
+                    ],
+                    orchestrator: false,
+                });
+        }
+        // The minimum-viewport sample of the queue: a second decision waits
+        // behind the head, so the head line has a position it must keep when
+        // the row cuts everything else, and the head's option is ASCII so the
+        // painted line can be read back at any width or glyph set.
+        "decision-queue-12x5" => {
+            apply_fixture(app, "cli-approval");
+            app.view
+                .approvals
+                .push(crate::lean::tui::view::PendingApproval {
+                    request: "approval-fixture-43".into(),
+                    seq: 43,
+                    role: "worker:t1".into(),
+                    provider: "codex".into(),
+                    summary: "Publish the capture run".into(),
+                    options: vec![
+                        ("1".into(), "Publish now".into(), "allow_once".into()),
                         ("2".into(), "Deny".into(), "deny".into()),
                     ],
                     orchestrator: false,
@@ -1885,6 +1912,11 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "config-empty" => "Configuration",
         "config-waiting" => "Applying...",
         "decision-queue-no-options" => "nothing to confirm",
+        // The queue position the head line keeps when it cuts the label: in
+        // words wherever the row has room for them, in the short form the
+        // 12-column minimum leaves.
+        "decision-queue-12x5" if geometry.width < 13 => "1/2",
+        "decision-queue-12x5" => "1 of 2",
         "comment-editor-empty" => "Comment",
         "flow-editor-error" if geometry.width == 12 => "Err PgUp/D",
         "flow-editor-error" => "Err PgUp/Dn",
@@ -1913,9 +1945,7 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
         | "session-list-error"
         | "session-delete-pending"
         | "session-delete-error" => None,
-        "decision-queue-head" | "flow-editor" | "graph-filters" | "delete-confirmation"
-            if width < 40 =>
-        {
+        "flow-editor" | "graph-filters" | "delete-confirmation" if width < 40 => {
             Some("Modal viewport is below the 40-column minimum for its full surface")
         }
         // The head line writes the option a confirm would send. With none to
@@ -1924,6 +1954,13 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
         "decision-queue-no-options" if width < 45 => Some(
             "The head line's queue position fills a row this narrow, so the words that name the missing option are cut",
         ),
+        // A dock row is not a modal, so the queue is asserted at the narrow
+        // geometries rather than skipped. Only what the head line has no room
+        // to say stays excluded, and each reason names the row that got cut.
+        "decision-queue-failure" if width < 40 => Some(
+            "The dock keeps its head rows before the status row, so this width cuts the words that name the failed answer",
+        ),
+        "decision-queue-head" | "decision-queue-12x5" => None,
         "native-pty" | "native-pty-empty-history" | "native-pty-error" if height < 24 => {
             Some("Workbench compact layout has no native terminal panel below 24 rows")
         }
@@ -2177,6 +2214,14 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             .decision_queue()
             .first()
             .is_some_and(|head| head.id == decision_queue::QueueId::Question(42)),
+        // The declared state is a head with another decision behind it: the
+        // queue position the narrow head line has to keep.
+        "decision-queue-12x5" => {
+            app.decision_queue().len() == 2
+                && app.decision_queue().first().is_some_and(|head| {
+                    head.id == decision_queue::QueueId::Approval("approval-fixture-42".into())
+                })
+        }
         "interview-question" => app.view.interview_question.as_ref().is_some_and(|(_, question)| question.id == "scope-confirmation") && !app.view.user_decision,
         "interview-scope" => app.view.user_decision && app.view.scope_confirmation_summary.is_some(),
         "cli-approval" => app.decision_queue().first().is_some_and(|head| head.id == decision_queue::QueueId::Approval("approval-fixture-42".into())) && app.view.approvals.iter().any(|approval| approval.request == "approval-fixture-42" && approval.options.len() == 2),
@@ -2339,6 +2384,17 @@ fn text_has_inspector(cells: &[Value]) -> bool {
 
 fn agent_selected(app: &App, key: &str) -> bool {
     matches!(&app.navigation.target, WorkbenchTarget::Agent(selected) if selected == key)
+}
+
+/// Whether the dock painted the queue head's own line: the label naming the
+/// decision where the row has room for it, and the marker plus queue position
+/// the narrow dock keeps when it cuts everything else. The head line replaced
+/// the bordered modal title, so presence of its words — measured in the painted
+/// buffer, never in a rectangle the dock never draws — is the contract.
+fn head_line_reached(text: &str, waiting: usize) -> bool {
+    text.contains("orchestrator question")
+        || text.contains(&format!("1 of {waiting}"))
+        || text.contains(&format!("? 1/{waiting}"))
 }
 
 fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry) {
@@ -2565,19 +2621,48 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
         );
     }
     match fixture.id {
-        "decision-queue-head" => {
+        "decision-queue-head" | "decision-queue-12x5" => {
             // The head line is the surface now, so what it must say is the
             // queue's own reading: which decision is at the head, in the dock's
             // words rather than a modal title that no longer exists.
+            let question = fixture.id == "decision-queue-head";
+            // The first sample queues one decision; the minimum-viewport sample
+            // queues a second behind it so the head line has a position to keep.
+            let waiting = usize::from(!question) + 1;
             assert_eq!(
                 record["decision_queue_head"].as_str(),
-                Some("question:42"),
-                "decision queue fixture did not put its question at the head"
+                Some(if question {
+                    "question:42"
+                } else {
+                    "approval:approval-fixture-42"
+                }),
+                "{} did not put its decision at the queue head",
+                fixture.id
             );
             assert!(
-                text.contains("orchestrator question") || record["na_reason"].is_string(),
-                "decision queue head line not reached"
+                head_line_reached(&text, waiting) || record["na_reason"].is_string(),
+                "{} painted no decision queue head line at {width}x{height}: {text:?}",
+                fixture.id
             );
+            // Where the row has room the head names the decision and the option
+            // a confirm sends; a 12-column row keeps only the queue position,
+            // which the state marker contract already requires.
+            if width >= 80 {
+                assert!(
+                    text.contains("orchestrator question"),
+                    "{} lost the label naming the queued decision at {width}x{height}: {text:?}",
+                    fixture.id
+                );
+                assert!(
+                    text.contains(if question {
+                        "Include all listed views"
+                    } else {
+                        "Allow once"
+                    }),
+                    "{} lost the option a confirm sends at {width}x{height}: {text:?}",
+                    fixture.id
+                );
+            }
         }
         "flow-editor" => {
             assert!(
@@ -2760,6 +2845,7 @@ fn semantic_surface_cells(record: &Value, fixture: Fixture) -> Option<Vec<&Value
         "flow-editor-error" => record["state_marker"].as_str().unwrap(),
         "unblock-error" => "Fixture worker process failed",
         "plan-history-loading" => "loading",
+        "decision-queue-12x5" => record["state_marker"].as_str().unwrap(),
         _ => return None,
     };
     let width = record["width"].as_u64().unwrap() as usize;
@@ -2799,8 +2885,13 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
     }
     match fixture.view {
         // The dock's head line: an unbordered extension of the composer, with
-        // the head painted in the decision colour rather than a card's.
-        "decision-queue-head" | "cli-consent" => theme.decision(),
+        // the head painted in the decision colour on the background the dock
+        // itself fills, rather than a card's border or fill.
+        "decision-queue-head" | "cli-consent" => {
+            let mut head = theme.decision();
+            head.bg = theme.panel().bg;
+            head
+        }
         "questions-scope" => theme.title(),
         "composer" => theme.dim(),
         "flow-editor" => ratatui::style::Style::default()
@@ -3183,6 +3274,56 @@ fn semantic_contracts_reject_corrupted_capture_evidence() {
         }
     }
     reject(bad);
+    // The queue head at the 12x5 minimum is an asserted sample, not a skip: the
+    // painted position is measured in the buffer, and an invented responsive
+    // exclusion or a position the dock never painted is rejected.
+    let queue = *FIXTURES
+        .iter()
+        .find(|f| f.id == "decision-queue-12x5")
+        .unwrap();
+    let minimum = GEOMETRIES[0];
+    assert_eq!((minimum.width, minimum.height), (12, 5));
+    let queue_record = capture(queue, minimum);
+    assert_capture_contract(&queue_record, queue, minimum);
+    assert!(
+        queue_record["na_reason"].is_null(),
+        "the queue head must be asserted at the minimum viewport, not marked not applicable"
+    );
+    let reject_queue = |bad: Value| {
+        assert!(
+            std::panic::catch_unwind(|| assert_capture_contract(&bad, queue, minimum)).is_err()
+        );
+    };
+    let mut bad = queue_record.clone();
+    bad["na_reason"] = json!("12x5 is the minimum terminal guard viewport");
+    reject_queue(bad);
+    for key in ["reached_view", "reached_state", "state_marker_visible"] {
+        let mut bad = queue_record.clone();
+        bad[key] = json!(false);
+        reject_queue(bad);
+    }
+    let mut bad = queue_record.clone();
+    bad["state_marker"] = json!("1/3");
+    reject_queue(bad);
+    let mut bad = queue_record.clone();
+    let queue_cells = semantic_surface_cells(&queue_record, queue)
+        .unwrap()
+        .iter()
+        .map(|cell| (cell["x"].clone(), cell["y"].clone()))
+        .collect::<Vec<_>>();
+    assert!(
+        !queue_cells.is_empty(),
+        "the 12x5 head line selected no painted semantic element"
+    );
+    for cell in bad["cells"].as_array_mut().unwrap() {
+        if queue_cells
+            .iter()
+            .any(|(x, y)| cell["x"] == *x && cell["y"] == *y)
+        {
+            cell["text"] = json!(" ");
+        }
+    }
+    reject_queue(bad);
 }
 
 /// Serialize one production buffer at a time; memory never holds the catalog's
