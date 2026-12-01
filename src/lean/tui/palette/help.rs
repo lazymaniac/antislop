@@ -220,6 +220,10 @@ fn help_chat() -> &'static [&'static str] {
         "↑/↓              line in draft; sent history at edges (a waiting decision moves its choice while the draft is empty)",
         "PgUp/PgDn        scroll conversation (a decision with a body of its own pages that body)",
         SELECTION_HELP,
+        // Named below the first page: the terminal that needs it is the one the
+        // keybar already tells about, and the first page stays the composer's
+        // own essentials.
+        "Ctrl+S           that send where a terminal cannot tell Ctrl+Enter from Enter",
         "Ctrl+D / Ctrl+U  half page down / up (empty draft)",
         "Ctrl+R           change recipient (including broadcast)",
         "Ctrl+A / Ctrl+E  line start / end",

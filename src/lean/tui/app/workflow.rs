@@ -155,8 +155,8 @@ impl App {
     }
 
     /// The header as it reads, which is also what a click on it is read from.
-    /// A frame paints its header from the queue head it already built, so this
-    /// entry - the one read outside a frame - counts the queue for itself.
+    /// Every header reads its waiting count through
+    /// [`App::decisions_waiting`], whether a frame drew it or not.
     pub fn header_line(&self, width: u16) -> Line<'static> {
         self.header_line_themed(width, &Theme::from_env())
     }
@@ -209,10 +209,9 @@ impl App {
     }
 
     /// The header's status text: the stage, then what is going on. `waiting`
-    /// is the queue's count of what waits on the user - a frame's header reads
-    /// it from the head it built, [`App::decisions_waiting`] counts it outside
-    /// one - so the header and the dock never disagree about it and no frame
-    /// counts twice.
+    /// is what [`App::decisions_waiting`] counts - the queue plus a dialog the
+    /// orchestrator still holds - so every header states the same wait, and the
+    /// dock's narrower `1 of N` stays the count of what it can draw.
     pub(in crate::lean::tui) fn header_status(&self, waiting: usize) -> String {
         let status = [
             self.observer.then(|| "observer".to_owned()),

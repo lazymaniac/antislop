@@ -1900,7 +1900,7 @@ mod tests {
         // Graph hints
         let graph_wide = main_footer_hint(PanelFocus::Graph, false, false, None, 120);
         assert!(graph_wide.contains("arrows select"));
-        assert!(graph_wide.contains("d diff"));
+        assert!(graph_wide.contains("v diff"));
 
         let graph_narrow = main_footer_hint(PanelFocus::Graph, false, false, None, 55);
         assert!(graph_narrow.contains("Tab chat"));

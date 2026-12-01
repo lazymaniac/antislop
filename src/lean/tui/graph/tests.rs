@@ -1356,6 +1356,73 @@ fn grouped_stages_keep_retry_identity_and_member_problems_decisions_and_filters(
     }
 }
 
+/// The card counts what the queue can put in front of the user, so a dialog
+/// the orchestrator was asked to decide is neither counted nor hinted until the
+/// daemon escalates it to the user.
+#[test]
+fn a_decision_the_orchestrator_owns_is_not_counted_or_hinted_on_its_card() {
+    use crate::lean::tui::work_units::WorkUnits;
+    let mut row = task("t1", &[]);
+    row.status = "reviewing".into();
+    row.reviewer_summary = Some("Review changes".into());
+    let mut view = view(vec![row]);
+    view.approvals.push(super::super::view::PendingApproval {
+        request: "approval".into(),
+        seq: 7,
+        role: "reviewer:t1".into(),
+        provider: "codex".into(),
+        summary: "Approve command".into(),
+        orchestrator: true,
+        options: vec![("allow".into(), "Allow".into(), "allow".into())],
+    });
+    let units = WorkUnits::new(&view);
+    let unit = units.for_stage("reviewer:t1").unwrap();
+    let card_text = |view: &View| {
+        let graph = Graph::new_with_viewport(
+            view,
+            &Scope::default(),
+            &Default::default(),
+            GroupingMode::Dependency,
+            Some((80, 24)),
+        );
+        let node = graph.node("reviewer:t1").unwrap();
+        let mut canvas = Canvas::new_window(node.x, node.y, node.width, node.height);
+        graph.render_with(
+            view,
+            &mut canvas,
+            Relations::all(),
+            "reviewer:t1",
+            &Theme::new(false, false),
+            0,
+        );
+        canvas.lines().join("\n")
+    };
+    assert_eq!(
+        unit.decisions(&view),
+        0,
+        "a dialog still with the orchestrator counted as one the user owes"
+    );
+    assert_ne!(
+        unit.health(&view),
+        Health::Waiting,
+        "the card read as waiting on the user for a dialog they were never asked about"
+    );
+    let owned = card_text(&view);
+    assert!(
+        !owned.contains("pending decision"),
+        "the card hinted a decision nobody queued for the user: {owned}"
+    );
+    // An escalation makes the same dialog the user's, and only then does the
+    // card count it and say so.
+    view.approvals[0].orchestrator = false;
+    assert_eq!(unit.decisions(&view), 1);
+    assert_eq!(unit.health(&view), Health::Waiting);
+    assert!(
+        card_text(&view).contains("1 pending decision"),
+        "the escalated decision never reached the card that owes it"
+    );
+}
+
 #[test]
 fn external_mail_routes_between_groups_and_internal_mail_keeps_exact_endpoints() {
     let mut first = task("t1", &[]);

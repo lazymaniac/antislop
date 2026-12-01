@@ -38,6 +38,18 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
             .iter()
             .any(|line| line.contains("Ctrl+T") && line.contains("session Workbench"))
     );
+    // The queue takes Enter, so the help has to name both ways a draft gets
+    // sent behind a waiting head: the chord and the one a terminal without
+    // enhanced keyboard reporting can still tell from a plain Enter.
+    for chord in ["Ctrl+Enter", "Ctrl+S"] {
+        assert!(
+            Help::Chat
+                .lines_for_width(100)
+                .iter()
+                .any(|line| line.starts_with(chord) && line.contains("send")),
+            "chat help named no {chord} send for a decision that holds Enter"
+        );
+    }
     assert!(
         Help::Graph
             .lines_for_width(100)

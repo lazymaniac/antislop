@@ -228,13 +228,20 @@ impl WorkUnit {
         }
     }
 
+    /// How many decisions the user of this card still owes: exactly the queue
+    /// items the dock can put in front of them for these stages. A dialog the
+    /// orchestrator was asked to decide waits on that agent rather than on the
+    /// user, so it is counted and hinted only once the daemon escalates it —
+    /// the same event that puts it in the queue.
     pub fn decisions(&self, view: &View) -> usize {
         view.approvals
             .iter()
             .filter(|approval| {
-                self.stages
-                    .iter()
-                    .any(|stage| stage.id.0 == view.agent_key(&approval.role))
+                !approval.orchestrator
+                    && self
+                        .stages
+                        .iter()
+                        .any(|stage| stage.id.0 == view.agent_key(&approval.role))
             })
             .count()
             + usize::from(

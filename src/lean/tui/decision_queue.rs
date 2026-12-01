@@ -279,12 +279,26 @@ impl super::App {
         queue
     }
 
-    /// How many decisions wait on the user right now. Out of a frame, where no
-    /// dock head exists to carry the count, this is how to ask; inside one the
-    /// head's own count is used, so the queue is built once a frame and the
-    /// header can never disagree with the dock about what is queued.
+    /// How many decisions wait for an answer, which is what the header counts:
+    /// every decision the dock can put in front of the user, plus a dialog the
+    /// daemon asked the orchestrator to decide. The user cannot answer such a
+    /// dialog yet, so it is not queued — and when the daemon escalates it, the
+    /// queue takes it over and the header counts it from there, which is what
+    /// keeps the two from counting one dialog twice.
     pub(in crate::lean::tui) fn decisions_waiting(&self) -> usize {
-        self.decision_queue().len()
+        self.decision_queue().len() + self.decisions_left_with_orchestrator()
+    }
+
+    /// Dialogs that wait on the orchestrator rather than on the user. The queue
+    /// leaves them out, so no dock row, `1 of N` label or stage card counts
+    /// them; only the header says one is pending, because the user is still
+    /// waiting on an answer someone else holds.
+    fn decisions_left_with_orchestrator(&self) -> usize {
+        self.view
+            .approvals
+            .iter()
+            .filter(|approval| approval.orchestrator)
+            .count()
     }
 
     /// The question this conversation still owes an answer: the view shows it,

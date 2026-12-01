@@ -130,10 +130,11 @@ struct Offering {
 /// hands it to every caller that asks about the head, so a long CLI summary is
 /// formatted once per draw rather than once per surface that looks.
 pub(in crate::lean::tui) struct Head {
-    /// Decisions waiting. The head is always the first, so the head line reads
-    /// `1 of N` and the user sees how much more is queued behind it. The
-    /// header's pending indicator counts from this same field.
-    pub(super) waiting: usize,
+    /// Decisions the dock can put in front of the user, the first of which is
+    /// this head, so the head line reads `1 of N`. A dialog still held by the
+    /// orchestrator is not in this count: it has no row to show, and only
+    /// [`App::decisions_waiting`] reports it, in the header.
+    waiting: usize,
     /// Index of the option the dock highlights, and the only one a confirm
     /// posts for.
     raised: usize,
@@ -162,6 +163,13 @@ pub(in crate::lean::tui) struct Head {
 const OWN_ANSWER_ROW: &str = "Other / own answer…";
 
 impl Head {
+    /// What this head claims of the chat surface's keys, for a surface that
+    /// keeps a key row of its own: that row names the rule the queue applies so
+    /// it can never promise a key the head answers with.
+    pub(super) fn claimed_keys(&self) -> HeadKeys {
+        self.keys
+    }
+
     /// The queue head as this frame paints it: a detail row naming the
     /// decision, then one row per option with the highlighted option carrying
     /// the confirm action and every other option a raise. `None` while nothing
@@ -369,6 +377,11 @@ pub(in crate::lean::tui) fn footer_height(app: &App, viewport: Rect, head: Optio
     (input + extension_height(app, viewport, head) + 1).min(budget)
 }
 
+/// What a key row calls Enter while a queued decision answers with it. Both the
+/// dock's row and the canvas row name that confirm from here, so the two cannot
+/// drift apart in wording.
+pub(in crate::lean::tui) const ENTER_CONFIRM: &str = "enter confirm";
+
 pub(super) fn keybar(
     app: &mut App,
     frame: &mut Frame,
@@ -417,7 +430,7 @@ pub(super) fn keybar(
             ("alt enter newline", KeyCode::Enter, KeyModifiers::ALT)
         };
         vec![
-            ("enter confirm", KeyCode::Enter, KeyModifiers::NONE),
+            (ENTER_CONFIRM, KeyCode::Enter, KeyModifiers::NONE),
             send,
             choice,
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),

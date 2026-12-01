@@ -43,12 +43,14 @@ fn chat_footer(plan: &str, width: usize) -> String {
 }
 
 fn graph_footer(plan: &str, width: usize) -> String {
+    // Named keys are the ones this surface answers: `v` opens the selected
+    // stage's changes, `c` comments, `/` finds.
     if width >= 115 {
         format!(
-            "arrows select · PgUp/PgDn scroll text · Enter details · / find · d diff · c comment · {plan}? help · q quit"
+            "arrows select · PgUp/PgDn scroll text · Enter details · / find · v diff · c comment · {plan}? help · q quit"
         )
     } else if width >= 75 {
-        "arrows select · PgUp/PgDn text · Enter details · / find · d diff · ? help · q".into()
+        "arrows select · PgUp/PgDn text · Enter details · / find · v diff · ? help · q".into()
     } else if width >= 50 {
         "arrows · Enter details · Tab chat · q".into()
     } else {

@@ -4189,6 +4189,364 @@ fn footer_has_one_keybar_row_and_help_preserves_the_draft() {
     assert_eq!(app.input.text, "draft");
 }
 
+/// The footer row is the only place the canvas surface says who owns its keys,
+/// so it has to name the rule that is live: the queue head takes Enter and the
+/// option keys while it holds the chat surface, and the surface's own keys come
+/// back as soon as the queue is empty or another surface holds the keys.
+#[test]
+fn the_footer_row_names_the_keys_that_are_live() {
+    let theme = Theme::from_env();
+    let drawn = |app: &mut App| {
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    };
+    let mut app = test_app();
+    app.set_focus(Focus::Chat);
+    let idle = drawn(&mut app);
+    assert!(
+        idle.contains(&theme.chrome("enter inspect")) && idle.contains(&theme.chrome("↑ ↓ focus")),
+        "an empty queue lost the surface's own keys: {idle:?}"
+    );
+    app.view.approvals.push(view::PendingApproval {
+        request: "r1".into(),
+        seq: 5,
+        role: "worker:t1".into(),
+        provider: "codex".into(),
+        summary: "Allow the capture check?".into(),
+        orchestrator: false,
+        options: vec![("allow".into(), "Allow".into(), "allow".into())],
+    });
+    let held = drawn(&mut app);
+    assert!(
+        held.contains(&theme.chrome("enter confirm")),
+        "the row named no Enter for a head that holds it: {held:?}"
+    );
+    assert!(
+        !held.contains(&theme.chrome("enter inspect"))
+            && !held.contains(&theme.chrome("↑ ↓ focus")),
+        "the row still promised keys the queued head took: {held:?}"
+    );
+    // The canvas holds its own Enter, so the head leaves it there and the row
+    // keeps naming the surface's rule rather than a confirm that cannot happen.
+    app.set_focus(Focus::Graph);
+    let canvas = drawn(&mut app);
+    assert!(
+        canvas.contains(&theme.chrome("enter inspect"))
+            && !canvas.contains(&theme.chrome("enter confirm")),
+        "the row promised a confirm the canvas never gave the head: {canvas:?}"
+    );
+    // Back on the chat surface with a draft written, the two terminals differ:
+    // where Ctrl+Enter exists the head keeps Enter, and where it does not the
+    // draft sends with Enter, so the row names that send instead of an inspect
+    // that would drop the draft.
+    app.set_focus(Focus::Chat);
+    app.input = InputBuffer::with_text("draft");
+    app.enhanced_keyboard = true;
+    let enhanced = drawn(&mut app);
+    assert!(
+        enhanced.contains(&theme.chrome("enter confirm")),
+        "a terminal with a send chord gave the head up its Enter: {enhanced:?}"
+    );
+    app.enhanced_keyboard = false;
+    let degraded = drawn(&mut app);
+    assert!(
+        degraded.contains(&theme.chrome("enter send"))
+            && !degraded.contains(&theme.chrome("enter confirm"))
+            && !degraded.contains(&theme.chrome("enter inspect")),
+        "the row hid a draft's only send behind an inspect: {degraded:?}"
+    );
+    // With nothing written, the head takes Enter back on the same terminal.
+    app.input.clear();
+    let empty = drawn(&mut app);
+    assert!(
+        empty.contains(&theme.chrome("enter confirm")),
+        "an empty draft left the queued head without its Enter: {empty:?}"
+    );
+}
+
+/// A dialog the CLI asked the orchestrator to decide waits on that agent, not
+/// on the user: the dock, its `1 of N` label and the stage cards leave it out,
+/// and the header alone says one is pending. Once the daemon escalates it, the
+/// queue takes it over and only then does anything else count it.
+#[test]
+fn the_header_counts_a_dialog_the_user_cannot_answer_yet() {
+    let theme = Theme::from_env();
+    let drawn = |app: &mut App| {
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    };
+    let mut app = test_app();
+    app.set_focus(Focus::Chat);
+    app.view.tasks = vec![view::TaskRow {
+        id: "t1".into(),
+        title: "Task t1".into(),
+        status: "reviewing".into(),
+        change_kind: crate::lean::tasks::ChangeKind::Code,
+        ..view::TaskRow::default()
+    }];
+    app.view
+        .apply(&an_approval_the_cli_asked_the_orchestrator(4, "held"));
+    let units = work_units::WorkUnits::new(&app.view);
+    let owed = units
+        .for_stage("reviewer:t1")
+        .expect("the reviewer's stage")
+        .decisions(&app.view);
+    assert_eq!(
+        owed, 0,
+        "a card counted a decision its user was never asked about"
+    );
+    assert!(
+        app.decision_queue().is_empty(),
+        "a dialog still with the orchestrator queued itself in front of the user"
+    );
+    assert_eq!(
+        app.route_head_keys(key_press(KeyCode::Enter)),
+        None,
+        "a dialog the user cannot answer took Enter from the composer"
+    );
+    // The header is where the wait shows, and it is the branch of the status
+    // line no other test reaches.
+    assert_eq!(
+        app.decisions_waiting(),
+        1,
+        "a pending dialog left the header count"
+    );
+    assert!(
+        app.header_status(app.decisions_waiting())
+            .contains("1 decision(s) waiting"),
+        "the header gave no signal that a dialog is pending"
+    );
+    let header = drawn(&mut app);
+    assert!(
+        header.contains(&theme.chrome("1 decision(s) waiting")),
+        "the drawn header hid a pending dialog: {header:?}"
+    );
+    assert!(
+        !header.contains(&theme.chrome("1 of 1")),
+        "the dock drew a card for a decision it cannot show: {header:?}"
+    );
+    // An escalation hands the same dialog to the user. The queue and the card
+    // gain it, and the header still counts one item rather than two.
+    app.view.apply(&serde_json::json!({
+        "seq": 6,
+        "kind": "approval_escalated",
+        "payload": {"request": "held"}
+    }));
+    assert_eq!(app.decision_queue().len(), 1);
+    assert_eq!(
+        app.decisions_waiting(),
+        1,
+        "the escalation was counted by the header and by the queue"
+    );
+    let escalated = work_units::WorkUnits::new(&app.view);
+    assert_eq!(
+        escalated
+            .for_stage("reviewer:t1")
+            .expect("the reviewer's stage")
+            .decisions(&app.view),
+        1,
+        "the card still hid a decision now put to the user"
+    );
+    // A second dialog of the user's queues behind the first, so the head line
+    // counts the queue while the header counts the queue plus the held dialog.
+    app.view
+        .apply(&an_approval_the_user_must_answer(8, "second"));
+    assert_eq!(app.decision_queue().len(), 2);
+    assert_eq!(app.decisions_waiting(), 2);
+    let both = drawn(&mut app);
+    assert!(
+        both.contains(&theme.chrome("2 decision(s) waiting"))
+            && both.contains(&theme.chrome("1 of 2")),
+        "the header and the head line disagreed about the two dialogs: {both:?}"
+    );
+    // The header's own wording, and its absence with nothing queued.
+    assert!(app.header_status(3).contains("3 decision(s) waiting"));
+    app.view.approvals.clear();
+    assert!(
+        !app.header_status(app.decisions_waiting())
+            .contains("decision(s) waiting"),
+        "the header still counted decisions that resolved"
+    );
+}
+
+/// The queue is drawn where it is, and arriving changes nothing about the
+/// surface the user is working on: it cannot pull focus or take the keyboard
+/// from a surface that was not asked to give it up.
+#[test]
+fn a_decision_arriving_leaves_the_surface_focus_alone() {
+    let mut app = test_app();
+    app.set_focus(Focus::Graph);
+    app.navigation.screen = Screen::Workbench;
+    app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
+    let before = app.navigation.clone();
+    app.view
+        .apply(&an_approval_the_user_must_answer(7, "first"));
+    assert_eq!(
+        (
+            app.navigation.background_focus,
+            app.navigation.screen,
+            app.navigation.target.clone()
+        ),
+        (
+            before.background_focus,
+            before.screen,
+            before.target.clone()
+        ),
+        "a queued decision moved the surface focus"
+    );
+    assert_eq!(
+        app.navigation, before,
+        "a queued decision took the keyboard"
+    );
+    assert_eq!(
+        app.decision_queue().len(),
+        1,
+        "the dialog never reached the queue the dock draws"
+    );
+    // The same event through the live update path, which is the one that runs
+    // while the user is somewhere else in the app.
+    app.apply_update(Update::Events {
+        conversation: app.conversation.clone(),
+        generation: app.generation,
+        events: vec![an_approval_the_user_must_answer(9, "second")],
+        idle: false,
+        observer: false,
+    });
+    assert_eq!(
+        app.navigation, before,
+        "an arriving decision changed the navigation state"
+    );
+    assert_eq!(app.decision_queue().len(), 2);
+}
+
+/// The graph footer names `v` as the diff key, so `v` has to be the key the
+/// graph answers with one.
+#[test]
+fn the_graph_key_its_footer_names_for_a_diff_opens_it() {
+    let mut app = test_app();
+    app.set_focus(Focus::Graph);
+    app.view.tasks = vec![view::TaskRow {
+        id: "t1".into(),
+        title: "Task t1".into(),
+        status: "approved".into(),
+        change_kind: crate::lean::tasks::ChangeKind::Code,
+        ..view::TaskRow::default()
+    }];
+    app.selected = "worker:t1".into();
+    let hint = view::main_footer_hint(view::PanelFocus::Graph, false, false, None, 120);
+    assert!(
+        hint.contains("v diff") && !hint.contains("d diff"),
+        "the graph footer named a key it does not answer: {hint}"
+    );
+    app.key(key_press(KeyCode::Char('v')));
+    assert!(
+        app.diff.is_some(),
+        "the key the graph footer names for a diff opened nothing"
+    );
+}
+
+/// The inspector's example is one of the decisions its own line counts, so it
+/// quotes a dialog the user of that card owes and never one the orchestrator
+/// was asked to decide.
+#[test]
+fn the_inspector_examples_a_decision_the_user_owes() {
+    let mut app = test_app();
+    app.set_focus(Focus::Graph);
+    app.graph_inspector_visible = true;
+    app.view.tasks = vec![view::TaskRow {
+        id: "t1".into(),
+        title: "Task t1".into(),
+        status: "reviewing".into(),
+        change_kind: crate::lean::tasks::ChangeKind::Code,
+        ..view::TaskRow::default()
+    }];
+    // The dialog the user does not owe is listed first, which is where a find
+    // without the queue's filter would land.
+    app.view.approvals.push(view::PendingApproval {
+        request: "held".into(),
+        seq: 3,
+        role: "worker:t1".into(),
+        provider: "codex".into(),
+        summary: "The orchestrator was asked this".into(),
+        options: vec![("allow".into(), "Allow".into(), "allow".into())],
+        orchestrator: true,
+    });
+    app.view.approvals.push(view::PendingApproval {
+        request: "mine".into(),
+        seq: 5,
+        role: "worker:t1".into(),
+        provider: "codex".into(),
+        summary: "This card asks you".into(),
+        options: vec![("allow".into(), "Allow".into(), "allow".into())],
+        orchestrator: false,
+    });
+    app.selected = "worker:t1".into();
+    let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let drawn: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        drawn.contains("This card asks you"),
+        "the screen named no decision while counting one: {drawn:?}"
+    );
+    assert!(
+        drawn.contains("1 pending decision(s)"),
+        "the line beside the example did not count the one decision the user owes: {drawn:?}"
+    );
+    assert!(
+        !drawn.contains("The orchestrator was asked"),
+        "a surface quoted a dialog as the user's while its own count excluded it: {drawn:?}"
+    );
+}
+
+/// A CLI dialog the daemon asked the orchestrator to decide: not answerable
+/// from this frontend until an escalation makes it the user's.
+fn an_approval_the_cli_asked_the_orchestrator(seq: u64, request: &str) -> serde_json::Value {
+    an_approval(seq, request, "orchestrator")
+}
+
+/// A CLI dialog this user has to answer, so it heads the dock queue as it is.
+fn an_approval_the_user_must_answer(seq: u64, request: &str) -> serde_json::Value {
+    an_approval(seq, request, "user")
+}
+
+fn an_approval(seq: u64, request: &str, decider: &str) -> serde_json::Value {
+    serde_json::json!({
+        "seq": seq,
+        "kind": "approval_requested",
+        "payload": {
+            "request": request,
+            "role": "reviewer:t1",
+            "provider": "codex",
+            "summary": format!("Run the check for {request}?"),
+            "decider": decider,
+            "options": [
+                {"id": "allow", "label": "Allow", "decision": "allow_once"},
+                {"id": "deny", "label": "Deny", "decision": "deny"}
+            ]
+        }
+    })
+}
+
 #[test]
 fn footer_clicks_use_rendered_hit_areas_after_unicode_project_names() {
     let mut app = test_app();

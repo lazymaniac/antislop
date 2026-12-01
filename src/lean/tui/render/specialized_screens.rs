@@ -1,3 +1,4 @@
+use super::super::decision_queue::HeadKeys;
 use super::super::*;
 use ratatui::layout::Alignment;
 
@@ -557,6 +558,21 @@ impl App {
         } else {
             "space pause"
         };
+        // The row names the keys as they behave here and now, and it reads the
+        // head's own claim so it can never promise a key the head took. Enter
+        // has three owners: the queued head answers with it while it holds the
+        // chat surface; a written draft still sends with it where the terminal
+        // cannot tell the two send chords apart, which is why the head left it
+        // alone; and wherever neither holds it, the canvas opens what it has
+        // selected. The option keys follow the head's `selection` claim.
+        let claimed = head.map_or(HeadKeys::NONE, |head| head.claimed_keys());
+        let enter = if claimed.confirm {
+            super::direction::ENTER_CONFIRM
+        } else if self.navigation.background_focus == Focus::Chat && !self.input.is_empty() {
+            "enter send"
+        } else {
+            "enter inspect"
+        };
         super::chrome::keybar(
             self,
             frame,
@@ -571,8 +587,16 @@ impl App {
                     KeyCode::Char('b'),
                     KeyModifiers::CONTROL,
                 ),
-                ("↑ ↓ focus", KeyCode::Down, KeyModifiers::NONE),
-                ("enter inspect", KeyCode::Enter, KeyModifiers::NONE),
+                (
+                    if claimed.selection {
+                        "↑ ↓ choice"
+                    } else {
+                        "↑ ↓ focus"
+                    },
+                    KeyCode::Down,
+                    KeyModifiers::NONE,
+                ),
+                (enter, KeyCode::Enter, KeyModifiers::NONE),
                 (pause, KeyCode::Char(' '), KeyModifiers::NONE),
                 ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
                 ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
@@ -602,9 +626,11 @@ impl App {
             Constraint::Length(super::direction::footer_height(self, area, head)),
         ])
         .areas(body);
-        // The queue is the one count of what waits on the user, so the header
-        // indicator and the dock can never disagree about how many there are.
-        let pending = head.map_or(0, |head| head.waiting);
+        // The header counts every decision waiting for an answer, including a
+        // dialog the dock cannot show because the orchestrator still holds it,
+        // so a pending dialog is never invisible; the dock's own `1 of N` is
+        // the queue's count of what it can actually draw.
+        let pending = self.decisions_waiting();
         let status_area = super::chrome::brand(frame, identity, self, theme);
         if pending > 0 && identity.height > 1 && identity.width >= 60 {
             frame.render_widget(
