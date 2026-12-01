@@ -325,9 +325,17 @@ fn apply_changes(
         apply_change(project, scratch, onto, base, change, outputs, file)?;
     }
     super::snapshots::stage_source(scratch, None)?;
-    let mut stage_outputs = vec!["--literal-pathspecs", "add", "--all", "--force", "--"];
-    stage_outputs.extend(outputs.iter().map(String::as_str));
-    if !outputs.is_empty() {
+    // `stage_source` already staged an output this change removed, so git keeps
+    // neither a file nor an index entry for it and would reject it as a
+    // pathspec; `--force` is here for the outputs the worktree still holds.
+    let held = outputs
+        .iter()
+        .filter(|output| scratch.join(output).symlink_metadata().is_ok())
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if !held.is_empty() {
+        let mut stage_outputs = vec!["--literal-pathspecs", "add", "--all", "--force", "--"];
+        stage_outputs.extend(held);
         ok(scratch, &stage_outputs)?;
     }
     commit_staged(scratch, commit_subject(CommitPurpose::DependencySnapshot))
