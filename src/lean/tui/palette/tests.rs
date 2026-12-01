@@ -22,7 +22,6 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
     assert_eq!(
         actions,
         [
-            Action::Run(Command::PendingApprovals),
             Action::Run(Command::ApprovalsSupervised),
             Action::Run(Command::ApprovalsAutonomous),
             Action::Run(Command::ConversationDetails),
@@ -32,7 +31,7 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
             Action::Run(Command::NewConversation),
         ]
     );
-    assert_eq!(COMMANDS.len(), 8);
+    assert_eq!(COMMANDS.len(), 7);
     assert!(
         Help::Chat
             .lines_for_width(100)
@@ -354,8 +353,8 @@ fn picker_at_60x12_keeps_selected_item_visible_with_compact_command_list() {
     let items = picker.items(&view);
     assert_eq!(
         items.len(),
-        8,
-        "All eight navigation commands remain available"
+        7,
+        "All seven navigation commands remain available"
     );
 
     // Select the last item.
@@ -538,7 +537,7 @@ fn workbench_help_documents_navigation_and_native_key_ownership() {
         "pin / unpin",
         "Alt+Left/Right",
         "Ctrl+]",
-        "F1 / F2",
+        "F1",
         "Ctrl+N / Ctrl+O",
         "Ctrl+G / Ctrl+L",
         "F3 / F4 / F5",

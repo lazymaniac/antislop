@@ -233,7 +233,6 @@ fn help_chat() -> &'static [&'static str] {
         "Ctrl+T           session Workbench",
         "Ctrl+P           command palette",
         "F1 / [?]         help",
-        "d                decisions outside editors",
         "Planning starts after you confirm the scope",
         "h / u            plan history / recovery outside editors",
         "F7 / F8          reject proposed plan / configuration",
@@ -250,7 +249,6 @@ fn help_graph() -> &'static [&'static str] {
         "Enter            open selected or remembered stage in Workbench",
         "Ctrl+B           show / hide the graph inspector",
         "/                find agent",
-        "d                decisions inbox",
         "Ctrl+K           give direction to the orchestrator",
         "Space            pause / continue",
         "o / v            selected stage results / changes",
@@ -307,7 +305,6 @@ fn help_details() -> &'static [&'static str] {
         SELECTION_HELP,
         "r / o / x        resolve / reopen / delete comment",
         "Enter            fold / expand dashboard card (Overview)",
-        "d                decisions inbox",
         "Esc              back to graph",
     ]
 }
@@ -372,7 +369,7 @@ fn help_picker() -> &'static [&'static str] {
 fn help_global() -> &'static [&'static str] {
     &[
         "Global navigation (outside editors, forms and native PTY)",
-        "F1 / F2          context help / decision inbox",
+        "F1               context help",
         "Ctrl+P           command palette",
         "Ctrl+T / Ctrl+I  session Workbench (Ctrl+I where distinct from Tab)",
         "Ctrl+F / Ctrl+K  conversation search / session composer",

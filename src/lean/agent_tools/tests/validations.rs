@@ -671,7 +671,7 @@ fn plan_witness_measures_exact_tree_and_libtest_filter() {
     let discovery = &receipt["validation"]["id"];
     core.agent_tool(&conversation,&role,&turn.id,"complete_validation",
         &json!({"validation":discovery,"exit_code":0,"problems":[],
-            "output":"app::decision::tests::head: test\napp::decision_inbox::tests::queued: test\n\n2 tests, 0 benchmarks"})).unwrap();
+            "output":"app::decision::tests::head: test\napp::decision_queue::tests::queued: test\n\n2 tests, 0 benchmarks"})).unwrap();
     let witness = json!({"kind":"test_filter","commit":commit,"discovery":discovery,
         "selector":"decision::tests","expected":1});
     assert_eq!(

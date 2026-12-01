@@ -29,7 +29,6 @@ pub enum Command {
     TaskActions,
     ApprovalsSupervised,
     ApprovalsAutonomous,
-    PendingApprovals,
     TakeControl,
     SelectTeam(crate::lean::tasks::Team),
     OpenRigorPicker,
@@ -44,11 +43,7 @@ pub enum Command {
     LinkTask,
 }
 
-pub(super) const COMMANDS: [(Command, &str); 8] = [
-    (
-        Command::PendingApprovals,
-        "Answer agents' pending approval requests",
-    ),
+pub(super) const COMMANDS: [(Command, &str); 7] = [
     (
         Command::ApprovalsSupervised,
         "Approvals: you decide what agents may do",

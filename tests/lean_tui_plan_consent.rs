@@ -158,18 +158,24 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
         .as_str()
         .unwrap()
         .to_owned();
+    // The dock's head is the approval itself: no key opens a surface to show
+    // it, and the options the CLI offered are already on screen.
+    let head = draw(&mut app);
+    assert!(head.contains("Yes, proceed"), "{head}");
+    assert!(head.contains("don't ask again"), "{head}");
+    // A key the queue does not own answers nothing. F2 opened this list before
+    // the queue existed; a decision cannot be put out of sight any more, so the
+    // CLI dialog is still waiting.
     app.key(key(KeyCode::F(2)));
-    let inbox = draw(&mut app);
-    assert!(inbox.contains("Yes, proceed [1]"), "{inbox}");
-    assert!(inbox.contains("don't ask again"), "{inbox}");
-    app.key(key(KeyCode::Char('d')));
     assert!(
         !PathBuf::from(&key_path).exists(),
-        "deferring must leave the CLI dialog unanswered"
+        "a key the queue does not own answered the CLI dialog"
     );
-    app.key(key(KeyCode::F(2)));
-    let reopened = draw(&mut app);
-    assert!(reopened.contains("CLI approval"), "{reopened}");
+    // On the chat surface the same decision is the head the dock highlights, so
+    // Enter posts the option it raises.
+    app.set_focus(Focus::Chat);
+    let dock = draw(&mut app);
+    assert!(dock.contains("Yes, proceed"), "{dock}");
     app.key(key(KeyCode::Enter));
     wait_until("TUI approval answer did not resolve", || {
         events(&daemon.client, &conversation_id)
@@ -398,9 +404,11 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     pump_until_plan(&mut rejected, &rejected_updates, &rejection_id, |app| {
         !app.view.approvals.is_empty()
     });
-    rejected.key(key(KeyCode::F(2)));
-    let second_inbox = draw(&mut rejected);
-    assert!(second_inbox.contains("Yes, proceed [1]"), "{second_inbox}");
+    // The same answer on the second conversation: the head is already on screen
+    // with its options, and Enter on the chat surface posts the one it raises.
+    rejected.set_focus(Focus::Chat);
+    let second_head = draw(&mut rejected);
+    assert!(second_head.contains("Yes, proceed"), "{second_head}");
     rejected.key(key(KeyCode::Enter));
     wait_until("second CLI approval answer did not resolve", || {
         events(&daemon.client, &rejection_id)

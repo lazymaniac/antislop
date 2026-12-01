@@ -28,7 +28,6 @@ impl App {
             return;
         }
         self.sync_native_views();
-        self.sync_approval();
         self.sync_rigor_recommendation();
         if super::plan_history::draw_plan_history(self, frame, theme) {
             return;
@@ -53,7 +52,9 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::tui::{Editor, InputBuffer, palette::Help};
+    use crate::lean::tui::{
+        Editor, InputBuffer, input_owner::InputKind, input_owner::InputOwner, palette::Help,
+    };
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
@@ -499,7 +500,9 @@ mod tests {
                 app.interview_forms[&app.conversation].input.text,
                 "custom answer 👩‍💻é"
             );
-            assert!(app.decision_inbox.is_none());
+            // Leaving the answer surface leaves the draft it was given, and the
+            // keys go back to the composer, not to a surface over it.
+            assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);
         }
     }
 

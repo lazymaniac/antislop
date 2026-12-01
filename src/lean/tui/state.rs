@@ -159,11 +159,6 @@ pub struct App {
     /// The way out for a stopped step, while the user picks one.
     pub(super) unblock: Option<unblock::Unblock>,
     pub(super) recovery_consent: Option<consent::RecoveryConsent>,
-    /// The visible agent CLI approval card.
-    pub(super) approval: Option<super::approval::ApprovalCard>,
-    /// Approvals the user put off; they stay open and the palette lists them.
-    pub(super) approval_hidden: std::collections::HashSet<String>,
-    pub(super) decision_inbox: Option<super::decision_inbox::Inbox>,
     /// How far sending each queued decision's answer has gotten, keyed by
     /// conversation and queue item so a failure survives a conversation switch
     /// and a retry repeats the pinned answer.
@@ -333,9 +328,6 @@ macro_rules! initial_app {
             workbench_dragging: false,
             unblock: None,
             recovery_consent: None,
-            approval: None,
-            approval_hidden: std::collections::HashSet::new(),
-            decision_inbox: None,
             decision_submissions: Default::default(),
             raised_options: Default::default(),
             session_action_status: Default::default(),

@@ -2016,7 +2016,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
     // 3. Picker visibility and reversed selection at 60x12
     let mut picker = Picker::new(Kind::Commands);
     let items_len = picker.items(&app.view).len();
-    assert_eq!(items_len, 8);
+    assert_eq!(items_len, 7);
     picker.selected = items_len - 1;
     app.picker = Some(picker);
 

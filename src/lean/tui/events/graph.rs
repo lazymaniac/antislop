@@ -253,7 +253,6 @@ impl App {
             KeyCode::Char(digit @ '1'..='4') => {
                 self.relations.toggle(usize::from(digit as u8 - b'1'));
             }
-            KeyCode::Char('d') => self.open_decision_inbox(),
             KeyCode::Char('c') => self.open_graph_comment(),
             KeyCode::Char('e') => self.open_flow_edit(),
             KeyCode::Char('a') => self.open_flow_add_dependent(),

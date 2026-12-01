@@ -290,4 +290,32 @@ mod tests {
         // An escape whose payload would have filled the row is gone with it.
         assert_eq!(sanitize_line("\x1b]52;c;AAAA\u{7}done"), "done");
     }
+
+    /// The bound a dock row paints with: only as many bytes as the row can show
+    /// are sanitized, and a limit that lands inside a cluster drops the whole
+    /// cluster rather than a piece of it. This is what keeps an arbitrarily long
+    /// CLI summary from costing more than the row it is cut to.
+    #[test]
+    fn bounded_sanitization_stops_at_the_limit_and_keeps_clusters_whole() {
+        // Work is proportional to the limit, not the input: the escape past it
+        // is never even reached. The cluster straddling the limit goes whole.
+        let escaped = format!("{}\x1b[31mVisible", "a".repeat(10_000));
+        assert_eq!(sanitize_bounded(&escaped, 5), "aaaa");
+        assert_eq!(sanitize_bounded(&escaped, 6), "aaaaa");
+        // A byte limit that would cut an emoji family in half drops it whole,
+        // so no broken glyph can reach the screen.
+        assert_eq!(sanitize_bounded("👩‍👩‍👧‍👦z", 8), "");
+        assert_eq!(sanitize_bounded("👩‍👩‍👧‍👦z", 64), "👩‍👩‍👧‍👦z");
+        // A mark that would be split from its base goes with it, never alone.
+        assert_eq!(sanitize_bounded("a\u{0301}b", 1), "");
+        // A zero limit and clean short text are the two edges of the bound.
+        assert_eq!(sanitize_bounded("anything", 0), "");
+        assert_eq!(sanitize_bounded("worker:t1", 9), "worker:t1");
+        // Bidi overrides are stripped inside the bounded prefix like any other
+        // control, so the words an approval shows cannot reorder the row.
+        assert_eq!(
+            sanitize_bounded("run\u{202e}now", 64),
+            "run\u{202e}now".replace('\u{202e}', "")
+        );
+    }
 }

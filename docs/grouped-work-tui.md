@@ -16,7 +16,7 @@ No database schema or daemon request format changes are needed.
 | Session history and completion actions | Ctrl+T; Summary/Conversation | Original conversation projection |
 | Addressed/broadcast messages, queue/steer/interrupt | Ctrl+K, Ctrl+R, Ctrl+T | Independent session/agent drafts and receipt IDs |
 | Attachments, clipboard images, recalled history | Session composer paste/drop, Ctrl+V, Up/Down | Existing image and input-history stores |
-| Questions, approvals and approval modes | d; inspector; Ctrl+P | Decisions inbox and original approval requests |
+| Questions, approvals and approval modes | Enter and arrows on the queued head; Ctrl+P | Decision queue and original approval requests |
 | Plan review, accept/reject, revisions, history | Ctrl+L, h, Ctrl+P | Existing plan view/history/revision commands |
 | Edit/add/split/hold/retire/link tasks | e/a/S/D/l; Ctrl+P for hold | Existing flow editor and revision commands |
 | Direct execution and rigor | `/direct`, `/rigor`, Ctrl+P | Existing workflow commands |
@@ -96,7 +96,8 @@ selecting an answer never submits it. The original Form keyboard handler and
 scope cache still own answers and bounded scope scrolling. Custom answers use
 the dock input, with their own draft, while Esc restores the direction draft.
 Completion buttons call the existing session-action handler; CLI approvals
-retain the explicit decision inbox. No new request or automatic approval was
+answer from the same queued head as every other decision, through the same
+original approval request. No new request or automatic approval was
 introduced. Responsive footer height is included in Workbench geometry and
 separator dragging, so a focused native terminal stays visible when the dock grows.
 

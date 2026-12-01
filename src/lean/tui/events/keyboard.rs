@@ -12,15 +12,9 @@ impl App {
             return result;
         }
         self.sync_interview();
-        self.sync_approval();
         self.sync_rigor_recommendation();
         if self.input_owner(InputKind::Key) == InputOwner::Help
             && let Some(result) = self.route_overlays(key)
-        {
-            return result;
-        }
-        if self.input_owner(InputKind::Key) == InputOwner::Decisions
-            && let Some(result) = self.route_decision_inbox(key)
         {
             return result;
         }
@@ -39,10 +33,6 @@ impl App {
         }
         if let Some(result) = self.route_overlays(key) {
             return result;
-        }
-        if key.code == KeyCode::F(2) {
-            self.open_decision_inbox();
-            return true;
         }
         // The visible interview form owns input before navigation shortcuts and
         // zoom handling. Its own key handler keeps Ctrl+P/Ctrl+O exceptions.
@@ -172,10 +162,6 @@ impl App {
                 }
             }
             match key.code {
-                KeyCode::Char('d') => {
-                    self.open_decision_inbox();
-                    return true;
-                }
                 KeyCode::Char('h') => {
                     self.run_workflow(Command::Plans);
                     return true;
@@ -588,9 +574,6 @@ impl App {
         if key.code == KeyCode::F(1) {
             self.show_help(self.help_here());
             return Some(true);
-        }
-        if let Some(handled) = self.route_approval(key) {
-            return Some(handled);
         }
         match self.input_owner(InputKind::Key) {
             InputOwner::Flow => self.route_flow_editor(key),

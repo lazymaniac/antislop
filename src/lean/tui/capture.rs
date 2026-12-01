@@ -246,11 +246,11 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "11 Decision inbox",
+        "11 Decision queue",
         &[
-            "decision-inbox",
-            "decision-inbox-empty",
-            "decision-inbox-error",
+            "decision-queue-head",
+            "decision-queue-no-options",
+            "decision-queue-failure",
         ],
     ),
     (
@@ -425,8 +425,8 @@ const FIXTURES: &[Fixture] = &[
         state: "error",
     },
     Fixture {
-        id: "decision-inbox-error",
-        view: "decision-inbox",
+        id: "decision-queue-failure",
+        view: "decision-queue-head",
         state: "error",
     },
     Fixture {
@@ -520,8 +520,8 @@ const FIXTURES: &[Fixture] = &[
         state: "waiting",
     },
     Fixture {
-        id: "decision-inbox-empty",
-        view: "decision-inbox",
+        id: "decision-queue-no-options",
+        view: "decision-queue-head",
         state: "empty",
     },
     Fixture {
@@ -575,8 +575,8 @@ const FIXTURES: &[Fixture] = &[
         state: "empty",
     },
     Fixture {
-        id: "decision-inbox",
-        view: "decision-inbox",
+        id: "decision-queue-head",
+        view: "decision-queue-head",
         state: "waiting",
     },
     Fixture {
@@ -1084,7 +1084,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             );
             app.details = Some(details);
         }
-        "decision-inbox" | "interview-question" | "interview-scope" => {
+        "decision-queue-head" | "interview-question" | "interview-scope" => {
             let question: crate::lean::interview::Question = serde_json::from_value(json!({
                 "id":"scope-confirmation","context":"Confirm the work scope.",
                 "question":"Should the adapter include every remaining section 2 view?",
@@ -1108,9 +1108,6 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.view.interview_question = Some((42, serde_json::from_value(json!({
                 "id":"scope-confirmation","context":"Confirm the work scope.","question":"Should the adapter include every remaining section 2 view?","options":["Include all listed views","Limit to named surfaces"]
             })).expect("fixture question deserializes")));
-            if id == "decision-inbox" {
-                app.open_decision_inbox();
-            }
         }
         "cli-approval" => {
             app.view
@@ -1127,7 +1124,6 @@ fn apply_fixture(app: &mut App, id: &str) {
                     ],
                     orchestrator: false,
                 });
-            app.open_decision_inbox();
         }
         "flow-editor" => {
             app.view.apply(&json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p-fixture","tasks":[
@@ -1425,8 +1421,14 @@ fn apply_fixture(app: &mut App, id: &str) {
             form.error = Some("Fixture answer delivery failed".into());
             form.scroll_by(true, usize::MAX);
         }
-        "decision-inbox-error" => {
+        "decision-queue-failure" => {
             apply_fixture(app, "cli-approval");
+            // The dock writes a rejected answer on the composer's status row,
+            // which only exists while the composer holds the dock.
+            app.navigation.focus = NavigationFocus::Composer;
+            // The dock carries a failed answer on the head itself, so the
+            // fixture only has to put the decision into that state: the same
+            // state the confirm path reaches when the daemon refuses.
             app.decision_submissions.insert(
                 (
                     app.conversation.clone(),
@@ -1438,21 +1440,20 @@ fn apply_fixture(app: &mut App, id: &str) {
                     error: "Fixture approval delivery failed".into(),
                 },
             );
-            app.open_decision_inbox();
-            assert_eq!(
-                app.route_decision_inbox(crossterm::event::KeyEvent::new(
-                    KeyCode::PageDown,
-                    KeyModifiers::NONE
-                )),
-                Some(true)
-            );
         }
         "flow-editor-empty" => {
             apply_fixture(app, "flow-editor");
             app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t1"));
         }
-        "decision-inbox-empty" => {
-            app.decision_inbox = Some(decision_inbox::Inbox::new(app.conversation.clone(), &[]))
+        "decision-queue-no-options" => {
+            // The queue's empty head: a decision is queued and offers nothing
+            // to confirm, which is the one thing the head line has no option
+            // word for. This is the state an approval arrives with before its
+            // options are projected, and what a confirm on it must not invent.
+            apply_fixture(app, "cli-approval");
+            for approval in &mut app.view.approvals {
+                approval.options.clear();
+            }
         }
         "comment-editor-empty" => {
             app.editor = Some(Editor {
@@ -1722,7 +1723,7 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
             .interview_forms
             .get(&app.conversation)
             .is_some_and(|form| form.error.is_some()),
-        "decision-inbox-error" => app
+        "decision-queue-failure" => app
             .decision_submissions
             .get(&(
                 app.conversation.clone(),
@@ -1802,12 +1803,12 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
             .config_editor
             .as_ref()
             .is_some_and(|editor| editor.pending),
-        "decision-inbox-empty" => {
-            app.decision_inbox
-                .as_ref()
-                .is_some_and(|inbox| inbox.selected.is_none())
-                && app.view.interview_question.is_none()
-                && app.view.approvals.is_empty()
+        "decision-queue-no-options" => {
+            // Empty in the only sense this surface has: a decision waits at the
+            // head and it offers no option to confirm.
+            app.decision_queue()
+                .first()
+                .is_some_and(|head| head.option_count() == 0)
         }
         "comment-editor-empty" => app
             .editor
@@ -1851,7 +1852,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "flow-editor-waiting" => "Saving graph changes",
         "flow-editor-empty" => "add task after",
         "interview-error" => "Fixture answer delivery failed",
-        "decision-inbox-error" => "Error: Fixture approval",
+        "decision-queue-failure" => "Fixture approval delivery failed",
         "palette-empty" => "No other projects yet",
         "new-session" => "No other conversations",
         "unblock-error" => "Fixture worker process failed",
@@ -1883,7 +1884,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "config-ordinary" => "Configuration",
         "config-empty" => "Configuration",
         "config-waiting" => "Applying...",
-        "decision-inbox-empty" => "No open decisions",
+        "decision-queue-no-options" => "nothing to confirm",
         "comment-editor-empty" => "Comment",
         "flow-editor-error" if geometry.width == 12 => "Err PgUp/D",
         "flow-editor-error" => "Err PgUp/Dn",
@@ -1912,15 +1913,17 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
         | "session-list-error"
         | "session-delete-pending"
         | "session-delete-error" => None,
-        "decision-inbox"
-        | "cli-approval"
-        | "flow-editor"
-        | "graph-filters"
-        | "delete-confirmation"
+        "decision-queue-head" | "flow-editor" | "graph-filters" | "delete-confirmation"
             if width < 40 =>
         {
             Some("Modal viewport is below the 40-column minimum for its full surface")
         }
+        // The head line writes the option a confirm would send. With none to
+        // name it says so in words, and a row this narrow cuts them off; the
+        // state is required wherever the row has room for the sentence.
+        "decision-queue-no-options" if width < 45 => Some(
+            "The head line's queue position fills a row this narrow, so the words that name the missing option are cut",
+        ),
         "native-pty" | "native-pty-empty-history" | "native-pty-error" if height < 24 => {
             Some("Workbench compact layout has no native terminal panel below 24 rows")
         }
@@ -2072,9 +2075,9 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         | "workbench-tab-checks"
         | "workbench-tab-comments"
         | "workbench-tab-diff" => workbench_identity(&app, fixture),
-        "decision-inbox" => app.decision_inbox.is_some(),
+        "decision-queue-head" => !app.decision_queue().is_empty(),
         "interview-question" | "interview-scope" => app.view.interview_question.is_some(),
-        "cli-approval" => app.decision_inbox.is_some(),
+        "cli-approval" => !app.decision_queue().is_empty(),
         "flow-editor" => app.flow_editor.is_some(),
         "graph-filters" => app.graph_filters.is_some(),
         "delete-confirmation" => app
@@ -2149,7 +2152,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             }
             "questions-scope" => app.view.interview_question.is_some(),
             "configuration" => app.config_editor.is_some(),
-            "decision-inbox" => app.decision_inbox.is_some(),
+            "decision-queue-head" => !app.decision_queue().is_empty(),
             "comment-editor" => app.editor.is_some(),
             "flow-editor" => app.flow_editor.is_some(),
             "plan-history" => app.plan_history.is_some(),
@@ -2170,10 +2173,13 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "graph-empty" => app.view.tasks.is_empty(),
         "graph-compact" => width == 40 && height == 12 && !graph_inspector,
         "workbench-chat-empty" => app.input.text.is_empty() && app.navigation.focus == NavigationFocus::Composer,
-        "decision-inbox" => app.decision_inbox.is_some(),
+        "decision-queue-head" => app
+            .decision_queue()
+            .first()
+            .is_some_and(|head| head.id == decision_queue::QueueId::Question(42)),
         "interview-question" => app.view.interview_question.as_ref().is_some_and(|(_, question)| question.id == "scope-confirmation") && !app.view.user_decision,
         "interview-scope" => app.view.user_decision && app.view.scope_confirmation_summary.is_some(),
-        "cli-approval" => app.decision_inbox.is_some() && app.view.approvals.iter().any(|approval| approval.request == "approval-fixture-42" && approval.options.len() == 2),
+        "cli-approval" => app.decision_queue().first().is_some_and(|head| head.id == decision_queue::QueueId::Approval("approval-fixture-42".into())) && app.view.approvals.iter().any(|approval| approval.request == "approval-fixture-42" && approval.options.len() == 2),
         "flow-editor" => app.flow_editor.as_ref().is_some_and(|editor| matches!(&editor.mode, flow_editor::FlowEditMode::Edit { original_id } if original_id == "t1")),
         "graph-filters" => app.graph_filters.is_some(),
         "delete-confirmation" => app.picker.as_ref().is_some_and(|picker| picker.confirm_delete && picker.delete_target.as_ref().is_some_and(|item| item.id == "old-session")),
@@ -2293,7 +2299,11 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "active_tab":format!("{:?}",app.navigation.presentation().tab),
         "workbench_header":workbench_header,
         "reached_view":reached_view,"reached_state":reached_state,"state_marker":state_marker(fixture.id, geometry),"state_marker_visible":state_marker_visible,
-        "decision_inbox":app.decision_inbox.is_some(),"flow_editor":app.flow_editor.is_some(),
+        "decision_queue_head":app.decision_queue().first().map(|head| match &head.id {
+            decision_queue::QueueId::Approval(request) => format!("approval:{request}"),
+            decision_queue::QueueId::Question(event) => format!("question:{event}"),
+            decision_queue::QueueId::Completion => "completion".to_owned(),
+        }),"flow_editor":app.flow_editor.is_some(),
         "unblock":app.unblock.is_some(),
         "task_integration":app.view.tasks.first().and_then(|task| task.integration.clone())});
     if matches!(
@@ -2555,14 +2565,18 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
         );
     }
     match fixture.id {
-        "decision-inbox" => {
-            assert!(
-                record["decision_inbox"].as_bool().unwrap(),
-                "decision inbox fixture failed to reach the inbox renderer"
+        "decision-queue-head" => {
+            // The head line is the surface now, so what it must say is the
+            // queue's own reading: which decision is at the head, in the dock's
+            // words rather than a modal title that no longer exists.
+            assert_eq!(
+                record["decision_queue_head"].as_str(),
+                Some("question:42"),
+                "decision queue fixture did not put its question at the head"
             );
             assert!(
-                text.contains("Decisions") || record["na_reason"].is_string(),
-                "decision inbox renderer not reached"
+                text.contains("orchestrator question") || record["na_reason"].is_string(),
+                "decision queue head line not reached"
             );
         }
         "flow-editor" => {
@@ -2597,8 +2611,8 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
             }
         }
         "cli-approval" => assert!(
-            text.contains("Decisions") || record["na_reason"].is_string(),
-            "CLI approval card not reached"
+            text.contains("Allow once") || record["na_reason"].is_string(),
+            "CLI approval option never reached the queue head"
         ),
         "graph-filters" => assert!(
             text.contains("Graph filters") || record["na_reason"].is_string(),
@@ -2784,9 +2798,10 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         };
     }
     match fixture.view {
-        "decision-inbox" => theme.card(),
+        // The dock's head line: an unbordered extension of the composer, with
+        // the head painted in the decision colour rather than a card's.
+        "decision-queue-head" | "cli-consent" => theme.decision(),
         "questions-scope" => theme.title(),
-        "cli-consent" => theme.card(),
         "composer" => theme.dim(),
         "flow-editor" => ratatui::style::Style::default()
             .add_modifier(ratatui::style::Modifier::BOLD | ratatui::style::Modifier::REVERSED),
@@ -2942,7 +2957,9 @@ fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
         (10, "ordinary") => Some(
             "An open decision is intrinsically waiting for an answer; the settled state closes the decision rather than becoming an ordinary decision.",
         ),
-        (10, "no_history") => Some("Inbox displays open decisions, not retained decision history."),
+        (10, "no_history") => Some(
+            "The decision queue shows the decisions still open, not retained decision history.",
+        ),
         (11, "no_history") => Some(
             "Composer owns an unsent draft and delivery status; retained conversation belongs to the Conversation tab.",
         ),
@@ -2957,7 +2974,7 @@ fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
             Some("Only the current unanswered question is displayed by the form.")
         }
         (14, "ordinary" | "empty" | "error" | "no_history") => Some(
-            "The CLI consent card requires a pending approval and its choices. It owns no ordinary/empty/history or error state; submission failures are rendered in the Decision inbox.",
+            "The CLI consent card requires a pending approval and its choices. It owns no ordinary/empty/history or error state; a rejected answer is written on the dock's status line, which is the same row for every queued decision.",
         ),
         (15, "ordinary" | "empty" | "no_history") => Some(
             "Recovery actions require a concrete stopped task and await a choice. No task means no recovery surface; integrated results belong to Summary, not this dialog.",
@@ -3001,7 +3018,7 @@ fn catalog_owns_fixture(catalog: usize, fixture: Fixture) -> bool {
         &["workbench-diff"],
         &["plan", "plan-history"],
         &["configuration"],
-        &["decision-inbox"],
+        &["decision-queue-head"],
         &["composer", "workbench-chat"],
         &["comment-editor"],
         &["questions-scope"],

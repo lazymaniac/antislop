@@ -1,11 +1,14 @@
 //! Input ownership is derived, never stored alongside navigation or drafts.
 //! The order preserves keyboard priority. Event adapters explicitly delegate
 //! supported actions; an unsupported event belongs to the same layer and stops.
-//! Approval cards remain nonmodal shortcuts. F1, application exit, the config
-//! palette shortcut and the interview's conversation/palette shortcuts keep
-//! their existing positions in the keyboard adapter. Native key releases are
-//! still admitted only by shell's native_focused gate; other terminal events
-//! remain ignored there. No owner is cached across actions or conversation swaps.
+//! A waiting CLI approval is not an owner: it is the head of the decision
+//! queue, and the queue claims only the chat surface's keys — see
+//! [`crate::lean::tui::decision_queue::App::route_head_keys`]. F1, application
+//! exit, the config palette shortcut and the interview's conversation/palette
+//! shortcuts keep their existing positions in the keyboard adapter. Native key
+//! releases are still admitted only by shell's native_focused gate; other
+//! terminal events remain ignored there. No owner is cached across actions or
+//! conversation swaps.
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +22,6 @@ pub(super) enum InputKind {
 pub(super) enum InputOwner {
     History,
     Help,
-    Decisions,
     Picker,
     Config,
     Flow,
@@ -41,8 +43,6 @@ impl App {
             History
         } else if self.help.is_some() {
             Help
-        } else if self.decision_inbox.is_some() {
-            Decisions
         } else if self.picker.is_some() {
             Picker
         } else if self

@@ -245,7 +245,6 @@ impl App {
             self.picker.is_some(),
             self.plan_view.is_some(),
             self.plan_history.is_some(),
-            self.decision_inbox.is_some(),
             self.editor.is_some(),
         );
         let keep_running = self.key_inner(key);
@@ -256,7 +255,6 @@ impl App {
                     self.picker.is_some(),
                     self.plan_view.is_some(),
                     self.plan_history.is_some(),
-                    self.decision_inbox.is_some(),
                     self.editor.is_some(),
                 )
         {

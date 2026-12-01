@@ -218,20 +218,11 @@ fn actual_draw_mode_child() {
             orchestrator: false,
         });
         let buffer = draw(&mut approval, size);
-        application_cells(&buffer, &theme, "approval card");
+        application_cells(&buffer, &theme, "decision dock");
         if theme.ascii {
             assert!(
                 !text(&buffer).contains(['│', '─', '┌', '┐', '└', '┘']),
-                "approval card chrome"
-            );
-        }
-        approval.open_decision_inbox();
-        let buffer = draw(&mut approval, size);
-        application_cells(&buffer, &theme, "approval");
-        if theme.ascii {
-            assert!(
-                !text(&buffer).contains(['│', '─', '┌', '┐', '└', '┘']),
-                "approval chrome"
+                "decision dock chrome"
             );
         }
     }

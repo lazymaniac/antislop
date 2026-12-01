@@ -66,7 +66,6 @@ impl App {
     fn activate_conversation(&mut self, conversation: String) {
         self.stop_poller.store(true, Ordering::SeqCst);
         self.generation += 1;
-        self.decision_inbox = None;
         self.conversation = conversation;
         self.workbench_sessions.clear();
         self.view = View::default();

@@ -681,6 +681,96 @@ impl super::App {
         }
     }
 
+    /// Send this conversation's answer to `request`. `choice` is the option id
+    /// the caller resolved through [`Subject::option_answer`], so the first
+    /// answer and the retry after a failure post the same bytes.
+    ///
+    /// One answer is owed per decision: while a send is in flight, or once the
+    /// daemon has taken it, the answer it pinned is still the answer to this
+    /// request, so confirming again posts nothing. A failed send is not pending,
+    /// so the retry the user can see at the head resubmits that same choice.
+    pub(super) fn send_approval_decision(&mut self, request: String, choice: &str) {
+        let id = QueueId::Approval(request.clone());
+        if self.submission(&id).pending() {
+            return;
+        }
+        let conversation = self.conversation.clone();
+        let operation_id = crate::id();
+        // Pin the answer to this operation: the daemon repeats an approval
+        // answer only while the choice and answerer match the first attempt, so
+        // a retry must resubmit this choice rather than the highlighted one.
+        let answer = Answer::Choice(choice.to_owned());
+        self.decision_submissions.insert(
+            (conversation.clone(), id),
+            Submit::Sending {
+                operation_id: operation_id.clone(),
+                answer,
+            },
+        );
+        let client = self.client.clone();
+        let updates = self.updates.clone();
+        let choice = choice.to_owned();
+        std::thread::spawn(move || {
+            let result = client
+                .call(&crate::lean::daemon::Request::Conversation(
+                    crate::lean::daemon::ConversationRequest::AnswerApproval {
+                        conversation: conversation.clone(),
+                        operation_id: Some(operation_id.clone()),
+                        request: request.clone(),
+                        choice: choice.clone(),
+                    },
+                ))
+                .map(|_| ())
+                .map_err(|error| error.to_string());
+            let _ = updates.send(crate::lean::tui::Update::ApprovalResult {
+                conversation,
+                request,
+                operation_id,
+                result,
+            });
+        });
+    }
+
+    /// Settle the submit a confirm of this queue's head started. Only the
+    /// conversation and operation that sent it settle anything: a reply for an
+    /// older attempt, or for another conversation's decision, arrives on the
+    /// same shared channel and belongs to that submit.
+    pub(super) fn apply_approval_result(&mut self, update: crate::lean::tui::Update) {
+        let crate::lean::tui::Update::ApprovalResult {
+            conversation,
+            request,
+            operation_id,
+            result,
+        } = update
+        else {
+            unreachable!()
+        };
+        let key = (conversation, QueueId::Approval(request));
+        let Some(status) = self.decision_submissions.get(&key) else {
+            return;
+        };
+        if status.operation() != Some(&operation_id) {
+            return;
+        }
+        let Some(answer) = status.answer().cloned() else {
+            return;
+        };
+        let settled = match result {
+            Ok(()) => Submit::Accepted {
+                operation_id,
+                answer,
+            },
+            // The daemon's own words stay attached to the decision, which is
+            // still queued: the head carries them until an answer lands.
+            Err(error) => Submit::Failed {
+                operation_id,
+                answer,
+                error,
+            },
+        };
+        self.decision_submissions.insert(key, settled);
+    }
+
     /// Whether a `1`-`9` digit still names an action of the session completion
     /// rather than an option of whatever decision heads the queue. Either no
     /// decision waits, which is the chat surface with nothing queued, or the
@@ -1050,6 +1140,26 @@ mod tests {
         assert!(
             matches!(app.decision_submissions[&key], Submit::Sending { .. }),
             "only the matching operation settles the decision"
+        );
+        // Every conversation shares one update channel, so a failure of another
+        // conversation's dialog arrives here too. It names the same request id,
+        // which is only unique within a conversation.
+        app.apply_approval_result(Update::ApprovalResult {
+            conversation: "another-conversation".into(),
+            request: "cli".into(),
+            operation_id: operation_id.clone(),
+            result: Err("another conversation's dialog failed".into()),
+        });
+        assert!(
+            matches!(app.decision_submissions[&key], Submit::Sending { .. }),
+            "another conversation's answer settled this one's decision"
+        );
+        assert!(
+            !app.decision_submissions.contains_key(&(
+                "another-conversation".into(),
+                QueueId::Approval("cli".into())
+            )),
+            "an answer nobody sent here created submit state"
         );
         app.apply_approval_result(Update::ApprovalResult {
             conversation,

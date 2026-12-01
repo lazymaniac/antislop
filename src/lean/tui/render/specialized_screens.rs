@@ -573,7 +573,6 @@ impl App {
                 ),
                 ("↑ ↓ focus", KeyCode::Down, KeyModifiers::NONE),
                 ("enter inspect", KeyCode::Enter, KeyModifiers::NONE),
-                ("d decisions", KeyCode::Char('d'), KeyModifiers::NONE),
                 (pause, KeyCode::Char(' '), KeyModifiers::NONE),
                 ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
                 ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
@@ -609,7 +608,7 @@ impl App {
         let status_area = super::chrome::brand(frame, identity, self, theme);
         if pending > 0 && identity.height > 1 && identity.width >= 60 {
             frame.render_widget(
-                Paragraph::new(theme.chrome(&format!("{pending} decision(s) · d")))
+                Paragraph::new(theme.chrome(&format!("{pending} decision(s) waiting")))
                     .style(theme.decision()),
                 Rect::new(identity.right().saturating_sub(22), identity.y + 1, 22, 1),
             );

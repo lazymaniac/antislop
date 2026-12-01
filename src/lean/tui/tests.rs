@@ -1,4 +1,5 @@
 use super::details::Composer;
+use super::input_owner::{InputKind, InputOwner};
 use super::view::render_header;
 use super::*;
 use ratatui::buffer::Buffer;
@@ -1463,20 +1464,13 @@ fn active_picker_owns_global_shortcuts_and_escape_before_zoom() {
     app.picker = Some(Picker::new(Kind::History));
     app.picker.as_mut().unwrap().query = "keep query".into();
 
-    for key in [
-        key_ctrl('p'),
-        key_ctrl('f'),
-        key_ctrl('t'),
-        key_ctrl('k'),
-        key_press(KeyCode::F(2)),
-    ] {
+    for key in [key_ctrl('p'), key_ctrl('f'), key_ctrl('t'), key_ctrl('k')] {
         assert!(app.key_inner(key));
         assert_eq!(app.picker.as_ref().unwrap().kind, Kind::History);
         assert_eq!(app.picker.as_ref().unwrap().query, "keep query");
         assert!(app.navigation.presentation().zoomed);
         assert_eq!(app.navigation.screen, Screen::Workbench);
     }
-    assert!(app.approval.is_none());
     assert!(app.details.is_none());
 
     assert!(app.key_inner(key_press(KeyCode::Esc)));
@@ -1985,9 +1979,13 @@ fn escape_closes_plan_view_before_restoring_zoomed_split() {
     assert!(app.navigation.presentation().split);
 }
 
+/// A dialog the user has not answered is queue state, not a surface that has
+/// to be opened: it is at the head whether or not anyone looks, and the keys
+/// the dock names answer it.
 #[test]
-fn f2_opens_decision_inbox_with_deferred_approval_available() {
+fn a_decision_nobody_answered_stays_queued_and_enter_answers_it() {
     let mut app = test_app();
+    app.set_focus(Focus::Chat);
     app.view.approvals.push(view::PendingApproval {
         request: "r1".into(),
         seq: 5,
@@ -1997,22 +1995,32 @@ fn f2_opens_decision_inbox_with_deferred_approval_available() {
         orchestrator: false,
         options: vec![("allow".into(), "Allow".into(), "allow".into())],
     });
-    app.approval_hidden.insert("r1".into());
-    assert!(app.key_inner(key_press(KeyCode::F(2))));
-    let inbox = app.decision_inbox.as_ref().expect("F2 opens the inbox");
+    let dialog = decision_queue::QueueId::Approval("r1".into());
     assert_eq!(
-        inbox.selected,
-        Some(crate::lean::tui::decision_inbox::Target::Approval(
-            "r1".into()
-        ))
+        app.decision_queue().first().map(|head| head.id.clone()),
+        Some(dialog.clone())
     );
-    assert!(app.approval_hidden.contains("r1"));
+    // Putting a dialog out of sight used to need a surface to bring it back.
+    // There is none: F2 opens nothing, and the decision never left the queue.
+    app.key(key_press(KeyCode::F(2)));
+    assert!(app.picker.is_none() && app.help.is_none());
+    assert_eq!(
+        app.decision_queue().len(),
+        1,
+        "a key the queue does not own took the decision out of it"
+    );
+    // And the two keys the dock names still carry it back to the daemon.
     assert!(
-        app.view
-            .approvals
-            .iter()
-            .any(|approval| approval.request == "r1")
+        app.key(key_press(KeyCode::Enter)),
+        "the head refused its own confirm"
     );
+    match app.submission(&dialog) {
+        decision_queue::Submit::Sending {
+            answer: decision_queue::Answer::Choice(choice),
+            ..
+        } => assert_eq!(choice, "allow"),
+        other => panic!("the head's confirm posted nothing: {other:?}"),
+    }
 }
 
 #[test]
@@ -2671,7 +2679,7 @@ fn render_coordination_guards_below_minimum_and_draws_at_minimum() {
 }
 
 #[test]
-fn interview_questions_open_explicitly_and_leave_the_canvas_and_draft_intact() {
+fn interview_questions_reach_the_dock_and_leave_the_canvas_and_draft_intact() {
     let mut app = test_app();
     app.input = InputBuffer::with_text("Retain this draft 👩‍💻");
     app.view.workflow_phase = Some("interview".into());
@@ -2680,9 +2688,9 @@ fn interview_questions_open_explicitly_and_leave_the_canvas_and_draft_intact() {
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(!app.interview_visible());
     assert!(app.graph_area.is_some());
-    app.key(key_press(KeyCode::Char('d')));
+    // The question is the queue head on its own: no key opens a layer to show
+    // it, and the dock paints it over the composer.
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    assert!(app.decision_inbox.is_some());
     let text = terminal
         .backend()
         .buffer()
@@ -2690,10 +2698,19 @@ fn interview_questions_open_explicitly_and_leave_the_canvas_and_draft_intact() {
         .iter()
         .map(|cell| cell.symbol())
         .collect::<String>();
-    assert!(text.contains("Which scope?"));
-    app.key(key_press(KeyCode::Esc));
-    assert!(app.decision_inbox.is_none());
-    assert_eq!(app.input.text, "Retain this draft 👩‍💻");
+    assert!(
+        text.contains("Which scope?"),
+        "question never reached the dock: {text}"
+    );
+    // On the canvas `d` opens no layer: the decision is already on screen, so
+    // the key that used to summon one is only a key.
+    app.key(key_press(KeyCode::Char('d')));
+    assert_eq!(
+        app.input.text, "Retain this draft 👩‍💻",
+        "a key that no longer opens anything still wrote into the draft"
+    );
+    assert!(app.picker.is_none() && app.help.is_none());
+    assert!(app.graph_area.is_some(), "the canvas left the screen");
 }
 
 #[test]
@@ -2964,7 +2981,7 @@ fn ac_resp_app_draw_picker_visible_and_reversed_at_60x12() {
     let items = picker.items(&app.view);
     assert_eq!(
         items.len(),
-        8,
+        7,
         "The command palette includes project and session navigation"
     );
     picker.selected = items.len() - 1;
@@ -4188,10 +4205,14 @@ fn footer_clicks_use_rendered_hit_areas_after_unicode_project_names() {
     for (width, height) in [(80, 24), (180, 50)] {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
+        // The canvas holds the keys, which is the surface that footer belongs
+        // to: `h` opens the plan list there, and it is a key the removed
+        // decision binding used to share the row with.
+        app.set_focus(Focus::Graph);
         let hit = app
             .chrome_keys
             .iter()
-            .find(|(_, code, _)| *code == KeyCode::Char('d'))
+            .find(|(_, code, _)| *code == KeyCode::Char('h'))
             .unwrap()
             .0;
         assert_eq!(hit.y, height - 1 - u16::from(height >= 30));
@@ -4201,8 +4222,15 @@ fn footer_clicks_use_rendered_hit_areas_after_unicode_project_names() {
             row: hit.y,
             modifiers: KeyModifiers::NONE,
         });
-        assert!(app.decision_inbox.is_some());
+        assert!(
+            app.plan_history.is_some(),
+            "the footer row hit no action at {width}x{height}"
+        );
         app.key(key_press(KeyCode::Esc));
+        assert!(
+            app.plan_history.is_none(),
+            "the row opened a surface that stayed"
+        );
     }
 }
 
@@ -4629,9 +4657,12 @@ fn canvas_and_stage_composers_own_their_keys_and_preserve_independent_drafts() {
     app.key(key_ctrl('k'));
     app.paste("Session 👩‍💻 é");
     app.key(key_ctrl('j'));
+    // `d` is chat text here. It used to name a decision surface that could
+    // open over this composer; the queue head took that job, and the head only
+    // holds the chat keys, never the keys of a composer that is already open.
     app.key(key_press(KeyCode::Char('d')));
     assert_eq!(app.input.text, "Session 👩‍💻 é\nd");
-    assert!(app.decision_inbox.is_none());
+    assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);
     app.key(key_press(KeyCode::Esc));
     app.open_details("reviewer:t1".into());
     app.key(key_ctrl('k'));
@@ -4821,28 +4852,15 @@ fn modal_input_help_is_visible_over_flow_and_configuration() {
 }
 
 #[test]
-fn modal_input_decision_filter_and_recovery_isolate_search_and_drafts() {
-    for layer in 0..3 {
+fn modal_input_filter_and_recovery_isolate_search_and_drafts() {
+    for layer in 0..2 {
         let mut app = test_app();
         app.open_details("worker:t1".into());
         app.details.as_mut().unwrap().searching = true;
         app.details.as_mut().unwrap().query = "saved query".into();
         app.input = InputBuffer::with_text("saved draft");
         match layer {
-            0 => {
-                app.view.approvals.push(view::PendingApproval {
-                    request: "permission".into(),
-                    seq: 6,
-                    role: "worker:t1".into(),
-                    provider: "codex".into(),
-                    summary: "Allow?".into(),
-                    orchestrator: false,
-                    options: vec![],
-                });
-                app.open_decision_inbox();
-                assert!(app.decision_inbox.is_some());
-            }
-            1 => app.graph_filters = Some(Default::default()),
+            0 => app.graph_filters = Some(Default::default()),
             _ => app.unblock = Some(unblock::Unblock::orchestrator()),
         }
         let navigation = app.navigation.clone();
@@ -4859,10 +4877,97 @@ fn modal_input_decision_filter_and_recovery_isolate_search_and_drafts() {
         assert_eq!(app.input.text, "saved draft");
         assert!(app.native_input_blocked());
         app.key(key_press(KeyCode::Esc));
-        assert!(app.decision_inbox.is_none());
         assert!(app.graph_filters.is_none());
         assert!(app.unblock.is_none());
         assert!(app.details.as_ref().unwrap().searching);
+    }
+}
+
+/// A waiting decision is the head of the queue, not a layer over the app: it
+/// takes the chat surface's keys and owns nothing else. The surface that used
+/// to sit here as its own modal owner is gone, so this is the assertion that
+/// keeps it from coming back — a CLI attached to the Workbench still receives
+/// its keys, and a surface the user opened keeps its own.
+#[test]
+fn a_waiting_decision_owns_the_chat_keys_and_blocks_nothing_else() {
+    let approval = || view::PendingApproval {
+        request: "permission".into(),
+        seq: 6,
+        role: "worker:t1".into(),
+        provider: "codex".into(),
+        summary: "Allow?".into(),
+        orchestrator: false,
+        options: vec![("allow".into(), "Allow".into(), "allow".into())],
+    };
+    // Nothing but the decision waits: no surface is blocked, and the keys a
+    // user types still go to the draft.
+    let mut app = test_app();
+    app.set_focus(Focus::Chat);
+    app.input = InputBuffer::with_text("saved draft");
+    app.view.approvals.push(approval());
+    assert_eq!(app.decision_queue().len(), 1);
+    assert_eq!(
+        app.input_owner(InputKind::Key),
+        InputOwner::Navigation,
+        "a queued decision became an owner over the app instead of the head of its queue"
+    );
+    assert!(
+        !app.native_input_blocked(),
+        "a waiting decision blocked the native CLI it never draws over"
+    );
+    app.paste(" appended");
+    assert_eq!(app.input.text, "saved draft appended");
+    // A search the user opened keeps its keys with the decision queued behind
+    // it: what is typed belongs to the search, not to the draft behind it.
+    app.set_focus(Focus::Graph);
+    app.open_details("worker:t1".into());
+    app.details.as_mut().unwrap().searching = true;
+    app.details.as_mut().unwrap().query = "saved query".into();
+    app.view.approvals.push(approval());
+    assert_eq!(app.decision_queue().len(), 2);
+    assert_eq!(
+        app.input_owner(InputKind::Key),
+        InputOwner::DetailsInput,
+        "a queued decision took the keys away from the search that was open"
+    );
+    assert!(
+        app.native_input_blocked(),
+        "the search that used to block the native CLI stopped blocking it"
+    );
+    app.paste(" typed");
+    assert_eq!(
+        app.input.text, "saved draft appended",
+        "the queued decision pulled the paste out of the search and into the draft"
+    );
+}
+
+/// The keys that used to open that surface are free now: they reach the chat
+/// surface they were always competing with, and no overlay opens.
+#[test]
+fn the_keys_that_replaced_the_decision_layer_reach_the_chat_surface() {
+    for code in [KeyCode::F(2), KeyCode::Char('d')] {
+        let mut app = test_app();
+        app.set_focus(Focus::Chat);
+        app.input = InputBuffer::with_text("draft");
+        app.view.approvals.push(view::PendingApproval {
+            request: "permission".into(),
+            seq: 6,
+            role: "worker:t1".into(),
+            provider: "codex".into(),
+            summary: "Allow?".into(),
+            orchestrator: false,
+            options: vec![("allow".into(), "Allow".into(), "allow".into())],
+        });
+        // The decision waits, and the head claims only what it answers with.
+        assert_eq!(app.decision_queue().len(), 1);
+        assert_eq!(app.input.text, "draft", "a queued head cleared the draft");
+        app.key(key_press(code));
+        assert!(app.picker.is_none(), "{code} opened a picker");
+        assert!(app.help.is_none(), "{code} opened help");
+        assert!(
+            !app.view.paused,
+            "{code} reached a workflow action behind the head"
+        );
     }
 }
 

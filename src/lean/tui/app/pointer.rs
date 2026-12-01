@@ -472,7 +472,6 @@ impl App {
                 }
             }
             InputOwner::History
-            | InputOwner::Decisions
             | InputOwner::Picker
             | InputOwner::Config
             | InputOwner::Flow
