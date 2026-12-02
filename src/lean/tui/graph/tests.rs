@@ -1423,6 +1423,57 @@ fn a_decision_the_orchestrator_owns_is_not_counted_or_hinted_on_its_card() {
     );
 }
 
+/// Which dialog belongs to which card is one rule, not one copy per consumer:
+/// the card's count and its inspector example both come from `approvals_awaiting_user`,
+/// so a dialog asked of another card's role is neither counted nor quoted here.
+#[test]
+fn a_card_owes_only_the_dialogs_asked_of_its_own_stages() {
+    use crate::lean::tui::work_units::WorkUnits;
+    let mut mine = task("t1", &[]);
+    mine.status = "reviewing".into();
+    let mut view = view(vec![mine, task("t2", &[])]);
+    let approval = |seq: u64, role: &str| super::super::view::PendingApproval {
+        request: format!("approval-{seq}"),
+        seq,
+        role: role.into(),
+        provider: "codex".into(),
+        summary: format!("Approve the command for {role}"),
+        orchestrator: false,
+        options: vec![("allow".into(), "Allow".into(), "allow".into())],
+    };
+    // The other card's dialog arrives first, which is where a filter that asked
+    // only whether the user owes an answer would land.
+    view.approvals.push(approval(3, "worker:t2"));
+    view.approvals.push(approval(5, "reviewer:t1"));
+    let units = WorkUnits::new(&view);
+    let owed = |key: &str| {
+        units
+            .for_stage(key)
+            .expect("the card the role belongs to")
+            .approvals_awaiting_user(&view)
+            .map(|approval| approval.request.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        owed("worker:t1"),
+        ["approval-5"],
+        "a card counted or quoted a dialog that was asked of another card"
+    );
+    assert_eq!(
+        owed("worker:t2"),
+        ["approval-3"],
+        "the card that was asked disowned its own dialog"
+    );
+    assert_eq!(
+        units
+            .for_stage("worker:t1")
+            .expect("the card the role belongs to")
+            .decisions(&view),
+        1,
+        "the count no longer matched the set it is drawn from"
+    );
+}
+
 #[test]
 fn external_mail_routes_between_groups_and_internal_mail_keeps_exact_endpoints() {
     let mut first = task("t1", &[]);

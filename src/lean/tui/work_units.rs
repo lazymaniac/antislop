@@ -2,7 +2,7 @@
 //! Stage addresses remain the runtime's original role addresses; retries never
 //! change a work unit's identity. Similar names and event timing confer no ownership.
 use super::graph::{self, Health};
-use super::view::{AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, TaskRow, View};
+use super::view::{AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, PendingApproval, TaskRow, View};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -228,22 +228,35 @@ impl WorkUnit {
         }
     }
 
-    /// How many decisions the user of this card still owes: exactly the queue
-    /// items the dock can put in front of them for these stages. A dialog the
-    /// orchestrator was asked to decide waits on that agent rather than on the
-    /// user, so it is counted and hinted only once the daemon escalates it —
-    /// the same event that puts it in the queue.
+    /// The dialogs this card owes its user: the pending approvals that await an
+    /// answer from the user and name one of these stages. The count below and
+    /// the graph inspector's example both read this one query, so an example can
+    /// only ever be drawn from the set the count counted.
+    ///
+    /// Two rules make a dialog this card's: `PendingApproval::awaits_user`, the
+    /// same rule the decision queue applies, so a dialog the orchestrator was
+    /// asked to decide belongs to no card until the daemon escalates it; and the
+    /// stage address the runtime gave the role that asked, which is what
+    /// `agent_key` normalizes.
+    pub(in crate::lean::tui) fn approvals_awaiting_user<'a>(
+        &'a self,
+        view: &'a View,
+    ) -> impl Iterator<Item = &'a PendingApproval> + 'a {
+        view.approvals.iter().filter(move |approval| {
+            approval.awaits_user()
+                && self
+                    .stages
+                    .iter()
+                    .any(|stage| stage.id.0 == view.agent_key(&approval.role))
+        })
+    }
+
+    /// How many decisions the user of this card still owes: the dialogs above,
+    /// plus the interview question when this is the orchestration card and the
+    /// user has a scope decision to confirm. Counted rather than listed because
+    /// the card and the grouped row hint the number without naming items.
     pub fn decisions(&self, view: &View) -> usize {
-        view.approvals
-            .iter()
-            .filter(|approval| {
-                !approval.orchestrator
-                    && self
-                        .stages
-                        .iter()
-                        .any(|stage| stage.id.0 == view.agent_key(&approval.role))
-            })
-            .count()
+        self.approvals_awaiting_user(view).count()
             + usize::from(
                 self.id == WorkUnitId::Orchestration
                     && view.interview_question.is_some()

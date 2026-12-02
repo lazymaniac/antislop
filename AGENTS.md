@@ -2074,7 +2074,7 @@ src
      pending():bool
      error():Option<&str>
      answer():Option<&Answer>
-    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; live_question():Option<&interview::Form>; submission(id):Submit; prune_decision_submissions() > decision_queue; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; record_session_action(conversation,completion,action,result):Option<u64> > completion_seq; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,highlight}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) ~41 > submission; apply_approval_result(update); completion_heads_the_queue():bool > decision_queue; restore_session_action_status(conversation) > set_session_action_result,remove
+    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; decisions_waiting_text(waiting):String; live_question():Option<&interview::Form>; submission(id):Submit; prune_decision_submissions() > decision_queue; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; record_session_action(conversation,completion,action,result):Option<u64> > completion_seq; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,highlight}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) ~41 > submission; apply_approval_result(update); completion_heads_the_queue():bool > decision_queue; restore_session_action_status(conversation) > set_session_action_result,remove
     = NONE
     - Confirmation,HeadSnapshot
     - HeadSnapshot: confirmable,stepped,named
@@ -2899,7 +2899,7 @@ src
      phase_action():Option<(&'static str,Command)> > interview_visible,plan_proposed,audit_retryable
      draw_phase_action(frame,area,theme) > phase_action,Theme.button,borders
      draw(frame) > draw_with_theme
-     draw_with_theme(frame,theme) ~42 > sync_interview,overlay,draw_min_term_guard,sync_{native_views,rigor_recommendation},draw_plan_history,docked,draw_{secondary_or_main,remaining}
+     draw_with_theme(frame,theme) ~44 > sync_interview,overlay,draw_min_term_guard,sync_{native_views,rigor_recommendation},draw_plan_history,docked,draw_{secondary_or_main,remaining}
      draw_graph(frame,area,theme) ~67 > graph_{areas,expansion,scope_with_exception},get_with_expanded,keep_graph_selection_visible,center_animated_card,draw_graph_position_markers,new_window,draw_{graph_inspector,expanded_card_panels,expanded_entry_arrows,progress}
      graph_expansion():(Option<String>,u8)
      draw_main(frame,theme,head) > inset,areas,footer_height,decisions_waiting,brand,Theme.decision,draw_{graph,footer}
@@ -3199,9 +3199,9 @@ src
     CompletionTarget(E{Sequence,Awaiting})
     Entry(C{style,text})
     MessageEntry(C{id,sent_at,sender,target,text,state,kind})
-    ModalKind(E{None,Help,Picker,CommentEditor,Diff,Details})
     PanelFocus(E{Chat,Graph})
     PendingApproval(C{request,seq,role,provider,summary,orchestrator,options})
+     awaits_user():bool
     ProgressEntry(C{text,agent})
     TaskMeta(C{retained,deferred,integration_batch,outputs,acceptance_criteria,result_inputs,quality_gate,options_for,open_decisions,planning_inputs})
     TaskRow(C{id,uuid,title,summary,reviewer_summary,section,kind,goal,depends_on,parallel_with,change_kind,focus,risks,status,round,activity,reason,revision_token,effect,effect_cut,obligations,integration})
@@ -3226,7 +3226,8 @@ src
     WorkUnit(C{id,card,title,task,stages})
      active_stage(view):&'a WorkStage
      health(view):Health > decisions,all
-     decisions(view):usize
+     approvals_awaiting_user(view):impl Iterator<Item = &'a PendingApproval> + 'a
+     decisions(view):usize > approvals_awaiting_user
      elapsed_ms(view):u64 > now_ms
     WorkUnitId(E{Orchestration,Planning,Task,FinalAudit,Other})
     WorkUnits(C{units,by_{stage,id},options_owner})
@@ -3502,6 +3503,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 194,078 LOC · input 1,808,501 · output 53,132 tokens · state 9a77bc555c40 · targets AGENTS.md
+· 194,155 LOC · input 1,809,527 · output 53,160 tokens · state 45961ab131e3 · targets AGENTS.md
 ```
 <!-- hologram:end -->

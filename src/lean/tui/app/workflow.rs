@@ -154,9 +154,13 @@ impl App {
         }
     }
 
-    /// The header as it reads, which is also what a click on it is read from.
-    /// Every header reads its waiting count through
-    /// [`App::decisions_waiting`], whether a frame drew it or not.
+    /// The header as it would read, and the only place its buttons, panels and
+    /// action labels are assembled. No frame paints this line: the screen's own
+    /// identity row is drawn by `chrome::brand` plus the paragraph beside it, so
+    /// a test reads this line for the header's text while the user sees the
+    /// other surface. Retiring one of the two, or drawing this one, is a change
+    /// to what the header shows rather than a cleanup, and is not made here.
+    /// Every header reads its waiting count through `App::decisions_waiting`.
     pub fn header_line(&self, width: u16) -> Line<'static> {
         self.header_line_themed(width, &Theme::from_env())
     }
@@ -217,7 +221,7 @@ impl App {
             self.observer.then(|| "observer".to_owned()),
             self.view.paused.then(|| "paused".to_owned()),
             self.view.autonomous.then(|| "approvals: auto".to_owned()),
-            (waiting > 0).then(|| format!("{waiting} decision(s) waiting")),
+            (waiting > 0).then(|| Self::decisions_waiting_text(waiting)),
             view::Usage::total(self.view.agents.values())
                 .short()
                 .map(|usage| format!("tokens {usage}")),

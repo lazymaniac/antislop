@@ -38,10 +38,12 @@ impl App {
             super::overlays::draw_foreground(self, frame, theme);
             return;
         }
-        // One queue head per frame: the header's count, the footer's height, the
-        // dock's rows and the keybar all read the head this frame built, so a
-        // long CLI summary costs one format per draw rather than one per surface
-        // that asks.
+        // One queue head per frame: the footer's height, the dock's rows and the
+        // keybar of every surface read the head this frame built, so a long CLI
+        // summary costs one format per draw rather than one per surface that
+        // asks. The header's waiting count reads the queue again, because it
+        // also counts a dialog the dock cannot draw — but it counts, and never
+        // formats a decision's text a second time.
         let head = super::direction::Head::docked(self);
         let head = head.as_ref();
         super::specialized_screens::draw_secondary_or_main(self, frame, theme, head);

@@ -518,16 +518,11 @@ impl App {
                 theme.chrome("◇ YOUR DECISION"),
                 theme.decision(),
             ));
-            // The example is one of the decisions the count just counted, so
-            // it uses the queue's rule: a dialog still held by the orchestrator
-            // is not a decision the user of this card owes.
-            if let Some(approval) = self.view.approvals.iter().find(|approval| {
-                !approval.orchestrator
-                    && unit
-                        .stages
-                        .iter()
-                        .any(|stage| stage.id.0 == self.view.agent_key(&approval.role))
-            }) {
+            // The example is one of the decisions the count just counted, so it
+            // comes out of the same query the count used rather than repeating
+            // its filter: a dialog still held by the orchestrator, or one that
+            // belongs to another card's stages, is in neither set.
+            if let Some(approval) = unit.approvals_awaiting_user(&self.view).next() {
                 for line in wrap(&view::clean(&approval.summary), width)
                     .into_iter()
                     .take(3)

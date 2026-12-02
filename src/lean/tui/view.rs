@@ -39,16 +39,6 @@ pub enum PanelFocus {
     Graph,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModalKind {
-    None,
-    Help(super::palette::Help),
-    Picker(super::palette::Kind),
-    CommentEditor,
-    Diff,
-    Details,
-}
-
 pub const ORCHESTRATOR: &str = "orchestrator";
 pub const PLAN_REVIEWER: &str = "plan-reviewer";
 pub const AUDITOR: &str = "auditor";
@@ -210,6 +200,19 @@ pub struct PendingApproval {
     pub options: Vec<(String, String, String)>,
 }
 
+impl PendingApproval {
+    /// Whether the user owes this dialog an answer. The queue, the count of
+    /// dialogs left with the orchestrator, a stage card's decision count and
+    /// that card's inspector example all ask this one question, and they read
+    /// the same field: an inverted test written at each site is what let the
+    /// inspector example show an orchestrator-held dialog the count beside it
+    /// excluded. Escalation is what moves a dialog here, so the rule is named
+    /// after that moment rather than after the field that stores it.
+    pub(in crate::lean::tui) fn awaits_user(&self) -> bool {
+        !self.orchestrator
+    }
+}
+
 /// Extra contract metadata per task id used by the Flow Editor and Graph UI.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TaskMeta {
@@ -314,7 +317,7 @@ impl View {
     /// Record what the daemon said about one completion action on the card
     /// `target` names, and say whether the transcript held that card.
     ///
-    /// The card is deliberately not always [`View::active_completion`]: taking
+    /// The card is deliberately not always `View::active_completion`: taking
     /// an action makes the daemon post a message on the user's behalf, and a
     /// card the user has written to is no longer offered for a choice even
     /// though its result is still on the way. A caller that kept its own
