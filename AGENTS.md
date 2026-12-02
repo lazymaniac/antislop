@@ -739,7 +739,7 @@ src
    snapshots
     base_with_artifacts(dir,base,artifacts):Result<String> ~51 > {absolute,snapshot,with}_index
     commit_paths(dir,files,purpose):Result<String> > commit_{paths_with_message,subject}
-    commit_paths_with_message(dir,files,message):Result<String> > git,commit_staged_paths
+    commit_paths_with_message(dir,files,message):Result<String> > {listed,add,commit_staged}_paths
     integrated_fingerprint(project):Result<String> > snapshot
     snapshot(dir,purpose):Result<String> > snapshot_with_artifacts
     snapshot_with_artifacts(dir,outputs,purpose):Result<String> > artifact_files,commit_subject,{absolute,snapshot}_index,write_snapshot
@@ -1935,14 +1935,7 @@ src
       - drop
      - ResultFetchState,ResultFetchShared,{Task,Run}Fetch,mark_run_fetch,task_fetch_update
    approval
-    approval_panel_height(summary,width,options,max_summary_lines,chrome_rows,available):u16 > card_summary_rows
-    card_summary_rows(text,width,max_lines):usize > len,bounded_summary
-    ApprovalCard(C{approval})
-     new(approval):Self
-     key(key):Option<Outcome>
-     draw_with_theme(frame,area,theme) ~78 > bounded_clean,Theme.fit,warning,raised,len,Theme.dim,bounded_summary,selected,title,borders,separator,block
-    Outcome(E{Later,Choose})
-    super::App: sync_approval(); route_approval(key):Option<bool>; set_approval_mode(mode); show_pending_approvals() > open_decision_inbox
+    super::App: set_approval_mode(mode)
    buffer
     InputBuffer(C{text,cursor,preferred_col})
      edit_key(key) > insert_char,delete_{word_back,to_start,to_end},move_{home,end},backspace,delete,move_{word_left,word_right,left,right,buffer_start,buffer_end}
@@ -1978,8 +1971,8 @@ src
    capture
     - Geometry,Fixture,RenderSamples,RenderCatalog,{apply,apply_workbench}_fixture,workbench_identity,
       additional_state_reached,state_marker,color,responsive_na,rendering_finding,rendered_form_rect,capture,
-      text_has_inspector,agent_selected,assert_capture_contract,semantic_surface_cells,expected_surface_style,geometries_for,
-      selected_samples,semantic_na,catalog_owns_fixture,combination_index
+      text_has_inspector,agent_selected,head_line_reached,assert_capture_contract,semantic_surface_cells,
+      expected_surface_style,geometries_for,selected_samples,semantic_na,catalog_owns_fixture,combination_index
     - RenderSamples: serialize
    clipboard
     clipboard_sequence(text):String
@@ -2069,17 +2062,6 @@ src
     Section(C{id,title,meta,body,preview,right})
     = TWO_COLUMNS=118,GAP=3,WHOLE
     - gauge,para,item,{first,continuation,empty}_item_line,chip,join_chips
-   decision_inbox
-    Inbox(C{conversation,selected,selected_option,focus,list_offset,detail_scroll})
-     new(conversation,items):Self
-     key(key,items):InboxAction > select
-     reconcile(items)
-     draw(frame,screen,data,theme) ~111 > title,borders,separator,direction,selected,Theme.dim,draw_approval
-    InboxAction(E{Handled,Close,Details})
-    InboxView(C{items,approvals,form,statuses})
-    Target(E{Approval,Interview})
-    super::App: draw_decision_inbox(frame,theme) > decision_items,InboxView; decision_items():Vec<(Target,String,String)> ~43 > submission,live_question; open_decision_inbox() > sync_interview,decision_items,Inbox.new; route_decision_inbox(key):Option<bool> ~77 > decision_items,send_interview_answer,len,option_answer,send_approval_decision; send_approval_decision(request,choice) ~41 > submission; apply_approval_result(update) ~42
-    - Focus
    decision_queue
     Answer(E{Choice,Reply,Action})
     Decision(C{id,seq,subject})
@@ -2092,7 +2074,7 @@ src
      pending():bool
      error():Option<&str>
      answer():Option<&Answer>
-    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue; live_question():Option<&interview::Form>; submission(id):Submit; prune_decision_submissions() > decision_queue; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; record_session_action(conversation,completion,action,result):Option<u64> > completion_seq; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,highlight}_head_option,scroll_head_body; question_body_is_shown(form):bool; completion_heads_the_queue():bool > decision_queue; restore_session_action_status(conversation) > set_session_action_result,remove
+    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; live_question():Option<&interview::Form>; submission(id):Submit; prune_decision_submissions() > decision_queue; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; record_session_action(conversation,completion,action,result):Option<u64> > completion_seq; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,highlight}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) ~41 > submission; apply_approval_result(update); completion_heads_the_queue():bool > decision_queue; restore_session_action_status(conversation) > set_session_action_result,remove
     = NONE
     - Confirmation,HeadSnapshot
     - HeadSnapshot: confirmable,stepped,named
@@ -2493,7 +2475,7 @@ src
     - is_{image_path,confirmed_image_drop},decode_dropped_path,hex
    input_owner
     InputKind(E{Key,Paste,Mouse})
-    InputOwner(E{History,Help,Decisions,Picker,Config,Flow,Filters,Consent,Recovery,Editor,Interview,Plan,Composer,DetailsInput,Navigation})
+    InputOwner(E{History,Help,Picker,Config,Flow,Filters,Consent,Recovery,Editor,Interview,Plan,Composer,DetailsInput,Navigation})
    inspection
     history
      task_snapshot(client,conversation,plan,id,round,checks_only):Result<Snapshot> > {round,task_id}_snapshot
@@ -2579,7 +2561,7 @@ src
    palette
     catalog
      Action(E{Run,Select,Show,SwitchConversation,Address,OpenProject})
-     Command(E{InterviewQuestion,Config,Reject,Plan,Plans,Resume,Cancel,Pause,Continue,PauseOrContinue,{New,Switch}Conversation,Find,Search,Details,Diff,Comment,Filter,Help,Quit,AddressMessage,ConversationDetails,Projects,TaskActions,ApprovalsSupervised,ApprovalsAutonomous,PendingApprovals,TakeControl,SelectTeam,OpenRigorPicker,{Edit,AddDependent,Split,Hold,Retire}Task,SteerAgent,AcceptPlan,DirectExecute,LinkTask})
+     Command(E{InterviewQuestion,Config,Reject,Plan,Plans,Resume,Cancel,Pause,Continue,PauseOrContinue,{New,Switch}Conversation,Find,Search,Details,Diff,Comment,Filter,Help,Quit,AddressMessage,ConversationDetails,Projects,TaskActions,ApprovalsSupervised,ApprovalsAutonomous,TakeControl,SelectTeam,OpenRigorPicker,{Edit,AddDependent,Split,Hold,Retire}Task,SteerAgent,AcceptPlan,DirectExecute,LinkTask})
      ConversationItem(C{id,project,title})
      Kind(E{Commands,Agents,History,Conversations,Recipients,Projects,SlashCommands,Rigor})
      Picker(C{status,kind,query,selected,conversations,projects,confirm_delete,delete_target,recommendation})
@@ -2680,7 +2662,9 @@ src
      reserve_head_row(area,queued):(Rect,Rect)
      Action(E{Highlight,Answer,Review,Plan})
      Head(C{waiting,raised,option,rows,question_body,scope_summary,keys,failure})
+      claimed_keys():HeadKeys
       docked(app):Option<Self> ~108 > Offering,verbatim,Text.chrome,Row
+     = ENTER_CONFIRM="enter confirm"
      - Text,Mark,painted,completion_option,paint_row
      - Text: filled
     overlays
@@ -2795,10 +2779,10 @@ src
     update_records
      - {save,apply_saved}_config
    state.rs
-    App(C{native_views,workbench_sessions,workbench_sessions_{request_id,inflight,pending,after,fetch_after},conversations_request_id,conversation_deletions,plan_history,graph_layout_cache,transcript_layout,text_{selection,area,origin},pending_clipboard,config_{editor,drafts},agent_drafts,client,project,conversation,generation,stop_poller,tick,view,interview_forms,input,input_{shown,width},editor_width,enhanced_keyboard,scroll,found,notice,updates,result_fetch,navigation,navigation_revision,send_navigation,selected,relations,offset,details,diff,plan_view,editor,picker,rigor_recommendations_shown,help,help_scroll,terminal_area,history,history_{path,index,draft,draft_cursor,draft_preferred_col,item_cursors},sending,sending_comment,pending_{send,comment},{send,comment,diff,task}_request_id,failed_send,image_drafts,send_{images,operation_keys},failed_comment,{conversation,comment}_drafts,{comment,send}_operations,observer,comment_draft_cursors,conversation_{states,projects},graph_{scope,visibility_exception,revealed,collapsed,grouping,expanded},animate_graph,graph_{anim,anim_anchor,tab,inspector_visible},chrome_keys,workbench_tabs,direction_{actions,area,input_area,choices},inspector_{hits,messages},graph_card_{scroll,area},{detail,diff}_states,{details_scroll,workbench,details_query}_memory,{graph,now}_area,now_click_targets,phase_action_{area,command},chat_area,workbench_{areas,dragging},graph_viewport,unblock,recovery_consent,approval,approval_hidden,decision_{inbox,submissions},raised_options,session_action_status,graph_filters,flow_editor,graph_link_source,projects,active_project,new_conversation_request_id,deleted_conversations})
+    App(C{native_views,workbench_sessions,workbench_sessions_{request_id,inflight,pending,after,fetch_after},conversations_request_id,conversation_deletions,plan_history,graph_layout_cache,transcript_layout,text_{selection,area,origin},pending_clipboard,config_{editor,drafts},agent_drafts,client,project,conversation,generation,stop_poller,tick,view,interview_forms,input,input_{shown,width},editor_width,enhanced_keyboard,scroll,found,notice,updates,result_fetch,navigation,navigation_revision,send_navigation,selected,relations,offset,details,diff,plan_view,editor,picker,rigor_recommendations_shown,help,help_scroll,terminal_area,history,history_{path,index,draft,draft_cursor,draft_preferred_col,item_cursors},sending,sending_comment,pending_{send,comment},{send,comment,diff,task}_request_id,failed_send,image_drafts,send_{images,operation_keys},failed_comment,{conversation,comment}_drafts,{comment,send}_operations,observer,comment_draft_cursors,conversation_{states,projects},graph_{scope,visibility_exception,revealed,collapsed,grouping,expanded},animate_graph,graph_{anim,anim_anchor,tab,inspector_visible},chrome_keys,workbench_tabs,direction_{actions,area,input_area,choices},inspector_{hits,messages},graph_card_{scroll,area},{detail,diff}_states,{details_scroll,workbench,details_query}_memory,{graph,now}_area,now_click_targets,phase_action_{area,command},chat_area,workbench_{areas,dragging},graph_viewport,unblock,recovery_consent,decision_submissions,raised_options,session_action_status,graph_filters,flow_editor,graph_link_source,projects,active_project,new_conversation_request_id,deleted_conversations})
      open_unblock(named) > agent_key,audit_retryable,auditor,targets_orchestrator,orchestrator,unblock_task,Unblock.new
      unblock_choice(state,choice) > open_unblock_note,start_unblock_recovery
-     run_workflow(command) ~40 > open_{interview_answer,plan_history,current_plan},reject_plan,resume_plan,request_cancel,set_paused,open_{config,unblock},show_pending_approvals,take_control,new_conversation,{open_conversation,open_projects}_picker,apply_rigor_team,rigor,open_flow_{edit,add_dependent,split},toggle_flow_hold,open_{flow_retire,live_steer},accept_plan,trigger_direct_execute,toggle_flow_link
+     run_workflow(command) > open_{interview_answer,plan_history,current_plan},reject_plan,resume_plan,request_cancel,set_paused,open_{config,unblock},take_control,new_conversation,{open_conversation,open_projects}_picker,apply_rigor_team,rigor,open_flow_{edit,add_dependent,split},toggle_flow_hold,open_{flow_retire,live_steer},accept_plan,trigger_direct_execute,toggle_flow_link
      trigger_direct_execute() > with_text,set_focus,submit
      toggle_flow_link() > active_graph_task,{toggle_dependency_edge,send_flow}_revision,set_focus
      sync_rigor_recommendation()
@@ -2836,7 +2820,7 @@ src
      cycle_work_stage(backwards) > len,select_work_stage
      select_work_stage(key) > WorkUnits.new,StageId,WorkSelection
      open_work_card_or_stage(row) > select_node,selected_work_stage,open_details
-     activate_inspector(action) > select_work_stage,open_decision_inbox,workbench_select_tab,open_unblock
+     activate_inspector(action) > select_work_stage,workbench_select_tab,open_unblock
      sync_interview() > Form.new
      interview_visible():bool
      send_interview_answer(text)
@@ -2879,7 +2863,7 @@ src
      graph_for_key():Graph > new_with_expanded
      toggle_focus() > cycle_work_stage,set_focus
      route_graph(key):bool > graph_{command,key}
-     key_inner(key):bool ~123 > route_native_or_history,sync_{approval,rigor_recommendation},input_owner,route_{overlays,decision_inbox},show_help,route_{screen,selection_and_config,exit,interview},details_key,route_head_keys,chat_key,route_{workbench_navigation,navigation_escape,frontend_shortcut,global_shortcut,base_layout}
+     key_inner(key):bool ~113 > route_native_or_history,sync_{interview,rigor_recommendation},input_owner,route_overlays,show_help,route_{screen,selection_and_config,exit,interview},details_key,route_head_keys,chat_key,route_{workbench_navigation,navigation_escape,frontend_shortcut,global_shortcut,base_layout}
      workbench_step_agent(down) ~46 > sidebar,open_details
      workbench_select_tab(next):bool ~48 > open_diff,fetch_workbench_sessions
      paste(text) > paste_native_or_overlay,sync_interview,paste_{form,details},chat_paste_enabled,attach_dropped_images,paste_picker_editor_or_chat
@@ -2894,7 +2878,7 @@ src
      chat_key(key):bool ~50 > completion_heads_the_queue,select_session_action,paste_clipboard_image,remove_last_image_attachment,chat_escape,move_home,chat_history_or_resume,run_workflow,chat_{buffer_end,up,down}
      chat_escape() > restored_buffer
      editor_key(key) > save_comment_draft,submit_comment,move_{up,down}
-     input_owner(kind):InputOwner ~57 > interview_visible
+     input_owner(kind):InputOwner ~55 > interview_visible
      native_input_blocked():bool > input_owner
      bind_native_input_for_test():mpsc::Receiver<Command> > workbench_native_binding
      sync_native_views() > {wanted,retain,attach}_native_views
@@ -2915,10 +2899,10 @@ src
      phase_action():Option<(&'static str,Command)> > interview_visible,plan_proposed,audit_retryable
      draw_phase_action(frame,area,theme) > phase_action,Theme.button,borders
      draw(frame) > draw_with_theme
-     draw_with_theme(frame,theme) ~43 > sync_interview,overlay,draw_min_term_guard,sync_{native_views,approval,rigor_recommendation},draw_plan_history,docked,draw_{secondary_or_main,remaining}
+     draw_with_theme(frame,theme) ~42 > sync_interview,overlay,draw_min_term_guard,sync_{native_views,rigor_recommendation},draw_plan_history,docked,draw_{secondary_or_main,remaining}
      draw_graph(frame,area,theme) ~67 > graph_{areas,expansion,scope_with_exception},get_with_expanded,keep_graph_selection_visible,center_animated_card,draw_graph_position_markers,new_window,draw_{graph_inspector,expanded_card_panels,expanded_entry_arrows,progress}
      graph_expansion():(Option<String>,u8)
-     draw_main(frame,theme,head) > inset,areas,footer_height,brand,Theme.decision,draw_{graph,footer}
+     draw_main(frame,theme,head) > inset,areas,footer_height,decisions_waiting,brand,Theme.decision,draw_{graph,footer}
      draw_transcript(frame,area,theme) > prepare_transcript_rows,add_workflow_card,{add_plain,add_empty}_transcript,draw_transcript_viewport
      transcript_visible_rows(start,end,history_height,extra,theme):Vec<Row> > append_visible_history
      transcript_card_rows(entry,found,width,theme):Vec<Row> > comment_{card_ref,rows},standard_card_rows
@@ -3235,7 +3219,7 @@ src
     = MIN_TERM_WIDTH=12,MIN_TERM_HEIGHT=5,SIDE_BY_SIDE_BREAKPOINT=85,ORCHESTRATOR="orchestrator",
       PLAN_REVIEWER="plan-reviewer",AUDITOR="auditor"
    work_units
-    InspectorAction(E{Stage,Decisions,Results,Diff,Recovery})
+    InspectorAction(E{Stage,Results,Diff,Recovery})
     StageId(C)
     WorkSelection(C{unit,stage})
     WorkStage(C{id,label})
@@ -3437,7 +3421,7 @@ work/visualizations
      verdicts_and_bounds:*verdict
    tui
     capture
-    tests:*raised
+    tests:*key_press,raised
     theme_modes_tests
     app
      pointer
@@ -3451,6 +3435,8 @@ work/visualizations
     document
      tests:*page
     editor
+     tests
+    events/keyboard
      tests
     graph
      tests:*task,view
@@ -3516,6 +3502,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 192,923 LOC · input 1,794,899 · output 53,456 tokens · state d780fbbe721c · targets AGENTS.md
+· 194,078 LOC · input 1,808,501 · output 53,132 tokens · state 9a77bc555c40 · targets AGENTS.md
 ```
 <!-- hologram:end -->

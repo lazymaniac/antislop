@@ -16,7 +16,7 @@ No database schema or daemon request format changes are needed.
 | Session history and completion actions | Ctrl+T; Summary/Conversation | Original conversation projection |
 | Addressed/broadcast messages, queue/steer/interrupt | Ctrl+K, Ctrl+R, Ctrl+T | Independent session/agent drafts and receipt IDs |
 | Attachments, clipboard images, recalled history | Session composer paste/drop, Ctrl+V, Up/Down | Existing image and input-history stores |
-| Questions, approvals and approval modes | Enter and arrows on the queued head; Ctrl+P | Decision queue and original approval requests |
+| Questions, approvals and approval modes | Enter, Up/Down/Tab or 1–9 on the queued head; Ctrl+P | Inline decision queue and original approval requests |
 | Plan review, accept/reject, revisions, history | Ctrl+L, h, Ctrl+P | Existing plan view/history/revision commands |
 | Edit/add/split/hold/retire/link tasks | e/a/S/D/l; Ctrl+P for hold | Existing flow editor and revision commands |
 | Direct execution and rigor | `/direct`, `/rigor`, Ctrl+P | Existing workflow commands |
@@ -79,27 +79,50 @@ Application colors match the reference tokens, including selected cards and
 diff additions/removals. Native CLI output retains its own colors and text.
 The exact 160×50 offsets, pane widths and backgrounds have a regression
 test. The capture catalog also checks diff and PTY tabs, compact layouts,
-pending decisions, unavailable history, errors, drafts and monochrome/ASCII modes.
+the decision-queue fixtures (`decision-queue-head`, its head with no options,
+its failed answer and its 12×5 minimum), unavailable history, errors, drafts
+and monochrome/ASCII modes.
 
 Reviewed 160×50 captures: [Canvas](images/tui-canvas.png),
 [Workbench](images/tui-workbench.png), [direction input](images/tui-direction.png),
 [inline question](images/tui-question.png).
 The [scope preview](images/tui-scope.png) shows the unfocused confirmation at 80×24.
 These rasterize the real TestBackend cell buffers with a fixed monospace font;
-native PTY cells come from deterministic terminal fixtures.
+native PTY cells come from deterministic terminal fixtures. The direction-input
+and inline-question captures predate the inline decision queue, so they show the
+earlier dock question rather than today's queue head; they were not regenerated
+here, and the `decision-queue-*` fixtures above are the current evidence.
 
 The direction editor occupies the bottom dock instead of a centered popup.
 Its keybar immediately follows the input surface. The same dock serves session
 and agent drafts, recipient/broadcast selection, queue/steer/interrupt, delivery
-errors and attachments. Questions expand above it without changing focus;
-selecting an answer never submits it. The original Form keyboard handler and
-scope cache still own answers and bounded scope scrolling. Custom answers use
-the dock input, with their own draft, while Esc restores the direction draft.
-Completion buttons call the existing session-action handler; CLI approvals
-answer from the same queued head as every other decision, through the same
-original approval request. No new request or automatic approval was
-introduced. Responsive footer height is included in Workbench geometry and
-separator dragging, so a focused native terminal stays visible when the dock grows.
+errors and attachments. Every decision that waits for the user — an approval the
+orchestrator escalated, a scope question, a finished session's actions — joins
+one arrival-ordered queue, and only its head is drawn: a head line giving the
+queue position as `1 of N` plus the option a confirm posts, the decision's own
+line, and its options with the highlighted one marked. Enter posts that option,
+Ctrl+Enter sends chat, and Up/Down, Tab or 1–9 move the highlight while the
+draft is empty; a step or digit that names no further option keeps its chat
+meaning. A terminal that cannot tell the two send chords apart keeps Enter for a
+written draft and puts the send on Ctrl+S, and the keybar names whichever rule
+applies. A click raises the option it lands on; only a click on the option
+already highlighted posts it, so a stray click cannot answer. The header's
+waiting count includes an approval the orchestrator still holds and so has no
+row, while the head line's `1 of N` counts only what the queue can draw; the two
+numbers can differ by design.
+
+A comment editor, the flow editor or the plan review keeps its own rows and
+Enter, and the queue stays indicated on the frame's last row while any of them
+is open. A question expands above the input without changing focus, and its
+own-answer row opens that answer surface instead of sending an empty reply. The
+original Form keyboard handler and scope cache still own answers and bounded
+scope scrolling. Custom answers use the dock
+input, with their own draft, while Esc restores the direction draft. Completion
+buttons call the existing session-action handler; CLI approvals answer from the
+same queued head as every other decision, through the same original approval
+request. No new request or automatic approval was introduced. Responsive footer
+height is included in Workbench geometry and separator dragging, so a focused
+native terminal stays visible when the dock grows.
 
 Scope confirmations show the actual scope summary in the unfocused preview,
 before any choice is made. The preview uses the same bounded scope renderer as
