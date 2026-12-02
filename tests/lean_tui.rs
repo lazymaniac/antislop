@@ -1920,6 +1920,36 @@ fn app_incoming_updates_and_rendering() {
 
 #[test]
 fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
+    // The reversed selection this checks for only exists once the theme has no
+    // colour to select with, so it must run in a process whose real
+    // environment says NO_COLOR. Setting the variable in this process would
+    // hand it to every other test in the binary and leak on a panic, so run
+    // the case again in a child that owns its environment instead.
+    if std::env::var_os("ANTISLOP_RESIZE_ENV_CHILD").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app_resizing_cursor_bounds_picker_overlay_ascii_no_color",
+            ])
+            .env("ANTISLOP_RESIZE_ENV_CHILD", "1")
+            .env_remove("ANTISLOP_ASCII")
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        let child = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "{child}");
+        // A child that ran nothing would exit 0 as happily as one that passed,
+        // so the run itself has to be named in what it reported.
+        assert!(
+            child.contains("1 passed"),
+            "the NO_COLOR=1 re-run did not run this case:\n{child}"
+        );
+        return;
+    }
     let mut app = App::test_app();
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
 
