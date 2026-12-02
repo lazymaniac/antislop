@@ -9,9 +9,9 @@
 //! time would then disagree with the position that re-stamping produced.
 //!
 //! The head also owns the chat surface's keys for as long as it waits, which is
-//! what keeps one key reaching exactly one consumer: see [`App::route_head_keys`]
-//! for the split and [`App::head_keys`] for the rule the dock names in its key
-//! hint.
+//! what keeps one key reaching exactly one consumer: see
+//! [`super::App::route_head_keys`] for the split and [`super::App::head_keys`]
+//! for the rule the dock names in its key hint.
 
 use super::{Focus, NavigationFocus, interview, view};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -289,7 +289,7 @@ impl super::App {
         self.decision_queue().len() + self.decisions_left_with_orchestrator()
     }
 
-    /// How a count from [`App::decisions_waiting`] is worded, so the two places
+    /// How a count from [`super::App::decisions_waiting`] is worded, so the two places
     /// that state the wait - the paragraph the identity row draws, which is what
     /// a frame paints, and the header line `App::header_line` builds - phrase it
     /// identically instead of keeping two copies of the wording that can drift.

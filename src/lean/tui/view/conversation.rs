@@ -54,7 +54,8 @@ impl View {
 
     /// Move the session completion card's cursor without asking the daemon for
     /// anything: a raised option is shown, not sent. Distinct from
-    /// [`App::select_session_action`], which is the confirm that does ask.
+    /// [`crate::lean::tui::App::select_session_action`], which is the confirm that
+    /// does ask.
     pub(in crate::lean::tui) fn raise_completion_action(&mut self, index: usize) {
         if let Some(TranscriptCard::Completion {
             actions, selected, ..
