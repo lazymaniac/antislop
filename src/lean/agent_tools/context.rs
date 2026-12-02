@@ -46,6 +46,11 @@ impl Core {
                 )?;
             }
             let mut spec = target.spec;
+            if task_reader.is_some_and(|(_, reviewer)| !reviewer)
+                && let Some(object) = spec.as_object_mut()
+            {
+                object.remove("planning_inputs");
+            }
             if let Ok(mut contract) = serde_json::from_value::<TaskContract>(spec.clone()) {
                 tasks::normalize_options_presentation(&mut contract);
                 spec["goal"] = json!(contract.goal);

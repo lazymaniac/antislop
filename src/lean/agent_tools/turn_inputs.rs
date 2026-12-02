@@ -108,9 +108,16 @@ impl TurnInputs {
     ) -> Cow<'a, TaskContract> {
         let mut contract = task.clone();
         normalize_options_presentation(&mut contract);
+        if matches!(required, ReadFor::Work) {
+            contract.planning_inputs.clear();
+        }
         let label = format!("Task contract for {}", contract.id);
         let Some(reference) = self.offload(&label, &markdown(&contract), required) else {
-            return Cow::Borrowed(task);
+            return if matches!(required, ReadFor::Work) {
+                Cow::Owned(contract)
+            } else {
+                Cow::Borrowed(task)
+            };
         };
         contract.goal = match contract.summary.as_deref() {
             Some(summary) => format!("{}\n{reference}", crate::lean::tasks::bound(summary, 512)),

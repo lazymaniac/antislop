@@ -239,7 +239,7 @@ fn handoff_recovers_latest_report_after_interruption_without_older_reports() {
         core.store.task_round(&task.id, 2).unwrap()["report"],
         "Latest complete report\n".repeat(2000)
     );
-    assert!(prompt.contains("view=review"));
+    assert!(!prompt.contains("view=review"));
     assert!(
         tasks::round_handoff_prompt(&handoff, true, &mut Default::default())
             .contains("view=review")

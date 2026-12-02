@@ -88,7 +88,7 @@ fn worker_prompt_opening(
     project: &str,
     task: &TaskContract,
     continuation: &str,
-    checks: &str,
+    criteria: &str,
     binding: &str,
     change_rules: &str,
 ) -> String {
@@ -101,7 +101,7 @@ fn worker_prompt_opening(
         change_rules,
         project = project,
         continuation = continuation,
-        checks = checks,
+        criteria = criteria,
         binding = binding
     )
 }
@@ -110,16 +110,18 @@ fn worker_prompt_closing(blocker: &str) -> String {
     format!(prompts::template!(WORKER_PROMPT_CLOSING), blocker = blocker)
 }
 
-/// What the independent reviewer will check, so the worker meets it up front.
-fn worker_checks(task: &TaskContract) -> String {
-    let mut checks = obligations(task);
-    if let Some((_, goal)) = checks.iter_mut().find(|(id, _)| id == GOAL_CHECK) {
-        *goal = prompts::GOAL_CHECK_DESCRIPTION.into();
+fn worker_criteria(task: &TaskContract) -> String {
+    if task.acceptance_criteria.is_empty() {
+        return String::new();
     }
+    let criteria = task
+        .acceptance_criteria
+        .iter()
+        .map(|criterion| (criterion.id.clone(), criterion.text.clone()))
+        .collect::<Vec<_>>();
     format!(
-        prompts::template!(WORKER_REVIEW_CHECKS),
-        obligations_text(&checks),
-        risks_note(task)
+        prompts::template!(WORKER_ACCEPTANCE_CRITERIA),
+        obligations_text(&criteria)
     )
 }
 
@@ -150,12 +152,12 @@ pub fn worker_turn_prompt(
     let mut presented = task.clone();
     normalize_options_presentation(&mut presented);
     let task = &presented;
-    let (change_rules, blocker, binding, checks) = worker_prompt_parts(task);
+    let (change_rules, blocker, binding) = worker_prompt_parts(task);
     let prompt = worker_prompt_opening(
         project,
         task,
         continuation.unwrap_or_default(),
-        &checks,
+        &worker_criteria(task),
         binding,
         change_rules,
     );
@@ -242,19 +244,14 @@ pub fn changes_text(base: &str, result: &str, stat: &str) -> String {
     )
 }
 
-fn worker_prompt_parts(task: &TaskContract) -> (&'static str, &'static str, &'static str, String) {
+fn worker_prompt_parts(task: &TaskContract) -> (&'static str, &'static str, &'static str) {
     let blocker = prompts::WORKER_BLOCKER_RULES;
     let binding = if task.changes_code() && has_options_prerequisite(task) {
         OPTIONS_BINDING
     } else {
         ""
     };
-    (
-        worker_change_rules(task),
-        blocker,
-        binding,
-        worker_checks(task),
-    )
+    (worker_change_rules(task), blocker, binding)
 }
 
 pub(super) fn has_options_prerequisite(task: &TaskContract) -> bool {

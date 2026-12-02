@@ -207,7 +207,7 @@ fn check_task_inputs(core: &Core, role: &str) -> Result<()> {
 }
 
 fn check_retained_inputs(core: &Core, state: &TurnState<'_>) -> Result<()> {
-    let Some((id, _)) = task_role(&state.role) else {
+    let Some((id, reviewer)) = task_role(&state.role) else {
         return Ok(());
     };
     let task = core
@@ -215,7 +215,14 @@ fn check_retained_inputs(core: &Core, state: &TurnState<'_>) -> Result<()> {
         .task_by_id(id)?
         .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
     let contract: TaskContract = serde_json::from_value(task.spec)?;
-    core.check_planning_task_inputs(state.conversation, &state.role, &state.turn.id, &contract)?;
+    if reviewer {
+        core.check_planning_task_inputs(
+            state.conversation,
+            &state.role,
+            &state.turn.id,
+            &contract,
+        )?;
+    }
     for input in &contract.result_inputs {
         let result = core
             .store

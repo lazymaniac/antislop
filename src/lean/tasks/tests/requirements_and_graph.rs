@@ -62,6 +62,7 @@ fn plan_review_is_compact_and_lists_runtime_tasks_without_their_goals() {
     assert!(!prompt.contains("never by execution or edits"));
     assert!(prompt.contains("coverage of the confirmed scope"));
     assert!(prompt.contains("distinct outcomes need independently checkable owners"));
+    assert!(prompt.contains("needed to perform it without reading planning reports"));
 }
 
 #[test]
@@ -321,7 +322,13 @@ fn worker_continuations_keep_current_findings_first_and_the_full_goal_once() {
     ] {
         let prompt = worker_turn_prompt("project", &task, continuation, "DEPENDENCY HISTORY");
         assert_eq!(prompt.matches(goal.as_str()).count(), 1, "{prompt}");
-        assert!(prompt.contains("- goal: Meet the Goal stated above."));
+        assert!(prompt.contains("Task acceptance criteria:"));
+        assert!(!prompt.contains("Your reviewer will check:"));
+        assert!(!prompt.contains("read_planning_result"));
+        for (id, risk) in crate::lean::risks::for_kind(task.kind) {
+            assert!(!prompt.contains(&format!("- {id}:")), "{prompt}");
+            assert!(!prompt.contains(&risk), "{prompt}");
+        }
         for criterion in &task.acceptance_criteria {
             assert!(prompt.contains(&format!("- {}: {}", criterion.id, criterion.text)));
         }

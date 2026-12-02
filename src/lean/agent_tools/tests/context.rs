@@ -498,6 +498,56 @@ fn paged_carried_report_keeps_exact_generation_and_evidence_without_implying_acc
 }
 
 #[test]
+fn workers_receive_task_contracts_without_planning_report_references() {
+    let (_directory, core, conversation, mut tasks) = fixture();
+    tasks[2].spec["planning_inputs"] = json!(["planning:review-only"]);
+    core.store
+        .db()
+        .execute(
+            "UPDATE tasks SET spec=?1 WHERE id=?2",
+            rusqlite::params![tasks[2].spec.to_string(), tasks[2].id],
+        )
+        .unwrap();
+    for reviewer in [false, true] {
+        let (role, turn) = start(&core, &conversation, &tasks[2], reviewer);
+        let result = core
+            .agent_tool(
+                &conversation,
+                &role,
+                &turn.id,
+                "read_task_contract",
+                &json!({"task":tasks[2].spec["id"]}),
+            )
+            .unwrap();
+        assert_eq!(
+            result["text"]
+                .as_str()
+                .unwrap()
+                .contains("planning:review-only"),
+            reviewer
+        );
+    }
+    let mut contract: TaskContract = serde_json::from_value(tasks[2].spec.clone()).unwrap();
+    contract.goal = "Complete the assigned task. ".repeat(500);
+    for (required, reviewer) in [
+        (super::super::turn_inputs::ReadFor::Work, false),
+        (super::super::turn_inputs::ReadFor::Review, true),
+    ] {
+        let mut inputs = super::super::turn_inputs::TurnInputs::default();
+        let compact = inputs.task_contract(&contract, required);
+        assert!(compact.goal.contains("read_turn_input"));
+        let page = inputs.read("turn", &json!({"input":"next"})).unwrap();
+        assert_eq!(
+            page["text"]
+                .as_str()
+                .unwrap()
+                .contains("planning:review-only"),
+            reviewer
+        );
+    }
+}
+
+#[test]
 fn planning_input_preflight_rejects_an_unavailable_exact_reference() {
     let (_directory, core, conversation) = core();
     let retained = super::super::planning::prepared(&core, &conversation);

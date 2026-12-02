@@ -152,7 +152,6 @@ fn task_tools(reviewer: bool) -> Vec<&'static str> {
             ASK,
             WAIT,
             "read_dependency_result",
-            "read_planning_result",
             "get_images",
             "record_evidence",
             "read_evidence",

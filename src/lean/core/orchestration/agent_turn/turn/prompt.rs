@@ -212,14 +212,18 @@ fn append_task_context(
         } else {
             ReadFor::Work
         };
+        let mut owner_spec = owner.spec;
+        if !reviewer && let Some(object) = owner_spec.as_object_mut() {
+            object.remove("planning_inputs");
+        }
         text.push_str(&inputs.block(
             &label,
-            &crate::lean::prompt_context::markdown(&owner.spec),
+            &crate::lean::prompt_context::markdown(&owner_spec),
             required,
         ));
         text.push('\n');
     }
-    if !contract.planning_inputs.is_empty() {
+    if reviewer && !contract.planning_inputs.is_empty() {
         text.push_str("Required planning reports: call read_planning_result with each exact reference and follow its cursor.\n");
         text.push_str(&crate::lean::prompt_context::markdown(
             &contract.planning_inputs,
@@ -334,6 +338,7 @@ mod tests {
                     "delivery":if delivery == "untracked" {json!("untracked")} else {json!(null)},
                     "outputs":if matches!(delivery, "artifact" | "untracked") {json!(["report.md"])} else {json!([])},
                     "acceptance_criteria":[{"id":"C1","text":"CRITERION_SENTINEL retains every qualifier"}],
+                    "planning_inputs":["planning:REVIEW_ONLY_SENTINEL"],
                 })).unwrap();
                 let specs =
                     crate::lean::core::plan::helpers::finalize_team_plan(vec![contract], team);
@@ -424,6 +429,18 @@ mod tests {
                             add_dirs: vec![],
                             resume: state.resume.clone(),
                         };
+                        let preflight = super::super::check_retained_inputs(&core, &state);
+                        if reviewer {
+                            assert!(
+                                preflight.is_err(),
+                                "missing reviewer report must be reported"
+                            );
+                        } else {
+                            assert!(
+                                preflight.is_ok(),
+                                "worker does not depend on planning reports"
+                            );
+                        }
                         let prompt = prepare_prompt(
                             &core,
                             &state,
@@ -459,6 +476,16 @@ mod tests {
                             team.name()
                         );
                         assert_eq!(prompt.matches("CRITERION_SENTINEL").count(), 1);
+                        if reviewer {
+                            assert!(prompt.contains("Required planning reports:"));
+                            assert!(prompt.contains("planning:REVIEW_ONLY_SENTINEL"));
+                        } else {
+                            assert!(!prompt.contains("read_planning_result"), "{prompt}");
+                            assert!(
+                                !prompt.contains("planning:REVIEW_ONLY_SENTINEL"),
+                                "{prompt}"
+                            );
+                        }
                         assert_eq!(prompt.matches("Current runtime allocation").count(), 1);
                         assert!(
                             !prompt.contains("always allowed")
@@ -468,8 +495,12 @@ mod tests {
                             !prompt.contains("```json")
                                 && !prompt.contains("antislop activate --binary")
                         );
-                        for (id, text) in tasks::obligations(&contract).iter().skip(1) {
-                            assert!(prompt.contains(id) && prompt.contains(text));
+                        for (id, text) in crate::lean::risks::for_kind(contract.kind) {
+                            if reviewer {
+                                assert!(prompt.contains(&id) && prompt.contains(&text));
+                            } else {
+                                assert!(!prompt.contains(&text), "{prompt}");
+                            }
                         }
                         let event = core
                             .store

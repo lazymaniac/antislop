@@ -191,6 +191,7 @@ fn options_choice_is_binding_in_prompts_without_silent_reopening() {
     // is exercised by tests/lean_options.rs through Core and mod.rs upstream.
     let worker = worker_prompt("project", &tasks[1]);
     assert!(worker.contains("selected_approach"));
+    assert!(!worker.contains("read_planning_result"));
     assert!(worker.contains("Ask the orchestrator"));
     assert!(worker.contains("Never silently switch variants"));
     let reviewer = reviewer_prompt("project", &tasks[1], "report", None);
@@ -230,6 +231,13 @@ fn a_code_worker_is_told_to_implement_a_selection_only_when_options_exist() {
     }
     let with = with_options(vec![writer]);
     assert!(worker_prompt("project", &with[1]).contains("selected_approach"));
+    assert!(!worker_prompt("project", &with[0]).contains("read_planning_result"));
+    let mut legacy = with[0].clone();
+    legacy.goal = format!(
+        crate::lean::prompts::template!(LEGACY_OPTIONS_GOAL),
+        subject = with[1].id
+    );
+    assert!(!worker_prompt("project", &legacy).contains("read_planning_result"));
 }
 
 #[test]
@@ -241,10 +249,21 @@ fn catalog_risks_are_failures_to_rule_out_and_context_maps_what_dependents_need(
     for prompt in [
         reviewer_prompt("project", &scout, "report", None),
         reviewer_followup(&scout, "report", None),
-        worker_prompt("project", &scout),
     ] {
         assert!(prompt.contains("not extra deliverables"), "{prompt}");
         assert!(prompt.contains("what the tasks that depend on it need"));
+    }
+    let worker = worker_prompt("project", &scout);
+    assert!(!worker.contains("not extra deliverables"));
+    assert!(worker.contains("what the tasks that depend on it need"));
+    for (id, risk) in crate::lean::risks::for_kind(scout.kind) {
+        assert!(!worker.contains(&format!("- {id}:")), "{worker}");
+        for reviewer in [
+            reviewer_prompt("project", &scout, "report", None),
+            reviewer_followup(&scout, "report", None),
+        ] {
+            assert!(reviewer.contains(&risk), "{reviewer}");
+        }
     }
     scout.kind = WorkKind::Implementation;
     let reviewer = reviewer_prompt("project", &scout, "report", None);

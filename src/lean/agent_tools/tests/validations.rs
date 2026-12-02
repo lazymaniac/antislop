@@ -60,6 +60,35 @@ fn complete(
 }
 
 #[test]
+fn review_history_shows_workers_findings_without_reviewer_coverage() {
+    let (directory, core, conversation, mut task) = fixture();
+    task.round = 1;
+    task.report = Some("Completed work".into());
+    task.verdict = Some(json!({
+        "approved": false,
+        "findings": [{"id":"finding-1", "issue":"Repair the result"}],
+        "coverage": {"R001":{"status":"ok", "note":"review-only check"}}
+    }));
+    core.store.update_task(&task).unwrap();
+    for reviewer in [false, true] {
+        let (role, turn) = start(&core, &conversation, &task, directory.path(), reviewer);
+        let result = core
+            .agent_tool(
+                &conversation,
+                &role,
+                &turn.id,
+                "read_dependency_result",
+                &json!({"dependency":"self", "view":"review", "round":1}),
+            )
+            .unwrap();
+        let report = result["report"].as_str().unwrap();
+        assert!(report.contains("Repair the result"));
+        assert_eq!(report.contains("review-only check"), reviewer);
+        assert_eq!(report.contains("coverage"), reviewer);
+    }
+}
+
+#[test]
 fn a_successful_command_runs_once_and_is_reused_across_commits_worktrees_and_restart() {
     let (directory, core, conversation, task) = fixture();
     std::fs::write(directory.path().join("source.txt"), "uncommitted input\n").unwrap();
@@ -834,6 +863,23 @@ fn a_reproduced_finding_requires_a_new_matching_validation_on_the_reviewed_tree(
         )
         .unwrap();
     assert!(previous["report"].as_str().unwrap().contains(finding));
+    assert!(previous["report"].as_str().unwrap().contains("coverage"));
+    let (worker, worker_turn) = start(&core, &conversation, &task, directory.path(), false);
+    let worker_previous = core
+        .agent_tool(
+            &conversation,
+            &worker,
+            &worker_turn.id,
+            "read_dependency_result",
+            &json!({"source":"previous_review"}),
+        )
+        .unwrap();
+    let worker_report = worker_previous["report"].as_str().unwrap();
+    assert!(worker_report.contains(finding));
+    assert!(!worker_report.contains("coverage"));
+    core.store
+        .finish_turn(&worker_turn.id, store::TurnStatus::Done, None)
+        .unwrap();
     let carried = core.agent_tool(&conversation,&reviewer,&second.id,"review",
         &json!({"report":"Still open","checks":checks,"carry_findings":[{"id":finding,"where":"source.txt line 2"}]})).unwrap();
     assert_eq!(carried["result"]["verdict"]["findings"][0]["id"], finding);

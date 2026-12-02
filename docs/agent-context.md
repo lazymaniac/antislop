@@ -72,9 +72,11 @@ own current worker report or last completed review with
 `read_dependency_result(source="current_worker_report")` or
 `read_dependency_result(source="previous_review")`.
 
-Planners declare required consultation references in `planning_inputs`.
-Antislop checks that those reports exist before approving a draft and again
-before launching a task role. Declare unresolved choices for a code writer
+Planners put the decisions, requirements, constraints and verification scenarios
+needed for execution into each task's own goal and acceptance criteria. Workers
+do not read planning reports. Optional `planning_inputs` retain report references
+for reviewers; Antislop validates those references when approving a draft and
+before launching a reviewer. Declare unresolved choices for a code writer
 in `open_decisions`. Where the selected rigor supports Options, only writers
 with such choices receive a separate selection task. Saved legacy contracts
 retain their existing Options policy.

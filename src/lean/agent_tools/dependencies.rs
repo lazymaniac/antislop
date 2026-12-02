@@ -40,6 +40,7 @@ impl Core {
                                     "previous_review: no retained review on these inputs",
                                 )
                             })?;
+                        let verdict = review_for_role(serde_json::to_value(verdict)?, role);
                         let report = crate::lean::prompt_context::markdown(&verdict);
                         let binding = crate::hash(serde_json::to_vec(&(
                             turn,
@@ -206,7 +207,10 @@ impl Core {
                     record["verdict"].is_object(),
                     "no retained reviewer verdict for this round",
                 )?;
-                crate::lean::prompt_context::markdown(&record["verdict"])
+                crate::lean::prompt_context::markdown(&review_for_role(
+                    record["verdict"].clone(),
+                    role,
+                ))
             } else {
                 record["report"]
                     .as_str()
@@ -381,6 +385,15 @@ pub(super) struct DependencyScope {
     pub(super) tasks: Vec<Task>,
     generation: i64,
     selected_for: Option<String>,
+}
+
+fn review_for_role(mut verdict: Value, role: &str) -> Value {
+    if task_role(role).is_some_and(|(_, reviewer)| !reviewer)
+        && let Some(object) = verdict.as_object_mut()
+    {
+        object.remove("coverage");
+    }
+    verdict
 }
 
 fn dependency_report_text(output: &Value) -> Result<String> {

@@ -93,7 +93,7 @@ pub(super) fn planned_task() -> Value {
             "depends_on":{"type":"array","items":{"type":"string"},"description":prompts::PLANNED_TASK_DEPENDENCIES_DESCRIPTION},
 
             "result_inputs":{"type":"array","items":object(json!({"alias":{"type":"string"},"result_ref":{"type":"string","description":prompts::PLANNED_TASK_RESULT_REF}}), &["alias","result_ref"])},
-            "planning_inputs":{"type":"array","items":{"type":"string"},"description":"Exact planning report references returned by consult_planning or the retained planning index. List reports this role must be able to read."},
+            "planning_inputs":{"type":"array","items":{"type":"string"},"description":"Optional exact planning report references for reviewer provenance. Include all decisions and requirements needed by the worker in the task itself."},
             "open_decisions":{"type":"array","items":{"type":"string","minLength":1},"description":"Unresolved task-local choices worth a separate Options turn. Omit for an already decided implementation."},
             "deferred":{"type":"boolean","description":prompts::PLANNED_TASK_DEFERRED},
             "change_kind":{"enum":["none","artifact","code"],"description":prompts::PLANNED_TASK_CHANGE_KIND},

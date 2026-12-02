@@ -243,7 +243,7 @@ mod role_tests {
         for (role, expected) in [
             (
                 "worker:task",
-                vec!["complete", "select", "report_blocker", "ask", "wait_for_answer", "read_dependency_result", "read_planning_result", "get_images", "record_evidence", "read_evidence", "current_turn", "read_task_contract", "read_turn_input", "prepare_validation", "complete_validation", "invalidate_validation", "read_validations"],
+                vec!["complete", "select", "report_blocker", "ask", "wait_for_answer", "read_dependency_result", "get_images", "record_evidence", "read_evidence", "current_turn", "read_task_contract", "read_turn_input", "prepare_validation", "complete_validation", "invalidate_validation", "read_validations"],
             ),
             ("reviewer:task", vec!["review", "ask", "wait_for_answer", "read_dependency_result", "read_planning_result", "get_images", "read_evidence", "current_turn", "read_task_contract", "read_turn_input", "prepare_validation", "complete_validation", "invalidate_validation", "read_validations"]),
         ] {
