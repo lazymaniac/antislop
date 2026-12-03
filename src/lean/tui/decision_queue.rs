@@ -734,29 +734,38 @@ impl super::App {
                         operation_id,
                     },
                 );
-            if conversation == self.conversation
-                && let Some(settlement) = self
-                    .view
-                    .resolve_action_message(completion, action, message)
-            {
-                self.retire_session_action(settlement);
-                return;
-            }
         }
-        if conversation == self.conversation && after <= self.view.after {
-            self.view
-                .set_local_session_action_result(completion, action, result, after);
+        if conversation == self.conversation {
+            if after <= self.view.after {
+                self.view
+                    .set_local_session_action_result(completion, action, result, after);
+            }
+            self.resolve_deferred_action_messages(action);
         }
     }
 
     pub(super) fn action_message_origin(&self, event: &Value) -> view::ActionMessageOrigin {
-        use view::{ActionMessageOrigin, CompletionTarget};
+        use view::ActionMessageOrigin;
         if event["kind"] != "message" {
             return ActionMessageOrigin::Latest;
         }
         let Some((action, message)) = view::session_action_message(&event["payload"]) else {
             return ActionMessageOrigin::Latest;
         };
+        let latest = self.view.completion_seq(&view::CompletionTarget::Latest);
+        let at = event["seq"].as_u64().unwrap_or(self.view.after);
+        self.session_action_message_origin(action, message, at, latest)
+    }
+
+    fn session_action_message_origin(
+        &self,
+        action: SessionActionKind,
+        message: u64,
+        at: u64,
+        latest: Option<u64>,
+    ) -> view::ActionMessageOrigin {
+        use view::ActionMessageOrigin;
+
         if let Some(receipt) = self
             .session_action_acknowledgements
             .get(&self.conversation)
@@ -764,25 +773,55 @@ impl super::App {
         {
             return ActionMessageOrigin::Completion(receipt.completion);
         }
-        let latest = self.view.completion_seq(&CompletionTarget::Latest);
-        let at = event["seq"].as_u64().unwrap_or(self.view.after);
-        let earlier_request_may_match = self
+        let mut earlier = None;
+        let mut latest_attempt = false;
+        let mut latest_may_match = false;
+        for (&completion, submissions) in self
             .session_action_submissions
             .get(&self.conversation)
             .into_iter()
             .flatten()
-            .any(|(completion, submissions)| {
-                Some(*completion) != latest
-                    && submissions.iter().any(|item| {
-                        item.action == action
-                            && item.after < at
-                            && (item.result.is_none() || item.delivery_uncertain)
-                    })
-            });
-        if earlier_request_may_match {
-            ActionMessageOrigin::Unconfirmed
-        } else {
-            ActionMessageOrigin::Latest
+        {
+            for item in submissions
+                .iter()
+                .filter(|item| item.action == action && item.after < at)
+            {
+                let may_match = item.result.is_none() || item.delivery_uncertain;
+                if Some(completion) == latest {
+                    latest_attempt = true;
+                    latest_may_match |= may_match;
+                } else if may_match && earlier.replace(completion).is_some() {
+                    return ActionMessageOrigin::Unconfirmed;
+                }
+            }
+        }
+        match earlier {
+            // Until the latest card's own reply rules it out, the message
+            // could belong to that card or to the outstanding older request.
+            Some(_) if !latest_attempt || latest_may_match => ActionMessageOrigin::Unconfirmed,
+            Some(completion) => ActionMessageOrigin::Completion(completion),
+            None => ActionMessageOrigin::Latest,
+        }
+    }
+
+    fn resolve_deferred_action_messages(&mut self, action: SessionActionKind) {
+        use view::ActionMessageOrigin;
+
+        let mut deferred: Vec<_> = self.view.deferred_action_messages(action).collect();
+        deferred.sort_unstable_by_key(|(message, _, _)| *message);
+        for (message, at, latest) in deferred {
+            let completion = match self.session_action_message_origin(action, message, at, latest) {
+                ActionMessageOrigin::Completion(completion) => Some(completion),
+                ActionMessageOrigin::Latest => latest,
+                ActionMessageOrigin::Unconfirmed => None,
+            };
+            if let Some(completion) = completion
+                && let Some(settlement) = self
+                    .view
+                    .resolve_action_message(completion, action, message)
+            {
+                self.retire_session_action(settlement);
+            }
         }
     }
 
@@ -1988,6 +2027,95 @@ mod tests {
             assert!(frame_text(&mut app).contains("fixture daemon refused the newer request"));
             confirm(&mut app, 7);
             assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn newer_refusal_resolves_success_for_the_older_unacknowledged_action() {
+        let action = SessionActionKind::CreatePr;
+        let older = session_completed(4);
+        let newer = session_completed(7);
+        let accepted = create_pr_message(8, 2);
+        let success = event(
+            9,
+            "session_action_result",
+            json!({"status": "succeeded", "summary": "PR #4 opened"}),
+        );
+        let refusal = SessionActionResult::Failed {
+            details: "fixture daemon refused the newer request".into(),
+        };
+        let published = SessionActionResult::Succeeded {
+            summary: "PR #4 opened".into(),
+        };
+        for reply_while_away in [false, true] {
+            let (mut app, updates) = replay_app();
+            let mut replies = Vec::new();
+            for (seq, card) in [(4, &older), (7, &newer)] {
+                apply_page(&mut app, vec![card.clone()]);
+                assert!(app.key(key(KeyCode::Char('2'))));
+                assert!(app.key(key(KeyCode::Enter)));
+                let Update::SessionAction {
+                    conversation,
+                    completion,
+                    operation_id,
+                    ..
+                } = dispatched(&updates)
+                else {
+                    panic!("expected a Create PR dispatch");
+                };
+                assert_eq!(completion, seq);
+                replies.push(Update::SessionAction {
+                    conversation,
+                    completion,
+                    operation_id,
+                    action,
+                    result: if seq == 4 {
+                        SessionActionResult::Failed {
+                            details: "daemon disconnected before acknowledging".into(),
+                        }
+                    } else {
+                        refusal.clone()
+                    },
+                    delivery_uncertain: seq == 4,
+                });
+            }
+            let newer_reply = replies.pop().unwrap();
+            app.apply_update(replies.pop().unwrap());
+            apply_page(&mut app, vec![accepted.clone(), success.clone()]);
+            assert!(matches!(
+                completion_result(&app, 4, action),
+                Some(SessionActionResult::Failed { .. })
+            ));
+            assert_eq!(
+                completion_result(&app, 7, action),
+                Some(SessionActionResult::Queued { message: 0 })
+            );
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
+
+            if reply_while_away {
+                switched(&mut app, "session-b");
+            }
+            app.apply_update(newer_reply);
+            if !reply_while_away {
+                assert_eq!(completion_result(&app, 4, action), Some(published.clone()));
+                assert_eq!(completion_result(&app, 7, action), Some(refusal.clone()));
+                switched(&mut app, "session-b");
+            }
+            switched(&mut app, "session-a");
+            apply_page(
+                &mut app,
+                vec![
+                    older.clone(),
+                    newer.clone(),
+                    accepted.clone(),
+                    success.clone(),
+                ],
+            );
+            assert_eq!(completion_result(&app, 4, action), Some(published.clone()));
+            assert_eq!(completion_result(&app, 7, action), Some(refusal.clone()));
+            assert!(frame_text(&mut app).contains("fixture daemon refused the newer request"));
             assert_no_dispatch(&updates);
         }
     }

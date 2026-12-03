@@ -100,6 +100,7 @@ pub(super) struct SessionActionSettlement {
 struct DeferredActionMessage {
     action: crate::lean::daemon::SessionActionKind,
     requested_at: u64,
+    latest_completion: Option<u64>,
     outcome: Option<(u64, crate::lean::daemon::SessionActionResult)>,
 }
 
@@ -288,7 +289,7 @@ pub struct View {
     latest_completion: Option<u64>,
     /// Originating completion of the latest persisted request for each action.
     session_action_origins: HashMap<crate::lean::daemon::SessionActionKind, SessionActionOrigin>,
-    /// Requests whose origin cannot be determined until their RPC is acknowledged.
+    /// Requests with more than one possible origin in the submission history.
     deferred_action_messages: HashMap<u64, DeferredActionMessage>,
     /// Completions confirmed after an ambiguous message entered history.
     resolved_action_messages: HashMap<u64, u64>,

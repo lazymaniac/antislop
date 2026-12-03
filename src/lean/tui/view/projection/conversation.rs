@@ -296,6 +296,7 @@ fn record_action_message(
             DeferredActionMessage {
                 action,
                 requested_at,
+                latest_completion: view.latest_completion,
                 outcome: None,
             },
         );
@@ -304,6 +305,16 @@ fn record_action_message(
 }
 
 impl View {
+    pub(in crate::lean::tui) fn deferred_action_messages(
+        &self,
+        action: SessionActionKind,
+    ) -> impl Iterator<Item = (u64, u64, Option<u64>)> + '_ {
+        self.deferred_action_messages
+            .iter()
+            .filter(move |(_, request)| request.action == action)
+            .map(|(message, request)| (*message, request.requested_at, request.latest_completion))
+    }
+
     fn action_origin_completion(&self, origin: &SessionActionOrigin) -> Option<u64> {
         origin
             .completion
@@ -319,7 +330,7 @@ impl View {
         let deferred = self.deferred_action_messages.remove(&message)?;
         debug_assert_eq!(deferred.action, action);
         self.resolved_action_messages.insert(message, completion);
-        if self.latest_completion == Some(completion) {
+        if deferred.latest_completion == Some(completion) {
             self.nonblocking_action_messages
                 .remove(&format!("m{}", deferred.requested_at));
             self.completion_history_after =
