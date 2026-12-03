@@ -289,14 +289,6 @@ impl super::App {
         self.decision_queue().len() + self.decisions_left_with_orchestrator()
     }
 
-    /// How a count from [`super::App::decisions_waiting`] is worded, so the two places
-    /// that state the wait - the paragraph the identity row draws, which is what
-    /// a frame paints, and the header line `App::header_line` builds - phrase it
-    /// identically instead of keeping two copies of the wording that can drift.
-    pub(in crate::lean::tui) fn decisions_waiting_text(waiting: usize) -> String {
-        format!("{waiting} decision(s) waiting")
-    }
-
     /// Dialogs that wait on the orchestrator rather than on the user. The queue
     /// leaves them out — see [`view::PendingApproval::awaits_user`], the rule
     /// this inverts — so no dock row, `1 of N` label or stage card counts them;

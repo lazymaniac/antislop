@@ -634,7 +634,7 @@ impl App {
         let status_area = super::chrome::brand(frame, identity, self, theme);
         if pending > 0 && identity.height > 1 && identity.width >= 60 {
             frame.render_widget(
-                Paragraph::new(theme.chrome(&Self::decisions_waiting_text(pending)))
+                Paragraph::new(theme.chrome(&decisions_waiting_text(pending)))
                     .style(theme.decision()),
                 Rect::new(identity.right().saturating_sub(22), identity.y + 1, 22, 1),
             );
@@ -646,4 +646,8 @@ impl App {
         let footer = Rect::new(dock.x, dock.bottom().saturating_sub(1), dock.width, 1);
         self.draw_footer(frame, footer, theme, head);
     }
+}
+
+fn decisions_waiting_text(waiting: usize) -> String {
+    format!("{waiting} decision(s) waiting")
 }

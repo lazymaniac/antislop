@@ -107,29 +107,6 @@ pub fn latest_or_new(conn: &ProjectConn) -> Result<String, String> {
     }
 }
 
-/// What the header says of the other projects: `2 more ●1 !1`.
-pub fn others_summary(projects: &[ProjectConn], active: usize) -> Option<String> {
-    if projects.len() < 2 {
-        return None;
-    }
-    let (mut working, mut attention) = (0, 0);
-    for (index, project) in projects.iter().enumerate() {
-        if index != active {
-            let (w, a) = project.badges();
-            working += w;
-            attention += a;
-        }
-    }
-    let mut text = format!("{} more", projects.len() - 1);
-    if working > 0 {
-        text.push_str(&format!(" ●{working}"));
-    }
-    if attention > 0 {
-        text.push_str(&format!(" !{attention}"));
-    }
-    Some(text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

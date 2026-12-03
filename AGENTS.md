@@ -2074,7 +2074,7 @@ src
      pending():bool
      error():Option<&str>
      answer():Option<&Answer>
-    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; decisions_waiting_text(waiting):String; live_question():Option<&interview::Form>; submission(id):Submit; prune_decision_submissions() > decision_queue; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; record_session_action(conversation,completion,action,result):Option<u64> > completion_seq; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,highlight}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) ~41 > submission; apply_approval_result(update); completion_heads_the_queue():bool > decision_queue; restore_session_action_status(conversation) > set_session_action_result,remove
+    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; live_question():Option<&interview::Form>; submission(id):Submit; prune_decision_submissions() > decision_queue; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; record_session_action(conversation,completion,action,result):Option<u64> > completion_seq; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,highlight}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) ~41 > submission; apply_approval_result(update); completion_heads_the_queue():bool > decision_queue; restore_session_action_status(conversation) > set_session_action_result,remove
     = NONE
     - Confirmation,HeadSnapshot
     - HeadSnapshot: confirmable,stepped,named
@@ -2847,9 +2847,6 @@ src
      refetch_stale_details() > schedule_output_document_fetch,details_are_stale,fetch_task
      select_session_action(index):bool ~59 > active_completion,selected_session_action_request,record_session_action,set_session_action_result
      handle_plan_action(action) > accept_plan,open_plan_{rejection,comment},submit_plan_review,set_comment
-     header_line(width):Line<'static> > header_line_themed
-     header_line_themed(width,theme):Line<'static> > header_project_label,decisions_waiting,Theme.chrome,header_status,controls,prepend_header_notice
-     header_status(waiting):String > flatten,short,total,glyphs,Theme.from_env
      key(key):bool > key_inner,invalidate_context,selection_{context,blocked}
      config_key(key):bool > show_help,{reload,save}_config
      open_config() > config_request
@@ -2897,12 +2894,12 @@ src
      load_plan_history(offset)
      draw_chat(frame,area,theme) > chat_layout,draw_{phase_action,sending,transcript,chat_input}
      phase_action():Option<(&'static str,Command)> > interview_visible,plan_proposed,audit_retryable
-     draw_phase_action(frame,area,theme) > phase_action,Theme.button,borders
+     draw_phase_action(frame,area,theme) > phase_action,button,borders
      draw(frame) > draw_with_theme
      draw_with_theme(frame,theme) ~44 > sync_interview,overlay,draw_min_term_guard,sync_{native_views,rigor_recommendation},draw_plan_history,docked,draw_{secondary_or_main,remaining}
      draw_graph(frame,area,theme) ~67 > graph_{areas,expansion,scope_with_exception},get_with_expanded,keep_graph_selection_visible,center_animated_card,draw_graph_position_markers,new_window,draw_{graph_inspector,expanded_card_panels,expanded_entry_arrows,progress}
      graph_expansion():(Option<String>,u8)
-     draw_main(frame,theme,head) > inset,areas,footer_height,decisions_waiting,brand,Theme.decision,draw_{graph,footer}
+     draw_main(frame,theme,head) > inset,areas,footer_height,decisions_waiting,brand,decisions_waiting_text,Theme.decision,draw_{graph,footer}
      draw_transcript(frame,area,theme) > prepare_transcript_rows,add_workflow_card,{add_plain,add_empty}_transcript,draw_transcript_viewport
      transcript_visible_rows(start,end,history_height,extra,theme):Vec<Row> > append_visible_history
      transcript_card_rows(entry,found,width,theme):Vec<Row> > comment_{card_ref,rows},standard_card_rows
@@ -3085,16 +3082,6 @@ src
     header/footer
      main_footer_hint(focus,plan_{proposed,resumable},notice,width):String > truncate,plan_hint,{chat,graph}_footer
      transcript_empty_state(width):Vec<Line<'static>>
-    header.rs
-     render_header(project,conversation,status,focus,width):Line<'static> > render_header_with,Controls.default
-     render_header_themed(project,conversation,status,focus,width,controls,theme):Line<'static> ~84 > active_style,compact_header,append_panels,identity_parts,append_status_and_actions
-     render_header_with(project,conversation,status,focus,width,controls):Line<'static> > render_header_themed,Theme.from_env
-     Controls(C{pause,resume_{paused,plan},cancel}) : Default
-     View: controls():Controls > Controls,plan_resumable
-     = PAUSE="[ ‖ Pause ]",CONTINUE="[ ▶ Continue ]",RESUME="[ ↻ Resume ]",CANCEL="[ ✕ Cancel ]",PLAN="[Plan]",
-       NEW="[ + New ]",PAUSE_SHORT="[Pause]",CONTINUE_SHORT="[Continue]",RESUME_SHORT="[Resume]",CANCEL_SHORT="[Cancel]",
-       NEW_SHORT="[+ New]",PAUSE_ICON="[‖]",CONTINUE_ICON="[▶]",RESUME_ICON="[↻]",CANCEL_ICON="[✕]",NEW_ICON="[+]"
-     - button,{append_full,append_short}_actions
     model
      compact(n):String
      Agent(C{branch,provider,model,effort,running,pid,activity,turns,reported,{busy,last,started,last_provider_progress}_ms,tokens_{in,out},estimated,estimated_{in,out}})
@@ -3104,13 +3091,9 @@ src
      CommentProgress(C{state,error})
      Link(C{count,last})
      Stage(E{Fresh,Interview,Planning,Review,Executing,Blocked,Audit,Done})
-      step():usize
-      strip(glyphs):String > step,label
-      label():&'static str
      Usage(E{Reported,Estimated,Unavailable})
       total(agents):Self
       short():Option<String>
-     = STEPS
     presentation
      agent_name(key):String
      bounded_coverage(coverage):Value > bound,clean_line
@@ -3216,8 +3199,7 @@ src
      task_bottleneck_count(task_id):usize > len,task_downstream_dependents
      critical_path_chain():Vec<String> > critical_path_tasks
      agent_live_clock(key,ascii):Option<String> > now_ms
-    = MIN_TERM_WIDTH=12,MIN_TERM_HEIGHT=5,SIDE_BY_SIDE_BREAKPOINT=85,ORCHESTRATOR="orchestrator",
-      PLAN_REVIEWER="plan-reviewer",AUDITOR="auditor"
+    = MIN_TERM_WIDTH=12,MIN_TERM_HEIGHT=5,ORCHESTRATOR="orchestrator",PLAN_REVIEWER="plan-reviewer",AUDITOR="auditor"
    work_units
     InspectorAction(E{Stage,Results,Diff,Recovery})
     StageId(C)
@@ -3265,7 +3247,6 @@ src
     connect(path,executable):Result<ProjectConn,String> > resolve_config,project_state,private_directory,ProjectConn.new
     latest_or_new(conn):Result<String,String> > flatten,as_str
     name_of(path):String
-    others_summary(projects,active):Option<String>
     ProjectConn(C{path,name,client,branch,conversations})
      new(path,client):Self > name_of
      badges():(usize,usize)
@@ -3503,6 +3484,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 194,156 LOC · input 1,809,531 · output 53,160 tokens · state 08e6e91d8aec · targets AGENTS.md
+· 193,452 LOC · input 1,803,731 · output 52,798 tokens · state 10924d6b05de · targets AGENTS.md
 ```
 <!-- hologram:end -->

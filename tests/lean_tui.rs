@@ -15,9 +15,8 @@ use antislop::lean::{
         },
         in_ascii, sanitize,
         view::{
-            MIN_TERM_HEIGHT, MIN_TERM_WIDTH, PanelFocus, SIDE_BY_SIDE_BREAKPOINT,
-            draw_min_term_guard, main_footer_hint, render_header, target_name,
-            transcript_empty_state,
+            MIN_TERM_HEIGHT, MIN_TERM_WIDTH, PanelFocus, draw_min_term_guard, main_footer_hint,
+            target_name, transcript_empty_state,
         },
         without_color,
     },
@@ -540,10 +539,9 @@ fn tui_paste_sanitization_preserves_full_unicode_text() {
 }
 
 #[test]
-fn tui_responsive_breakpoints_and_terminal_guard() {
+fn tui_terminal_guard_and_footer_hints() {
     assert_eq!(MIN_TERM_WIDTH, 12);
     assert_eq!(MIN_TERM_HEIGHT, 5);
-    assert_eq!(SIDE_BY_SIDE_BREAKPOINT, 85);
 
     // Below 12x5 guard
     let backend_small = TestBackend::new(11, 4);
@@ -570,28 +568,6 @@ fn tui_responsive_breakpoints_and_terminal_guard() {
         })
         .unwrap();
     assert!(!triggered_ok);
-
-    // Breakpoint at 84 (<85) -> compact banner
-    let header_compact = render_header("projekt", "conv-test", "ready", PanelFocus::Chat, 84);
-    let text_compact: String = header_compact
-        .spans
-        .iter()
-        .map(|s| s.content.as_ref())
-        .collect();
-    assert!(text_compact.contains("[Session]"));
-    assert!(text_compact.contains("Canvas"));
-    assert!(text_compact.contains("(Ctrl+T session)"));
-
-    // Breakpoint at 85 (>=85) -> side by side mode
-    let header_wide = render_header("projekt", "conv-test", "ready", PanelFocus::Chat, 85);
-    let text_wide: String = header_wide
-        .spans
-        .iter()
-        .map(|s| s.content.as_ref())
-        .collect();
-    assert!(!text_wide.contains("[Session]"));
-    assert!(!text_wide.contains("(Ctrl+T session)"));
-    assert!(text_wide.contains("projekt"));
 
     // Empty state
     let empty_lines = transcript_empty_state(80);
@@ -1969,7 +1945,6 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
         .map(|c| c.symbol())
         .collect();
     assert!(text_wide.contains("F1 help"));
-    assert!(!text_wide.contains("[Session]"));
 
     // 80x24 (compact stacked)
     let mut term_compact = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -8076,7 +8051,7 @@ fn inspector_receipt_uses_delivery_state_from_its_own_conversation() {
 }
 
 #[test]
-fn header_shows_persisted_session_branch_without_repository_fallback() {
+fn drawn_header_prefers_projected_session_branch_to_active_project_branch() {
     let dir = test_tempdir();
     assert!(
         std::process::Command::new("git")
@@ -8088,31 +8063,40 @@ fn header_shows_persisted_session_branch_without_repository_fallback() {
             .success()
     );
     let mut app = App::test_app();
-    app.projects
-        .push(antislop::lean::tui::workspace::ProjectConn::new(
-            dir.path().to_path_buf(),
-            app.client.clone(),
-        ));
-    {
-        let line = app.header_line(180);
-        let text: String = line
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect();
-        assert!(!text.contains("branch: feature/repo-branch"), "{text}");
-        let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(!normalized.contains("· ·"), "{text}");
-    }
-    app.view.session_branch = Some("feature/session-start".into());
-    let line = app.header_line(180);
-    let text: String = line
-        .spans
-        .iter()
-        .map(|span| span.content.as_ref())
-        .collect();
-    assert!(text.contains("branch: feature/session-start"));
-    assert!(!text.contains("feature/repo-branch"));
+    let project = antislop::lean::tui::workspace::ProjectConn::new(
+        dir.path().to_path_buf(),
+        app.client.clone(),
+    );
+    assert_eq!(project.branch.as_deref(), Some("feature/repo-branch"));
+    app.projects.push(project);
+    app.view.apply(&json!({
+        "seq": 1,
+        "kind": "session_started",
+        "payload": {"branch": "feature/session-start"}
+    }));
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    let mut draw_identity = |app: &mut App| {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.width)
+            .map(|x| buffer[(x, 1)].symbol())
+            .collect::<String>()
+    };
+    let projected = draw_identity(&mut app);
+    assert!(
+        projected.contains("> antislop  feature/session-start"),
+        "{projected}"
+    );
+    assert!(!projected.contains("feature/repo-branch"), "{projected}");
+
+    app.view.session_branch = None;
+    let fallback = draw_identity(&mut app);
+    assert!(
+        fallback.contains("> antislop  feature/repo-branch"),
+        "{fallback}"
+    );
+    assert!(!fallback.contains("feature/session-start"), "{fallback}");
 }
 
 fn dashboard_screen(

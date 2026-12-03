@@ -21,7 +21,7 @@ mod presentation;
 mod projection;
 mod session_time;
 pub(super) use goals::task_goal;
-pub use header::*;
+pub use header::{main_footer_hint, transcript_empty_state};
 pub use model::*;
 pub use presentation::{
     agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,
@@ -31,7 +31,6 @@ pub(super) use presentation::{bounded_coverage, bounded_landing};
 
 pub const MIN_TERM_WIDTH: u16 = 12;
 pub const MIN_TERM_HEIGHT: u16 = 5;
-pub const SIDE_BY_SIDE_BREAKPOINT: u16 = 85;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelFocus {
@@ -1792,46 +1791,6 @@ mod tests {
     }
 
     #[test]
-    fn ac_resp_01_responsive_breakpoint_compact_switch() {
-        // Breakpoint: width 84 (< 85) -> compact mode with banner
-        let header_chat = render_header("proj", "conv-12345", "ready", PanelFocus::Chat, 84);
-        let chat_text: String = header_chat
-            .spans
-            .iter()
-            .map(|s| s.content.as_ref())
-            .collect();
-        assert!(chat_text.contains("[Session]"));
-        assert!(chat_text.contains("Canvas"));
-        assert!(chat_text.contains("(Ctrl+T session)"));
-
-        let header_graph = render_header("proj", "conv-12345", "ready", PanelFocus::Graph, 84);
-        let graph_text: String = header_graph
-            .spans
-            .iter()
-            .map(|s| s.content.as_ref())
-            .collect();
-        assert!(graph_text.contains("Session"));
-        assert!(graph_text.contains("[Canvas]"));
-        assert!(graph_text.contains("(Ctrl+T session)"));
-    }
-
-    #[test]
-    fn ac_resp_02_wide_header() {
-        // Wide: width 85 (>= 85) -> side-by-side mode, no compact toggle badge
-        let header_wide = render_header("proj", "conv-12345", "ready", PanelFocus::Chat, 85);
-        let wide_text: String = header_wide
-            .spans
-            .iter()
-            .map(|s| s.content.as_ref())
-            .collect();
-        assert!(!wide_text.contains("[Session]"));
-        assert!(!wide_text.contains("(Ctrl+T session)"));
-        assert!(wide_text.contains("proj"));
-        assert!(wide_text.contains("conv-123"));
-        assert!(wide_text.contains("ready"));
-    }
-
-    #[test]
     fn ac_resp_03_minimum_terminal_guard() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
@@ -1861,29 +1820,6 @@ mod tests {
             })
             .unwrap();
         assert!(!guard_triggered_ok);
-    }
-
-    #[test]
-    fn ac_copy_02_status_strings() {
-        let header = render_header("test-proj", "conv-12345", "ready", PanelFocus::Chat, 120);
-        let text: String = header.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(text.contains("test-proj"));
-        assert!(!text.contains("antislop"));
-        assert!(text.contains("ready"));
-
-        let header_auto = render_header(
-            "test-proj",
-            "conv-12345",
-            "tasks in progress…",
-            PanelFocus::Chat,
-            120,
-        );
-        let text_auto: String = header_auto
-            .spans
-            .iter()
-            .map(|s| s.content.as_ref())
-            .collect();
-        assert!(text_auto.contains("tasks in progress…"));
     }
 
     #[test]
