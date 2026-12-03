@@ -113,8 +113,12 @@ fn create_session_pr_targets_completed_branch_and_records_success() {
     .unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let args_file = directory.path().join("args");
+    let turn = app
+        .store
+        .start_turn(&conversation, ORCHESTRATOR, "codex", 0, None)
+        .unwrap();
     let result = app
-        .create_session_pr_with(&conversation, gh.to_str().unwrap())
+        .create_session_pr_with(&conversation, &turn.id, gh.to_str().unwrap())
         .unwrap();
     assert_eq!(result["status"], "succeeded");
     let invocation = std::fs::read_to_string(&args_file).unwrap();
@@ -137,9 +141,12 @@ fn create_session_pr_targets_completed_branch_and_records_success() {
         "preserve"
     );
     let events = app.store.events_since(&conversation, 0, 100).unwrap();
-    assert!(events.iter().any(
-        |event| event.kind == "session_action_result" && event.payload["status"] == "succeeded"
-    ));
+    let outcome = events
+        .iter()
+        .find(|event| event.kind == "session_action_result")
+        .unwrap();
+    assert_eq!(outcome.turn_id.as_deref(), Some(turn.id.as_str()));
+    assert_eq!(outcome.payload, result);
 }
 
 #[cfg(unix)]
@@ -188,8 +195,12 @@ fn create_session_pr_records_raw_failures_and_missing_inputs() {
     let gh = directory.path().join("gh-failure");
     std::fs::write(&gh, "#!/bin/sh\necho raw-provider-error >&2\nexit 23\n").unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let turn = app
+        .store
+        .start_turn(&conversation, ORCHESTRATOR, "codex", 0, None)
+        .unwrap();
     let failed = app
-        .create_session_pr_with(&conversation, gh.to_str().unwrap())
+        .create_session_pr_with(&conversation, &turn.id, gh.to_str().unwrap())
         .unwrap();
     assert_eq!(failed["status"], "failed");
     assert!(
@@ -199,8 +210,12 @@ fn create_session_pr_records_raw_failures_and_missing_inputs() {
             .contains("raw-provider-error")
     );
     let (_dir2, core2, conversation2) = core();
+    let turn = core2
+        .store
+        .start_turn(&conversation2, ORCHESTRATOR, "codex", 0, None)
+        .unwrap();
     let missing = core2
-        .create_session_pr_with(&conversation2, gh.to_str().unwrap())
+        .create_session_pr_with(&conversation2, &turn.id, gh.to_str().unwrap())
         .unwrap();
     assert_eq!(missing["status"], "missing_inputs");
 }
