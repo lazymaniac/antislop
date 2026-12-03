@@ -730,11 +730,11 @@ impl super::App {
                 .find(|request| request.message == message),
             // Same-text history can be from another client. A lost reply
             // supplies no message ID and does not resolve that ambiguity.
-            _ if delivery_uncertain && action != SessionActionKind::ContinueWork => None,
+            _ if delivery_uncertain => None,
             _ => submission.observed_requests.last(),
         }
         .copied();
-        if !delivery_uncertain || action == SessionActionKind::ContinueWork {
+        if !delivery_uncertain {
             submission.observed_requests.clear();
         }
         if let SessionActionResult::Queued { message } = result
@@ -938,10 +938,7 @@ impl super::App {
                     return true;
                 }
                 if receipt.is_none()
-                    && (item.result.is_none()
-                        || (provisional
-                            && item.delivery_uncertain
-                            && action != SessionActionKind::ContinueWork))
+                    && (item.result.is_none() || (provisional && item.delivery_uncertain))
                 {
                     if !item
                         .observed_requests
@@ -1470,7 +1467,7 @@ mod tests {
     }
 
     #[test]
-    fn lost_continue_reply_stays_guarded_until_history_records_acceptance() {
+    fn lost_continue_reply_stays_guarded_and_history_can_withdraw_the_card() {
         let (mut app, updates) = replay_app();
         let action = SessionActionKind::ContinueWork;
         let completion = session_completed(4);
@@ -1511,11 +1508,108 @@ mod tests {
             )],
         );
         assert!(app.decision_queue().is_empty());
-        assert!(!app.session_action_submissions.contains_key(&conversation));
+        // History proves this card was continued, but the message has no
+        // receipt that ties it to this particular operation.
+        assert!(app.session_action_submissions[&conversation][&4][0].delivery_uncertain);
         assert_eq!(
             completion_result(&app, 4, action),
             Some(SessionActionResult::Queued { message: 1 })
         );
+    }
+
+    #[test]
+    fn same_text_continue_requests_keep_the_newer_completion_actionable() {
+        let action = SessionActionKind::ContinueWork;
+        let older = session_completed(4);
+        let newer = session_completed(8);
+        let request = |at, seq| {
+            event(
+                at,
+                "message",
+                json!({"seq": seq, "author": "user", "text": action.request_text()}),
+            )
+        };
+        let first = request(5, 1);
+        let second = request(9, 2);
+
+        for (lost_reply, reply_before_second) in [(false, false), (true, false), (true, true)] {
+            let (mut app, updates) = replay_app();
+            apply_page(&mut app, vec![older.clone()]);
+            assert!(app.key(key(KeyCode::Enter)));
+            let mut reply = dispatched(&updates);
+            let Update::SessionAction {
+                completion: 4,
+                result,
+                delivery_uncertain,
+                ..
+            } = &mut reply
+            else {
+                panic!("expected confirmation on completion 4");
+            };
+            *delivery_uncertain = lost_reply;
+            *result = if lost_reply {
+                SessionActionResult::Failed {
+                    details: "daemon disconnected before acknowledging".into(),
+                }
+            } else {
+                SessionActionResult::Queued { message: 2 }
+            };
+
+            let mut reply = Some(reply);
+            apply_page(&mut app, vec![first.clone()]);
+            if reply_before_second {
+                app.apply_update(reply.take().unwrap());
+            }
+            apply_page(&mut app, vec![newer.clone()]);
+            apply_page(&mut app, vec![second.clone()]);
+            if let Some(reply) = reply {
+                app.apply_update(reply);
+            }
+
+            let assert_outcomes = |app: &App| {
+                let expected_message = if lost_reply {
+                    let attempt = &app.session_action_submissions[&app.conversation][&4][0];
+                    assert!(attempt.delivery_uncertain);
+                    assert!(
+                        attempt
+                            .observed_requests
+                            .iter()
+                            .any(|item| item.message == 1)
+                    );
+                    1
+                } else {
+                    assert!(app.session_action_submissions.is_empty());
+                    2
+                };
+                assert_eq!(
+                    completion_result(app, 4, action),
+                    Some(SessionActionResult::Queued {
+                        message: expected_message
+                    })
+                );
+                assert_eq!(completion_result(app, 8, action), None);
+                assert_eq!(app.decision_queue()[0].id, QueueId::Completion(8));
+            };
+            assert_outcomes(&app);
+            switched(&mut app, "session-b");
+            switched(&mut app, "session-a");
+            apply_history_page(&mut app, vec![older.clone(), first.clone()], true);
+            apply_history_page(&mut app, vec![newer.clone()], true);
+            apply_page(&mut app, vec![second.clone()]);
+            assert_outcomes(&app);
+            assert_no_dispatch(&updates);
+            assert!(app.key(key(KeyCode::Enter)));
+            assert!(matches!(
+                dispatched(&updates),
+                Update::SessionAction {
+                    completion: 8,
+                    action: SessionActionKind::ContinueWork,
+                    ..
+                }
+            ));
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
+        }
     }
 
     #[test]

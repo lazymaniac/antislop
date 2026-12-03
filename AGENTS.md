@@ -2079,7 +2079,7 @@ src
      operation():Option<&str>
      pending():bool
      error():Option<&str>
-    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; decisions_waiting_text(waiting):String; live_question():Option<&interview::Form>; submission(id):Submit; retire_decision(conversation,id) > remove; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,raise}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) > submission; apply_approval_result(update) ~41; completion_heads_the_queue():bool > decision_queue; apply_session_action_result(update) ~68 > SessionActionReceipt,set_local_session_action_result,resolve_deferred_action_messages; action_message_origin(event):view::ActionMessageOrigin > completion_seq,session_action_message_origin; resolve_deferred_action_messages() > deferred_action_messages,session_action_message_origin,resolve_action_message,retire_session_action; restore_session_action_status() > set_local_session_action_result; retire_session_action(conversation,settlement) ~69 > SessionActionReceipt,remove
+    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; decisions_waiting_text(waiting):String; live_question():Option<&interview::Form>; submission(id):Submit; retire_decision(conversation,id) > remove; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,raise}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) > submission; apply_approval_result(update) ~41; completion_heads_the_queue():bool > decision_queue; apply_session_action_result(update) ~68 > SessionActionReceipt,set_local_session_action_result,resolve_deferred_action_messages; action_message_origin(event):view::ActionMessageOrigin > completion_seq,session_action_message_origin; resolve_deferred_action_messages() > deferred_action_messages,session_action_message_origin,resolve_action_message,retire_session_action; restore_session_action_status() > set_local_session_action_result; retire_session_action(conversation,settlement) ~66 > SessionActionReceipt,remove
     = NONE
     - Confirmation,HeadSnapshot
     - HeadSnapshot: confirmable,stepped,named
@@ -3518,6 +3518,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 196,435 LOC · input 1,830,744 · output 53,732 tokens · state 1d41a52bb2a0 · targets AGENTS.md
+· 196,529 LOC · input 1,831,651 · output 53,732 tokens · state dcdff40de3b0 · targets AGENTS.md
 ```
 <!-- hologram:end -->
