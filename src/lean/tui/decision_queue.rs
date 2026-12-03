@@ -2086,6 +2086,92 @@ mod tests {
     }
 
     #[test]
+    fn pr_request_posted_after_a_chat_turn_queues_keeps_its_own_result() {
+        let action = SessionActionKind::CreatePr;
+        let turn_event = |seq, kind, turn| {
+            let mut value = event(seq, kind, json!({"role": "orchestrator"}));
+            value["turn_id"] = json!(turn);
+            value
+        };
+        let completion = session_completed(4);
+        let chat_queued = vec![
+            event(
+                5,
+                "message",
+                json!({"seq": 1, "author": "user", "text": "Please open a PR."}),
+            ),
+            turn_event(6, "turn_queued", "chat-pr"),
+        ];
+        let card_request = create_pr_message(7, 2);
+        let queued = SessionActionResult::Queued { message: 2 };
+        for tagged in [false, true] {
+            let (mut app, updates) = replay_app();
+            apply_page(&mut app, vec![completion.clone()]);
+            // Confirm before the poller delivers the concurrent chat request.
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let mut reply = dispatched(&updates);
+            let Update::SessionAction {
+                completion: 4,
+                result,
+                ..
+            } = &mut reply
+            else {
+                panic!("expected confirmation on completion 4");
+            };
+            *result = queued.clone();
+            app.apply_update(reply);
+            let mut chat_result = event(
+                9,
+                "session_action_result",
+                json!({"status": "succeeded", "summary": "PR #27 opened from chat"}),
+            );
+            if tagged {
+                chat_result["turn_id"] = json!("chat-pr");
+            }
+            let chat_finished = vec![turn_event(8, "turn_started", "chat-pr"), chat_result];
+            let card_success = SessionActionResult::Succeeded {
+                summary: "PR #28 opened from the completion".into(),
+            };
+            let card_finished = vec![
+                turn_event(10, "turn_queued", "card-pr"),
+                turn_event(11, "turn_started", "card-pr"),
+                event(12, "session_action_result", json!(card_success)),
+            ];
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![completion.clone()]);
+                }
+                apply_page(&mut app, chat_queued.clone());
+                apply_page(&mut app, vec![card_request.clone()]);
+                apply_page(&mut app, chat_finished.clone());
+                assert_eq!(
+                    completion_result(&app, 4, action),
+                    Some(queued.clone()),
+                    "tagged={tagged}, replay={replay}"
+                );
+                assert!(transcript_text(&mut app).contains("PR #27 opened from chat"));
+                assert_eq!(
+                    app.view.session_action_outcome(),
+                    Some((
+                        "Create PR",
+                        "succeeded: PR #27 opened from chat",
+                        crate::lean::tui::Tone::Done
+                    ))
+                );
+                apply_page(&mut app, card_finished.clone());
+                assert_eq!(
+                    completion_result(&app, 4, action),
+                    Some(card_success.clone())
+                );
+            }
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
     fn older_action_failure_stays_on_its_row_after_replaying_pr_success() {
         let (mut app, updates) = replay_app();
         let completion = session_completed(4);

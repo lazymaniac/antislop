@@ -542,10 +542,12 @@ pub(super) fn on_session_action_result(
     };
     let completion = match origin {
         Some(origin) => view.action_origin_completion(&origin),
-        None => work
-            .map(|work| work.completion)
-            .or(view.latest_completion)
-            .or_else(|| view.completion_seq(&CompletionTarget::Latest)),
+        None => match work {
+            Some(work) => fallback_action_completion(view, work, action),
+            None => view
+                .latest_completion
+                .or_else(|| view.completion_seq(&CompletionTarget::Latest)),
+        },
     };
     let terminal = !matches!(result, SessionActionResult::Queued { .. });
     if terminal {
@@ -603,6 +605,34 @@ pub(super) fn on_session_action_result(
     None
 }
 
+fn fallback_action_completion(
+    view: &View,
+    work: &SessionActionTurn,
+    action: SessionActionKind,
+) -> Option<u64> {
+    let completion = work.completion?;
+    // A request posted after this turn's inputs owns its card row, even
+    // after its reply has arrived or its persisted outcome has settled it.
+    let later_result = view
+        .persisted_action_seqs
+        .get(&(completion, action))
+        .is_some_and(|&(at, source)| {
+            at > work.inputs_through && source == ActionResultSource::PersistedRequest
+        });
+    let later_request = view
+        .session_action_origins
+        .get(&action)
+        .into_iter()
+        .flatten()
+        .any(|origin| {
+            origin.requested_at > work.inputs_through
+                && view
+                    .action_origin_completion(origin)
+                    .is_none_or(|seq| seq == completion)
+        });
+    (!later_result && !later_request).then_some(completion)
+}
+
 fn unique_action_origin(
     requests: &HashMap<SessionActionKind, Vec<SessionActionOrigin>>,
     action: SessionActionKind,
@@ -620,12 +650,14 @@ fn legacy_pr_turn(view: &View) -> Result<Option<&str>, ()> {
         let work = &view.session_action_turns[turn];
         let origin = unique_action_origin(&work.requests, SessionActionKind::CreatePr)?;
         let candidate = origin.map_or(Err(work.completion), |origin| Ok(origin.message));
-        if agreed.is_some_and(|(_, prior)| prior != candidate) {
+        if agreed.is_some_and(|(_, prior, _)| prior != candidate) {
             return Err(());
         }
-        agreed = Some((turn.as_str(), candidate));
+        if agreed.is_none_or(|(_, _, inputs_through)| work.inputs_through < inputs_through) {
+            agreed = Some((turn.as_str(), candidate, work.inputs_through));
+        }
     }
-    Ok(agreed.map(|(turn, _)| turn))
+    Ok(agreed.map(|(turn, _, _)| turn))
 }
 
 pub(super) fn on_session_finalizing(

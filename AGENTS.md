@@ -3138,8 +3138,8 @@ src
       on_agent_final(view,event,payload,key,turn) > as_str,TurnResult.decode
       on_provider_activity(view,event,payload,key,_turn) > as_str,clean_line
       on_turn_finished(view,event,payload,key,turn) > as_str,finish_{session_action_turn,orchestrator},report_planner_failure,finish_agent_turn
-      on_turn_queued(view,&Value,payload,String,turn) > as_str
-      on_turn_started(view,event,payload,key,turn) > as_str,SessionActionTurn,start_role_activity,record_agent_start
+      on_turn_queued(view,&Value,payload,String,turn) > as_str,remember_action_turn
+      on_turn_started(view,event,payload,key,turn) > as_str,remember_action_turn,start_role_activity,record_agent_start
       - finish_comment_turn,report_orchestrator_failure,turn_outcome
      approvals
       on_approval_escalated(view,event,payload,_key,_turn) > as_str,arrival_seq
@@ -3152,7 +3152,7 @@ src
       on_planning_progress(view,event,payload,key,turn) > as_str
       on_scope_confirmation_requested(view,_event,payload,_key,_turn) > as_str
       on_scope_revision_resolved(view,_event,payload,_key,_turn) ~40 > proposed_tasks,update_contract,TaskRow,proposed_task_meta
-      on_session_action_result(view,payload,turn):Option<SessionActionSettlement> ~99 > legacy_pr_turn,unique_action_origin,SessionActionSettlement
+      on_session_action_result(view,payload,turn):Option<SessionActionSettlement> ~101 > legacy_pr_turn,unique_action_origin,fallback_action_completion,SessionActionSettlement
       on_session_completed(view,event,payload,_key,_turn) > as_str,arrival_seq,CompletionActionState
       on_session_finalizing(view,_event,payload,_key,_turn) > as_str
       on_session_started(view,event,payload,key,turn) > as_str
@@ -3233,7 +3233,7 @@ src
      - show_session_action_result
     = MIN_TERM_WIDTH=12,MIN_TERM_HEIGHT=5,SIDE_BY_SIDE_BREAKPOINT=85,ORCHESTRATOR="orchestrator",
       PLAN_REVIEWER="plan-reviewer",AUDITOR="auditor"
-    - SessionActionOrigin,ActionResultSource,DeferredActionMessage
+    - SessionActionOrigin,SessionActionTurn,ActionResultSource,DeferredActionMessage
    work_units
     InspectorAction(E{Stage,Results,Diff,Recovery})
     StageId(C)
@@ -3519,6 +3519,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 196,504 LOC · input 1,831,348 · output 53,706 tokens · state 705de404eb28 · targets AGENTS.md
+· 196,636 LOC · input 1,832,658 · output 53,724 tokens · state 81fed99f7c44 · targets AGENTS.md
 ```
 <!-- hologram:end -->

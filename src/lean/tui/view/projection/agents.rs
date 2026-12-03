@@ -30,6 +30,7 @@ pub(super) fn on_turn_queued(view: &mut View, _: &Value, payload: &Value, _: Str
         key.as_str(),
         ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
     ) {
+        remember_action_turn(view, turn);
         view.activity = Some("orchestrator is waiting for execution…".into());
     }
 }
@@ -48,33 +49,45 @@ pub(super) fn on_turn_started(
     if matches!(
         key.as_str(),
         ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
-    ) && let Some(completion) = view.latest_completion
+    ) && view.latest_completion.is_some()
         && !turn.is_empty()
     {
-        // A turn beginning after a completion can use the PR tool. Only
-        // requests posted after that completion supply its action origin.
+        // Older histories can start a turn without a preceding queue event.
+        remember_action_turn(view, turn);
         view.untagged_pr_turns.insert(turn.to_owned());
-        view.session_action_turns.insert(
-            turn.to_owned(),
-            SessionActionTurn {
-                completion,
-                requests: view
-                    .session_action_origins
-                    .iter()
-                    .map(|(action, origins)| {
-                        let eligible = origins
-                            .iter()
-                            .copied()
-                            .filter(|origin| origin.requested_at > completion)
-                            .collect();
-                        (*action, eligible)
-                    })
-                    .collect(),
-            },
-        );
     }
     start_role_activity(view, &key, &provider, payload, turn);
     record_agent_start(view, &key, &provider, event, payload, turn);
+}
+
+fn remember_action_turn(view: &mut View, turn: &str) {
+    if turn.is_empty() {
+        return;
+    }
+    // Inputs are bound before the provider starts. Messages that arrive
+    // while the turn waits for execution belong to later work.
+    view.session_action_turns
+        .entry(turn.to_owned())
+        .or_insert_with(|| SessionActionTurn {
+            completion: view.latest_completion,
+            inputs_through: view.after,
+            requests: view
+                .latest_completion
+                .map(|completion| {
+                    view.session_action_origins
+                        .iter()
+                        .map(|(action, origins)| {
+                            let eligible = origins
+                                .iter()
+                                .copied()
+                                .filter(|origin| origin.requested_at > completion)
+                                .collect();
+                            (*action, eligible)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        });
 }
 
 fn start_role_activity(view: &mut View, key: &str, provider: &str, payload: &Value, turn: &str) {
