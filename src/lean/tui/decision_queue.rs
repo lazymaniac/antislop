@@ -1871,6 +1871,81 @@ mod tests {
     }
 
     #[test]
+    fn sole_pr_request_settles_after_legacy_start_or_interrupted_restart() {
+        let action = SessionActionKind::CreatePr;
+        for (interrupted, explicit_inputs) in [(false, false), (true, false), (true, true)] {
+            let (mut app, updates) = replay_app();
+            let completion = session_completed(4);
+            apply_page(&mut app, vec![completion.clone()]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let mut reply = dispatched(&updates);
+            let Update::SessionAction {
+                completion: 4,
+                result,
+                ..
+            } = &mut reply
+            else {
+                panic!("expected confirmation on completion 4");
+            };
+            let queued = SessionActionResult::Queued { message: 2 };
+            *result = queued.clone();
+            app.apply_update(reply);
+
+            let with_turn = |seq, kind, turn, payload| {
+                let mut value = event(seq, kind, payload);
+                value["turn_id"] = json!(turn);
+                value
+            };
+            let legacy_turn =
+                |seq, kind, turn| with_turn(seq, kind, turn, json!({"role": "orchestrator"}));
+            let mut history = vec![
+                create_pr_message(5, 2),
+                if explicit_inputs {
+                    action_turn(6, "turn_queued", "first", &[2])
+                } else {
+                    legacy_turn(6, "turn_queued", "first")
+                },
+                legacy_turn(7, "turn_started", "first"),
+            ];
+            if interrupted {
+                history.push(with_turn(
+                    8,
+                    "turn_finished",
+                    "first",
+                    json!({"role": "orchestrator", "status": "interrupted"}),
+                ));
+                history.push(if explicit_inputs {
+                    action_turn(9, "turn_queued", "resumed", &[2])
+                } else {
+                    legacy_turn(9, "turn_queued", "resumed")
+                });
+                history.push(legacy_turn(10, "turn_started", "resumed"));
+            }
+            let expected = SessionActionResult::Succeeded {
+                summary: "PR #27 opened from the completion".into(),
+            };
+            let mut success = event(11, "session_action_result", json!(expected));
+            if explicit_inputs {
+                success["turn_id"] = json!("resumed");
+            }
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![completion.clone()]);
+                }
+                apply_page(&mut app, history.clone());
+                assert_eq!(completion_result(&app, 4, action), Some(queued.clone()));
+                apply_page(&mut app, vec![success.clone()]);
+                assert_eq!(completion_result(&app, 4, action), Some(expected.clone()));
+                assert!(app.view.session_action_outcome().is_none());
+            }
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
     fn late_persisted_pr_success_after_provider_exit_preserves_the_newer_request() {
         let action = SessionActionKind::CreatePr;
         let scenarios = [
@@ -2156,10 +2231,20 @@ mod tests {
             let card_success = SessionActionResult::Succeeded {
                 summary: "PR #28 opened from the completion".into(),
             };
+            let mut card_queue = action_turn(11, "turn_queued", "card-pr", &[2]);
+            let mut card_result = event(13, "session_action_result", json!(card_success));
+            if recorded_inputs {
+                card_result["turn_id"] = json!("card-pr");
+            } else {
+                card_queue["payload"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("action_messages");
+            }
             let card_finished = vec![
-                action_turn(11, "turn_queued", "card-pr", &[2]),
+                card_queue,
                 json!({"seq": 12, "kind": "turn_started", "turn_id": "card-pr", "payload": {"role": "orchestrator"}}),
-                json!({"seq": 13, "kind": "session_action_result", "turn_id": "card-pr", "payload": card_success}),
+                card_result,
             ];
             for replay in [false, true] {
                 if replay {

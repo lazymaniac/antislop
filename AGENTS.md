@@ -321,7 +321,7 @@ src
        load(core,conversation):Result<PlanView> > workflow,announce_planning,editable_plan,record_revision_view,graph_json,PlanView
        PlanView(C{workflow,graph,graph_json})
      context.rs
-      ask(core,context,cancel):Result<Option<String>> > turn_setup,from_request_text,turn_inner,render_prompt
+      ask(core,context,cancel):Result<Option<String>> > turn_setup,Core.turn,render_prompt
       finish(core,context,answer,cancel):Result<()>
       prepare(core,conversation,upto):Result<OrchestrationContext<'a>> > request_context,config_snapshot,plan_view.load,recent_messages_through,planning_scope_context,audit_response,OrchestrationContext,interviewing,open_user_decision
       AuditResponse(C{approved,findings,error,audit_ref,reminders})
@@ -934,7 +934,7 @@ src
    Core(C{store,native,weak,_lock,opened_ms,config,state,runtime_activation_{lock,cancels},execution,activity,revisions,worktrees,locks}) : Drop
     read_plan_context(conversation,role,turn,tool,args):Result<Value> ~75 > task_role,dependency_plan,plan_revision,required_text,task_in_plan_by_id,markdown,page_text
     read_audit(conversation,role,turn,args):Result<Value> > dependency_plan,required_text,events_since,page_text
-    orchestrator_tool(&Arc<Self>,conversation,role,turn,tool,args):Result<Value> > {answer_agent,decide_approval}_tool,{retry_failed,resume_coordinating}_task,create_session_pr_with
+    orchestrator_tool(&Arc<Self>,conversation,role,turn,tool,args):Result<Value> > {answer_agent,decide_approval}_tool,{retry_failed,resume_coordinating}_task,create_session_pr
     answer_agent_tool(&Arc<Self>,conversation,turn,args):Result<Value> > defer_question_tool,answer_agent_from_turn,resume_delivered_answer
     replay_delivered_answers(&Arc<Self>):Result<()> > resume_delivered_answer
     resume_delivered_answer(&Arc<Self>,conversation) > accepted_plan
@@ -942,7 +942,7 @@ src
     submit_plan_tool(conversation,role,turn,args):Result<Value> ~55 > interviewing,workflow,planned_tasks,graph,ensure_replacement_plan_allowed,user_selected_team,team_origin,team,check_submitted_plan,require_planning_inputs,select_planned_team,record_result
     revision_tool(&Arc<Self>,conversation,role,turn,tool,args):Result<Value> > revised_specs,preview_graph,request_replan,revise_plan_tool
     revise_plan_tool(&Arc<Self>,conversation,args):Result<Value> > {prepare_plan,submit}_revision
-    create_session_pr_with(conversation,turn,gh):Result<Value> > open_session_pr
+    create_session_pr_with(conversation,gh):Result<Value> ~89 > db,session_pr_result,as_str,drop
     read_dependency_result(conversation,role,turn,args):Result<Value> ~284 > required_text,previous_task_review,markdown,page_text,historical_result,referenced_worker_report,dependency_report_text,result_evidence,dependency_{reader_scope,reports},report_reference_error
     dependency_reader_scope(conversation,role,turn):Result<DependencyScope> ~77 > task_{role,by_id},require,plan_conversation,dependency_inputs,flatten,as_str,DependencyScope,audit_dependency_scope
     evidence_tool(conversation,role,turn,tool,args):Result<Value> > task_role,required_text,authorized_evidence,{evidence,page}_text
@@ -986,7 +986,7 @@ src
     submit_addressed(&Arc<Self>,conversation,text,explicit_to):Result<serde_json::Value> > direct_execute,address,dispatch_addressed
     direct_execute(&Arc<Self>,conversation,prompt):Result<serde_json::Value> ~123 > add_message,{start,finish}_turn,create_scope,TaskContract,add_plan,bind_plan_scope,plan_revision_token,activate_reviewed_plan
     open(state,config):Result<Arc<Self>> > state_lock,recover_agents_and_turns,make_core,restore_startup
-    turn_inner(setup,cancel,action_messages,prompt):Result<Option<String>> > turn_lock,lock_cancellable,TurnState.begin,TurnEvents.new,execute.execute,finish.finish
+    turn_inner(setup,cancel,prompt):Result<Option<String>> > turn_lock,lock_cancellable,TurnState.begin,TurnEvents.new,execute.execute,finish.finish
     settle_approval(&Arc<Self>,seat,approval,cancel,shown):Result<Verdict> > automatic_choice,flatten,config_snapshot,suspend,wait_for_approval
     decide_approval_tool(conversation,args):Result<Value> > approval_state,escalate_approval,notice,answer_approval
     answer_approval(conversation,request,choice):Result<()>
@@ -3152,7 +3152,7 @@ src
       on_planning_progress(view,event,payload,key,turn) > as_str
       on_scope_confirmation_requested(view,_event,payload,_key,_turn) > as_str
       on_scope_revision_resolved(view,_event,payload,_key,_turn) ~40 > proposed_tasks,update_contract,TaskRow,proposed_task_meta
-      on_session_action_result(view,payload,turn):Option<SessionActionSettlement> ~104 > legacy_pr_turn,{turn,unique}_action_origin,fallback_action_completion,SessionActionSettlement
+      on_session_action_result(view,payload,turn):Option<SessionActionSettlement> ~120 > legacy_pr_turn,turn_action_origin,flatten,unique_action_origin,fallback_action_completion,SessionActionSettlement
       on_session_completed(view,event,payload,_key,_turn) > as_str,arrival_seq,CompletionActionState
       on_session_finalizing(view,_event,payload,_key,_turn) > as_str
       on_session_started(view,event,payload,key,turn) > as_str
@@ -3218,7 +3218,7 @@ src
     TaskRow(C{id,uuid,title,summary,reviewer_summary,section,kind,goal,depends_on,parallel_with,change_kind,focus,risks,status,round,activity,reason,revision_token,effect,effect_cut,obligations,integration})
     TranscriptCard(E{Message,Plan,System,Comment,Completion})
      sent_at():Option<i64>
-    View(C{team,team_{reason,recommended},plan_head_revision,task_meta,workflow_{phase,sent_at},session_{branch,time},interview_question,scope_confirmation_summary,user_decision,requirements_{summary,progress},latest_user_message,completion_history_after,latest_completion,session_action_origins,{deferred,resolved,nonblocking}_action_messages,{session_action,untagged_pr}_turns,session_action_{outcome,result_seqs},persisted_action_seqs,comment_scopes,layout_revision,{check,task_check}_events,transcript,tasks,plan,plan_{doc,preview},activity,idle,after,event_created_ms,agents,links,mailbox,comments,comment_progress,reviews,audit_error,paused,autonomous,approvals,messages,cards,pending_scope_revision,{plan,conversation}_revision_token,roles,comment_turns,mail,task_rows})
+    View(C{team,team_{reason,recommended},plan_head_revision,task_meta,workflow_{phase,sent_at},session_{branch,time},interview_question,scope_confirmation_summary,user_decision,requirements_{summary,progress},latest_{user_message,chat_request},last_orchestration_input,completion_history_after,latest_completion,session_action_origins,{deferred,resolved,nonblocking}_action_messages,{session_action,untagged_pr}_turns,session_action_{outcome,result_seqs},persisted_action_seqs,comment_scopes,layout_revision,{check,task_check}_events,transcript,tasks,plan,plan_{doc,preview},activity,idle,after,event_created_ms,agents,links,mailbox,comments,comment_progress,reviews,audit_error,paused,autonomous,approvals,messages,cards,pending_scope_revision,{plan,conversation}_revision_token,roles,comment_turns,mail,task_rows})
      session_action_outcome():Option<(&str,&str,super::theme::Tone)>
      set_session_action_result(target,action,result):bool > update_session_action_result
      set_local_session_action_result(completion,action,result,submitted_after) > update_session_action_result
@@ -3230,10 +3230,10 @@ src
      task_bottleneck_count(task_id):usize > len,task_downstream_dependents
      critical_path_chain():Vec<String> > critical_path_tasks
      agent_live_clock(key,ascii):Option<String> > now_ms
-     - show_session_action_result
+     - has_chat_since_turn_or_completion,show_session_action_result
     = MIN_TERM_WIDTH=12,MIN_TERM_HEIGHT=5,SIDE_BY_SIDE_BREAKPOINT=85,ORCHESTRATOR="orchestrator",
       PLAN_REVIEWER="plan-reviewer",AUDITOR="auditor"
-    - SessionActionOrigin,SessionActionTurn,ActionResultSource,DeferredActionMessage
+    - SessionActionOrigin,ActionRequestState,SessionActionTurn,ActionResultSource,DeferredActionMessage
    work_units
     InspectorAction(E{Stage,Results,Diff,Recovery})
     StageId(C)
@@ -3519,6 +3519,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 196,745 LOC · input 1,833,455 · output 53,732 tokens · state ac4a1217c3c2 · targets AGENTS.md
+· 196,826 LOC · input 1,834,379 · output 53,754 tokens · state 9b05bfdc3006 · targets AGENTS.md
 ```
 <!-- hologram:end -->

@@ -74,13 +74,23 @@ struct SessionActionOrigin {
     completion: Option<u64>,
     requested_at: u64,
     message: u64,
+    state: ActionRequestState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActionRequestState {
+    Pending,
+    Interrupted,
+    Handled,
 }
 
 #[derive(Debug)]
 struct SessionActionTurn {
     completion: Option<u64>,
     queued_at: u64,
-    requests: Option<HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>>,
+    requests: HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>,
+    // A legacy turn could have been woken by chat before a card request arrived.
+    competing_input: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,11 +300,13 @@ pub struct View {
     pub requirements_summary: String,
     pub requirements_progress: Option<(bool, String)>,
     latest_user_message: u64,
+    latest_chat_request: u64,
+    last_orchestration_input: u64,
     /// Most recent completion or user message that can supersede an earlier card.
     pub(super) completion_history_after: u64,
     /// Sequence of the newest completion projected from history.
     latest_completion: Option<u64>,
-    /// Persisted requests still eligible to supply an action result's origin.
+    /// Unsettled persisted requests, including those available only by message ID.
     session_action_origins:
         HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>,
     /// Requests with more than one possible origin in the submission history.
@@ -303,7 +315,7 @@ pub struct View {
     resolved_action_messages: HashMap<u64, u64>,
     /// User messages for a historical card or whose origin is still unknown.
     nonblocking_action_messages: std::collections::HashSet<String>,
-    /// Completion context and verified action inputs for each orchestrator turn.
+    /// Completion context and possible action inputs at the start of each turn.
     session_action_turns: HashMap<String, SessionActionTurn>,
     /// Turns that could still produce a legacy PR result without a turn id.
     untagged_pr_turns: std::collections::HashSet<String>,
@@ -376,6 +388,13 @@ pub fn dim() -> Style {
 }
 
 impl View {
+    fn has_chat_since_turn_or_completion(&self) -> bool {
+        self.latest_chat_request
+            > self
+                .last_orchestration_input
+                .max(self.latest_completion.unwrap_or(0))
+    }
+
     pub(super) fn session_action_outcome(&self) -> Option<(&str, &str, super::theme::Tone)> {
         let TranscriptCard::System {
             title, text, tone, ..

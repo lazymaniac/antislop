@@ -178,6 +178,9 @@ fn record_user_message(
     let text = message_text(payload);
     update_user_message_state(view, payload, &text);
     let request = session_action_message(payload);
+    if request.is_none() {
+        view.latest_chat_request = view.after;
+    }
     let id = format!("m{}", view.after);
     let from_latest = request.is_none()
         || match hint {
@@ -232,10 +235,11 @@ fn record_completion_continuation(view: &mut View) {
         // A follow-up can share a turn with an action request posted after
         // this completion. A delayed acknowledgement can still tie that
         // request to an earlier card.
-        view.session_action_origins.retain(|_, origins| {
-            origins.retain(|origin| origin.requested_at > completion);
-            !origins.is_empty()
-        });
+        for origin in view.session_action_origins.values_mut().flatten() {
+            if origin.requested_at <= completion {
+                origin.state = ActionRequestState::Handled;
+            }
+        }
     }
 }
 
@@ -255,6 +259,7 @@ fn record_action_message(
         completion,
         requested_at,
         message,
+        state: ActionRequestState::Pending,
     };
     view.session_action_origins
         .entry(action)
@@ -537,7 +542,23 @@ pub(super) fn on_session_action_result(
     }
     let origin = match work {
         Some(work) => turn_action_origin(work, action),
-        None => unique_action_origin(&view.session_action_origins, action),
+        None => {
+            let requests = view
+                .session_action_origins
+                .get(&action)
+                .into_iter()
+                .flatten()
+                .filter(|origin| origin.state == ActionRequestState::Pending);
+            let origin = unique_action_origin(requests);
+            if !legacy_direct_result
+                && matches!(origin, Ok(Some(_)))
+                && view.has_chat_since_turn_or_completion()
+            {
+                Err(())
+            } else {
+                origin
+            }
+        }
     };
     let Ok(origin) = origin else {
         view.show_session_action_result(action, &result);
@@ -626,8 +647,8 @@ fn fallback_action_completion(
         .into_iter()
         .flatten()
         .any(|origin| {
-            work.requests.is_none()
-                || view
+            origin.state == ActionRequestState::Pending
+                && view
                     .action_origin_completion(origin)
                     .is_none_or(|seq| seq == completion)
         });
@@ -638,21 +659,21 @@ fn turn_action_origin(
     work: &SessionActionTurn,
     action: SessionActionKind,
 ) -> Result<Option<SessionActionOrigin>, ()> {
-    match &work.requests {
-        Some(requests) => unique_action_origin(requests, action),
-        None => Ok(None),
+    let origin = unique_action_origin(work.requests.get(&action).into_iter().flatten())?;
+    if work.competing_input && origin.is_some() {
+        return Err(());
     }
+    Ok(origin)
 }
 
-fn unique_action_origin(
-    requests: &HashMap<SessionActionKind, Vec<SessionActionOrigin>>,
-    action: SessionActionKind,
+fn unique_action_origin<'a>(
+    mut requests: impl Iterator<Item = &'a SessionActionOrigin>,
 ) -> Result<Option<SessionActionOrigin>, ()> {
-    match requests.get(&action).map(Vec::as_slice).unwrap_or_default() {
-        [] => Ok(None),
-        [origin] => Ok(Some(*origin)),
-        _ => Err(()),
+    let origin = requests.next().copied();
+    if requests.next().is_some() {
+        return Err(());
     }
+    Ok(origin)
 }
 
 fn legacy_pr_turn(view: &View) -> Result<Option<&str>, ()> {

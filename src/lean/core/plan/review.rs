@@ -67,7 +67,7 @@ impl Core {
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
         ) -> String,
     ) -> Result<Option<String>> {
-        self.turn_inner(setup, cancel, None, prompt)
+        self.turn_inner(setup, cancel, prompt)
     }
 
     fn review_outcome(
