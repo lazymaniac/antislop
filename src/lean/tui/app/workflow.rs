@@ -1,49 +1,42 @@
 use super::super::*;
-
-fn selected_session_action_request(
-    view: &mut View,
-    conversation: &str,
-    index: usize,
-) -> Option<(
-    crate::lean::daemon::SessionActionKind,
-    crate::lean::daemon::Request,
-)> {
-    let kind = view.cards.iter_mut().rev().find_map(|card| {
-        if let crate::lean::tui::TranscriptCard::Completion {
-            actions, selected, ..
-        } = card
-        {
-            *selected = index;
-            actions.get(index).map(|action| action.kind)
-        } else {
-            None
-        }
-    })?;
-    Some((
-        kind,
-        crate::lean::daemon::Request::Session(crate::lean::daemon::SessionRequest::SessionAction {
-            conversation: conversation.to_owned(),
-            action: kind,
-        }),
-    ))
-}
+use crate::lean::daemon::SessionActionResult;
 
 impl App {
     pub(in crate::lean::tui) fn select_session_action(&mut self, index: usize) -> bool {
-        if self.view.active_completion().is_none() {
+        let Some(TranscriptCard::Completion { seq, actions, .. }) = self.view.active_completion()
+        else {
             return false;
+        };
+        let Some(action) = actions.get(index).map(|entry| entry.kind) else {
+            return false;
+        };
+        let completion = *seq;
+        if self.history_replay_pending() || completion < self.view.completion_history_after {
+            self.notice =
+                Some("Wait for session history to catch up before choosing an action.".into());
+            return true;
         }
-        if let Some(crate::lean::tui::TranscriptCard::Completion { actions, .. }) = self
-            .view
-            .cards
+        let queued_in_view = actions
             .iter()
-            .rev()
-            .find(|card| matches!(card, crate::lean::tui::TranscriptCard::Completion { .. }))
-            && actions.iter().any(|action| {
-                matches!(
-                    action.result,
-                    Some(crate::lean::daemon::SessionActionResult::Queued { .. })
-                )
+            .any(|entry| matches!(entry.result, Some(SessionActionResult::Queued { .. })));
+        let conversation = self.conversation.clone();
+        let submissions = self
+            .session_action_submissions
+            .entry(conversation.clone())
+            .or_default()
+            .entry(completion)
+            .or_default();
+        // An empty history page cannot tell us whether the daemon committed
+        // the request before the acknowledgement was lost.
+        if submissions.iter().any(|item| item.delivery_uncertain) {
+            self.notice = Some("Wait for session history to confirm the previous action.".into());
+            return true;
+        }
+        if queued_in_view
+            || submissions.iter().any(|item| {
+                item.result
+                    .as_ref()
+                    .is_none_or(|result| matches!(result, SessionActionResult::Queued { .. }))
             })
         {
             self.notice = Some(
@@ -52,33 +45,36 @@ impl App {
             );
             return true;
         }
-        let Some((kind, request)) =
-            selected_session_action_request(&mut self.view, &self.conversation, index)
-        else {
-            return false;
-        };
-        self.view.set_session_action_result(
-            kind,
-            crate::lean::daemon::SessionActionResult::Queued { message: 0 },
+
+        let operation_id = crate::id();
+        submissions.retain(|item| item.action != action);
+        submissions.push(decision_queue::SessionActionSubmission {
+            action,
+            operation_id: operation_id.clone(),
+            after: self.view.after,
+            result: None,
+            delivery_uncertain: false,
+            observed_requests: Vec::new(),
+        });
+        self.view.set_local_session_action_result(
+            completion,
+            action,
+            SessionActionResult::Queued { message: 0 },
+            self.view.after,
         );
-        let conversation = self.conversation.clone();
+
         let client = self.client.clone();
         let updates = self.updates.clone();
         std::thread::spawn(move || {
-            let result = client.call(&request).and_then(|value| {
-                serde_json::from_value::<crate::lean::daemon::SessionActionResult>(value)
-                    .map_err(crate::Error::from)
-            });
-            let result = match result {
-                Ok(result) => result,
-                Err(error) => crate::lean::daemon::SessionActionResult::Failed {
-                    details: error.to_string(),
-                },
-            };
+            let (result, delivery_uncertain) =
+                client.submit_session_action(conversation.clone(), action);
             let _ = updates.send(Update::SessionAction {
                 conversation,
-                action: kind,
+                completion,
+                operation_id,
+                action,
                 result,
+                delivery_uncertain,
             });
         });
         true
@@ -146,7 +142,13 @@ impl App {
         }
     }
 
-    /// The header as drawn, which is also what a click on it is read from.
+    /// The header as it would read, and the only place its buttons, panels and
+    /// action labels are assembled. No frame paints this line: the screen's own
+    /// identity row is drawn by `chrome::brand` plus the paragraph beside it, so
+    /// a test reads this line for the header's text while the user sees the
+    /// other surface. Retiring one of the two, or drawing this one, is a change
+    /// to what the header shows rather than a cleanup, and is not made here.
+    /// Every header reads its waiting count through `App::decisions_waiting`.
     pub fn header_line(&self, width: u16) -> Line<'static> {
         self.header_line_themed(width, &Theme::from_env())
     }
@@ -161,10 +163,11 @@ impl App {
             Focus::Graph => PanelFocus::Graph,
         };
         let label = self.header_project_label(theme);
+        let waiting = self.decisions_waiting();
         let mut line = view::render_header_themed(
             &label,
             &self.conversation,
-            &theme.chrome(self.header_status().trim_end_matches(" · ")),
+            &theme.chrome(self.header_status(waiting).trim_end_matches(" · ")),
             panel_focus,
             width,
             self.view.controls(),
@@ -197,14 +200,16 @@ impl App {
         }
     }
 
-    /// The header's status text: the stage, then what is going on.
-    pub(in crate::lean::tui) fn header_status(&self) -> String {
-        let waiting = self.view.approvals.len();
+    /// The header's status text: the stage, then what is going on. `waiting`
+    /// is what [`App::decisions_waiting`] counts - the queue plus a dialog the
+    /// orchestrator still holds - so every header states the same wait, and the
+    /// dock's narrower `1 of N` stays the count of what it can draw.
+    pub(in crate::lean::tui) fn header_status(&self, waiting: usize) -> String {
         let status = [
             self.observer.then(|| "observer".to_owned()),
             self.view.paused.then(|| "paused".to_owned()),
             self.view.autonomous.then(|| "approvals: auto".to_owned()),
-            (waiting > 0).then(|| format!("{waiting} approval(s) waiting")),
+            (waiting > 0).then(|| Self::decisions_waiting_text(waiting)),
             view::Usage::total(self.view.agents.values())
                 .short()
                 .map(|usage| format!("tokens {usage}")),
@@ -231,7 +236,6 @@ impl App {
             self.picker.is_some(),
             self.plan_view.is_some(),
             self.plan_history.is_some(),
-            self.decision_inbox.is_some(),
             self.editor.is_some(),
         );
         let keep_running = self.key_inner(key);
@@ -242,7 +246,6 @@ impl App {
                     self.picker.is_some(),
                     self.plan_view.is_some(),
                     self.plan_history.is_some(),
-                    self.decision_inbox.is_some(),
                     self.editor.is_some(),
                 )
         {

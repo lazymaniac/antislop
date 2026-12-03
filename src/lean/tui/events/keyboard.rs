@@ -3,6 +3,8 @@ use super::super::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 mod graph_keys;
+#[cfg(test)]
+mod tests;
 
 impl App {
     pub(in crate::lean::tui) fn key_inner(&mut self, key: KeyEvent) -> bool {
@@ -10,15 +12,9 @@ impl App {
             return result;
         }
         self.sync_interview();
-        self.sync_approval();
         self.sync_rigor_recommendation();
         if self.input_owner(InputKind::Key) == InputOwner::Help
             && let Some(result) = self.route_overlays(key)
-        {
-            return result;
-        }
-        if self.input_owner(InputKind::Key) == InputOwner::Decisions
-            && let Some(result) = self.route_decision_inbox(key)
         {
             return result;
         }
@@ -37,10 +33,6 @@ impl App {
         }
         if let Some(result) = self.route_overlays(key) {
             return result;
-        }
-        if key.code == KeyCode::F(2) {
-            self.open_decision_inbox();
-            return true;
         }
         // The visible interview form owns input before navigation shortcuts and
         // zoom handling. Its own key handler keeps Ctrl+P/Ctrl+O exceptions.
@@ -61,6 +53,13 @@ impl App {
         }
         if key.code == KeyCode::Esc && (self.editor.is_some() || self.plan_view.is_some()) {
             return self.route_screen(key).unwrap_or(true);
+        }
+        // The queue head owns the chat keys for as long as it waits, so that it
+        // is asked before the composer and before any navigation shortcut:
+        // every key it leaves to those surfaces keeps its meaning today, and
+        // each key reaches exactly one consumer either way.
+        if let Some(result) = self.route_head_keys(key) {
+            return result;
         }
         if self.navigation.focus == NavigationFocus::Composer
             && self.editor.is_none()
@@ -163,10 +162,6 @@ impl App {
                 }
             }
             match key.code {
-                KeyCode::Char('d') => {
-                    self.open_decision_inbox();
-                    return true;
-                }
                 KeyCode::Char('h') => {
                     self.run_workflow(Command::Plans);
                     return true;
@@ -580,9 +575,6 @@ impl App {
             self.show_help(self.help_here());
             return Some(true);
         }
-        if let Some(handled) = self.route_approval(key) {
-            return Some(handled);
-        }
         match self.input_owner(InputKind::Key) {
             InputOwner::Flow => self.route_flow_editor(key),
             InputOwner::Filters => self.route_graph_filters(key),
@@ -840,7 +832,10 @@ impl App {
 
     fn route_global_shortcut(&mut self, key: KeyEvent) -> bool {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
-        if control && (key.code == KeyCode::Char('m') || key.code == KeyCode::Enter) {
+        // Ctrl+M is the only route to the rigor picker. Ctrl+Enter belongs to
+        // chat: the queue head takes it when a decision waits, and a terminal
+        // that encodes Ctrl+Enter as Ctrl+M keeps that chord for the picker.
+        if control && key.code == KeyCode::Char('m') {
             self.run_workflow(Command::OpenRigorPicker);
             return true;
         }

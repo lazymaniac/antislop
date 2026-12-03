@@ -71,6 +71,32 @@ pub fn agent_name(key: &str) -> String {
     }
 }
 
+/// The name a session completion action is offered by, in every listing that
+/// offers it: the transcript card, the workbench summary and the dock's head.
+pub fn session_action_name(kind: crate::lean::daemon::SessionActionKind) -> &'static str {
+    use crate::lean::daemon::SessionActionKind;
+    match kind {
+        SessionActionKind::CreatePr => "Create PR",
+        SessionActionKind::MergeWithMain => "Merge with main",
+        SessionActionKind::ContinueWork => "Continue work",
+    }
+}
+
+/// What the daemon has told the user about one completion action, so a choice
+/// that is queued, landed or failed reads the same wherever it is listed. The
+/// daemon's own summary and details stay inside the returned text untouched.
+pub fn session_action_words(result: &crate::lean::daemon::SessionActionResult) -> String {
+    use crate::lean::daemon::SessionActionResult;
+    match result {
+        SessionActionResult::Queued { .. } => "queued".to_owned(),
+        SessionActionResult::Succeeded { summary } => format!("succeeded: {summary}"),
+        SessionActionResult::Failed { details } => format!("failed: {details}"),
+        SessionActionResult::MissingInputs { inputs } => {
+            format!("missing inputs: {}", inputs.join(", "))
+        }
+    }
+}
+
 pub fn status_label(status: &str) -> &str {
     match status {
         "proposed" => "proposed",

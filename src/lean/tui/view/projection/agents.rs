@@ -30,6 +30,7 @@ pub(super) fn on_turn_queued(view: &mut View, _: &Value, payload: &Value, _: Str
         key.as_str(),
         ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
     ) {
+        remember_action_turn(view, turn, payload);
         view.activity = Some("orchestrator is waiting for execution…".into());
     }
 }
@@ -45,8 +46,63 @@ pub(super) fn on_turn_started(
     let _ = (event, &key, turn, &text);
     let key = view.agent_key(&text("role"));
     let provider = text("provider");
+    if matches!(
+        key.as_str(),
+        ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
+    ) && !turn.is_empty()
+    {
+        // A start may be the first event for this turn or carry exact membership.
+        remember_action_turn(view, turn, payload);
+        view.untagged_pr_turns.insert(turn.to_owned());
+    }
     start_role_activity(view, &key, &provider, payload, turn);
     record_agent_start(view, &key, &provider, event, payload, turn);
+}
+
+fn remember_action_turn(view: &mut View, turn: &str, payload: &Value) {
+    let messages = payload["action_messages"].as_array();
+    if turn.is_empty() || (messages.is_none() && view.session_action_turns.contains_key(turn)) {
+        return;
+    }
+    // A queue event follows the prompt snapshot. On older journals, use
+    // unanswered requests already in history. Chat and submitted comments
+    // can still be inputs even if they precede the previous turn's queue event.
+    let completion = view.latest_completion;
+    let competing_input = messages.is_none() && view.has_other_user_input_since_completion();
+    let requests = view
+        .session_action_origins
+        .iter()
+        .map(|(action, origins)| {
+            let eligible = origins
+                .iter()
+                .copied()
+                .filter(|origin| match messages {
+                    Some(messages) => messages
+                        .iter()
+                        .any(|id| id.as_u64() == Some(origin.message)),
+                    None => match origin.state {
+                        ActionRequestState::Pending => true,
+                        ActionRequestState::Interrupted => {
+                            !competing_input && origin.requested_at > completion.unwrap_or(0)
+                        }
+                        ActionRequestState::Handled => false,
+                    },
+                })
+                .collect();
+            (*action, eligible)
+        })
+        .collect();
+    let work = view
+        .session_action_turns
+        .entry(turn.to_owned())
+        .or_insert_with(|| SessionActionTurn {
+            completion,
+            queued_at: view.after,
+            requests: HashMap::new(),
+            competing_input,
+        });
+    work.requests = requests;
+    work.competing_input = competing_input;
 }
 
 fn start_role_activity(view: &mut View, key: &str, provider: &str, payload: &Value, turn: &str) {
@@ -108,6 +164,7 @@ pub(super) fn on_turn_finished(
     let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
     let _ = (event, &key, turn, &text);
     let failed = payload["status"] != "done";
+    finish_session_action_turn(view, payload, &key, turn);
     if key == AUDITOR && failed {
         view.audit_error = Some(
             payload["error"]
@@ -131,6 +188,41 @@ pub(super) fn on_turn_finished(
         };
     }
     finish_agent_turn(view, &key, event, payload, failed);
+}
+
+fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn: &str) {
+    let status = payload["status"].as_str();
+    // A daemon-side PR call can outlive a provider failure or cancellation.
+    if !matches!(status, Some("cancelled" | "failed")) {
+        view.untagged_pr_turns.remove(turn);
+    }
+    if !matches!(key, ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR) {
+        return;
+    }
+    let Some(work) = view.session_action_turns.get(turn) else {
+        return;
+    };
+    if work.competing_input {
+        return;
+    }
+    // An interrupted turn may be retried with the same input. Keep the
+    // message ID for an explicit match, but exclude it from unscoped results.
+    for (action, origins) in &mut view.session_action_origins {
+        if let Some(requests) = work.requests.get(action) {
+            for origin in origins {
+                if requests
+                    .iter()
+                    .any(|request| request.message == origin.message)
+                {
+                    origin.state = if status == Some("interrupted") {
+                        ActionRequestState::Interrupted
+                    } else {
+                        ActionRequestState::Handled
+                    };
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn on_provider_activity(

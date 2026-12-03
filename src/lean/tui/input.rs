@@ -143,6 +143,11 @@ impl App {
             && !control
             && !alt
             && let KeyCode::Char(action @ '1'..='3') = key.code
+            // Only the decision at the head of the queue answers a digit, so a
+            // completion queued behind another decision keeps these digits as
+            // the text they have always been: raising an action the user never
+            // confirmed is a request the daemon has to undo.
+            && self.completion_heads_the_queue()
             && self.select_session_action((action as usize) - ('1' as usize))
         {
             return true;
@@ -159,6 +164,11 @@ impl App {
                 self.scroll = self.scroll.saturating_sub(5);
             }
             KeyCode::Char('s') if control => self.submit(),
+            // What reaches this arm is a send, because the queue head takes the
+            // key it claims before the composer route gets here: Ctrl+Enter
+            // always, and a plain Enter when nothing is queued or when the
+            // terminal cannot tell the two chords apart and a draft is waiting.
+            // Alt+Enter is left to `edit_key` below, which keeps the newline.
             KeyCode::Enter if !alt => self.submit(),
             KeyCode::End if alt || control => self.chat_buffer_end(),
             KeyCode::PageUp => self.scroll += 10,

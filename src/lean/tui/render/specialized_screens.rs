@@ -1,20 +1,36 @@
+use super::super::decision_queue::HeadKeys;
 use super::super::*;
 use ratatui::layout::Alignment;
 
 mod graph;
 
-pub(super) fn draw_secondary_or_main(app: &mut App, frame: &mut Frame, theme: &Theme) {
-    if draw_plan(app, frame, theme) || draw_workbench(app, frame, theme) {
+pub(super) fn draw_secondary_or_main(
+    app: &mut App,
+    frame: &mut Frame,
+    theme: &Theme,
+    head: Option<&super::direction::Head>,
+) {
+    if draw_plan(app, frame, theme, head) || draw_workbench(app, frame, theme, head) {
         return;
     }
-    app.draw_main(frame, theme);
+    app.draw_main(frame, theme, head);
 }
 
-fn draw_plan(app: &mut App, frame: &mut Frame, theme: &Theme) -> bool {
+fn draw_plan(
+    app: &mut App,
+    frame: &mut Frame,
+    theme: &Theme,
+    head: Option<&super::direction::Head>,
+) -> bool {
     if app.plan_view.is_none() {
         return false;
     }
-    let area = super::chrome::branded_area(app, frame, theme);
+    // The review owns the dock's rows and Enter, but a queued decision still has
+    // to show somewhere while it is open, so it keeps the frame's last row.
+    let (area, head_row) = super::direction::reserve_head_row(
+        super::chrome::branded_area(app, frame, theme),
+        head.is_some(),
+    );
     let plan = app.plan_view.as_mut().unwrap();
     // PlanView::draw and its presentation helpers remain pending ownership transfer
     // to tui-specialized-screens; this coordinator only dispatches and syncs viewport state.
@@ -26,10 +42,21 @@ fn draw_plan(app: &mut App, frame: &mut Frame, theme: &Theme) -> bool {
         plan.doc_area.height,
     ));
     app.text_origin = plan.scroll;
+    // The review paints no keybar of its own, so the head line is written here:
+    // `direction::keybar` names no keys while a surface owns the dock, which
+    // leaves the row it reserved to the head alone.
+    if let Some(head) = head {
+        super::direction::keybar(app, frame, head_row, theme, Some(head));
+    }
     true
 }
 
-fn draw_workbench(app: &mut App, frame: &mut Frame, theme: &Theme) -> bool {
+fn draw_workbench(
+    app: &mut App,
+    frame: &mut Frame,
+    theme: &Theme,
+    head: Option<&super::direction::Head>,
+) -> bool {
     if app.graph_expanded.is_some()
         || app.navigation.screen != Screen::Workbench
         || (app.diff.is_none() && app.details.is_none())
@@ -52,7 +79,7 @@ fn draw_workbench(app: &mut App, frame: &mut Frame, theme: &Theme) -> bool {
         frame.area(),
         &presentation,
         app.navigation.focus,
-        super::direction::footer_height(app, frame.area()),
+        super::direction::footer_height(app, frame.area(), head),
     );
     app.workbench_areas = areas;
     draw_workbench_chrome(
@@ -64,6 +91,10 @@ fn draw_workbench(app: &mut App, frame: &mut Frame, theme: &Theme) -> bool {
         terminal_round,
         theme,
     );
+    // The dock's own rows belong where the footer was just sized: the queue
+    // head takes them while a decision waits, and the shell's keys keep the row
+    // below when none does.
+    draw_workbench_dock(app, frame, areas.footer, theme, head);
     if areas.list_visible {
         draw_workbench_list(
             frame,
@@ -298,38 +329,6 @@ fn draw_workbench_chrome(
         ],
         theme,
     );
-    let direction = Rect::new(
-        areas.footer.x,
-        areas.footer.y,
-        areas.footer.width,
-        areas.footer.height.saturating_sub(1),
-    );
-    app.direction_area = direction;
-    let footer = Rect::new(
-        areas.footer.x,
-        areas.footer.bottom().saturating_sub(1),
-        areas.footer.width,
-        1,
-    );
-    if !super::direction::keybar(app, frame, footer, theme) {
-        super::chrome::keybar(
-            app,
-            frame,
-            footer,
-            &[
-                ("shift ← tabs", KeyCode::Left, KeyModifiers::SHIFT),
-                ("shift →", KeyCode::Right, KeyModifiers::SHIFT),
-                ("tab panes", KeyCode::Tab, KeyModifiers::NONE),
-                ("t terminal", KeyCode::Char('t'), KeyModifiers::NONE),
-                ("p pin", KeyCode::Char('p'), KeyModifiers::NONE),
-                ("z expand", KeyCode::Char('z'), KeyModifiers::NONE),
-                ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-                ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
-                ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
-            ],
-            theme,
-        );
-    }
     if !areas.separator.is_empty() {
         frame.render_widget(
             Paragraph::new(if theme.ascii { "..." } else { "⋯" })
@@ -339,6 +338,40 @@ fn draw_workbench_chrome(
         );
     }
     frame.render_widget(Block::default().style(theme.card()), areas.content);
+}
+
+/// The Workbench's dock: the queue head's rows fill the footer the shell just
+/// sized, and the shell's own keys take its last row whenever no decision
+/// needs the space. The graph surface does the same from [`App::draw_footer`].
+fn draw_workbench_dock(
+    app: &mut App,
+    frame: &mut Frame,
+    area: Rect,
+    theme: &Theme,
+    head: Option<&super::direction::Head>,
+) {
+    app.direction_area = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
+    let keys = Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1);
+    if super::direction::keybar(app, frame, keys, theme, head) {
+        return;
+    }
+    super::chrome::keybar(
+        app,
+        frame,
+        keys,
+        &[
+            ("shift ← tabs", KeyCode::Left, KeyModifiers::SHIFT),
+            ("shift →", KeyCode::Right, KeyModifiers::SHIFT),
+            ("tab panes", KeyCode::Tab, KeyModifiers::NONE),
+            ("t terminal", KeyCode::Char('t'), KeyModifiers::NONE),
+            ("p pin", KeyCode::Char('p'), KeyModifiers::NONE),
+            ("z expand", KeyCode::Char('z'), KeyModifiers::NONE),
+            ("esc back", KeyCode::Esc, KeyModifiers::NONE),
+            ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
+            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
+        ],
+        theme,
+    );
 }
 
 fn workbench_terminal_round(
@@ -510,14 +543,35 @@ fn draw_workbench_list(
 }
 
 impl App {
-    fn draw_footer(&mut self, frame: &mut Frame, footer: Rect, theme: &Theme) {
-        if super::direction::keybar(self, frame, footer, theme) {
+    fn draw_footer(
+        &mut self,
+        frame: &mut Frame,
+        footer: Rect,
+        theme: &Theme,
+        head: Option<&super::direction::Head>,
+    ) {
+        if super::direction::keybar(self, frame, footer, theme, head) {
             return;
         }
         let pause = if self.view.paused {
             "space continue"
         } else {
             "space pause"
+        };
+        // The row names the keys as they behave here and now, and it reads the
+        // head's own claim so it can never promise a key the head took. Enter
+        // has three owners: the queued head answers with it while it holds the
+        // chat surface; a written draft still sends with it where the terminal
+        // cannot tell the two send chords apart, which is why the head left it
+        // alone; and wherever neither holds it, the canvas opens what it has
+        // selected. The option keys follow the head's `selection` claim.
+        let claimed = head.map_or(HeadKeys::NONE, |head| head.claimed_keys());
+        let enter = if claimed.confirm {
+            super::direction::ENTER_CONFIRM
+        } else if self.navigation.background_focus == Focus::Chat && !self.input.is_empty() {
+            "enter send"
+        } else {
+            "enter inspect"
         };
         super::chrome::keybar(
             self,
@@ -533,9 +587,16 @@ impl App {
                     KeyCode::Char('b'),
                     KeyModifiers::CONTROL,
                 ),
-                ("↑ ↓ focus", KeyCode::Down, KeyModifiers::NONE),
-                ("enter inspect", KeyCode::Enter, KeyModifiers::NONE),
-                ("d decisions", KeyCode::Char('d'), KeyModifiers::NONE),
+                (
+                    if claimed.selection {
+                        "↑ ↓ choice"
+                    } else {
+                        "↑ ↓ focus"
+                    },
+                    KeyCode::Down,
+                    KeyModifiers::NONE,
+                ),
+                (enter, KeyCode::Enter, KeyModifiers::NONE),
                 (pause, KeyCode::Char(' '), KeyModifiers::NONE),
                 ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
                 ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
@@ -545,28 +606,50 @@ impl App {
         );
     }
 
-    pub(super) fn draw_main(&mut self, frame: &mut Frame, theme: &Theme) {
+    pub(super) fn draw_main(
+        &mut self,
+        frame: &mut Frame,
+        theme: &Theme,
+        head: Option<&super::direction::Head>,
+    ) {
         let area = frame.area();
         let body = super::chrome::inset(area);
         self.chat_area = body;
         let spacious = body.height >= 25;
-        let [identity, canvas, dock] = Layout::vertical([
+        let outcome = self
+            .view
+            .session_action_outcome()
+            .filter(|_| body.height >= 10);
+        let [identity, outcome_row, canvas, dock] = Layout::vertical([
             Constraint::Length(if spacious {
                 2
             } else {
                 u16::from(body.height >= 10)
             }),
-            Constraint::Min(1),
-            Constraint::Length(super::direction::footer_height(self, area)),
+            Constraint::Length(u16::from(outcome.is_some())),
+            Constraint::Min(0),
+            Constraint::Length(super::direction::footer_height(self, area, head)),
         ])
         .areas(body);
-        let pending = self.view.approvals.len() + usize::from(self.view.user_decision);
+        // The header counts every decision waiting for an answer, including a
+        // dialog the dock cannot show because the orchestrator still holds it,
+        // so a pending dialog is never invisible; the dock's own `1 of N` is
+        // the queue's count of what it can actually draw.
+        let pending = self.decisions_waiting();
         let status_area = super::chrome::brand(frame, identity, self, theme);
         if pending > 0 && identity.height > 1 && identity.width >= 60 {
             frame.render_widget(
-                Paragraph::new(theme.chrome(&format!("{pending} decision(s) · d")))
+                Paragraph::new(theme.chrome(&Self::decisions_waiting_text(pending)))
                     .style(theme.decision()),
                 Rect::new(identity.right().saturating_sub(22), identity.y + 1, 22, 1),
+            );
+        }
+        if let Some((title, text, tone)) = outcome {
+            let line = format!("{} · {}", title, view::clean_line(text));
+            frame.render_widget(
+                Paragraph::new(theme.fit(&theme.chrome(&line), usize::from(outcome_row.width)))
+                    .style(super::transcript_cards::tone_style(&tone, theme)),
+                outcome_row,
             );
         }
         self.draw_graph(frame, canvas, theme);
@@ -574,6 +657,6 @@ impl App {
 
         self.direction_area = Rect::new(dock.x, dock.y, dock.width, dock.height.saturating_sub(1));
         let footer = Rect::new(dock.x, dock.bottom().saturating_sub(1), dock.width, 1);
-        self.draw_footer(frame, footer, theme);
+        self.draw_footer(frame, footer, theme, head);
     }
 }

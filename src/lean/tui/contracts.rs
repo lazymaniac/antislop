@@ -13,8 +13,11 @@ pub enum Update {
     },
     SessionAction {
         conversation: String,
+        completion: u64,
+        operation_id: String,
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
+        delivery_uncertain: bool,
     },
     ResultDocument {
         conversation: String,
@@ -52,6 +55,7 @@ pub enum Update {
         request: String,
         operation_id: String,
         result: std::result::Result<(), String>,
+        delivery_uncertain: bool,
     },
     AgentMessage {
         conversation: String,
@@ -346,6 +350,8 @@ pub struct ConversationState {
     pub flow_editor: Option<flow_editor::FlowEditor>,
     pub recovery_consent: Option<consent::RecoveryConsent>,
     pub graph_link_source: Option<String>,
+    /// Latest event known to supersede an earlier completion card.
+    completion_history_after: u64,
 }
 
 impl ConversationState {
@@ -401,6 +407,7 @@ impl ConversationState {
         self.details_scroll_memory = app.details_scroll_memory.clone();
         self.details_query_memory = app.details_query_memory.clone();
         self.workbench_memory = app.workbench_memory.clone();
+        self.completion_history_after = app.view.completion_history_after;
     }
 
     pub(super) fn restore(&self, app: &mut App) {
@@ -453,6 +460,7 @@ impl ConversationState {
         app.details_scroll_memory = self.details_scroll_memory.clone();
         app.details_query_memory = self.details_query_memory.clone();
         app.workbench_memory = self.workbench_memory.clone();
+        app.view.completion_history_after = self.completion_history_after;
     }
 }
 
@@ -566,5 +574,41 @@ mod navigation_tests {
         assert_eq!(app.navigation.screen, Screen::Workbench);
         assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchContent);
         assert_eq!(app.navigation.background_focus, Focus::Graph);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pending_approval_carries_its_arrival_seq() {
+        // The queue orders every kind of decision by one key, so the projected
+        // approval must keep the sequence of the event that queued it.
+        let mut view = crate::lean::tui::view::View::default();
+        view.apply(&serde_json::json!({
+            "seq": 17,
+            "kind": "approval_requested",
+            "payload": {
+                "request": "r-17",
+                "role": "worker:t1",
+                "provider": "codex",
+                "summary": "Allow the requested command?",
+                "decider": "user",
+                "options": [{"id": "allow", "label": "Allow", "decision": "allow_once"}]
+            }
+        }));
+        assert_eq!(view.approvals[0].seq, 17);
+        // An event without a sequence keeps the last key the view projected.
+        view.apply(&serde_json::json!({
+            "kind": "approval_requested",
+            "payload": {
+                "request": "r-unseen",
+                "role": "worker:t1",
+                "provider": "codex",
+                "summary": "Allow?",
+                "decider": "user",
+                "options": []
+            }
+        }));
+        assert_eq!(view.approvals[1].seq, 17);
     }
 }

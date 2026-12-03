@@ -1320,6 +1320,7 @@ fn grouped_stages_keep_retry_identity_and_member_problems_decisions_and_filters(
     assert_eq!(unit.id, after.for_stage("reviewer:t1").unwrap().id);
     view.approvals.push(super::super::view::PendingApproval {
         request: "approval".into(),
+        seq: 4,
         role: "reviewer:t1".into(),
         provider: "codex".into(),
         summary: "Approve command".into(),
@@ -1353,6 +1354,124 @@ fn grouped_stages_keep_retry_identity_and_member_problems_decisions_and_filters(
             "any matching stage exposes its work card"
         );
     }
+}
+
+/// The card counts what the queue can put in front of the user, so a dialog
+/// the orchestrator was asked to decide is neither counted nor hinted until the
+/// daemon escalates it to the user.
+#[test]
+fn a_decision_the_orchestrator_owns_is_not_counted_or_hinted_on_its_card() {
+    use crate::lean::tui::work_units::WorkUnits;
+    let mut row = task("t1", &[]);
+    row.status = "reviewing".into();
+    row.reviewer_summary = Some("Review changes".into());
+    let mut view = view(vec![row]);
+    view.approvals.push(super::super::view::PendingApproval {
+        request: "approval".into(),
+        seq: 7,
+        role: "reviewer:t1".into(),
+        provider: "codex".into(),
+        summary: "Approve command".into(),
+        orchestrator: true,
+        options: vec![("allow".into(), "Allow".into(), "allow".into())],
+    });
+    let units = WorkUnits::new(&view);
+    let unit = units.for_stage("reviewer:t1").unwrap();
+    let card_text = |view: &View| {
+        let graph = Graph::new_with_viewport(
+            view,
+            &Scope::default(),
+            &Default::default(),
+            GroupingMode::Dependency,
+            Some((80, 24)),
+        );
+        let node = graph.node("reviewer:t1").unwrap();
+        let mut canvas = Canvas::new_window(node.x, node.y, node.width, node.height);
+        graph.render_with(
+            view,
+            &mut canvas,
+            Relations::all(),
+            "reviewer:t1",
+            &Theme::new(false, false),
+            0,
+        );
+        canvas.lines().join("\n")
+    };
+    assert_eq!(
+        unit.decisions(&view),
+        0,
+        "a dialog still with the orchestrator counted as one the user owes"
+    );
+    assert_ne!(
+        unit.health(&view),
+        Health::Waiting,
+        "the card read as waiting on the user for a dialog they were never asked about"
+    );
+    let owned = card_text(&view);
+    assert!(
+        !owned.contains("pending decision"),
+        "the card hinted a decision nobody queued for the user: {owned}"
+    );
+    // An escalation makes the same dialog the user's, and only then does the
+    // card count it and say so.
+    view.approvals[0].orchestrator = false;
+    assert_eq!(unit.decisions(&view), 1);
+    assert_eq!(unit.health(&view), Health::Waiting);
+    assert!(
+        card_text(&view).contains("1 pending decision"),
+        "the escalated decision never reached the card that owes it"
+    );
+}
+
+/// Which dialog belongs to which card is one rule, not one copy per consumer:
+/// the card's count and its inspector example both come from `approvals_awaiting_user`,
+/// so a dialog asked of another card's role is neither counted nor quoted here.
+#[test]
+fn a_card_owes_only_the_dialogs_asked_of_its_own_stages() {
+    use crate::lean::tui::work_units::WorkUnits;
+    let mut mine = task("t1", &[]);
+    mine.status = "reviewing".into();
+    let mut view = view(vec![mine, task("t2", &[])]);
+    let approval = |seq: u64, role: &str| super::super::view::PendingApproval {
+        request: format!("approval-{seq}"),
+        seq,
+        role: role.into(),
+        provider: "codex".into(),
+        summary: format!("Approve the command for {role}"),
+        orchestrator: false,
+        options: vec![("allow".into(), "Allow".into(), "allow".into())],
+    };
+    // The other card's dialog arrives first, which is where a filter that asked
+    // only whether the user owes an answer would land.
+    view.approvals.push(approval(3, "worker:t2"));
+    view.approvals.push(approval(5, "reviewer:t1"));
+    let units = WorkUnits::new(&view);
+    let owed = |key: &str| {
+        units
+            .for_stage(key)
+            .expect("the card the role belongs to")
+            .approvals_awaiting_user(&view)
+            .map(|approval| approval.request.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        owed("worker:t1"),
+        ["approval-5"],
+        "a card counted or quoted a dialog that was asked of another card"
+    );
+    assert_eq!(
+        owed("worker:t2"),
+        ["approval-3"],
+        "the card that was asked disowned its own dialog"
+    );
+    assert_eq!(
+        units
+            .for_stage("worker:t1")
+            .expect("the card the role belongs to")
+            .decisions(&view),
+        1,
+        "the count no longer matched the set it is drawn from"
+    );
 }
 
 #[test]

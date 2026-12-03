@@ -20,33 +20,45 @@ struct FormRows {
 
 impl Form {
     pub fn draw(&mut self, frame: &mut Frame, screen: Rect, theme: &Theme) {
-        self.draw_layout(frame, screen, theme, false);
+        self.draw_layout(frame, screen, theme, false, false);
     }
 
+    /// Draw the form in the rows the dock gives it. `compact` drops the
+    /// padding a minimum terminal cannot pay: two of the rows it has would
+    /// otherwise be blank space with no option to read or click.
     pub(in crate::lean::tui) fn draw_inline(
         &mut self,
         frame: &mut Frame,
         screen: Rect,
         theme: &Theme,
+        compact: bool,
     ) {
-        self.draw_layout(frame, screen, theme, true);
+        self.draw_layout(frame, screen, theme, true, compact);
     }
 
-    fn draw_layout(&mut self, frame: &mut Frame, screen: Rect, theme: &Theme, inline: bool) {
+    fn draw_layout(
+        &mut self,
+        frame: &mut Frame,
+        screen: Rect,
+        theme: &Theme,
+        inline: bool,
+        compact: bool,
+    ) {
         if screen.is_empty() {
             return;
         }
+        let pad = u16::from(!compact);
         let (area, block) = if inline {
             (
                 screen,
                 Block::default()
                     .style(theme.card())
-                    .padding(ratatui::widgets::Padding::new(1, 1, 1, 0)),
+                    .padding(ratatui::widgets::Padding::new(pad, pad, pad, 0)),
             )
         } else {
             interview_box(screen, theme, self.scope_summary.is_some())
         };
-        let inner_width = usize::from(area.width.saturating_sub(3).max(1));
+        let inner_width = usize::from(area.width.saturating_sub(pad + 1).max(1));
         let custom = self.selected == self.question.options.len();
         let FormRows {
             lines: rows,
@@ -68,7 +80,7 @@ impl Form {
         } else {
             content_box(area, row_count)
         };
-        let viewport = usize::from(area.height.saturating_sub(2).max(1));
+        let viewport = usize::from(area.height.saturating_sub(pad * 2).max(1));
         self.scroll_step = viewport.saturating_sub(1).max(1);
         let (cursor_col, cursor_row) = self.input.visual_cursor(inner_width);
         let scope_offset = if has_scope {
@@ -96,7 +108,7 @@ impl Form {
                     self.choice_areas.push((
                         Rect::new(
                             area.x + 1,
-                            area.y + 1 + (start - scroll) as u16,
+                            area.y + pad + (start - scroll) as u16,
                             area.width.saturating_sub(2),
                             (end - start) as u16,
                         ),

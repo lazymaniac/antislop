@@ -142,7 +142,7 @@ pub(super) fn draw(
             node.x + 2,
             node.y + 5,
             &theme.fit(
-                &theme.chrome(&format!("{decisions} pending decision(s) · d open")),
+                &theme.chrome(&format!("{decisions} pending decision(s) · answer below")),
                 width,
             ),
             fill.patch(theme.decision()),

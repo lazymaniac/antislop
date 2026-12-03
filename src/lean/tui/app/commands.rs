@@ -20,7 +20,6 @@ impl App {
             Command::TaskActions => self.open_unblock(None),
             Command::ApprovalsSupervised => self.set_approval_mode("supervised"),
             Command::ApprovalsAutonomous => self.set_approval_mode("autonomous"),
-            Command::PendingApprovals => self.show_pending_approvals(),
             Command::TakeControl => self.take_control(),
             Command::NewConversation => self.new_conversation(),
             Command::SwitchConversation => self.open_conversation_picker(),

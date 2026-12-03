@@ -51,6 +51,14 @@ impl Form {
         self.manual_scroll = true;
     }
 
+    /// Page the body the dock paints under the head line, by the step this
+    /// form's own PgUp/PgDn use. The queue head owns those keys while it
+    /// waits, so this is the only way the form is asked to scroll them.
+    pub(in crate::lean::tui) fn scroll_question_rows(&mut self, down: bool) {
+        let step = self.scroll_step;
+        self.scroll_by(down, step);
+    }
+
     fn navigate_choice(&mut self, code: KeyCode, custom: usize) {
         match code {
             KeyCode::Up | KeyCode::BackTab => {

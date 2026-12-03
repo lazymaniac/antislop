@@ -623,12 +623,19 @@ impl FlowEditor {
         })
     }
 
-    pub fn draw(&self, frame: &mut Frame, theme: &Theme) {
+    /// Draw the editor over the frame. `keep_head_row` leaves the frame's last
+    /// row to the dock's head line, which is where a queued decision is shown
+    /// while this editor owns the dock's rows and Enter: at the minimum terminal
+    /// height a form filling every row would hide the only sign a decision
+    /// waits. With nothing queued that row is not reserved, and the rows it would
+    /// take belong to the form, which needs them to show a field and its error.
+    pub fn draw(&self, frame: &mut Frame, theme: &Theme, keep_head_row: bool) {
         let separator = theme.chrome("·");
-        let area = frame.area();
-        if area.width < 12 || area.height < 5 {
+        let screen = frame.area();
+        if screen.width < 12 || screen.height < 5 {
             return;
         }
+        let (area, _) = super::render::direction::reserve_head_row(screen, keep_head_row);
 
         match &self.mode {
             FlowEditMode::Edit { original_id } => {

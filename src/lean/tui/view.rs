@@ -24,10 +24,11 @@ pub(super) use goals::task_goal;
 pub use header::*;
 pub use model::*;
 pub use presentation::{
-    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, status_label,
-    target_name, truncate, wrap,
+    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,
+    session_action_words, status_label, target_name, truncate, wrap,
 };
 pub(super) use presentation::{bounded_coverage, bounded_landing};
+pub(super) use projection::session_action_message;
 
 pub const MIN_TERM_WIDTH: u16 = 12;
 pub const MIN_TERM_HEIGHT: u16 = 5;
@@ -37,16 +38,6 @@ pub const SIDE_BY_SIDE_BREAKPOINT: u16 = 85;
 pub enum PanelFocus {
     Chat,
     Graph,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModalKind {
-    None,
-    Help(super::palette::Help),
-    Picker(super::palette::Kind),
-    CommentEditor,
-    Diff,
-    Details,
 }
 
 pub const ORCHESTRATOR: &str = "orchestrator";
@@ -78,6 +69,71 @@ pub struct CompletionActionState {
     pub result: Option<crate::lean::daemon::SessionActionResult>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct SessionActionOrigin {
+    completion: Option<u64>,
+    requested_at: u64,
+    message: u64,
+    state: ActionRequestState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActionRequestState {
+    Pending,
+    Interrupted,
+    Handled,
+}
+
+#[derive(Debug)]
+struct SessionActionTurn {
+    completion: Option<u64>,
+    queued_at: u64,
+    requests: HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>,
+    // A legacy turn could have been woken by chat before a card request arrived.
+    competing_input: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionResultSource {
+    Local,
+    PersistedRequest,
+    PersistedFallback,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ActionMessageOrigin {
+    Latest,
+    Completion(u64),
+    Unconfirmed,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SessionActionSettlement {
+    pub completion: u64,
+    pub action: crate::lean::daemon::SessionActionKind,
+    pub requested_at: u64,
+    pub message: u64,
+}
+
+#[derive(Debug)]
+struct DeferredActionMessage {
+    action: crate::lean::daemon::SessionActionKind,
+    requested_at: u64,
+    latest_completion: Option<u64>,
+    outcome: Option<(u64, crate::lean::daemon::SessionActionResult)>,
+}
+
+/// A completion card in the projected transcript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionTarget {
+    /// The card queued at this arrival sequence, and no other: a record of a
+    /// choice knows which completion the user acted on, and its result must
+    /// not follow onto work the user has moved past.
+    Sequence(u64),
+    /// The newest completion preceding the event being projected.
+    Latest,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TranscriptCard {
     Message(MessageEntry),
@@ -103,6 +159,11 @@ pub enum TranscriptCard {
     },
     Completion {
         sent_at: Option<i64>,
+        /// Event sequence that queued this completion; orders it in the
+        /// decision queue. `created_ms` is neither monotonic nor unique, so it
+        /// cannot order items that arrived in the same millisecond. An event
+        /// without a sequence reuses the last sequence the view projected.
+        seq: u64,
         branch: Option<String>,
         summary: String,
         actions: Vec<CompletionActionState>,
@@ -173,6 +234,12 @@ pub(in crate::lean::tui) struct ProgressEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingApproval {
     pub request: String,
+    /// Event sequence that queued this dialog; orders it in the decision queue.
+    /// A re-published dialog keeps the sequence of the request the user first
+    /// saw, so it keeps its position; an escalation re-stamps it to the
+    /// `approval_escalated` sequence, the moment the user becomes responsible.
+    /// An event without a sequence reuses the last sequence the view projected.
+    pub seq: u64,
     pub role: String,
     pub provider: String,
     pub summary: String,
@@ -180,6 +247,19 @@ pub struct PendingApproval {
     pub orchestrator: bool,
     /// `(id, label, decision)` of each choice.
     pub options: Vec<(String, String, String)>,
+}
+
+impl PendingApproval {
+    /// Whether the user owes this dialog an answer. The queue, the count of
+    /// dialogs left with the orchestrator, a stage card's decision count and
+    /// that card's inspector example all ask this one question, and they read
+    /// the same field: an inverted test written at each site is what let the
+    /// inspector example show an orchestrator-held dialog the count beside it
+    /// excluded. Escalation is what moves a dialog here, so the rule is named
+    /// after that moment rather than after the field that stores it.
+    pub(in crate::lean::tui) fn awaits_user(&self) -> bool {
+        !self.orchestrator
+    }
 }
 
 /// Extra contract metadata per task id used by the Flow Editor and Graph UI.
@@ -220,6 +300,30 @@ pub struct View {
     pub requirements_summary: String,
     pub requirements_progress: Option<(bool, String)>,
     latest_user_message: u64,
+    latest_non_action_user_input: u64,
+    /// Most recent completion or user message that can supersede an earlier card.
+    pub(super) completion_history_after: u64,
+    /// Sequence of the newest completion projected from history.
+    latest_completion: Option<u64>,
+    /// Unsettled persisted requests, including those available only by message ID.
+    session_action_origins:
+        HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>,
+    /// Requests with more than one possible origin in the submission history.
+    deferred_action_messages: HashMap<u64, DeferredActionMessage>,
+    /// Completions confirmed after an ambiguous message entered history.
+    resolved_action_messages: HashMap<u64, u64>,
+    /// User messages for a historical card or whose origin is still unknown.
+    nonblocking_action_messages: std::collections::HashSet<String>,
+    /// Completion context and possible action inputs at the start of each turn.
+    session_action_turns: HashMap<String, SessionActionTurn>,
+    /// Turns that could still produce a legacy PR result without a turn id.
+    untagged_pr_turns: std::collections::HashSet<String>,
+    /// Transcript position of the latest result shown at session level.
+    session_action_outcome: Option<usize>,
+    /// Sequence of the latest persisted action result on each completion.
+    session_action_result_seqs: HashMap<u64, u64>,
+    persisted_action_seqs:
+        HashMap<(u64, crate::lean::daemon::SessionActionKind), (u64, ActionResultSource)>,
     pub comment_scopes: HashMap<u64, (Option<u64>, Option<String>)>,
     /// Local projection revision; repeated frames do not rebuild graph layout.
     pub layout_revision: u64,
@@ -283,60 +387,181 @@ pub fn dim() -> Style {
 }
 
 impl View {
-    pub fn set_session_action_result(
+    fn has_other_user_input_since_completion(&self) -> bool {
+        self.latest_non_action_user_input > self.latest_completion.unwrap_or(0)
+    }
+
+    pub(super) fn session_action_outcome(&self) -> Option<(&str, &str, super::theme::Tone)> {
+        let TranscriptCard::System {
+            title, text, tone, ..
+        } = self.cards.get(self.session_action_outcome?)?
+        else {
+            return None;
+        };
+        Some((title, text, *tone))
+    }
+
+    fn show_session_action_result(
         &mut self,
         action: crate::lean::daemon::SessionActionKind,
-        result: crate::lean::daemon::SessionActionResult,
+        result: &crate::lean::daemon::SessionActionResult,
     ) {
-        if let Some(TranscriptCard::Completion {
+        use super::theme::Tone;
+        use crate::lean::daemon::SessionActionResult::{Failed, MissingInputs, Queued, Succeeded};
+
+        let tone = match result {
+            Succeeded { .. } => Tone::Done,
+            Queued { .. } => Tone::Queued,
+            Failed { .. } | MissingInputs { .. } => Tone::Failed,
+        };
+        self.session_action_outcome = Some(self.cards.len());
+        self.system_card(
+            session_action_name(action),
+            session_action_words(result),
+            tone,
+        );
+    }
+
+    /// Update the action outcome on the completion identified by `target`,
+    /// including cards that have left the decision queue.
+    pub fn set_session_action_result(
+        &mut self,
+        target: CompletionTarget,
+        action: crate::lean::daemon::SessionActionKind,
+        result: crate::lean::daemon::SessionActionResult,
+    ) -> bool {
+        self.update_session_action_result(
+            target,
+            action,
+            result,
+            self.after,
+            ActionResultSource::PersistedRequest,
+        )
+    }
+
+    pub(super) fn set_local_session_action_result(
+        &mut self,
+        completion: u64,
+        action: crate::lean::daemon::SessionActionKind,
+        result: crate::lean::daemon::SessionActionResult,
+        submitted_after: u64,
+    ) {
+        self.update_session_action_result(
+            CompletionTarget::Sequence(completion),
+            action,
+            result,
+            submitted_after,
+            ActionResultSource::Local,
+        );
+    }
+
+    fn record_session_action_result(
+        &mut self,
+        completion: u64,
+        action: crate::lean::daemon::SessionActionKind,
+        result: crate::lean::daemon::SessionActionResult,
+        at: u64,
+        source: ActionResultSource,
+    ) {
+        self.update_session_action_result(
+            CompletionTarget::Sequence(completion),
+            action,
+            result,
+            at,
+            source,
+        );
+    }
+
+    fn update_session_action_result(
+        &mut self,
+        target: CompletionTarget,
+        action: crate::lean::daemon::SessionActionKind,
+        result: crate::lean::daemon::SessionActionResult,
+        at: u64,
+        source: ActionResultSource,
+    ) -> bool {
+        let Some(index) = self.completion_target_index(&target) else {
+            return false;
+        };
+        let Some(TranscriptCard::Completion {
+            seq,
             actions,
             selected,
             latest_result,
             ..
-        }) = self
-            .cards
-            .iter_mut()
-            .rev()
-            .find(|card| matches!(card, TranscriptCard::Completion { .. }))
+        }) = self.cards.get_mut(index)
+        else {
+            return false;
+        };
+        let Some(index) = actions.iter().position(|entry| entry.kind == action) else {
+            return false;
+        };
+        let entry = &mut actions[index];
+        let persisted = source != ActionResultSource::Local;
+        let prior = self.persisted_action_seqs.get(&(*seq, action)).copied();
+        if prior.is_some_and(|(seq, prior)| {
+            seq > at && (persisted || prior == ActionResultSource::PersistedRequest)
+        }) || (!persisted && entry.result.as_ref() == Some(&result))
         {
-            *selected = actions
-                .iter()
-                .position(|entry| entry.kind == action)
-                .unwrap_or(*selected);
-            if let Some(entry) = actions.iter_mut().find(|entry| entry.kind == action) {
-                if matches!(
-                    result,
-                    crate::lean::daemon::SessionActionResult::Queued { .. }
-                ) && matches!(
-                    entry.result,
-                    Some(
-                        crate::lean::daemon::SessionActionResult::Succeeded { .. }
-                            | crate::lean::daemon::SessionActionResult::Failed { .. }
-                            | crate::lean::daemon::SessionActionResult::MissingInputs { .. }
-                    )
-                ) {
-                    return;
+            return true;
+        }
+        if persisted {
+            self.persisted_action_seqs
+                .insert((*seq, action), (at, source));
+        }
+        // A chat turn can identify the card without owning its local request.
+        // Keep its outcome readable if a separate submission needs this row.
+        let displaced = match prior {
+            Some((prior_seq, ActionResultSource::PersistedFallback))
+                if !persisted && prior_seq > at =>
+            {
+                self.persisted_action_seqs.remove(&(*seq, action));
+                if self.session_action_result_seqs.get(seq) == Some(&prior_seq) {
+                    self.session_action_result_seqs.remove(seq);
                 }
-                entry.result = Some(result.clone());
+                entry.result.take()
             }
-            *latest_result = Some(match result {
-                crate::lean::daemon::SessionActionResult::Queued { .. } => {
-                    "Action queued for the existing session orchestrator.".into()
-                }
-                crate::lean::daemon::SessionActionResult::Succeeded { summary } => summary,
-                crate::lean::daemon::SessionActionResult::Failed { details } => {
-                    format!("Failed: {details}")
-                }
-                crate::lean::daemon::SessionActionResult::MissingInputs { inputs } => {
-                    format!("Missing inputs: {}", inputs.join(", "))
-                }
+            _ => None,
+        };
+        // A result for another action can update its own row without
+        // replacing the card summary from later persisted history.
+        if self
+            .session_action_result_seqs
+            .get(seq)
+            .is_none_or(|seq| *seq <= at)
+        {
+            if persisted {
+                self.session_action_result_seqs.insert(*seq, at);
+            }
+            *selected = index;
+            use crate::lean::daemon::SessionActionResult::{
+                Failed, MissingInputs, Queued, Succeeded,
+            };
+            *latest_result = Some(match &result {
+                Queued { .. } => "Action queued for the existing session orchestrator.".into(),
+                Succeeded { summary } => summary.clone(),
+                Failed { details } => format!("Failed: {details}"),
+                MissingInputs { inputs } => format!("Missing inputs: {}", inputs.join(", ")),
             });
         }
+        entry.result = Some(result);
+        if let Some(displaced) = displaced {
+            self.show_session_action_result(action, &displaced);
+        }
+        true
     }
 
     pub fn apply(&mut self, event: &Value) {
+        self.project_event(event, ActionMessageOrigin::Latest);
+    }
+
+    pub(super) fn project_event(
+        &mut self,
+        event: &Value,
+        action_origin: ActionMessageOrigin,
+    ) -> Option<SessionActionSettlement> {
         self.session_time.observe(event);
-        projection::apply(self, event);
+        projection::apply(self, event, action_origin)
     }
 
     /// Returns the active rigor/team template, defaulting to the runtime's `Feature` team.
@@ -465,6 +690,18 @@ mod tests {
         json!({"seq": seq, "turn_id": turn, "kind": kind, "payload": payload})
     }
 
+    /// Result recorded for one action kind, so assertions follow the action
+    /// rather than its position in the card.
+    fn result_for(
+        actions: &[CompletionActionState],
+        kind: crate::lean::daemon::SessionActionKind,
+    ) -> Option<crate::lean::daemon::SessionActionResult> {
+        actions
+            .iter()
+            .find(|action| action.kind == kind)
+            .and_then(|action| action.result.clone())
+    }
+
     #[test]
     fn completed_session_card_preserves_branch_summary_and_action_mapping() {
         let mut view = View::default();
@@ -475,6 +712,8 @@ mod tests {
             branch,
             summary,
             actions,
+            selected,
+            seq,
             ..
         } = &view.cards[0]
         else {
@@ -483,13 +722,19 @@ mod tests {
         assert_eq!(branch.as_deref(), Some("antislop/session/abc"));
         assert_eq!(view.session_branch.as_deref(), Some("antislop/session/abc"));
         assert_eq!(summary, "Added completion actions and tests");
+        assert_eq!(*seq, 1, "the event sequence orders the card in the queue");
         assert_eq!(
             actions.iter().map(|action| action.kind).collect::<Vec<_>>(),
             [
+                crate::lean::daemon::SessionActionKind::ContinueWork,
                 crate::lean::daemon::SessionActionKind::CreatePr,
                 crate::lean::daemon::SessionActionKind::MergeWithMain,
-                crate::lean::daemon::SessionActionKind::ContinueWork,
             ]
+        );
+        assert_eq!(
+            actions[*selected].kind,
+            crate::lean::daemon::SessionActionKind::ContinueWork,
+            "the highlighted action is the one Enter runs"
         );
     }
 
@@ -512,7 +757,7 @@ mod tests {
             panic!("expected completion card")
         };
         assert_eq!(
-            actions[0].result,
+            result_for(actions, crate::lean::daemon::SessionActionKind::CreatePr),
             Some(crate::lean::daemon::SessionActionResult::Failed {
                 details: "gh: authentication failed".into()
             })
@@ -531,7 +776,10 @@ mod tests {
             panic!("expected completion card")
         };
         assert_eq!(
-            actions[1].result,
+            result_for(
+                actions,
+                crate::lean::daemon::SessionActionKind::MergeWithMain
+            ),
             Some(crate::lean::daemon::SessionActionResult::MissingInputs {
                 inputs: vec!["local main branch".into()]
             })
@@ -1841,7 +2089,7 @@ mod tests {
         // Graph hints
         let graph_wide = main_footer_hint(PanelFocus::Graph, false, false, None, 120);
         assert!(graph_wide.contains("arrows select"));
-        assert!(graph_wide.contains("d diff"));
+        assert!(graph_wide.contains("v diff"));
 
         let graph_narrow = main_footer_hint(PanelFocus::Graph, false, false, None, 55);
         assert!(graph_narrow.contains("Tab chat"));

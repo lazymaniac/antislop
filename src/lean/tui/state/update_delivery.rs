@@ -56,6 +56,10 @@ impl App {
                         Ok(()) => {
                             form.sent = true;
                             form.error = None;
+                            self.retire_decision(
+                                &conversation,
+                                decision_queue::QueueId::Question(question),
+                            );
                         }
                         Err(error) => {
                             form.error = Some(error);

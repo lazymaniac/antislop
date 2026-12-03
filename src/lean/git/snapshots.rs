@@ -74,6 +74,11 @@ fn with_index(dir: &Path, index: &Path, args: &[&str]) -> Result<String> {
 
 /// Commits exactly `files` as they are in the working tree, whatever else
 /// the user has staged or changed.
+///
+/// A path already in that state adds nothing. A deletion the caller staged is
+/// in neither the index nor the worktree, so `add` would reject it and only
+/// HEAD can still record the removal; a path HEAD does not hold either is
+/// absent on both sides, so `commit --only` would reject it as well.
 pub fn commit_paths(dir: &Path, files: &[String], purpose: CommitPurpose) -> Result<String> {
     commit_paths_with_message(dir, files, commit_subject(purpose))
 }
@@ -83,43 +88,87 @@ pub(crate) fn commit_paths_with_message(
     files: &[String],
     message: &str,
 ) -> Result<String> {
-    let mut listed = vec!["--literal-pathspecs", "ls-files", "--cached", "-z", "--"];
-    listed.extend(files.iter().map(String::as_str));
-    let tracked = git(dir, &listed)?;
-    crate::require(
-        tracked.status.success(),
-        &String::from_utf8_lossy(&tracked.stderr),
-    )?;
-    let tracked = tracked
-        .stdout
-        .split(|byte| *byte == 0)
-        .collect::<std::collections::HashSet<_>>();
-    // Updating tracked paths respects ignore rules for new files without
-    // rejecting tracked files beneath ignored directories.
-    for (flag, indexed) in [("--update", true), ("--all", false)] {
-        let mut add = vec!["--literal-pathspecs", "add", flag, "--"];
-        add.extend(
-            files
-                .iter()
-                .filter(|path| tracked.contains(path.as_bytes()) == indexed)
-                .map(String::as_str),
-        );
-        if add.len() > 4 {
-            ok(dir, &add)?;
+    let names = files.iter().map(String::as_str).collect::<Vec<_>>();
+    let indexed = listed_paths(dir, &["ls-files", "--cached"], &names)?;
+    let (mut tracked, mut untracked, mut absent) = (Vec::new(), Vec::new(), Vec::new());
+    for name in &names {
+        if indexed.contains(name.as_bytes()) {
+            tracked.push(*name);
+        } else if dir.join(name).symlink_metadata().is_ok() {
+            untracked.push(*name);
+        } else {
+            absent.push(*name);
         }
     }
-    commit_staged_paths(dir, files, message)
+    // Updating index paths respects ignore rules for new files without
+    // rejecting tracked files beneath ignored directories; `--all` takes the
+    // files the worktree holds alone, so an ignored one still errors.
+    add_paths(dir, "--update", &tracked)?;
+    add_paths(dir, "--all", &untracked)?;
+    // Of the paths neither the index nor the worktree holds, HEAD records the
+    // ones it still has; the rest already match it.
+    let mut known = tracked;
+    known.extend(untracked);
+    let held = listed_paths(dir, &["ls-tree", "--name-only", "-r", "HEAD"], &absent)?;
+    known.extend(
+        absent
+            .into_iter()
+            .filter(|name| held.contains(name.as_bytes())),
+    );
+    commit_staged_paths(dir, &known, message)
 }
 
-fn commit_staged_paths(dir: &Path, files: &[String], message: &str) -> Result<String> {
-    if staged_paths_clean(dir, files)? {
+/// Names git lists for `paths`, as raw bytes so names it does not decode as
+/// UTF-8 still compare exactly. `listing` is the listing command with its own
+/// flags; `-z` and the pathspec separator are added here.
+fn listed_paths(
+    dir: &Path,
+    listing: &[&str],
+    paths: &[&str],
+) -> Result<std::collections::HashSet<Vec<u8>>> {
+    if paths.is_empty() {
+        // Without a pathspec git would list every entry it holds.
+        return Ok(std::collections::HashSet::new());
+    }
+    let mut args = vec!["--literal-pathspecs"];
+    args.extend(listing);
+    args.extend(["-z", "--"]);
+    args.extend(paths.iter().copied());
+    let listed = git(dir, &args)?;
+    crate::require(
+        listed.status.success(),
+        &String::from_utf8_lossy(&listed.stderr),
+    )?;
+    Ok(listed
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect())
+}
+
+fn add_paths(dir: &Path, flag: &str, paths: &[&str]) -> Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut add = vec!["--literal-pathspecs", "add", flag, "--"];
+    add.extend(paths.iter().copied());
+    ok(dir, &add)?;
+    Ok(())
+}
+
+/// Commits `known`, the paths git still has a file, index entry or HEAD entry
+/// for. When none of them differs from HEAD there is nothing to record, and a
+/// `git commit --only` without a path would be an error rather than a no-op.
+fn commit_staged_paths(dir: &Path, known: &[&str], message: &str) -> Result<String> {
+    if known.is_empty() || staged_paths_clean(dir, known)? {
         return head(dir);
     }
-    commit_only_paths(dir, files, message)?;
+    commit_only_paths(dir, known, message)?;
     head(dir)
 }
 
-fn staged_paths_clean(dir: &Path, files: &[String]) -> Result<bool> {
+fn staged_paths_clean(dir: &Path, files: &[&str]) -> Result<bool> {
     let mut staged = vec![
         "--literal-pathspecs",
         "diff",
@@ -128,11 +177,11 @@ fn staged_paths_clean(dir: &Path, files: &[String]) -> Result<bool> {
         "HEAD",
         "--",
     ];
-    staged.extend(files.iter().map(String::as_str));
+    staged.extend(files.iter().copied());
     Ok(git(dir, &staged)?.status.success())
 }
 
-fn commit_only_paths(dir: &Path, files: &[String], message: &str) -> Result<()> {
+fn commit_only_paths(dir: &Path, files: &[&str], message: &str) -> Result<()> {
     let mut commit = vec![
         "--literal-pathspecs",
         "commit",
@@ -142,7 +191,7 @@ fn commit_only_paths(dir: &Path, files: &[String], message: &str) -> Result<()> 
         message,
         "--",
     ];
-    commit.extend(files.iter().map(String::as_str));
+    commit.extend(files.iter().copied());
     ok(dir, &commit)?;
     Ok(())
 }

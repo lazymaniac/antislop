@@ -28,7 +28,6 @@ impl App {
             return;
         }
         self.sync_native_views();
-        self.sync_approval();
         self.sync_rigor_recommendation();
         if super::plan_history::draw_plan_history(self, frame, theme) {
             return;
@@ -39,15 +38,25 @@ impl App {
             super::overlays::draw_foreground(self, frame, theme);
             return;
         }
-        super::specialized_screens::draw_secondary_or_main(self, frame, theme);
-        super::overlays::draw_remaining(self, frame, theme);
+        // One queue head per frame: the footer's height, the dock's rows and the
+        // keybar of every surface read the head this frame built, so a long CLI
+        // summary costs one format per draw rather than one per surface that
+        // asks. The header's waiting count reads the queue again, because it
+        // also counts a dialog the dock cannot draw — but it counts, and never
+        // formats a decision's text a second time.
+        let head = super::direction::Head::docked(self);
+        let head = head.as_ref();
+        super::specialized_screens::draw_secondary_or_main(self, frame, theme, head);
+        super::overlays::draw_remaining(self, frame, theme, head);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::tui::{Editor, InputBuffer, palette::Help};
+    use crate::lean::tui::{
+        Editor, InputBuffer, input_owner::InputKind, input_owner::InputOwner, palette::Help,
+    };
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
@@ -351,6 +360,16 @@ mod tests {
         assert!(!rendered.contains("Enter, Ctrl+S"));
     }
 
+    /// The row the dock painted for one head option, so a test clicks where the
+    /// user sees rather than recomputing the dock's layout.
+    fn find_choice(app: &App, action: super::super::direction::Action) -> Rect {
+        app.direction_choices
+            .iter()
+            .find(|(_, painted)| *painted == action)
+            .unwrap_or_else(|| panic!("the dock painted no row for {action:?}"))
+            .0
+    }
+
     #[test]
     fn direction_edits_in_place_and_questions_preserve_the_background_draft() {
         for (width, height) in [(80, 24), (160, 50)] {
@@ -412,12 +431,23 @@ mod tests {
                 !app.interview_visible(),
                 "incoming questions do not steal focus"
             );
-            let own = app
-                .direction_choices
-                .iter()
-                .find(|(_, action)| matches!(action, super::super::direction::Action::Answer(2)))
-                .unwrap()
-                .0;
+            // The dock highlights the first option, so a row for any other
+            // option only raises it: no surface opens and nothing is asked.
+            let raise_own = find_choice(&app, super::super::direction::Action::Highlight(2));
+            app.mouse(event::MouseEvent {
+                kind: event::MouseEventKind::Down(event::MouseButton::Left),
+                column: raise_own.x,
+                row: raise_own.y,
+                modifiers: KeyModifiers::NONE,
+            });
+            assert!(
+                !app.interview_visible(),
+                "a first click raises an option, it does not open the answer surface"
+            );
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            // The raised option now carries the confirm, and confirming the
+            // own-answer option opens the surface for a typed reply.
+            let own = find_choice(&app, super::super::direction::Action::Answer(2));
             app.mouse(event::MouseEvent {
                 kind: event::MouseEventKind::Down(event::MouseButton::Left),
                 column: own.x,
@@ -425,18 +455,35 @@ mod tests {
                 modifiers: KeyModifiers::NONE,
             });
             assert!(app.interview_visible());
-            app.paste("custom answer 👩‍💻é");
+            app.paste("custom answer 👩\u{200d}💻e\u{301}");
             terminal.draw(|frame| app.draw(frame)).unwrap();
             assert!(
                 app.direction_input_area
                     .contains(terminal.get_cursor_position().unwrap())
             );
-            let first = app
-                .direction_choices
-                .iter()
-                .find(|(_, action)| matches!(action, super::super::direction::Action::Answer(0)))
-                .unwrap()
-                .0;
+            // The open form scrolled to the option it highlights, so bring the
+            // first option back into view the way the user would.
+            let review = find_choice(&app, super::super::direction::Action::Review);
+            app.mouse(event::MouseEvent {
+                kind: event::MouseEventKind::ScrollUp,
+                column: review.x + 1,
+                row: review.y + 1,
+                modifiers: KeyModifiers::NONE,
+            });
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let raise_first = find_choice(&app, super::super::direction::Action::Highlight(0));
+            app.mouse(event::MouseEvent {
+                kind: event::MouseEventKind::Down(event::MouseButton::Left),
+                column: raise_first.x,
+                row: raise_first.y,
+                modifiers: KeyModifiers::NONE,
+            });
+            assert!(
+                !app.interview_forms[&app.conversation].sending,
+                "a first click on an option never posts"
+            );
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let first = find_choice(&app, super::super::direction::Action::Answer(0));
             app.mouse(event::MouseEvent {
                 kind: event::MouseEventKind::Down(event::MouseButton::Left),
                 column: first.x,
@@ -445,8 +492,8 @@ mod tests {
             });
             assert_eq!(app.interview_forms[&app.conversation].selected, 0);
             assert!(
-                !app.interview_forms[&app.conversation].sending,
-                "selection does not submit"
+                app.interview_forms[&app.conversation].sending,
+                "the second click on the highlighted option posts its answer"
             );
             app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
             assert!(!app.interview_visible());
@@ -455,7 +502,9 @@ mod tests {
                 app.interview_forms[&app.conversation].input.text,
                 "custom answer 👩‍💻é"
             );
-            assert!(app.decision_inbox.is_none());
+            // Leaving the answer surface leaves the draft it was given, and the
+            // keys go back to the composer, not to a surface over it.
+            assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);
         }
     }
 

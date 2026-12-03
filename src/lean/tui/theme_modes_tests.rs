@@ -207,31 +207,55 @@ fn actual_draw_mode_child() {
                 "workbench chrome"
             );
         }
-        let mut approval = app();
-        approval.view.approvals.push(view::PendingApproval {
+        // The inline queue is the answer surface, so its head line is content
+        // every mode paints rather than skips. Two decisions are queued: the
+        // head's position in the queue is the part that survives a 12-column
+        // row, and the option word arrives from the CLI verbatim.
+        let mut queue = app();
+        queue.view.approvals.push(view::PendingApproval {
             request: "a1".into(),
+            seq: 3,
             role: "worker:t1".into(),
             provider: "codex".into(),
-            summary: "Run check".into(),
-            options: vec![("1".into(), "Allow".into(), "allow_once".into())],
+            summary: "Run the capture check".into(),
+            options: vec![("1".into(), "Allow run".into(), "allow_once".into())],
             orchestrator: false,
         });
-        let buffer = draw(&mut approval, size);
-        application_cells(&buffer, &theme, "approval card");
+        queue.view.approvals.push(view::PendingApproval {
+            request: "a2".into(),
+            seq: 4,
+            role: "worker:t2".into(),
+            provider: "codex".into(),
+            summary: "Publish the capture run".into(),
+            options: vec![("1".into(), "Allow publish".into(), "allow_once".into())],
+            orchestrator: false,
+        });
+        let buffer = draw(&mut queue, size);
+        application_cells(&buffer, &theme, "decision queue");
         if theme.ascii {
             assert!(
                 !text(&buffer).contains(['│', '─', '┌', '┐', '└', '┘']),
-                "approval card chrome"
+                "decision queue chrome"
             );
         }
-        approval.open_decision_inbox();
-        let buffer = draw(&mut approval, size);
-        application_cells(&buffer, &theme, "approval");
-        if theme.ascii {
+        // Below the 12x5 minimum the app paints its guard instead of any
+        // surface, so only the guard is expected there.
+        if size.0 >= 12 && size.1 >= 5 {
+            let painted = text(&buffer);
             assert!(
-                !text(&buffer).contains(['│', '─', '┌', '┐', '└', '┘']),
-                "approval chrome"
+                painted.contains("1 of 2") || painted.contains("? 1/2"),
+                "decision queue painted no head line inside a {size:?} viewport: {painted:?}"
             );
+            if size.0 >= 80 {
+                assert!(
+                    painted.contains("orchestrator question"),
+                    "a queued decision was not shown as a question in a {size:?} viewport: {painted:?}"
+                );
+                assert!(
+                    painted.contains("Allow run"),
+                    "the head did not name the option a confirm sends in a {size:?} viewport: {painted:?}"
+                );
+            }
         }
     }
     // An indented user title is still content, while the metadata separator

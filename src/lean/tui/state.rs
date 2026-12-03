@@ -30,6 +30,8 @@ pub struct App {
     pub conversation: String,
     pub generation: u64,
     pub stop_poller: Arc<AtomicBool>,
+    /// Highest history sequence advertised by the daemon for each conversation.
+    pub(super) history_bounds: std::collections::HashMap<String, Arc<AtomicU64>>,
     /// Frames drawn so far: advances spinners; tests set it directly.
     pub(super) tick: u64,
     pub view: View,
@@ -38,6 +40,13 @@ pub struct App {
     pub input_shown: usize,
     pub input_width: usize,
     pub editor_width: usize,
+    /// Whether the terminal answered the enhanced-keyboard query at startup, so
+    /// a Ctrl+Enter reaches the frontend as its own chord. `shell::run` probes
+    /// it once before the event loop reads stdin, and a terminal that does not
+    /// answer is recorded as `false`, which leaves a plain Enter as chat's send
+    /// while a draft is written. A test app starts `true`, so the degraded
+    /// rule has to be asked for rather than inherited.
+    pub enhanced_keyboard: bool,
     /// Lines scrolled up from the bottom of the transcript.
     pub scroll: usize,
     /// The transcript entry a search led to: shown at the top, highlighted
@@ -152,13 +161,29 @@ pub struct App {
     /// The way out for a stopped step, while the user picks one.
     pub(super) unblock: Option<unblock::Unblock>,
     pub(super) recovery_consent: Option<consent::RecoveryConsent>,
-    /// The visible agent CLI approval card.
-    pub(super) approval: Option<super::approval::ApprovalCard>,
-    /// Approvals the user put off; they stay open and the palette lists them.
-    pub(super) approval_hidden: std::collections::HashSet<String>,
-    pub(super) decision_inbox: Option<super::decision_inbox::Inbox>,
-    pub(super) approval_submissions:
-        std::collections::HashMap<(String, String), super::decision_inbox::ApprovalStatus>,
+    /// How far sending each queued decision's answer has gotten, keyed by
+    /// conversation and queue item so a failure survives a conversation switch.
+    pub(super) decision_submissions: std::collections::HashMap<
+        (String, super::decision_queue::QueueId),
+        super::decision_queue::Submit,
+    >,
+    /// Which option of a queued decision the user raised with a first click.
+    /// The dock confirms only the option it already highlights, so the raise is
+    /// keyed by conversation and queue item like [`Self::decision_submissions`]:
+    /// it survives a view rebuild, and a decision leaving the queue drops it.
+    pub(super) raised_options:
+        std::collections::HashMap<(String, super::decision_queue::QueueId), usize>,
+    /// Session action attempts and their RPC results, keyed by conversation
+    /// and completion sequence, until history supplies the action outcome.
+    pub(super) session_action_submissions: std::collections::HashMap<
+        String,
+        std::collections::HashMap<u64, Vec<super::decision_queue::SessionActionSubmission>>,
+    >,
+    /// Origin of acknowledged requests, retained when the view is replayed.
+    pub(super) session_action_acknowledgements: std::collections::HashMap<
+        String,
+        std::collections::HashMap<u64, super::decision_queue::SessionActionReceipt>,
+    >,
     /// The graph filter menu, while it is open.
     pub(super) graph_filters: Option<super::graph_filters::FilterMenu>,
     /// Direct DAG flow editor for in-place task contract and dependency edits.
@@ -193,6 +218,7 @@ macro_rules! initial_app {
             conversation: "test-conv".into(),
             generation: 1,
             stop_poller: Arc::new(AtomicBool::new(false)),
+            history_bounds: Default::default(),
             tick: 0,
             view: View::default(),
             interview_forms: Default::default(),
@@ -200,6 +226,7 @@ macro_rules! initial_app {
             input_shown: 0,
             input_width: 80,
             editor_width: 80,
+            enhanced_keyboard: true,
             scroll: 0,
             found: None,
             notice: None,
@@ -298,10 +325,10 @@ macro_rules! initial_app {
             workbench_dragging: false,
             unblock: None,
             recovery_consent: None,
-            approval: None,
-            approval_hidden: std::collections::HashSet::new(),
-            decision_inbox: None,
-            approval_submissions: Default::default(),
+            decision_submissions: Default::default(),
+            raised_options: Default::default(),
+            session_action_submissions: Default::default(),
+            session_action_acknowledgements: Default::default(),
             graph_filters: None,
             flow_editor: None,
             graph_link_source: None,

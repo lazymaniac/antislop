@@ -225,12 +225,13 @@ mod tests {
         let mut view = view::View::default();
         view.cards.push(TranscriptCard::Completion {
             sent_at: None,
+            seq: 8,
             branch: Some("feature/session".into()),
             summary: "Delivered result".into(),
             actions: [
+                SessionActionKind::ContinueWork,
                 SessionActionKind::CreatePr,
                 SessionActionKind::MergeWithMain,
-                SessionActionKind::ContinueWork,
             ]
             .into_iter()
             .map(|kind| view::CompletionActionState {
@@ -256,7 +257,12 @@ mod tests {
             Some("Failed: gh raw error")
         );
         assert_eq!(
-            projected.actions[0].result,
+            projected
+                .actions
+                .iter()
+                .find(|action| action.kind == SessionActionKind::CreatePr)
+                .expect("create_pr stays an action")
+                .result,
             Some(SessionActionResult::Failed {
                 details: "gh raw error".into()
             })

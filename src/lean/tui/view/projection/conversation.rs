@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::daemon::{SessionActionKind, SessionActionResult};
 use serde_json::Value;
 
 pub(super) fn on_user_decision_requested(
@@ -145,33 +146,59 @@ pub(super) fn on_message(
     {};
 }
 
-pub(super) fn on_message_2(
+pub(super) fn on_transcript_message(
     view: &mut View,
     event: &Value,
     payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let _ = (event, &key, turn);
+    action_origin: ActionMessageOrigin,
+) -> Option<SessionActionSettlement> {
     match payload["author"].as_str().unwrap_or_default() {
-        // Shown by their `comment` and `code_review` events.
-        "user" if message_text(payload).starts_with(crate::lean::COMMENT_PREFIX) => {}
+        // Shown by its `code_review` event.
         "code-review" => {}
-        "user" => record_user_message(view, event, payload),
+        "user" => return record_user_message(view, event, payload, action_origin),
         "runtime" => record_runtime_message(view),
         ORCHESTRATOR if view.workflow_phase.as_deref() == Some("planning") => {}
         ORCHESTRATOR => record_agent_message(view, event, ORCHESTRATOR, payload),
         _ => {}
-    };
+    }
+    None
 }
 
 fn message_text(payload: &Value) -> String {
     payload["text"].as_str().unwrap_or_default().to_owned()
 }
 
-fn record_user_message(view: &mut View, event: &Value, payload: &Value) {
+fn record_user_message(
+    view: &mut View,
+    event: &Value,
+    payload: &Value,
+    hint: ActionMessageOrigin,
+) -> Option<SessionActionSettlement> {
     let text = message_text(payload);
+    let request = session_action_message(payload);
+    if request.is_none() {
+        view.latest_non_action_user_input = view.after;
+    }
+    // A submitted comment can be the turn's input boundary. Its own event
+    // supplies the transcript card, so only retain its sequence here.
+    if text.starts_with(crate::lean::COMMENT_PREFIX) {
+        return None;
+    }
     update_user_message_state(view, payload, &text);
+    let id = format!("m{}", view.after);
+    let from_latest = request.is_none()
+        || match hint {
+            ActionMessageOrigin::Latest => true,
+            ActionMessageOrigin::Completion(seq) => view.latest_completion == Some(seq),
+            ActionMessageOrigin::Unconfirmed => false,
+        };
+    if from_latest {
+        record_completion_continuation(view);
+    } else {
+        view.nonblocking_action_messages.insert(id.clone());
+    }
+    let accepted =
+        request.and_then(|(action, message)| record_action_message(view, hint, action, message));
     let text = if let Some((heading, answer)) = text.split_once('\n')
         && heading
             .strip_prefix("Interview answer (")
@@ -183,7 +210,7 @@ fn record_user_message(view: &mut View, event: &Value, payload: &Value) {
         text
     };
     let message = MessageEntry {
-        id: format!("m{}", view.after),
+        id,
         sent_at: event["created_ms"].as_i64(),
         sender: "You".into(),
         target: "orchestrator".into(),
@@ -192,6 +219,139 @@ fn record_user_message(view: &mut View, event: &Value, payload: &Value) {
         kind: "user".into(),
     };
     append_user_message(view, message, text);
+    accepted
+}
+
+pub(in crate::lean::tui) fn session_action_message(
+    payload: &Value,
+) -> Option<(SessionActionKind, u64)> {
+    if payload["author"] != "user" || payload["internal"] == true {
+        return None;
+    }
+    let message = payload["seq"].as_u64().filter(|seq| *seq > 0)?;
+    let action = SessionActionKind::from_request_text(payload["text"].as_str()?)?;
+    Some((action, message))
+}
+
+fn record_completion_continuation(view: &mut View) {
+    view.completion_history_after = view.completion_history_after.max(view.after);
+    if let Some(completion) = view.latest_completion {
+        // A follow-up can share a turn with an action request posted after
+        // this completion. A delayed acknowledgement can still tie that
+        // request to an earlier card.
+        for origin in view.session_action_origins.values_mut().flatten() {
+            if origin.requested_at <= completion {
+                origin.state = ActionRequestState::Handled;
+            }
+        }
+    }
+}
+
+fn record_action_message(
+    view: &mut View,
+    hint: ActionMessageOrigin,
+    action: SessionActionKind,
+    message: u64,
+) -> Option<SessionActionSettlement> {
+    let completion = match hint {
+        ActionMessageOrigin::Latest => Some(view.latest_completion?),
+        ActionMessageOrigin::Completion(seq) => Some(seq),
+        ActionMessageOrigin::Unconfirmed => None,
+    };
+    let requested_at = view.after;
+    let origin = SessionActionOrigin {
+        completion,
+        requested_at,
+        message,
+        state: ActionRequestState::Pending,
+    };
+    view.session_action_origins
+        .entry(action)
+        .or_default()
+        .push(origin);
+    if let Some(completion) = completion {
+        view.record_session_action_result(
+            completion,
+            action,
+            SessionActionResult::Queued { message },
+            requested_at,
+            ActionResultSource::PersistedRequest,
+        );
+        Some(SessionActionSettlement {
+            completion,
+            action,
+            requested_at,
+            message,
+        })
+    } else {
+        view.deferred_action_messages.insert(
+            message,
+            DeferredActionMessage {
+                action,
+                requested_at,
+                latest_completion: view.latest_completion,
+                outcome: None,
+            },
+        );
+        None
+    }
+}
+
+impl View {
+    pub(in crate::lean::tui) fn deferred_action_messages(
+        &self,
+    ) -> impl Iterator<Item = (u64, SessionActionKind, u64, Option<u64>)> + '_ {
+        self.deferred_action_messages
+            .iter()
+            .map(|(message, request)| {
+                (
+                    *message,
+                    request.action,
+                    request.requested_at,
+                    request.latest_completion,
+                )
+            })
+    }
+
+    fn action_origin_completion(&self, origin: &SessionActionOrigin) -> Option<u64> {
+        origin
+            .completion
+            .or_else(|| self.resolved_action_messages.get(&origin.message).copied())
+    }
+
+    pub(in crate::lean::tui) fn resolve_action_message(
+        &mut self,
+        completion: u64,
+        action: SessionActionKind,
+        message: u64,
+    ) -> Option<SessionActionSettlement> {
+        let deferred = self.deferred_action_messages.remove(&message)?;
+        debug_assert_eq!(deferred.action, action);
+        self.resolved_action_messages.insert(message, completion);
+        if deferred.latest_completion == Some(completion) {
+            self.nonblocking_action_messages
+                .remove(&format!("m{}", deferred.requested_at));
+            self.completion_history_after =
+                self.completion_history_after.max(deferred.requested_at);
+        }
+        let (at, result) = deferred.outcome.unwrap_or((
+            deferred.requested_at,
+            SessionActionResult::Queued { message },
+        ));
+        self.record_session_action_result(
+            completion,
+            action,
+            result,
+            at,
+            ActionResultSource::PersistedRequest,
+        );
+        Some(SessionActionSettlement {
+            completion,
+            action,
+            requested_at: deferred.requested_at,
+            message,
+        })
+    }
 }
 
 fn update_user_message_state(view: &mut View, payload: &Value, text: &str) {
@@ -314,7 +474,7 @@ pub(super) fn on_scope_revision_resolved(
 
 pub(super) fn on_session_completed(
     view: &mut View,
-    _event: &Value,
+    event: &Value,
     payload: &Value,
     _key: String,
     _turn: &str,
@@ -327,14 +487,18 @@ pub(super) fn on_session_completed(
         .as_str()
         .map(clean_line)
         .unwrap_or_else(|| "Summary unavailable: completion event did not include one.".into());
+    let seq = arrival_seq(view, event);
+    view.completion_history_after = view.completion_history_after.max(seq);
+    view.latest_completion = Some(seq);
     view.cards.push(TranscriptCard::Completion {
         sent_at: view.event_created_ms,
+        seq,
         branch,
         summary,
         actions: [
-            crate::lean::daemon::SessionActionKind::CreatePr,
-            crate::lean::daemon::SessionActionKind::MergeWithMain,
-            crate::lean::daemon::SessionActionKind::ContinueWork,
+            SessionActionKind::ContinueWork,
+            SessionActionKind::CreatePr,
+            SessionActionKind::MergeWithMain,
         ]
         .into_iter()
         .map(|kind| CompletionActionState { kind, result: None })
@@ -346,33 +510,190 @@ pub(super) fn on_session_completed(
 
 pub(super) fn on_session_action_result(
     view: &mut View,
-    _event: &Value,
     payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+    turn: &str,
+) -> Option<SessionActionSettlement> {
     let result_value = payload.get("result").unwrap_or(payload);
-    let result =
-        serde_json::from_value::<crate::lean::daemon::SessionActionResult>(result_value.clone())
-            .unwrap_or_else(|error| crate::lean::daemon::SessionActionResult::Failed {
-                details: format!("Invalid session_action_result {result_value}: {error}"),
-            });
-    let action = payload.get("action").and_then(|value| {
-        serde_json::from_value::<crate::lean::daemon::SessionActionKind>(value.clone()).ok()
-    });
-    if let Some(TranscriptCard::Completion {
-        actions, selected, ..
-    }) = view
-        .cards
-        .iter()
-        .rev()
-        .find(|card| matches!(card, TranscriptCard::Completion { .. }))
-    {
-        let action = action
-            .or_else(|| actions.get(*selected).map(|entry| entry.kind))
-            .unwrap_or(crate::lean::daemon::SessionActionKind::CreatePr);
-        view.set_session_action_result(action, result);
+    let result = serde_json::from_value::<SessionActionResult>(result_value.clone())
+        .unwrap_or_else(|error| SessionActionResult::Failed {
+            details: format!("Invalid session_action_result {result_value}: {error}"),
+        });
+    // The PR tool persists a flat result without an action field. Its
+    // identity is independent of which option the user currently highlights.
+    let explicit_action = payload
+        .get("action")
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    let action = explicit_action.unwrap_or(SessionActionKind::CreatePr);
+    let result_turn = if turn.is_empty() && action == SessionActionKind::CreatePr {
+        match legacy_pr_turn(view) {
+            Ok(turn) => turn.map(str::to_owned),
+            Err(()) => {
+                view.show_session_action_result(action, &result);
+                return None;
+            }
+        }
+    } else {
+        (!turn.is_empty()).then(|| turn.to_owned())
+    };
+    let legacy_direct_result =
+        result_turn.is_none() && explicit_action.is_some() && payload.get("result").is_some();
+    let work = result_turn
+        .as_deref()
+        .and_then(|turn| view.session_action_turns.get(turn));
+    if result_turn.is_some() && work.is_none() {
+        view.show_session_action_result(action, &result);
+        return None;
     }
+    let origin = match work {
+        Some(work) => turn_action_origin(work, action),
+        None => {
+            let requests = view
+                .session_action_origins
+                .get(&action)
+                .into_iter()
+                .flatten()
+                .filter(|origin| origin.state == ActionRequestState::Pending);
+            let origin = unique_action_origin(requests);
+            if !legacy_direct_result
+                && matches!(origin, Ok(Some(_)))
+                && view.has_other_user_input_since_completion()
+            {
+                Err(())
+            } else {
+                origin
+            }
+        }
+    };
+    let Ok(origin) = origin else {
+        view.show_session_action_result(action, &result);
+        return None;
+    };
+    let completion = match origin {
+        Some(origin) => view.action_origin_completion(&origin),
+        None => match work {
+            Some(work) => fallback_action_completion(view, work, action),
+            None => view
+                .latest_completion
+                .or_else(|| view.completion_seq(&CompletionTarget::Latest)),
+        },
+    };
+    let terminal = !matches!(result, SessionActionResult::Queued { .. });
+    if terminal {
+        if let Some(origin) = origin
+            && let std::collections::hash_map::Entry::Occupied(mut active) =
+                view.session_action_origins.entry(action)
+        {
+            active
+                .get_mut()
+                .retain(|request| request.message != origin.message);
+            if active.get().is_empty() {
+                active.remove();
+            }
+        }
+        if action == SessionActionKind::CreatePr {
+            let turns = &view.session_action_turns;
+            view.untagged_pr_turns.retain(|candidate| {
+                Some(candidate.as_str()) != result_turn.as_deref()
+                    && origin.is_none_or(|origin| {
+                        !matches!(turn_action_origin(&turns[candidate], action),
+                            Ok(Some(request)) if request.message == origin.message)
+                    })
+            });
+        }
+    }
+    if let Some(completion) = completion {
+        // Older structured results can name the action directly without a
+        // request message. A flat result placed by fallback has no such link
+        // to an in-flight submission on this card.
+        let source = if origin.is_some() || legacy_direct_result {
+            ActionResultSource::PersistedRequest
+        } else {
+            ActionResultSource::PersistedFallback
+        };
+        view.record_session_action_result(completion, action, result, view.after, source);
+        // Fallback placement can display a chat action, but settling a local
+        // submission requires the persisted request that produced the result.
+        let origin = origin.filter(|_| terminal)?;
+        return Some(SessionActionSettlement {
+            completion,
+            action,
+            requested_at: origin.requested_at,
+            message: origin.message,
+        });
+    }
+    // The outcome is authoritative even while its completion is unknown.
+    // Keep the transcript entry at the event's position when a reply later
+    // lets the card display the outcome too.
+    view.show_session_action_result(action, &result);
+    if let Some(deferred) =
+        origin.and_then(|origin| view.deferred_action_messages.get_mut(&origin.message))
+    {
+        deferred.outcome = Some((view.after, result));
+    }
+    None
+}
+
+fn fallback_action_completion(
+    view: &View,
+    work: &SessionActionTurn,
+    action: SessionActionKind,
+) -> Option<u64> {
+    let completion = work.completion?;
+    // A result without a matching input cannot replace another request
+    // on the card, regardless of when that request's event was appended.
+    let recorded_request = view
+        .persisted_action_seqs
+        .get(&(completion, action))
+        .is_some_and(|&(_, source)| source == ActionResultSource::PersistedRequest);
+    let outstanding_request = view
+        .session_action_origins
+        .get(&action)
+        .into_iter()
+        .flatten()
+        .any(|origin| {
+            origin.state == ActionRequestState::Pending
+                && view
+                    .action_origin_completion(origin)
+                    .is_none_or(|seq| seq == completion)
+        });
+    (!recorded_request && !outstanding_request).then_some(completion)
+}
+
+fn turn_action_origin(
+    work: &SessionActionTurn,
+    action: SessionActionKind,
+) -> Result<Option<SessionActionOrigin>, ()> {
+    let origin = unique_action_origin(work.requests.get(&action).into_iter().flatten())?;
+    if work.competing_input && origin.is_some() {
+        return Err(());
+    }
+    Ok(origin)
+}
+
+fn unique_action_origin<'a>(
+    mut requests: impl Iterator<Item = &'a SessionActionOrigin>,
+) -> Result<Option<SessionActionOrigin>, ()> {
+    let origin = requests.next().copied();
+    if requests.next().is_some() {
+        return Err(());
+    }
+    Ok(origin)
+}
+
+fn legacy_pr_turn(view: &View) -> Result<Option<&str>, ()> {
+    let mut agreed = None;
+    for turn in &view.untagged_pr_turns {
+        let work = &view.session_action_turns[turn];
+        let origin = turn_action_origin(work, SessionActionKind::CreatePr)?;
+        let candidate = origin.map_or(Err(work.completion), |origin| Ok(origin.message));
+        if agreed.is_some_and(|(_, prior, _)| prior != candidate) {
+            return Err(());
+        }
+        if agreed.is_none_or(|(_, _, queued_at)| work.queued_at < queued_at) {
+            agreed = Some((turn.as_str(), candidate, work.queued_at));
+        }
+    }
+    Ok(agreed.map(|(turn, _, _)| turn))
 }
 
 pub(super) fn on_session_finalizing(

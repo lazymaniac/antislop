@@ -126,26 +126,13 @@ fn completion_lines(completion: &Completion, width: usize, theme: &Theme) -> Vec
     append_wrapped(&mut lines, &branch, width, "", Some(theme.title()));
     lines.push(Line::raw(""));
     for (index, action) in completion.actions.iter().enumerate() {
-        let label = match action.kind {
-            crate::lean::daemon::SessionActionKind::CreatePr => "Create PR",
-            crate::lean::daemon::SessionActionKind::MergeWithMain => "Merge with main",
-            crate::lean::daemon::SessionActionKind::ContinueWork => "Continue work",
-        };
-        let state = match &action.result {
-            None => "available".to_owned(),
-            Some(crate::lean::daemon::SessionActionResult::Queued { .. }) => {
-                theme.chrome("queued · awaiting result")
-            }
-            Some(crate::lean::daemon::SessionActionResult::Succeeded { summary }) => {
-                format!("succeeded: {summary}")
-            }
-            Some(crate::lean::daemon::SessionActionResult::Failed { details }) => {
-                format!("failed: {details}")
-            }
-            Some(crate::lean::daemon::SessionActionResult::MissingInputs { inputs }) => {
-                format!("missing inputs: {}", inputs.join(", "))
-            }
-        };
+        let label = view::session_action_name(action.kind);
+        // One naming for an action and its result wherever it is listed; the
+        // daemon's own summary and details reach the user untouched.
+        let state = action
+            .result
+            .as_ref()
+            .map_or_else(|| "available".to_owned(), view::session_action_words);
         let marker = if index == completion.selected {
             theme.glyphs().pointer
         } else {

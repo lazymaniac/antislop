@@ -252,10 +252,6 @@ fn slash_command_items(view: &View) -> Vec<(String, Action)> {
             "/pause · pause or continue execution (F6)".into(),
             Action::Run(Command::PauseOrContinue),
         ),
-        (
-            "/approvals · answer pending CLI approval requests".into(),
-            Action::Run(Command::PendingApprovals),
-        ),
     ]
 }
 

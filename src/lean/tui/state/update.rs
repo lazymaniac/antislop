@@ -22,15 +22,7 @@ impl App {
                 id,
                 result,
             } => self.apply_conversation_deleted(project, id, result),
-            Update::SessionAction {
-                conversation,
-                action,
-                result,
-            } => {
-                if conversation == self.conversation {
-                    self.view.set_session_action_result(action, result);
-                }
-            }
+            update @ Update::SessionAction { .. } => self.apply_session_action_result(update),
             Update::ResultDocument {
                 conversation,
                 generation,

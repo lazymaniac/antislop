@@ -246,11 +246,12 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "11 Decision inbox",
+        "11 Decision queue",
         &[
-            "decision-inbox",
-            "decision-inbox-empty",
-            "decision-inbox-error",
+            "decision-queue-head",
+            "decision-queue-no-options",
+            "decision-queue-failure",
+            "decision-queue-12x5",
         ],
     ),
     (
@@ -425,8 +426,8 @@ const FIXTURES: &[Fixture] = &[
         state: "error",
     },
     Fixture {
-        id: "decision-inbox-error",
-        view: "decision-inbox",
+        id: "decision-queue-failure",
+        view: "decision-queue-head",
         state: "error",
     },
     Fixture {
@@ -520,8 +521,8 @@ const FIXTURES: &[Fixture] = &[
         state: "waiting",
     },
     Fixture {
-        id: "decision-inbox-empty",
-        view: "decision-inbox",
+        id: "decision-queue-no-options",
+        view: "decision-queue-head",
         state: "empty",
     },
     Fixture {
@@ -575,8 +576,13 @@ const FIXTURES: &[Fixture] = &[
         state: "empty",
     },
     Fixture {
-        id: "decision-inbox",
-        view: "decision-inbox",
+        id: "decision-queue-head",
+        view: "decision-queue-head",
+        state: "waiting",
+    },
+    Fixture {
+        id: "decision-queue-12x5",
+        view: "decision-queue-head",
         state: "waiting",
     },
     Fixture {
@@ -877,12 +883,13 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.details.as_mut().expect("session details").scroll = usize::MAX;
             app.view.cards.push(TranscriptCard::Completion {
                 sent_at: None,
+                seq: 42,
                 branch: Some("feature/capture".into()),
                 summary: "Capture session completed".into(),
                 actions: [
+                    crate::lean::daemon::SessionActionKind::ContinueWork,
                     crate::lean::daemon::SessionActionKind::CreatePr,
                     crate::lean::daemon::SessionActionKind::MergeWithMain,
-                    crate::lean::daemon::SessionActionKind::ContinueWork,
                 ]
                 .into_iter()
                 .map(|kind| view::CompletionActionState { kind, result: None })
@@ -1083,7 +1090,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             );
             app.details = Some(details);
         }
-        "decision-inbox" | "interview-question" | "interview-scope" => {
+        "decision-queue-head" | "interview-question" | "interview-scope" => {
             let question: crate::lean::interview::Question = serde_json::from_value(json!({
                 "id":"scope-confirmation","context":"Confirm the work scope.",
                 "question":"Should the adapter include every remaining section 2 view?",
@@ -1107,15 +1114,13 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.view.interview_question = Some((42, serde_json::from_value(json!({
                 "id":"scope-confirmation","context":"Confirm the work scope.","question":"Should the adapter include every remaining section 2 view?","options":["Include all listed views","Limit to named surfaces"]
             })).expect("fixture question deserializes")));
-            if id == "decision-inbox" {
-                app.open_decision_inbox();
-            }
         }
         "cli-approval" => {
             app.view
                 .approvals
                 .push(crate::lean::tui::view::PendingApproval {
                     request: "approval-fixture-42".into(),
+                    seq: 42,
                     role: "worker:t1".into(),
                     provider: "codex".into(),
                     summary: "Run the focused renderer capture check".into(),
@@ -1125,7 +1130,27 @@ fn apply_fixture(app: &mut App, id: &str) {
                     ],
                     orchestrator: false,
                 });
-            app.open_decision_inbox();
+        }
+        // The minimum-viewport sample of the queue: a second decision waits
+        // behind the head, so the head line has a position it must keep when
+        // the row cuts everything else, and the head's option is ASCII so the
+        // painted line can be read back at any width or glyph set.
+        "decision-queue-12x5" => {
+            apply_fixture(app, "cli-approval");
+            app.view
+                .approvals
+                .push(crate::lean::tui::view::PendingApproval {
+                    request: "approval-fixture-43".into(),
+                    seq: 43,
+                    role: "worker:t1".into(),
+                    provider: "codex".into(),
+                    summary: "Publish the capture run".into(),
+                    options: vec![
+                        ("1".into(), "Publish now".into(), "allow_once".into()),
+                        ("2".into(), "Deny".into(), "deny".into()),
+                    ],
+                    orchestrator: false,
+                });
         }
         "flow-editor" => {
             app.view.apply(&json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p-fixture","tasks":[
@@ -1423,30 +1448,39 @@ fn apply_fixture(app: &mut App, id: &str) {
             form.error = Some("Fixture answer delivery failed".into());
             form.scroll_by(true, usize::MAX);
         }
-        "decision-inbox-error" => {
+        "decision-queue-failure" => {
             apply_fixture(app, "cli-approval");
-            app.approval_submissions.insert(
-                (app.conversation.clone(), "approval-fixture-42".into()),
-                decision_inbox::ApprovalStatus::Failed {
+            // The dock writes a rejected answer on the composer's status row,
+            // which only exists while the composer holds the dock.
+            app.navigation.focus = NavigationFocus::Composer;
+            // The dock carries a failed answer on the head itself, so the
+            // fixture only has to put the decision into that state: the same
+            // state the confirm path reaches when the daemon refuses.
+            app.decision_submissions.insert(
+                (
+                    app.conversation.clone(),
+                    decision_queue::QueueId::Approval("approval-fixture-42".into()),
+                ),
+                decision_queue::Submit::Failed {
                     operation_id: "capture-approval-operation".into(),
+                    answer: "1".into(),
                     error: "Fixture approval delivery failed".into(),
                 },
-            );
-            app.open_decision_inbox();
-            assert_eq!(
-                app.route_decision_inbox(crossterm::event::KeyEvent::new(
-                    KeyCode::PageDown,
-                    KeyModifiers::NONE
-                )),
-                Some(true)
             );
         }
         "flow-editor-empty" => {
             apply_fixture(app, "flow-editor");
             app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t1"));
         }
-        "decision-inbox-empty" => {
-            app.decision_inbox = Some(decision_inbox::Inbox::new(app.conversation.clone(), &[]))
+        "decision-queue-no-options" => {
+            // The queue's empty head: a decision is queued and offers nothing
+            // to confirm, which is the one thing the head line has no option
+            // word for. This is the state an approval arrives with before its
+            // options are projected, and what a confirm on it must not invent.
+            apply_fixture(app, "cli-approval");
+            for approval in &mut app.view.approvals {
+                approval.options.clear();
+            }
         }
         "comment-editor-empty" => {
             app.editor = Some(Editor {
@@ -1716,10 +1750,13 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
             .interview_forms
             .get(&app.conversation)
             .is_some_and(|form| form.error.is_some()),
-        "decision-inbox-error" => app
-            .approval_submissions
-            .get(&(app.conversation.clone(), "approval-fixture-42".into()))
-            .is_some_and(|status| matches!(status, decision_inbox::ApprovalStatus::Failed { .. })),
+        "decision-queue-failure" => app
+            .decision_submissions
+            .get(&(
+                app.conversation.clone(),
+                decision_queue::QueueId::Approval("approval-fixture-42".into()),
+            ))
+            .is_some_and(|submit| matches!(submit, decision_queue::Submit::Failed { .. })),
         "flow-editor-empty" => app.flow_editor.as_ref().is_some_and(|editor| {
             editor.title_input.text.is_empty() && editor.goal_input.text.is_empty()
         }),
@@ -1793,12 +1830,12 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
             .config_editor
             .as_ref()
             .is_some_and(|editor| editor.pending),
-        "decision-inbox-empty" => {
-            app.decision_inbox
-                .as_ref()
-                .is_some_and(|inbox| inbox.selected.is_none())
-                && app.view.interview_question.is_none()
-                && app.view.approvals.is_empty()
+        "decision-queue-no-options" => {
+            // Empty in the only sense this surface has: a decision waits at the
+            // head and it offers no option to confirm.
+            app.decision_queue()
+                .first()
+                .is_some_and(|head| head.option_count() == 0)
         }
         "comment-editor-empty" => app
             .editor
@@ -1842,7 +1879,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "flow-editor-waiting" => "Saving graph changes",
         "flow-editor-empty" => "add task after",
         "interview-error" => "Fixture answer delivery failed",
-        "decision-inbox-error" => "Error: Fixture approval",
+        "decision-queue-failure" => "Fixture approval delivery failed",
         "palette-empty" => "No other projects yet",
         "new-session" => "No other conversations",
         "unblock-error" => "Fixture worker process failed",
@@ -1874,7 +1911,12 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "config-ordinary" => "Configuration",
         "config-empty" => "Configuration",
         "config-waiting" => "Applying...",
-        "decision-inbox-empty" => "No open decisions",
+        "decision-queue-no-options" => "nothing to confirm",
+        // The queue position the head line keeps when it cuts the label: in
+        // words wherever the row has room for them, in the short form the
+        // 12-column minimum leaves.
+        "decision-queue-12x5" if geometry.width < 13 => "1/2",
+        "decision-queue-12x5" => "1 of 2",
         "comment-editor-empty" => "Comment",
         "flow-editor-error" if geometry.width == 12 => "Err PgUp/D",
         "flow-editor-error" => "Err PgUp/Dn",
@@ -1903,15 +1945,22 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
         | "session-list-error"
         | "session-delete-pending"
         | "session-delete-error" => None,
-        "decision-inbox"
-        | "cli-approval"
-        | "flow-editor"
-        | "graph-filters"
-        | "delete-confirmation"
-            if width < 40 =>
-        {
+        "flow-editor" | "graph-filters" | "delete-confirmation" if width < 40 => {
             Some("Modal viewport is below the 40-column minimum for its full surface")
         }
+        // The head line writes the option a confirm would send. With none to
+        // name it says so in words, and a row this narrow cuts them off; the
+        // state is required wherever the row has room for the sentence.
+        "decision-queue-no-options" if width < 45 => Some(
+            "The head line's queue position fills a row this narrow, so the words that name the missing option are cut",
+        ),
+        // A dock row is not a modal, so the queue is asserted at the narrow
+        // geometries rather than skipped. Only what the head line has no room
+        // to say stays excluded, and each reason names the row that got cut.
+        "decision-queue-failure" if width < 40 => Some(
+            "The dock keeps its head rows before the status row, so this width cuts the words that name the failed answer",
+        ),
+        "decision-queue-head" | "decision-queue-12x5" => None,
         "native-pty" | "native-pty-empty-history" | "native-pty-error" if height < 24 => {
             Some("Workbench compact layout has no native terminal panel below 24 rows")
         }
@@ -2063,9 +2112,9 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         | "workbench-tab-checks"
         | "workbench-tab-comments"
         | "workbench-tab-diff" => workbench_identity(&app, fixture),
-        "decision-inbox" => app.decision_inbox.is_some(),
+        "decision-queue-head" => !app.decision_queue().is_empty(),
         "interview-question" | "interview-scope" => app.view.interview_question.is_some(),
-        "cli-approval" => app.decision_inbox.is_some(),
+        "cli-approval" => !app.decision_queue().is_empty(),
         "flow-editor" => app.flow_editor.is_some(),
         "graph-filters" => app.graph_filters.is_some(),
         "delete-confirmation" => app
@@ -2140,7 +2189,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             }
             "questions-scope" => app.view.interview_question.is_some(),
             "configuration" => app.config_editor.is_some(),
-            "decision-inbox" => app.decision_inbox.is_some(),
+            "decision-queue-head" => !app.decision_queue().is_empty(),
             "comment-editor" => app.editor.is_some(),
             "flow-editor" => app.flow_editor.is_some(),
             "plan-history" => app.plan_history.is_some(),
@@ -2161,10 +2210,21 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "graph-empty" => app.view.tasks.is_empty(),
         "graph-compact" => width == 40 && height == 12 && !graph_inspector,
         "workbench-chat-empty" => app.input.text.is_empty() && app.navigation.focus == NavigationFocus::Composer,
-        "decision-inbox" => app.decision_inbox.is_some(),
+        "decision-queue-head" => app
+            .decision_queue()
+            .first()
+            .is_some_and(|head| head.id == decision_queue::QueueId::Question(42)),
+        // The declared state is a head with another decision behind it: the
+        // queue position the narrow head line has to keep.
+        "decision-queue-12x5" => {
+            app.decision_queue().len() == 2
+                && app.decision_queue().first().is_some_and(|head| {
+                    head.id == decision_queue::QueueId::Approval("approval-fixture-42".into())
+                })
+        }
         "interview-question" => app.view.interview_question.as_ref().is_some_and(|(_, question)| question.id == "scope-confirmation") && !app.view.user_decision,
         "interview-scope" => app.view.user_decision && app.view.scope_confirmation_summary.is_some(),
-        "cli-approval" => app.decision_inbox.is_some() && app.view.approvals.iter().any(|approval| approval.request == "approval-fixture-42" && approval.options.len() == 2),
+        "cli-approval" => app.decision_queue().first().is_some_and(|head| head.id == decision_queue::QueueId::Approval("approval-fixture-42".into())) && app.view.approvals.iter().any(|approval| approval.request == "approval-fixture-42" && approval.options.len() == 2),
         "flow-editor" => app.flow_editor.as_ref().is_some_and(|editor| matches!(&editor.mode, flow_editor::FlowEditMode::Edit { original_id } if original_id == "t1")),
         "graph-filters" => app.graph_filters.is_some(),
         "delete-confirmation" => app.picker.as_ref().is_some_and(|picker| picker.confirm_delete && picker.delete_target.as_ref().is_some_and(|item| item.id == "old-session")),
@@ -2284,7 +2344,11 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "active_tab":format!("{:?}",app.navigation.presentation().tab),
         "workbench_header":workbench_header,
         "reached_view":reached_view,"reached_state":reached_state,"state_marker":state_marker(fixture.id, geometry),"state_marker_visible":state_marker_visible,
-        "decision_inbox":app.decision_inbox.is_some(),"flow_editor":app.flow_editor.is_some(),
+        "decision_queue_head":app.decision_queue().first().map(|head| match &head.id {
+            decision_queue::QueueId::Approval(request) => format!("approval:{request}"),
+            decision_queue::QueueId::Question(event) => format!("question:{event}"),
+            decision_queue::QueueId::Completion(_) => "completion".to_owned(),
+        }),"flow_editor":app.flow_editor.is_some(),
         "unblock":app.unblock.is_some(),
         "task_integration":app.view.tasks.first().and_then(|task| task.integration.clone())});
     if matches!(
@@ -2320,6 +2384,17 @@ fn text_has_inspector(cells: &[Value]) -> bool {
 
 fn agent_selected(app: &App, key: &str) -> bool {
     matches!(&app.navigation.target, WorkbenchTarget::Agent(selected) if selected == key)
+}
+
+/// Whether the dock painted the queue head's own line: the label naming the
+/// decision where the row has room for it, and the marker plus queue position
+/// the narrow dock keeps when it cuts everything else. The head line replaced
+/// the bordered modal title, so presence of its words — measured in the painted
+/// buffer, never in a rectangle the dock never draws — is the contract.
+fn head_line_reached(text: &str, waiting: usize) -> bool {
+    text.contains("orchestrator question")
+        || text.contains(&format!("1 of {waiting}"))
+        || text.contains(&format!("? 1/{waiting}"))
 }
 
 fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry) {
@@ -2546,15 +2621,48 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
         );
     }
     match fixture.id {
-        "decision-inbox" => {
-            assert!(
-                record["decision_inbox"].as_bool().unwrap(),
-                "decision inbox fixture failed to reach the inbox renderer"
+        "decision-queue-head" | "decision-queue-12x5" => {
+            // The head line is the surface now, so what it must say is the
+            // queue's own reading: which decision is at the head, in the dock's
+            // words rather than a modal title that no longer exists.
+            let question = fixture.id == "decision-queue-head";
+            // The first sample queues one decision; the minimum-viewport sample
+            // queues a second behind it so the head line has a position to keep.
+            let waiting = usize::from(!question) + 1;
+            assert_eq!(
+                record["decision_queue_head"].as_str(),
+                Some(if question {
+                    "question:42"
+                } else {
+                    "approval:approval-fixture-42"
+                }),
+                "{} did not put its decision at the queue head",
+                fixture.id
             );
             assert!(
-                text.contains("Decisions") || record["na_reason"].is_string(),
-                "decision inbox renderer not reached"
+                head_line_reached(&text, waiting) || record["na_reason"].is_string(),
+                "{} painted no decision queue head line at {width}x{height}: {text:?}",
+                fixture.id
             );
+            // Where the row has room the head names the decision and the option
+            // a confirm sends; a 12-column row keeps only the queue position,
+            // which the state marker contract already requires.
+            if width >= 80 {
+                assert!(
+                    text.contains("orchestrator question"),
+                    "{} lost the label naming the queued decision at {width}x{height}: {text:?}",
+                    fixture.id
+                );
+                assert!(
+                    text.contains(if question {
+                        "Include all listed views"
+                    } else {
+                        "Allow once"
+                    }),
+                    "{} lost the option a confirm sends at {width}x{height}: {text:?}",
+                    fixture.id
+                );
+            }
         }
         "flow-editor" => {
             assert!(
@@ -2588,8 +2696,8 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
             }
         }
         "cli-approval" => assert!(
-            text.contains("Decisions") || record["na_reason"].is_string(),
-            "CLI approval card not reached"
+            text.contains("Allow once") || record["na_reason"].is_string(),
+            "CLI approval option never reached the queue head"
         ),
         "graph-filters" => assert!(
             text.contains("Graph filters") || record["na_reason"].is_string(),
@@ -2737,6 +2845,7 @@ fn semantic_surface_cells(record: &Value, fixture: Fixture) -> Option<Vec<&Value
         "flow-editor-error" => record["state_marker"].as_str().unwrap(),
         "unblock-error" => "Fixture worker process failed",
         "plan-history-loading" => "loading",
+        "decision-queue-12x5" => record["state_marker"].as_str().unwrap(),
         _ => return None,
     };
     let width = record["width"].as_u64().unwrap() as usize;
@@ -2775,9 +2884,15 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         };
     }
     match fixture.view {
-        "decision-inbox" => theme.card(),
+        // The dock's head line: an unbordered extension of the composer, with
+        // the head painted in the decision colour on the background the dock
+        // itself fills, rather than a card's border or fill.
+        "decision-queue-head" | "cli-consent" => {
+            let mut head = theme.decision();
+            head.bg = theme.panel().bg;
+            head
+        }
         "questions-scope" => theme.title(),
-        "cli-consent" => theme.card(),
         "composer" => theme.dim(),
         "flow-editor" => ratatui::style::Style::default()
             .add_modifier(ratatui::style::Modifier::BOLD | ratatui::style::Modifier::REVERSED),
@@ -2933,7 +3048,9 @@ fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
         (10, "ordinary") => Some(
             "An open decision is intrinsically waiting for an answer; the settled state closes the decision rather than becoming an ordinary decision.",
         ),
-        (10, "no_history") => Some("Inbox displays open decisions, not retained decision history."),
+        (10, "no_history") => Some(
+            "The decision queue shows the decisions still open, not retained decision history.",
+        ),
         (11, "no_history") => Some(
             "Composer owns an unsent draft and delivery status; retained conversation belongs to the Conversation tab.",
         ),
@@ -2948,7 +3065,7 @@ fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
             Some("Only the current unanswered question is displayed by the form.")
         }
         (14, "ordinary" | "empty" | "error" | "no_history") => Some(
-            "The CLI consent card requires a pending approval and its choices. It owns no ordinary/empty/history or error state; submission failures are rendered in the Decision inbox.",
+            "The CLI consent card requires a pending approval and its choices. It owns no ordinary/empty/history or error state; a rejected answer is written on the dock's status line, which is the same row for every queued decision.",
         ),
         (15, "ordinary" | "empty" | "no_history") => Some(
             "Recovery actions require a concrete stopped task and await a choice. No task means no recovery surface; integrated results belong to Summary, not this dialog.",
@@ -2992,7 +3109,7 @@ fn catalog_owns_fixture(catalog: usize, fixture: Fixture) -> bool {
         &["workbench-diff"],
         &["plan", "plan-history"],
         &["configuration"],
-        &["decision-inbox"],
+        &["decision-queue-head"],
         &["composer", "workbench-chat"],
         &["comment-editor"],
         &["questions-scope"],
@@ -3157,6 +3274,56 @@ fn semantic_contracts_reject_corrupted_capture_evidence() {
         }
     }
     reject(bad);
+    // The queue head at the 12x5 minimum is an asserted sample, not a skip: the
+    // painted position is measured in the buffer, and an invented responsive
+    // exclusion or a position the dock never painted is rejected.
+    let queue = *FIXTURES
+        .iter()
+        .find(|f| f.id == "decision-queue-12x5")
+        .unwrap();
+    let minimum = GEOMETRIES[0];
+    assert_eq!((minimum.width, minimum.height), (12, 5));
+    let queue_record = capture(queue, minimum);
+    assert_capture_contract(&queue_record, queue, minimum);
+    assert!(
+        queue_record["na_reason"].is_null(),
+        "the queue head must be asserted at the minimum viewport, not marked not applicable"
+    );
+    let reject_queue = |bad: Value| {
+        assert!(
+            std::panic::catch_unwind(|| assert_capture_contract(&bad, queue, minimum)).is_err()
+        );
+    };
+    let mut bad = queue_record.clone();
+    bad["na_reason"] = json!("12x5 is the minimum terminal guard viewport");
+    reject_queue(bad);
+    for key in ["reached_view", "reached_state", "state_marker_visible"] {
+        let mut bad = queue_record.clone();
+        bad[key] = json!(false);
+        reject_queue(bad);
+    }
+    let mut bad = queue_record.clone();
+    bad["state_marker"] = json!("1/3");
+    reject_queue(bad);
+    let mut bad = queue_record.clone();
+    let queue_cells = semantic_surface_cells(&queue_record, queue)
+        .unwrap()
+        .iter()
+        .map(|cell| (cell["x"].clone(), cell["y"].clone()))
+        .collect::<Vec<_>>();
+    assert!(
+        !queue_cells.is_empty(),
+        "the 12x5 head line selected no painted semantic element"
+    );
+    for cell in bad["cells"].as_array_mut().unwrap() {
+        if queue_cells
+            .iter()
+            .any(|(x, y)| cell["x"] == *x && cell["y"] == *y)
+        {
+            cell["text"] = json!(" ");
+        }
+    }
+    reject_queue(bad);
 }
 
 /// Serialize one production buffer at a time; memory never holds the catalog's

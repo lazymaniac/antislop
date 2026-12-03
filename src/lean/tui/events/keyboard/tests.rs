@@ -1,0 +1,525 @@
+//! Every chat key the queue head may take, and the one consumer each key the
+//! head leaves alone still reaches. These drive the frontend's own `App::key`
+//! route, because the claim lives in `key_inner` and is only observable there:
+//! a unit test of `route_head_keys` alone could not show a second consumer
+//! answering the same keystroke.
+
+use super::*;
+use crate::lean::tui::tests::{
+    chat_app_with_a_queued_approval, chat_app_with_a_queued_completion,
+    chat_app_with_a_queued_question, interview_question_event, key_press, raised, test_app,
+};
+
+#[test]
+fn enter_reaches_exactly_one_consumer() {
+    let head = decision_queue::QueueId::Approval("capture".into());
+    for enhanced in [true, false] {
+        // A written draft: the head takes Enter only where the send has a
+        // chord of its own, and never while chat is still holding the key.
+        let mut app = chat_app_with_a_queued_approval();
+        app.enhanced_keyboard = enhanced;
+        app.input = InputBuffer::with_text("answer this instead");
+        assert!(app.key(key_press(KeyCode::Enter)));
+        let sent = app.pending_send.is_some();
+        let answered = matches!(
+            app.submission(&head),
+            decision_queue::Submit::Sending { .. }
+        );
+        assert!(
+            sent ^ answered,
+            "Enter reached both chat and the head, or neither, at {enhanced}"
+        );
+        assert_eq!(
+            answered, enhanced,
+            "the head answered a draft chat was still sending at {enhanced}"
+        );
+        assert_eq!(
+            app.decision_queue().len(),
+            1,
+            "answering a head posted it out of the queue at {enhanced}"
+        );
+
+        // Nothing written: the same single key belongs to the head alone.
+        let mut app = chat_app_with_a_queued_approval();
+        app.enhanced_keyboard = enhanced;
+        assert!(app.key(key_press(KeyCode::Enter)));
+        assert!(
+            app.pending_send.is_none(),
+            "the head's Enter sent an empty draft at {enhanced}"
+        );
+        assert!(
+            matches!(
+                app.submission(&head),
+                decision_queue::Submit::Sending { .. }
+            ),
+            "Enter left the head unanswered at {enhanced}: {:?}",
+            app.submission(&head)
+        );
+        assert_eq!(
+            raised(&app, &head),
+            0,
+            "Enter jumped past the option the dock highlights at {enhanced}"
+        );
+
+        // A completion head behaves the same way: a digit raises the action
+        // its number names, and Enter fires exactly the one raised — where
+        // before this task there were two consumers of that digit.
+        let mut app = chat_app_with_a_queued_completion();
+        app.enhanced_keyboard = enhanced;
+        assert_eq!(
+            app.decision_queue().first().map(|head| head.id.clone()),
+            Some(decision_queue::QueueId::Completion(9)),
+            "the completion never reached the head of the queue"
+        );
+        assert!(app.key(key_press(KeyCode::Char('2'))));
+        assert_eq!(
+            raised(&app, &decision_queue::QueueId::Completion(9)),
+            1,
+            "the completion head did not raise the action its digit named"
+        );
+        assert!(
+            app.pending_send.is_none(),
+            "raising a completion action sent a chat draft"
+        );
+        assert!(app.key(key_press(KeyCode::Enter)));
+        // The daemon learns of a session action only from the request it
+        // queues, so the queued mark on exactly the raised action is the
+        // evidence of which action Enter fired.
+        let view::TranscriptCard::Completion { actions, .. } = &app.view.cards[0] else {
+            panic!("the completion card left the transcript");
+        };
+        assert!(
+            matches!(
+                actions[1].result,
+                Some(crate::lean::daemon::SessionActionResult::Queued { .. })
+            ),
+            "Enter did not fire the action the head had raised: {actions:?}"
+        );
+        assert!(
+            actions[0].result.is_none() && actions[2].result.is_none(),
+            "Enter fired an action other than the one the head had raised: {actions:?}"
+        );
+
+        // With no head at all the keys are chat's, exactly as before.
+        let mut quiet = test_app();
+        quiet.set_focus(Focus::Chat);
+        quiet.input = InputBuffer::with_text("send this");
+        assert!(quiet.key(key_press(KeyCode::Enter)));
+        assert!(
+            quiet.pending_send.is_some(),
+            "an empty queue did not leave Enter to chat"
+        );
+        let mut arrowed = test_app();
+        arrowed.set_focus(Focus::Chat);
+        assert!(arrowed.key(key_press(KeyCode::Down)));
+        assert!(
+            arrowed.history_index.is_none() && arrowed.input.text.is_empty(),
+            "with no head the queue still reached for the arrow keys"
+        );
+    }
+
+    // On a terminal that cannot tell the two chords apart, Enter stays with the
+    // surface a draft was written on, at either chat focus: the head waits for
+    // a key the user can name rather than answering behind that draft.
+    for focus in [NavigationFocus::Chat, NavigationFocus::Composer] {
+        let mut app = chat_app_with_a_queued_approval();
+        app.enhanced_keyboard = false;
+        app.navigation.focus = focus;
+        app.input = InputBuffer::with_text("a draft with no chord of its own");
+        assert!(app.key(key_press(KeyCode::Enter)));
+        assert_eq!(
+            app.pending_send.as_deref(),
+            Some("a draft with no chord of its own"),
+            "Enter did not send the draft {focus:?} was holding"
+        );
+        assert_eq!(
+            app.submission(&head),
+            decision_queue::Submit::Idle,
+            "the head answered a draft {focus:?} was still sending"
+        );
+    }
+
+    // The same two focuses, on the terminal that tells the two chords apart
+    // and so gives the head the Enter a draft cannot use: the head answers and
+    // chat posts nothing, which is the half of the rule the composer reads.
+    for focus in [NavigationFocus::Chat, NavigationFocus::Composer] {
+        let mut app = chat_app_with_a_queued_approval();
+        app.navigation.focus = focus;
+        assert!(app.key(key_press(KeyCode::Enter)));
+        assert!(
+            matches!(
+                app.submission(&head),
+                decision_queue::Submit::Sending { .. }
+            ),
+            "an Enter the head was given answered nothing at {focus:?}"
+        );
+        assert!(
+            app.pending_send.is_none() && !app.sending,
+            "the head's Enter sent chat at {focus:?}"
+        );
+        assert_eq!(
+            app.input.text, "",
+            "the head's Enter wrote into the draft at {focus:?}"
+        );
+    }
+
+    // A question at the head answers on its own surface, and that is the one
+    // consumer Enter reaches there: the form records its own send, and the
+    // chat message the head would otherwise have written stays unwritten.
+    let mut question = chat_app_with_a_queued_question();
+    let question_head = question.decision_queue()[0].id.clone();
+    assert!(
+        matches!(question_head, decision_queue::QueueId::Question(_)),
+        "the question never reached the head of the queue"
+    );
+    assert!(question.key(key_press(KeyCode::Enter)));
+    assert!(
+        question.interview_forms[&question.conversation].sending,
+        "a question head answered nothing"
+    );
+    assert!(
+        question.pending_send.is_none() && !question.sending,
+        "a question head sent chat text beside its own answer"
+    );
+    assert_eq!(
+        question.decision_queue().len(),
+        1,
+        "answering the head posted it out of the queue: {question_head:?}"
+    );
+
+    // A digit the workbench body answers with is a tab, not an option of the
+    // head: the consumer is told apart by the tab that changed, rather than
+    // only by the head that kept still.
+    let mut workbench = chat_app_with_a_queued_approval();
+    workbench.navigation.screen = Screen::Workbench;
+    workbench.navigation.focus = NavigationFocus::WorkbenchContent;
+    workbench.details = Some(Details::new("worker:t1".into()));
+    assert!(workbench.key(key_press(KeyCode::Char('2'))));
+    assert_eq!(
+        workbench.navigation.presentation().tab,
+        WorkbenchTab::Pty,
+        "a digit at the workbench body did not switch the tab it names"
+    );
+    assert_eq!(
+        raised(&workbench, &head),
+        0,
+        "the head raised an option a tab digit was naming"
+    );
+    assert_eq!(
+        workbench.submission(&head),
+        decision_queue::Submit::Idle,
+        "the head answered a digit the workbench body was given"
+    );
+
+    // The native terminal pane holds its own Enter, so the queue claims nothing
+    // while that pane has the keys: the head neither answers nor raises, and
+    // the keystroke stays with the surface showing the agent.
+    let mut terminal = chat_app_with_a_queued_approval();
+    terminal.navigation.screen = Screen::Workbench;
+    terminal.navigation.focus = NavigationFocus::WorkbenchTerminal;
+    terminal.details = Some(Details::new("worker:t1".into()));
+    assert!(terminal.key(key_press(KeyCode::Enter)));
+    assert_eq!(
+        terminal.submission(&head),
+        decision_queue::Submit::Idle,
+        "the head answered an Enter the terminal pane was holding"
+    );
+    assert_eq!(
+        raised(&terminal, &head),
+        0,
+        "the head raised an option the terminal pane was given"
+    );
+    assert!(
+        terminal.pending_send.is_none() && !terminal.sending,
+        "the head's rule reached past the terminal pane's Enter into chat"
+    );
+
+    // Alt+Enter confirms nothing, whether or not the composer holds a draft:
+    // it stays the newline its surface gives it today.
+    for text in ["", "a draft that keeps its newline"] {
+        let mut app = chat_app_with_a_queued_approval();
+        app.input = InputBuffer::with_text(text);
+        let written = app.input.text.clone();
+        assert!(app.key(event::KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)));
+        assert_eq!(
+            app.input.text,
+            format!("{written}\n"),
+            "Alt+Enter confirmed the head instead of breaking the line at {text:?}"
+        );
+        assert!(
+            app.pending_send.is_none() && !app.sending,
+            "Alt+Enter sent chat at {text:?}"
+        );
+        assert_eq!(
+            app.submission(&head),
+            decision_queue::Submit::Idle,
+            "Alt+Enter answered the head at {text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_digit_behind_the_head_is_text_and_not_an_action() {
+    let mut app = chat_app_with_a_queued_completion();
+    let completion = decision_queue::QueueId::Completion(9);
+    // A dialog queued ahead of it, which is what makes the completion second.
+    app.view.apply(&serde_json::json!({
+        "seq": 3,
+        "kind": "approval_requested",
+        "payload": {
+            "request": "capture",
+            "role": "worker:t1",
+            "provider": "codex",
+            "summary": "Run the capture check",
+            "decider": "user",
+            "options": [
+                {"id": "allow", "label": "Allow", "decision": "allow_once"},
+                {"id": "deny", "label": "Deny", "decision": "deny"}
+            ]
+        }
+    }));
+    let head = decision_queue::QueueId::Approval("capture".into());
+    assert_eq!(
+        app.decision_queue()
+            .iter()
+            .map(|decision| decision.id.clone())
+            .collect::<Vec<_>>(),
+        vec![head.clone(), completion.clone()],
+        "the dialog did not queue ahead of the completion"
+    );
+
+    // The dialog offers two options, so its third digit names nothing: the
+    // completion behind it does not answer it, and the digit is typed.
+    let digit = key_press(KeyCode::Char('3'));
+    assert!(app.key(digit));
+    assert_eq!(
+        app.input.text, "3",
+        "a digit past the head's options was spent on a completion that was not asked"
+    );
+    let queued = app
+        .view
+        .cards
+        .iter()
+        .find_map(|card| match card {
+            view::TranscriptCard::Completion { actions, .. } => Some(actions),
+            _ => None,
+        })
+        .expect("the completion left the transcript it is queued from");
+    assert!(
+        queued.iter().all(|action| action.result.is_none()),
+        "a digit behind the head fired a completion action: {queued:?}"
+    );
+    assert_eq!(
+        raised(&app, &completion),
+        0,
+        "a digit behind the head moved the completion's own highlight"
+    );
+    assert_eq!(
+        raised(&app, &head),
+        0,
+        "a digit behind the head moved the head's highlight"
+    );
+
+    // The same digit while the completion itself heads the queue raises the
+    // action it names, and still posts nothing until that head is confirmed.
+    let mut alone = chat_app_with_a_queued_completion();
+    assert!(alone.key(digit));
+    assert_eq!(
+        raised(&alone, &completion),
+        2,
+        "the completion at the head did not raise the action its digit named"
+    );
+    assert!(
+        alone.input.text.is_empty(),
+        "the head's digit was typed instead of raising an action"
+    );
+    let raised_actions = alone
+        .view
+        .cards
+        .iter()
+        .find_map(|card| match card {
+            view::TranscriptCard::Completion { actions, .. } => Some(actions),
+            _ => None,
+        })
+        .expect("the completion left the transcript it is queued from");
+    assert!(
+        raised_actions.iter().all(|action| action.result.is_none()),
+        "raising an action posted it: {raised_actions:?}"
+    );
+}
+
+#[test]
+fn a_queued_head_holds_the_chat_keys_and_leaves_every_other_surface() {
+    let head = decision_queue::QueueId::Approval("capture".into());
+    let keys = [
+        KeyCode::Enter,
+        KeyCode::Tab,
+        KeyCode::BackTab,
+        KeyCode::Up,
+        KeyCode::Down,
+        KeyCode::Char('1'),
+        KeyCode::PageUp,
+        KeyCode::PageDown,
+        KeyCode::Esc,
+    ];
+    for (surface, configure) in [
+        (
+            "the workbench content, which owns its own digits",
+            Box::new(|app: &mut App| {
+                app.navigation.focus = NavigationFocus::WorkbenchContent;
+            }) as Box<dyn Fn(&mut App)>,
+        ),
+        (
+            "the graph surface, whose Enter inspects a node",
+            Box::new(|app: &mut App| app.set_focus(Focus::Graph)) as Box<dyn Fn(&mut App)>,
+        ),
+        (
+            "an expanded graph card, which owns the dock's rows",
+            Box::new(|app: &mut App| {
+                app.graph_expanded = Some("task:t1".into());
+            }) as Box<dyn Fn(&mut App)>,
+        ),
+        (
+            "the plan review, which answers with its own rows",
+            Box::new(|app: &mut App| {
+                app.plan_view = Some(PlanView::new("plan-1".into()));
+            }) as Box<dyn Fn(&mut App)>,
+        ),
+    ] {
+        let mut app = chat_app_with_a_queued_approval();
+        configure(&mut app);
+        for code in keys {
+            assert!(app.key(key_press(code)), "{surface} lost {code:?}");
+        }
+        assert_eq!(
+            app.submission(&head),
+            decision_queue::Submit::Idle,
+            "the head answered a key {surface} was given"
+        );
+        assert!(
+            app.raised_options.is_empty(),
+            "the head moved a highlight {surface} was given"
+        );
+    }
+
+    // The agent composer keeps the Enter that sends its comment.
+    let mut app = chat_app_with_a_queued_approval();
+    app.editor = Some(Editor {
+        target: "task:t1".into(),
+        input: InputBuffer::with_text("a comment for the writer"),
+    });
+    assert!(app.key(key_press(KeyCode::Enter)));
+    assert!(app.sending_comment, "the composer lost its Enter");
+    assert_eq!(
+        app.submission(&head),
+        decision_queue::Submit::Idle,
+        "the head answered the composer's Enter"
+    );
+}
+
+#[test]
+fn the_head_pages_its_own_body_and_leaves_the_transcript_alone() {
+    let mut app = chat_app_with_a_queued_question();
+    let conversation = app.conversation.clone();
+    assert_eq!(
+        app.decision_queue().first().map(|head| head.id.clone()),
+        Some(decision_queue::QueueId::Question(5)),
+        "the question never reached the head of the queue"
+    );
+
+    // A question that has not been opened for an answer has no body the dock
+    // paints, so it owns nothing: the transcript scrolled over it, as it did
+    // before the interview surface ever had a form.
+    assert!(
+        !app.interview_forms[&conversation].visible,
+        "the fixture opened the body it is meant to leave closed"
+    );
+    assert!(
+        app.key(key_press(KeyCode::PageUp)),
+        "the transcript lost PgUp to a question with no body to page"
+    );
+    assert_eq!(
+        app.scroll, 10,
+        "a question that was never opened took the transcript's page key"
+    );
+    assert!(app.key(key_press(KeyCode::PageDown)));
+    assert_eq!(
+        app.scroll, 0,
+        "the transcript's own PgDn did not undo its PgUp"
+    );
+
+    // Once the form is on screen the dock paints its body under the head
+    // line, and these keys page that body instead: the transcript stays put
+    // and the form's own scroll moves, which is how the key is told apart
+    // from the transcript's.
+    app.interview_forms
+        .get_mut(&conversation)
+        .expect("the question's own form is projected for this conversation")
+        .visible = true;
+    assert!(
+        !app.interview_visible(),
+        "with its focus the interview surface answers these keys itself, so \
+         this fixture has to leave that focus elsewhere"
+    );
+    let scroll = app.scroll;
+    assert!(
+        app.key(key_press(KeyCode::PageDown)),
+        "the head would not page its own body"
+    );
+    assert_eq!(
+        app.scroll, scroll,
+        "the head's own body paged the transcript as well"
+    );
+    assert!(
+        app.interview_forms[&conversation].scroll > 0,
+        "the page key the head took reached nothing"
+    );
+
+    // A head with no body of its own asks for nothing.
+    let mut approval = chat_app_with_a_queued_approval();
+    approval.scroll = 10;
+    assert!(approval.key(key_press(KeyCode::PageDown)));
+    assert_eq!(
+        approval.scroll, 0,
+        "a head with no body of its own took the transcript's page key"
+    );
+
+    // A question that waits behind a dialog keeps its answer surface off the
+    // head line, so even with that surface open the keys stay the
+    // transcript's: the queue pages the body of the head it shows, never the
+    // body of a decision further down.
+    let mut behind = chat_app_with_a_queued_approval();
+    behind.view.apply(&interview_question_event(5));
+    behind.sync_interview();
+    let conversation = behind.conversation.clone();
+    assert_eq!(
+        behind
+            .decision_queue()
+            .iter()
+            .map(|decision| decision.id.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            decision_queue::QueueId::Approval("capture".into()),
+            decision_queue::QueueId::Question(5),
+        ],
+        "the dialog did not queue ahead of the question"
+    );
+    behind
+        .interview_forms
+        .get_mut(&conversation)
+        .expect("the question's own form is projected for this conversation")
+        .visible = true;
+    behind.scroll = 10;
+    assert!(
+        behind.key(key_press(KeyCode::PageDown)),
+        "the transcript lost a page key to a question behind the head"
+    );
+    assert_eq!(
+        behind.scroll, 0,
+        "a decision behind the head took the transcript's page key"
+    );
+    assert_eq!(
+        behind.interview_forms[&conversation].scroll, 0,
+        "a decision behind the head paged a body the dock never showed"
+    );
+}

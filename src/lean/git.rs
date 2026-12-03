@@ -534,6 +534,83 @@ mod tests {
     }
 
     #[test]
+    fn a_deletion_the_project_already_made_does_not_stop_the_landing() {
+        let project = repo();
+        let trees = tempfile::tempdir().unwrap();
+        let worktree = trees.path().join("t1");
+        let base = head(project.path()).unwrap();
+        add_worktree(project.path(), &worktree, "antislop/t1", &base).unwrap();
+        std::fs::write(worktree.join("a.txt"), "worker\n").unwrap();
+        std::fs::remove_file(worktree.join("b.txt")).unwrap();
+        commit_all(&worktree, CommitPurpose::TaskResult).unwrap();
+        let change = squash(&worktree, &base, CommitPurpose::TaskResult).unwrap();
+        // An earlier landing deleted the same file, so the change's deletion
+        // matches HEAD and git knows the path from neither side.
+        std::fs::remove_file(project.path().join("b.txt")).unwrap();
+        commit_all(project.path(), CommitPurpose::TestFixture).unwrap();
+
+        let result = integrate(project.path(), &base, &change, true).unwrap();
+
+        let Integration::Committed(landed) = result else {
+            panic!("the landing commits, got {result:?}");
+        };
+        assert_eq!(head(project.path()).unwrap(), landed);
+        assert_eq!(
+            ok(project.path(), &["ls-tree", "--name-only", "-r", "HEAD"]).unwrap(),
+            "a.txt"
+        );
+        assert_eq!(
+            ok(project.path(), &["show", "HEAD:a.txt"]).unwrap(),
+            "worker"
+        );
+        assert_eq!(ok(project.path(), &["status", "--porcelain"]).unwrap(), "");
+    }
+
+    #[test]
+    fn a_checkpoint_that_dropped_an_output_combines_the_remaining_outputs() {
+        let project = repo();
+        std::fs::write(project.path().join("brief.md"), "first draft\n").unwrap();
+        std::fs::write(project.path().join("notes.md"), "side notes\n").unwrap();
+        commit_all(project.path(), CommitPurpose::TestFixture).unwrap();
+        let base = head(project.path()).unwrap();
+        let trees = tempfile::tempdir().unwrap();
+        let worktree = trees.path().join("t1");
+        add_worktree(project.path(), &worktree, "antislop/t1", &base).unwrap();
+        std::fs::write(worktree.join("brief.md"), "final report\n").unwrap();
+        std::fs::remove_file(worktree.join("notes.md")).unwrap();
+        let outputs = ["brief.md".to_owned(), "notes.md".to_owned()];
+        // A checkpoint may hold only some declared outputs, so this one is
+        // valid even though `notes.md` is gone.
+        let result =
+            commit_artifacts(&worktree, &outputs, CommitPurpose::Checkpoint, false).unwrap();
+
+        let CombineResult::Applied(combined) = combine_checkpoint_or_conflict(
+            project.path(),
+            &trees.path().join("scratch"),
+            &base,
+            &base,
+            &result,
+            &outputs,
+        )
+        .unwrap() else {
+            panic!("the checkpoint combines without a conflict");
+        };
+
+        let mut files = changed_files(project.path(), &base, &combined).unwrap();
+        files.sort();
+        assert_eq!(files, ["brief.md", "notes.md"]);
+        assert_eq!(
+            ok(project.path(), &["show", &format!("{combined}:brief.md")]).unwrap(),
+            "final report"
+        );
+        assert_eq!(
+            ok(project.path(), &["ls-tree", "--name-only", "-r", &combined]).unwrap(),
+            "a.txt\nb.txt\nbrief.md",
+            "the combined tree keeps the rest and drops the output"
+        );
+    }
+
+    #[test]
     fn a_change_that_does_not_apply_is_named_in_the_error() {
         let project = repo();
         let (_t1, base1, change1) = worker_change(project.path(), "a.txt", "from first\n");
@@ -1024,5 +1101,139 @@ mod snapshot_tests {
         )
         .unwrap();
         assert_eq!(again, commit, "nothing committed twice");
+    }
+
+    #[test]
+    fn committing_paths_records_a_deletion_the_landing_already_staged() {
+        let dir = repo();
+        let path = dir.path();
+        std::fs::write(path.join("a.txt"), "task edit\n").unwrap();
+        std::fs::remove_file(path.join("b.txt")).unwrap();
+        let change = commit_all(path, CommitPurpose::TaskResult).unwrap();
+        let base = ok(path, &["rev-parse", &format!("{change}^")]).unwrap();
+        // The landing works from the base the writer branched from: the
+        // cherry-pick it takes stages the deletion, which leaves the path out
+        // of the index as well as out of the worktree.
+        ok(path, &["checkout", "-q", "-b", "landing", &base]).unwrap();
+        ok(
+            path,
+            &["cherry-pick", "--no-commit", "--allow-empty", &change],
+        )
+        .unwrap();
+        assert_eq!(
+            ok(
+                path,
+                &["--literal-pathspecs", "ls-files", "--cached", "--", "b.txt"]
+            )
+            .unwrap(),
+            ""
+        );
+        assert!(!path.join("b.txt").exists());
+        std::fs::write(path.join("c.txt"), "user staged\n").unwrap();
+        ok(path, &["add", "c.txt"]).unwrap();
+
+        let landed = commit_paths(
+            path,
+            &["a.txt".into(), "b.txt".into()],
+            CommitPurpose::Integration,
+        )
+        .unwrap();
+
+        assert_ne!(landed, base, "the deletion became a commit");
+        assert_eq!(
+            ok(path, &["rev-parse", &format!("{landed}^")]).unwrap(),
+            base
+        );
+        assert_eq!(
+            ok(path, &["ls-tree", "--name-only", "-r", &landed]).unwrap(),
+            ".gitignore\na.txt",
+            "the landed tree omits the deleted path"
+        );
+        assert_eq!(
+            ok(path, &["show", &format!("{landed}:a.txt")]).unwrap(),
+            "task edit"
+        );
+        assert_eq!(
+            ok(path, &["status", "--porcelain"]).unwrap(),
+            "A  c.txt",
+            "the user's own staged file is untouched"
+        );
+    }
+
+    #[test]
+    fn committing_paths_records_a_change_that_only_deletes_files() {
+        let dir = repo();
+        let path = dir.path();
+        std::fs::remove_file(path.join("b.txt")).unwrap();
+        let change = commit_all(path, CommitPurpose::TaskResult).unwrap();
+        let base = ok(path, &["rev-parse", &format!("{change}^")]).unwrap();
+        ok(path, &["checkout", "-q", "-b", "landing", &base]).unwrap();
+        ok(
+            path,
+            &["cherry-pick", "--no-commit", "--allow-empty", &change],
+        )
+        .unwrap();
+
+        let landed = commit_paths(path, &["b.txt".into()], CommitPurpose::Integration).unwrap();
+
+        assert_ne!(landed, base);
+        assert_eq!(
+            ok(path, &["ls-tree", "--name-only", "-r", &landed]).unwrap(),
+            ".gitignore\na.txt"
+        );
+        assert_eq!(ok(path, &["status", "--porcelain"]).unwrap(), "");
+        assert_eq!(
+            commit_paths(path, &["b.txt".into()], CommitPurpose::Integration).unwrap(),
+            landed,
+            "a repeat landing adds nothing"
+        );
+    }
+
+    #[test]
+    fn a_path_no_tree_holds_lands_without_blocking_the_other_paths() {
+        let dir = repo();
+        let path = dir.path();
+        std::fs::write(path.join("a.txt"), "task edit\n").unwrap();
+        std::fs::remove_file(path.join("b.txt")).unwrap();
+        let change = commit_all(path, CommitPurpose::TaskResult).unwrap();
+        let base = ok(path, &["rev-parse", &format!("{change}^")]).unwrap();
+        // An earlier landing removed the same file, so after the cherry-pick
+        // this path is in no tree at all while a.txt still waits to be landed.
+        ok(path, &["checkout", "-q", "-b", "landing", &base]).unwrap();
+        ok(path, &["rm", "-q", "b.txt"]).unwrap();
+        super::worktree::commit_staged(path, "chore: remove b earlier").unwrap();
+        ok(
+            path,
+            &["cherry-pick", "--no-commit", "--allow-empty", &change],
+        )
+        .unwrap();
+
+        let landed = commit_paths(
+            path,
+            &["a.txt".into(), "b.txt".into()],
+            CommitPurpose::Integration,
+        )
+        .unwrap();
+
+        assert_eq!(
+            ok(path, &["show", &format!("{landed}:a.txt")]).unwrap(),
+            "task edit",
+            "the path git still knows landed"
+        );
+        assert_eq!(
+            ok(path, &["ls-tree", "--name-only", "-r", &landed]).unwrap(),
+            ".gitignore\na.txt"
+        );
+        assert_eq!(ok(path, &["status", "--porcelain"]).unwrap(), "");
+        let unchanged = commit_paths(
+            path,
+            &["never-known.txt".into()],
+            CommitPurpose::Integration,
+        )
+        .unwrap();
+        assert_eq!(
+            unchanged, landed,
+            "a path git never knew adds no commit instead of an error"
+        );
     }
 }

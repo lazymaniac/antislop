@@ -183,7 +183,6 @@ impl App {
         use super::super::work_units::InspectorAction;
         match action {
             InspectorAction::Stage(key) => self.select_work_stage(key),
-            InspectorAction::Decisions => self.open_decision_inbox(),
             InspectorAction::Results(key) => {
                 self.open_details(key);
                 self.workbench_select_tab(WorkbenchTab::Results);

@@ -66,7 +66,6 @@ impl App {
     fn activate_conversation(&mut self, conversation: String) {
         self.stop_poller.store(true, Ordering::SeqCst);
         self.generation += 1;
-        self.decision_inbox = None;
         self.conversation = conversation;
         self.workbench_sessions.clear();
         self.view = View::default();
@@ -167,8 +166,19 @@ impl App {
             conversation: self.conversation.clone(),
             generation: self.generation,
             stop,
+            history_bound: self
+                .history_bounds
+                .entry(self.conversation.clone())
+                .or_default()
+                .clone(),
         }
         .spawn();
+    }
+
+    pub(in crate::lean::tui) fn history_replay_pending(&self) -> bool {
+        self.history_bounds
+            .get(&self.conversation)
+            .is_some_and(|bound| self.view.after < bound.load(Ordering::SeqCst))
     }
 
     pub(in crate::lean::tui) fn new_conversation(&mut self) {

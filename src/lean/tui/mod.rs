@@ -36,7 +36,7 @@ pub mod config;
 pub mod consent;
 mod contracts;
 mod dashboard;
-mod decision_inbox;
+mod decision_queue;
 pub mod details;
 pub mod diffview;
 pub mod document;
@@ -116,7 +116,7 @@ use ratatui::{
 };
 use serde_json::Value;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 #[cfg(test)]
 use view::SIDE_BY_SIDE_BREAKPOINT;

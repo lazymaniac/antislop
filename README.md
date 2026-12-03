@@ -197,12 +197,12 @@ wheel and Shift+PgUp/PgDn scrolling independent of the graph.
 |---|---|
 | Navigation | Ctrl+P actions; Ctrl+K composer; Ctrl+T session Workbench; F1 help |
 | Sessions and projects | Ctrl+N new; Ctrl+O sessions; Ctrl+G projects |
-| Workflow | `d` decisions; `h` plan history; Ctrl+L plan; Space pause/continue; Ctrl+X cancel |
+| Workflow | `h` plan history; Ctrl+L plan; Space pause/continue; Ctrl+X cancel; Enter confirms the decision waiting above the composer |
 | Canvas | arrows select; Enter Workbench; Tab/Shift+Tab stages; `/` search; `f` filters; `g` grouping; 1–4 relations; `z` fold/expand |
 | Workbench | 1–9 tabs; Left/Right or Shift+Left/Right previous/next tab; Shift+Up/Down agents; Tab/Shift+Tab panes; `,`/`.` rounds; Alt+Left/Right result documents |
 | Presentation | Ctrl+B inspector/sidebar; `p` pin terminal; `z` zoom; Alt+Up/Down resize |
 | Native PTY | `t` enables input; Ctrl+] returns to navigation; Shift+Up/Down switches agents; other keys go to the CLI |
-| Composer | displayed, changeable recipient; Ctrl+R recipients/broadcast; Ctrl+T queue/steer/interrupt; Enter send; Alt+Enter/Ctrl+J newline; Esc retains draft |
+| Composer | displayed, changeable recipient; Ctrl+R recipients/broadcast; Ctrl+T queue/steer/interrupt; Enter send, or Ctrl+Enter while a waiting decision holds Enter; Alt+Enter/Ctrl+J newline; Esc retains draft |
 | Editing and exit | editors and modals own their keys; Ctrl+C exits outside native input; Ctrl+Y copies selected application text |
 
 At 160×50 the Canvas inspector is 36 columns and the Workbench sidebar is 30
@@ -212,11 +212,21 @@ hide until requested with Ctrl+B, the Canvas **inspector** control, or the Workb
 task or pressing Enter returns to its content. Workbench tab labels are clickable,
 and **Pane** cycles focus with the current pane named in the heading.
 Below 30 rows Tab switches content and terminal
-instead of splitting. Layout preferences survive resizing. New decisions update
-badges; open full questions and approvals with `d` or the inspector. Ctrl+P keeps
-plan acceptance/rejection/revision, task editing/addition/splitting/holding/retirement,
-dependency linking, direct execution, rigor, recovery, approval mode, takeover,
-configuration and completion actions available.
+instead of splitting. Layout preferences survive resizing. Decisions that wait
+for an answer — an approval escalated to you, a scope question, a finished
+session's next step — share one queue rendered above the input box in arrival
+order. Its head line shows the queue position as `1 of N` plus the option a
+confirm posts: Enter posts that option, Ctrl+Enter sends chat instead, and
+Up/Down, Tab or 1–9 move the highlight while the draft is empty. Where a
+terminal cannot tell Ctrl+Enter from Enter, a written draft keeps Enter for
+sending and Ctrl+S sends too, so the head waits for an empty draft; the key
+hints state whichever rule is live. Esc keeps stashing the draft and never
+answers a decision or takes one out of the queue. The header counts an approval
+the orchestrator still holds as well, so its waiting number can be higher than
+the queue's `1 of N`. Ctrl+P keeps plan acceptance/rejection/revision, task
+editing/addition/splitting/holding/retirement, dependency linking, direct
+execution, rigor, recovery, approval mode, takeover, configuration and
+completion actions available.
 
 A proposed plan opens for review on Canvas when no editor, dialog or native
 terminal owns input. After dismissal, **Review plan** remains above the direction
@@ -228,15 +238,17 @@ time. The clock counts overlapping agent turns once, excludes idle gaps, and
 restores its total from recorded events when the TUI is reopened.
 
 Ctrl+K turns the bottom direction bar into an inline editor. It grows for
-multiline text; Enter sends and Esc restores navigation while keeping the draft.
-Questions and available session actions appear above it. Click an answer to
-select it, then Enter to submit; choose Other to type in the same bottom input.
+multiline text and Esc restores navigation while keeping the draft. The queue
+fills the rows above it, so the waiting decision stays visible while you write.
+A click raises an option; only the highlighted option sends. Choose Other to
+type an answer of your own in the same bottom input.
 Long scope questions retain PgUp/PgDn and wheel scrolling. New questions never
 take keyboard focus from an editor or native terminal.
 
 Configuration uses Shift+Left/Right sections, Up/Down fields, Enter choices,
 Ctrl+N/Ctrl+D add/delete, Ctrl+S validate/apply and Ctrl+R refresh while retaining
-a dirty draft. Chat sends with Enter/Ctrl+S; Alt+Enter/Ctrl+J inserts a newline,
+a dirty draft. Chat sends with Enter/Ctrl+S, or Ctrl+Enter while a waiting
+decision holds Enter; Alt+Enter/Ctrl+J inserts a newline,
 Ctrl+V attaches a clipboard image and Alt+Backspace removes the latest attachment.
 
 Runtime files live outside source checkouts. The root is `ANTISLOP_STATE_ROOT`,

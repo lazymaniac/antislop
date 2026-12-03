@@ -209,14 +209,21 @@ fn append_help_word(current: &mut String, word: &str, width: usize, out: &mut Ve
 
 fn help_chat() -> &'static [&'static str] {
     &[
-        "Enter            send to the displayed recipient",
+        // A decision that waits for an answer owns the keys below until it is
+        // answered, which is the one exception each of these lines carries.
+        "Enter            send to the displayed recipient, or confirm a waiting decision's highlighted choice",
+        "Ctrl+Enter       send while a waiting decision holds Enter",
         "Ctrl+V           attach an image from the system clipboard",
         "Alt+Backspace    remove the latest pending image",
         "@t2 text         message worker t2 (copied in chat)",
         "Alt+Enter, Ctrl+J  newline in draft",
-        "↑/↓              line in draft; sent history at edges",
-        "PgUp/PgDn        scroll conversation",
+        "↑/↓              line in draft; sent history at edges (a waiting decision moves its choice while the draft is empty)",
+        "PgUp/PgDn        scroll conversation (a decision with a body of its own pages that body)",
         SELECTION_HELP,
+        // Named below the first page: the terminal that needs it is the one the
+        // keybar already tells about, and the first page stays the composer's
+        // own essentials.
+        "Ctrl+S           that send where a terminal cannot tell Ctrl+Enter from Enter",
         "Ctrl+D / Ctrl+U  half page down / up (empty draft)",
         "Ctrl+R           change recipient (including broadcast)",
         "Ctrl+A / Ctrl+E  line start / end",
@@ -230,7 +237,6 @@ fn help_chat() -> &'static [&'static str] {
         "Ctrl+T           session Workbench",
         "Ctrl+P           command palette",
         "F1 / [?]         help",
-        "d                decisions outside editors",
         "Planning starts after you confirm the scope",
         "h / u            plan history / recovery outside editors",
         "F7 / F8          reject proposed plan / configuration",
@@ -247,7 +253,6 @@ fn help_graph() -> &'static [&'static str] {
         "Enter            open selected or remembered stage in Workbench",
         "Ctrl+B           show / hide the graph inspector",
         "/                find agent",
-        "d                decisions inbox",
         "Ctrl+K           give direction to the orchestrator",
         "Space            pause / continue",
         "o / v            selected stage results / changes",
@@ -304,7 +309,6 @@ fn help_details() -> &'static [&'static str] {
         SELECTION_HELP,
         "r / o / x        resolve / reopen / delete comment",
         "Enter            fold / expand dashboard card (Overview)",
-        "d                decisions inbox",
         "Esc              back to graph",
     ]
 }
@@ -369,14 +373,15 @@ fn help_picker() -> &'static [&'static str] {
 fn help_global() -> &'static [&'static str] {
     &[
         "Global navigation (outside editors, forms and native PTY)",
-        "F1 / F2          context help / decision inbox",
+        "F1               context help",
         "Ctrl+P           command palette",
         "Ctrl+T / Ctrl+I  session Workbench (Ctrl+I where distinct from Tab)",
         "Ctrl+F / Ctrl+K  conversation search / session composer",
         "Global workflow actions (also available through Ctrl+P):",
         "Ctrl+N / Ctrl+O  new / switch conversation",
         "Ctrl+G / Ctrl+L  project picker / plan",
-        "Ctrl+M / Ctrl+Enter  workflow rigor (Ctrl+M where distinct from Enter)",
+        "Ctrl+M           workflow rigor",
+        "Enter            send chat, or confirm the decision waiting for an answer",
         "F3 / F4 / F5     interview question / plan history / task actions",
         "F6 / F7 / F8     pause-continue / reject plan / configuration",
         "Ctrl+X           cancel running work",

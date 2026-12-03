@@ -32,13 +32,14 @@ impl App {
         self.draw_phase_action(frame, areas[2], theme);
         self.draw_sending(frame, areas[1], theme);
         self.draw_transcript(frame, areas[0], theme);
-        if let Some(approval) = &self.approval {
-            approval.draw_with_theme(frame, areas[3], theme);
-        }
-        self.draw_chat_input(frame, areas[4], input_lines, cursor, theme);
+        self.draw_chat_input(frame, areas[3], input_lines, cursor, theme);
     }
 
-    fn chat_layout(&mut self, area: Rect) -> (Vec<String>, (u16, usize), [Rect; 5]) {
+    /// The chat column: transcript, activity line, phase action and the
+    /// composer. A waiting decision is not one of these — it is the head the
+    /// dock paints over the composer, owned by
+    /// [`super::direction`], so no row here is reserved for it.
+    fn chat_layout(&mut self, area: Rect) -> (Vec<String>, (u16, usize), [Rect; 4]) {
         let panel = super::composer::centered_area(area);
         let input_width = super::composer::panel_wrap_width(panel);
         self.input_width = input_width;
@@ -55,24 +56,10 @@ impl App {
             Some(_) => 1,
             None => 0,
         };
-        let approval_height = self.approval.as_ref().map_or(0, |approval| {
-            let fixed = input_height
-                .saturating_add(status_height)
-                .saturating_add(action_height);
-            super::super::approval::approval_panel_height(
-                &approval.approval.summary,
-                input_width,
-                approval.approval.options.len(),
-                usize::from(area.height),
-                5,
-                usize::from(area.height.saturating_sub(fixed)),
-            )
-        });
         let areas = Layout::vertical([
             Constraint::Min(0),
             Constraint::Length(status_height),
             Constraint::Length(action_height),
-            Constraint::Length(approval_height),
             Constraint::Length(input_height),
         ])
         .areas(area);
@@ -95,11 +82,6 @@ impl App {
             .any(|t| matches!(t.status.as_str(), "failed" | "needs_user"))
         {
             Some(("Unblock stopped task · F5 / u", Command::TaskActions))
-        } else if !self.view.approvals.is_empty() && self.approval.is_none() {
-            Some((
-                "Answer pending CLI approval · Ctrl+P",
-                Command::PendingApprovals,
-            ))
         } else {
             None
         }
@@ -291,7 +273,7 @@ mod tests {
                     .draw(|frame| app.draw_chat(frame, frame.area(), &theme))
                     .unwrap();
                 let (_, _, areas) = app.chat_layout(Rect::new(0, 0, 60, 16));
-                let input = super::super::composer::centered_area(areas[4]);
+                let input = super::super::composer::centered_area(areas[3]);
                 let label = &terminal.backend().buffer()[(input.x + 1, input.y)];
                 let expected_fill = if focus == Focus::Chat {
                     theme.raised()
@@ -322,7 +304,7 @@ mod tests {
                 .draw(|frame| app.draw_chat(frame, frame.area(), &theme))
                 .unwrap();
             let (_, _, areas) = app.chat_layout(Rect::new(0, 0, 60, 16));
-            let input = super::super::composer::centered_area(areas[4]);
+            let input = super::super::composer::centered_area(areas[3]);
             assert_eq!(
                 terminal.backend().buffer()[(input.x + 1, input.y)].fg,
                 theme.dim().fg.unwrap_or(Color::Reset)

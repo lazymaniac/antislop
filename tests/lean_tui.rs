@@ -5,9 +5,9 @@ use antislop::lean::{
     daemon::{Client, Request, socket as daemon_socket},
     diff::ReviewerProfile,
     tui::{
-        App, CardProps, Command, Details, DiffView, Editor, Focus, Help, InputBuffer, Kind, Picker,
-        Relations, Scope, Screen, Theme, TranscriptCard, Update, UpdateReceiver, WorkbenchTarget,
-        card,
+        App, CardProps, Command, Details, DiffView, Editor, Focus, Help, InputBuffer, Kind,
+        NavigationFocus, Picker, Relations, Scope, Screen, Theme, TranscriptCard, Update,
+        UpdateReceiver, WorkbenchTarget, card,
         diffview::diff_header_with_reviewer,
         draw_rows,
         editor::{
@@ -1920,6 +1920,36 @@ fn app_incoming_updates_and_rendering() {
 
 #[test]
 fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
+    // The reversed selection this checks for only exists once the theme has no
+    // colour to select with, so it must run in a process whose real
+    // environment says NO_COLOR. Setting the variable in this process would
+    // hand it to every other test in the binary and leak on a panic, so run
+    // the case again in a child that owns its environment instead.
+    if std::env::var_os("ANTISLOP_RESIZE_ENV_CHILD").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app_resizing_cursor_bounds_picker_overlay_ascii_no_color",
+            ])
+            .env("ANTISLOP_RESIZE_ENV_CHILD", "1")
+            .env_remove("ANTISLOP_ASCII")
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        let child = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "{child}");
+        // A child that ran nothing would exit 0 as happily as one that passed,
+        // so the run itself has to be named in what it reported.
+        assert!(
+            child.contains("1 passed"),
+            "the NO_COLOR=1 re-run did not run this case:\n{child}"
+        );
+        return;
+    }
     let mut app = App::test_app();
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
 
@@ -2016,7 +2046,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
     // 3. Picker visibility and reversed selection at 60x12
     let mut picker = Picker::new(Kind::Commands);
     let items_len = picker.items(&app.view).len();
-    assert_eq!(items_len, 8);
+    assert_eq!(items_len, 7);
     picker.selected = items_len - 1;
     app.picker = Some(picker);
 
@@ -2637,6 +2667,80 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
         app.pending_comment.as_ref().unwrap().input.text,
         "comment line1\ncomment line2\ncomment line3"
     );
+
+    // 5. The chat rule a waiting decision adds: it holds Enter, so the draft
+    // goes out on Ctrl+Enter, Alt+Enter keeps its newline, and the dock's own
+    // hint says so rather than promising a send the decision has taken.
+    let mut queued = App::test_app();
+    queued.enhanced_keyboard = true;
+    queued.view.apply(&json!({
+        "seq": 3,
+        "kind": "approval_requested",
+        "payload": {
+            "request": "deploy",
+            "role": "worker:t1",
+            "provider": "codex",
+            "summary": "Deploy to staging",
+            "decider": "user",
+            "options": [
+                {"id": "allow", "label": "Allow", "decision": "allow"},
+                {"id": "deny", "label": "Deny", "decision": "deny"}
+            ]
+        }
+    }));
+    queued.set_focus(Focus::Chat);
+    queued.navigation.focus = NavigationFocus::Composer;
+    queued.input = InputBuffer::with_text("ctrl enter sends");
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| queued.draw(frame)).unwrap();
+    let hint: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        hint.contains("enter confirm") && hint.contains("ctrl enter send"),
+        "the dock did not name the keys a waiting decision leaves to chat: {hint:?}"
+    );
+    assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
+    assert_eq!(
+        queued.pending_send.as_deref(),
+        Some("ctrl enter sends"),
+        "Ctrl+Enter did not send the draft while a decision waited"
+    );
+    assert!(
+        queued.picker.is_none(),
+        "Ctrl+Enter opened a picker instead of sending the draft"
+    );
+
+    // Enter itself is the decision's, so the draft stays exactly where it was.
+    queued.pending_send = None;
+    queued.sending = false;
+    queued.input = InputBuffer::with_text("enter belongs to the decision");
+    assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(
+        queued.pending_send.is_none() && !queued.sending,
+        "Enter sent the draft a waiting decision was holding"
+    );
+    assert_eq!(queued.input.text, "enter belongs to the decision");
+
+    // Alt+Enter is never a confirm, on either surface.
+    assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)));
+    assert_eq!(
+        queued.input.text, "enter belongs to the decision\n",
+        "Alt+Enter confirmed the decision instead of breaking the line"
+    );
+    assert!(queued.pending_send.is_none(), "Alt+Enter sent chat");
+
+    // With nothing queued, Enter is chat's own send again, and the standing
+    // keys come back to the hint.
+    let mut quiet = App::test_app();
+    quiet.set_focus(Focus::Chat);
+    quiet.input = InputBuffer::with_text("enter sends here");
+    assert!(quiet.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert_eq!(quiet.pending_send.as_deref(), Some("enter sends here"));
 }
 
 #[test]
@@ -6114,13 +6218,15 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
     let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
     app.conversation = conversation.into();
+    // The order the completion card offers, and the key that runs each action.
     let kinds = [
+        antislop::lean::daemon::SessionActionKind::ContinueWork,
         antislop::lean::daemon::SessionActionKind::CreatePr,
         antislop::lean::daemon::SessionActionKind::MergeWithMain,
-        antislop::lean::daemon::SessionActionKind::ContinueWork,
     ];
-    app.view.cards.push(TranscriptCard::Completion {
+    let card = |seq| TranscriptCard::Completion {
         sent_at: None,
+        seq,
         branch: Some("antislop/session/example".into()),
         summary: "Implemented the completion card".into(),
         actions: kinds
@@ -6129,13 +6235,35 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
             .collect(),
         selected: 0,
         latest_result: None,
-    });
-
+    };
     for (index, kind) in kinds.into_iter().enumerate() {
+        // Each key answers the session's live completion card, and continuing
+        // the session withdraws the card it was sent on, so every key runs
+        // against a session that has just completed.
+        app.view.cards.push(card(index as u64 + 3));
         app.key(KeyEvent::new(
             KeyCode::Char(char::from(b'1' + index as u8)),
             KeyModifiers::NONE,
         ));
+        // The queue head owns the digit, so it raises the action shown at that
+        // position instead of posting it: the raise is visible on the card, and
+        // nothing has been asked of the daemon until the confirm.
+        let raised = app
+            .view
+            .cards
+            .iter()
+            .rev()
+            .find_map(|card| match card {
+                TranscriptCard::Completion { selected, .. } => Some(*selected),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(raised, index, "the digit did not raise the action");
+        assert!(
+            matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)),
+            "a raise sent a request the user had not confirmed"
+        );
+        assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
         assert_eq!(
             requests.recv_timeout(Duration::from_secs(3)).unwrap(),
             json!({
@@ -6146,7 +6274,9 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
                     antislop::lean::daemon::SessionActionKind::MergeWithMain => "merge_with_main",
                     antislop::lean::daemon::SessionActionKind::ContinueWork => "continue_work",
                 }
-            })
+            }),
+            "key {} runs the action offered at that position",
+            index + 1
         );
         let update = updates.recv_timeout(Duration::from_secs(3)).unwrap();
         assert!(matches!(
@@ -6155,6 +6285,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
                 conversation: ref updated_conversation,
                 action: updated_action,
                 result: antislop::lean::daemon::SessionActionResult::Succeeded { .. },
+                ..
             } if updated_conversation == conversation && updated_action == kind
         ));
         app.apply_update(update);
