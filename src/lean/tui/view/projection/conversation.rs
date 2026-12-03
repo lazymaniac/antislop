@@ -251,10 +251,12 @@ fn record_action_message(
         ActionMessageOrigin::Unconfirmed => None,
     };
     let requested_at = view.after;
+    let provisional = !matches!(hint, ActionMessageOrigin::Completion(_));
     let origin = SessionActionOrigin {
         completion,
         requested_at,
         message,
+        provisional,
     };
     view.session_action_origins
         .entry(action)
@@ -273,6 +275,7 @@ fn record_action_message(
             action,
             requested_at,
             message,
+            provisional,
         })
     } else {
         view.deferred_action_messages.insert(
@@ -291,12 +294,17 @@ fn record_action_message(
 impl View {
     pub(in crate::lean::tui) fn deferred_action_messages(
         &self,
-        action: SessionActionKind,
-    ) -> impl Iterator<Item = (u64, u64, Option<u64>)> + '_ {
+    ) -> impl Iterator<Item = (u64, SessionActionKind, u64, Option<u64>)> + '_ {
         self.deferred_action_messages
             .iter()
-            .filter(move |(_, request)| request.action == action)
-            .map(|(message, request)| (*message, request.requested_at, request.latest_completion))
+            .map(|(message, request)| {
+                (
+                    *message,
+                    request.action,
+                    request.requested_at,
+                    request.latest_completion,
+                )
+            })
     }
 
     fn action_origin_completion(&self, origin: &SessionActionOrigin) -> Option<u64> {
@@ -336,6 +344,7 @@ impl View {
             action,
             requested_at: deferred.requested_at,
             message,
+            provisional: deferred.latest_completion == Some(completion),
         })
     }
 }
@@ -584,6 +593,7 @@ pub(super) fn on_session_action_result(
             action,
             requested_at: origin.requested_at,
             message: origin.message,
+            provisional: origin.provisional,
         });
     }
     // The outcome is authoritative even while its completion is unknown.

@@ -728,10 +728,15 @@ impl super::App {
                 .observed_requests
                 .iter()
                 .find(|request| request.message == message),
+            // Same-text history can be from another client. A lost reply
+            // supplies no message ID and does not resolve that ambiguity.
+            _ if delivery_uncertain && action != SessionActionKind::ContinueWork => None,
             _ => submission.observed_requests.last(),
         }
         .copied();
-        submission.observed_requests.clear();
+        if !delivery_uncertain || action == SessionActionKind::ContinueWork {
+            submission.observed_requests.clear();
+        }
         if let SessionActionResult::Queued { message } = result
             && message > 0
         {
@@ -754,7 +759,7 @@ impl super::App {
                 self.view
                     .set_local_session_action_result(completion, action, result, after);
             }
-            self.resolve_deferred_action_messages(action);
+            self.resolve_deferred_action_messages();
         }
     }
 
@@ -768,7 +773,7 @@ impl super::App {
         };
         let latest = self.view.completion_seq(&view::CompletionTarget::Latest);
         let at = event["seq"].as_u64().unwrap_or(self.view.after);
-        self.session_action_message_origin(action, message, at, latest)
+        self.session_action_message_origin(action, message, at, latest, false)
     }
 
     fn session_action_message_origin(
@@ -777,14 +782,12 @@ impl super::App {
         message: u64,
         at: u64,
         latest: Option<u64>,
+        history_caught_up: bool,
     ) -> view::ActionMessageOrigin {
         use view::ActionMessageOrigin;
 
-        if let Some(receipt) = self
-            .session_action_acknowledgements
-            .get(&self.conversation)
-            .and_then(|receipts| receipts.get(&message))
-        {
+        let receipts = self.session_action_acknowledgements.get(&self.conversation);
+        if let Some(receipt) = receipts.and_then(|receipts| receipts.get(&message)) {
             return ActionMessageOrigin::Completion(receipt.completion);
         }
         let mut earlier = None;
@@ -808,8 +811,25 @@ impl super::App {
                     // This message could be independent. Wait for the older
                     // operation's exact acknowledgement before moving it.
                     return ActionMessageOrigin::Unconfirmed;
-                } else if may_match && earlier.replace(completion).is_some() {
-                    return ActionMessageOrigin::Unconfirmed;
+                } else if may_match {
+                    // This operation could already belong to a same-card
+                    // message, or to another deferred message in history.
+                    if !history_caught_up
+                        || !item.observed_requests.is_empty()
+                        || self
+                            .view
+                            .deferred_action_messages()
+                            .any(|(other, kind, at, _)| {
+                                kind == action
+                                    && other != message
+                                    && at > item.after
+                                    && receipts
+                                        .is_none_or(|receipts| !receipts.contains_key(&other))
+                            })
+                        || earlier.replace(completion).is_some()
+                    {
+                        return ActionMessageOrigin::Unconfirmed;
+                    }
                 }
             }
         }
@@ -822,14 +842,24 @@ impl super::App {
         }
     }
 
-    fn resolve_deferred_action_messages(&mut self, action: SessionActionKind) {
+    pub(super) fn resolve_deferred_action_messages(&mut self) {
         use view::ActionMessageOrigin;
 
+        let mut deferred: Vec<_> = self.view.deferred_action_messages().collect();
+        if deferred.is_empty() {
+            return;
+        }
         let conversation = self.conversation.clone();
-        let mut deferred: Vec<_> = self.view.deferred_action_messages(action).collect();
-        deferred.sort_unstable_by_key(|(message, _, _)| *message);
-        for (message, at, latest) in deferred {
-            let completion = match self.session_action_message_origin(action, message, at, latest) {
+        let history_caught_up = self.view.after >= self.view.history_pending_through;
+        deferred.sort_unstable_by_key(|(message, _, _, _)| *message);
+        for (message, action, at, latest) in deferred {
+            let completion = match self.session_action_message_origin(
+                action,
+                message,
+                at,
+                latest,
+                history_caught_up,
+            ) {
                 ActionMessageOrigin::Completion(completion) => Some(completion),
                 ActionMessageOrigin::Latest => latest,
                 ActionMessageOrigin::Unconfirmed => None,
@@ -880,6 +910,7 @@ impl super::App {
             action,
             requested_at,
             message,
+            provisional,
         } = settlement;
         let receipts = self
             .session_action_acknowledgements
@@ -906,7 +937,12 @@ impl super::App {
                 if item.action != action || !matches_request {
                     return true;
                 }
-                if receipt.is_none() && item.result.is_none() {
+                if receipt.is_none()
+                    && (item.result.is_none()
+                        || (provisional
+                            && item.delivery_uncertain
+                            && action != SessionActionKind::ContinueWork))
+                {
                     if !item
                         .observed_requests
                         .iter()
@@ -916,7 +952,9 @@ impl super::App {
                     }
                     return true;
                 }
-                settled = Some(item.operation_id.clone());
+                if item.delivery_uncertain && !provisional {
+                    settled = Some(item.operation_id.clone());
+                }
                 false
             });
             if let Some(operation_id) = settled {
@@ -1662,10 +1700,7 @@ mod tests {
             completion_result(&app, 7, action),
             Some(SessionActionResult::Queued { message: 2 })
         );
-        assert!(
-            !app.session_action_submissions
-                .contains_key(&app.conversation)
-        );
+        assert!(app.session_action_submissions[&app.conversation][&7][0].delivery_uncertain);
 
         apply_page(
             &mut app,
@@ -2285,7 +2320,13 @@ mod tests {
                 json!({"status": "succeeded", "summary": "PR #42 opened"}),
             ),
         ];
-        for reply_before_outcome in [true, false] {
+        for (lost_reply, reply_before_outcome, replay_before_reply) in [
+            (false, true, false),
+            (false, false, false),
+            (true, true, false),
+            (true, false, false),
+            (true, false, true),
+        ] {
             let (mut app, updates) = replay_app();
             apply_page(&mut app, vec![older.clone()]);
             assert!(app.key(key(KeyCode::Char('2'))));
@@ -2294,12 +2335,20 @@ mod tests {
             let Update::SessionAction {
                 completion: 4,
                 result,
+                delivery_uncertain,
                 ..
             } = &mut reply
             else {
                 panic!("expected confirmation on completion 4");
             };
-            *result = SessionActionResult::Queued { message: 2 };
+            *delivery_uncertain = lost_reply;
+            *result = if lost_reply {
+                SessionActionResult::Failed {
+                    details: "daemon disconnected before acknowledging".into(),
+                }
+            } else {
+                SessionActionResult::Queued { message: 2 }
+            };
             apply_page(&mut app, foreign.clone());
             assert_eq!(
                 completion_result(&app, 4, action),
@@ -2312,26 +2361,42 @@ mod tests {
             } else {
                 apply_page(&mut app, local.clone());
                 assert_eq!(completion_result(&app, 8, action), None);
+                if replay_before_reply {
+                    switched(&mut app, "session-b");
+                }
                 app.apply_update(reply);
+                if replay_before_reply {
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![older.clone()]);
+                    apply_history_page(&mut app, foreign.clone(), true);
+                    apply_page(&mut app, vec![newer.clone()]);
+                    apply_page(&mut app, local.clone());
+                }
             }
-            let assert_outcomes = |app: &App| {
-                assert_eq!(
-                    completion_result(app, 4, action),
-                    Some(SessionActionResult::Succeeded {
-                        summary: "PR #42 opened".into()
-                    })
-                );
+            let assert_outcomes = |app: &mut App| {
+                let expected = if lost_reply {
+                    assert!(
+                        app.session_action_submissions[&app.conversation][&4][0].delivery_uncertain
+                    );
+                    assert!(frame_text(app).contains("succeeded: PR #42 opened"));
+                    SessionActionResult::Queued { message: 1 }
+                } else {
+                    assert!(app.session_action_submissions.is_empty());
+                    SessionActionResult::Succeeded {
+                        summary: "PR #42 opened".into(),
+                    }
+                };
+                assert_eq!(completion_result(app, 4, action), Some(expected));
                 assert_eq!(completion_result(app, 8, action), None);
-                assert!(app.session_action_submissions.is_empty());
             };
-            assert_outcomes(&app);
+            assert_outcomes(&mut app);
             switched(&mut app, "session-b");
             switched(&mut app, "session-a");
             apply_page(&mut app, vec![older.clone()]);
             apply_page(&mut app, foreign.clone());
             apply_page(&mut app, vec![newer.clone()]);
             apply_page(&mut app, local.clone());
-            assert_outcomes(&app);
+            assert_outcomes(&mut app);
             assert_no_dispatch(&updates);
         }
     }
@@ -2425,7 +2490,11 @@ mod tests {
         let published = SessionActionResult::Succeeded {
             summary: "PR #4 opened".into(),
         };
-        for reply_while_away in [false, true] {
+        let lost_reply = SessionActionResult::Failed {
+            details: "daemon disconnected before acknowledging".into(),
+        };
+        let competing_request = create_pr_message(11, 3);
+        for (reply_while_away, ambiguous) in [(false, false), (true, false), (true, true)] {
             let (mut app, updates) = replay_app();
             let mut replies = Vec::new();
             for (seq, card) in [(4, &older), (7, &newer)] {
@@ -2448,9 +2517,7 @@ mod tests {
                     operation_id,
                     action,
                     result: if seq == 4 {
-                        SessionActionResult::Failed {
-                            details: "daemon disconnected before acknowledging".into(),
-                        }
+                        lost_reply.clone()
                     } else {
                         refusal.clone()
                     },
@@ -2463,12 +2530,7 @@ mod tests {
                 &mut app,
                 vec![accepted.clone(), started.clone(), success.clone()],
             );
-            assert_eq!(
-                completion_result(&app, 4, action),
-                Some(SessionActionResult::Failed {
-                    details: "daemon disconnected before acknowledging".into(),
-                })
-            );
+            assert_eq!(completion_result(&app, 4, action), Some(lost_reply.clone()));
             assert_eq!(
                 completion_result(&app, 7, action),
                 Some(SessionActionResult::Queued { message: 0 })
@@ -2495,7 +2557,7 @@ mod tests {
                 switched(&mut app, "session-b");
             }
             switched(&mut app, "session-a");
-            apply_page(
+            apply_history_page(
                 &mut app,
                 vec![
                     older.clone(),
@@ -2504,8 +2566,16 @@ mod tests {
                     started.clone(),
                     success.clone(),
                 ],
+                ambiguous,
             );
-            assert_eq!(completion_result(&app, 4, action), Some(published.clone()));
+            if ambiguous {
+                assert_eq!(completion_result(&app, 4, action), Some(lost_reply.clone()));
+                apply_page(&mut app, vec![competing_request.clone()]);
+                assert_eq!(completion_result(&app, 4, action), Some(lost_reply.clone()));
+                assert!(frame_text(&mut app).contains("succeeded: PR #4 opened"));
+            } else {
+                assert_eq!(completion_result(&app, 4, action), Some(published.clone()));
+            }
             assert_eq!(completion_result(&app, 7, action), Some(refusal.clone()));
             assert!(frame_text(&mut app).contains("fixture daemon refused the newer request"));
             assert_no_dispatch(&updates);

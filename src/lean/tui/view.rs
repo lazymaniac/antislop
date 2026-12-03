@@ -74,6 +74,7 @@ struct SessionActionOrigin {
     completion: Option<u64>,
     requested_at: u64,
     message: u64,
+    provisional: bool,
 }
 
 #[derive(Debug)]
@@ -102,6 +103,7 @@ pub(super) struct SessionActionSettlement {
     pub action: crate::lean::daemon::SessionActionKind,
     pub requested_at: u64,
     pub message: u64,
+    pub provisional: bool,
 }
 
 #[derive(Debug)]

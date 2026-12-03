@@ -17,13 +17,17 @@ impl App {
         self.apply_delivery_events(&conversation, &events);
         if conversation == self.conversation && generation == self.generation {
             self.observer = observer;
-            self.apply_active_event_batch(&events, idle);
             if history_pending {
+                let page_end = events
+                    .last()
+                    .and_then(|event| event["seq"].as_u64())
+                    .unwrap_or(self.view.after);
                 self.view.history_pending_through = self
                     .view
                     .history_pending_through
-                    .max(self.view.after.saturating_add(1));
+                    .max(page_end.saturating_add(1));
             }
+            self.apply_active_event_batch(&events, idle);
         }
     }
 
@@ -146,6 +150,9 @@ impl App {
             {
                 self.retire_decision(&conversation, QueueId::Question(seq));
             }
+        }
+        if self.view.after >= self.view.history_pending_through {
+            self.resolve_deferred_action_messages();
         }
         self.restore_session_action_status();
         if let Some(seq) = previous_completion

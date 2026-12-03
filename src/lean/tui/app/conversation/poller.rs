@@ -37,9 +37,16 @@ impl Poller {
                 wait_ms: cursor.wait_ms,
             },
         ));
-        self.make_updates(result, cursor)
-            .into_iter()
-            .all(|update| !self.stop.load(Ordering::SeqCst) && self.updates.send(update).is_ok())
+        self.publish(self.make_updates(result, cursor))
+    }
+
+    fn publish(&self, updates: Vec<Update>) -> bool {
+        updates.into_iter().all(|update| {
+            // A reply from the old poller can still establish how far
+            // this conversation must replay when the user returns.
+            (matches!(update, Update::HistoryBound { .. }) || !self.stop.load(Ordering::SeqCst))
+                && self.updates.send(update).is_ok()
+        })
     }
 
     fn make_updates(&self, result: Result<Value>, cursor: &mut HistoryCursor) -> Vec<Update> {
@@ -149,11 +156,26 @@ mod tests {
 
         app.open("other".into());
         let mut old_cursor = HistoryCursor::default();
-        let mut late_updates = initial.event_updates(
+        let late_updates = initial.event_updates(
             json!({"events": [], "has_more": true, "latest_seq": 5}),
             &mut old_cursor,
         );
-        app.apply_update(late_updates.remove(0));
+        assert!(initial.stop.load(Ordering::SeqCst));
+        let (sender, receiver) = crate::lean::tui::update_channel(2);
+        let initial = Poller {
+            updates: sender,
+            ..initial
+        };
+        assert!(!initial.publish(late_updates));
+        app.apply_update(
+            receiver
+                .try_recv()
+                .expect("old poller lost the history bound"),
+        );
+        assert!(
+            receiver.try_recv().is_err(),
+            "old poller published a stale page"
+        );
         assert_eq!(app.view.history_pending_through, 0);
         app.open(conversation.clone());
         app.set_focus(Focus::Chat);
