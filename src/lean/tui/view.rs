@@ -79,7 +79,7 @@ struct SessionActionOrigin {
 #[derive(Debug)]
 struct SessionActionTurn {
     completion: u64,
-    requests: HashMap<crate::lean::daemon::SessionActionKind, SessionActionOrigin>,
+    requests: HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -294,8 +294,9 @@ pub struct View {
     pub(super) completion_history_after: u64,
     /// Sequence of the newest completion projected from history.
     latest_completion: Option<u64>,
-    /// Originating completion of the latest persisted request for each action.
-    session_action_origins: HashMap<crate::lean::daemon::SessionActionKind, SessionActionOrigin>,
+    /// Persisted requests still eligible to supply an action result's origin.
+    session_action_origins:
+        HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>,
     /// Requests with more than one possible origin in the submission history.
     deferred_action_messages: HashMap<u64, DeferredActionMessage>,
     /// Completions confirmed after an ambiguous message entered history.

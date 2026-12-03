@@ -61,8 +61,14 @@ pub(super) fn on_turn_started(
                 requests: view
                     .session_action_origins
                     .iter()
-                    .filter(|(_, origin)| origin.requested_at > completion)
-                    .map(|(action, origin)| (*action, *origin))
+                    .map(|(action, origins)| {
+                        let eligible = origins
+                            .iter()
+                            .copied()
+                            .filter(|origin| origin.requested_at > completion)
+                            .collect();
+                        (*action, eligible)
+                    })
                     .collect(),
             },
         );
@@ -167,10 +173,11 @@ fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn:
         && let Some(work) = view.session_action_turns.get(turn)
     {
         // Expire only the requests observed by the interrupted turn.
-        view.session_action_origins.retain(|action, origin| {
-            work.requests
-                .get(action)
-                .is_none_or(|started| started.message != origin.message)
+        view.session_action_origins.retain(|action, origins| {
+            if let Some(started) = work.requests.get(action) {
+                origins.retain(|origin| !started.iter().any(|item| item.message == origin.message));
+            }
+            !origins.is_empty()
         });
     }
 }

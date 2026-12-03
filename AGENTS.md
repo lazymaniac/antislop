@@ -3151,7 +3151,7 @@ src
       on_planning_progress(view,event,payload,key,turn) > as_str
       on_scope_confirmation_requested(view,_event,payload,_key,_turn) > as_str
       on_scope_revision_resolved(view,_event,payload,_key,_turn) ~40 > proposed_tasks,update_contract,TaskRow,proposed_task_meta
-      on_session_action_result(view,payload,turn):Option<SessionActionSettlement> ~97 > legacy_pr_turn,remove,SessionActionSettlement
+      on_session_action_result(view,payload,turn):Option<SessionActionSettlement> ~99 > legacy_pr_turn,unique_action_origin,SessionActionSettlement
       on_session_completed(view,event,payload,_key,_turn) > as_str,arrival_seq,CompletionActionState
       on_session_finalizing(view,_event,payload,_key,_turn) > as_str
       on_session_started(view,event,payload,key,turn) > as_str
@@ -3518,6 +3518,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 196,131 LOC · input 1,827,344 · output 53,678 tokens · state 7997c1cbbbd3 · targets AGENTS.md
+· 196,213 LOC · input 1,828,312 · output 53,681 tokens · state 39afa4a37e5c · targets AGENTS.md
 ```
 <!-- hologram:end -->

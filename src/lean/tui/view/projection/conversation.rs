@@ -232,8 +232,10 @@ fn record_completion_continuation(view: &mut View) {
         // A follow-up can share a turn with an action request posted after
         // this completion. A delayed acknowledgement can still tie that
         // request to an earlier card.
-        view.session_action_origins
-            .retain(|_, origin| origin.requested_at > completion);
+        view.session_action_origins.retain(|_, origins| {
+            origins.retain(|origin| origin.requested_at > completion);
+            !origins.is_empty()
+        });
     }
 }
 
@@ -254,17 +256,10 @@ fn record_action_message(
         requested_at,
         message,
     };
-    // Keep a request from the newer card even if an older acknowledgement
-    // enters history while that card is waiting for its own result.
-    let keep_newer = view
-        .session_action_origins
-        .get(&action)
-        .and_then(|prior| view.action_origin_completion(prior))
-        .zip(completion)
-        .is_some_and(|(prior, incoming)| prior > incoming);
-    if !keep_newer {
-        view.session_action_origins.insert(action, origin);
-    }
+    view.session_action_origins
+        .entry(action)
+        .or_default()
+        .push(origin);
     if let Some(completion) = completion {
         view.record_session_action_result(
             completion,
@@ -535,11 +530,11 @@ pub(super) fn on_session_action_result(
         view.show_session_action_result(action, &result);
         return None;
     }
-    let origin = match work {
-        Some(work) => work.requests.get(&action),
-        None => view.session_action_origins.get(&action),
-    }
-    .copied();
+    let requests = work.map_or(&view.session_action_origins, |work| &work.requests);
+    let Ok(origin) = unique_action_origin(requests, action) else {
+        view.show_session_action_result(action, &result);
+        return None;
+    };
     let completion = match origin {
         Some(origin) => view.action_origin_completion(&origin),
         None => work
@@ -549,22 +544,24 @@ pub(super) fn on_session_action_result(
     };
     let terminal = !matches!(result, SessionActionResult::Queued { .. });
     if terminal {
-        if origin.is_some_and(|origin| {
-            view.session_action_origins
-                .get(&action)
-                .is_some_and(|current| current.message == origin.message)
-        }) {
-            view.session_action_origins.remove(&action);
+        if let Some(origin) = origin
+            && let std::collections::hash_map::Entry::Occupied(mut active) =
+                view.session_action_origins.entry(action)
+        {
+            active
+                .get_mut()
+                .retain(|request| request.message != origin.message);
+            if active.get().is_empty() {
+                active.remove();
+            }
         }
         if action == SessionActionKind::CreatePr {
             let turns = &view.session_action_turns;
             view.untagged_pr_turns.retain(|candidate| {
                 Some(candidate.as_str()) != result_turn.as_deref()
                     && origin.is_none_or(|origin| {
-                        turns[candidate]
-                            .requests
-                            .get(&action)
-                            .is_none_or(|request| request.message != origin.message)
+                        !matches!(unique_action_origin(&turns[candidate].requests, action),
+                            Ok(Some(request)) if request.message == origin.message)
                     })
             });
         }
@@ -601,22 +598,29 @@ pub(super) fn on_session_action_result(
     None
 }
 
-fn legacy_pr_turn(view: &View) -> Result<Option<&str>, ()> {
-    let action = SessionActionKind::CreatePr;
-    let mut candidates = view.untagged_pr_turns.iter();
-    let Some(turn) = candidates.next() else {
-        return Ok(None);
-    };
-    let request = |turn: &String| {
-        let work = &view.session_action_turns[turn];
-        work.requests
-            .get(&action)
-            .map_or(Err(work.completion), |origin| Ok(origin.message))
-    };
-    if candidates.any(|candidate| request(candidate) != request(turn)) {
-        return Err(());
+fn unique_action_origin(
+    requests: &HashMap<SessionActionKind, Vec<SessionActionOrigin>>,
+    action: SessionActionKind,
+) -> Result<Option<SessionActionOrigin>, ()> {
+    match requests.get(&action).map(Vec::as_slice).unwrap_or_default() {
+        [] => Ok(None),
+        [origin] => Ok(Some(*origin)),
+        _ => Err(()),
     }
-    Ok(Some(turn))
+}
+
+fn legacy_pr_turn(view: &View) -> Result<Option<&str>, ()> {
+    let mut agreed = None;
+    for turn in &view.untagged_pr_turns {
+        let work = &view.session_action_turns[turn];
+        let origin = unique_action_origin(&work.requests, SessionActionKind::CreatePr)?;
+        let candidate = origin.map_or(Err(work.completion), |origin| Ok(origin.message));
+        if agreed.is_some_and(|(_, prior)| prior != candidate) {
+            return Err(());
+        }
+        agreed = Some((turn.as_str(), candidate));
+    }
+    Ok(agreed.map(|(turn, _)| turn))
 }
 
 pub(super) fn on_session_finalizing(

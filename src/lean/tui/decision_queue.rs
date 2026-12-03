@@ -2228,6 +2228,76 @@ mod tests {
     }
 
     #[test]
+    fn two_acknowledged_pr_requests_in_one_turn_leave_the_result_at_session_level() {
+        let action = SessionActionKind::CreatePr;
+        for (tagged, older_first) in [(false, true), (true, false)] {
+            let (mut app, updates) = replay_app();
+            let older = session_completed(4);
+            let newer = session_completed(7);
+            let requests = [create_pr_message(8, 1), create_pr_message(9, 2)];
+            let mut started = event(10, "turn_started", json!({"role": "orchestrator"}));
+            started["turn_id"] = json!("shared-turn");
+            let details = "gh pr create failed: the preserved branch diverged";
+            let payload = if tagged {
+                json!({"status": "failed", "details": details})
+            } else {
+                json!({"status": "succeeded", "summary": "PR #12 opened"})
+            };
+            let mut result = event(11, "session_action_result", payload);
+            if tagged {
+                result["turn_id"] = json!("shared-turn");
+            }
+            let expected_text = if tagged { details } else { "PR #12 opened" };
+
+            let older_message = if older_first { 1 } else { 2 };
+            let newer_message = if older_first { 2 } else { 1 };
+            let acknowledge = |app: &mut App, completion, message| {
+                assert!(app.key(key(KeyCode::Char('2'))));
+                assert!(app.key(key(KeyCode::Enter)));
+                let mut reply = dispatched(&updates);
+                let Update::SessionAction {
+                    completion: target,
+                    result,
+                    ..
+                } = &mut reply
+                else {
+                    panic!("expected a Create PR dispatch");
+                };
+                assert_eq!(*target, completion);
+                *result = SessionActionResult::Queued { message };
+                app.apply_update(reply);
+            };
+
+            apply_page(&mut app, vec![older.clone()]);
+            acknowledge(&mut app, 4, older_message);
+            apply_page(&mut app, vec![newer.clone()]);
+            acknowledge(&mut app, 7, newer_message);
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![older.clone(), newer.clone()]);
+                }
+                apply_page(&mut app, requests.to_vec());
+                apply_page(&mut app, vec![started.clone(), result.clone()]);
+                for (completion, message) in [(4, older_message), (7, newer_message)] {
+                    assert_eq!(
+                        completion_result(&app, completion, action),
+                        Some(SessionActionResult::Queued { message }),
+                        "completion={completion}, tagged={tagged}, replay={replay}"
+                    );
+                }
+                let (title, outcome, _) = app.view.session_action_outcome().unwrap();
+                assert_eq!(title, "Create PR");
+                assert!(outcome.contains(expected_text));
+                assert!(transcript_text(&mut app).contains(expected_text));
+                assert!(app.key(key(KeyCode::Enter)));
+                assert_no_dispatch(&updates);
+            }
+        }
+    }
+
+    #[test]
     fn newer_refusal_resolves_success_for_the_older_unacknowledged_action() {
         let action = SessionActionKind::CreatePr;
         let older = session_completed(4);
