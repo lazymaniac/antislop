@@ -1812,7 +1812,7 @@ mod tests {
     #[test]
     fn persisted_pr_success_uses_the_current_completion_after_an_abandoned_request() {
         let action = SessionActionKind::CreatePr;
-        for interrupted in [true, false] {
+        for (interrupted, requested_in_chat) in [(true, false), (false, true), (true, true)] {
             let (mut app, updates) = replay_app();
             let older = session_completed(4);
             let newer = session_completed(8);
@@ -1848,7 +1848,7 @@ mod tests {
             }
             first_page.push(newer);
             let mut second_page = Vec::new();
-            if !interrupted {
+            if requested_in_chat {
                 second_page.push(event(
                     9,
                     "message",
@@ -1875,8 +1875,16 @@ mod tests {
                 }
                 apply_page(&mut app, first_page.clone());
                 apply_page(&mut app, second_page.clone());
-                assert_eq!(completion_result(&app, 4, action), Some(queued.clone()));
-                assert_eq!(completion_result(&app, 8, action), expected);
+                assert_eq!(
+                    completion_result(&app, 4, action),
+                    Some(queued.clone()),
+                    "older card changed (interrupted={interrupted}, chat={requested_in_chat}, replay={replay})"
+                );
+                assert_eq!(
+                    completion_result(&app, 8, action),
+                    expected,
+                    "newer card missed its PR result (interrupted={interrupted}, chat={requested_in_chat}, replay={replay})"
+                );
             }
             assert_no_dispatch(&updates);
         }

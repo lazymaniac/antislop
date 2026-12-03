@@ -3515,6 +3515,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 195,760 LOC · input 1,823,498 · output 53,612 tokens · state 2a74bb88be20 · targets AGENTS.md
+· 195,768 LOC · input 1,823,601 · output 53,612 tokens · state 4275ca3d2e6d · targets AGENTS.md
 ```
 <!-- hologram:end -->
