@@ -552,7 +552,7 @@ pub(super) fn on_session_action_result(
             let origin = unique_action_origin(requests);
             if !legacy_direct_result
                 && matches!(origin, Ok(Some(_)))
-                && view.has_chat_since_turn_or_completion()
+                && view.has_chat_since_completion()
             {
                 Err(())
             } else {

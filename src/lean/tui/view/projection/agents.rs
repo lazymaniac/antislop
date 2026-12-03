@@ -65,10 +65,10 @@ fn remember_action_turn(view: &mut View, turn: &str, payload: &Value) {
         return;
     }
     // A queue event follows the prompt snapshot. On older journals, use
-    // unanswered requests already in history, keeping concurrent chat as a
-    // possible cause of the turn instead of assuming exact membership.
+    // unanswered requests already in history. Chat after the completion can
+    // still be an input even if it precedes the previous turn's queue event.
     let completion = view.latest_completion;
-    let competing_input = messages.is_none() && view.has_chat_since_turn_or_completion();
+    let competing_input = messages.is_none() && view.has_chat_since_completion();
     let requests = view
         .session_action_origins
         .iter()
@@ -202,9 +202,6 @@ fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn:
     let Some(work) = view.session_action_turns.get(turn) else {
         return;
     };
-    if status != Some("interrupted") {
-        view.last_orchestration_input = view.last_orchestration_input.max(work.queued_at);
-    }
     if work.competing_input {
         return;
     }

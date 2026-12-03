@@ -301,7 +301,6 @@ pub struct View {
     pub requirements_progress: Option<(bool, String)>,
     latest_user_message: u64,
     latest_chat_request: u64,
-    last_orchestration_input: u64,
     /// Most recent completion or user message that can supersede an earlier card.
     pub(super) completion_history_after: u64,
     /// Sequence of the newest completion projected from history.
@@ -388,11 +387,8 @@ pub fn dim() -> Style {
 }
 
 impl View {
-    fn has_chat_since_turn_or_completion(&self) -> bool {
-        self.latest_chat_request
-            > self
-                .last_orchestration_input
-                .max(self.latest_completion.unwrap_or(0))
+    fn has_chat_since_completion(&self) -> bool {
+        self.latest_chat_request > self.latest_completion.unwrap_or(0)
     }
 
     pub(super) fn session_action_outcome(&self) -> Option<(&str, &str, super::theme::Tone)> {

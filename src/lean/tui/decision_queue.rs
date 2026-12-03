@@ -2275,13 +2275,110 @@ mod tests {
                     ))
                 );
                 apply_page(&mut app, card_finished.clone());
-                assert_eq!(
-                    completion_result(&app, 4, action),
-                    Some(card_success.clone())
-                );
+                let expected = if recorded_inputs {
+                    card_success.clone()
+                } else {
+                    // The preceding turn's result does not identify which
+                    // inputs it received. The chat input remains possible.
+                    assert_eq!(
+                        app.view.session_action_outcome(),
+                        Some((
+                            "Create PR",
+                            "succeeded: PR #28 opened from the completion",
+                            crate::lean::tui::Tone::Done
+                        ))
+                    );
+                    queued.clone()
+                };
+                assert_eq!(completion_result(&app, 4, action), Some(expected));
             }
             assert_no_dispatch(&updates);
         }
+    }
+
+    #[test]
+    fn chat_arriving_before_an_earlier_turn_queues_can_still_produce_a_pr() {
+        let (mut app, updates) = replay_app();
+        let completion = session_completed(4);
+        apply_page(&mut app, vec![completion.clone()]);
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let mut reply = dispatched(&updates);
+        let Update::SessionAction {
+            completion: 4,
+            action: SessionActionKind::CreatePr,
+            result,
+            ..
+        } = &mut reply
+        else {
+            panic!("expected Create PR on completion 4");
+        };
+        let queued = SessionActionResult::Queued { message: 4 };
+        *result = queued.clone();
+        app.apply_update(reply);
+
+        let chat = |seq, message, text| {
+            event(
+                seq,
+                "message",
+                json!({"seq": message, "author": "user", "text": text}),
+            )
+        };
+        let turn = |seq, kind, id, status| {
+            json!({"seq": seq, "kind": kind, "turn_id": id,
+                "payload": {"role": "orchestrator", "status": status}})
+        };
+        let history = vec![
+            chat(5, 1, "Please summarize the completed work."),
+            // This chat arrives after the earlier turn chose its input and
+            // before that turn's queue event is appended.
+            chat(6, 2, "Please open a PR for the completed branch."),
+            turn(7, "turn_queued", "summary", "running"),
+            turn(8, "turn_started", "summary", "running"),
+            turn(9, "turn_finished", "summary", "done"),
+            event(
+                10,
+                "message",
+                json!({"seq": 3, "author": "orchestrator", "text": "The work is complete."}),
+            ),
+            // The chat turn can choose its input before this card request is
+            // appended, even though its queue event comes later.
+            create_pr_message(11, 4),
+            turn(12, "turn_queued", "chat-pr", "running"),
+            turn(13, "turn_started", "chat-pr", "running"),
+        ];
+        let success = event(
+            14,
+            "session_action_result",
+            json!({"status": "succeeded", "summary": "PR #27 opened from chat"}),
+        );
+        for replay in [false, true] {
+            if replay {
+                switched(&mut app, "session-b");
+                switched(&mut app, "session-a");
+                apply_page(&mut app, vec![completion.clone()]);
+            }
+            apply_page(&mut app, history.clone());
+            assert_eq!(
+                completion_result(&app, 4, SessionActionKind::CreatePr),
+                Some(queued.clone())
+            );
+            apply_page(&mut app, vec![success.clone()]);
+            assert_eq!(
+                completion_result(&app, 4, SessionActionKind::CreatePr),
+                Some(queued.clone())
+            );
+            assert_eq!(
+                app.view.session_action_outcome(),
+                Some((
+                    "Create PR",
+                    "succeeded: PR #27 opened from chat",
+                    crate::lean::tui::Tone::Done
+                ))
+            );
+            assert!(frame_text(&mut app).contains("PR #27 opened from chat"));
+        }
+        assert_no_dispatch(&updates);
     }
 
     #[test]
