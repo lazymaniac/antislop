@@ -111,6 +111,7 @@ mod tests {
             operation_id: operation_id.clone(),
             action: SessionActionKind::CreatePr,
             result: refusal.clone(),
+            delivery_uncertain: false,
         });
 
         app.open("other".into());

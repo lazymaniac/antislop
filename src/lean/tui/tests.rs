@@ -3993,6 +3993,7 @@ fn completion_actions_expire_when_work_continues_and_return_for_the_next_complet
                     completion: 1,
                     operation_id,
                     action: SessionActionKind::ContinueWork,
+                    delivery_uncertain: resumed_by == "failure",
                     result: if resumed_by == "acknowledgement" {
                         SessionActionResult::Queued { message: 7 }
                     } else {

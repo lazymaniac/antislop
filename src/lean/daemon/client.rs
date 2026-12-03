@@ -89,17 +89,44 @@ impl Client {
     pub fn call(&self, request: &Request) -> Result<Value> {
         let result = self.call_once(request);
         match (result, &self.origin) {
-            (Err(error), Some((project, config, state, executable)))
+            (Err(failure), Some((project, config, state, executable)))
                 // State the user deleted stays deleted.
                 if matches!(request, Request::History(crate::lean::daemon::HistoryRequest::Events { .. }) | Request::History(crate::lean::daemon::HistoryRequest::EventsPaged { .. }))
-                    && lost(&error)
+                    && lost(&failure.error)
                     && state.join("core.db").exists()
                     && !state.join("stopped").exists() =>
             {
                 Self::connect(project, config, state, executable)?;
-                self.call_once(request)
+                self.call_once(request).map_err(|failure| failure.error)
             }
-            (result, _) => result,
+            (result, _) => result.map_err(|failure| failure.error),
+        }
+    }
+
+    /// The second return value indicates a missing or invalid acknowledgement
+    /// after the request may have reached the daemon.
+    pub(in crate::lean) fn submit_session_action(
+        &self,
+        conversation: String,
+        action: SessionActionKind,
+    ) -> (SessionActionResult, bool) {
+        let reply = self
+            .call_once(&Request::Session(SessionRequest::SessionAction {
+                conversation,
+                action,
+            }))
+            .and_then(|value| {
+                serde_json::from_value(value)
+                    .map_err(|error| RequestFailure::uncertain(error.into()))
+            });
+        match reply {
+            Ok(result) => (result, false),
+            Err(failure) => (
+                SessionActionResult::Failed {
+                    details: failure.error.to_string(),
+                },
+                failure.delivery_uncertain,
+            ),
         }
     }
 
@@ -116,7 +143,7 @@ impl Client {
         })
     }
 
-    fn call_once(&self, request: &Request) -> Result<Value> {
+    fn call_once(&self, request: &Request) -> std::result::Result<Value, RequestFailure> {
         let mut stream = UnixStream::connect(&self.socket)?;
         let timeout = match request {
             // Accepting/resuming can prepare and revalidate retained Git inputs.
@@ -134,12 +161,40 @@ impl Client {
         crate::transport::write(
             &mut stream,
             &json!({"protocol":PROTOCOL_VERSION,"request":request,"client":self.identity}),
-        )?;
-        let response: Response = crate::transport::read(&mut BufReader::new(stream))?
-            .ok_or_else(|| Error::Invalid(DISCONNECTED.into()))?;
+        )
+        .map_err(RequestFailure::uncertain)?;
+        let response: Response = crate::transport::read(&mut BufReader::new(stream))
+            .map_err(RequestFailure::uncertain)?
+            .ok_or_else(|| RequestFailure::uncertain(Error::Invalid(DISCONNECTED.into())))?;
         match response.error {
-            Some(error) => Err(Error::Invalid(error)),
+            Some(error) => Err(RequestFailure {
+                error: Error::Invalid(error),
+                delivery_uncertain: false,
+            }),
             None => Ok(response.data.unwrap_or_default()),
+        }
+    }
+}
+
+struct RequestFailure {
+    error: Error,
+    delivery_uncertain: bool,
+}
+
+impl RequestFailure {
+    fn uncertain(error: Error) -> Self {
+        Self {
+            error,
+            delivery_uncertain: true,
+        }
+    }
+}
+
+impl From<std::io::Error> for RequestFailure {
+    fn from(error: std::io::Error) -> Self {
+        Self {
+            error: error.into(),
+            delivery_uncertain: false,
         }
     }
 }

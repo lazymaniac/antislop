@@ -84,6 +84,8 @@ pub(super) struct SessionActionSubmission {
     /// Reapply the attempt only after projecting the history it was made on.
     pub(super) after: u64,
     pub(super) result: Option<SessionActionResult>,
+    /// The request may have been accepted even though its reply was lost.
+    pub(super) delivery_uncertain: bool,
 }
 
 /// One decision waiting for the user, with the arrival key that orders it.
@@ -682,6 +684,7 @@ impl super::App {
             operation_id,
             action,
             result,
+            delivery_uncertain,
         } = update
         else {
             unreachable!()
@@ -701,6 +704,7 @@ impl super::App {
             return;
         };
         submission.result = Some(result.clone());
+        submission.delivery_uncertain = delivery_uncertain;
         if conversation == self.conversation && submission.after <= self.view.after {
             self.view
                 .set_local_session_action_result(completion, action, result, submission.after);
@@ -728,8 +732,8 @@ impl super::App {
         }
     }
 
-    /// A persisted outcome supersedes the RPC result for its completion and
-    /// action. Earlier historical outcomes cannot settle a later retry.
+    /// A persisted acceptance or outcome supersedes the RPC reply. Earlier
+    /// history cannot settle a later retry on the same completion and action.
     pub(super) fn retire_session_action(&mut self, completion: u64, action: SessionActionKind) {
         use std::collections::hash_map::Entry;
 
@@ -1118,6 +1122,7 @@ mod tests {
             action: SessionActionKind::ContinueWork,
             operation_id,
             result: SessionActionResult::Failed { details },
+            delivery_uncertain: false,
             ..
         } = &reply
         else {
@@ -1161,6 +1166,7 @@ mod tests {
             operation_id,
             action,
             result: SessionActionResult::Failed { details },
+            delivery_uncertain: false,
         });
         assert!(app.key(key(KeyCode::Enter)));
         assert_eq!(
@@ -1168,6 +1174,55 @@ mod tests {
             Some(SessionActionResult::Queued { message: 0 })
         );
         assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn lost_continue_reply_stays_guarded_until_history_records_acceptance() {
+        let (mut app, updates) = replay_app();
+        let action = SessionActionKind::ContinueWork;
+        let completion = session_completed(4);
+        apply_page(&mut app, vec![completion.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+        let Update::SessionAction {
+            conversation,
+            operation_id,
+            ..
+        } = dispatched(&updates)
+        else {
+            panic!("expected a Continue work attempt");
+        };
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        app.apply_update(Update::SessionAction {
+            conversation: conversation.clone(),
+            completion: 4,
+            operation_id,
+            action,
+            result: SessionActionResult::Failed {
+                details: "the daemon disconnected".into(),
+            },
+            delivery_uncertain: true,
+        });
+        apply_history_page(&mut app, vec![completion], true);
+        apply_page(&mut app, vec![]);
+        assert!(frame_text(&mut app).contains("the daemon disconnected"));
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_no_dispatch(&updates);
+
+        apply_page(
+            &mut app,
+            vec![event(
+                5,
+                "message",
+                json!({"seq": 1, "author": "user", "text": action.request_text()}),
+            )],
+        );
+        assert!(app.decision_queue().is_empty());
+        assert!(!app.session_action_submissions.contains_key(&conversation));
+        assert_eq!(
+            completion_result(&app, 4, action),
+            Some(SessionActionResult::Queued { message: 1 })
+        );
     }
 
     #[test]
@@ -1316,33 +1371,45 @@ mod tests {
             operation_id,
             action,
             result: queued.clone().unwrap(),
+            delivery_uncertain: false,
         });
 
         apply_page(&mut app, vec![older_message.clone(), newer.clone()]);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
-        let reply = dispatched(&updates);
-        assert!(matches!(
-            reply,
-            Update::SessionAction {
-                completion: 7,
-                result: SessionActionResult::Failed { .. },
-                ..
-            }
-        ));
+        let mut reply = dispatched(&updates);
+        let Update::SessionAction {
+            completion: 7,
+            result: SessionActionResult::Failed { .. },
+            delivery_uncertain,
+            ..
+        } = &mut reply
+        else {
+            panic!("expected the newer Create PR attempt");
+        };
+        *delivery_uncertain = true;
         app.apply_update(reply);
         assert!(matches!(
             completion_result(&app, 7, action),
             Some(SessionActionResult::Failed { .. })
         ));
 
-        apply_page(&mut app, vec![newer_message.clone(), success.clone()]);
+        apply_page(&mut app, vec![newer_message.clone()]);
+        assert_eq!(
+            completion_result(&app, 7, action),
+            Some(SessionActionResult::Queued { message: 2 })
+        );
+        assert!(
+            !app.session_action_submissions
+                .contains_key(&app.conversation)
+        );
+
+        apply_page(&mut app, vec![success.clone()]);
         let expected = Some(SessionActionResult::Succeeded {
             summary: "PR #12 opened".into(),
         });
         assert_eq!(completion_result(&app, 4, action), queued);
         assert_eq!(completion_result(&app, 7, action), expected);
-        assert!(!app.session_action_submissions[&app.conversation].contains_key(&7));
 
         switched(&mut app, "session-b");
         switched(&mut app, "session-a");
@@ -1450,6 +1517,7 @@ mod tests {
                 operation_id,
                 action,
                 result: queued.clone(),
+                delivery_uncertain: false,
             });
             let mut first_page = vec![create_pr_message(5, 1)];
             if interrupted {
@@ -1514,8 +1582,9 @@ mod tests {
                     ..
                 }
             ));
-            let mut history = vec![create_pr_message(5, 1)];
+            let mut history = Vec::new();
             if persisted_older_result {
+                history.push(create_pr_message(5, 1));
                 history.push(pr_success());
             }
             history.push(session_completed(7));

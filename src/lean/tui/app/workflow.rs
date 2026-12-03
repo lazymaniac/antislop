@@ -1,5 +1,5 @@
 use super::super::*;
-use crate::lean::daemon::{SessionActionResult, SessionRequest};
+use crate::lean::daemon::SessionActionResult;
 
 impl App {
     pub(in crate::lean::tui) fn select_session_action(&mut self, index: usize) -> bool {
@@ -31,6 +31,12 @@ impl App {
             .or_default()
             .entry(completion)
             .or_default();
+        // An empty history page cannot tell us whether the daemon committed
+        // the request before the acknowledgement was lost.
+        if submissions.iter().any(|item| item.delivery_uncertain) {
+            self.notice = Some("Wait for session history to confirm the previous action.".into());
+            return true;
+        }
         if queued_in_view
             || submissions.iter().any(|item| {
                 item.result
@@ -52,6 +58,7 @@ impl App {
             operation_id: operation_id.clone(),
             after: self.view.after,
             result: None,
+            delivery_uncertain: false,
         });
         self.view.set_local_session_action_result(
             completion,
@@ -63,21 +70,15 @@ impl App {
         let client = self.client.clone();
         let updates = self.updates.clone();
         std::thread::spawn(move || {
-            let result = client
-                .call(&Request::Session(SessionRequest::SessionAction {
-                    conversation: conversation.clone(),
-                    action,
-                }))
-                .and_then(|value| serde_json::from_value(value).map_err(crate::Error::from))
-                .unwrap_or_else(|error| SessionActionResult::Failed {
-                    details: error.to_string(),
-                });
+            let (result, delivery_uncertain) =
+                client.submit_session_action(conversation.clone(), action);
             let _ = updates.send(Update::SessionAction {
                 conversation,
                 completion,
                 operation_id,
                 action,
                 result,
+                delivery_uncertain,
             });
         });
         true

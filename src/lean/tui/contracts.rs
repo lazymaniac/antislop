@@ -17,6 +17,7 @@ pub enum Update {
         operation_id: String,
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
+        delivery_uncertain: bool,
     },
     ResultDocument {
         conversation: String,

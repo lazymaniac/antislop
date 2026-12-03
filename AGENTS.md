@@ -569,10 +569,12 @@ src
      stop(state,force):Result<bool> > stop_client,send_stop
      connect(project,config,state,executable):Result<Self> > prepare_client,reuse_existing,clear_stopped,{spawn,wait_for}_daemon
      call(request):Result<Value> > call_once,lost
+     submit_session_action(conversation,action):(SessionActionResult,bool) > call_once,uncertain
      open_reusable_connection():Result<SessionConnection> > SessionConnection
     SessionConnection(C{reader,identity})
      call(request):Result<Value> > require
-    - daemon_missing,same_{origin,daemon_context},reuse_busy_daemon,busy_notice,wait_{unlocked,unlocked_file}
+    - RequestFailure,daemon_missing,same_{origin,daemon_context},reuse_busy_daemon,busy_notice,wait_{unlocked,unlocked_file}
+    - RequestFailure: from
    config_write
     atomic_config_write(path,text):Result<()> > PreparedConfigWrite.prepare
     cleanup_config_temporaries(path):Result<usize> > config_directory,ConfigDirectoryLease.acquire,config_temporary_prefix,cleanup_temporary,sync_directory_if_changed
@@ -2069,7 +2071,7 @@ src
      option_count():usize > len
     HeadKeys(C{confirm,selection})
     QueueId,Subject(E{Approval,Question,Completion})
-    SessionActionSubmission(C{action,operation_id,after,result})
+    SessionActionSubmission(C{action,operation_id,after,result,delivery_uncertain})
     Submit(E{Idle,Sending,Accepted,Failed})
      operation():Option<&str>
      pending():bool
@@ -2844,7 +2846,7 @@ src
      request(request,done)
      task_row_round(key):Option<u64>
      refetch_stale_details() > schedule_output_document_fetch,details_are_stale,fetch_task
-     select_session_action(index):bool ~80 > active_completion,set_local_session_action_result
+     select_session_action(index):bool ~81 > active_completion,set_local_session_action_result
      handle_plan_action(action) > accept_plan,open_plan_{rejection,comment},submit_plan_review,set_comment
      header_line(width):Line<'static> > header_line_themed
      header_line_themed(width,theme):Line<'static> > header_project_label,decisions_waiting,Theme.chrome,header_status,controls,prepend_header_notice
@@ -3142,7 +3144,6 @@ src
      conversation
       on_interview_question(view,event,payload,key,turn) > as_str,len
       on_message(_view,event,payload,key,turn) > as_str
-      on_message_2(view,event,payload,key,turn) > as_str,message_text,{record_user,record_runtime,record_agent}_message
       on_planning_progress(view,event,payload,key,turn) > as_str
       on_scope_confirmation_requested(view,_event,payload,_key,_turn) > as_str
       on_scope_revision_resolved(view,_event,payload,_key,_turn) ~40 > proposed_tasks,update_contract,TaskRow,proposed_task_meta
@@ -3151,6 +3152,7 @@ src
       on_session_finalizing(view,_event,payload,_key,_turn) > as_str
       on_session_started(view,event,payload,key,turn) > as_str
       on_team_selected(view,_event,payload,_key,_turn) > as_str,Team.parse
+      on_transcript_message(view,event,payload):Option<(u64,SessionActionKind)> > as_str,message_text,{record_user,record_runtime,record_agent}_message
       on_user_decision_requested(view,event,payload,key,turn) > as_str
       on_workflow(view,event,payload,key,turn) > as_str
       - update_user_message_state,append_user_message
@@ -3164,7 +3166,7 @@ src
       on_mail_delivered(view,event,payload,key,turn) > as_str,flatten,remove
       on_mail_rejected(view,payload) > event_text,mark_rejected_messages
      mod
-      apply(view,event):Option<(u64,crate::lean::daemon::SessionActionKind)> > as_str,event_is_visible,on_session_action_result
+      apply(view,event):Option<(u64,crate::lean::daemon::SessionActionKind)> > event_is_visible,on_{session_action_result,transcript_message}
       arrival_seq(view,event):u64
       - graph_{task,updated},task,integration,task_recovery,mail_{message,rejected},comment
      plan
@@ -3504,6 +3506,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 194,722 LOC · input 1,813,719 · output 53,245 tokens · state 3ecf034e82ff · targets AGENTS.md
+· 194,861 LOC · input 1,814,921 · output 53,296 tokens · state a2ee774f30af · targets AGENTS.md
 ```
 <!-- hologram:end -->

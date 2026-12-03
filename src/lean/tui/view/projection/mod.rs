@@ -26,10 +26,11 @@ pub(super) fn apply(
     if kind == "session_action_result" {
         return conversation::on_session_action_result(view, payload);
     }
-    let handler = if kind == "message" && payload["internal"] == true {
+    if kind == "message" && payload["internal"] != true {
+        return conversation::on_transcript_message(view, event, payload);
+    }
+    let handler = if kind == "message" {
         Some(conversation::on_message as Handler)
-    } else if kind == "message" {
-        Some(conversation::on_message_2 as Handler)
     } else {
         HANDLERS
             .iter()

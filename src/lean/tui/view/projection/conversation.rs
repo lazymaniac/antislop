@@ -146,39 +146,48 @@ pub(super) fn on_message(
     {};
 }
 
-pub(super) fn on_message_2(
+pub(super) fn on_transcript_message(
     view: &mut View,
     event: &Value,
     payload: &Value,
-    key: String,
-    turn: &str,
-) {
-    let _ = (event, &key, turn);
+) -> Option<(u64, SessionActionKind)> {
     match payload["author"].as_str().unwrap_or_default() {
         // Shown by their `comment` and `code_review` events.
         "user" if message_text(payload).starts_with(crate::lean::COMMENT_PREFIX) => {}
         "code-review" => {}
-        "user" => record_user_message(view, event, payload),
+        "user" => return record_user_message(view, event, payload),
         "runtime" => record_runtime_message(view),
         ORCHESTRATOR if view.workflow_phase.as_deref() == Some("planning") => {}
         ORCHESTRATOR => record_agent_message(view, event, ORCHESTRATOR, payload),
         _ => {}
-    };
+    }
+    None
 }
 
 fn message_text(payload: &Value) -> String {
     payload["text"].as_str().unwrap_or_default().to_owned()
 }
 
-fn record_user_message(view: &mut View, event: &Value, payload: &Value) {
+fn record_user_message(
+    view: &mut View,
+    event: &Value,
+    payload: &Value,
+) -> Option<(u64, SessionActionKind)> {
     let text = message_text(payload);
     update_user_message_state(view, payload, &text);
     view.completion_history_after = view.completion_history_after.max(view.after);
-    if let Some(action) = SessionActionKind::from_request_text(&text)
-        && let Some(completion) = view.completion_seq(&CompletionTarget::Latest)
-    {
+    // The daemon records a user message before acknowledging a session action.
+    let accepted = SessionActionKind::from_request_text(&text).and_then(|action| {
+        let completion = view.completion_seq(&CompletionTarget::Latest)?;
         view.session_action_origins.insert(action, completion);
-    }
+        let message = payload["seq"].as_u64().filter(|seq| *seq > 0)?;
+        view.set_session_action_result(
+            CompletionTarget::Sequence(completion),
+            action,
+            SessionActionResult::Queued { message },
+        );
+        Some((completion, action))
+    });
     let text = if let Some((heading, answer)) = text.split_once('\n')
         && heading
             .strip_prefix("Interview answer (")
@@ -199,6 +208,7 @@ fn record_user_message(view: &mut View, event: &Value, payload: &Value) {
         kind: "user".into(),
     };
     append_user_message(view, message, text);
+    accepted
 }
 
 fn update_user_message_state(view: &mut View, payload: &Value, text: &str) {
