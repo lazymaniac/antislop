@@ -2109,18 +2109,30 @@ mod tests {
     #[test]
     fn older_acceptance_and_outcome_preserve_the_newer_submission() {
         let action = SessionActionKind::CreatePr;
-        for acknowledgement_first in [true, false] {
+        for (acknowledgement_first, followed_up) in
+            [(true, false), (false, false), (true, true), (false, true)]
+        {
             let (mut app, updates) = replay_app();
             let older = session_completed(4);
             let newer = session_completed(7);
-            let accepted = create_pr_message(8, 2);
-            let success = event(
-                9,
+            let mut action_history = vec![create_pr_message(8, 2)];
+            if followed_up {
+                action_history.push(event(
+                    9,
+                    "message",
+                    json!({"seq": 3, "author": "user", "text": "Which checks passed?"}),
+                ));
+            }
+            let mut started = event(10, "turn_started", json!({"role": "orchestrator"}));
+            started["turn_id"] = json!("create-pr");
+            action_history.push(started);
+            action_history.push(event(
+                11,
                 "session_action_result",
                 json!({
                     "status": "succeeded", "summary": "PR #4 opened"
                 }),
-            );
+            ));
             let confirm = |app: &mut App, completion| {
                 assert!(app.key(key(KeyCode::Char('2'))));
                 assert!(app.key(key(KeyCode::Enter)));
@@ -2151,21 +2163,16 @@ mod tests {
             }
             apply_page(&mut app, vec![newer.clone()]);
             let newer_operation = confirm(&mut app, 7);
-            apply_page(&mut app, vec![accepted.clone(), success.clone()]);
+            apply_page(&mut app, action_history.clone());
             if !acknowledgement_first {
                 assert!(frame_text(&mut app).contains("succeeded: PR #4 opened"));
-                switched(&mut app, "session-b");
-                switched(&mut app, "session-a");
-                apply_page(
-                    &mut app,
-                    vec![
-                        older.clone(),
-                        newer.clone(),
-                        accepted.clone(),
-                        success.clone(),
-                    ],
-                );
-                assert!(frame_text(&mut app).contains("succeeded: PR #4 opened"));
+                if !followed_up {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![older.clone(), newer.clone()]);
+                    apply_page(&mut app, action_history.clone());
+                    assert!(frame_text(&mut app).contains("succeeded: PR #4 opened"));
+                }
                 assert_eq!(
                     completion_result(&app, 4, action),
                     Some(SessionActionResult::Queued { message: 0 })
@@ -2177,7 +2184,11 @@ mod tests {
             let older_success = Some(SessionActionResult::Succeeded {
                 summary: "PR #4 opened".into(),
             });
-            assert_eq!(completion_result(&app, 4, action), older_success);
+            assert_eq!(
+                completion_result(&app, 4, action),
+                older_success,
+                "live result after acknowledgement (acknowledgement_first={acknowledgement_first}, followed_up={followed_up})"
+            );
             assert_eq!(
                 completion_result(&app, 7, action),
                 Some(SessionActionResult::Queued { message: 0 })
@@ -2201,11 +2212,16 @@ mod tests {
 
             switched(&mut app, "session-b");
             switched(&mut app, "session-a");
-            apply_page(&mut app, vec![older, newer, accepted, success]);
+            apply_page(&mut app, vec![older, newer]);
+            apply_page(&mut app, action_history);
             assert_eq!(completion_result(&app, 4, action), older_success);
             assert_eq!(completion_result(&app, 7, action), Some(refusal));
-            assert!(frame_text(&mut app).contains("fixture daemon refused the newer request"));
-            confirm(&mut app, 7);
+            if followed_up {
+                assert!(app.view.active_completion().is_none());
+            } else {
+                assert!(frame_text(&mut app).contains("fixture daemon refused the newer request"));
+                confirm(&mut app, 7);
+            }
             assert!(app.key(key(KeyCode::Enter)));
             assert_no_dispatch(&updates);
         }

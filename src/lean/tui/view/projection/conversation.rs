@@ -229,15 +229,11 @@ pub(in crate::lean::tui) fn session_action_message(
 fn record_completion_continuation(view: &mut View) {
     view.completion_history_after = view.completion_history_after.max(view.after);
     if let Some(completion) = view.latest_completion {
-        let resolved = &view.resolved_action_messages;
-        // Keep queued requests for this card. A turn that has already started
-        // owns its own request snapshot until its result can be attributed.
-        view.session_action_origins.retain(|_, origin| {
-            origin
-                .completion
-                .or_else(|| resolved.get(&origin.message).copied())
-                == Some(completion)
-        });
+        // A follow-up can share a turn with an action request posted after
+        // this completion. A delayed acknowledgement can still tie that
+        // request to an earlier card.
+        view.session_action_origins
+            .retain(|_, origin| origin.requested_at > completion);
     }
 }
 
