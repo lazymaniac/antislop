@@ -288,7 +288,7 @@ fn record_action_message(
             completion,
             action,
             requested_at,
-            message: Some(message),
+            message,
         })
     } else {
         view.deferred_action_messages.insert(
@@ -345,7 +345,7 @@ impl View {
             completion,
             action,
             requested_at: deferred.requested_at,
-            message: Some(message),
+            message,
         })
     }
 }
@@ -520,8 +520,7 @@ pub(super) fn on_session_action_result(
         .get("action")
         .and_then(|value| serde_json::from_value(value.clone()).ok())
         .unwrap_or(SessionActionKind::CreatePr);
-    // A flat PR outcome can follow a cancelled PR turn until another turn
-    // starts or ordinary chat resumes work from a newer completion.
+    // A flat PR outcome can follow a cancelled PR turn through unrelated turns.
     let result_turn = if turn.is_empty() && action == SessionActionKind::CreatePr {
         view.untagged_pr_turn.as_deref().unwrap_or_default()
     } else {
@@ -557,11 +556,14 @@ pub(super) fn on_session_action_result(
     }
     if let Some(completion) = completion {
         view.record_session_action_result(completion, action, result, view.after);
-        return terminal.then_some(SessionActionSettlement {
+        // Fallback placement can display a chat action, but settling a local
+        // submission requires the persisted request that produced the result.
+        let origin = origin.filter(|_| terminal)?;
+        return Some(SessionActionSettlement {
             completion,
             action,
-            requested_at: origin.map_or(view.after, |origin| origin.requested_at),
-            message: origin.map(|origin| origin.message),
+            requested_at: origin.requested_at,
+            message: origin.message,
         });
     }
     if let Some(deferred) =

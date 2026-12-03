@@ -861,7 +861,7 @@ impl super::App {
             .session_action_acknowledgements
             .entry(self.conversation.clone())
             .or_default();
-        let receipt = message.and_then(|number| receipts.get(&number));
+        let receipt = receipts.get(&message);
         let Some(completions) = self.session_action_submissions.get_mut(&self.conversation) else {
             return;
         };
@@ -870,11 +870,12 @@ impl super::App {
             entry.get_mut().retain(|item| {
                 let matches_request = receipt.map_or_else(
                     || {
-                        item.after < requested_at && !matches!(
-                            (&item.result, message),
-                            (Some(SessionActionResult::Queued { message: acknowledged }), Some(persisted))
-                                if *acknowledged != persisted
-                        )
+                        item.after < requested_at
+                            && !matches!(
+                                &item.result,
+                                Some(SessionActionResult::Queued { message: acknowledged })
+                                    if *acknowledged != message
+                            )
                     },
                     |receipt| item.operation_id == receipt.operation_id,
                 );
@@ -884,7 +885,7 @@ impl super::App {
                 settled = Some(item.operation_id.clone());
                 false
             });
-            if let Some((message, operation_id)) = message.zip(settled) {
+            if let Some(operation_id) = settled {
                 receipts.entry(message).or_insert(SessionActionReceipt {
                     completion,
                     operation_id,
@@ -1651,10 +1652,10 @@ mod tests {
     #[test]
     fn late_persisted_pr_success_after_cancellation_preserves_the_newer_request() {
         let action = SessionActionKind::CreatePr;
-        for tagged in [false, true] {
+        for (tagged, accepted) in [(false, false), (false, true), (true, true)] {
             let (mut app, updates) = replay_app();
             let older = session_completed(4);
-            let newer = session_completed(10);
+            let newer = session_completed(11);
             let turn_event = |seq, kind, turn, status| {
                 let mut value = event(seq, kind, json!({"role": "orchestrator", "status": status}));
                 value["turn_id"] = json!(turn);
@@ -1669,36 +1670,47 @@ mod tests {
                     "message",
                     json!({"seq": 2, "author": "user", "text": "Continue work."}),
                 ),
+                turn_event(9, "turn_started", "continued-work", "running"),
+                turn_event(10, "turn_finished", "continued-work", "done"),
                 newer,
             ];
-            let newer_request = create_pr_message(11, 3);
+            let newer_request = create_pr_message(12, 3);
             let mut older_success = event(
-                13,
+                14,
                 "session_action_result",
                 json!({"status": "succeeded", "summary": "PR #4 opened"}),
             );
-            let newer_started = turn_event(12, "turn_started", "newer-pr", "running");
+            let newer_started = turn_event(13, "turn_started", "newer-pr", "running");
             if tagged {
                 older_success["turn_id"] = json!("older-pr");
             }
             let mut newer_success = event(
-                14,
+                15,
                 "session_action_result",
-                json!({"status": "succeeded", "summary": "PR #10 opened"}),
+                json!({"status": "succeeded", "summary": "PR #11 opened"}),
             );
             newer_success["turn_id"] = json!("newer-pr");
 
             apply_page(&mut app, vec![older.clone()]);
-            for completion in [4, 10] {
+            let confirm = |app: &mut App, completion| {
                 assert!(app.key(key(KeyCode::Char('2'))));
                 assert!(app.key(key(KeyCode::Enter)));
-                assert!(matches!(dispatched(&updates), Update::SessionAction {
+                let reply = dispatched(&updates);
+                assert!(matches!(reply, Update::SessionAction {
                     completion: seq, action: SessionActionKind::CreatePr, ..
                 } if seq == completion));
-                if completion == 4 {
-                    apply_page(&mut app, older_work.clone());
-                }
-            }
+                reply
+            };
+            confirm(&mut app, 4);
+            apply_page(&mut app, older_work.clone());
+            let mut reply = Some(confirm(&mut app, 11));
+            let refusal = SessionActionResult::Failed {
+                details: "fixture daemon refused the newer request".into(),
+            };
+            let Some(Update::SessionAction { result, .. }) = &mut reply else {
+                unreachable!("confirmation returned a session action reply");
+            };
+            *result = refusal.clone();
 
             for replay in [false, true] {
                 if replay {
@@ -1707,7 +1719,9 @@ mod tests {
                     apply_page(&mut app, vec![older.clone()]);
                     apply_page(&mut app, older_work.clone());
                 }
-                apply_page(&mut app, vec![newer_request.clone()]);
+                if accepted {
+                    apply_page(&mut app, vec![newer_request.clone()]);
+                }
                 if tagged {
                     apply_page(&mut app, vec![newer_started.clone()]);
                 }
@@ -1717,22 +1731,42 @@ mod tests {
                     Some(SessionActionResult::Succeeded {
                         summary: "PR #4 opened".into(),
                     }),
-                    "tagged={tagged}, replay={replay}"
+                    "tagged={tagged}, accepted={accepted}, replay={replay}"
                 );
+                let expected = match (accepted, replay) {
+                    (true, _) => SessionActionResult::Queued { message: 3 },
+                    (false, false) => SessionActionResult::Queued { message: 0 },
+                    (false, true) => refusal.clone(),
+                };
                 assert_eq!(
-                    completion_result(&app, 10, action),
-                    Some(SessionActionResult::Queued { message: 3 }),
-                    "tagged={tagged}, replay={replay}"
+                    completion_result(&app, 11, action),
+                    Some(expected),
+                    "tagged={tagged}, accepted={accepted}, replay={replay}"
                 );
+                if !accepted {
+                    if let Some(reply) = reply.take() {
+                        assert!(app.key(key(KeyCode::Enter)));
+                        assert_no_dispatch(&updates);
+                        app.apply_update(reply);
+                    }
+                    assert_eq!(completion_result(&app, 11, action), Some(refusal.clone()));
+                    assert!(
+                        frame_text(&mut app).contains("fixture daemon refused the newer request")
+                    );
+                }
                 if tagged {
                     apply_page(&mut app, vec![newer_success.clone()]);
                     assert_eq!(
-                        completion_result(&app, 10, action),
+                        completion_result(&app, 11, action),
                         Some(SessionActionResult::Succeeded {
-                            summary: "PR #10 opened".into(),
+                            summary: "PR #11 opened".into(),
                         })
                     );
                 }
+            }
+            if !accepted {
+                confirm(&mut app, 11);
+                assert!(app.key(key(KeyCode::Enter)));
             }
             assert_no_dispatch(&updates);
         }

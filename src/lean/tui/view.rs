@@ -93,7 +93,7 @@ pub(super) struct SessionActionSettlement {
     pub completion: u64,
     pub action: crate::lean::daemon::SessionActionKind,
     pub requested_at: u64,
-    pub message: Option<u64>,
+    pub message: u64,
 }
 
 #[derive(Debug)]

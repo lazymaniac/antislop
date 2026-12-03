@@ -52,10 +52,13 @@ pub(super) fn on_turn_started(
     ) && let Some(completion) = view.latest_completion
         && !turn.is_empty()
     {
-        view.untagged_pr_turn = view
+        // A cancelled PR can still report a result while unrelated work runs.
+        if view
             .session_action_origins
             .contains_key(&SessionActionKind::CreatePr)
-            .then(|| turn.to_owned());
+        {
+            view.untagged_pr_turn = Some(turn.to_owned());
+        }
         view.session_action_turns.insert(
             turn.to_owned(),
             SessionActionTurn {
