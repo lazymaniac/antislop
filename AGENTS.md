@@ -642,6 +642,8 @@ src
       ConversationRequest: operation():Option<(&str,&str,&'static str)> ~45
      session
       SessionActionKind(E{CreatePr,MergeWithMain,ContinueWork})
+       request_text():&'static str
+       from_request_text(text):Option<Self>
       SessionActionResult(E{Queued,Succeeded,Failed,MissingInputs})
       - nonempty_text,nonempty_inputs×0
     wire_serde_impl
@@ -2023,7 +2025,7 @@ src
      selected_files():Vec<String>
      draw(frame) ~131 > Theme.from_env,centered,title,borders,selected_files,theme.wrap
    contracts
-    ConversationState(C{input,editor,sending,pending_send,send_request_id,failed_send,{sending,pending}_comment,comment_request_id,failed_comment,comment_{drafts,draft_cursors},selected,relations,offset,details,diff,plan_view,scroll,{task,diff}_request_id,navigation,graph_{scope,visibility_exception,collapsed,grouping},{details_scroll,workbench,details_query}_memory,graph_viewport,flow_editor,recovery_consent,graph_link_source})
+    ConversationState(C{input,editor,sending,pending_send,send_request_id,failed_send,{sending,pending}_comment,comment_request_id,failed_comment,comment_{drafts,draft_cursors},selected,relations,offset,details,diff,plan_view,scroll,{task,diff}_request_id,navigation,graph_{scope,visibility_exception,collapsed,grouping},{details_scroll,workbench,details_query}_memory,graph_viewport,flow_editor,recovery_consent,graph_link_source,completion_history_after})
      capture(app):Self
      restore(app) > restore_{composer,navigation,overlays,requests}
      - capture_{composer,navigation,overlays,requests}
@@ -2842,7 +2844,7 @@ src
      request(request,done)
      task_row_round(key):Option<u64>
      refetch_stale_details() > schedule_output_document_fetch,details_are_stale,fetch_task
-     select_session_action(index):bool ~69 > active_completion,set_session_action_result
+     select_session_action(index):bool ~78 > active_completion,set_session_action_result
      handle_plan_action(action) > accept_plan,open_plan_{rejection,comment},submit_plan_review,set_comment
      header_line(width):Line<'static> > header_line_themed
      header_line_themed(width,theme):Line<'static> > header_project_label,decisions_waiting,Theme.chrome,header_status,controls,prepend_header_notice
@@ -3144,7 +3146,7 @@ src
       on_planning_progress(view,event,payload,key,turn) > as_str
       on_scope_confirmation_requested(view,_event,payload,_key,_turn) > as_str
       on_scope_revision_resolved(view,_event,payload,_key,_turn) ~40 > proposed_tasks,update_contract,TaskRow,proposed_task_meta
-      on_session_action_result(view,payload):Option<(u64,crate::lean::daemon::SessionActionKind)>
+      on_session_action_result(view,payload):Option<(u64,SessionActionKind)> > remove
       on_session_completed(view,event,payload,_key,_turn) > as_str,arrival_seq,CompletionActionState
       on_session_finalizing(view,_event,payload,_key,_turn) > as_str
       on_session_started(view,event,payload,key,turn) > as_str
@@ -3193,7 +3195,7 @@ src
    view.rs
     dim():Style > Theme.from_env
     CompletionActionState(C{kind,result})
-    CompletionTarget(E{Sequence,Awaiting})
+    CompletionTarget(E{Sequence,Latest})
     Entry(C{style,text})
     MessageEntry(C{id,sent_at,sender,target,text,state,kind})
     PanelFocus(E{Chat,Graph})
@@ -3204,7 +3206,7 @@ src
     TaskRow(C{id,uuid,title,summary,reviewer_summary,section,kind,goal,depends_on,parallel_with,change_kind,focus,risks,status,round,activity,reason,revision_token,effect,effect_cut,obligations,integration})
     TranscriptCard(E{Message,Plan,System,Comment,Completion})
      sent_at():Option<i64>
-    View(C{team,team_{reason,recommended},plan_head_revision,task_meta,workflow_{phase,sent_at},session_{branch,time},interview_question,scope_confirmation_summary,user_decision,requirements_{summary,progress},latest_user_message,comment_scopes,layout_revision,{check,task_check}_events,transcript,tasks,plan,plan_{doc,preview},activity,idle,after,event_created_ms,agents,links,mailbox,comments,comment_progress,reviews,audit_error,paused,autonomous,approvals,messages,cards,pending_scope_revision,{plan,conversation}_revision_token,roles,comment_turns,mail,task_rows})
+    View(C{team,team_{reason,recommended},plan_head_revision,task_meta,workflow_{phase,sent_at},session_{branch,time},interview_question,scope_confirmation_summary,user_decision,requirements_{summary,progress},latest_user_message,completion_history_after,session_action_origins,comment_scopes,layout_revision,{check,task_check}_events,transcript,tasks,plan,plan_{doc,preview},activity,idle,after,event_created_ms,agents,links,mailbox,comments,comment_progress,reviews,audit_error,paused,autonomous,approvals,messages,cards,pending_scope_revision,{plan,conversation}_revision_token,roles,comment_turns,mail,task_rows})
      set_session_action_result(target,action,result):bool > completion_target_index
      apply(event) > project_event
      project_event(event):Option<(u64,crate::lean::daemon::SessionActionKind)>
@@ -3501,6 +3503,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 194,224 LOC · input 1,809,244 · output 53,169 tokens · state 692078b70ba2 · targets AGENTS.md
+· 194,349 LOC · input 1,810,284 · output 53,203 tokens · state a7e712b38304 · targets AGENTS.md
 ```
 <!-- hologram:end -->

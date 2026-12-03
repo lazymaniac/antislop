@@ -913,6 +913,18 @@ mod tests {
         )
     }
 
+    fn create_pr_message(event_seq: u64, message_seq: u64) -> Value {
+        event(
+            event_seq,
+            "message",
+            json!({
+                "seq": message_seq,
+                "author": "user",
+                "text": "Continue this completed session by creating a pull request for its preserved branch."
+            }),
+        )
+    }
+
     #[test]
     fn approval_submission_survives_switch_during_replay() {
         let (mut app, updates) = replay_app();
@@ -1112,16 +1124,57 @@ mod tests {
     }
 
     #[test]
+    fn replay_cannot_confirm_a_superseded_completion() {
+        let (mut app, updates) = replay_app();
+        let action = SessionActionKind::CreatePr;
+        let older = session_completed(4);
+        let resumed = event(5, "message", json!({"author": "user", "text": "Continue"}));
+        let newer = session_completed(7);
+        apply_page(
+            &mut app,
+            vec![older.clone(), resumed.clone(), newer.clone()],
+        );
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let reply = dispatched(&updates);
+        assert!(matches!(reply, Update::SessionAction { completion: 7, .. }));
+
+        for _ in 0..2 {
+            switched(&mut app, "session-b");
+            switched(&mut app, "session-a");
+            apply_page(&mut app, vec![older.clone()]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_eq!(completion_result(&app, 4, action), None);
+            assert_no_dispatch(&updates);
+        }
+
+        apply_page(&mut app, vec![resumed, newer]);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_no_dispatch(&updates);
+        assert_eq!(
+            completion_result(&app, 7, action),
+            Some(SessionActionResult::Queued { message: 0 })
+        );
+        app.apply_update(reply);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert!(matches!(
+            dispatched(&updates),
+            Update::SessionAction {
+                completion: 7,
+                action: SessionActionKind::CreatePr,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn persisted_completion_success_wins_over_transport_failure_in_view_and_replay() {
         let action = SessionActionKind::CreatePr;
         let success = Some(SessionActionResult::Succeeded {
             summary: "PR #12 opened".into(),
         });
-        let message = event(
-            5,
-            "message",
-            json!({"author": "user", "text": "Create a pull request"}),
-        );
+        let message = create_pr_message(5, 1);
         let flat_result = event(
             6,
             "session_action_result",
@@ -1185,6 +1238,75 @@ mod tests {
     }
 
     #[test]
+    fn persisted_success_follows_the_newer_action_after_its_transport_failure() {
+        let (mut app, updates) = replay_app();
+        let action = SessionActionKind::CreatePr;
+        let older = session_completed(4);
+        let older_message = create_pr_message(5, 1);
+        let newer = session_completed(7);
+        let newer_message = create_pr_message(8, 2);
+        let success = event(
+            9,
+            "session_action_result",
+            json!({"status": "succeeded", "summary": "PR #12 opened"}),
+        );
+        apply_page(&mut app, vec![older.clone()]);
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let Update::SessionAction {
+            conversation,
+            operation_id,
+            completion: 4,
+            ..
+        } = dispatched(&updates)
+        else {
+            panic!("expected confirmation on completion 4");
+        };
+        let queued = Some(SessionActionResult::Queued { message: 1 });
+        app.apply_update(Update::SessionAction {
+            conversation,
+            completion: 4,
+            operation_id,
+            action,
+            result: queued.clone().unwrap(),
+        });
+
+        apply_page(&mut app, vec![older_message.clone(), newer.clone()]);
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let reply = dispatched(&updates);
+        assert!(matches!(
+            reply,
+            Update::SessionAction {
+                completion: 7,
+                result: SessionActionResult::Failed { .. },
+                ..
+            }
+        ));
+        app.apply_update(reply);
+        assert!(matches!(
+            completion_result(&app, 7, action),
+            Some(SessionActionResult::Failed { .. })
+        ));
+
+        apply_page(&mut app, vec![newer_message.clone(), success.clone()]);
+        let expected = Some(SessionActionResult::Succeeded {
+            summary: "PR #12 opened".into(),
+        });
+        assert_eq!(completion_result(&app, 4, action), queued);
+        assert_eq!(completion_result(&app, 7, action), expected);
+        assert!(!app.session_action_submissions[&app.conversation].contains_key(&7));
+
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_page(&mut app, vec![older, older_message, newer, newer_message]);
+        apply_page(&mut app, vec![success]);
+        assert_eq!(completion_result(&app, 4, action), queued);
+        assert_eq!(completion_result(&app, 7, action), expected);
+        assert_no_dispatch(&updates);
+    }
+
+    #[test]
     fn delayed_reply_for_older_completion_preserves_newer_cards_queued_action() {
         for persisted_older_result in [false, true] {
             let (mut app, updates) = replay_app();
@@ -1201,11 +1323,7 @@ mod tests {
                     ..
                 }
             ));
-            let mut history = vec![event(
-                5,
-                "message",
-                json!({"author": "user", "text": "Create a pull request"}),
-            )];
+            let mut history = vec![create_pr_message(5, 1)];
             if persisted_older_result {
                 history.push(pr_success());
             }
@@ -1461,11 +1579,7 @@ mod tests {
         );
         // The daemon's own route posts the action as a user message, and a card
         // the user has written to is no longer offered for a choice.
-        app.view.apply(&event(
-            5,
-            "message",
-            json!({"author": "user", "text": "Create a pull request for this session"}),
-        ));
+        app.view.apply(&create_pr_message(5, 1));
         assert!(
             app.decision_queue().is_empty(),
             "the completion left the queue the moment its action was sent"
@@ -1518,11 +1632,7 @@ mod tests {
             app.select_session_action(1),
             "Create PR was confirmed on the first completion"
         );
-        app.view.apply(&event(
-            5,
-            "message",
-            json!({"author": "user", "text": "Create a pull request for this session"}),
-        ));
+        app.view.apply(&create_pr_message(5, 1));
         // The session completed again while that action was still running, so a
         // newer card is queued now and never had an action sent from it.
         app.view.apply(&session_completed(9));

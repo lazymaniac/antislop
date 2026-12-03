@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::daemon::{SessionActionKind, SessionActionResult};
 use serde_json::Value;
 
 pub(super) fn on_user_decision_requested(
@@ -172,6 +173,12 @@ fn message_text(payload: &Value) -> String {
 fn record_user_message(view: &mut View, event: &Value, payload: &Value) {
     let text = message_text(payload);
     update_user_message_state(view, payload, &text);
+    view.completion_history_after = view.completion_history_after.max(view.after);
+    if let Some(action) = SessionActionKind::from_request_text(&text)
+        && let Some(completion) = view.completion_seq(&CompletionTarget::Latest)
+    {
+        view.session_action_origins.insert(action, completion);
+    }
     let text = if let Some((heading, answer)) = text.split_once('\n')
         && heading
             .strip_prefix("Interview answer (")
@@ -327,15 +334,17 @@ pub(super) fn on_session_completed(
         .as_str()
         .map(clean_line)
         .unwrap_or_else(|| "Summary unavailable: completion event did not include one.".into());
+    let seq = arrival_seq(view, event);
+    view.completion_history_after = view.completion_history_after.max(seq);
     view.cards.push(TranscriptCard::Completion {
         sent_at: view.event_created_ms,
-        seq: arrival_seq(view, event),
+        seq,
         branch,
         summary,
         actions: [
-            crate::lean::daemon::SessionActionKind::ContinueWork,
-            crate::lean::daemon::SessionActionKind::CreatePr,
-            crate::lean::daemon::SessionActionKind::MergeWithMain,
+            SessionActionKind::ContinueWork,
+            SessionActionKind::CreatePr,
+            SessionActionKind::MergeWithMain,
         ]
         .into_iter()
         .map(|kind| CompletionActionState { kind, result: None })
@@ -348,25 +357,30 @@ pub(super) fn on_session_completed(
 pub(super) fn on_session_action_result(
     view: &mut View,
     payload: &Value,
-) -> Option<(u64, crate::lean::daemon::SessionActionKind)> {
+) -> Option<(u64, SessionActionKind)> {
     let result_value = payload.get("result").unwrap_or(payload);
-    let result =
-        serde_json::from_value::<crate::lean::daemon::SessionActionResult>(result_value.clone())
-            .unwrap_or_else(|error| crate::lean::daemon::SessionActionResult::Failed {
-                details: format!("Invalid session_action_result {result_value}: {error}"),
-            });
+    let result = serde_json::from_value::<SessionActionResult>(result_value.clone())
+        .unwrap_or_else(|error| SessionActionResult::Failed {
+            details: format!("Invalid session_action_result {result_value}: {error}"),
+        });
     // The PR tool persists a flat result without an action field. Its
     // identity is independent of which option the user currently highlights.
     let action = payload
         .get("action")
         .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .unwrap_or(crate::lean::daemon::SessionActionKind::CreatePr);
-    let completion = view.completion_seq(&CompletionTarget::Awaiting(action))?;
-    let terminal = !matches!(
-        result,
-        crate::lean::daemon::SessionActionResult::Queued { .. }
-    );
+        .unwrap_or(SessionActionKind::CreatePr);
+    // The request is part of history even if its RPC reply was lost.
+    // Tool calls with no recorded request use the preceding completion.
+    let completion = view
+        .session_action_origins
+        .get(&action)
+        .copied()
+        .or_else(|| view.completion_seq(&CompletionTarget::Latest))?;
+    let terminal = !matches!(result, SessionActionResult::Queued { .. });
     view.set_session_action_result(CompletionTarget::Sequence(completion), action, result);
+    if terminal {
+        view.session_action_origins.remove(&action);
+    }
     terminal.then_some((completion, action))
 }
 

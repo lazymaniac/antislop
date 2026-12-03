@@ -2,12 +2,34 @@ use serde::{Deserialize, Serialize};
 
 /// A user-selected next step for a completed session. The orchestrator owns
 /// the work; this request only hands the selection back to that conversation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionActionKind {
     CreatePr,
     MergeWithMain,
     ContinueWork,
+}
+
+impl SessionActionKind {
+    pub(in crate::lean) fn request_text(self) -> &'static str {
+        match self {
+            Self::CreatePr => {
+                "Continue this completed session by creating a pull request for its preserved branch."
+            }
+            Self::MergeWithMain => {
+                "Continue this completed session by merging its preserved branch with main."
+            }
+            Self::ContinueWork => {
+                "Continue work in this session, preserving its branch and prior results."
+            }
+        }
+    }
+
+    pub(in crate::lean) fn from_request_text(text: &str) -> Option<Self> {
+        [Self::CreatePr, Self::MergeWithMain, Self::ContinueWork]
+            .into_iter()
+            .find(|action| action.request_text() == text)
+    }
 }
 
 /// Outcomes an orchestrator may report for a selected session action.

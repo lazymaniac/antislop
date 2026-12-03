@@ -37,18 +37,7 @@ fn session_action(context: &Context<'_>, request: Request) -> Result<Route> {
                 |row| row.get(0),
             )?;
             require(completed, "session actions require a completed session")?;
-            let text = match action {
-                crate::lean::daemon::SessionActionKind::CreatePr => {
-                    "Continue this completed session by creating a pull request for its preserved branch."
-                }
-                crate::lean::daemon::SessionActionKind::MergeWithMain => {
-                    "Continue this completed session by merging its preserved branch with main."
-                }
-                crate::lean::daemon::SessionActionKind::ContinueWork => {
-                    "Continue work in this session, preserving its branch and prior results."
-                }
-            };
-            let message = core.store.add_message(&conversation, "user", text)?;
+            let message = core.store.add_message(&conversation, "user", action.request_text())?;
             core.wake(&conversation);
             Ok(json!(crate::lean::daemon::SessionActionResult::Queued {
                 message: message.seq,

@@ -11,6 +11,15 @@ impl App {
             return false;
         };
         let completion = *seq;
+        if self
+            .conversation_states
+            .get(&self.conversation)
+            .is_some_and(|state| completion < state.completion_history_after)
+        {
+            self.notice =
+                Some("Wait for session history to catch up before choosing an action.".into());
+            return true;
+        }
         let queued_in_view = actions
             .iter()
             .any(|entry| matches!(entry.result, Some(SessionActionResult::Queued { .. })));

@@ -348,6 +348,8 @@ pub struct ConversationState {
     pub flow_editor: Option<flow_editor::FlowEditor>,
     pub recovery_consent: Option<consent::RecoveryConsent>,
     pub graph_link_source: Option<String>,
+    /// Latest event known to supersede an earlier completion card.
+    pub(super) completion_history_after: u64,
 }
 
 impl ConversationState {
@@ -403,6 +405,11 @@ impl ConversationState {
         self.details_scroll_memory = app.details_scroll_memory.clone();
         self.details_query_memory = app.details_query_memory.clone();
         self.workbench_memory = app.workbench_memory.clone();
+        let previous = app.conversation_states.get(&app.conversation);
+        self.completion_history_after = app
+            .view
+            .completion_history_after
+            .max(previous.map_or(0, |state| state.completion_history_after));
     }
 
     pub(super) fn restore(&self, app: &mut App) {

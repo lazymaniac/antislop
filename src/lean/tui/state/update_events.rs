@@ -129,11 +129,6 @@ impl App {
             {
                 self.retire_decision(&conversation, QueueId::Approval(request.to_owned()));
             }
-            if event["kind"] == "session_action_result" {
-                // A completion earlier in this page may supply the queued
-                // marker used to associate the persisted result with its card.
-                self.restore_session_action_status();
-            }
             let previous_question = self.view.interview_question.as_ref().map(|(seq, _)| *seq);
             if let Some((completion, action)) = self.view.project_event(event) {
                 self.retire_session_action(completion, action);

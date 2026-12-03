@@ -68,21 +68,15 @@ pub struct CompletionActionState {
     pub result: Option<crate::lean::daemon::SessionActionResult>,
 }
 
-/// Which completion card a session action's result belongs to. The daemon's
-/// `session_action_result` event names the action but never the completion it
-/// was taken on, and the frontend's own record of a choice names the
-/// completion but has to be re-applied to a rebuilt transcript, so the two
-/// callers cannot resolve the card the same way.
+/// A completion card in the projected transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionTarget {
     /// The card queued at this arrival sequence, and no other: a record of a
     /// choice knows which completion the user acted on, and its result must
     /// not follow onto work the user has moved past.
     Sequence(u64),
-    /// The newest card still carrying the confirm's queued marker for this
-    /// action, or the newest completion card when no card carries one. What an
-    /// event arriving in sequence order describes.
-    Awaiting(crate::lean::daemon::SessionActionKind),
+    /// The newest completion preceding the event being projected.
+    Latest,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -251,6 +245,10 @@ pub struct View {
     pub requirements_summary: String,
     pub requirements_progress: Option<(bool, String)>,
     latest_user_message: u64,
+    /// Most recent completion or user message that can supersede an earlier card.
+    pub(super) completion_history_after: u64,
+    /// Originating completion of the latest persisted request for each action.
+    session_action_origins: HashMap<crate::lean::daemon::SessionActionKind, u64>,
     pub comment_scopes: HashMap<u64, (Option<u64>, Option<String>)>,
     /// Local projection revision; repeated frames do not rebuild graph layout.
     pub layout_revision: u64,
