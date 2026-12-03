@@ -43,6 +43,12 @@ pub(in crate::lean::tui) enum Submit {
         operation_id: String,
         answer: String,
     },
+    /// The daemon may have accepted the answer before the reply was lost.
+    AwaitingResolution {
+        operation_id: String,
+        answer: String,
+        error: String,
+    },
     Failed {
         operation_id: String,
         answer: String,
@@ -58,20 +64,23 @@ impl Submit {
             Self::Idle => None,
             Self::Sending { operation_id, .. }
             | Self::Accepted { operation_id, .. }
+            | Self::AwaitingResolution { operation_id, .. }
             | Self::Failed { operation_id, .. } => Some(operation_id),
         }
     }
 
-    /// Whether an answer is in flight or accepted and waiting to resolve, so
-    /// another submit would be a second answer to the same decision.
+    /// Whether an answer has been sent and may still resolve the decision.
     pub(in crate::lean::tui) fn pending(&self) -> bool {
-        matches!(self, Self::Sending { .. } | Self::Accepted { .. })
+        matches!(
+            self,
+            Self::Sending { .. } | Self::Accepted { .. } | Self::AwaitingResolution { .. }
+        )
     }
 
-    /// Raw failure a retry has to resolve.
+    /// Raw daemon or transport error for the last answer.
     pub(in crate::lean::tui) fn error(&self) -> Option<&str> {
         match self {
-            Self::Failed { error, .. } => Some(error),
+            Self::Failed { error, .. } | Self::AwaitingResolution { error, .. } => Some(error),
             _ => None,
         }
     }
@@ -600,22 +609,18 @@ impl super::App {
         let updates = self.updates.clone();
         let choice = choice.to_owned();
         std::thread::spawn(move || {
-            let result = client
-                .call(&crate::lean::daemon::Request::Conversation(
-                    crate::lean::daemon::ConversationRequest::AnswerApproval {
-                        conversation: conversation.clone(),
-                        operation_id: Some(operation_id.clone()),
-                        request: request.clone(),
-                        choice: choice.clone(),
-                    },
-                ))
-                .map(|_| ())
-                .map_err(|error| error.to_string());
+            let (result, delivery_uncertain) = client.submit_approval_answer(
+                conversation.clone(),
+                request.clone(),
+                operation_id.clone(),
+                choice,
+            );
             let _ = updates.send(crate::lean::tui::Update::ApprovalResult {
                 conversation,
                 request,
                 operation_id,
                 result,
+                delivery_uncertain,
             });
         });
     }
@@ -630,6 +635,7 @@ impl super::App {
             request,
             operation_id,
             result,
+            delivery_uncertain,
         } = update
         else {
             unreachable!()
@@ -651,8 +657,11 @@ impl super::App {
                 operation_id,
                 answer,
             },
-            // The daemon's own words stay attached to the decision, which is
-            // still queued: the head carries them until an answer lands.
+            Err(error) if delivery_uncertain => Submit::AwaitingResolution {
+                operation_id,
+                answer,
+                error,
+            },
             Err(error) => Submit::Failed {
                 operation_id,
                 answer,
@@ -984,6 +993,7 @@ mod tests {
             request,
             operation_id: operation_id.clone(),
             result: Ok(()),
+            delivery_uncertain: false,
         });
         assert_eq!(app.submission(&head), Submit::Idle);
         switched(&mut app, "session-a");
@@ -997,6 +1007,69 @@ mod tests {
         );
         assert!(app.key(key(KeyCode::Enter)));
         assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn lost_approval_acknowledgement_keeps_replayed_answer_pending() {
+        use crate::lean::daemon::{Client, socket};
+        use std::{io::BufReader, os::unix::net::UnixListener};
+
+        let state = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(socket(state.path())).unwrap();
+        let daemon = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            // Read the answer without acknowledging it, as when a daemon
+            // disconnects after committing the answer.
+            crate::transport::read::<Value>(&mut BufReader::new(stream))
+                .unwrap()
+                .unwrap()
+        });
+        let (mut app, updates) = App::test_app_with_client(Client::at(state.path()));
+        app.conversation = "session-a".into();
+        app.set_focus(Focus::Chat);
+        let approval = approval_requested(4, "cli", "user", "Allow?");
+        let head = QueueId::Approval("cli".into());
+        apply_page(&mut app, vec![approval.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+
+        let reply = dispatched(&updates);
+        let Update::ApprovalResult {
+            operation_id,
+            result: Err(error),
+            delivery_uncertain: true,
+            ..
+        } = &reply
+        else {
+            panic!("the lost reply did not preserve delivery uncertainty");
+        };
+        let request = daemon.join().unwrap();
+        assert_eq!(request["request"]["op"], "answer_approval");
+        assert_eq!(request["request"]["operation_id"], operation_id.as_str());
+        assert_eq!(request["request"]["choice"], "allow");
+
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_page(&mut app, vec![approval]);
+        let pending = Submit::AwaitingResolution {
+            operation_id: operation_id.clone(),
+            answer: "allow".into(),
+            error: error.clone(),
+        };
+        app.apply_update(reply);
+        assert_eq!(app.submission(&head), pending);
+        assert!(frame_text(&mut app).contains("the daemon disconnected"));
+        for code in [KeyCode::Enter, KeyCode::Char('2'), KeyCode::Enter] {
+            assert!(app.key(key(code)));
+        }
+        assert_eq!(app.submission(&head), pending);
+        assert_no_dispatch(&updates);
+
+        apply_page(
+            &mut app,
+            vec![event(5, "approval_resolved", json!({"request": "cli"}))],
+        );
+        assert_eq!(app.submission(&head), Submit::Idle);
+        assert!(app.decision_queue().is_empty());
     }
 
     #[test]
@@ -1035,6 +1108,7 @@ mod tests {
             request: request.clone(),
             operation_id: operation_id.clone(),
             result: Err(refusal.into()),
+            delivery_uncertain: false,
         });
         apply_page(&mut app, vec![approval]);
         assert!(frame_text(&mut app).contains(refusal));
@@ -1095,6 +1169,7 @@ mod tests {
             request,
             operation_id,
             result: Ok(()),
+            delivery_uncertain: false,
         });
         apply_page(&mut app, vec![resolved.clone()]);
         assert_eq!(app.submission(&head), Submit::Idle);
@@ -1788,6 +1863,7 @@ mod tests {
             request: "cli".into(),
             operation_id: "older-operation".into(),
             result: Err("a late reply for another submit".into()),
+            delivery_uncertain: false,
         });
         assert!(
             matches!(app.decision_submissions[&key], Submit::Sending { .. }),
@@ -1801,6 +1877,7 @@ mod tests {
             request: "cli".into(),
             operation_id: operation_id.clone(),
             result: Err("another conversation's dialog failed".into()),
+            delivery_uncertain: false,
         });
         assert!(
             matches!(app.decision_submissions[&key], Submit::Sending { .. }),
@@ -1818,6 +1895,7 @@ mod tests {
             request: "cli".into(),
             operation_id,
             result: Err("raw daemon error".into()),
+            delivery_uncertain: false,
         });
         let Submit::Failed { answer, error, .. } = &app.decision_submissions[&key] else {
             panic!("the raw failure stays visible with the decision");

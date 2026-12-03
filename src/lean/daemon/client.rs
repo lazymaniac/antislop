@@ -130,6 +130,28 @@ impl Client {
         }
     }
 
+    /// Keep delivery certainty when the approval reply is lost.
+    pub(in crate::lean) fn submit_approval_answer(
+        &self,
+        conversation: String,
+        request: String,
+        operation_id: String,
+        choice: String,
+    ) -> (std::result::Result<(), String>, bool) {
+        let reply = self.call_once(&Request::Conversation(
+            ConversationRequest::AnswerApproval {
+                conversation,
+                request,
+                operation_id: Some(operation_id),
+                choice,
+            },
+        ));
+        match reply {
+            Ok(_) => (Ok(()), false),
+            Err(failure) => (Err(failure.error.to_string()), failure.delivery_uncertain),
+        }
+    }
+
     /// Opens one authenticated connection for a sequence of bounded session
     /// reads. Every request still carries this client's identity and is
     /// authorized by the daemon independently.

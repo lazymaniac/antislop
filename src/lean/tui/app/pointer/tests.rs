@@ -88,6 +88,7 @@ fn a_second_confirm_must_not_post_a_second_answer() {
         request: "early".into(),
         operation_id: operation_id.clone(),
         result: Ok(()),
+        delivery_uncertain: false,
     });
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let area = terminal.get_frame().area();
@@ -161,6 +162,7 @@ fn check_approval_choice_after_refusal(raise_while_sending: bool) {
         request: "early".into(),
         operation_id,
         result: Err("the daemon refused the answer".into()),
+        delivery_uncertain: false,
     });
     assert_eq!(
         app.submission(&head).error(),

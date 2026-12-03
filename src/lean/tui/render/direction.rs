@@ -1174,7 +1174,8 @@ mod tests {
             conversation: app.conversation.clone(),
             request: "run".into(),
             operation_id: operation,
-            result: Err("socket closed".into()),
+            result: Err("the daemon refused the answer".into()),
+            delivery_uncertain: false,
         });
         // The decision stays at the head while its answer waits, which is what
         // gives the dock a head to carry those words on.
@@ -1182,13 +1183,13 @@ mod tests {
         let head = Head::docked(&app).expect("the dialog still waits at the head");
         assert_eq!(
             head.failure.as_deref(),
-            Some("socket closed"),
+            Some("the daemon refused the answer"),
             "the raw failure is what the head has to carry"
         );
         let theme = Theme::from_env();
         let screen = painted(&draw(&mut app, 100, 30, &theme));
         assert!(
-            screen.contains("socket closed"),
+            screen.contains("the daemon refused the answer"),
             "the status line hid the daemon's own reason: {screen:?}"
         );
         assert!(

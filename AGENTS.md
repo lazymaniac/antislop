@@ -570,6 +570,7 @@ src
      connect(project,config,state,executable):Result<Self> > prepare_client,reuse_existing,clear_stopped,{spawn,wait_for}_daemon
      call(request):Result<Value> > call_once,lost
      submit_session_action(conversation,action):(SessionActionResult,bool) > call_once,uncertain
+     submit_approval_answer(conversation,request,operation_id,choice):(std::result::Result<(),String>,bool) > call_once
      open_reusable_connection():Result<SessionConnection> > SessionConnection
     SessionConnection(C{reader,identity})
      call(request):Result<Value> > require
@@ -2073,11 +2074,11 @@ src
     HeadKeys(C{confirm,selection})
     QueueId,Subject(E{Approval,Question,Completion})
     SessionActionSubmission(C{action,operation_id,after,result,delivery_uncertain})
-    Submit(E{Idle,Sending,Accepted,Failed})
+    Submit(E{Idle,Sending,Accepted,AwaitingResolution,Failed})
      operation():Option<&str>
      pending():bool
      error():Option<&str>
-    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; decisions_waiting_text(waiting):String; live_question():Option<&interview::Form>; submission(id):Submit; retire_decision(conversation,id) > remove; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,raise}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) ~43 > submission; apply_approval_result(update); completion_heads_the_queue():bool > decision_queue; apply_session_action_result(update) > set_local_session_action_result; restore_session_action_status() > set_local_session_action_result; retire_session_action(completion,action) > remove
+    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; decisions_waiting_text(waiting):String; live_question():Option<&interview::Form>; submission(id):Submit; retire_decision(conversation,id) > remove; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,raise}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) > submission; apply_approval_result(update) ~41; completion_heads_the_queue():bool > decision_queue; apply_session_action_result(update) > set_local_session_action_result; restore_session_action_status() > set_local_session_action_result; retire_session_action(completion,action) > remove
     = NONE
     - Confirmation,HeadSnapshot
     - HeadSnapshot: confirmable,stepped,named
@@ -3507,6 +3508,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 194,873 LOC · input 1,815,066 · output 53,301 tokens · state b72e12275646 · targets AGENTS.md
+· 194,977 LOC · input 1,816,019 · output 53,336 tokens · state 72c756d3c763 · targets AGENTS.md
 ```
 <!-- hologram:end -->

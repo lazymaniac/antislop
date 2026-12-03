@@ -55,6 +55,7 @@ pub enum Update {
         request: String,
         operation_id: String,
         result: std::result::Result<(), String>,
+        delivery_uncertain: bool,
     },
     AgentMessage {
         conversation: String,
