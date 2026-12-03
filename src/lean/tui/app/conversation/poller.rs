@@ -85,7 +85,6 @@ impl Poller {
         if bound_advanced {
             updates.push(Update::HistoryBound {
                 conversation: self.conversation.clone(),
-                generation: self.generation,
                 through: cursor.latest_seq,
             });
         }
@@ -179,6 +178,15 @@ mod tests {
         assert_eq!(app.view.history_pending_through, 0);
         app.open(conversation.clone());
         app.set_focus(Focus::Chat);
+        app.apply_update(Update::Events {
+            conversation: conversation.clone(),
+            generation: initial.generation,
+            events: vec![completion(99)],
+            history_pending: false,
+            idle: true,
+            observer: false,
+        });
+        assert_eq!(app.view.after, 0, "old generation projected a stale page");
         let mut replay = poller(&app);
         cursor = HistoryCursor::default();
         apply(
@@ -194,7 +202,6 @@ mod tests {
         );
         app.apply_update(Update::HistoryBound {
             conversation: conversation.clone(),
-            generation: initial.generation,
             through: 6,
         });
         assert_eq!(app.view.history_pending_through, 6);

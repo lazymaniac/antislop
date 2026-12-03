@@ -102,7 +102,6 @@ impl App {
             Update::HistoryBound {
                 conversation,
                 through,
-                ..
             } => {
                 // This conversation-level evidence outlives the poller that
                 // received it. The page itself still belongs to its generation.

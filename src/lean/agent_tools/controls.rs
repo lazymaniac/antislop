@@ -39,7 +39,7 @@ impl Core {
                     &required_text(args, "resolution")?,
                 )
             }
-            "create_session_pr" => self.create_session_pr_with(conversation, turn, "gh"),
+            "create_session_pr" => self.create_session_pr(conversation),
             _ => Err(Error::Invalid(format!("unknown agent tool {tool}"))),
         }
     }
@@ -293,31 +293,30 @@ impl Core {
         })
     }
 
-    pub(super) fn create_session_pr_with(
-        &self,
-        conversation: &str,
-        turn: &str,
-        gh: &str,
-    ) -> Result<Value> {
+    fn create_session_pr(&self, conversation: &str) -> Result<Value> {
+        self.create_session_pr_with(conversation, "gh")
+    }
+
+    pub(super) fn create_session_pr_with(&self, conversation: &str, gh: &str) -> Result<Value> {
         let completion: Option<String> = self.store.db().query_row(
             "SELECT payload FROM events WHERE conversation_id=?1 AND kind='session_completed' ORDER BY seq DESC LIMIT 1",
             [conversation], |row| row.get(0),
         ).optional()?;
         let Some(payload) = completion else {
-            return self.session_pr_result(conversation, turn, serde_json::json!({"status":"missing_inputs","inputs":["completed session branch"]}));
+            return self.session_pr_result(conversation, serde_json::json!({"status":"missing_inputs","inputs":["completed session branch"]}));
         };
         let payload: Value = serde_json::from_str(&payload)?;
         let branch = payload["branch"]
             .as_str()
             .filter(|branch| !branch.trim().is_empty());
         let Some(branch) = branch else {
-            return self.session_pr_result(conversation, turn, serde_json::json!({"status":"missing_inputs","inputs":["completed session branch"]}));
+            return self.session_pr_result(conversation, serde_json::json!({"status":"missing_inputs","inputs":["completed session branch"]}));
         };
         let summary = payload["summary"]
             .as_str()
             .filter(|summary| !summary.trim().is_empty());
         let Some(summary) = summary else {
-            return self.session_pr_result(conversation, turn, serde_json::json!({"status":"missing_inputs","inputs":["completed session summary"]}));
+            return self.session_pr_result(conversation, serde_json::json!({"status":"missing_inputs","inputs":["completed session summary"]}));
         };
         let title = format!("Session changes: {branch}");
         let body = format!(
@@ -331,7 +330,7 @@ impl Core {
         let project = std::path::PathBuf::from(project);
         let checkout = match tempfile::tempdir() {
             Ok(directory) => directory,
-            Err(error) => return self.session_pr_result(conversation, turn, serde_json::json!({"status":"failed","details":format!("failed to allocate isolated PR checkout: {error}")})),
+            Err(error) => return self.session_pr_result(conversation, serde_json::json!({"status":"failed","details":format!("failed to allocate isolated PR checkout: {error}")})),
         };
         let checkout_path = checkout.path().join("session");
         let prepare = std::process::Command::new("git")
@@ -346,8 +345,8 @@ impl Core {
             .output();
         match prepare {
             Ok(output) if output.status.success() => {}
-            Ok(output) => return self.session_pr_result(conversation, turn, serde_json::json!({"status":"failed","details":format!("git worktree add for completed branch {branch} exited {}: {}{}", output.status, String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))})),
-            Err(error) => return self.session_pr_result(conversation, turn, serde_json::json!({"status":"failed","details":format!("failed to run git worktree add for completed branch {branch}: {error}")})),
+            Ok(output) => return self.session_pr_result(conversation, serde_json::json!({"status":"failed","details":format!("git worktree add for completed branch {branch} exited {}: {}{}", output.status, String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))})),
+            Err(error) => return self.session_pr_result(conversation, serde_json::json!({"status":"failed","details":format!("failed to run git worktree add for completed branch {branch}: {error}")})),
         }
         let output = std::process::Command::new(gh)
             .args([
@@ -385,17 +384,12 @@ impl Core {
             }
         };
         drop(checkout);
-        self.session_pr_result(conversation, turn, result)
+        self.session_pr_result(conversation, result)
     }
 
-    fn session_pr_result(&self, conversation: &str, turn: &str, result: Value) -> Result<Value> {
-        self.store.append_event(
-            conversation,
-            Some(turn),
-            None,
-            "session_action_result",
-            &result,
-        )?;
+    fn session_pr_result(&self, conversation: &str, result: Value) -> Result<Value> {
+        self.store
+            .append_event(conversation, None, None, "session_action_result", &result)?;
         Ok(result)
     }
 }

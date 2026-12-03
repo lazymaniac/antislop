@@ -79,7 +79,6 @@ pub enum Update {
     },
     HistoryBound {
         conversation: String,
-        generation: u64,
         through: u64,
     },
     Conversation(String),
