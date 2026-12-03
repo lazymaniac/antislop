@@ -249,6 +249,8 @@ pub struct View {
     pub(super) history_pending: bool,
     /// Most recent completion or user message that can supersede an earlier card.
     pub(super) completion_history_after: u64,
+    /// Sequence of the newest completion projected from history.
+    latest_completion: Option<u64>,
     /// Originating completion of the latest persisted request for each action.
     session_action_origins: HashMap<crate::lean::daemon::SessionActionKind, u64>,
     /// Sequence of the latest persisted action result on each completion.

@@ -176,7 +176,7 @@ fn record_user_message(
     let text = message_text(payload);
     update_user_message_state(view, payload, &text);
     view.completion_history_after = view.completion_history_after.max(view.after);
-    let completion = view.completion_seq(&CompletionTarget::Latest);
+    let completion = view.latest_completion;
     if let Some(completion) = completion {
         // A message after a newer completion starts work from that card. A
         // prior action can still finish after a completion without a message.
@@ -353,6 +353,7 @@ pub(super) fn on_session_completed(
         .unwrap_or_else(|| "Summary unavailable: completion event did not include one.".into());
     let seq = arrival_seq(view, event);
     view.completion_history_after = view.completion_history_after.max(seq);
+    view.latest_completion = Some(seq);
     view.cards.push(TranscriptCard::Completion {
         sent_at: view.event_created_ms,
         seq,
