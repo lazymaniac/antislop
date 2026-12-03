@@ -1658,16 +1658,20 @@ mod tests {
     }
 
     #[test]
-    fn late_persisted_pr_success_after_cancellation_preserves_the_newer_request() {
+    fn late_persisted_pr_success_after_provider_exit_preserves_the_newer_request() {
         let action = SessionActionKind::CreatePr;
-        for (tagged, accepted, chat, started) in [
+        let scenarios = [
             (false, false, false, false),
             (false, false, false, true),
             (false, false, true, false),
             (false, false, true, true),
             (false, true, false, false),
             (true, true, false, true),
-        ] {
+        ];
+        for (older_status, (tagged, accepted, chat, started)) in ["cancelled", "failed"]
+            .into_iter()
+            .flat_map(|status| scenarios.map(|scenario| (status, scenario)))
+        {
             let (mut app, updates) = replay_app();
             let older = session_completed(4);
             let newer = session_completed(11);
@@ -1679,7 +1683,7 @@ mod tests {
             let older_work = vec![
                 create_pr_message(5, 1),
                 turn_event(6, "turn_started", "older-pr", "running"),
-                turn_event(7, "turn_finished", "older-pr", "cancelled"),
+                turn_event(7, "turn_finished", "older-pr", older_status),
                 event(
                     8,
                     "message",
@@ -1760,10 +1764,18 @@ mod tests {
                 assert_eq!(
                     completion_result(&app, 4, action),
                     Some(older_result),
-                    "tagged={tagged}, accepted={accepted}, chat={chat}, started={started}, replay={replay}"
+                    "older={older_status}, tagged={tagged}, accepted={accepted}, chat={chat}, started={started}, replay={replay}"
                 );
                 assert!(transcript_text(&mut app).contains("PR #4 opened"));
                 if ambiguous {
+                    assert_eq!(
+                        app.view.session_action_outcome(),
+                        Some((
+                            "Create PR",
+                            "succeeded: PR #4 opened",
+                            crate::lean::tui::Tone::Done
+                        ))
+                    );
                     assert!(frame_text(&mut app).contains("PR #4 opened"));
                 }
                 let expected = match (accepted, replay) {
@@ -1774,7 +1786,7 @@ mod tests {
                 assert_eq!(
                     completion_result(&app, 11, action),
                     Some(expected),
-                    "tagged={tagged}, accepted={accepted}, chat={chat}, replay={replay}"
+                    "older={older_status}, tagged={tagged}, accepted={accepted}, chat={chat}, replay={replay}"
                 );
                 if !accepted {
                     if let Some(reply) = reply.take() {

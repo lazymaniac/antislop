@@ -157,14 +157,13 @@ pub(super) fn on_turn_finished(
 }
 
 fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn: &str) {
-    if payload["status"] != "cancelled" {
+    let status = payload["status"].as_str();
+    // A daemon-side PR call can outlive a provider failure or cancellation.
+    if !matches!(status, Some("cancelled" | "failed")) {
         view.untagged_pr_turns.remove(turn);
     }
     if matches!(key, ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR)
-        && matches!(
-            payload["status"].as_str(),
-            Some("cancelled" | "interrupted")
-        )
+        && matches!(status, Some("cancelled" | "interrupted"))
         && let Some(work) = view.session_action_turns.get(turn)
     {
         // Expire only the requests observed by the interrupted turn.
