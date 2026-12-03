@@ -864,8 +864,8 @@ fn persisted_success_follows_the_newer_action_after_its_transport_failure() {
     let newer = session_completed(7);
     let newer_message = create_pr_message(8, 2);
     let older_started = action_turn(6, "turn_started", "older-pr", &[1]);
-    let mut older_interrupted = event(9, "turn_finished", json!({"status": "interrupted"}));
-    older_interrupted["turn_id"] = json!("older-pr");
+    let older_exited = json!({"seq": 9, "kind": "turn_finished", "turn_id": "older-pr",
+        "payload": {"role": "orchestrator", "status": "failed", "prompt_bytes": null}});
     let latest = session_completed(10);
     let success = event(
         11,
@@ -926,7 +926,7 @@ fn persisted_success_follows_the_newer_action_after_its_transport_failure() {
 
     apply_page(
         &mut app,
-        vec![older_interrupted.clone(), latest.clone(), success.clone()],
+        vec![older_exited.clone(), latest.clone(), success.clone()],
     );
     let expected = Some(SessionActionResult::Succeeded {
         summary: "PR #12 opened".into(),
@@ -941,7 +941,7 @@ fn persisted_success_follows_the_newer_action_after_its_transport_failure() {
         &mut app,
         vec![older, older_message, older_started, newer, newer_message],
     );
-    apply_page(&mut app, vec![older_interrupted, latest, success]);
+    apply_page(&mut app, vec![older_exited, latest, success]);
     assert_eq!(completion_result(&app, 4, action), queued);
     assert_eq!(completion_result(&app, 7, action), expected);
     assert_eq!(completion_result(&app, 10, action), None);
@@ -1024,6 +1024,287 @@ fn sole_pr_request_settles_after_legacy_start_or_interrupted_restart() {
 }
 
 #[test]
+fn unrelated_failed_turn_does_not_mask_a_successful_flat_pr_result() {
+    let action = SessionActionKind::CreatePr;
+    let completion = session_completed(4);
+    let turn = |seq, kind, id, fields: Value| {
+        let mut payload = fields;
+        payload["role"] = json!("orchestrator");
+        payload["provider"] = json!("codex");
+        let mut entry = event(seq, kind, payload);
+        entry["turn_id"] = json!(id);
+        entry
+    };
+    let success = SessionActionResult::Succeeded {
+        summary: "PR #12 opened".into(),
+    };
+    let result = event(9, "session_action_result", json!(success));
+    for (scenario, prior_exit, status, prompt_bytes, ambiguous) in [
+        ("sole PR turn", None, "failed", None, false),
+        (
+            "failed before prompt",
+            Some(3),
+            "failed",
+            Some(Value::Null),
+            false,
+        ),
+        (
+            "admitted before first completion",
+            Some(3),
+            "failed",
+            Some(json!(100)),
+            true,
+        ),
+        (
+            "legacy finish without prompt metadata",
+            Some(3),
+            "failed",
+            None,
+            true,
+        ),
+        (
+            "daemon interrupted before the card turn",
+            Some(3),
+            "interrupted",
+            None,
+            false,
+        ),
+        (
+            "provider exited after completion",
+            Some(5),
+            "failed",
+            Some(json!(100)),
+            true,
+        ),
+        (
+            "provider finished normally",
+            Some(5),
+            "done",
+            Some(json!(100)),
+            true,
+        ),
+    ] {
+        let (mut app, updates) = replay_app();
+        let mut prior = vec![completion.clone()];
+        if let Some(exit) = prior_exit {
+            let mut finish = match status {
+                "done" => json!({"status": status, "answer_bytes": 100}),
+                "interrupted" => {
+                    json!({"status": status, "error": "the daemon stopped while this turn ran"})
+                }
+                _ => json!({"status": status, "error": "provider failed"}),
+            };
+            if let Some(prompt_bytes) = prompt_bytes {
+                finish["prompt_bytes"] = prompt_bytes;
+            }
+            prior.extend([
+                turn(1, "turn_queued", "earlier", json!({})),
+                turn(2, "turn_started", "earlier", json!({"comments": []})),
+                turn(exit, "turn_finished", "earlier", finish),
+            ]);
+            prior.sort_by_key(|event| event["seq"].as_u64());
+        }
+        apply_page(&mut app, prior.clone());
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let mut reply = dispatched(&updates);
+        let Update::SessionAction {
+            result: reply_result,
+            delivery_uncertain,
+            ..
+        } = &mut reply
+        else {
+            panic!("expected a Create PR dispatch");
+        };
+        *reply_result = SessionActionResult::Failed {
+            details: "acknowledgement lost".into(),
+        };
+        *delivery_uncertain = true;
+        app.apply_update(reply);
+
+        let request_and_turn = vec![
+            create_pr_message(6, 1),
+            turn(7, "turn_queued", "card-pr", json!({})),
+            turn(8, "turn_started", "card-pr", json!({"comments": []})),
+        ];
+        let queued = SessionActionResult::Queued { message: 1 };
+        for replay in [false, true] {
+            if replay {
+                switched(&mut app, "session-b");
+                switched(&mut app, "session-a");
+                apply_history_page(&mut app, prior.clone(), true);
+            }
+            apply_history_page(&mut app, request_and_turn.clone(), replay);
+            assert_eq!(completion_result(&app, 4, action), Some(queued.clone()));
+            apply_history_page(&mut app, vec![result.clone()], replay);
+            let expected = if ambiguous { &queued } else { &success };
+            assert_eq!(
+                completion_result(&app, 4, action).as_ref(),
+                Some(expected),
+                "{scenario}, replay={replay}"
+            );
+            assert_eq!(
+                app.view.session_action_outcome(),
+                ambiguous.then_some((
+                    "Create PR",
+                    "succeeded: PR #12 opened",
+                    crate::lean::tui::Tone::Done
+                )),
+                "{scenario}, replay={replay}"
+            );
+            if ambiguous {
+                assert!(frame_text(&mut app).contains("PR #12 opened"));
+                assert!(
+                    app.session_action_submissions[&app.conversation][&4][0].delivery_uncertain
+                );
+                if replay {
+                    // Finish loading history before testing the submission guard.
+                    apply_page(&mut app, vec![event(10, "notice", json!({}))]);
+                }
+                assert!(!app.history_replay_pending());
+                assert!(app.key(key(KeyCode::Char('2'))));
+                assert!(app.key(key(KeyCode::Enter)));
+                assert_no_dispatch(&updates);
+            }
+        }
+    }
+}
+
+#[test]
+fn first_flat_pr_result_leaves_a_concurrent_call_eligible_after_cancellation() {
+    for (completion, newer_started) in [(10, true), (4, false)] {
+        assert_late_flat_pr_result_preserves_newer_request(completion, newer_started);
+    }
+}
+
+fn assert_late_flat_pr_result_preserves_newer_request(completion: u64, newer_started: bool) {
+    let (mut app, updates) = replay_app();
+    let action = SessionActionKind::CreatePr;
+    let turn = |seq, kind, id, fields: Value| {
+        let mut payload = fields;
+        payload["role"] = json!("orchestrator");
+        payload["provider"] = json!("codex");
+        let mut entry = event(seq, kind, payload);
+        entry["turn_id"] = json!(id);
+        entry
+    };
+    let older = session_completed(4);
+    let first = if completion == 4 {
+        SessionActionResult::Failed {
+            details: "PR creation failed".into(),
+        }
+    } else {
+        SessionActionResult::Succeeded {
+            summary: "PR #4 opened".into(),
+        }
+    };
+    let mut older_work = vec![
+        create_pr_message(5, 1),
+        turn(6, "turn_queued", "older-pr", json!({})),
+        turn(7, "turn_started", "older-pr", json!({"comments": []})),
+        event(8, "session_action_result", json!(first)),
+        turn(
+            9,
+            "turn_finished",
+            "older-pr",
+            json!({"status": "cancelled", "prompt_bytes": 100, "error": "cancelled"}),
+        ),
+    ];
+    if completion != 4 {
+        older_work.push(session_completed(completion));
+    }
+    let mut newer_work = vec![create_pr_message(11, 2)];
+    if newer_started {
+        newer_work.extend([
+            turn(12, "turn_queued", "newer-pr", json!({})),
+            turn(13, "turn_started", "newer-pr", json!({"comments": []})),
+        ]);
+    }
+    let second = event(
+        14,
+        "session_action_result",
+        json!({"status": "succeeded", "summary": "PR #5 opened"}),
+    );
+    apply_page(&mut app, vec![older.clone()]);
+    apply_page(&mut app, older_work.clone());
+    assert_eq!(completion_result(&app, 4, action), Some(first.clone()));
+    assert!(app.view.session_action_outcome().is_none());
+    if completion != 4 {
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let mut reply = dispatched(&updates);
+        let Update::SessionAction {
+            completion: confirmed,
+            result,
+            delivery_uncertain,
+            ..
+        } = &mut reply
+        else {
+            panic!("expected confirmation on completion {completion}");
+        };
+        assert_eq!(*confirmed, completion);
+        *result = SessionActionResult::Failed {
+            details: "acknowledgement lost".into(),
+        };
+        *delivery_uncertain = true;
+        app.apply_update(reply);
+    }
+
+    for replay in [false, true] {
+        if replay {
+            switched(&mut app, "session-b");
+            switched(&mut app, "session-a");
+            apply_history_page(&mut app, vec![older.clone()], true);
+            apply_history_page(&mut app, older_work.clone(), true);
+        }
+        apply_history_page(&mut app, newer_work.clone(), replay);
+        let queued = Some(SessionActionResult::Queued { message: 2 });
+        assert_eq!(completion_result(&app, completion, action), queued);
+        apply_history_page(&mut app, vec![second.clone()], replay);
+        if completion != 4 {
+            assert_eq!(completion_result(&app, 4, action), Some(first.clone()));
+        }
+        assert_eq!(
+            completion_result(&app, completion, action),
+            queued,
+            "completion={completion}, replay={replay}"
+        );
+        assert!(matches!(
+            app.view
+                .completion_for(&view::CompletionTarget::Sequence(completion)),
+            Some(view::TranscriptCard::Completion { latest_result: Some(summary), .. })
+                if summary == "Action queued for the existing session orchestrator."
+        ));
+        assert_eq!(
+            app.view.session_action_outcome(),
+            Some((
+                "Create PR",
+                "succeeded: PR #5 opened",
+                crate::lean::tui::Tone::Done
+            ))
+        );
+        assert!(frame_text(&mut app).contains("PR #5 opened"));
+        if completion != 4 {
+            assert!(
+                app.session_action_submissions[&app.conversation][&completion][0]
+                    .delivery_uncertain
+            );
+        }
+        if replay {
+            apply_page(&mut app, vec![event(15, "notice", json!({}))]);
+        }
+        assert!(!app.history_replay_pending());
+        if completion != 4 {
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+        } else {
+            assert!(app.view.active_completion().is_none());
+        }
+        assert_no_dispatch(&updates);
+    }
+}
+
+#[test]
 fn late_persisted_pr_success_after_provider_exit_preserves_the_newer_request() {
     let action = SessionActionKind::CreatePr;
     let scenarios = [
@@ -1055,8 +1336,6 @@ fn late_persisted_pr_success_after_provider_exit_preserves_the_newer_request() {
                 "message",
                 json!({"seq": 2, "author": "user", "text": "Continue work."}),
             ),
-            turn_event(9, "turn_started", "continued-work", "running"),
-            turn_event(10, "turn_finished", "continued-work", "done"),
             newer,
         ];
         let newer_request = create_pr_message(12, 3);
@@ -1608,7 +1887,7 @@ fn card_pr_result_settles_after_a_previously_answered_and_resolved_comment() {
             true,
             false,
         ),
-        ("done", Some(11), json!({}), false, false, true),
+        ("done", Some(11), json!({}), false, false, false),
         ("done", None, json!({}), false, true, false),
         ("done", Some(14), json!({}), false, true, false),
         ("interrupted", Some(11), json!({}), false, true, false),
@@ -1674,7 +1953,12 @@ fn card_pr_result_settles_after_a_previously_answered_and_resolved_comment() {
                 turn(16, "turn_started", "card-pr", json!({})),
             ]);
         }
-        result_page.push(event(17, "session_action_result", json!(success)));
+        let mut result = event(17, "session_action_result", json!(success));
+        if card_turn {
+            // The earlier comment turn can still produce an untagged result.
+            result["turn_id"] = json!("card-pr");
+        }
+        result_page.push(result);
 
         apply_page(&mut app, vec![completion.clone()]);
         apply_page(&mut app, prior.clone());
@@ -1788,9 +2072,9 @@ fn older_action_failure_stays_on_its_row_after_replaying_pr_success() {
 fn persisted_pr_success_uses_the_current_completion_after_an_abandoned_request() {
     let action = SessionActionKind::CreatePr;
     for (finish, requested_in_chat) in [
-        (Some("interrupted"), false),
+        (Some("failed"), false),
         (None, true),
-        (Some("interrupted"), true),
+        (Some("failed"), true),
         (Some("cancelled"), true),
     ] {
         let (mut app, updates) = replay_app();
@@ -1822,6 +2106,9 @@ fn persisted_pr_success_uses_the_current_completion_after_an_abandoned_request()
             first_page.push(action_turn(6, "turn_started", "create-pr", &[1]));
             let mut finished = event(7, "turn_finished", json!({"status": status}));
             finished["turn_id"] = json!("create-pr");
+            if status == "failed" {
+                finished["payload"]["prompt_bytes"] = Value::Null;
+            }
             first_page.push(finished);
         }
         first_page.push(newer);
@@ -2071,11 +2358,8 @@ fn foreign_request_before_ack_does_not_reassign_local_pr() {
     let local = vec![
         create_pr_message(9, 2),
         action_turn(10, "turn_started", "local", &[2]),
-        event(
-            11,
-            "session_action_result",
-            json!({"status": "succeeded", "summary": "PR #42 opened"}),
-        ),
+        json!({"seq": 11, "kind": "session_action_result", "turn_id": "local",
+            "payload": {"status": "succeeded", "summary": "PR #42 opened"}}),
     ];
     for (lost_reply, reply_before_outcome, replay_before_reply) in [
         (false, true, false),

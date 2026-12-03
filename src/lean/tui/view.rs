@@ -9,7 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Clear, Paragraph};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 mod comments;
@@ -79,17 +79,43 @@ struct SessionActionOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActionRequestState {
     Pending,
-    Interrupted,
+    Interrupted { since: u64 },
     Handled,
+}
+
+#[derive(Debug)]
+struct ActionTurnInputs {
+    captured_at: u64,
+    recorded: Option<HashSet<u64>>,
+}
+
+impl ActionTurnInputs {
+    fn contains(&self, origin: &SessionActionOrigin, completion: Option<u64>) -> bool {
+        if origin.requested_at > self.captured_at {
+            return false;
+        }
+        if let Some(messages) = &self.recorded {
+            return messages.contains(&origin.message);
+        }
+        match origin.state {
+            ActionRequestState::Pending => true,
+            ActionRequestState::Interrupted { since } => {
+                // The request may still have been pending at capture time.
+                since > self.captured_at || origin.requested_at > completion.unwrap_or(0)
+            }
+            ActionRequestState::Handled => false,
+        }
+    }
 }
 
 #[derive(Debug)]
 struct SessionActionTurn {
     completion: Option<u64>,
     queued_at: u64,
-    requests: HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>,
-    // A legacy turn could have been woken by chat before a card request arrived.
-    competing_input: bool,
+    // Per action, retain a unique origin or the fact that attribution is ambiguous.
+    requests: HashMap<crate::lean::daemon::SessionActionKind, Result<SessionActionOrigin, ()>>,
+    // Membership is needed only until the turn finishes updating request states.
+    inputs: Option<ActionTurnInputs>,
     comment_inputs: Vec<u64>,
 }
 
@@ -116,7 +142,8 @@ impl CommentInput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActionResultSource {
     Local,
-    PersistedRequest,
+    /// The request event sequence, when the result can be tied to a message.
+    PersistedRequest(Option<u64>),
     PersistedFallback,
 }
 
@@ -337,8 +364,10 @@ pub struct View {
     nonblocking_action_messages: std::collections::HashSet<String>,
     /// Completion context and possible action inputs at the start of each turn.
     session_action_turns: HashMap<String, SessionActionTurn>,
-    /// Turns that could still produce a legacy PR result without a turn id.
+    /// Started turns that may have admitted a PR call with an untagged result.
     untagged_pr_turns: std::collections::HashSet<String>,
+    /// Daemon interruption awaiting the start of a fresh turn.
+    pr_turn_interruption: Option<u64>,
     /// Transcript position of the latest result shown at session level.
     session_action_outcome: Option<usize>,
     /// Sequence of the latest persisted action result on each completion.
@@ -460,8 +489,9 @@ impl View {
             action,
             result,
             self.after,
-            ActionResultSource::PersistedRequest,
+            ActionResultSource::PersistedRequest(None),
         )
+        .is_ok()
     }
 
     pub(super) fn set_local_session_action_result(
@@ -471,7 +501,7 @@ impl View {
         result: crate::lean::daemon::SessionActionResult,
         submitted_after: u64,
     ) {
-        self.update_session_action_result(
+        let _ = self.update_session_action_result(
             CompletionTarget::Sequence(completion),
             action,
             result,
@@ -487,14 +517,14 @@ impl View {
         result: crate::lean::daemon::SessionActionResult,
         at: u64,
         source: ActionResultSource,
-    ) {
+    ) -> Result<(), crate::lean::daemon::SessionActionResult> {
         self.update_session_action_result(
             CompletionTarget::Sequence(completion),
             action,
             result,
             at,
             source,
-        );
+        )
     }
 
     fn update_session_action_result(
@@ -504,9 +534,9 @@ impl View {
         result: crate::lean::daemon::SessionActionResult,
         at: u64,
         source: ActionResultSource,
-    ) -> bool {
+    ) -> Result<(), crate::lean::daemon::SessionActionResult> {
         let Some(index) = self.completion_target_index(&target) else {
-            return false;
+            return Err(result);
         };
         let Some(TranscriptCard::Completion {
             seq,
@@ -516,19 +546,25 @@ impl View {
             ..
         }) = self.cards.get_mut(index)
         else {
-            return false;
+            return Err(result);
         };
         let Some(index) = actions.iter().position(|entry| entry.kind == action) else {
-            return false;
+            return Err(result);
         };
         let entry = &mut actions[index];
         let persisted = source != ActionResultSource::Local;
         let prior = self.persisted_action_seqs.get(&(*seq, action)).copied();
+        if let ActionResultSource::PersistedRequest(Some(requested_at)) = source
+            && let Some((_, ActionResultSource::PersistedRequest(Some(displayed_at)))) = prior
+            && displayed_at > requested_at
+        {
+            return Err(result);
+        }
         if prior.is_some_and(|(seq, prior)| {
-            seq > at && (persisted || prior == ActionResultSource::PersistedRequest)
+            seq > at && (persisted || matches!(prior, ActionResultSource::PersistedRequest(_)))
         }) || (!persisted && entry.result.as_ref() == Some(&result))
         {
-            return true;
+            return Ok(());
         }
         if persisted {
             self.persisted_action_seqs
@@ -573,7 +609,7 @@ impl View {
         if let Some(displaced) = displaced {
             self.show_session_action_result(action, &displaced);
         }
-        true
+        Ok(())
     }
 
     pub fn apply(&mut self, event: &Value) {
@@ -725,6 +761,142 @@ mod tests {
             .iter()
             .find(|action| action.kind == kind)
             .and_then(|action| action.result.clone())
+    }
+
+    #[test]
+    fn completion_turn_snapshots_do_not_duplicate_pending_requests() {
+        use crate::lean::daemon::SessionActionKind::{ContinueWork, CreatePr};
+
+        for count in [128, 256, 512] {
+            let mut view = View::default();
+            view.apply(&event(
+                1,
+                None,
+                "session_completed",
+                json!({"summary": "Finished"}),
+            ));
+            view.apply(&event(
+                2,
+                None,
+                "message",
+                json!({
+                    "author": "user", "seq": 1, "text": "A separate user question"
+                }),
+            ));
+            for message in 2..count + 2 {
+                view.apply(&event(
+                    message + 1,
+                    None,
+                    "message",
+                    json!({
+                        "author": "user", "seq": message, "text": ContinueWork.request_text()
+                    }),
+                ));
+            }
+            for _ in 0..count {
+                let turn = format!("t{}", view.after);
+                for (kind, fields) in [
+                    (
+                        "turn_queued",
+                        json!({"role": "orchestrator", "provider": "codex"}),
+                    ),
+                    (
+                        "turn_started",
+                        json!({"role": "orchestrator", "provider": "codex", "comments": []}),
+                    ),
+                    (
+                        "turn_finished",
+                        json!({"role": "orchestrator", "status": "done", "prompt_bytes": 100}),
+                    ),
+                ] {
+                    view.apply(&event(view.after + 1, Some(&turn), kind, fields));
+                }
+            }
+            let snapshots = view.session_action_turns.values();
+            let retained_entries = snapshots
+                .clone()
+                .map(|turn| turn.requests.len())
+                .sum::<usize>();
+            let origin_copies = snapshots
+                .flat_map(|turn| turn.requests.values())
+                .filter(|origin| origin.is_ok())
+                .count();
+            let pr_candidates = view.untagged_pr_turns.len();
+            println!(
+                "{count} requests and turns: {retained_entries} entries, {origin_copies} origin copies, {pr_candidates} PR candidates"
+            );
+            assert_eq!(
+                view.session_action_origins[&ContinueWork].len(),
+                count as usize
+            );
+            assert_eq!(retained_entries, count as usize);
+            assert_eq!(origin_copies, 0);
+            assert_eq!(pr_candidates, count as usize);
+
+            let result = json!({"status": "succeeded", "summary": "Matched"});
+            view.apply(&event(
+                view.after + 1,
+                Some("tagged"),
+                "turn_started",
+                json!({
+                    "role": "orchestrator", "comments": [], "action_messages": [count + 1]
+                }),
+            ));
+            view.apply(&event(
+                view.after + 1,
+                Some("tagged"),
+                "turn_finished",
+                json!({
+                    "role": "orchestrator", "status": "done"
+                }),
+            ));
+            let matched = view
+                .project_event(
+                    &event(
+                        view.after + 1,
+                        Some("tagged"),
+                        "session_action_result",
+                        json!({"action": ContinueWork, "result": result}),
+                    ),
+                    ActionMessageOrigin::Latest,
+                )
+                .expect("recorded membership settles the matched request");
+            assert_eq!(matched.message, count + 1);
+            assert_eq!(matched.completion, 1);
+        }
+
+        let mut view = View::default();
+        view.apply(&event(
+            1,
+            None,
+            "session_completed",
+            json!({"summary": "Finished"}),
+        ));
+        view.apply(&event(
+            2,
+            None,
+            "message",
+            json!({"author": "user", "seq": 7, "text": CreatePr.request_text()}),
+        ));
+        view.apply(&event(
+            3,
+            Some("sole-pr"),
+            "turn_started",
+            json!({"role": "orchestrator", "provider": "codex", "comments": []}),
+        ));
+        let matched = view
+            .project_event(
+                &event(
+                    4,
+                    None,
+                    "session_action_result",
+                    json!({"status": "succeeded", "summary": "Matched"}),
+                ),
+                ActionMessageOrigin::Latest,
+            )
+            .expect("sole inferred PR origin settles");
+        assert_eq!(matched.message, 7);
+        assert_eq!(matched.completion, 1);
     }
 
     #[test]
