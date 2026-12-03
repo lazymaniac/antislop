@@ -52,10 +52,19 @@ pub(super) fn on_turn_started(
     ) && let Some(completion) = view.latest_completion
         && !turn.is_empty()
     {
-        // A cancelled PR can still report a result while unrelated work runs.
-        if view
-            .session_action_origins
-            .contains_key(&SessionActionKind::CreatePr)
+        // A chat message withdraws the card immediately, but the newer
+        // completion can produce a PR result only once its turn starts.
+        let newer_chat_turn = key == ORCHESTRATOR
+            && view.latest_chat_after > completion
+            && view
+                .untagged_pr_turn
+                .as_ref()
+                .and_then(|turn| view.session_action_turns.get(turn))
+                .is_none_or(|work| work.completion < completion);
+        if newer_chat_turn
+            || view
+                .session_action_origins
+                .contains_key(&SessionActionKind::CreatePr)
         {
             view.untagged_pr_turn = Some(turn.to_owned());
         }

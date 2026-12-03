@@ -904,7 +904,7 @@ impl super::App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::tui::{App, InputBuffer, Update, UpdateReceiver, tests::terminal_text};
+    use crate::lean::tui::{App, InputBuffer, Theme, Update, UpdateReceiver, tests::terminal_text};
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::{Value, json};
     use std::{
@@ -1044,6 +1044,14 @@ mod tests {
     fn frame_text(app: &mut App) -> String {
         let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
+        terminal_text(&terminal)
+    }
+
+    fn transcript_text(app: &mut App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(120, 80)).unwrap();
+        terminal
+            .draw(|frame| app.draw_transcript(frame, frame.area(), &Theme::new(true, false)))
+            .unwrap();
         terminal_text(&terminal)
     }
 
@@ -1652,7 +1660,12 @@ mod tests {
     #[test]
     fn late_persisted_pr_success_after_cancellation_preserves_the_newer_request() {
         let action = SessionActionKind::CreatePr;
-        for (tagged, accepted) in [(false, false), (false, true), (true, true)] {
+        for (tagged, accepted, chat) in [
+            (false, false, false),
+            (false, false, true),
+            (false, true, false),
+            (true, true, false),
+        ] {
             let (mut app, updates) = replay_app();
             let older = session_completed(4);
             let newer = session_completed(11);
@@ -1675,6 +1688,11 @@ mod tests {
                 newer,
             ];
             let newer_request = create_pr_message(12, 3);
+            let unrelated_chat = event(
+                12,
+                "message",
+                json!({"seq": 3, "author": "user", "text": "Which checks ran?"}),
+            );
             let mut older_success = event(
                 14,
                 "session_action_result",
@@ -1722,6 +1740,9 @@ mod tests {
                 if accepted {
                     apply_page(&mut app, vec![newer_request.clone()]);
                 }
+                if chat {
+                    apply_page(&mut app, vec![unrelated_chat.clone()]);
+                }
                 if tagged {
                     apply_page(&mut app, vec![newer_started.clone()]);
                 }
@@ -1731,7 +1752,7 @@ mod tests {
                     Some(SessionActionResult::Succeeded {
                         summary: "PR #4 opened".into(),
                     }),
-                    "tagged={tagged}, accepted={accepted}, replay={replay}"
+                    "tagged={tagged}, accepted={accepted}, chat={chat}, replay={replay}"
                 );
                 let expected = match (accepted, replay) {
                     (true, _) => SessionActionResult::Queued { message: 3 },
@@ -1741,17 +1762,20 @@ mod tests {
                 assert_eq!(
                     completion_result(&app, 11, action),
                     Some(expected),
-                    "tagged={tagged}, accepted={accepted}, replay={replay}"
+                    "tagged={tagged}, accepted={accepted}, chat={chat}, replay={replay}"
                 );
                 if !accepted {
                     if let Some(reply) = reply.take() {
-                        assert!(app.key(key(KeyCode::Enter)));
-                        assert_no_dispatch(&updates);
+                        if !chat {
+                            assert!(app.key(key(KeyCode::Enter)));
+                            assert_no_dispatch(&updates);
+                        }
                         app.apply_update(reply);
                     }
                     assert_eq!(completion_result(&app, 11, action), Some(refusal.clone()));
                     assert!(
-                        frame_text(&mut app).contains("fixture daemon refused the newer request")
+                        transcript_text(&mut app)
+                            .contains("fixture daemon refused the newer request")
                     );
                 }
                 if tagged {
@@ -1764,12 +1788,65 @@ mod tests {
                     );
                 }
             }
-            if !accepted {
+            if !accepted && !chat {
                 confirm(&mut app, 11);
                 assert!(app.key(key(KeyCode::Enter)));
             }
             assert_no_dispatch(&updates);
         }
+    }
+
+    #[test]
+    fn chat_pr_result_does_not_settle_an_unrelated_local_submission() {
+        let (mut app, updates) = replay_app();
+        let action = SessionActionKind::CreatePr;
+        let completion = session_completed(4);
+        apply_page(&mut app, vec![completion.clone()]);
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let mut reply = dispatched(&updates);
+        let refusal = SessionActionResult::Failed {
+            details: "fixture daemon refused the card request".into(),
+        };
+        let Update::SessionAction { result, .. } = &mut reply else {
+            panic!("expected confirmation on completion 4");
+        };
+        *result = refusal.clone();
+
+        let mut started = event(6, "turn_started", json!({"role": "orchestrator"}));
+        started["turn_id"] = json!("chat-pr");
+        let history = vec![
+            event(
+                5,
+                "message",
+                json!({"seq": 1, "author": "user", "text": "Please open a PR."}),
+            ),
+            started,
+            event(
+                7,
+                "session_action_result",
+                json!({"status": "succeeded", "summary": "PR #23 opened"}),
+            ),
+        ];
+        apply_page(&mut app, history.clone());
+        assert_eq!(
+            completion_result(&app, 4, action),
+            Some(SessionActionResult::Queued { message: 0 })
+        );
+        app.apply_update(reply);
+        for replay in [false, true] {
+            if replay {
+                switched(&mut app, "session-b");
+                switched(&mut app, "session-a");
+                apply_page(&mut app, vec![completion.clone()]);
+                apply_page(&mut app, history.clone());
+            }
+            assert_eq!(completion_result(&app, 4, action), Some(refusal.clone()));
+            let frame = transcript_text(&mut app);
+            assert!(frame.contains("fixture daemon refused the card request"));
+            assert!(!frame.contains("PR #23 opened"));
+        }
+        assert_no_dispatch(&updates);
     }
 
     #[test]
@@ -1846,7 +1923,12 @@ mod tests {
     #[test]
     fn persisted_pr_success_uses_the_current_completion_after_an_abandoned_request() {
         let action = SessionActionKind::CreatePr;
-        for (interrupted, requested_in_chat) in [(true, false), (false, true), (true, true)] {
+        for (finish, requested_in_chat) in [
+            (Some("interrupted"), false),
+            (None, true),
+            (Some("interrupted"), true),
+            (Some("cancelled"), true),
+        ] {
             let (mut app, updates) = replay_app();
             let older = session_completed(4);
             let newer = session_completed(8);
@@ -1872,11 +1954,11 @@ mod tests {
                 delivery_uncertain: false,
             });
             let mut first_page = vec![create_pr_message(5, 1)];
-            if interrupted {
+            if let Some(status) = finish {
                 let mut started = event(6, "turn_started", json!({"role": "orchestrator"}));
                 started["turn_id"] = json!("create-pr");
                 first_page.push(started);
-                let mut finished = event(7, "turn_finished", json!({"status": "interrupted"}));
+                let mut finished = event(7, "turn_finished", json!({"status": status}));
                 finished["turn_id"] = json!("create-pr");
                 first_page.push(finished);
             }
@@ -1890,9 +1972,14 @@ mod tests {
                         "seq": 2, "author": "user", "text": "Open a PR for the completed branch."
                     }),
                 ));
+                if finish == Some("cancelled") {
+                    let mut started = event(10, "turn_started", json!({"role": "orchestrator"}));
+                    started["turn_id"] = json!("chat-pr");
+                    second_page.push(started);
+                }
             }
             second_page.push(event(
-                10,
+                11,
                 "session_action_result",
                 json!({
                     "status": "succeeded", "summary": "PR #23 opened"
@@ -1912,12 +1999,12 @@ mod tests {
                 assert_eq!(
                     completion_result(&app, 4, action),
                     Some(queued.clone()),
-                    "older card changed (interrupted={interrupted}, chat={requested_in_chat}, replay={replay})"
+                    "older card changed (finish={finish:?}, chat={requested_in_chat}, replay={replay})"
                 );
                 assert_eq!(
                     completion_result(&app, 8, action),
                     expected,
-                    "newer card missed its PR result (interrupted={interrupted}, chat={requested_in_chat}, replay={replay})"
+                    "newer card missed its PR result (finish={finish:?}, chat={requested_in_chat}, replay={replay})"
                 );
             }
             assert_no_dispatch(&updates);

@@ -82,6 +82,13 @@ struct SessionActionTurn {
     requests: HashMap<crate::lean::daemon::SessionActionKind, SessionActionOrigin>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionResultSource {
+    Local,
+    PersistedRequest,
+    PersistedFallback,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum ActionMessageOrigin {
     Latest,
@@ -281,6 +288,7 @@ pub struct View {
     pub requirements_summary: String,
     pub requirements_progress: Option<(bool, String)>,
     latest_user_message: u64,
+    latest_chat_after: u64,
     /// Lower bound on the history cursor required by advertised pages.
     pub(super) history_pending_through: u64,
     /// Most recent completion or user message that can supersede an earlier card.
@@ -301,7 +309,8 @@ pub struct View {
     untagged_pr_turn: Option<String>,
     /// Sequence of the latest persisted action result on each completion.
     session_action_result_seqs: HashMap<u64, u64>,
-    persisted_action_seqs: HashMap<(u64, crate::lean::daemon::SessionActionKind), u64>,
+    persisted_action_seqs:
+        HashMap<(u64, crate::lean::daemon::SessionActionKind), (u64, ActionResultSource)>,
     pub comment_scopes: HashMap<u64, (Option<u64>, Option<String>)>,
     /// Local projection revision; repeated frames do not rebuild graph layout.
     pub layout_revision: u64,
@@ -373,7 +382,13 @@ impl View {
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
     ) -> bool {
-        self.update_session_action_result(target, action, result, self.after, true)
+        self.update_session_action_result(
+            target,
+            action,
+            result,
+            self.after,
+            ActionResultSource::PersistedRequest,
+        )
     }
 
     pub(super) fn set_local_session_action_result(
@@ -388,7 +403,7 @@ impl View {
             action,
             result,
             submitted_after,
-            false,
+            ActionResultSource::Local,
         );
     }
 
@@ -398,13 +413,14 @@ impl View {
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
         at: u64,
+        source: ActionResultSource,
     ) {
         self.update_session_action_result(
             CompletionTarget::Sequence(completion),
             action,
             result,
             at,
-            true,
+            source,
         );
     }
 
@@ -414,7 +430,7 @@ impl View {
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
         at: u64,
-        persisted: bool,
+        source: ActionResultSource,
     ) -> bool {
         let Some(index) = self.completion_target_index(&target) else {
             return false;
@@ -433,22 +449,24 @@ impl View {
             return false;
         };
         let entry = &mut actions[index];
-        let persisted_at = self.persisted_action_seqs.get(&(*seq, action)).copied();
-        if persisted_at.is_some_and(|seq| seq > at)
-            || (!persisted && entry.result.as_ref() == Some(&result))
+        let persisted = source != ActionResultSource::Local;
+        let prior = self.persisted_action_seqs.get(&(*seq, action)).copied();
+        if prior.is_some_and(|(seq, prior)| {
+            seq > at && (persisted || prior == ActionResultSource::PersistedRequest)
+        }) || (!persisted && entry.result.as_ref() == Some(&result))
         {
             return true;
         }
         if persisted {
-            self.persisted_action_seqs.insert((*seq, action), at);
+            self.persisted_action_seqs
+                .insert((*seq, action), (at, source));
         }
         // A result for another action can update its own row without
         // replacing the card summary from later persisted history.
-        if self
-            .session_action_result_seqs
-            .get(seq)
-            .is_none_or(|seq| *seq <= at)
-        {
+        if self.session_action_result_seqs.get(seq).is_none_or(|seq| {
+            *seq <= at
+                || (!persisted && prior == Some((*seq, ActionResultSource::PersistedFallback)))
+        }) {
             if persisted {
                 self.session_action_result_seqs.insert(*seq, at);
             }

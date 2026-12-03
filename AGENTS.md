@@ -3150,7 +3150,7 @@ src
       on_planning_progress(view,event,payload,key,turn) > as_str
       on_scope_confirmation_requested(view,_event,payload,_key,_turn) > as_str
       on_scope_revision_resolved(view,_event,payload,_key,_turn) ~40 > proposed_tasks,update_contract,TaskRow,proposed_task_meta
-      on_session_action_result(view,payload,turn):Option<SessionActionSettlement> ~65 > remove,SessionActionSettlement
+      on_session_action_result(view,payload,turn):Option<SessionActionSettlement> ~75 > remove,SessionActionSettlement
       on_session_completed(view,event,payload,_key,_turn) > as_str,arrival_seq,CompletionActionState
       on_session_finalizing(view,_event,payload,_key,_turn) > as_str
       on_session_started(view,event,payload,key,turn) > as_str
@@ -3216,7 +3216,7 @@ src
     TaskRow(C{id,uuid,title,summary,reviewer_summary,section,kind,goal,depends_on,parallel_with,change_kind,focus,risks,status,round,activity,reason,revision_token,effect,effect_cut,obligations,integration})
     TranscriptCard(E{Message,Plan,System,Comment,Completion})
      sent_at():Option<i64>
-    View(C{team,team_{reason,recommended},plan_head_revision,task_meta,workflow_{phase,sent_at},session_{branch,time},interview_question,scope_confirmation_summary,user_decision,requirements_{summary,progress},latest_user_message,history_pending_through,completion_history_after,latest_completion,session_action_origins,{deferred,resolved,nonblocking}_action_messages,session_action_turns,untagged_pr_turn,{session_action_result,persisted_action}_seqs,comment_scopes,layout_revision,{check,task_check}_events,transcript,tasks,plan,plan_{doc,preview},activity,idle,after,event_created_ms,agents,links,mailbox,comments,comment_progress,reviews,audit_error,paused,autonomous,approvals,messages,cards,pending_scope_revision,{plan,conversation}_revision_token,roles,comment_turns,mail,task_rows})
+    View(C{team,team_{reason,recommended},plan_head_revision,task_meta,workflow_{phase,sent_at},session_{branch,time},interview_question,scope_confirmation_summary,user_decision,requirements_{summary,progress},latest_{user_message,chat_after},history_pending_through,completion_history_after,latest_completion,session_action_origins,{deferred,resolved,nonblocking}_action_messages,session_action_turns,untagged_pr_turn,{session_action_result,persisted_action}_seqs,comment_scopes,layout_revision,{check,task_check}_events,transcript,tasks,plan,plan_{doc,preview},activity,idle,after,event_created_ms,agents,links,mailbox,comments,comment_progress,reviews,audit_error,paused,autonomous,approvals,messages,cards,pending_scope_revision,{plan,conversation}_revision_token,roles,comment_turns,mail,task_rows})
      set_session_action_result(target,action,result):bool > update_session_action_result
      set_local_session_action_result(completion,action,result,submitted_after) > update_session_action_result
      apply(event) > project_event
@@ -3229,7 +3229,7 @@ src
      agent_live_clock(key,ascii):Option<String> > now_ms
     = MIN_TERM_WIDTH=12,MIN_TERM_HEIGHT=5,SIDE_BY_SIDE_BREAKPOINT=85,ORCHESTRATOR="orchestrator",
       PLAN_REVIEWER="plan-reviewer",AUDITOR="auditor"
-    - SessionActionOrigin,DeferredActionMessage
+    - SessionActionOrigin,ActionResultSource,DeferredActionMessage
    work_units
     InspectorAction(E{Stage,Results,Diff,Recovery})
     StageId(C)
@@ -3515,6 +3515,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 195,807 LOC · input 1,824,043 · output 53,612 tokens · state 2140ec7924d2 · targets AGENTS.md
+· 195,933 LOC · input 1,825,272 · output 53,620 tokens · state 1d8590d3473d · targets AGENTS.md
 ```
 <!-- hologram:end -->

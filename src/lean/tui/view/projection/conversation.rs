@@ -228,24 +228,19 @@ pub(in crate::lean::tui) fn session_action_message(
 
 fn record_completion_continuation(view: &mut View, ordinary_chat: bool) {
     view.completion_history_after = view.completion_history_after.max(view.after);
+    if ordinary_chat {
+        view.latest_chat_after = view.after;
+    }
     if let Some(completion) = view.latest_completion {
         let resolved = &view.resolved_action_messages;
-        // A new message after a newer completion resumes work from that card.
+        // Keep queued requests for this card. A turn that has already started
+        // owns its own request snapshot until its result can be attributed.
         view.session_action_origins.retain(|_, origin| {
             origin
                 .completion
                 .or_else(|| resolved.get(&origin.message).copied())
                 == Some(completion)
         });
-        if ordinary_chat
-            && view
-                .untagged_pr_turn
-                .as_ref()
-                .and_then(|turn| view.session_action_turns.get(turn))
-                .is_some_and(|work| work.completion != completion)
-        {
-            view.untagged_pr_turn = None;
-        }
     }
 }
 
@@ -283,6 +278,7 @@ fn record_action_message(
             action,
             SessionActionResult::Queued { message },
             requested_at,
+            ActionResultSource::PersistedRequest,
         );
         Some(SessionActionSettlement {
             completion,
@@ -340,7 +336,13 @@ impl View {
             deferred.requested_at,
             SessionActionResult::Queued { message },
         ));
-        self.record_session_action_result(completion, action, result, at);
+        self.record_session_action_result(
+            completion,
+            action,
+            result,
+            at,
+            ActionResultSource::PersistedRequest,
+        );
         Some(SessionActionSettlement {
             completion,
             action,
@@ -516,16 +518,18 @@ pub(super) fn on_session_action_result(
         });
     // The PR tool persists a flat result without an action field. Its
     // identity is independent of which option the user currently highlights.
-    let action = payload
+    let explicit_action = payload
         .get("action")
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .unwrap_or(SessionActionKind::CreatePr);
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    let action = explicit_action.unwrap_or(SessionActionKind::CreatePr);
     // A flat PR outcome can follow a cancelled PR turn through unrelated turns.
     let result_turn = if turn.is_empty() && action == SessionActionKind::CreatePr {
         view.untagged_pr_turn.as_deref().unwrap_or_default()
     } else {
         turn
     };
+    let legacy_direct_result =
+        result_turn.is_empty() && explicit_action.is_some() && payload.get("result").is_some();
     let work = view.session_action_turns.get(result_turn);
     let origin = match work {
         Some(work) => work.requests.get(&action),
@@ -555,7 +559,15 @@ pub(super) fn on_session_action_result(
         }
     }
     if let Some(completion) = completion {
-        view.record_session_action_result(completion, action, result, view.after);
+        // Older structured results can name the action directly without a
+        // request message. A flat result placed by fallback has no such link
+        // to an in-flight submission on this card.
+        let source = if origin.is_some() || legacy_direct_result {
+            ActionResultSource::PersistedRequest
+        } else {
+            ActionResultSource::PersistedFallback
+        };
+        view.record_session_action_result(completion, action, result, view.after, source);
         // Fallback placement can display a chat action, but settling a local
         // submission requires the persisted request that produced the result.
         let origin = origin.filter(|_| terminal)?;
