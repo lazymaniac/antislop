@@ -251,6 +251,8 @@ pub struct View {
     pub(super) completion_history_after: u64,
     /// Originating completion of the latest persisted request for each action.
     session_action_origins: HashMap<crate::lean::daemon::SessionActionKind, u64>,
+    /// Sequence of the latest persisted action result on each completion.
+    session_action_result_seqs: HashMap<u64, u64>,
     pub comment_scopes: HashMap<u64, (Option<u64>, Option<String>)>,
     /// Local projection revision; repeated frames do not rebuild graph layout.
     pub layout_revision: u64,
@@ -322,10 +324,36 @@ impl View {
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
     ) -> bool {
+        self.update_session_action_result(target, action, result, None)
+    }
+
+    pub(super) fn set_local_session_action_result(
+        &mut self,
+        completion: u64,
+        action: crate::lean::daemon::SessionActionKind,
+        result: crate::lean::daemon::SessionActionResult,
+        submitted_after: u64,
+    ) {
+        self.update_session_action_result(
+            CompletionTarget::Sequence(completion),
+            action,
+            result,
+            Some(submitted_after),
+        );
+    }
+
+    fn update_session_action_result(
+        &mut self,
+        target: CompletionTarget,
+        action: crate::lean::daemon::SessionActionKind,
+        result: crate::lean::daemon::SessionActionResult,
+        submitted_after: Option<u64>,
+    ) -> bool {
         let Some(index) = self.completion_target_index(&target) else {
             return false;
         };
         let Some(TranscriptCard::Completion {
+            seq,
             actions,
             selected,
             latest_result,
@@ -338,18 +366,34 @@ impl View {
             return false;
         };
         let entry = &mut actions[index];
-        if entry.result.as_ref() == Some(&result) {
+        if submitted_after.is_some() && entry.result.as_ref() == Some(&result) {
             return true;
         }
-        *selected = index;
-        entry.result = Some(result.clone());
-        use crate::lean::daemon::SessionActionResult::{Failed, MissingInputs, Queued, Succeeded};
-        *latest_result = Some(match result {
-            Queued { .. } => "Action queued for the existing session orchestrator.".into(),
-            Succeeded { summary } => summary,
-            Failed { details } => format!("Failed: {details}"),
-            MissingInputs { inputs } => format!("Missing inputs: {}", inputs.join(", ")),
-        });
+        // A replayed local result still belongs on its action row. The card's
+        // summary and default selection follow the newer persisted outcome.
+        let update_summary = match submitted_after {
+            Some(after) => self
+                .session_action_result_seqs
+                .get(seq)
+                .is_none_or(|persisted| *persisted <= after),
+            None => {
+                self.session_action_result_seqs.insert(*seq, self.after);
+                true
+            }
+        };
+        if update_summary {
+            *selected = index;
+            use crate::lean::daemon::SessionActionResult::{
+                Failed, MissingInputs, Queued, Succeeded,
+            };
+            *latest_result = Some(match &result {
+                Queued { .. } => "Action queued for the existing session orchestrator.".into(),
+                Succeeded { summary } => summary.clone(),
+                Failed { details } => format!("Failed: {details}"),
+                MissingInputs { inputs } => format!("Missing inputs: {}", inputs.join(", ")),
+            });
+        }
+        entry.result = Some(result);
         true
     }
 

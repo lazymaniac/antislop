@@ -579,6 +579,11 @@ impl super::App {
         if self.submission(&id).pending() {
             return;
         }
+        if self.view.history_pending {
+            self.notice =
+                Some("Wait for session history to catch up before answering an approval.".into());
+            return;
+        }
         let conversation = self.conversation.clone();
         let operation_id = crate::id();
         let answer = choice.to_owned();
@@ -697,11 +702,8 @@ impl super::App {
         };
         submission.result = Some(result.clone());
         if conversation == self.conversation && submission.after <= self.view.after {
-            self.view.set_session_action_result(
-                view::CompletionTarget::Sequence(completion),
-                action,
-                result,
-            );
+            self.view
+                .set_local_session_action_result(completion, action, result, submission.after);
         }
     }
 
@@ -713,12 +715,13 @@ impl super::App {
         for (completion, submissions) in completions {
             for item in submissions {
                 if item.after <= self.view.after {
-                    self.view.set_session_action_result(
-                        view::CompletionTarget::Sequence(*completion),
+                    self.view.set_local_session_action_result(
+                        *completion,
                         item.action,
                         item.result
                             .clone()
                             .unwrap_or(SessionActionResult::Queued { message: 0 }),
+                        item.after,
                     );
                 }
             }
@@ -833,11 +836,15 @@ mod tests {
     }
 
     fn apply_page(app: &mut App, events: Vec<Value>) {
+        apply_history_page(app, events, false);
+    }
+
+    fn apply_history_page(app: &mut App, events: Vec<Value>, history_pending: bool) {
         app.apply_update(Update::Events {
             conversation: app.conversation.clone(),
             generation: app.generation,
             events,
-            history_pending: false,
+            history_pending,
             idle: false,
             observer: false,
         });
@@ -879,7 +886,7 @@ mod tests {
     fn assert_no_dispatch(updates: &UpdateReceiver) {
         assert!(
             dispatch_reply(updates, Duration::from_millis(150)).is_none(),
-            "a confirmation dispatched a second RPC while its first was pending"
+            "a guarded confirmation dispatched an RPC"
         );
     }
 
@@ -952,9 +959,10 @@ mod tests {
         switched(&mut app, "session-b");
         switched(&mut app, "session-a");
         app.apply_update(Update::Notice("unrelated transport update".into()));
-        apply_page(
+        apply_history_page(
             &mut app,
             vec![event(1, "notice", json!({"text": "Partial history"}))],
+            true,
         );
         assert!(app.decision_queue().is_empty());
         apply_page(&mut app, vec![approval.clone()]);
@@ -1011,9 +1019,10 @@ mod tests {
         app.input = InputBuffer::with_text("separate draft for the second session");
         switched(&mut app, "session-a");
         assert_eq!(app.input.text, "draft for the first session");
-        apply_page(
+        apply_history_page(
             &mut app,
             vec![event(1, "notice", json!({"text": "Partial history"}))],
+            true,
         );
         assert!(app.decision_queue().is_empty());
         let refusal = "daemon refused: the approval choice could not be applied";
@@ -1058,6 +1067,43 @@ mod tests {
         assert_eq!(app.submission(&head), Submit::Idle);
         switched(&mut app, "session-b");
         assert_eq!(app.input.text, "separate draft for the second session");
+    }
+
+    #[test]
+    fn resolved_approval_cannot_be_resubmitted_from_incomplete_replay() {
+        let (mut app, updates) = replay_app();
+        let approval = approval_requested(4, "cli", "user", "Allow?");
+        let resolved = event(7, "approval_resolved", json!({"request": "cli"}));
+        let head = QueueId::Approval("cli".into());
+        apply_page(&mut app, vec![approval.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+        let Update::ApprovalResult {
+            conversation,
+            request,
+            operation_id,
+            ..
+        } = dispatched(&updates)
+        else {
+            panic!("expected an approval attempt");
+        };
+        app.apply_update(Update::ApprovalResult {
+            conversation,
+            request,
+            operation_id,
+            result: Ok(()),
+        });
+        apply_page(&mut app, vec![resolved.clone()]);
+        assert_eq!(app.submission(&head), Submit::Idle);
+
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_history_page(&mut app, vec![approval], true);
+        assert_eq!(app.decision_queue()[0].id, head);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(app.submission(&head), Submit::Idle);
+        assert_no_dispatch(&updates);
+        apply_page(&mut app, vec![resolved]);
+        assert!(app.decision_queue().is_empty());
     }
 
     #[test]
@@ -1304,6 +1350,77 @@ mod tests {
         apply_page(&mut app, vec![success]);
         assert_eq!(completion_result(&app, 4, action), queued);
         assert_eq!(completion_result(&app, 7, action), expected);
+        assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn older_action_failure_stays_on_its_row_after_replaying_pr_success() {
+        let (mut app, updates) = replay_app();
+        let completion = session_completed(4);
+        let request = create_pr_message(5, 1);
+        let persisted = pr_success();
+        apply_page(&mut app, vec![completion.clone()]);
+        assert!(app.key(key(KeyCode::Char('3'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let mut reply = dispatched(&updates);
+        let Update::SessionAction {
+            completion: 4,
+            action: SessionActionKind::MergeWithMain,
+            result,
+            ..
+        } = &mut reply
+        else {
+            panic!("expected a merge attempt");
+        };
+        let merge_refusal = SessionActionResult::Failed {
+            details: "merge request failed before acceptance".into(),
+        };
+        *result = merge_refusal.clone();
+        app.apply_update(reply);
+
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let late_reply = dispatched(&updates);
+        assert!(matches!(
+            late_reply,
+            Update::SessionAction {
+                completion: 4,
+                action: SessionActionKind::CreatePr,
+                result: SessionActionResult::Failed { .. },
+                ..
+            }
+        ));
+        apply_page(&mut app, vec![request.clone(), persisted.clone()]);
+        app.apply_update(late_reply);
+        let check_card = |app: &App| {
+            let Some(view::TranscriptCard::Completion {
+                actions,
+                latest_result,
+                ..
+            }) = app
+                .view
+                .completion_for(&view::CompletionTarget::Sequence(4))
+            else {
+                panic!("missing completion 4");
+            };
+            assert_eq!(latest_result.as_deref(), Some("PR #12 opened"));
+            assert_eq!(
+                result_for(actions, SessionActionKind::CreatePr),
+                Some(SessionActionResult::Succeeded {
+                    summary: "PR #12 opened".into()
+                })
+            );
+            assert_eq!(
+                result_for(actions, SessionActionKind::MergeWithMain),
+                Some(merge_refusal.clone())
+            );
+        };
+        check_card(&app);
+
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_page(&mut app, vec![completion, request, persisted]);
+        check_card(&app);
         assert_no_dispatch(&updates);
     }
 

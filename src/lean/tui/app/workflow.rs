@@ -53,10 +53,11 @@ impl App {
             after: self.view.after,
             result: None,
         });
-        self.view.set_session_action_result(
-            view::CompletionTarget::Sequence(completion),
+        self.view.set_local_session_action_result(
+            completion,
             action,
             SessionActionResult::Queued { message: 0 },
+            self.view.after,
         );
 
         let client = self.client.clone();
