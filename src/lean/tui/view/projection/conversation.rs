@@ -176,9 +176,16 @@ fn record_user_message(
     let text = message_text(payload);
     update_user_message_state(view, payload, &text);
     view.completion_history_after = view.completion_history_after.max(view.after);
+    let completion = view.completion_seq(&CompletionTarget::Latest);
+    if let Some(completion) = completion {
+        // A message after a newer completion starts work from that card. A
+        // prior action can still finish after a completion without a message.
+        view.session_action_origins
+            .retain(|_, origin| *origin == completion);
+    }
     // The daemon records a user message before acknowledging a session action.
     let accepted = SessionActionKind::from_request_text(&text).and_then(|action| {
-        let completion = view.completion_seq(&CompletionTarget::Latest)?;
+        let completion = completion?;
         view.session_action_origins.insert(action, completion);
         let message = payload["seq"].as_u64().filter(|seq| *seq > 0)?;
         view.set_session_action_result(
@@ -379,15 +386,12 @@ pub(super) fn on_session_action_result(
         .get("action")
         .and_then(|value| serde_json::from_value(value.clone()).ok())
         .unwrap_or(SessionActionKind::CreatePr);
-    // The request survives a lost RPC reply. A user message after a newer
-    // completion can invoke the same tool on that completion through chat.
-    let latest = view.completion_seq(&CompletionTarget::Latest)?;
+    // A persisted request keeps its origin even if the RPC reply is lost.
     let completion = view
         .session_action_origins
         .get(&action)
         .copied()
-        .filter(|origin| *origin == latest || view.completion_history_after <= latest)
-        .unwrap_or(latest);
+        .or_else(|| view.completion_seq(&CompletionTarget::Latest))?;
     let terminal = !matches!(result, SessionActionResult::Queued { .. });
     view.set_session_action_result(CompletionTarget::Sequence(completion), action, result);
     if terminal {

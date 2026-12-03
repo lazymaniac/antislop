@@ -8,36 +8,42 @@ pub(super) struct Poller {
     pub(super) stop: Arc<AtomicBool>,
 }
 
+#[derive(Default)]
+struct HistoryCursor {
+    after: u64,
+    latest_seq: u64,
+    wait_ms: u64,
+}
+
 impl Poller {
     pub(super) fn spawn(self) {
         std::thread::spawn(move || self.run());
     }
 
     fn run(self) {
-        let mut after = 0;
-        let mut wait_ms = 0;
+        let mut cursor = HistoryCursor::default();
         while !self.stop.load(Ordering::SeqCst) {
-            if !self.poll_once(&mut after, &mut wait_ms) {
+            if !self.poll_once(&mut cursor) {
                 break;
             }
         }
     }
 
-    fn poll_once(&self, after: &mut u64, wait_ms: &mut u64) -> bool {
+    fn poll_once(&self, cursor: &mut HistoryCursor) -> bool {
         let result = self.client.call(&Request::History(
             crate::lean::daemon::HistoryRequest::Events {
                 conversation: self.conversation.clone(),
-                after: *after,
-                wait_ms: *wait_ms,
+                after: cursor.after,
+                wait_ms: cursor.wait_ms,
             },
         ));
-        let update = self.make_update(result, after, wait_ms);
+        let update = self.make_update(result, cursor);
         !self.stop.load(Ordering::SeqCst) && self.updates.send(update).is_ok()
     }
 
-    fn make_update(&self, result: Result<Value>, after: &mut u64, wait_ms: &mut u64) -> Update {
+    fn make_update(&self, result: Result<Value>, cursor: &mut HistoryCursor) -> Update {
         match result {
-            Ok(reply) => self.event_update(reply, after, wait_ms),
+            Ok(reply) => self.event_update(reply, cursor),
             Err(error) => {
                 std::thread::sleep(Duration::from_secs(1));
                 Update::Notice(format!("daemon is not responding: {error}"))
@@ -45,14 +51,16 @@ impl Poller {
         }
     }
 
-    fn event_update(&self, reply: Value, after: &mut u64, wait_ms: &mut u64) -> Update {
+    fn event_update(&self, reply: Value, cursor: &mut HistoryCursor) -> Update {
         let events = reply["events"].as_array().cloned().unwrap_or_default();
         if let Some(last) = events.last() {
-            *after = last["seq"].as_u64().unwrap_or(*after);
+            cursor.after = last["seq"].as_u64().unwrap_or(cursor.after);
         }
-        let history_pending = reply["has_more"] == true
-            || reply["latest_seq"].as_u64().is_some_and(|seq| seq > *after);
-        *wait_ms = if events.is_empty() && !history_pending {
+        if let Some(latest) = reply["latest_seq"].as_u64() {
+            cursor.latest_seq = cursor.latest_seq.max(latest);
+        }
+        let history_pending = reply["has_more"] == true || cursor.after < cursor.latest_seq;
+        cursor.wait_ms = if events.is_empty() && !history_pending {
             10_000
         } else {
             0
@@ -91,12 +99,11 @@ mod tests {
                 assert!(app.key(event::KeyEvent::new(code, event::KeyModifiers::NONE)));
             }
         };
-        let (mut after, mut wait_ms) = (0, 0);
+        let mut cursor = HistoryCursor::default();
         app.set_focus(Focus::Chat);
         app.apply_update(poller(&app).event_update(
             json!({"events": [completion(4)], "has_more": false, "latest_seq": 4}),
-            &mut after,
-            &mut wait_ms,
+            &mut cursor,
         ));
         confirm(&mut app);
         let operation_id = app.session_action_submissions[&conversation][&4][0]
@@ -118,11 +125,10 @@ mod tests {
         app.open(conversation.clone());
         app.set_focus(Focus::Chat);
         let replay = poller(&app);
-        after = 0;
+        cursor = HistoryCursor::default();
         app.apply_update(replay.event_update(
             json!({"events": [completion(4)], "has_more": true, "latest_seq": 7}),
-            &mut after,
-            &mut wait_ms,
+            &mut cursor,
         ));
         confirm(&mut app);
         let saved = &app.session_action_submissions[&conversation][&4][0];
@@ -132,23 +138,24 @@ mod tests {
         );
         assert_eq!(saved.result, Some(refusal));
 
-        // The reply can be empty if new history was written after the page read.
-        app.apply_update(replay.event_update(
+        // An empty reply, including one without pagination metadata, cannot
+        // establish that the advertised completion has been replayed.
+        for reply in [
             json!({"events": [], "has_more": false, "latest_seq": 7}),
-            &mut after,
-            &mut wait_ms,
-        ));
-        confirm(&mut app);
-        assert_eq!(
-            app.session_action_submissions[&conversation][&4][0].operation_id,
-            operation_id
-        );
-        assert_eq!(wait_ms, 0);
+            json!({"events": []}),
+        ] {
+            app.apply_update(replay.event_update(reply, &mut cursor));
+            confirm(&mut app);
+            assert_eq!(
+                app.session_action_submissions[&conversation][&4][0].operation_id,
+                operation_id
+            );
+            assert_eq!(cursor.wait_ms, 0);
+        }
 
         app.apply_update(replay.event_update(
             json!({"events": [completion(7)], "has_more": false, "latest_seq": 7}),
-            &mut after,
-            &mut wait_ms,
+            &mut cursor,
         ));
         confirm(&mut app);
         assert_eq!(

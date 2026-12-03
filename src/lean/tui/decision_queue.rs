@@ -1497,7 +1497,7 @@ mod tests {
         for interrupted in [true, false] {
             let (mut app, updates) = replay_app();
             let older = session_completed(4);
-            let newer = session_completed(7);
+            let newer = session_completed(8);
             apply_page(&mut app, vec![older.clone()]);
             assert!(app.key(key(KeyCode::Char('2'))));
             assert!(app.key(key(KeyCode::Enter)));
@@ -1521,19 +1521,18 @@ mod tests {
             });
             let mut first_page = vec![create_pr_message(5, 1)];
             if interrupted {
-                first_page.push(event(
-                    6,
-                    "turn_finished",
-                    json!({
-                        "role": "orchestrator", "status": "interrupted"
-                    }),
-                ));
+                let mut started = event(6, "turn_started", json!({"role": "orchestrator"}));
+                started["turn_id"] = json!("create-pr");
+                first_page.push(started);
+                let mut finished = event(7, "turn_finished", json!({"status": "interrupted"}));
+                finished["turn_id"] = json!("create-pr");
+                first_page.push(finished);
             }
             first_page.push(newer);
             let mut second_page = Vec::new();
             if !interrupted {
                 second_page.push(event(
-                    8,
+                    9,
                     "message",
                     json!({
                         "seq": 2, "author": "user", "text": "Open a PR for the completed branch."
@@ -1541,7 +1540,7 @@ mod tests {
                 ));
             }
             second_page.push(event(
-                9,
+                10,
                 "session_action_result",
                 json!({
                     "status": "succeeded", "summary": "PR #23 opened"
@@ -1559,7 +1558,7 @@ mod tests {
                 apply_page(&mut app, first_page.clone());
                 apply_page(&mut app, second_page.clone());
                 assert_eq!(completion_result(&app, 4, action), Some(queued.clone()));
-                assert_eq!(completion_result(&app, 7, action), expected);
+                assert_eq!(completion_result(&app, 8, action), expected);
             }
             assert_no_dispatch(&updates);
         }

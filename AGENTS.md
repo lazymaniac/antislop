@@ -1928,6 +1928,7 @@ src
      Poller(C{client,updates,conversation,generation,stop})
       spawn() > run
       - poll_once,{make,event}_update
+     - HistoryCursor
     picker
      - conversation_title
     projects
@@ -3506,6 +3507,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 194,861 LOC · input 1,814,921 · output 53,296 tokens · state a2ee774f30af · targets AGENTS.md
+· 194,873 LOC · input 1,815,066 · output 53,301 tokens · state b72e12275646 · targets AGENTS.md
 ```
 <!-- hologram:end -->
