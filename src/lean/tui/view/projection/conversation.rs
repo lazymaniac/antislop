@@ -251,12 +251,10 @@ fn record_action_message(
         ActionMessageOrigin::Unconfirmed => None,
     };
     let requested_at = view.after;
-    let provisional = !matches!(hint, ActionMessageOrigin::Completion(_));
     let origin = SessionActionOrigin {
         completion,
         requested_at,
         message,
-        provisional,
     };
     view.session_action_origins
         .entry(action)
@@ -275,7 +273,6 @@ fn record_action_message(
             action,
             requested_at,
             message,
-            provisional,
         })
     } else {
         view.deferred_action_messages.insert(
@@ -344,7 +341,6 @@ impl View {
             action,
             requested_at: deferred.requested_at,
             message,
-            provisional: deferred.latest_completion == Some(completion),
         })
     }
 }
@@ -593,7 +589,6 @@ pub(super) fn on_session_action_result(
             action,
             requested_at: origin.requested_at,
             message: origin.message,
-            provisional: origin.provisional,
         });
     }
     // The outcome is authoritative even while its completion is unknown.

@@ -151,9 +151,6 @@ impl App {
                 self.retire_decision(&conversation, QueueId::Question(seq));
             }
         }
-        if self.view.after >= self.view.history_pending_through {
-            self.resolve_deferred_action_messages();
-        }
         self.restore_session_action_status();
         if let Some(seq) = previous_completion
             && active_completion(&self.view) != Some(seq)
