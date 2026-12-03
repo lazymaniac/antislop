@@ -523,7 +523,7 @@ pub(super) fn on_session_action_result(
         match legacy_pr_turn(view) {
             Ok(turn) => turn.map(str::to_owned),
             Err(()) => {
-                show_session_action_result(view, action, &result);
+                view.show_session_action_result(action, &result);
                 return None;
             }
         }
@@ -536,7 +536,7 @@ pub(super) fn on_session_action_result(
         .as_deref()
         .and_then(|turn| view.session_action_turns.get(turn));
     if result_turn.is_some() && work.is_none() {
-        show_session_action_result(view, action, &result);
+        view.show_session_action_result(action, &result);
         return None;
     }
     let origin = match work {
@@ -544,10 +544,6 @@ pub(super) fn on_session_action_result(
         None => view.session_action_origins.get(&action),
     }
     .copied();
-    if turn.is_empty() && result_turn.is_some() && origin.is_none() {
-        show_session_action_result(view, action, &result);
-        return None;
-    }
     let completion = match origin {
         Some(origin) => view.action_origin_completion(&origin),
         None => work
@@ -602,7 +598,7 @@ pub(super) fn on_session_action_result(
     {
         deferred.outcome = Some((view.after, result));
     } else {
-        show_session_action_result(view, action, &result);
+        view.show_session_action_result(action, &result);
     }
     None
 }
@@ -623,26 +619,6 @@ fn legacy_pr_turn(view: &View) -> Result<Option<&str>, ()> {
         return Err(());
     }
     Ok(Some(turn))
-}
-
-fn show_session_action_result(
-    view: &mut View,
-    action: SessionActionKind,
-    result: &SessionActionResult,
-) {
-    let tone = match result {
-        SessionActionResult::Succeeded { .. } => crate::lean::tui::Tone::Done,
-        SessionActionResult::Queued { .. } => crate::lean::tui::Tone::Queued,
-        SessionActionResult::Failed { .. } | SessionActionResult::MissingInputs { .. } => {
-            crate::lean::tui::Tone::Failed
-        }
-    };
-    view.session_action_outcome = Some(view.cards.len());
-    view.system_card(
-        session_action_name(action),
-        session_action_words(result),
-        tone,
-    );
 }
 
 pub(super) fn on_session_finalizing(

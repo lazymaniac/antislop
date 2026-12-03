@@ -1987,7 +1987,7 @@ mod tests {
                         "seq": 2, "author": "user", "text": "Open a PR for the completed branch."
                     }),
                 ));
-                if finish == Some("cancelled") {
+                if finish.is_some() {
                     let mut started = event(10, "turn_started", json!({"role": "orchestrator"}));
                     started["turn_id"] = json!("chat-pr");
                     second_page.push(started);

@@ -385,6 +385,27 @@ impl View {
         Some((title, text, *tone))
     }
 
+    fn show_session_action_result(
+        &mut self,
+        action: crate::lean::daemon::SessionActionKind,
+        result: &crate::lean::daemon::SessionActionResult,
+    ) {
+        use super::theme::Tone;
+        use crate::lean::daemon::SessionActionResult::{Failed, MissingInputs, Queued, Succeeded};
+
+        let tone = match result {
+            Succeeded { .. } => Tone::Done,
+            Queued { .. } => Tone::Queued,
+            Failed { .. } | MissingInputs { .. } => Tone::Failed,
+        };
+        self.session_action_outcome = Some(self.cards.len());
+        self.system_card(
+            session_action_name(action),
+            session_action_words(result),
+            tone,
+        );
+    }
+
     /// Update the action outcome on the completion identified by `target`,
     /// including cards that have left the decision queue.
     pub fn set_session_action_result(
@@ -472,12 +493,27 @@ impl View {
             self.persisted_action_seqs
                 .insert((*seq, action), (at, source));
         }
+        // A chat turn can identify the card without owning its local request.
+        // Keep its outcome readable if a separate submission needs this row.
+        let displaced = match prior {
+            Some((prior_seq, ActionResultSource::PersistedFallback))
+                if !persisted && prior_seq > at =>
+            {
+                self.persisted_action_seqs.remove(&(*seq, action));
+                if self.session_action_result_seqs.get(seq) == Some(&prior_seq) {
+                    self.session_action_result_seqs.remove(seq);
+                }
+                entry.result.take()
+            }
+            _ => None,
+        };
         // A result for another action can update its own row without
         // replacing the card summary from later persisted history.
-        if self.session_action_result_seqs.get(seq).is_none_or(|seq| {
-            *seq <= at
-                || (!persisted && prior == Some((*seq, ActionResultSource::PersistedFallback)))
-        }) {
+        if self
+            .session_action_result_seqs
+            .get(seq)
+            .is_none_or(|seq| *seq <= at)
+        {
             if persisted {
                 self.session_action_result_seqs.insert(*seq, at);
             }
@@ -493,6 +529,9 @@ impl View {
             });
         }
         entry.result = Some(result);
+        if let Some(displaced) = displaced {
+            self.show_session_action_result(action, &displaced);
+        }
         true
     }
 
