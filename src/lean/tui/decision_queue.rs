@@ -2382,6 +2382,90 @@ mod tests {
     }
 
     #[test]
+    fn comment_pr_result_keeps_later_completion_request_queued() {
+        let action = SessionActionKind::CreatePr;
+        let completion = session_completed(4);
+        let queued = SessionActionResult::Queued { message: 2 };
+        let comment = "Please open a PR for the completed branch.";
+        let comment_input = event(
+            5,
+            "message",
+            json!({"seq": 1, "author": "user", "text": format!("[user comment #1 on plan] {comment}")}),
+        );
+        let comment_event = event(
+            6,
+            "comment",
+            json!({"id": 1, "target": "plan:example", "label": "plan", "text": comment, "status": "open", "message": 1}),
+        );
+        let card_request = create_pr_message(7, 2);
+        let success = event(
+            10,
+            "session_action_result",
+            json!({"status": "succeeded", "summary": "PR #27 opened from the plan comment"}),
+        );
+
+        for with_turn in [true, false] {
+            let (mut app, updates) = replay_app();
+            apply_page(&mut app, vec![completion.clone()]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let mut reply = dispatched(&updates);
+            let Update::SessionAction {
+                completion: 4,
+                action: SessionActionKind::CreatePr,
+                result,
+                ..
+            } = &mut reply
+            else {
+                panic!("expected Create PR on completion 4");
+            };
+            *result = queued.clone();
+            app.apply_update(reply);
+
+            // The comment marks the orchestration boundary before the card
+            // request. Legacy results may have neither turn nor input IDs.
+            let mut history = vec![
+                comment_input.clone(),
+                comment_event.clone(),
+                card_request.clone(),
+            ];
+            if with_turn {
+                for (seq, kind) in [(8, "turn_queued"), (9, "turn_started")] {
+                    let mut turn = event(seq, kind, json!({"role": "orchestrator"}));
+                    turn["turn_id"] = json!("comment-pr");
+                    history.push(turn);
+                }
+            }
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![completion.clone()]);
+                }
+                apply_page(&mut app, history.clone());
+                assert_eq!(completion_result(&app, 4, action), Some(queued.clone()));
+                apply_page(&mut app, vec![success.clone()]);
+                assert_eq!(
+                    completion_result(&app, 4, action),
+                    Some(queued.clone()),
+                    "with_turn={with_turn}, replay={replay}"
+                );
+                assert_eq!(
+                    app.view.session_action_outcome(),
+                    Some((
+                        "Create PR",
+                        "succeeded: PR #27 opened from the plan comment",
+                        crate::lean::tui::Tone::Done
+                    ))
+                );
+                assert!(frame_text(&mut app).contains("PR #27 opened from the plan comment"));
+                assert!(app.key(key(KeyCode::Enter)));
+            }
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
     fn older_action_failure_stays_on_its_row_after_replaying_pr_success() {
         let (mut app, updates) = replay_app();
         let completion = session_completed(4);

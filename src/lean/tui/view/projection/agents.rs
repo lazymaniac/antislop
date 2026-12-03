@@ -65,10 +65,10 @@ fn remember_action_turn(view: &mut View, turn: &str, payload: &Value) {
         return;
     }
     // A queue event follows the prompt snapshot. On older journals, use
-    // unanswered requests already in history. Chat after the completion can
-    // still be an input even if it precedes the previous turn's queue event.
+    // unanswered requests already in history. Chat and submitted comments
+    // can still be inputs even if they precede the previous turn's queue event.
     let completion = view.latest_completion;
-    let competing_input = messages.is_none() && view.has_chat_since_completion();
+    let competing_input = messages.is_none() && view.has_other_user_input_since_completion();
     let requests = view
         .session_action_origins
         .iter()

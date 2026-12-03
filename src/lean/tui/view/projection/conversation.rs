@@ -153,8 +153,7 @@ pub(super) fn on_transcript_message(
     action_origin: ActionMessageOrigin,
 ) -> Option<SessionActionSettlement> {
     match payload["author"].as_str().unwrap_or_default() {
-        // Shown by their `comment` and `code_review` events.
-        "user" if message_text(payload).starts_with(crate::lean::COMMENT_PREFIX) => {}
+        // Shown by its `code_review` event.
         "code-review" => {}
         "user" => return record_user_message(view, event, payload, action_origin),
         "runtime" => record_runtime_message(view),
@@ -176,11 +175,16 @@ fn record_user_message(
     hint: ActionMessageOrigin,
 ) -> Option<SessionActionSettlement> {
     let text = message_text(payload);
-    update_user_message_state(view, payload, &text);
     let request = session_action_message(payload);
     if request.is_none() {
-        view.latest_chat_request = view.after;
+        view.latest_non_action_user_input = view.after;
     }
+    // A submitted comment can be the turn's input boundary. Its own event
+    // supplies the transcript card, so only retain its sequence here.
+    if text.starts_with(crate::lean::COMMENT_PREFIX) {
+        return None;
+    }
+    update_user_message_state(view, payload, &text);
     let id = format!("m{}", view.after);
     let from_latest = request.is_none()
         || match hint {
@@ -552,7 +556,7 @@ pub(super) fn on_session_action_result(
             let origin = unique_action_origin(requests);
             if !legacy_direct_result
                 && matches!(origin, Ok(Some(_)))
-                && view.has_chat_since_completion()
+                && view.has_other_user_input_since_completion()
             {
                 Err(())
             } else {

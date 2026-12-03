@@ -3157,12 +3157,12 @@ src
       on_session_finalizing(view,_event,payload,_key,_turn) > as_str
       on_session_started(view,event,payload,key,turn) > as_str
       on_team_selected(view,_event,payload,_key,_turn) > as_str,Team.parse
-      on_transcript_message(view,event,payload,action_origin):Option<SessionActionSettlement> > as_str,message_text,{record_user,record_runtime,record_agent}_message
+      on_transcript_message(view,event,payload,action_origin):Option<SessionActionSettlement> > as_str,{record_user,record_runtime,record_agent}_message
       on_user_decision_requested(view,event,payload,key,turn) > as_str
       on_workflow(view,event,payload,key,turn) > as_str
       session_action_message(payload):Option<(SessionActionKind,u64)> > from_request_text,as_str
       View: deferred_action_messages():impl Iterator<Item = (u64,SessionActionKind,u64,Option<u64>)> + '_; resolve_action_message(completion,action,message):Option<SessionActionSettlement> > remove,record_session_action_result,SessionActionSettlement
-      - record_{completion_continuation,action_message},update_user_message_state,append_user_message
+      - message_text,record_{completion_continuation,action_message},update_user_message_state,append_user_message
       - View: action_origin_completion
      graph
       on_graph_task(view,payload) > graph_task_row,extract_task_meta,insert_graph_task,refresh_parallel_tasks
@@ -3218,7 +3218,7 @@ src
     TaskRow(C{id,uuid,title,summary,reviewer_summary,section,kind,goal,depends_on,parallel_with,change_kind,focus,risks,status,round,activity,reason,revision_token,effect,effect_cut,obligations,integration})
     TranscriptCard(E{Message,Plan,System,Comment,Completion})
      sent_at():Option<i64>
-    View(C{team,team_{reason,recommended},plan_head_revision,task_meta,workflow_{phase,sent_at},session_{branch,time},interview_question,scope_confirmation_summary,user_decision,requirements_{summary,progress},latest_{user_message,chat_request},completion_history_after,latest_completion,session_action_origins,{deferred,resolved,nonblocking}_action_messages,{session_action,untagged_pr}_turns,session_action_{outcome,result_seqs},persisted_action_seqs,comment_scopes,layout_revision,{check,task_check}_events,transcript,tasks,plan,plan_{doc,preview},activity,idle,after,event_created_ms,agents,links,mailbox,comments,comment_progress,reviews,audit_error,paused,autonomous,approvals,messages,cards,pending_scope_revision,{plan,conversation}_revision_token,roles,comment_turns,mail,task_rows})
+    View(C{team,team_{reason,recommended},plan_head_revision,task_meta,workflow_{phase,sent_at},session_{branch,time},interview_question,scope_confirmation_summary,user_decision,requirements_{summary,progress},latest_{user_message,non_action_user_input},completion_history_after,latest_completion,session_action_origins,{deferred,resolved,nonblocking}_action_messages,{session_action,untagged_pr}_turns,session_action_{outcome,result_seqs},persisted_action_seqs,comment_scopes,layout_revision,{check,task_check}_events,transcript,tasks,plan,plan_{doc,preview},activity,idle,after,event_created_ms,agents,links,mailbox,comments,comment_progress,reviews,audit_error,paused,autonomous,approvals,messages,cards,pending_scope_revision,{plan,conversation}_revision_token,roles,comment_turns,mail,task_rows})
      session_action_outcome():Option<(&str,&str,super::theme::Tone)>
      set_session_action_result(target,action,result):bool > update_session_action_result
      set_local_session_action_result(completion,action,result,submitted_after) > update_session_action_result
@@ -3230,7 +3230,7 @@ src
      task_bottleneck_count(task_id):usize > len,task_downstream_dependents
      critical_path_chain():Vec<String> > critical_path_tasks
      agent_live_clock(key,ascii):Option<String> > now_ms
-     - has_chat_since_completion,show_session_action_result
+     - has_other_user_input_since_completion,show_session_action_result
     = MIN_TERM_WIDTH=12,MIN_TERM_HEIGHT=5,SIDE_BY_SIDE_BREAKPOINT=85,ORCHESTRATOR="orchestrator",
       PLAN_REVIEWER="plan-reviewer",AUDITOR="auditor"
     - SessionActionOrigin,ActionRequestState,SessionActionTurn,ActionResultSource,DeferredActionMessage
@@ -3519,6 +3519,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 196,916 LOC · input 1,835,299 · output 53,746 tokens · state ca9b5aa4e83d · targets AGENTS.md
+· 197,004 LOC · input 1,836,214 · output 53,751 tokens · state 5f4cf320aff3 · targets AGENTS.md
 ```
 <!-- hologram:end -->
