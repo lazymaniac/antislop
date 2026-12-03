@@ -1,4 +1,5 @@
 use super::contracts::*;
+use super::decision_queue::session_actions::{SessionActionReceipt, SessionActionSubmission};
 use super::render::transcript_cache::TranscriptLayout;
 use super::*;
 
@@ -177,13 +178,11 @@ pub struct App {
     /// and completion sequence, until history supplies the action outcome.
     pub(super) session_action_submissions: std::collections::HashMap<
         String,
-        std::collections::HashMap<u64, Vec<super::decision_queue::SessionActionSubmission>>,
+        std::collections::HashMap<u64, Vec<SessionActionSubmission>>,
     >,
     /// Origin of acknowledged requests, retained when the view is replayed.
-    pub(super) session_action_acknowledgements: std::collections::HashMap<
-        String,
-        std::collections::HashMap<u64, super::decision_queue::SessionActionReceipt>,
-    >,
+    pub(super) session_action_acknowledgements:
+        std::collections::HashMap<String, std::collections::HashMap<u64, SessionActionReceipt>>,
     /// The graph filter menu, while it is open.
     pub(super) graph_filters: Option<super::graph_filters::FilterMenu>,
     /// Direct DAG flow editor for in-place task contract and dependency edits.

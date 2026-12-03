@@ -2068,18 +2068,20 @@ src
     Section(C{id,title,meta,body,preview,right})
     = TWO_COLUMNS=118,GAP=3,WHOLE
     - gauge,para,item,{first,continuation,empty}_item_line,chip,join_chips
-   decision_queue
+   decision_queue/session_actions
+    SessionActionReceipt(C{completion,operation_id})
+    SessionActionSubmission(C{action,operation_id,after,result,delivery_uncertain,observed_requests})
+     - awaiting_receipt
+   decision_queue.rs
     Decision(C{id,seq,subject})
      option_count():usize > len
     HeadKeys(C{confirm,selection})
     QueueId,Subject(E{Approval,Question,Completion})
-    SessionActionReceipt(C{completion,operation_id})
-    SessionActionSubmission(C{action,operation_id,after,result,delivery_uncertain,observed_requests})
     Submit(E{Idle,Sending,Accepted,AwaitingResolution,Failed})
      operation():Option<&str>
      pending():bool
      error():Option<&str>
-    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; live_question():Option<&interview::Form>; submission(id):Submit; retire_decision(conversation,id) > remove; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,raise}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) > submission,history_replay_pending; apply_approval_result(update) ~41; completion_heads_the_queue():bool > decision_queue; apply_session_action_result(update) ~68 > SessionActionReceipt,retire_session_action,set_local_session_action_result,resolve_deferred_action_messages; action_message_origin(event):view::ActionMessageOrigin > completion_seq,session_action_message_origin; restore_session_action_status() > set_local_session_action_result; retire_session_action(conversation,settlement) ~52 > remove
+    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; live_question():Option<&interview::Form>; submission(id):Submit; retire_decision(conversation,id) > remove; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,raise}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) > submission,history_replay_pending; apply_approval_result(update) ~41; completion_heads_the_queue():bool > decision_queue
     = NONE
     - Confirmation,HeadSnapshot
     - HeadSnapshot: confirmable,stepped,named
@@ -2851,11 +2853,15 @@ src
      request(request,done)
      task_row_round(key):Option<u64>
      refetch_stale_details() > schedule_output_document_fetch,details_are_stale,fetch_task
-     select_session_action(index):bool ~77 > active_completion,history_replay_pending,set_local_session_action_result
      handle_plan_action(action) > accept_plan,open_plan_{rejection,comment},submit_plan_review,set_comment
      key(key):bool > key_inner,invalidate_context,selection_{context,blocked}
      config_key(key):bool > show_help,{reload,save}_config
      open_config() > config_request
+     select_session_action(index):bool ~78 > active_completion,history_replay_pending,SessionActionSubmission,set_local_session_action_result
+     apply_session_action_result(update) ~68 > SessionActionReceipt,retire_session_action,set_local_session_action_result,resolve_deferred_action_messages
+     action_message_origin(event):view::ActionMessageOrigin > completion_seq,session_action_message_origin
+     restore_session_action_status() > set_local_session_action_result
+     retire_session_action(conversation,settlement) ~52 > remove
      details_dashboard_key(key,plain):bool
      details_tab_key(key):bool ~45 > schedule_output_document_fetch
      details_content_key(key,plain):bool > details_{check_comment_key,round_key,control_scroll_key,scroll_key}
@@ -3420,7 +3426,7 @@ work/visualizations
      verdicts_and_bounds:*verdict
    tui
     capture
-    tests:*key_press,raised
+    tests:*terminal_text,key_press,raised,chat_app_with_a_queued_approval
     theme_modes_tests
     app
      pointer
@@ -3429,6 +3435,8 @@ work/visualizations
       fetch_tests
     config
      tests
+    decision_queue
+     tests:*key,chat_app_with_a_queued_approval,raised,event
     details
      tests:*screen
     document
@@ -3444,6 +3452,8 @@ work/visualizations
      tests
     planview
      tests:*screen,proposed,states,comment
+    render/direction
+     tests:*approval,question,completed,draw,painted,row
     selection
      tests
     taskinfo
@@ -3460,7 +3470,7 @@ work/visualizations
   bootstrap_cli.py:*main
   bootstrap_replay.py:*main
   lean_approvals:*fake_codex,config,wait_idle
-  lean_core:*fake_codex,config,wait_idle
+  lean_core:*fake_codex,config,wait_idle,chat
   lean_messages:*open,prompts,events,run,accept_reviewed_plan
   lean_options:*writer,run
   lean_options_delivery:*task
@@ -3501,6 +3511,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 196,604 LOC · input 1,833,192 · output 53,409 tokens · state aa18ee99e55d · targets AGENTS.md
+· 196,593 LOC · input 1,829,353 · output 53,487 tokens · state 33a4bb313a07 · targets AGENTS.md
 ```
 <!-- hologram:end -->
