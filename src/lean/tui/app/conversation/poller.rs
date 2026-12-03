@@ -56,10 +56,17 @@ impl Poller {
         if let Some(last) = events.last() {
             cursor.after = last["seq"].as_u64().unwrap_or(cursor.after);
         }
-        if let Some(latest) = reply["latest_seq"].as_u64() {
-            cursor.latest_seq = cursor.latest_seq.max(latest);
-        }
-        let history_pending = reply["has_more"] == true || cursor.after < cursor.latest_seq;
+        let has_more = reply["has_more"] == true;
+        let latest_seq = reply["latest_seq"].as_u64().unwrap_or(cursor.after);
+        // A page advertising more events establishes a lower bound even
+        // without an exact latest sequence. An empty reply cannot erase it.
+        let latest_seq = if has_more {
+            latest_seq.max(cursor.after.saturating_add(1))
+        } else {
+            latest_seq
+        };
+        cursor.latest_seq = cursor.latest_seq.max(latest_seq);
+        let history_pending = has_more || cursor.after < cursor.latest_seq;
         cursor.wait_ms = if events.is_empty() && !history_pending {
             10_000
         } else {
@@ -127,7 +134,7 @@ mod tests {
         let replay = poller(&app);
         cursor = HistoryCursor::default();
         app.apply_update(replay.event_update(
-            json!({"events": [completion(4)], "has_more": true, "latest_seq": 7}),
+            json!({"events": [completion(4)], "has_more": true}),
             &mut cursor,
         ));
         confirm(&mut app);
@@ -138,9 +145,10 @@ mod tests {
         );
         assert_eq!(saved.result, Some(refusal));
 
-        // An empty reply, including one without pagination metadata, cannot
-        // establish that the advertised completion has been replayed.
+        // Empty replies cannot clear the lower bound advertised by has_more
+        // or the exact sequence once it is known.
         for reply in [
+            json!({"events": [], "has_more": false}),
             json!({"events": [], "has_more": false, "latest_seq": 7}),
             json!({"events": []}),
         ] {
