@@ -181,12 +181,18 @@ fn record_user_message(
         // A message after a newer completion starts work from that card. A
         // prior action can still finish after a completion without a message.
         view.session_action_origins
-            .retain(|_, origin| *origin == completion);
+            .retain(|_, origin| origin.completion == completion);
     }
     // The daemon records a user message before acknowledging a session action.
     let accepted = SessionActionKind::from_request_text(&text).and_then(|action| {
         let completion = completion?;
-        view.session_action_origins.insert(action, completion);
+        view.session_action_origins.insert(
+            action,
+            SessionActionOrigin {
+                completion,
+                requested_at: view.after,
+            },
+        );
         let message = payload["seq"].as_u64().filter(|seq| *seq > 0)?;
         view.set_session_action_result(
             CompletionTarget::Sequence(completion),
@@ -391,7 +397,7 @@ pub(super) fn on_session_action_result(
     let completion = view
         .session_action_origins
         .get(&action)
-        .copied()
+        .map(|origin| origin.completion)
         .or_else(|| view.completion_seq(&CompletionTarget::Latest))?;
     let terminal = !matches!(result, SessionActionResult::Queued { .. });
     view.set_session_action_result(CompletionTarget::Sequence(completion), action, result);

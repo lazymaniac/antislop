@@ -17,8 +17,13 @@ impl App {
         self.apply_delivery_events(&conversation, &events);
         if conversation == self.conversation && generation == self.generation {
             self.observer = observer;
-            self.view.history_pending = history_pending;
             self.apply_active_event_batch(&events, idle);
+            if history_pending {
+                self.view.history_pending_through = self
+                    .view
+                    .history_pending_through
+                    .max(self.view.after.saturating_add(1));
+            }
         }
     }
 

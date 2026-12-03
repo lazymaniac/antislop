@@ -590,7 +590,7 @@ impl super::App {
         if self.submission(&id).pending() {
             return;
         }
-        if self.view.history_pending {
+        if self.view.after < self.view.history_pending_through {
             self.notice =
                 Some("Wait for session history to catch up before answering an approval.".into());
             return;
@@ -1422,8 +1422,13 @@ mod tests {
         let older_message = create_pr_message(5, 1);
         let newer = session_completed(7);
         let newer_message = create_pr_message(8, 2);
+        let mut older_started = event(6, "turn_started", json!({"role": "orchestrator"}));
+        older_started["turn_id"] = json!("older-pr");
+        let mut older_interrupted = event(9, "turn_finished", json!({"status": "interrupted"}));
+        older_interrupted["turn_id"] = json!("older-pr");
+        let latest = session_completed(10);
         let success = event(
-            9,
+            11,
             "session_action_result",
             json!({"status": "succeeded", "summary": "PR #12 opened"}),
         );
@@ -1449,7 +1454,10 @@ mod tests {
             delivery_uncertain: false,
         });
 
-        apply_page(&mut app, vec![older_message.clone(), newer.clone()]);
+        apply_page(
+            &mut app,
+            vec![older_message.clone(), older_started.clone(), newer.clone()],
+        );
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let mut reply = dispatched(&updates);
@@ -1479,19 +1487,27 @@ mod tests {
                 .contains_key(&app.conversation)
         );
 
-        apply_page(&mut app, vec![success.clone()]);
+        apply_page(
+            &mut app,
+            vec![older_interrupted.clone(), latest.clone(), success.clone()],
+        );
         let expected = Some(SessionActionResult::Succeeded {
             summary: "PR #12 opened".into(),
         });
         assert_eq!(completion_result(&app, 4, action), queued);
         assert_eq!(completion_result(&app, 7, action), expected);
+        assert_eq!(completion_result(&app, 10, action), None);
 
         switched(&mut app, "session-b");
         switched(&mut app, "session-a");
-        apply_page(&mut app, vec![older, older_message, newer, newer_message]);
-        apply_page(&mut app, vec![success]);
+        apply_page(
+            &mut app,
+            vec![older, older_message, older_started, newer, newer_message],
+        );
+        apply_page(&mut app, vec![older_interrupted, latest, success]);
         assert_eq!(completion_result(&app, 4, action), queued);
         assert_eq!(completion_result(&app, 7, action), expected);
+        assert_eq!(completion_result(&app, 10, action), None);
         assert_no_dispatch(&updates);
     }
 

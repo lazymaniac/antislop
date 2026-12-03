@@ -45,6 +45,9 @@ pub(super) fn on_turn_started(
     let _ = (event, &key, turn, &text);
     let key = view.agent_key(&text("role"));
     let provider = text("provider");
+    if key == ORCHESTRATOR {
+        view.orchestrator_turn_start = Some((turn.into(), view.after));
+    }
     start_role_activity(view, &key, &provider, payload, turn);
     record_agent_start(view, &key, &provider, event, payload, turn);
 }
@@ -108,10 +111,14 @@ pub(super) fn on_turn_finished(
     let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
     let _ = (event, &key, turn, &text);
     let failed = payload["status"] != "done";
-    if payload["status"] == "interrupted"
-        && payload["role"].as_str().unwrap_or(&key) == ORCHESTRATOR
+    if let Some((_, started_at)) = view
+        .orchestrator_turn_start
+        .take_if(|(started_turn, _)| started_turn == turn)
+        && payload["status"] == "interrupted"
     {
-        view.session_action_origins.clear();
+        // A request appended during this turn belongs to later work.
+        view.session_action_origins
+            .retain(|_, origin| origin.requested_at > started_at);
     }
     if key == AUDITOR && failed {
         view.audit_error = Some(

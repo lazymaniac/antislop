@@ -131,7 +131,7 @@ mod tests {
         app.open("other".into());
         app.open(conversation.clone());
         app.set_focus(Focus::Chat);
-        let replay = poller(&app);
+        let mut replay = poller(&app);
         cursor = HistoryCursor::default();
         app.apply_update(replay.event_update(
             json!({"events": [completion(4)], "has_more": true}),
@@ -160,6 +160,23 @@ mod tests {
             );
             assert_eq!(cursor.wait_ms, 0);
         }
+
+        // A new poller also must not reopen the card if the first replay
+        // reply does not repeat the earlier advertisement.
+        app.open("other".into());
+        app.open(conversation.clone());
+        app.set_focus(Focus::Chat);
+        replay = poller(&app);
+        cursor = HistoryCursor::default();
+        app.apply_update(replay.event_update(
+            json!({"events": [completion(4)], "has_more": false}),
+            &mut cursor,
+        ));
+        confirm(&mut app);
+        assert_eq!(
+            app.session_action_submissions[&conversation][&4][0].operation_id, operation_id,
+            "reopening the conversation forgot the advertised history"
+        );
 
         app.apply_update(replay.event_update(
             json!({"events": [completion(7)], "has_more": false, "latest_seq": 7}),

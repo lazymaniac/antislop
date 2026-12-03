@@ -68,6 +68,12 @@ pub struct CompletionActionState {
     pub result: Option<crate::lean::daemon::SessionActionResult>,
 }
 
+#[derive(Debug)]
+struct SessionActionOrigin {
+    completion: u64,
+    requested_at: u64,
+}
+
 /// A completion card in the projected transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionTarget {
@@ -245,14 +251,15 @@ pub struct View {
     pub requirements_summary: String,
     pub requirements_progress: Option<(bool, String)>,
     latest_user_message: u64,
-    /// The last history reply advertised events beyond the page we applied.
-    pub(super) history_pending: bool,
+    /// Lower bound on the history cursor required by advertised pages.
+    pub(super) history_pending_through: u64,
     /// Most recent completion or user message that can supersede an earlier card.
     pub(super) completion_history_after: u64,
     /// Sequence of the newest completion projected from history.
     latest_completion: Option<u64>,
     /// Originating completion of the latest persisted request for each action.
-    session_action_origins: HashMap<crate::lean::daemon::SessionActionKind, u64>,
+    session_action_origins: HashMap<crate::lean::daemon::SessionActionKind, SessionActionOrigin>,
+    orchestrator_turn_start: Option<(String, u64)>,
     /// Sequence of the latest persisted action result on each completion.
     session_action_result_seqs: HashMap<u64, u64>,
     pub comment_scopes: HashMap<u64, (Option<u64>, Option<String>)>,
