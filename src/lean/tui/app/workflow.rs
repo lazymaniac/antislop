@@ -56,6 +56,7 @@ impl App {
             after: self.view.after,
             result: None,
             delivery_uncertain: false,
+            observed_requests: Vec::new(),
         });
         self.view.set_local_session_action_result(
             completion,

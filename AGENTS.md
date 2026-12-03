@@ -2074,12 +2074,12 @@ src
     HeadKeys(C{confirm,selection})
     QueueId,Subject(E{Approval,Question,Completion})
     SessionActionReceipt(C{completion,operation_id})
-    SessionActionSubmission(C{action,operation_id,after,result,delivery_uncertain})
+    SessionActionSubmission(C{action,operation_id,after,result,delivery_uncertain,observed_requests})
     Submit(E{Idle,Sending,Accepted,AwaitingResolution,Failed})
      operation():Option<&str>
      pending():bool
      error():Option<&str>
-    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; decisions_waiting_text(waiting):String; live_question():Option<&interview::Form>; submission(id):Submit; retire_decision(conversation,id) > remove; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,raise}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) > submission; apply_approval_result(update) ~41; completion_heads_the_queue():bool > decision_queue; apply_session_action_result(update) ~51 > SessionActionReceipt,set_local_session_action_result,resolve_deferred_action_messages; action_message_origin(event):view::ActionMessageOrigin > completion_seq,session_action_message_origin; restore_session_action_status() > set_local_session_action_result; retire_session_action(settlement) ~51 > SessionActionReceipt,remove
+    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; decisions_waiting_text(waiting):String; live_question():Option<&interview::Form>; submission(id):Submit; retire_decision(conversation,id) > remove; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,raise}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) > submission; apply_approval_result(update) ~41; completion_heads_the_queue():bool > decision_queue; apply_session_action_result(update) ~63 > SessionActionReceipt,retire_session_action,set_local_session_action_result,resolve_deferred_action_messages; action_message_origin(event):view::ActionMessageOrigin > completion_seq,session_action_message_origin; restore_session_action_status() > set_local_session_action_result; retire_session_action(conversation,settlement) ~61 > SessionActionReceipt,remove
     = NONE
     - Confirmation,HeadSnapshot
     - HeadSnapshot: confirmable,stepped,named
@@ -2850,7 +2850,7 @@ src
      request(request,done)
      task_row_round(key):Option<u64>
      refetch_stale_details() > schedule_output_document_fetch,details_are_stale,fetch_task
-     select_session_action(index):bool ~78 > active_completion,set_local_session_action_result
+     select_session_action(index):bool ~79 > active_completion,set_local_session_action_result
      handle_plan_action(action) > accept_plan,open_plan_{rejection,comment},submit_plan_review,set_comment
      header_line(width):Line<'static> > header_line_themed
      header_line_themed(width,theme):Line<'static> > header_project_label,decisions_waiting,Theme.chrome,header_status,controls,prepend_header_notice
@@ -3518,6 +3518,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 196,213 LOC · input 1,828,312 · output 53,681 tokens · state 39afa4a37e5c · targets AGENTS.md
+· 196,324 LOC · input 1,829,518 · output 53,695 tokens · state ea9ba98dc1c2 · targets AGENTS.md
 ```
 <!-- hologram:end -->

@@ -96,6 +96,7 @@ pub(super) enum ActionMessageOrigin {
     Unconfirmed,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct SessionActionSettlement {
     pub completion: u64,
     pub action: crate::lean::daemon::SessionActionKind,

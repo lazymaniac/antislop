@@ -139,7 +139,7 @@ impl App {
             let previous_question = self.view.interview_question.as_ref().map(|(seq, _)| *seq);
             let origin = self.action_message_origin(event);
             if let Some(settlement) = self.view.project_event(event, origin) {
-                self.retire_session_action(settlement);
+                self.retire_session_action(&conversation, settlement);
             }
             if let Some(seq) = previous_question
                 && self.view.interview_question.as_ref().map(|(seq, _)| *seq) != Some(seq)
