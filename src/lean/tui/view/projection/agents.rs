@@ -30,7 +30,7 @@ pub(super) fn on_turn_queued(view: &mut View, _: &Value, payload: &Value, _: Str
         key.as_str(),
         ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
     ) {
-        remember_action_turn(view, turn);
+        remember_action_turn(view, turn, payload);
         view.activity = Some("orchestrator is waiting for execution…".into());
     }
 }
@@ -49,44 +49,43 @@ pub(super) fn on_turn_started(
     if matches!(
         key.as_str(),
         ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
-    ) && view.latest_completion.is_some()
-        && !turn.is_empty()
+    ) && !turn.is_empty()
     {
         // Older histories can start a turn without a preceding queue event.
-        remember_action_turn(view, turn);
+        remember_action_turn(view, turn, payload);
         view.untagged_pr_turns.insert(turn.to_owned());
     }
     start_role_activity(view, &key, &provider, payload, turn);
     record_agent_start(view, &key, &provider, event, payload, turn);
 }
 
-fn remember_action_turn(view: &mut View, turn: &str) {
+fn remember_action_turn(view: &mut View, turn: &str, payload: &Value) {
     if turn.is_empty() {
         return;
     }
-    // Inputs are bound before the provider starts. Messages that arrive
-    // while the turn waits for execution belong to later work.
+    // The orchestrator snapshots inputs before it appends the queue event.
+    // Event order alone cannot establish which requests were in that snapshot.
+    let messages = payload["action_messages"].as_array();
     view.session_action_turns
         .entry(turn.to_owned())
         .or_insert_with(|| SessionActionTurn {
             completion: view.latest_completion,
-            inputs_through: view.after,
-            requests: view
-                .latest_completion
-                .map(|completion| {
-                    view.session_action_origins
-                        .iter()
-                        .map(|(action, origins)| {
-                            let eligible = origins
-                                .iter()
-                                .copied()
-                                .filter(|origin| origin.requested_at > completion)
-                                .collect();
-                            (*action, eligible)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            queued_at: view.after,
+            requests: messages.map(|messages| {
+                let messages: std::collections::HashSet<_> =
+                    messages.iter().filter_map(Value::as_u64).collect();
+                view.session_action_origins
+                    .iter()
+                    .map(|(action, origins)| {
+                        let eligible = origins
+                            .iter()
+                            .copied()
+                            .filter(|origin| messages.contains(&origin.message))
+                            .collect();
+                        (*action, eligible)
+                    })
+                    .collect()
+            }),
         });
 }
 
@@ -183,11 +182,14 @@ fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn:
     }
     if matches!(key, ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR)
         && matches!(status, Some("cancelled" | "interrupted"))
-        && let Some(work) = view.session_action_turns.get(turn)
+        && let Some(requests) = view
+            .session_action_turns
+            .get(turn)
+            .and_then(|work| work.requests.as_ref())
     {
         // Expire only the requests observed by the interrupted turn.
         view.session_action_origins.retain(|action, origins| {
-            if let Some(started) = work.requests.get(action) {
+            if let Some(started) = requests.get(action) {
                 origins.retain(|origin| !started.iter().any(|item| item.message == origin.message));
             }
             !origins.is_empty()

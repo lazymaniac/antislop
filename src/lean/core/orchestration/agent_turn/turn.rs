@@ -64,6 +64,7 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
+        action_messages: Option<&[u64]>,
         prompt: impl FnOnce(
             crate::lean::prompt_context::SessionContext,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
@@ -77,10 +78,11 @@ impl Core {
             return Ok(None);
         };
         let events = TurnEvents::new(self, &state);
-        events.announce(
-            "turn_queued",
-            json!({"role":state.role,"provider":state.provider}),
-        );
+        let mut queued = json!({"role": state.role, "provider": state.provider});
+        if let Some(messages) = action_messages {
+            queued["action_messages"] = json!(messages);
+        }
+        events.announce("turn_queued", queued);
         let outcome = execute::execute(self, state, cancel, prompt, &events);
         finish::finish(self, outcome, events, cancel)
     }

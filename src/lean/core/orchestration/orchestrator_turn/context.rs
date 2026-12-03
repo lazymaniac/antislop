@@ -221,7 +221,17 @@ pub(super) fn ask(
         &context.config,
     );
     setup.plan_id = context.graph.first().map(|task| task.plan_id.clone());
-    core.turn(setup, cancel, |session, inputs| {
+    let action_messages: Vec<_> = context
+        .asked
+        .iter()
+        .filter(|message| {
+            message.author == "user"
+                && crate::lean::daemon::SessionActionKind::from_request_text(&message.text)
+                    .is_some()
+        })
+        .map(|message| message.seq)
+        .collect();
+    core.turn_inner(setup, cancel, Some(&action_messages), |session, inputs| {
         render_prompt(context, session, inputs)
     })
 }
@@ -235,4 +245,34 @@ pub(super) fn finish(
     cancel: &AtomicBool,
 ) -> Result<()> {
     answer::finish(core, context, answer, cancel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lean::daemon::SessionActionKind;
+
+    #[test]
+    fn queued_turn_records_only_action_messages_in_its_snapshot() {
+        let (_directory, core, conversation) = crate::lean::agent_tools::tests::core();
+        let append = |text| core.store.add_message(&conversation, "user", text).unwrap();
+        let included = append(SessionActionKind::CreatePr.request_text());
+        let cutoff = append("Which checks passed?");
+        let mut context = prepare(&core, &conversation, cutoff.seq).unwrap();
+        append(SessionActionKind::CreatePr.request_text());
+
+        // Force profile resolution to fail after journaling, before launching a CLI.
+        Arc::make_mut(&mut context.config).profiles.clear();
+        assert!(
+            ask(&core, &context, &AtomicBool::new(false))
+                .unwrap()
+                .is_none()
+        );
+        let events = core.store.events_since(&conversation, 0, 100).unwrap();
+        let queued = events
+            .iter()
+            .find(|event| event.kind == "turn_queued")
+            .unwrap();
+        assert_eq!(queued.payload["action_messages"], json!([included.seq]));
+    }
 }

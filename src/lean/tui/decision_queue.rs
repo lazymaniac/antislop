@@ -1118,6 +1118,16 @@ mod tests {
         )
     }
 
+    fn action_turn(seq: u64, kind: &str, turn: &str, messages: &[u64]) -> Value {
+        let mut value = event(
+            seq,
+            kind,
+            json!({"role": "orchestrator", "action_messages": messages}),
+        );
+        value["turn_id"] = json!(turn);
+        value
+    }
+
     #[test]
     fn approval_submission_survives_switch_during_replay() {
         let (mut app, updates) = replay_app();
@@ -1775,8 +1785,7 @@ mod tests {
         let older_message = create_pr_message(5, 1);
         let newer = session_completed(7);
         let newer_message = create_pr_message(8, 2);
-        let mut older_started = event(6, "turn_started", json!({"role": "orchestrator"}));
-        older_started["turn_id"] = json!("older-pr");
+        let older_started = action_turn(6, "turn_started", "older-pr", &[1]);
         let mut older_interrupted = event(9, "turn_finished", json!({"status": "interrupted"}));
         older_interrupted["turn_id"] = json!("older-pr");
         let latest = session_completed(10);
@@ -1886,7 +1895,7 @@ mod tests {
             };
             let older_work = vec![
                 create_pr_message(5, 1),
-                turn_event(6, "turn_started", "older-pr", "running"),
+                action_turn(6, "turn_started", "older-pr", &[1]),
                 turn_event(7, "turn_finished", "older-pr", older_status),
                 event(
                     8,
@@ -1908,7 +1917,12 @@ mod tests {
                 "session_action_result",
                 json!({"status": "succeeded", "summary": "PR #4 opened"}),
             );
-            let newer_started = turn_event(13, "turn_started", "newer-pr", "running");
+            let newer_started = action_turn(
+                13,
+                "turn_started",
+                "newer-pr",
+                if accepted { &[3] } else { &[] },
+            );
             if tagged {
                 older_success["turn_id"] = json!("older-pr");
             }
@@ -2086,25 +2100,30 @@ mod tests {
     }
 
     #[test]
-    fn pr_request_posted_after_a_chat_turn_queues_keeps_its_own_result() {
+    fn pr_result_follows_snapshotted_turn_inputs_live_and_during_replay() {
         let action = SessionActionKind::CreatePr;
-        let turn_event = |seq, kind, turn| {
-            let mut value = event(seq, kind, json!({"role": "orchestrator"}));
-            value["turn_id"] = json!(turn);
-            value
-        };
         let completion = session_completed(4);
-        let chat_queued = vec![
-            event(
-                5,
-                "message",
-                json!({"seq": 1, "author": "user", "text": "Please open a PR."}),
-            ),
-            turn_event(6, "turn_queued", "chat-pr"),
-        ];
-        let card_request = create_pr_message(7, 2);
+        let chat_request = event(
+            5,
+            "message",
+            json!({"seq": 1, "author": "user", "text": "Please open a PR."}),
+        );
         let queued = SessionActionResult::Queued { message: 2 };
-        for tagged in [false, true] {
+        for (request_before_queue, recorded_inputs, tagged) in [
+            (true, true, true),
+            (true, true, false),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            let (request_seq, queue_seq) = if request_before_queue { (6, 7) } else { (7, 6) };
+            let card_request = create_pr_message(request_seq, 2);
+            let mut chat_queue = action_turn(queue_seq, "turn_queued", "chat-pr", &[]);
+            if !recorded_inputs {
+                chat_queue["payload"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("action_messages");
+            }
             let (mut app, updates) = replay_app();
             apply_page(&mut app, vec![completion.clone()]);
             // Confirm before the poller delivers the concurrent chat request.
@@ -2129,14 +2148,18 @@ mod tests {
             if tagged {
                 chat_result["turn_id"] = json!("chat-pr");
             }
-            let chat_finished = vec![turn_event(8, "turn_started", "chat-pr"), chat_result];
+            let chat_finished = vec![
+                json!({"seq": 8, "kind": "turn_started", "turn_id": "chat-pr", "payload": {"role": "orchestrator"}}),
+                chat_result,
+                json!({"seq": 10, "kind": "turn_finished", "turn_id": "chat-pr", "payload": {"status": "done"}}),
+            ];
             let card_success = SessionActionResult::Succeeded {
                 summary: "PR #28 opened from the completion".into(),
             };
             let card_finished = vec![
-                turn_event(10, "turn_queued", "card-pr"),
-                turn_event(11, "turn_started", "card-pr"),
-                event(12, "session_action_result", json!(card_success)),
+                action_turn(11, "turn_queued", "card-pr", &[2]),
+                json!({"seq": 12, "kind": "turn_started", "turn_id": "card-pr", "payload": {"role": "orchestrator"}}),
+                json!({"seq": 13, "kind": "session_action_result", "turn_id": "card-pr", "payload": card_success}),
             ];
             for replay in [false, true] {
                 if replay {
@@ -2144,13 +2167,18 @@ mod tests {
                     switched(&mut app, "session-a");
                     apply_page(&mut app, vec![completion.clone()]);
                 }
-                apply_page(&mut app, chat_queued.clone());
-                apply_page(&mut app, vec![card_request.clone()]);
+                let mut history = vec![
+                    chat_request.clone(),
+                    chat_queue.clone(),
+                    card_request.clone(),
+                ];
+                history.sort_by_key(|event| event["seq"].as_u64().unwrap());
+                apply_page(&mut app, history);
                 apply_page(&mut app, chat_finished.clone());
                 assert_eq!(
                     completion_result(&app, 4, action),
                     Some(queued.clone()),
-                    "tagged={tagged}, replay={replay}"
+                    "request_before_queue={request_before_queue}, recorded_inputs={recorded_inputs}, tagged={tagged}, replay={replay}"
                 );
                 assert!(transcript_text(&mut app).contains("PR #27 opened from chat"));
                 assert_eq!(
@@ -2277,9 +2305,7 @@ mod tests {
             });
             let mut first_page = vec![create_pr_message(5, 1)];
             if let Some(status) = finish {
-                let mut started = event(6, "turn_started", json!({"role": "orchestrator"}));
-                started["turn_id"] = json!("create-pr");
-                first_page.push(started);
+                first_page.push(action_turn(6, "turn_started", "create-pr", &[1]));
                 let mut finished = event(7, "turn_finished", json!({"status": status}));
                 finished["turn_id"] = json!("create-pr");
                 first_page.push(finished);
@@ -2295,9 +2321,7 @@ mod tests {
                     }),
                 ));
                 if finish.is_some() {
-                    let mut started = event(10, "turn_started", json!({"role": "orchestrator"}));
-                    started["turn_id"] = json!("chat-pr");
-                    second_page.push(started);
+                    second_page.push(action_turn(10, "turn_started", "chat-pr", &[]));
                 }
             }
             let mut success = event(
@@ -2418,9 +2442,7 @@ mod tests {
                     json!({"seq": 3, "author": "user", "text": "Which checks passed?"}),
                 ));
             }
-            let mut started = event(10, "turn_started", json!({"role": "orchestrator"}));
-            started["turn_id"] = json!("create-pr");
-            action_history.push(started);
+            action_history.push(action_turn(10, "turn_started", "create-pr", &[2]));
             action_history.push(event(
                 11,
                 "session_action_result",
@@ -2529,12 +2551,12 @@ mod tests {
         let newer = session_completed(8);
         let foreign = vec![
             create_pr_message(5, 1),
-            json!({"seq": 6, "kind": "turn_started", "turn_id": "foreign", "payload": {"role": "orchestrator"}}),
+            action_turn(6, "turn_started", "foreign", &[1]),
             json!({"seq": 7, "kind": "turn_finished", "turn_id": "foreign", "payload": {"status": "done"}}),
         ];
         let local = vec![
             create_pr_message(9, 2),
-            json!({"seq": 10, "kind": "turn_started", "turn_id": "local", "payload": {"role": "orchestrator"}}),
+            action_turn(10, "turn_started", "local", &[2]),
             event(
                 11,
                 "session_action_result",
@@ -2630,8 +2652,7 @@ mod tests {
             let older = session_completed(4);
             let newer = session_completed(7);
             let requests = [create_pr_message(8, 1), create_pr_message(9, 2)];
-            let mut started = event(10, "turn_started", json!({"role": "orchestrator"}));
-            started["turn_id"] = json!("shared-turn");
+            let started = action_turn(10, "turn_started", "shared-turn", &[1, 2]);
             let details = "gh pr create failed: the preserved branch diverged";
             let payload = if tagged {
                 json!({"status": "failed", "details": details})

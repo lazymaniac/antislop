@@ -79,8 +79,8 @@ struct SessionActionOrigin {
 #[derive(Debug)]
 struct SessionActionTurn {
     completion: Option<u64>,
-    inputs_through: u64,
-    requests: HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>,
+    queued_at: u64,
+    requests: Option<HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,7 +303,7 @@ pub struct View {
     resolved_action_messages: HashMap<u64, u64>,
     /// User messages for a historical card or whose origin is still unknown.
     nonblocking_action_messages: std::collections::HashSet<String>,
-    /// Completion and action requests visible when an orchestrator turn was queued.
+    /// Completion context and verified action inputs for each orchestrator turn.
     session_action_turns: HashMap<String, SessionActionTurn>,
     /// Turns that could still produce a legacy PR result without a turn id.
     untagged_pr_turns: std::collections::HashSet<String>,

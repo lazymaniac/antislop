@@ -535,8 +535,11 @@ pub(super) fn on_session_action_result(
         view.show_session_action_result(action, &result);
         return None;
     }
-    let requests = work.map_or(&view.session_action_origins, |work| &work.requests);
-    let Ok(origin) = unique_action_origin(requests, action) else {
+    let origin = match work {
+        Some(work) => turn_action_origin(work, action),
+        None => unique_action_origin(&view.session_action_origins, action),
+    };
+    let Ok(origin) = origin else {
         view.show_session_action_result(action, &result);
         return None;
     };
@@ -567,7 +570,7 @@ pub(super) fn on_session_action_result(
             view.untagged_pr_turns.retain(|candidate| {
                 Some(candidate.as_str()) != result_turn.as_deref()
                     && origin.is_none_or(|origin| {
-                        !matches!(unique_action_origin(&turns[candidate].requests, action),
+                        !matches!(turn_action_origin(&turns[candidate], action),
                             Ok(Some(request)) if request.message == origin.message)
                     })
             });
@@ -611,26 +614,34 @@ fn fallback_action_completion(
     action: SessionActionKind,
 ) -> Option<u64> {
     let completion = work.completion?;
-    // A request posted after this turn's inputs owns its card row, even
-    // after its reply has arrived or its persisted outcome has settled it.
-    let later_result = view
+    // A result without a matching input cannot replace another request
+    // on the card, regardless of when that request's event was appended.
+    let recorded_request = view
         .persisted_action_seqs
         .get(&(completion, action))
-        .is_some_and(|&(at, source)| {
-            at > work.inputs_through && source == ActionResultSource::PersistedRequest
-        });
-    let later_request = view
+        .is_some_and(|&(_, source)| source == ActionResultSource::PersistedRequest);
+    let outstanding_request = view
         .session_action_origins
         .get(&action)
         .into_iter()
         .flatten()
         .any(|origin| {
-            origin.requested_at > work.inputs_through
-                && view
+            work.requests.is_none()
+                || view
                     .action_origin_completion(origin)
                     .is_none_or(|seq| seq == completion)
         });
-    (!later_result && !later_request).then_some(completion)
+    (!recorded_request && !outstanding_request).then_some(completion)
+}
+
+fn turn_action_origin(
+    work: &SessionActionTurn,
+    action: SessionActionKind,
+) -> Result<Option<SessionActionOrigin>, ()> {
+    match &work.requests {
+        Some(requests) => unique_action_origin(requests, action),
+        None => Ok(None),
+    }
 }
 
 fn unique_action_origin(
@@ -648,13 +659,13 @@ fn legacy_pr_turn(view: &View) -> Result<Option<&str>, ()> {
     let mut agreed = None;
     for turn in &view.untagged_pr_turns {
         let work = &view.session_action_turns[turn];
-        let origin = unique_action_origin(&work.requests, SessionActionKind::CreatePr)?;
+        let origin = turn_action_origin(work, SessionActionKind::CreatePr)?;
         let candidate = origin.map_or(Err(work.completion), |origin| Ok(origin.message));
         if agreed.is_some_and(|(_, prior, _)| prior != candidate) {
             return Err(());
         }
-        if agreed.is_none_or(|(_, _, inputs_through)| work.inputs_through < inputs_through) {
-            agreed = Some((turn.as_str(), candidate, work.inputs_through));
+        if agreed.is_none_or(|(_, _, queued_at)| work.queued_at < queued_at) {
+            agreed = Some((turn.as_str(), candidate, work.queued_at));
         }
     }
     Ok(agreed.map(|(turn, _, _)| turn))
