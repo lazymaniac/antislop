@@ -1660,11 +1660,13 @@ mod tests {
     #[test]
     fn late_persisted_pr_success_after_cancellation_preserves_the_newer_request() {
         let action = SessionActionKind::CreatePr;
-        for (tagged, accepted, chat) in [
-            (false, false, false),
-            (false, false, true),
-            (false, true, false),
-            (true, true, false),
+        for (tagged, accepted, chat, started) in [
+            (false, false, false, false),
+            (false, false, false, true),
+            (false, false, true, false),
+            (false, false, true, true),
+            (false, true, false, false),
+            (true, true, false, true),
         ] {
             let (mut app, updates) = replay_app();
             let older = session_completed(4);
@@ -1743,17 +1745,27 @@ mod tests {
                 if chat {
                     apply_page(&mut app, vec![unrelated_chat.clone()]);
                 }
-                if tagged {
+                if started {
                     apply_page(&mut app, vec![newer_started.clone()]);
                 }
                 apply_page(&mut app, vec![older_success.clone()]);
+                let ambiguous = !tagged && started;
+                let older_result = if ambiguous {
+                    SessionActionResult::Queued { message: 1 }
+                } else {
+                    SessionActionResult::Succeeded {
+                        summary: "PR #4 opened".into(),
+                    }
+                };
                 assert_eq!(
                     completion_result(&app, 4, action),
-                    Some(SessionActionResult::Succeeded {
-                        summary: "PR #4 opened".into(),
-                    }),
-                    "tagged={tagged}, accepted={accepted}, chat={chat}, replay={replay}"
+                    Some(older_result),
+                    "tagged={tagged}, accepted={accepted}, chat={chat}, started={started}, replay={replay}"
                 );
+                assert!(transcript_text(&mut app).contains("PR #4 opened"));
+                if ambiguous {
+                    assert!(frame_text(&mut app).contains("PR #4 opened"));
+                }
                 let expected = match (accepted, replay) {
                     (true, _) => SessionActionResult::Queued { message: 3 },
                     (false, false) => SessionActionResult::Queued { message: 0 },
@@ -1773,6 +1785,9 @@ mod tests {
                         app.apply_update(reply);
                     }
                     assert_eq!(completion_result(&app, 11, action), Some(refusal.clone()));
+                    if ambiguous {
+                        assert!(frame_text(&mut app).contains("PR #4 opened"));
+                    }
                     assert!(
                         transcript_text(&mut app)
                             .contains("fixture daemon refused the newer request")
@@ -1844,7 +1859,7 @@ mod tests {
             assert_eq!(completion_result(&app, 4, action), Some(refusal.clone()));
             let frame = transcript_text(&mut app);
             assert!(frame.contains("fixture daemon refused the card request"));
-            assert!(!frame.contains("PR #23 opened"));
+            assert!(frame.contains("PR #23 opened"));
         }
         assert_no_dispatch(&updates);
     }
@@ -1978,13 +1993,17 @@ mod tests {
                     second_page.push(started);
                 }
             }
-            second_page.push(event(
+            let mut success = event(
                 11,
                 "session_action_result",
                 json!({
                     "status": "succeeded", "summary": "PR #23 opened"
                 }),
-            ));
+            );
+            if finish == Some("cancelled") {
+                success["turn_id"] = json!("chat-pr");
+            }
+            second_page.push(success);
             let expected = Some(SessionActionResult::Succeeded {
                 summary: "PR #23 opened".into(),
             });

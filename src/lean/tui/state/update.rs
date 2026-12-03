@@ -101,12 +101,16 @@ impl App {
             update @ Update::Events { .. } => self.apply_events(update),
             Update::HistoryBound {
                 conversation,
-                generation,
                 through,
+                ..
             } => {
-                if conversation == self.conversation && generation == self.generation {
+                // This conversation-level evidence outlives the poller that
+                // received it. The page itself still belongs to its generation.
+                if conversation == self.conversation {
                     self.view.history_pending_through =
                         self.view.history_pending_through.max(through);
+                } else if let Some(state) = self.conversation_states.get_mut(&conversation) {
+                    state.history_pending_through = state.history_pending_through.max(through);
                 }
             }
             update @ Update::Conversation { .. } => self.apply_conversation(update),

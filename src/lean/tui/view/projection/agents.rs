@@ -1,5 +1,4 @@
 use super::*;
-use crate::lean::daemon::SessionActionKind;
 use serde_json::Value;
 
 pub(super) fn on_agent_final(
@@ -52,27 +51,19 @@ pub(super) fn on_turn_started(
     ) && let Some(completion) = view.latest_completion
         && !turn.is_empty()
     {
-        // A chat message withdraws the card immediately, but the newer
-        // completion can produce a PR result only once its turn starts.
-        let newer_chat_turn = key == ORCHESTRATOR
-            && view.latest_chat_after > completion
-            && view
-                .untagged_pr_turn
-                .as_ref()
-                .and_then(|turn| view.session_action_turns.get(turn))
-                .is_none_or(|work| work.completion < completion);
-        if newer_chat_turn
-            || view
-                .session_action_origins
-                .contains_key(&SessionActionKind::CreatePr)
-        {
-            view.untagged_pr_turn = Some(turn.to_owned());
-        }
+        // A turn beginning after a completion can use the PR tool. Only
+        // requests posted after that completion supply its action origin.
+        view.untagged_pr_turns.insert(turn.to_owned());
         view.session_action_turns.insert(
             turn.to_owned(),
             SessionActionTurn {
                 completion,
-                requests: view.session_action_origins.clone(),
+                requests: view
+                    .session_action_origins
+                    .iter()
+                    .filter(|(_, origin)| origin.requested_at > completion)
+                    .map(|(action, origin)| (*action, *origin))
+                    .collect(),
             },
         );
     }
@@ -166,8 +157,8 @@ pub(super) fn on_turn_finished(
 }
 
 fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn: &str) {
-    if payload["status"] != "cancelled" && view.untagged_pr_turn.as_deref() == Some(turn) {
-        view.untagged_pr_turn = None;
+    if payload["status"] != "cancelled" {
+        view.untagged_pr_turns.remove(turn);
     }
     if matches!(key, ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR)
         && matches!(

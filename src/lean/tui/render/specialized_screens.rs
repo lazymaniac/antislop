@@ -616,12 +616,17 @@ impl App {
         let body = super::chrome::inset(area);
         self.chat_area = body;
         let spacious = body.height >= 25;
-        let [identity, canvas, dock] = Layout::vertical([
+        let outcome = self
+            .view
+            .session_action_outcome()
+            .filter(|_| body.height >= 10);
+        let [identity, outcome_row, canvas, dock] = Layout::vertical([
             Constraint::Length(if spacious {
                 2
             } else {
                 u16::from(body.height >= 10)
             }),
+            Constraint::Length(u16::from(outcome.is_some())),
             Constraint::Min(0),
             Constraint::Length(super::direction::footer_height(self, area, head)),
         ])
@@ -637,6 +642,14 @@ impl App {
                 Paragraph::new(theme.chrome(&Self::decisions_waiting_text(pending)))
                     .style(theme.decision()),
                 Rect::new(identity.right().saturating_sub(22), identity.y + 1, 22, 1),
+            );
+        }
+        if let Some((title, text, tone)) = outcome {
+            let line = format!("{} · {}", title, view::clean_line(text));
+            frame.render_widget(
+                Paragraph::new(theme.fit(&theme.chrome(&line), usize::from(outcome_row.width)))
+                    .style(super::transcript_cards::tone_style(&tone, theme)),
+                outcome_row,
             );
         }
         self.draw_graph(frame, canvas, theme);

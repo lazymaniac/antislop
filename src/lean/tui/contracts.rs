@@ -356,7 +356,7 @@ pub struct ConversationState {
     pub flow_editor: Option<flow_editor::FlowEditor>,
     pub recovery_consent: Option<consent::RecoveryConsent>,
     pub graph_link_source: Option<String>,
-    history_pending_through: u64,
+    pub(super) history_pending_through: u64,
     /// Latest event known to supersede an earlier completion card.
     completion_history_after: u64,
 }

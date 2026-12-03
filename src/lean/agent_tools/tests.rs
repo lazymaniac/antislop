@@ -114,7 +114,7 @@ fn create_session_pr_targets_completed_branch_and_records_success() {
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let args_file = directory.path().join("args");
     let result = app
-        .create_session_pr_with(&conversation, gh.to_str().unwrap())
+        .create_session_pr_with(&conversation, "pr-producer", gh.to_str().unwrap())
         .unwrap();
     assert_eq!(result["status"], "succeeded");
     let invocation = std::fs::read_to_string(&args_file).unwrap();
@@ -137,9 +137,13 @@ fn create_session_pr_targets_completed_branch_and_records_success() {
         "preserve"
     );
     let events = app.store.events_since(&conversation, 0, 100).unwrap();
-    assert!(events.iter().any(
-        |event| event.kind == "session_action_result" && event.payload["status"] == "succeeded"
-    ));
+    assert!(
+        events
+            .iter()
+            .any(|event| event.kind == "session_action_result"
+                && event.turn_id.as_deref() == Some("pr-producer")
+                && event.payload["status"] == "succeeded")
+    );
 }
 
 #[cfg(unix)]
@@ -189,7 +193,7 @@ fn create_session_pr_records_raw_failures_and_missing_inputs() {
     std::fs::write(&gh, "#!/bin/sh\necho raw-provider-error >&2\nexit 23\n").unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let failed = app
-        .create_session_pr_with(&conversation, gh.to_str().unwrap())
+        .create_session_pr_with(&conversation, "pr-producer", gh.to_str().unwrap())
         .unwrap();
     assert_eq!(failed["status"], "failed");
     assert!(
@@ -200,7 +204,7 @@ fn create_session_pr_records_raw_failures_and_missing_inputs() {
     );
     let (_dir2, core2, conversation2) = core();
     let missing = core2
-        .create_session_pr_with(&conversation2, gh.to_str().unwrap())
+        .create_session_pr_with(&conversation2, "pr-producer", gh.to_str().unwrap())
         .unwrap();
     assert_eq!(missing["status"], "missing_inputs");
 }

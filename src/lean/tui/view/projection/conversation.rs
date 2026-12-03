@@ -186,7 +186,7 @@ fn record_user_message(
             ActionMessageOrigin::Unconfirmed => false,
         };
     if from_latest {
-        record_completion_continuation(view, request.is_none());
+        record_completion_continuation(view);
     } else {
         view.nonblocking_action_messages.insert(id.clone());
     }
@@ -226,11 +226,8 @@ pub(in crate::lean::tui) fn session_action_message(
     Some((action, message))
 }
 
-fn record_completion_continuation(view: &mut View, ordinary_chat: bool) {
+fn record_completion_continuation(view: &mut View) {
     view.completion_history_after = view.completion_history_after.max(view.after);
-    if ordinary_chat {
-        view.latest_chat_after = view.after;
-    }
     if let Some(completion) = view.latest_completion {
         let resolved = &view.resolved_action_messages;
         // Keep queued requests for this card. A turn that has already started
@@ -522,20 +519,35 @@ pub(super) fn on_session_action_result(
         .get("action")
         .and_then(|value| serde_json::from_value(value.clone()).ok());
     let action = explicit_action.unwrap_or(SessionActionKind::CreatePr);
-    // A flat PR outcome can follow a cancelled PR turn through unrelated turns.
     let result_turn = if turn.is_empty() && action == SessionActionKind::CreatePr {
-        view.untagged_pr_turn.as_deref().unwrap_or_default()
+        match legacy_pr_turn(view) {
+            Ok(turn) => turn.map(str::to_owned),
+            Err(()) => {
+                show_session_action_result(view, action, &result);
+                return None;
+            }
+        }
     } else {
-        turn
+        (!turn.is_empty()).then(|| turn.to_owned())
     };
     let legacy_direct_result =
-        result_turn.is_empty() && explicit_action.is_some() && payload.get("result").is_some();
-    let work = view.session_action_turns.get(result_turn);
+        result_turn.is_none() && explicit_action.is_some() && payload.get("result").is_some();
+    let work = result_turn
+        .as_deref()
+        .and_then(|turn| view.session_action_turns.get(turn));
+    if result_turn.is_some() && work.is_none() {
+        show_session_action_result(view, action, &result);
+        return None;
+    }
     let origin = match work {
         Some(work) => work.requests.get(&action),
         None => view.session_action_origins.get(&action),
     }
     .copied();
+    if turn.is_empty() && result_turn.is_some() && origin.is_none() {
+        show_session_action_result(view, action, &result);
+        return None;
+    }
     let completion = match origin {
         Some(origin) => view.action_origin_completion(&origin),
         None => work
@@ -544,8 +556,6 @@ pub(super) fn on_session_action_result(
             .or_else(|| view.completion_seq(&CompletionTarget::Latest)),
     };
     let terminal = !matches!(result, SessionActionResult::Queued { .. });
-    let retire_pr_turn = action == SessionActionKind::CreatePr
-        && view.untagged_pr_turn.as_deref() == Some(result_turn);
     if terminal {
         if origin.is_some_and(|origin| {
             view.session_action_origins
@@ -554,8 +564,17 @@ pub(super) fn on_session_action_result(
         }) {
             view.session_action_origins.remove(&action);
         }
-        if retire_pr_turn {
-            view.untagged_pr_turn = None;
+        if action == SessionActionKind::CreatePr {
+            let turns = &view.session_action_turns;
+            view.untagged_pr_turns.retain(|candidate| {
+                Some(candidate.as_str()) != result_turn.as_deref()
+                    && origin.is_none_or(|origin| {
+                        turns[candidate]
+                            .requests
+                            .get(&action)
+                            .is_none_or(|request| request.message != origin.message)
+                    })
+            });
         }
     }
     if let Some(completion) = completion {
@@ -582,8 +601,48 @@ pub(super) fn on_session_action_result(
         origin.and_then(|origin| view.deferred_action_messages.get_mut(&origin.message))
     {
         deferred.outcome = Some((view.after, result));
+    } else {
+        show_session_action_result(view, action, &result);
     }
     None
+}
+
+fn legacy_pr_turn(view: &View) -> Result<Option<&str>, ()> {
+    let action = SessionActionKind::CreatePr;
+    let mut candidates = view.untagged_pr_turns.iter();
+    let Some(turn) = candidates.next() else {
+        return Ok(None);
+    };
+    let request = |turn: &String| {
+        let work = &view.session_action_turns[turn];
+        work.requests
+            .get(&action)
+            .map_or(Err(work.completion), |origin| Ok(origin.message))
+    };
+    if candidates.any(|candidate| request(candidate) != request(turn)) {
+        return Err(());
+    }
+    Ok(Some(turn))
+}
+
+fn show_session_action_result(
+    view: &mut View,
+    action: SessionActionKind,
+    result: &SessionActionResult,
+) {
+    let tone = match result {
+        SessionActionResult::Succeeded { .. } => crate::lean::tui::Tone::Done,
+        SessionActionResult::Queued { .. } => crate::lean::tui::Tone::Queued,
+        SessionActionResult::Failed { .. } | SessionActionResult::MissingInputs { .. } => {
+            crate::lean::tui::Tone::Failed
+        }
+    };
+    view.session_action_outcome = Some(view.cards.len());
+    view.system_card(
+        session_action_name(action),
+        session_action_words(result),
+        tone,
+    );
 }
 
 pub(super) fn on_session_finalizing(

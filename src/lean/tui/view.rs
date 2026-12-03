@@ -288,7 +288,6 @@ pub struct View {
     pub requirements_summary: String,
     pub requirements_progress: Option<(bool, String)>,
     latest_user_message: u64,
-    latest_chat_after: u64,
     /// Lower bound on the history cursor required by advertised pages.
     pub(super) history_pending_through: u64,
     /// Most recent completion or user message that can supersede an earlier card.
@@ -305,8 +304,10 @@ pub struct View {
     nonblocking_action_messages: std::collections::HashSet<String>,
     /// Completion and requests seen when an orchestrator turn began.
     session_action_turns: HashMap<String, SessionActionTurn>,
-    /// PR results carry no turn id and may arrive even after cancellation.
-    untagged_pr_turn: Option<String>,
+    /// Turns that could still produce a legacy PR result without a turn id.
+    untagged_pr_turns: std::collections::HashSet<String>,
+    /// Transcript position of the latest result shown at session level.
+    session_action_outcome: Option<usize>,
     /// Sequence of the latest persisted action result on each completion.
     session_action_result_seqs: HashMap<u64, u64>,
     persisted_action_seqs:
@@ -374,6 +375,16 @@ pub fn dim() -> Style {
 }
 
 impl View {
+    pub(super) fn session_action_outcome(&self) -> Option<(&str, &str, super::theme::Tone)> {
+        let TranscriptCard::System {
+            title, text, tone, ..
+        } = self.cards.get(self.session_action_outcome?)?
+        else {
+            return None;
+        };
+        Some((title, text, *tone))
+    }
+
     /// Update the action outcome on the completion identified by `target`,
     /// including cards that have left the decision queue.
     pub fn set_session_action_result(

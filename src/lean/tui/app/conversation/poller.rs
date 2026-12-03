@@ -66,7 +66,7 @@ impl Poller {
         } else {
             latest_seq
         };
-        let advertised_more = latest_seq > cursor.latest_seq && latest_seq > cursor.after;
+        let bound_advanced = latest_seq > cursor.latest_seq;
         cursor.latest_seq = cursor.latest_seq.max(latest_seq);
         let history_pending = has_more || cursor.after < cursor.latest_seq;
         cursor.wait_ms = if events.is_empty() && !history_pending {
@@ -75,7 +75,7 @@ impl Poller {
             0
         };
         let mut updates = Vec::with_capacity(2);
-        if advertised_more {
+        if bound_advanced {
             updates.push(Update::HistoryBound {
                 conversation: self.conversation.clone(),
                 generation: self.generation,
@@ -148,6 +148,13 @@ mod tests {
         });
 
         app.open("other".into());
+        let mut old_cursor = HistoryCursor::default();
+        let mut late_updates = initial.event_updates(
+            json!({"events": [], "has_more": true, "latest_seq": 5}),
+            &mut old_cursor,
+        );
+        app.apply_update(late_updates.remove(0));
+        assert_eq!(app.view.history_pending_through, 0);
         app.open(conversation.clone());
         app.set_focus(Focus::Chat);
         let mut replay = poller(&app);
@@ -155,7 +162,24 @@ mod tests {
         apply(
             &mut app,
             &replay,
-            json!({"events": [completion(4)], "has_more": true}),
+            json!({"events": [completion(4)], "has_more": false}),
+            &mut cursor,
+        );
+        confirm(&mut app);
+        assert_eq!(
+            app.session_action_submissions[&conversation][&4][0].operation_id, operation_id,
+            "reopening the conversation forgot the old poller's advertisement"
+        );
+        app.apply_update(Update::HistoryBound {
+            conversation: conversation.clone(),
+            generation: initial.generation,
+            through: 6,
+        });
+        assert_eq!(app.view.history_pending_through, 6);
+        apply(
+            &mut app,
+            &replay,
+            json!({"events": [], "has_more": true}),
             &mut cursor,
         );
         confirm(&mut app);
