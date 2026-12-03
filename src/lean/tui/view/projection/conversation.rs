@@ -369,13 +369,15 @@ pub(super) fn on_session_action_result(
         .get("action")
         .and_then(|value| serde_json::from_value(value.clone()).ok())
         .unwrap_or(SessionActionKind::CreatePr);
-    // The request is part of history even if its RPC reply was lost.
-    // Tool calls with no recorded request use the preceding completion.
+    // The request survives a lost RPC reply. A user message after a newer
+    // completion can invoke the same tool on that completion through chat.
+    let latest = view.completion_seq(&CompletionTarget::Latest)?;
     let completion = view
         .session_action_origins
         .get(&action)
         .copied()
-        .or_else(|| view.completion_seq(&CompletionTarget::Latest))?;
+        .filter(|origin| *origin == latest || view.completion_history_after <= latest)
+        .unwrap_or(latest);
     let terminal = !matches!(result, SessionActionResult::Queued { .. });
     view.set_session_action_result(CompletionTarget::Sequence(completion), action, result);
     if terminal {

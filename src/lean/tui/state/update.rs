@@ -163,7 +163,7 @@ mod tests {
         app.workbench_sessions_request_id = 1;
         app.workbench_sessions_inflight = Some((app.conversation.clone(), app.generation, 1));
         app.apply_update(Update::Events { conversation: app.conversation.clone(), generation: app.generation,
-            events: vec![serde_json::json!({"seq":1,"kind":"turn_started","payload":{"role":"orchestrator","provider":"codex"}})], idle:false, observer:false });
+            events: vec![serde_json::json!({"seq":1,"kind":"turn_started","payload":{"role":"orchestrator","provider":"codex"}})], history_pending: false, idle:false, observer:false });
         assert!(app.workbench_sessions.is_empty());
         assert!(app.workbench_sessions_pending);
         assert_eq!(app.workbench_sessions_request_id, 1);

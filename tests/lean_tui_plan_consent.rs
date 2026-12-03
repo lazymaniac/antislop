@@ -1223,6 +1223,7 @@ fn fetch_events(app: &mut App, conversation: &str) {
         conversation: conversation.into(),
         generation: app.generation,
         events,
+        history_pending: reply["has_more"] == true,
         idle: reply["idle"].as_bool().unwrap_or(false),
         observer: reply["observer"].as_bool().unwrap_or(false),
     });

@@ -108,6 +108,9 @@ pub(super) fn on_turn_finished(
     let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
     let _ = (event, &key, turn, &text);
     let failed = payload["status"] != "done";
+    if payload["status"] == "interrupted" && payload["role"] == ORCHESTRATOR {
+        view.session_action_origins.clear();
+    }
     if key == AUDITOR && failed {
         view.audit_error = Some(
             payload["error"]

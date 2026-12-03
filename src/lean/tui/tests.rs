@@ -1800,6 +1800,7 @@ fn proposed_plan_opens_for_review_and_keeps_a_persistent_entry_after_dismissal()
         app.apply_update(Update::Events {
             conversation: app.conversation.clone(), generation: app.generation,
             events: vec![serde_json::json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","revision_token":"r1","document":"# Reviewable plan","tasks":[{"id":"t1","title":"Phone task","change_kind":"none"}]}})],
+            history_pending: false,
             idle: true, observer: false,
         });
         assert_eq!(app.plan_view.is_some(), !editing);
@@ -4417,6 +4418,7 @@ fn a_decision_arriving_leaves_the_surface_focus_alone() {
         conversation: app.conversation.clone(),
         generation: app.generation,
         events: vec![an_approval_the_user_must_answer(9, "second")],
+        history_pending: false,
         idle: false,
         observer: false,
     });
@@ -4773,6 +4775,7 @@ fn a_window_another_frontend_steers_says_it_only_watches() {
             conversation: app.conversation.clone(),
             generation: app.generation,
             events: Vec::new(),
+            history_pending: false,
             idle: true,
             observer,
         })

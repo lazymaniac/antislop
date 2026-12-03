@@ -245,6 +245,8 @@ pub struct View {
     pub requirements_summary: String,
     pub requirements_progress: Option<(bool, String)>,
     latest_user_message: u64,
+    /// The last history reply advertised events beyond the page we applied.
+    pub(super) history_pending: bool,
     /// Most recent completion or user message that can supersede an earlier card.
     pub(super) completion_history_after: u64,
     /// Originating completion of the latest persisted request for each action.

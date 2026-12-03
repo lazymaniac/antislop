@@ -7,6 +7,7 @@ impl App {
             conversation,
             generation,
             events,
+            history_pending,
             idle,
             observer,
         } = update
@@ -16,6 +17,7 @@ impl App {
         self.apply_delivery_events(&conversation, &events);
         if conversation == self.conversation && generation == self.generation {
             self.observer = observer;
+            self.view.history_pending = history_pending;
             self.apply_active_event_batch(&events, idle);
         }
     }

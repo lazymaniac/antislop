@@ -837,6 +837,7 @@ mod tests {
             conversation: app.conversation.clone(),
             generation: app.generation,
             events,
+            history_pending: false,
             idle: false,
             observer: false,
         });
@@ -1304,6 +1305,79 @@ mod tests {
         assert_eq!(completion_result(&app, 4, action), queued);
         assert_eq!(completion_result(&app, 7, action), expected);
         assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn persisted_pr_success_uses_the_current_completion_after_an_abandoned_request() {
+        let action = SessionActionKind::CreatePr;
+        for interrupted in [true, false] {
+            let (mut app, updates) = replay_app();
+            let older = session_completed(4);
+            let newer = session_completed(7);
+            apply_page(&mut app, vec![older.clone()]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let Update::SessionAction {
+                conversation,
+                operation_id,
+                completion: 4,
+                ..
+            } = dispatched(&updates)
+            else {
+                panic!("expected confirmation on completion 4");
+            };
+            let queued = SessionActionResult::Queued { message: 1 };
+            app.apply_update(Update::SessionAction {
+                conversation,
+                completion: 4,
+                operation_id,
+                action,
+                result: queued.clone(),
+            });
+            let mut first_page = vec![create_pr_message(5, 1)];
+            if interrupted {
+                first_page.push(event(
+                    6,
+                    "turn_finished",
+                    json!({
+                        "role": "orchestrator", "status": "interrupted"
+                    }),
+                ));
+            }
+            first_page.push(newer);
+            let mut second_page = Vec::new();
+            if !interrupted {
+                second_page.push(event(
+                    8,
+                    "message",
+                    json!({
+                        "seq": 2, "author": "user", "text": "Open a PR for the completed branch."
+                    }),
+                ));
+            }
+            second_page.push(event(
+                9,
+                "session_action_result",
+                json!({
+                    "status": "succeeded", "summary": "PR #23 opened"
+                }),
+            ));
+            let expected = Some(SessionActionResult::Succeeded {
+                summary: "PR #23 opened".into(),
+            });
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![older.clone()]);
+                }
+                apply_page(&mut app, first_page.clone());
+                apply_page(&mut app, second_page.clone());
+                assert_eq!(completion_result(&app, 4, action), Some(queued.clone()));
+                assert_eq!(completion_result(&app, 7, action), expected);
+            }
+            assert_no_dispatch(&updates);
+        }
     }
 
     #[test]

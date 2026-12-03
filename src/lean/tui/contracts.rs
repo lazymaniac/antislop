@@ -71,6 +71,7 @@ pub enum Update {
         conversation: String,
         generation: u64,
         events: Vec<Value>,
+        history_pending: bool,
         idle: bool,
         observer: bool,
     },
