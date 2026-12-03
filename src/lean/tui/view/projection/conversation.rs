@@ -593,12 +593,14 @@ pub(super) fn on_session_action_result(
             message: origin.message,
         });
     }
+    // The outcome is authoritative even while its completion is unknown.
+    // Keep the transcript entry at the event's position when a reply later
+    // lets the card display the outcome too.
+    view.show_session_action_result(action, &result);
     if let Some(deferred) =
         origin.and_then(|origin| view.deferred_action_messages.get_mut(&origin.message))
     {
         deferred.outcome = Some((view.after, result));
-    } else {
-        view.show_session_action_result(action, &result);
     }
     None
 }

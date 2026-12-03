@@ -2152,6 +2152,32 @@ mod tests {
             apply_page(&mut app, vec![newer.clone()]);
             let newer_operation = confirm(&mut app, 7);
             apply_page(&mut app, vec![accepted.clone(), success.clone()]);
+            if !acknowledgement_first {
+                assert!(frame_text(&mut app).contains("succeeded: PR #4 opened"));
+                switched(&mut app, "session-b");
+                switched(&mut app, "session-a");
+                apply_page(
+                    &mut app,
+                    vec![
+                        older.clone(),
+                        newer.clone(),
+                        accepted.clone(),
+                        success.clone(),
+                    ],
+                );
+                assert!(frame_text(&mut app).contains("succeeded: PR #4 opened"));
+                assert_eq!(
+                    completion_result(&app, 4, action),
+                    Some(SessionActionResult::Queued { message: 0 })
+                );
+            }
+            if let Some(acknowledgement) = late_acknowledgement {
+                app.apply_update(acknowledgement);
+            }
+            let older_success = Some(SessionActionResult::Succeeded {
+                summary: "PR #4 opened".into(),
+            });
+            assert_eq!(completion_result(&app, 4, action), older_success);
             assert_eq!(
                 completion_result(&app, 7, action),
                 Some(SessionActionResult::Queued { message: 0 })
@@ -2169,12 +2195,6 @@ mod tests {
                 action,
                 result: refusal.clone(),
                 delivery_uncertain: false,
-            });
-            if let Some(acknowledgement) = late_acknowledgement {
-                app.apply_update(acknowledgement);
-            }
-            let older_success = Some(SessionActionResult::Succeeded {
-                summary: "PR #4 opened".into(),
             });
             assert_eq!(completion_result(&app, 4, action), older_success);
             assert_eq!(completion_result(&app, 7, action), Some(refusal.clone()));
@@ -2197,8 +2217,10 @@ mod tests {
         let older = session_completed(4);
         let newer = session_completed(7);
         let accepted = create_pr_message(8, 2);
+        let mut started = event(9, "turn_started", json!({"role": "orchestrator"}));
+        started["turn_id"] = json!("pr-request");
         let success = event(
-            9,
+            10,
             "session_action_result",
             json!({"status": "succeeded", "summary": "PR #4 opened"}),
         );
@@ -2242,15 +2264,29 @@ mod tests {
             }
             let newer_reply = replies.pop().unwrap();
             app.apply_update(replies.pop().unwrap());
-            apply_page(&mut app, vec![accepted.clone(), success.clone()]);
-            assert!(matches!(
+            apply_page(
+                &mut app,
+                vec![accepted.clone(), started.clone(), success.clone()],
+            );
+            assert_eq!(
                 completion_result(&app, 4, action),
-                Some(SessionActionResult::Failed { .. })
-            ));
+                Some(SessionActionResult::Failed {
+                    details: "daemon disconnected before acknowledging".into(),
+                })
+            );
             assert_eq!(
                 completion_result(&app, 7, action),
                 Some(SessionActionResult::Queued { message: 0 })
             );
+            assert_eq!(
+                app.view.session_action_outcome(),
+                Some((
+                    "Create PR",
+                    "succeeded: PR #4 opened",
+                    crate::lean::tui::Tone::Done
+                ))
+            );
+            assert!(frame_text(&mut app).contains("succeeded: PR #4 opened"));
             assert!(app.key(key(KeyCode::Enter)));
             assert_no_dispatch(&updates);
 
@@ -2270,6 +2306,7 @@ mod tests {
                     older.clone(),
                     newer.clone(),
                     accepted.clone(),
+                    started.clone(),
                     success.clone(),
                 ],
             );
