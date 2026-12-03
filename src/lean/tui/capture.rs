@@ -1463,7 +1463,7 @@ fn apply_fixture(app: &mut App, id: &str) {
                 ),
                 decision_queue::Submit::Failed {
                     operation_id: "capture-approval-operation".into(),
-                    answer: decision_queue::Answer::Choice("1".into()),
+                    answer: "1".into(),
                     error: "Fixture approval delivery failed".into(),
                 },
             );
@@ -2347,7 +2347,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "decision_queue_head":app.decision_queue().first().map(|head| match &head.id {
             decision_queue::QueueId::Approval(request) => format!("approval:{request}"),
             decision_queue::QueueId::Question(event) => format!("question:{event}"),
-            decision_queue::QueueId::Completion => "completion".to_owned(),
+            decision_queue::QueueId::Completion(_) => "completion".to_owned(),
         }),"flow_editor":app.flow_editor.is_some(),
         "unblock":app.unblock.is_some(),
         "task_integration":app.view.tasks.first().and_then(|task| task.integration.clone())});

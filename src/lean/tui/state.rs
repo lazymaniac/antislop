@@ -30,6 +30,8 @@ pub struct App {
     pub conversation: String,
     pub generation: u64,
     pub stop_poller: Arc<AtomicBool>,
+    /// Highest history sequence advertised by the daemon for each conversation.
+    pub(super) history_bounds: std::collections::HashMap<String, Arc<AtomicU64>>,
     /// Frames drawn so far: advances spinners; tests set it directly.
     pub(super) tick: u64,
     pub view: View,
@@ -160,8 +162,7 @@ pub struct App {
     pub(super) unblock: Option<unblock::Unblock>,
     pub(super) recovery_consent: Option<consent::RecoveryConsent>,
     /// How far sending each queued decision's answer has gotten, keyed by
-    /// conversation and queue item so a failure survives a conversation switch
-    /// and a retry repeats the pinned answer.
+    /// conversation and queue item so a failure survives a conversation switch.
     pub(super) decision_submissions: std::collections::HashMap<
         (String, super::decision_queue::QueueId),
         super::decision_queue::Submit,
@@ -172,21 +173,16 @@ pub struct App {
     /// it survives a view rebuild, and a decision leaving the queue drops it.
     pub(super) raised_options:
         std::collections::HashMap<(String, super::decision_queue::QueueId), usize>,
-    /// What this frontend told the user about each conversation's current
-    /// session completion, keyed by that completion's arrival sequence:
-    /// choosing an action and the outcome of a request that failed before it
-    /// became a daemon event are known only here, so they survive a
-    /// conversation switch and a view rebuilt from the event stream. A record
-    /// for an older completion is dropped rather than shown on a newer one.
-    pub(super) session_action_status: std::collections::HashMap<
+    /// Session action attempts and their RPC results, keyed by conversation
+    /// and completion sequence, until history supplies the action outcome.
+    pub(super) session_action_submissions: std::collections::HashMap<
         String,
-        (
-            u64,
-            Vec<(
-                crate::lean::daemon::SessionActionKind,
-                crate::lean::daemon::SessionActionResult,
-            )>,
-        ),
+        std::collections::HashMap<u64, Vec<super::decision_queue::SessionActionSubmission>>,
+    >,
+    /// Origin of acknowledged requests, retained when the view is replayed.
+    pub(super) session_action_acknowledgements: std::collections::HashMap<
+        String,
+        std::collections::HashMap<u64, super::decision_queue::SessionActionReceipt>,
     >,
     /// The graph filter menu, while it is open.
     pub(super) graph_filters: Option<super::graph_filters::FilterMenu>,
@@ -222,6 +218,7 @@ macro_rules! initial_app {
             conversation: "test-conv".into(),
             generation: 1,
             stop_poller: Arc::new(AtomicBool::new(false)),
+            history_bounds: Default::default(),
             tick: 0,
             view: View::default(),
             interview_forms: Default::default(),
@@ -330,7 +327,8 @@ macro_rules! initial_app {
             recovery_consent: None,
             decision_submissions: Default::default(),
             raised_options: Default::default(),
-            session_action_status: Default::default(),
+            session_action_submissions: Default::default(),
+            session_action_acknowledgements: Default::default(),
             graph_filters: None,
             flow_editor: None,
             graph_link_source: None,

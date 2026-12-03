@@ -28,6 +28,7 @@ pub use presentation::{
     session_action_words, status_label, target_name, truncate, wrap,
 };
 pub(super) use presentation::{bounded_coverage, bounded_landing};
+pub(super) use projection::session_action_message;
 
 pub const MIN_TERM_WIDTH: u16 = 12;
 pub const MIN_TERM_HEIGHT: u16 = 5;
@@ -67,21 +68,90 @@ pub struct CompletionActionState {
     pub result: Option<crate::lean::daemon::SessionActionResult>,
 }
 
-/// Which completion card a session action's result belongs to. The daemon's
-/// `session_action_result` event names the action but never the completion it
-/// was taken on, and the frontend's own record of a choice names the
-/// completion but has to be re-applied to a rebuilt transcript, so the two
-/// callers cannot resolve the card the same way.
+#[derive(Debug, Clone, Copy)]
+struct SessionActionOrigin {
+    completion: Option<u64>,
+    requested_at: u64,
+    message: u64,
+    state: ActionRequestState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActionRequestState {
+    Pending,
+    Interrupted,
+    Handled,
+}
+
+#[derive(Debug)]
+struct SessionActionTurn {
+    completion: Option<u64>,
+    queued_at: u64,
+    requests: HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>,
+    // A legacy turn could have been woken by chat before a card request arrived.
+    competing_input: bool,
+    comment_inputs: Vec<u64>,
+}
+
+#[derive(Debug)]
+struct CommentInput {
+    at: u64,
+    // Whether each comment in this submitted message has been closed.
+    comments: HashMap<u64, bool>,
+    answered: bool,
+    settled_at: Option<u64>,
+}
+
+impl CommentInput {
+    fn settle(&mut self, at: u64) {
+        if self.answered
+            && !self.comments.is_empty()
+            && self.comments.values().all(|closed| *closed)
+        {
+            self.settled_at.get_or_insert(at);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionResultSource {
+    Local,
+    PersistedRequest,
+    PersistedFallback,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ActionMessageOrigin {
+    Latest,
+    Completion(u64),
+    Unconfirmed,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SessionActionSettlement {
+    pub completion: u64,
+    pub action: crate::lean::daemon::SessionActionKind,
+    pub requested_at: u64,
+    pub message: u64,
+}
+
+#[derive(Debug)]
+struct DeferredActionMessage {
+    action: crate::lean::daemon::SessionActionKind,
+    requested_at: u64,
+    latest_completion: Option<u64>,
+    outcome: Option<(u64, crate::lean::daemon::SessionActionResult)>,
+}
+
+/// A completion card in the projected transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionTarget {
     /// The card queued at this arrival sequence, and no other: a record of a
     /// choice knows which completion the user acted on, and its result must
     /// not follow onto work the user has moved past.
     Sequence(u64),
-    /// The newest card still carrying the confirm's queued marker for this
-    /// action, or the newest completion card when no card carries one. What an
-    /// event arriving in sequence order describes.
-    Awaiting(crate::lean::daemon::SessionActionKind),
+    /// The newest completion preceding the event being projected.
+    Latest,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -250,6 +320,31 @@ pub struct View {
     pub requirements_summary: String,
     pub requirements_progress: Option<(bool, String)>,
     latest_user_message: u64,
+    latest_chat_input: u64,
+    comment_inputs: HashMap<u64, CommentInput>,
+    /// Most recent completion or user message that can supersede an earlier card.
+    pub(super) completion_history_after: u64,
+    /// Sequence of the newest completion projected from history.
+    latest_completion: Option<u64>,
+    /// Unsettled persisted requests, including those available only by message ID.
+    session_action_origins:
+        HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>,
+    /// Requests with more than one possible origin in the submission history.
+    deferred_action_messages: HashMap<u64, DeferredActionMessage>,
+    /// Completions confirmed after an ambiguous message entered history.
+    resolved_action_messages: HashMap<u64, u64>,
+    /// User messages for a historical card or whose origin is still unknown.
+    nonblocking_action_messages: std::collections::HashSet<String>,
+    /// Completion context and possible action inputs at the start of each turn.
+    session_action_turns: HashMap<String, SessionActionTurn>,
+    /// Turns that could still produce a legacy PR result without a turn id.
+    untagged_pr_turns: std::collections::HashSet<String>,
+    /// Transcript position of the latest result shown at session level.
+    session_action_outcome: Option<usize>,
+    /// Sequence of the latest persisted action result on each completion.
+    session_action_result_seqs: HashMap<u64, u64>,
+    persisted_action_seqs:
+        HashMap<(u64, crate::lean::daemon::SessionActionKind), (u64, ActionResultSource)>,
     pub comment_scopes: HashMap<u64, (Option<u64>, Option<String>)>,
     /// Local projection revision; repeated frames do not rebuild graph layout.
     pub layout_revision: u64,
@@ -313,26 +408,108 @@ pub fn dim() -> Style {
 }
 
 impl View {
-    /// Record what the daemon said about one completion action on the card
-    /// `target` names, and say whether the transcript held that card.
-    ///
-    /// The card is deliberately not always `View::active_completion`: taking
-    /// an action makes the daemon post a message on the user's behalf, and a
-    /// card the user has written to is no longer offered for a choice even
-    /// though its result is still on the way. A caller that kept its own
-    /// record of the action uses the answer to drop it rather than keep
-    /// repeating a result no card is waiting for.
+    fn has_other_user_input_since_completion(&self, request_at: u64) -> bool {
+        let completion = self.latest_completion.unwrap_or(0);
+        self.latest_chat_input > completion
+            || self.comment_inputs.values().any(|input| {
+                input.at > completion && input.settled_at.is_none_or(|at| at >= request_at)
+            })
+    }
+
+    pub(super) fn session_action_outcome(&self) -> Option<(&str, &str, super::theme::Tone)> {
+        let TranscriptCard::System {
+            title, text, tone, ..
+        } = self.cards.get(self.session_action_outcome?)?
+        else {
+            return None;
+        };
+        Some((title, text, *tone))
+    }
+
+    fn show_session_action_result(
+        &mut self,
+        action: crate::lean::daemon::SessionActionKind,
+        result: &crate::lean::daemon::SessionActionResult,
+    ) {
+        use super::theme::Tone;
+        use crate::lean::daemon::SessionActionResult::{Failed, MissingInputs, Queued, Succeeded};
+
+        let tone = match result {
+            Succeeded { .. } => Tone::Done,
+            Queued { .. } => Tone::Queued,
+            Failed { .. } | MissingInputs { .. } => Tone::Failed,
+        };
+        self.session_action_outcome = Some(self.cards.len());
+        self.system_card(
+            session_action_name(action),
+            session_action_words(result),
+            tone,
+        );
+    }
+
+    /// Update the action outcome on the completion identified by `target`,
+    /// including cards that have left the decision queue.
     pub fn set_session_action_result(
         &mut self,
         target: CompletionTarget,
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
     ) -> bool {
-        use crate::lean::daemon::SessionActionResult::{Failed, MissingInputs, Queued, Succeeded};
+        self.update_session_action_result(
+            target,
+            action,
+            result,
+            self.after,
+            ActionResultSource::PersistedRequest,
+        )
+    }
+
+    pub(super) fn set_local_session_action_result(
+        &mut self,
+        completion: u64,
+        action: crate::lean::daemon::SessionActionKind,
+        result: crate::lean::daemon::SessionActionResult,
+        submitted_after: u64,
+    ) {
+        self.update_session_action_result(
+            CompletionTarget::Sequence(completion),
+            action,
+            result,
+            submitted_after,
+            ActionResultSource::Local,
+        );
+    }
+
+    fn record_session_action_result(
+        &mut self,
+        completion: u64,
+        action: crate::lean::daemon::SessionActionKind,
+        result: crate::lean::daemon::SessionActionResult,
+        at: u64,
+        source: ActionResultSource,
+    ) {
+        self.update_session_action_result(
+            CompletionTarget::Sequence(completion),
+            action,
+            result,
+            at,
+            source,
+        );
+    }
+
+    fn update_session_action_result(
+        &mut self,
+        target: CompletionTarget,
+        action: crate::lean::daemon::SessionActionKind,
+        result: crate::lean::daemon::SessionActionResult,
+        at: u64,
+        source: ActionResultSource,
+    ) -> bool {
         let Some(index) = self.completion_target_index(&target) else {
             return false;
         };
         let Some(TranscriptCard::Completion {
+            seq,
             actions,
             selected,
             latest_result,
@@ -341,40 +518,75 @@ impl View {
         else {
             return false;
         };
-        *selected = actions
-            .iter()
-            .position(|entry| entry.kind == action)
-            .unwrap_or(*selected);
-        let reported = |entry: &CompletionActionState| {
-            matches!(
-                entry.result,
-                Some(Succeeded { .. } | Failed { .. } | MissingInputs { .. })
-            )
+        let Some(index) = actions.iter().position(|entry| entry.kind == action) else {
+            return false;
         };
-        // A late "queued" reply cannot undo an outcome the card reported, and
-        // must not rewrite the summary of what it reported.
-        if matches!(result, Queued { .. })
-            && actions
-                .iter()
-                .any(|entry| entry.kind == action && reported(entry))
+        let entry = &mut actions[index];
+        let persisted = source != ActionResultSource::Local;
+        let prior = self.persisted_action_seqs.get(&(*seq, action)).copied();
+        if prior.is_some_and(|(seq, prior)| {
+            seq > at && (persisted || prior == ActionResultSource::PersistedRequest)
+        }) || (!persisted && entry.result.as_ref() == Some(&result))
         {
             return true;
         }
-        if let Some(entry) = actions.iter_mut().find(|entry| entry.kind == action) {
-            entry.result = Some(result.clone());
+        if persisted {
+            self.persisted_action_seqs
+                .insert((*seq, action), (at, source));
         }
-        *latest_result = Some(match result {
-            Queued { .. } => "Action queued for the existing session orchestrator.".into(),
-            Succeeded { summary } => summary,
-            Failed { details } => format!("Failed: {details}"),
-            MissingInputs { inputs } => format!("Missing inputs: {}", inputs.join(", ")),
-        });
+        // A chat turn can identify the card without owning its local request.
+        // Keep its outcome readable if a separate submission needs this row.
+        let displaced = match prior {
+            Some((prior_seq, ActionResultSource::PersistedFallback))
+                if !persisted && prior_seq > at =>
+            {
+                self.persisted_action_seqs.remove(&(*seq, action));
+                if self.session_action_result_seqs.get(seq) == Some(&prior_seq) {
+                    self.session_action_result_seqs.remove(seq);
+                }
+                entry.result.take()
+            }
+            _ => None,
+        };
+        // A result for another action can update its own row without
+        // replacing the card summary from later persisted history.
+        if self
+            .session_action_result_seqs
+            .get(seq)
+            .is_none_or(|seq| *seq <= at)
+        {
+            if persisted {
+                self.session_action_result_seqs.insert(*seq, at);
+            }
+            *selected = index;
+            use crate::lean::daemon::SessionActionResult::{
+                Failed, MissingInputs, Queued, Succeeded,
+            };
+            *latest_result = Some(match &result {
+                Queued { .. } => "Action queued for the existing session orchestrator.".into(),
+                Succeeded { summary } => summary.clone(),
+                Failed { details } => format!("Failed: {details}"),
+                MissingInputs { inputs } => format!("Missing inputs: {}", inputs.join(", ")),
+            });
+        }
+        entry.result = Some(result);
+        if let Some(displaced) = displaced {
+            self.show_session_action_result(action, &displaced);
+        }
         true
     }
 
     pub fn apply(&mut self, event: &Value) {
+        self.project_event(event, ActionMessageOrigin::Latest);
+    }
+
+    pub(super) fn project_event(
+        &mut self,
+        event: &Value,
+        action_origin: ActionMessageOrigin,
+    ) -> Option<SessionActionSettlement> {
         self.session_time.observe(event);
-        projection::apply(self, event);
+        projection::apply(self, event, action_origin)
     }
 
     /// Returns the active rigor/team template, defaulting to the runtime's `Feature` team.

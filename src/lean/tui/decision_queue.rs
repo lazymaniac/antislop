@@ -14,7 +14,9 @@
 //! for the rule the dock names in its key hint.
 
 use super::{Focus, NavigationFocus, interview, view};
+use crate::lean::daemon::{SessionActionKind, SessionActionResult};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde_json::Value;
 
 /// Which decision a queue slot or a submit state refers to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -23,79 +25,84 @@ pub(in crate::lean::tui) enum QueueId {
     Approval(String),
     /// Interview or scope question, by the sequence of the event that raised it.
     Question(u64),
-    /// The conversation's session completion; only one is ever active.
-    Completion,
+    /// A session completion, by its arrival sequence.
+    Completion(u64),
 }
 
-/// The answer a submit sends, pinned so a retry repeats that same decision.
-/// The daemon accepts a repeated approval answer only while the choice and the
-/// answerer match the first attempt, and rejects free text for an approval.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::lean::tui) enum Answer {
-    /// Approval option id.
-    Choice(String),
-    /// Free-text reply to an interview or scope question.
-    Reply(String),
-    /// Session completion action.
-    Action(crate::lean::daemon::SessionActionKind),
-}
-
-/// How far sending one queued decision's [`Answer`] has gotten.
+/// How far sending an approval answer has gotten.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::lean::tui) enum Submit {
     /// Nothing has been sent for this decision yet.
     Idle,
     Sending {
         operation_id: String,
-        answer: Answer,
+        answer: String,
     },
     /// The daemon accepted the answer; the decision stays queued until it
     /// resolves, so no second answer is sent.
     Accepted {
         operation_id: String,
-        answer: Answer,
+        answer: String,
+    },
+    /// The daemon may have accepted the answer before the reply was lost.
+    AwaitingResolution {
+        operation_id: String,
+        answer: String,
+        error: String,
     },
     Failed {
         operation_id: String,
-        answer: Answer,
+        answer: String,
         error: String,
     },
 }
 
 impl Submit {
     /// Id of this submit's operation; `None` while nothing was sent.
+    #[cfg(test)]
     pub(in crate::lean::tui) fn operation(&self) -> Option<&str> {
         match self {
             Self::Idle => None,
             Self::Sending { operation_id, .. }
             | Self::Accepted { operation_id, .. }
+            | Self::AwaitingResolution { operation_id, .. }
             | Self::Failed { operation_id, .. } => Some(operation_id),
         }
     }
 
-    /// Whether an answer is in flight or accepted and waiting to resolve, so
-    /// another submit would be a second answer to the same decision.
+    /// Whether an answer has been sent and may still resolve the decision.
     pub(in crate::lean::tui) fn pending(&self) -> bool {
-        matches!(self, Self::Sending { .. } | Self::Accepted { .. })
+        matches!(
+            self,
+            Self::Sending { .. } | Self::Accepted { .. } | Self::AwaitingResolution { .. }
+        )
     }
 
-    /// Raw failure a retry has to resolve.
+    /// Raw daemon or transport error for the last answer.
     pub(in crate::lean::tui) fn error(&self) -> Option<&str> {
         match self {
-            Self::Failed { error, .. } => Some(error),
+            Self::Failed { error, .. } | Self::AwaitingResolution { error, .. } => Some(error),
             _ => None,
         }
     }
+}
 
-    /// The answer a retry must resubmit; `None` while nothing was sent.
-    pub(in crate::lean::tui) fn answer(&self) -> Option<&Answer> {
-        match self {
-            Self::Idle => None,
-            Self::Sending { answer, .. }
-            | Self::Accepted { answer, .. }
-            | Self::Failed { answer, .. } => Some(answer),
-        }
-    }
+/// A completion action's local state, retained while history is replayed.
+pub(super) struct SessionActionSubmission {
+    pub(super) action: SessionActionKind,
+    pub(super) operation_id: String,
+    /// Reapply the attempt only after projecting the history it was made on.
+    pub(super) after: u64,
+    pub(super) result: Option<SessionActionResult>,
+    /// The request may have been accepted even though its reply was lost.
+    pub(super) delivery_uncertain: bool,
+    /// Same-action messages projected on this card while the reply is pending.
+    pub(super) observed_requests: Vec<view::SessionActionSettlement>,
+}
+
+pub(super) struct SessionActionReceipt {
+    completion: u64,
+    operation_id: String,
 }
 
 /// One decision waiting for the user, with the arrival key that orders it.
@@ -127,29 +134,6 @@ impl Decision<'_> {
             Subject::Question(form) => form.question.options.len() + 1,
             Subject::Completion(view::TranscriptCard::Completion { actions, .. }) => actions.len(),
             Subject::Completion(_) => 0,
-        }
-    }
-}
-
-impl Subject<'_> {
-    /// The answer that confirms this decision's `option`, or `None` when the
-    /// item has no such option. A question is answered by its option label; a
-    /// typed reply travels as [`Answer::Reply`] too, supplied by the caller.
-    pub(in crate::lean::tui) fn option_answer(&self, option: usize) -> Option<Answer> {
-        match self {
-            Self::Approval(approval) => approval
-                .options
-                .get(option)
-                .map(|(id, ..)| Answer::Choice(id.clone())),
-            Self::Question(form) => form
-                .question
-                .options
-                .get(option)
-                .map(|choice| Answer::Reply(choice.label.clone())),
-            Self::Completion(view::TranscriptCard::Completion { actions, .. }) => actions
-                .get(option)
-                .map(|action| Answer::Action(action.kind)),
-            Self::Completion(_) => None,
         }
     }
 }
@@ -268,7 +252,7 @@ impl super::App {
             self.view.active_completion()
         {
             queue.push(Decision {
-                id: QueueId::Completion,
+                id: QueueId::Completion(*seq),
                 seq: *seq,
                 subject: Subject::Completion(card),
             });
@@ -320,21 +304,10 @@ impl super::App {
             .unwrap_or(Submit::Idle)
     }
 
-    /// Drop submit state whose decision left the active conversation's queue:
-    /// an approval that resolved, a question that was answered, or a completion
-    /// whose work continued. Another conversation's state stays, so a failure
-    /// is still there when the user switches back.
-    pub(in crate::lean::tui) fn prune_decision_submissions(&mut self) {
-        let queued = self
-            .decision_queue()
-            .into_iter()
-            .map(|decision| decision.id)
-            .collect::<Vec<_>>();
-        let conversation = &self.conversation;
-        self.decision_submissions
-            .retain(|(owner, id), _| owner != conversation || queued.contains(id));
-        self.raised_options
-            .retain(|(owner, id), _| owner != conversation || queued.contains(id));
+    pub(super) fn retire_decision(&mut self, conversation: &str, id: QueueId) {
+        let key = (conversation.to_owned(), id);
+        self.decision_submissions.remove(&key);
+        self.raised_options.remove(&key);
     }
 
     /// The option the dock highlights for `decision`: the one the user raised
@@ -375,61 +348,9 @@ impl super::App {
                     form.selected = option;
                 }
             }
-            QueueId::Completion => self.view.raise_completion_action(option),
+            QueueId::Completion(_) => self.view.raise_completion_action(option),
             QueueId::Approval(_) => {}
         }
-    }
-
-    /// Record what this conversation was told about an action on its session
-    /// completion: that the user chose it, and what came back. The daemon
-    /// records its own results as events; a request that failed before it
-    /// landed is known only here, so without this record the failure vanishes
-    /// when the view is rebuilt after a conversation switch.
-    ///
-    /// The completion a record is about: `completion` when the caller knows
-    /// it, as the confirm that just chose on a card does; otherwise the record
-    /// already kept for this conversation, which is the choice still waiting on
-    /// an answer; and failing that the completion awaiting this action, which
-    /// for the confirm that first made the choice is the card the dock showed.
-    /// Returns that sequence, so the caller can record the same answer on the
-    /// same card, or `None` when nothing names one: a result about a
-    /// conversation this view is not showing with no earlier record to key it
-    /// to.
-    pub(in crate::lean::tui) fn record_session_action(
-        &mut self,
-        conversation: &str,
-        completion: Option<u64>,
-        action: crate::lean::daemon::SessionActionKind,
-        result: &crate::lean::daemon::SessionActionResult,
-    ) -> Option<u64> {
-        let completion = completion
-            .or_else(|| {
-                self.session_action_status
-                    .get(conversation)
-                    .map(|(completion, _)| *completion)
-            })
-            .or_else(|| {
-                (conversation == self.conversation).then(|| {
-                    self.view
-                        .completion_seq(&view::CompletionTarget::Awaiting(action))
-                })?
-            });
-        let completion = completion?;
-        match self.session_action_status.get_mut(conversation) {
-            Some((seen, results)) if *seen == completion => {
-                match results.iter_mut().find(|(kind, _)| *kind == action) {
-                    Some(seen) => seen.1 = result.clone(),
-                    None => results.push((action, result.clone())),
-                }
-            }
-            _ => {
-                self.session_action_status.insert(
-                    conversation.to_owned(),
-                    (completion, vec![(action, result.clone())]),
-                );
-            }
-        }
-        Some(completion)
     }
 
     /// Send the answer that confirms `option` of the queue head. The dock calls
@@ -446,18 +367,11 @@ impl super::App {
         self.apply_confirmation(confirmation);
     }
 
-    /// What answering `option` of the queue head amounts to: where the answer
-    /// goes and what it says, or `None` while no head waits or offers that
-    /// option. Where a send is in flight or has failed the head answers with
-    /// the option that send pinned, which is the option the dock still
-    /// highlights unless a later step moved it: the daemon repeats an approval
-    /// answer only while the choice and the answerer match the first attempt,
-    /// so re-deriving the answer from a highlight the user has since moved
-    /// would post a second, different answer. Read off the queue before any
-    /// effect, because the queue borrows the view that answering changes.
+    /// Confirm the displayed option. The send guard prevents a second attempt
+    /// while an answer is pending. After refusal the selected option is sent,
+    /// whether the user keeps the same choice or deliberately changes it.
     fn head_confirmation(&self, option: usize) -> Option<Confirmation> {
         let head = self.decision_queue().into_iter().next()?;
-        let option = self.pinned_option(&head).unwrap_or(option);
         match (&head.id, head.subject) {
             // The dialog answers with one of its own option ids. The daemon
             // rejects free text here, which is why a reply the user typed never
@@ -484,7 +398,7 @@ impl super::App {
             }
             // A session action names itself, and the completion that offered it
             // still has to be offering it.
-            (QueueId::Completion, Subject::Completion(card)) => {
+            (QueueId::Completion(_), Subject::Completion(card)) => {
                 let view::TranscriptCard::Completion { actions, .. } = card else {
                     // The queue offers a completion card as a decision and
                     // nothing else, so any other card was withdrawn between the
@@ -497,18 +411,6 @@ impl super::App {
             // meant for another kind has no head here to answer.
             _ => None,
         }
-    }
-
-    /// The option whose answer this head has already been sent: the pinned
-    /// answer, compared against the answers the head offers. `None` while
-    /// nothing is pinned, or while the pinned answer names an option the head no
-    /// longer offers — a re-published dialog or a rebuilt card — where the
-    /// option in front of the user answers instead.
-    fn pinned_option(&self, head: &Decision<'_>) -> Option<usize> {
-        let submission = self.submission(&head.id);
-        let pinned = submission.answer()?;
-        (0..head.option_count())
-            .find(|option| head.subject.option_answer(*option).as_ref() == Some(pinned))
     }
 
     /// Post one decision's answer. The decision still has to be waiting: the
@@ -614,12 +516,12 @@ impl super::App {
         match key.code {
             KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => {
                 let option = head.stepped(matches!(key.code, KeyCode::Up | KeyCode::BackTab))?;
-                self.highlight_head_option(&head, option);
+                self.raise_head_option(&head.id, option);
                 Some(true)
             }
             KeyCode::Char(digit @ '1'..='9') if !control && !alt => {
                 let option = head.named(digit)?;
-                self.highlight_head_option(&head, option);
+                self.raise_head_option(&head.id, option);
                 Some(true)
             }
             KeyCode::PageUp | KeyCode::PageDown => {
@@ -660,20 +562,6 @@ impl super::App {
         })
     }
 
-    /// Raise `option` of the snapshot head as the one a confirm posts, where
-    /// `option` is already one this head offers because the caller named it
-    /// from the head's own snapshot. Moving the highlight starts a new
-    /// decision: the answer a failed submit pinned belonged to the option it
-    /// was made on, and the daemon reads a different choice as a second answer
-    /// to the same dialog, so the pin goes with the option it was pinned to.
-    fn highlight_head_option(&mut self, head: &HeadSnapshot, option: usize) {
-        self.raise_head_option(&head.id, option);
-        if option != head.raised && matches!(self.submission(&head.id), Submit::Failed { .. }) {
-            self.decision_submissions
-                .remove(&(self.conversation.clone(), head.id.clone()));
-        }
-    }
-
     /// Whether the dock paints a question's own body under the head line: its
     /// answer surface is open, or a scope summary reproduces a paragraph there.
     /// One rule, read by the frame that reserves the rows for it and by the
@@ -696,25 +584,20 @@ impl super::App {
         }
     }
 
-    /// Send this conversation's answer to `request`. `choice` is the option id
-    /// the caller resolved through [`Subject::option_answer`], so the first
-    /// answer and the retry after a failure post the same bytes.
-    ///
-    /// One answer is owed per decision: while a send is in flight, or once the
-    /// daemon has taken it, the answer it pinned is still the answer to this
-    /// request, so confirming again posts nothing. A failed send is not pending,
-    /// so the retry the user can see at the head resubmits that same choice.
+    /// Send the confirmed choice if this approval has no pending answer.
     pub(super) fn send_approval_decision(&mut self, request: String, choice: &str) {
         let id = QueueId::Approval(request.clone());
         if self.submission(&id).pending() {
             return;
         }
+        if self.history_replay_pending() {
+            self.notice =
+                Some("Wait for session history to catch up before answering an approval.".into());
+            return;
+        }
         let conversation = self.conversation.clone();
         let operation_id = crate::id();
-        // Pin the answer to this operation: the daemon repeats an approval
-        // answer only while the choice and answerer match the first attempt, so
-        // a retry must resubmit this choice rather than the highlighted one.
-        let answer = Answer::Choice(choice.to_owned());
+        let answer = choice.to_owned();
         self.decision_submissions.insert(
             (conversation.clone(), id),
             Submit::Sending {
@@ -726,22 +609,18 @@ impl super::App {
         let updates = self.updates.clone();
         let choice = choice.to_owned();
         std::thread::spawn(move || {
-            let result = client
-                .call(&crate::lean::daemon::Request::Conversation(
-                    crate::lean::daemon::ConversationRequest::AnswerApproval {
-                        conversation: conversation.clone(),
-                        operation_id: Some(operation_id.clone()),
-                        request: request.clone(),
-                        choice: choice.clone(),
-                    },
-                ))
-                .map(|_| ())
-                .map_err(|error| error.to_string());
+            let (result, delivery_uncertain) = client.submit_approval_answer(
+                conversation.clone(),
+                request.clone(),
+                operation_id.clone(),
+                choice,
+            );
             let _ = updates.send(crate::lean::tui::Update::ApprovalResult {
                 conversation,
                 request,
                 operation_id,
                 result,
+                delivery_uncertain,
             });
         });
     }
@@ -756,27 +635,33 @@ impl super::App {
             request,
             operation_id,
             result,
+            delivery_uncertain,
         } = update
         else {
             unreachable!()
         };
         let key = (conversation, QueueId::Approval(request));
-        let Some(status) = self.decision_submissions.get(&key) else {
+        let Some(Submit::Sending {
+            operation_id: pending,
+            answer,
+        }) = self.decision_submissions.get(&key)
+        else {
             return;
         };
-        if status.operation() != Some(&operation_id) {
+        if *pending != operation_id {
             return;
         }
-        let Some(answer) = status.answer().cloned() else {
-            return;
-        };
+        let answer = answer.clone();
         let settled = match result {
             Ok(()) => Submit::Accepted {
                 operation_id,
                 answer,
             },
-            // The daemon's own words stay attached to the decision, which is
-            // still queued: the head carries them until an answer lands.
+            Err(error) if delivery_uncertain => Submit::AwaitingResolution {
+                operation_id,
+                answer,
+                error,
+            },
             Err(error) => Submit::Failed {
                 operation_id,
                 answer,
@@ -796,29 +681,230 @@ impl super::App {
     pub(in crate::lean::tui) fn completion_heads_the_queue(&self) -> bool {
         self.decision_queue()
             .first()
-            .is_none_or(|head| matches!(head.id, QueueId::Completion))
+            .is_none_or(|head| matches!(head.id, QueueId::Completion(_)))
     }
 
-    /// Re-apply what this conversation was told about its session completion
-    /// after its view was rebuilt from the event stream. Each result goes back
-    /// onto the completion it was recorded for, and the record goes away once
-    /// no card of that completion is left to record on: a rebuilt transcript
-    /// carries no queued marker of the frontend's, so the recorded sequence is
-    /// the only thing that ties a result to its card.
-    pub(in crate::lean::tui) fn restore_session_action_status(&mut self, conversation: &str) {
-        let recorded = self.session_action_status.get(conversation).cloned();
-        let Some((completion, results)) = recorded else {
+    /// Apply a reply to the completion and attempt that dispatched it. The
+    /// card may be absent from the view while its conversation is replaying.
+    pub(super) fn apply_session_action_result(&mut self, update: super::Update) {
+        let super::Update::SessionAction {
+            conversation,
+            completion,
+            operation_id,
+            action,
+            result,
+            delivery_uncertain,
+        } = update
+        else {
+            unreachable!()
+        };
+        let Some(submission) = self
+            .session_action_submissions
+            .get_mut(&conversation)
+            .and_then(|completions| completions.get_mut(&completion))
+            .and_then(|items| {
+                items.iter_mut().find(|item| {
+                    item.action == action
+                        && item.operation_id == operation_id
+                        && item.result.is_none()
+                })
+            })
+        else {
             return;
         };
-        for (action, result) in results {
-            if !self.view.set_session_action_result(
-                view::CompletionTarget::Sequence(completion),
-                action,
-                result,
-            ) {
-                self.session_action_status.remove(conversation);
-                return;
+        submission.result = Some(result.clone());
+        submission.delivery_uncertain = delivery_uncertain;
+        let after = submission.after;
+        let observed = match result {
+            SessionActionResult::Queued { message } => submission
+                .observed_requests
+                .iter()
+                .find(|request| request.message == message),
+            // Same-text history can be from another client. A lost reply
+            // supplies no message ID and does not resolve that ambiguity.
+            _ if delivery_uncertain => None,
+            _ => submission.observed_requests.last(),
+        }
+        .copied();
+        if !delivery_uncertain {
+            submission.observed_requests.clear();
+        }
+        if let SessionActionResult::Queued { message } = result
+            && message > 0
+        {
+            self.session_action_acknowledgements
+                .entry(conversation.clone())
+                .or_default()
+                .insert(
+                    message,
+                    SessionActionReceipt {
+                        completion,
+                        operation_id,
+                    },
+                );
+        }
+        if let Some(settlement) = observed {
+            self.retire_session_action(&conversation, settlement);
+        }
+        if conversation == self.conversation {
+            if observed.is_none() && after <= self.view.after {
+                self.view
+                    .set_local_session_action_result(completion, action, result, after);
             }
+            self.resolve_deferred_action_messages();
+        }
+    }
+
+    pub(super) fn action_message_origin(&self, event: &Value) -> view::ActionMessageOrigin {
+        use view::ActionMessageOrigin;
+        if event["kind"] != "message" {
+            return ActionMessageOrigin::Latest;
+        }
+        let Some((action, message)) = view::session_action_message(&event["payload"]) else {
+            return ActionMessageOrigin::Latest;
+        };
+        let latest = self.view.completion_seq(&view::CompletionTarget::Latest);
+        let at = event["seq"].as_u64().unwrap_or(self.view.after);
+        self.session_action_message_origin(action, message, at, latest)
+    }
+
+    fn session_action_message_origin(
+        &self,
+        action: SessionActionKind,
+        message: u64,
+        at: u64,
+        latest: Option<u64>,
+    ) -> view::ActionMessageOrigin {
+        use view::ActionMessageOrigin;
+
+        if let Some(receipt) = self
+            .session_action_acknowledgements
+            .get(&self.conversation)
+            .and_then(|receipts| receipts.get(&message))
+        {
+            return ActionMessageOrigin::Completion(receipt.completion);
+        }
+        // A same-text message might come from an earlier submission or
+        // another client. Poll boundaries and refusals supply no message ID.
+        let earlier_attempt_could_match = self
+            .session_action_submissions
+            .get(&self.conversation)
+            .into_iter()
+            .flatten()
+            .filter(|&(&completion, _)| Some(completion) != latest)
+            .flat_map(|(_, submissions)| submissions)
+            .any(|item| {
+                item.action == action
+                    && item.after < at
+                    && (item.result.is_none() || item.delivery_uncertain)
+            });
+        if earlier_attempt_could_match {
+            ActionMessageOrigin::Unconfirmed
+        } else {
+            ActionMessageOrigin::Latest
+        }
+    }
+
+    fn resolve_deferred_action_messages(&mut self) {
+        use view::ActionMessageOrigin;
+
+        let mut deferred: Vec<_> = self.view.deferred_action_messages().collect();
+        let conversation = self.conversation.clone();
+        deferred.sort_unstable_by_key(|(message, _, _, _)| *message);
+        for (message, action, at, latest) in deferred {
+            let completion = match self.session_action_message_origin(action, message, at, latest) {
+                ActionMessageOrigin::Completion(completion) => Some(completion),
+                ActionMessageOrigin::Latest => latest,
+                ActionMessageOrigin::Unconfirmed => None,
+            };
+            if let Some(completion) = completion
+                && let Some(settlement) = self
+                    .view
+                    .resolve_action_message(completion, action, message)
+            {
+                self.retire_session_action(&conversation, settlement);
+            }
+        }
+    }
+
+    /// Restore local results once replay reaches the history seen at dispatch.
+    pub(super) fn restore_session_action_status(&mut self) {
+        let Some(completions) = self.session_action_submissions.get(&self.conversation) else {
+            return;
+        };
+        for (completion, submissions) in completions {
+            for item in submissions {
+                if item.after <= self.view.after {
+                    self.view.set_local_session_action_result(
+                        *completion,
+                        item.action,
+                        item.result
+                            .clone()
+                            .unwrap_or(SessionActionResult::Queued { message: 0 }),
+                        item.after,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Retire the acknowledged attempt when its persisted request arrives.
+    /// While a reply is pending, remember same-card observations so an exact
+    /// acknowledgement can distinguish independent requests with the same text.
+    pub(super) fn retire_session_action(
+        &mut self,
+        conversation: &str,
+        settlement: view::SessionActionSettlement,
+    ) {
+        use std::collections::hash_map::Entry;
+
+        let view::SessionActionSettlement {
+            completion,
+            action,
+            requested_at,
+            message,
+        } = settlement;
+        let receipt = self
+            .session_action_acknowledgements
+            .get(conversation)
+            .and_then(|receipts| receipts.get(&message));
+        let Some(completions) = self.session_action_submissions.get_mut(conversation) else {
+            return;
+        };
+        if let Entry::Occupied(mut entry) = completions.entry(completion) {
+            entry.get_mut().retain_mut(|item| {
+                let matches_request = receipt.map_or_else(
+                    || {
+                        item.after < requested_at
+                            && !matches!(
+                                &item.result,
+                                Some(SessionActionResult::Queued { message: acknowledged })
+                                    if *acknowledged != message
+                            )
+                    },
+                    |receipt| item.operation_id == receipt.operation_id,
+                );
+                if item.action != action || !matches_request {
+                    return true;
+                }
+                if receipt.is_none() && (item.result.is_none() || item.delivery_uncertain) {
+                    if !item
+                        .observed_requests
+                        .iter()
+                        .any(|request| request.message == message)
+                    {
+                        item.observed_requests.push(settlement);
+                    }
+                    return true;
+                }
+                false
+            });
+            if entry.get().is_empty() {
+                entry.remove();
+            }
+        }
+        if completions.is_empty() {
+            self.session_action_submissions.remove(conversation);
         }
     }
 }
@@ -826,9 +912,14 @@ impl super::App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::daemon::{SessionActionKind, SessionActionResult};
-    use crate::lean::tui::{App, InputBuffer, Update, View};
+    use crate::lean::tui::{App, InputBuffer, Theme, Update, UpdateReceiver, tests::terminal_text};
+    use ratatui::{Terminal, backend::TestBackend};
     use serde_json::{Value, json};
+    use std::{
+        path::Path,
+        sync::atomic::Ordering,
+        time::{Duration, Instant},
+    };
 
     /// One plain key press, as the frontend's own route receives it.
     fn key(code: KeyCode) -> KeyEvent {
@@ -904,6 +995,2260 @@ mod tests {
         )
     }
 
+    fn apply_page(app: &mut App, events: Vec<Value>) {
+        apply_history_page(app, events, false);
+    }
+
+    fn apply_history_page(app: &mut App, events: Vec<Value>, history_pending: bool) {
+        if history_pending {
+            let page_end = events
+                .last()
+                .and_then(|event| event["seq"].as_u64())
+                .unwrap_or(app.view.after);
+            app.history_bounds
+                .entry(app.conversation.clone())
+                .or_default()
+                .fetch_max(page_end.saturating_add(1), Ordering::SeqCst);
+        }
+        app.apply_update(Update::Events {
+            conversation: app.conversation.clone(),
+            generation: app.generation,
+            events,
+            idle: false,
+            observer: false,
+        });
+    }
+
+    fn switched(app: &mut App, conversation: &str) {
+        app.open(conversation.into());
+        app.set_focus(Focus::Chat);
+    }
+
+    fn replay_app() -> (App, UpdateReceiver) {
+        use crate::lean::daemon::Client;
+
+        let (mut app, updates) = App::test_app_with_client(Client::at(Path::new("/dev/null")));
+        app.conversation = "session-a".into();
+        app.set_focus(Focus::Chat);
+        (app, updates)
+    }
+
+    fn dispatch_reply(updates: &UpdateReceiver, timeout: Duration) -> Option<Update> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let update = updates
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .ok()?;
+            if matches!(
+                update,
+                Update::ApprovalResult { .. } | Update::SessionAction { .. }
+            ) {
+                return Some(update);
+            }
+        }
+    }
+
+    fn dispatched(updates: &UpdateReceiver) -> Update {
+        dispatch_reply(updates, Duration::from_secs(3)).expect("confirmation did not dispatch")
+    }
+
+    fn assert_no_dispatch(updates: &UpdateReceiver) {
+        assert!(
+            dispatch_reply(updates, Duration::from_millis(150)).is_none(),
+            "a guarded confirmation dispatched an RPC"
+        );
+    }
+
+    fn frame_text(app: &mut App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        terminal_text(&terminal)
+    }
+
+    fn transcript_text(app: &mut App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(120, 80)).unwrap();
+        terminal
+            .draw(|frame| app.draw_transcript(frame, frame.area(), &Theme::new(true, false)))
+            .unwrap();
+        terminal_text(&terminal)
+    }
+
+    fn completion_result(
+        app: &App,
+        seq: u64,
+        action: SessionActionKind,
+    ) -> Option<SessionActionResult> {
+        let Some(view::TranscriptCard::Completion { actions, .. }) = app
+            .view
+            .completion_for(&view::CompletionTarget::Sequence(seq))
+        else {
+            panic!("completion {seq} was not projected");
+        };
+        result_for(actions, action)
+    }
+
+    fn pr_success() -> Value {
+        event(
+            6,
+            "session_action_result",
+            json!({
+                "action": "create_pr",
+                "result": {"status": "succeeded", "summary": "PR #12 opened"}
+            }),
+        )
+    }
+
+    fn create_pr_message(event_seq: u64, message_seq: u64) -> Value {
+        event(
+            event_seq,
+            "message",
+            json!({
+                "seq": message_seq,
+                "author": "user",
+                "text": "Continue this completed session by creating a pull request for its preserved branch."
+            }),
+        )
+    }
+
+    fn action_turn(seq: u64, kind: &str, turn: &str, messages: &[u64]) -> Value {
+        let mut value = event(
+            seq,
+            kind,
+            json!({"role": "orchestrator", "action_messages": messages}),
+        );
+        value["turn_id"] = json!(turn);
+        value
+    }
+
+    #[test]
+    fn approval_submission_survives_switch_during_replay() {
+        let (mut app, updates) = replay_app();
+        let approval = approval_requested(501, "cli", "user", "Allow?");
+        let head = QueueId::Approval("cli".into());
+        apply_page(&mut app, vec![approval.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+        let Update::ApprovalResult {
+            conversation,
+            request,
+            operation_id,
+            ..
+        } = dispatched(&updates)
+        else {
+            panic!("expected an approval attempt");
+        };
+        assert_eq!(conversation, "session-a");
+        assert_eq!(request, "cli");
+        assert_eq!(
+            app.submission(&head).operation(),
+            Some(operation_id.as_str())
+        );
+
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        app.apply_update(Update::Notice("unrelated transport update".into()));
+        apply_history_page(
+            &mut app,
+            vec![event(1, "notice", json!({"text": "Partial history"}))],
+            true,
+        );
+        assert!(app.decision_queue().is_empty());
+        apply_page(&mut app, vec![approval.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(
+            app.submission(&head).operation(),
+            Some(operation_id.as_str())
+        );
+        assert_no_dispatch(&updates);
+
+        switched(&mut app, "session-b");
+        apply_page(&mut app, vec![approval.clone()]);
+        app.apply_update(Update::ApprovalResult {
+            conversation,
+            request,
+            operation_id: operation_id.clone(),
+            result: Ok(()),
+            delivery_uncertain: false,
+        });
+        assert_eq!(app.submission(&head), Submit::Idle);
+        switched(&mut app, "session-a");
+        apply_page(&mut app, vec![approval]);
+        assert_eq!(
+            app.submission(&head),
+            Submit::Accepted {
+                operation_id,
+                answer: "allow".into(),
+            }
+        );
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn lost_approval_acknowledgement_keeps_replayed_answer_pending() {
+        use crate::lean::daemon::{Client, socket};
+        use std::{io::BufReader, os::unix::net::UnixListener};
+
+        let state = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(socket(state.path())).unwrap();
+        let daemon = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            // Read the answer without acknowledging it, as when a daemon
+            // disconnects after committing the answer.
+            crate::transport::read::<Value>(&mut BufReader::new(stream))
+                .unwrap()
+                .unwrap()
+        });
+        let (mut app, updates) = App::test_app_with_client(Client::at(state.path()));
+        app.conversation = "session-a".into();
+        app.set_focus(Focus::Chat);
+        let approval = approval_requested(4, "cli", "user", "Allow?");
+        let head = QueueId::Approval("cli".into());
+        apply_page(&mut app, vec![approval.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+
+        let reply = dispatched(&updates);
+        let Update::ApprovalResult {
+            operation_id,
+            result: Err(error),
+            delivery_uncertain: true,
+            ..
+        } = &reply
+        else {
+            panic!("the lost reply did not preserve delivery uncertainty");
+        };
+        let request = daemon.join().unwrap();
+        assert_eq!(request["request"]["op"], "answer_approval");
+        assert_eq!(request["request"]["operation_id"], operation_id.as_str());
+        assert_eq!(request["request"]["choice"], "allow");
+
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_page(&mut app, vec![approval]);
+        let pending = Submit::AwaitingResolution {
+            operation_id: operation_id.clone(),
+            answer: "allow".into(),
+            error: error.clone(),
+        };
+        app.apply_update(reply);
+        assert_eq!(app.submission(&head), pending);
+        assert!(frame_text(&mut app).contains("the daemon disconnected"));
+        for code in [KeyCode::Enter, KeyCode::Char('2'), KeyCode::Enter] {
+            assert!(app.key(key(code)));
+        }
+        assert_eq!(app.submission(&head), pending);
+        assert_no_dispatch(&updates);
+
+        apply_page(
+            &mut app,
+            vec![event(5, "approval_resolved", json!({"request": "cli"}))],
+        );
+        assert_eq!(app.submission(&head), Submit::Idle);
+        assert!(app.decision_queue().is_empty());
+    }
+
+    #[test]
+    fn approval_refusal_during_partial_replay_allows_same_choice_retry() {
+        let (mut app, updates) = replay_app();
+        let approval = approval_requested(501, "cli", "user", "Allow?");
+        let head = QueueId::Approval("cli".into());
+        apply_page(&mut app, vec![approval.clone()]);
+        assert!(app.key(key(KeyCode::Char('2'))));
+        app.input = InputBuffer::with_text("draft for the first session");
+        assert!(app.key(key(KeyCode::Enter)));
+        let Update::ApprovalResult {
+            conversation,
+            request,
+            operation_id,
+            ..
+        } = dispatched(&updates)
+        else {
+            panic!("expected an approval attempt");
+        };
+
+        switched(&mut app, "session-b");
+        assert!(app.input.is_empty());
+        app.input = InputBuffer::with_text("separate draft for the second session");
+        switched(&mut app, "session-a");
+        assert_eq!(app.input.text, "draft for the first session");
+        apply_history_page(
+            &mut app,
+            vec![event(1, "notice", json!({"text": "Partial history"}))],
+            true,
+        );
+        assert!(app.decision_queue().is_empty());
+        let refusal = "daemon refused: the approval choice could not be applied";
+        app.apply_update(Update::ApprovalResult {
+            conversation: conversation.clone(),
+            request: request.clone(),
+            operation_id: operation_id.clone(),
+            result: Err(refusal.into()),
+            delivery_uncertain: false,
+        });
+        apply_page(&mut app, vec![approval]);
+        assert!(frame_text(&mut app).contains(refusal));
+        assert!(app.key(key(KeyCode::Enter)));
+        let retry = app.submission(&head);
+        let Submit::Sending {
+            operation_id: retry_id,
+            answer,
+        } = &retry
+        else {
+            panic!("the failed approval could not be retried");
+        };
+        assert_eq!(answer, "deny");
+        assert_ne!(retry_id, &operation_id);
+        let retry_reply = dispatched(&updates);
+        assert!(
+            matches!(&retry_reply, Update::ApprovalResult { operation_id, .. } if operation_id == retry_id)
+        );
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(app.submission(&head), retry);
+        assert_no_dispatch(&updates);
+
+        apply_page(
+            &mut app,
+            vec![event(502, "approval_resolved", json!({"request": request}))],
+        );
+        assert_eq!(app.submission(&head), Submit::Idle);
+        assert!(app.decision_queue().is_empty());
+        assert!(
+            !app.raised_options
+                .contains_key(&(conversation, head.clone()))
+        );
+        app.apply_update(retry_reply);
+        assert_eq!(app.submission(&head), Submit::Idle);
+        switched(&mut app, "session-b");
+        assert_eq!(app.input.text, "separate draft for the second session");
+    }
+
+    #[test]
+    fn resolved_approval_cannot_be_resubmitted_from_incomplete_replay() {
+        let (mut app, updates) = replay_app();
+        let approval = approval_requested(4, "cli", "user", "Allow?");
+        let resolved = event(7, "approval_resolved", json!({"request": "cli"}));
+        let head = QueueId::Approval("cli".into());
+        apply_page(&mut app, vec![approval.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+        let Update::ApprovalResult {
+            conversation,
+            request,
+            operation_id,
+            ..
+        } = dispatched(&updates)
+        else {
+            panic!("expected an approval attempt");
+        };
+        app.apply_update(Update::ApprovalResult {
+            conversation,
+            request,
+            operation_id,
+            result: Ok(()),
+            delivery_uncertain: false,
+        });
+        apply_page(&mut app, vec![resolved.clone()]);
+        assert_eq!(app.submission(&head), Submit::Idle);
+
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_history_page(&mut app, vec![approval], true);
+        assert_eq!(app.decision_queue()[0].id, head);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(app.submission(&head), Submit::Idle);
+        assert_no_dispatch(&updates);
+        apply_page(&mut app, vec![resolved]);
+        assert!(app.decision_queue().is_empty());
+    }
+
+    #[test]
+    fn completion_submission_survives_switch_during_paged_replay() {
+        let (mut app, updates) = replay_app();
+        let action = SessionActionKind::ContinueWork;
+        apply_page(&mut app, vec![session_completed(501)]);
+        assert!(app.key(key(KeyCode::Enter)));
+        let reply = dispatched(&updates);
+        let Update::SessionAction {
+            completion: 501,
+            action: SessionActionKind::ContinueWork,
+            operation_id,
+            result: SessionActionResult::Failed { details },
+            delivery_uncertain: false,
+            ..
+        } = &reply
+        else {
+            panic!("expected a Continue work transport failure");
+        };
+        let details = details.clone();
+        let operation_id = operation_id.clone();
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_page(
+            &mut app,
+            vec![event(1, "notice", json!({"text": "Partial history"}))],
+        );
+        assert!(app.decision_queue().is_empty());
+        apply_page(&mut app, vec![session_completed(501)]);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(
+            completion_result(&app, 501, action),
+            Some(SessionActionResult::Queued { message: 0 })
+        );
+        assert_no_dispatch(&updates);
+
+        app.apply_update(reply);
+        assert!(frame_text(&mut app).contains(&details));
+        assert_eq!(
+            completion_result(&app, 501, action),
+            Some(SessionActionResult::Failed {
+                details: details.clone()
+            })
+        );
+        assert!(app.key(key(KeyCode::Enter)));
+        let retry = dispatched(&updates);
+        assert!(
+            matches!(&retry, Update::SessionAction { operation_id: retry_id, completion: 501,
+            action: SessionActionKind::ContinueWork, .. } if retry_id != &operation_id)
+        );
+
+        app.apply_update(Update::SessionAction {
+            conversation: app.conversation.clone(),
+            completion: 501,
+            operation_id,
+            action,
+            result: SessionActionResult::Failed { details },
+            delivery_uncertain: false,
+        });
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(
+            completion_result(&app, 501, action),
+            Some(SessionActionResult::Queued { message: 0 })
+        );
+        assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn lost_continue_reply_stays_guarded_and_history_can_withdraw_the_card() {
+        let (mut app, updates) = replay_app();
+        let action = SessionActionKind::ContinueWork;
+        let completion = session_completed(4);
+        apply_page(&mut app, vec![completion.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+        let Update::SessionAction {
+            conversation,
+            operation_id,
+            ..
+        } = dispatched(&updates)
+        else {
+            panic!("expected a Continue work attempt");
+        };
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        app.apply_update(Update::SessionAction {
+            conversation: conversation.clone(),
+            completion: 4,
+            operation_id,
+            action,
+            result: SessionActionResult::Failed {
+                details: "the daemon disconnected".into(),
+            },
+            delivery_uncertain: true,
+        });
+        apply_history_page(&mut app, vec![completion], true);
+        apply_page(&mut app, vec![]);
+        assert!(frame_text(&mut app).contains("the daemon disconnected"));
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_no_dispatch(&updates);
+
+        apply_page(
+            &mut app,
+            vec![event(
+                5,
+                "message",
+                json!({"seq": 1, "author": "user", "text": action.request_text()}),
+            )],
+        );
+        assert!(app.decision_queue().is_empty());
+        // History proves this card was continued, but the message has no
+        // receipt that ties it to this particular operation.
+        assert!(app.session_action_submissions[&conversation][&4][0].delivery_uncertain);
+        assert_eq!(
+            completion_result(&app, 4, action),
+            Some(SessionActionResult::Queued { message: 1 })
+        );
+    }
+
+    #[test]
+    fn same_text_continue_requests_keep_the_newer_completion_actionable() {
+        let action = SessionActionKind::ContinueWork;
+        let older = session_completed(4);
+        let newer = session_completed(8);
+        let request = |at, seq| {
+            event(
+                at,
+                "message",
+                json!({"seq": seq, "author": "user", "text": action.request_text()}),
+            )
+        };
+        let first = request(5, 1);
+        let second = request(9, 2);
+
+        for (lost_reply, reply_before_second) in [(false, false), (true, false), (true, true)] {
+            let (mut app, updates) = replay_app();
+            apply_page(&mut app, vec![older.clone()]);
+            assert!(app.key(key(KeyCode::Enter)));
+            let mut reply = dispatched(&updates);
+            let Update::SessionAction {
+                completion: 4,
+                result,
+                delivery_uncertain,
+                ..
+            } = &mut reply
+            else {
+                panic!("expected confirmation on completion 4");
+            };
+            *delivery_uncertain = lost_reply;
+            *result = if lost_reply {
+                SessionActionResult::Failed {
+                    details: "daemon disconnected before acknowledging".into(),
+                }
+            } else {
+                SessionActionResult::Queued { message: 2 }
+            };
+
+            let mut reply = Some(reply);
+            apply_page(&mut app, vec![first.clone()]);
+            if reply_before_second {
+                app.apply_update(reply.take().unwrap());
+            }
+            apply_page(&mut app, vec![newer.clone()]);
+            apply_page(&mut app, vec![second.clone()]);
+            if let Some(reply) = reply {
+                app.apply_update(reply);
+            }
+
+            let assert_outcomes = |app: &App| {
+                let expected_message = if lost_reply {
+                    let attempt = &app.session_action_submissions[&app.conversation][&4][0];
+                    assert!(attempt.delivery_uncertain);
+                    assert!(
+                        attempt
+                            .observed_requests
+                            .iter()
+                            .any(|item| item.message == 1)
+                    );
+                    1
+                } else {
+                    assert!(app.session_action_submissions.is_empty());
+                    2
+                };
+                assert_eq!(
+                    completion_result(app, 4, action),
+                    Some(SessionActionResult::Queued {
+                        message: expected_message
+                    })
+                );
+                assert_eq!(completion_result(app, 8, action), None);
+                assert_eq!(app.decision_queue()[0].id, QueueId::Completion(8));
+            };
+            assert_outcomes(&app);
+            switched(&mut app, "session-b");
+            switched(&mut app, "session-a");
+            apply_history_page(&mut app, vec![older.clone(), first.clone()], true);
+            apply_history_page(&mut app, vec![newer.clone()], true);
+            apply_page(&mut app, vec![second.clone()]);
+            assert_outcomes(&app);
+            assert_no_dispatch(&updates);
+            assert!(app.key(key(KeyCode::Enter)));
+            assert!(matches!(
+                dispatched(&updates),
+                Update::SessionAction {
+                    completion: 8,
+                    action: SessionActionKind::ContinueWork,
+                    ..
+                }
+            ));
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn newer_continue_refusal_survives_ambiguous_history_across_pages() {
+        let action = SessionActionKind::ContinueWork;
+        let older = session_completed(4);
+        let newer = session_completed(8);
+        let request = |at, seq| {
+            event(
+                at,
+                "message",
+                json!({"seq": seq, "author": "user", "text": action.request_text()}),
+            )
+        };
+        let first = request(9, 1);
+        let second = request(10, 2);
+        let lost = SessionActionResult::Failed {
+            details: "older acknowledgement lost".into(),
+        };
+        let refused = SessionActionResult::Failed {
+            details: "newer action refused".into(),
+        };
+        for split in [true, false] {
+            let (mut app, updates) = replay_app();
+            for (seq, card, reply, uncertain) in
+                [(4, &older, &lost, true), (8, &newer, &refused, false)]
+            {
+                apply_page(&mut app, vec![card.clone()]);
+                assert!(app.key(key(KeyCode::Enter)));
+                let mut update = dispatched(&updates);
+                let Update::SessionAction {
+                    completion,
+                    result,
+                    delivery_uncertain,
+                    ..
+                } = &mut update
+                else {
+                    panic!("expected a Continue work attempt");
+                };
+                assert_eq!(*completion, seq);
+                *result = reply.clone();
+                *delivery_uncertain = uncertain;
+                app.apply_update(update);
+            }
+
+            let assert_outcomes = |app: &App| {
+                assert_eq!(completion_result(app, 8, action), Some(refused.clone()));
+                assert_eq!(completion_result(app, 4, action), Some(lost.clone()));
+                assert_eq!(app.decision_queue()[0].id, QueueId::Completion(8));
+                assert!(
+                    app.session_action_submissions[&app.conversation][&4][0].delivery_uncertain
+                );
+                assert!(
+                    app.session_action_acknowledgements
+                        .get(&app.conversation)
+                        .is_none_or(|receipts| receipts.is_empty())
+                );
+            };
+            if split {
+                apply_page(&mut app, vec![first.clone()]);
+                apply_page(&mut app, vec![second.clone()]);
+            } else {
+                apply_page(&mut app, vec![first.clone(), second.clone()]);
+            }
+            assert_outcomes(&app);
+            switched(&mut app, "session-b");
+            switched(&mut app, "session-a");
+            apply_page(&mut app, vec![older.clone(), newer.clone()]);
+            apply_page(&mut app, vec![first.clone(), second.clone()]);
+            assert_outcomes(&app);
+            assert!(frame_text(&mut app).contains("newer action refused"));
+
+            assert!(app.key(key(KeyCode::Enter)));
+            assert!(matches!(
+                dispatched(&updates),
+                Update::SessionAction {
+                    completion: 8,
+                    action: SessionActionKind::ContinueWork,
+                    ..
+                }
+            ));
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn replay_cannot_confirm_a_superseded_completion() {
+        let (mut app, updates) = replay_app();
+        let action = SessionActionKind::CreatePr;
+        let older = session_completed(4);
+        let resumed = event(5, "message", json!({"author": "user", "text": "Continue"}));
+        let newer = session_completed(7);
+        apply_page(
+            &mut app,
+            vec![older.clone(), resumed.clone(), newer.clone()],
+        );
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let reply = dispatched(&updates);
+        assert!(matches!(reply, Update::SessionAction { completion: 7, .. }));
+
+        for _ in 0..2 {
+            switched(&mut app, "session-b");
+            switched(&mut app, "session-a");
+            apply_page(&mut app, vec![older.clone()]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_eq!(completion_result(&app, 4, action), None);
+            assert_no_dispatch(&updates);
+        }
+
+        apply_page(&mut app, vec![resumed, newer]);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_no_dispatch(&updates);
+        assert_eq!(
+            completion_result(&app, 7, action),
+            Some(SessionActionResult::Queued { message: 0 })
+        );
+        app.apply_update(reply);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert!(matches!(
+            dispatched(&updates),
+            Update::SessionAction {
+                completion: 7,
+                action: SessionActionKind::CreatePr,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn persisted_completion_success_wins_over_transport_failure_in_view_and_replay() {
+        let action = SessionActionKind::CreatePr;
+        let success = Some(SessionActionResult::Succeeded {
+            summary: "PR #12 opened".into(),
+        });
+        let message = create_pr_message(5, 1);
+        let flat_result = event(
+            6,
+            "session_action_result",
+            json!({
+                "status": "succeeded", "summary": "PR #12 opened"
+            }),
+        );
+        for (failure_first, persisted_result) in [(false, pr_success()), (true, flat_result)] {
+            let (mut app, updates) = replay_app();
+            apply_page(&mut app, vec![session_completed(4)]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let reply = dispatched(&updates);
+            assert!(matches!(
+                reply,
+                Update::SessionAction {
+                    completion: 4,
+                    action: SessionActionKind::CreatePr,
+                    result: SessionActionResult::Failed { .. },
+                    ..
+                }
+            ));
+            if failure_first {
+                app.apply_update(reply);
+                assert!(matches!(
+                    completion_result(&app, 4, action),
+                    Some(SessionActionResult::Failed { .. })
+                ));
+                switched(&mut app, "session-b");
+                switched(&mut app, "session-a");
+                apply_page(&mut app, vec![session_completed(4)]);
+                assert!(matches!(
+                    completion_result(&app, 4, action),
+                    Some(SessionActionResult::Failed { .. })
+                ));
+                apply_page(&mut app, vec![message.clone(), persisted_result.clone()]);
+            } else {
+                apply_page(&mut app, vec![message.clone(), persisted_result.clone()]);
+                assert_eq!(completion_result(&app, 4, action), success);
+                app.apply_update(reply);
+            }
+            assert_eq!(completion_result(&app, 4, action), success);
+            assert!(app.session_action_submissions.is_empty());
+            switched(&mut app, "session-b");
+            switched(&mut app, "session-a");
+            apply_page(
+                &mut app,
+                vec![
+                    session_completed(4),
+                    message.clone(),
+                    persisted_result.clone(),
+                ],
+            );
+            assert_eq!(completion_result(&app, 4, action), success);
+            assert_eq!(
+                completion_result(&app, 4, SessionActionKind::ContinueWork),
+                None
+            );
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn persisted_success_follows_the_newer_action_after_its_transport_failure() {
+        let (mut app, updates) = replay_app();
+        let action = SessionActionKind::CreatePr;
+        let older = session_completed(4);
+        let older_message = create_pr_message(5, 1);
+        let newer = session_completed(7);
+        let newer_message = create_pr_message(8, 2);
+        let older_started = action_turn(6, "turn_started", "older-pr", &[1]);
+        let mut older_interrupted = event(9, "turn_finished", json!({"status": "interrupted"}));
+        older_interrupted["turn_id"] = json!("older-pr");
+        let latest = session_completed(10);
+        let success = event(
+            11,
+            "session_action_result",
+            json!({"status": "succeeded", "summary": "PR #12 opened"}),
+        );
+        apply_page(&mut app, vec![older.clone()]);
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let Update::SessionAction {
+            conversation,
+            operation_id,
+            completion: 4,
+            ..
+        } = dispatched(&updates)
+        else {
+            panic!("expected confirmation on completion 4");
+        };
+        let queued = Some(SessionActionResult::Queued { message: 1 });
+        app.apply_update(Update::SessionAction {
+            conversation,
+            completion: 4,
+            operation_id,
+            action,
+            result: queued.clone().unwrap(),
+            delivery_uncertain: false,
+        });
+
+        apply_page(
+            &mut app,
+            vec![older_message.clone(), older_started.clone(), newer.clone()],
+        );
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let mut reply = dispatched(&updates);
+        let Update::SessionAction {
+            completion: 7,
+            result: SessionActionResult::Failed { .. },
+            delivery_uncertain,
+            ..
+        } = &mut reply
+        else {
+            panic!("expected the newer Create PR attempt");
+        };
+        *delivery_uncertain = true;
+        app.apply_update(reply);
+        assert!(matches!(
+            completion_result(&app, 7, action),
+            Some(SessionActionResult::Failed { .. })
+        ));
+
+        apply_page(&mut app, vec![newer_message.clone()]);
+        assert_eq!(
+            completion_result(&app, 7, action),
+            Some(SessionActionResult::Queued { message: 2 })
+        );
+        assert!(app.session_action_submissions[&app.conversation][&7][0].delivery_uncertain);
+
+        apply_page(
+            &mut app,
+            vec![older_interrupted.clone(), latest.clone(), success.clone()],
+        );
+        let expected = Some(SessionActionResult::Succeeded {
+            summary: "PR #12 opened".into(),
+        });
+        assert_eq!(completion_result(&app, 4, action), queued);
+        assert_eq!(completion_result(&app, 7, action), expected);
+        assert_eq!(completion_result(&app, 10, action), None);
+
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_page(
+            &mut app,
+            vec![older, older_message, older_started, newer, newer_message],
+        );
+        apply_page(&mut app, vec![older_interrupted, latest, success]);
+        assert_eq!(completion_result(&app, 4, action), queued);
+        assert_eq!(completion_result(&app, 7, action), expected);
+        assert_eq!(completion_result(&app, 10, action), None);
+        assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn sole_pr_request_settles_after_legacy_start_or_interrupted_restart() {
+        let action = SessionActionKind::CreatePr;
+        for (interrupted, explicit_inputs) in [(false, false), (true, false), (true, true)] {
+            let (mut app, updates) = replay_app();
+            let completion = session_completed(4);
+            apply_page(&mut app, vec![completion.clone()]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let mut reply = dispatched(&updates);
+            let Update::SessionAction {
+                completion: 4,
+                result,
+                ..
+            } = &mut reply
+            else {
+                panic!("expected confirmation on completion 4");
+            };
+            let queued = SessionActionResult::Queued { message: 2 };
+            *result = queued.clone();
+            app.apply_update(reply);
+
+            let with_turn = |seq, kind, turn, payload| {
+                let mut value = event(seq, kind, payload);
+                value["turn_id"] = json!(turn);
+                value
+            };
+            let legacy_turn =
+                |seq, kind, turn| with_turn(seq, kind, turn, json!({"role": "orchestrator"}));
+            let mut history = vec![
+                create_pr_message(5, 2),
+                if explicit_inputs {
+                    action_turn(6, "turn_queued", "first", &[2])
+                } else {
+                    legacy_turn(6, "turn_queued", "first")
+                },
+                legacy_turn(7, "turn_started", "first"),
+            ];
+            if interrupted {
+                history.push(with_turn(
+                    8,
+                    "turn_finished",
+                    "first",
+                    json!({"role": "orchestrator", "status": "interrupted"}),
+                ));
+                history.push(if explicit_inputs {
+                    action_turn(9, "turn_queued", "resumed", &[2])
+                } else {
+                    legacy_turn(9, "turn_queued", "resumed")
+                });
+                history.push(legacy_turn(10, "turn_started", "resumed"));
+            }
+            let expected = SessionActionResult::Succeeded {
+                summary: "PR #27 opened from the completion".into(),
+            };
+            let mut success = event(11, "session_action_result", json!(expected));
+            if explicit_inputs {
+                success["turn_id"] = json!("resumed");
+            }
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![completion.clone()]);
+                }
+                apply_page(&mut app, history.clone());
+                assert_eq!(completion_result(&app, 4, action), Some(queued.clone()));
+                apply_page(&mut app, vec![success.clone()]);
+                assert_eq!(completion_result(&app, 4, action), Some(expected.clone()));
+                assert!(app.view.session_action_outcome().is_none());
+            }
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn late_persisted_pr_success_after_provider_exit_preserves_the_newer_request() {
+        let action = SessionActionKind::CreatePr;
+        let scenarios = [
+            (false, false, false, false),
+            (false, false, false, true),
+            (false, false, true, false),
+            (false, false, true, true),
+            (false, true, false, false),
+            (true, true, false, true),
+        ];
+        for (older_status, (tagged, accepted, chat, started)) in ["cancelled", "failed"]
+            .into_iter()
+            .flat_map(|status| scenarios.map(|scenario| (status, scenario)))
+        {
+            let (mut app, updates) = replay_app();
+            let older = session_completed(4);
+            let newer = session_completed(11);
+            let turn_event = |seq, kind, turn, status| {
+                let mut value = event(seq, kind, json!({"role": "orchestrator", "status": status}));
+                value["turn_id"] = json!(turn);
+                value
+            };
+            let older_work = vec![
+                create_pr_message(5, 1),
+                action_turn(6, "turn_started", "older-pr", &[1]),
+                turn_event(7, "turn_finished", "older-pr", older_status),
+                event(
+                    8,
+                    "message",
+                    json!({"seq": 2, "author": "user", "text": "Continue work."}),
+                ),
+                turn_event(9, "turn_started", "continued-work", "running"),
+                turn_event(10, "turn_finished", "continued-work", "done"),
+                newer,
+            ];
+            let newer_request = create_pr_message(12, 3);
+            let unrelated_chat = event(
+                12,
+                "message",
+                json!({"seq": 3, "author": "user", "text": "Which checks ran?"}),
+            );
+            let mut older_success = event(
+                14,
+                "session_action_result",
+                json!({"status": "succeeded", "summary": "PR #4 opened"}),
+            );
+            let newer_started = action_turn(
+                13,
+                "turn_started",
+                "newer-pr",
+                if accepted { &[3] } else { &[] },
+            );
+            if tagged {
+                older_success["turn_id"] = json!("older-pr");
+            }
+            let mut newer_success = event(
+                15,
+                "session_action_result",
+                json!({"status": "succeeded", "summary": "PR #11 opened"}),
+            );
+            newer_success["turn_id"] = json!("newer-pr");
+
+            apply_page(&mut app, vec![older.clone()]);
+            let confirm = |app: &mut App, completion| {
+                assert!(app.key(key(KeyCode::Char('2'))));
+                assert!(app.key(key(KeyCode::Enter)));
+                let reply = dispatched(&updates);
+                assert!(matches!(reply, Update::SessionAction {
+                    completion: seq, action: SessionActionKind::CreatePr, ..
+                } if seq == completion));
+                reply
+            };
+            let mut older_reply = confirm(&mut app, 4);
+            let Update::SessionAction { result, .. } = &mut older_reply else {
+                unreachable!("confirmation returned a session action reply");
+            };
+            *result = SessionActionResult::Queued { message: 1 };
+            apply_page(&mut app, older_work.clone());
+            app.apply_update(older_reply);
+            let mut reply = Some(confirm(&mut app, 11));
+            let refusal = SessionActionResult::Failed {
+                details: "fixture daemon refused the newer request".into(),
+            };
+            let Some(Update::SessionAction { result, .. }) = &mut reply else {
+                unreachable!("confirmation returned a session action reply");
+            };
+            *result = refusal.clone();
+
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![older.clone()]);
+                    apply_page(&mut app, older_work.clone());
+                }
+                if accepted {
+                    apply_page(&mut app, vec![newer_request.clone()]);
+                }
+                if chat {
+                    apply_page(&mut app, vec![unrelated_chat.clone()]);
+                }
+                if started {
+                    apply_page(&mut app, vec![newer_started.clone()]);
+                }
+                apply_page(&mut app, vec![older_success.clone()]);
+                let ambiguous = !tagged && started;
+                let older_result = if ambiguous {
+                    SessionActionResult::Queued { message: 1 }
+                } else {
+                    SessionActionResult::Succeeded {
+                        summary: "PR #4 opened".into(),
+                    }
+                };
+                assert_eq!(
+                    completion_result(&app, 4, action),
+                    Some(older_result),
+                    "older={older_status}, tagged={tagged}, accepted={accepted}, chat={chat}, started={started}, replay={replay}"
+                );
+                assert!(transcript_text(&mut app).contains("PR #4 opened"));
+                if ambiguous {
+                    assert_eq!(
+                        app.view.session_action_outcome(),
+                        Some((
+                            "Create PR",
+                            "succeeded: PR #4 opened",
+                            crate::lean::tui::Tone::Done
+                        ))
+                    );
+                    assert!(frame_text(&mut app).contains("PR #4 opened"));
+                }
+                let expected = match (accepted, replay) {
+                    (true, _) => SessionActionResult::Queued { message: 3 },
+                    (false, false) => SessionActionResult::Queued { message: 0 },
+                    (false, true) => refusal.clone(),
+                };
+                assert_eq!(
+                    completion_result(&app, 11, action),
+                    Some(expected),
+                    "older={older_status}, tagged={tagged}, accepted={accepted}, chat={chat}, replay={replay}"
+                );
+                if !accepted {
+                    if let Some(reply) = reply.take() {
+                        if !chat {
+                            assert!(app.key(key(KeyCode::Enter)));
+                            assert_no_dispatch(&updates);
+                        }
+                        app.apply_update(reply);
+                    }
+                    assert_eq!(completion_result(&app, 11, action), Some(refusal.clone()));
+                    if ambiguous {
+                        assert!(frame_text(&mut app).contains("PR #4 opened"));
+                    }
+                    assert!(
+                        transcript_text(&mut app)
+                            .contains("fixture daemon refused the newer request")
+                    );
+                }
+                if tagged {
+                    apply_page(&mut app, vec![newer_success.clone()]);
+                    assert_eq!(
+                        completion_result(&app, 11, action),
+                        Some(SessionActionResult::Succeeded {
+                            summary: "PR #11 opened".into(),
+                        })
+                    );
+                }
+            }
+            if !accepted && !chat {
+                confirm(&mut app, 11);
+                assert!(app.key(key(KeyCode::Enter)));
+            }
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn chat_pr_result_does_not_settle_an_unrelated_local_submission() {
+        let (mut app, updates) = replay_app();
+        let action = SessionActionKind::CreatePr;
+        let completion = session_completed(4);
+        apply_page(&mut app, vec![completion.clone()]);
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let mut reply = dispatched(&updates);
+        let refusal = SessionActionResult::Failed {
+            details: "fixture daemon refused the card request".into(),
+        };
+        let Update::SessionAction { result, .. } = &mut reply else {
+            panic!("expected confirmation on completion 4");
+        };
+        *result = refusal.clone();
+
+        let mut started = event(6, "turn_started", json!({"role": "orchestrator"}));
+        started["turn_id"] = json!("chat-pr");
+        let history = vec![
+            event(
+                5,
+                "message",
+                json!({"seq": 1, "author": "user", "text": "Please open a PR."}),
+            ),
+            started,
+            event(
+                7,
+                "session_action_result",
+                json!({"status": "succeeded", "summary": "PR #23 opened"}),
+            ),
+        ];
+        apply_page(&mut app, history.clone());
+        assert_eq!(
+            completion_result(&app, 4, action),
+            Some(SessionActionResult::Queued { message: 0 })
+        );
+        app.apply_update(reply);
+        for replay in [false, true] {
+            if replay {
+                switched(&mut app, "session-b");
+                switched(&mut app, "session-a");
+                apply_page(&mut app, vec![completion.clone()]);
+                apply_page(&mut app, history.clone());
+            }
+            assert_eq!(completion_result(&app, 4, action), Some(refusal.clone()));
+            let frame = transcript_text(&mut app);
+            assert!(frame.contains("fixture daemon refused the card request"));
+            assert!(frame.contains("PR #23 opened"));
+        }
+        assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn pr_result_follows_snapshotted_turn_inputs_live_and_during_replay() {
+        let action = SessionActionKind::CreatePr;
+        let completion = session_completed(4);
+        let chat_request = event(
+            5,
+            "message",
+            json!({"seq": 1, "author": "user", "text": "Please open a PR."}),
+        );
+        let queued = SessionActionResult::Queued { message: 2 };
+        for (request_before_queue, recorded_inputs, tagged) in [
+            (true, true, true),
+            (true, true, false),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            let (request_seq, queue_seq) = if request_before_queue { (6, 7) } else { (7, 6) };
+            let card_request = create_pr_message(request_seq, 2);
+            let mut chat_queue = action_turn(queue_seq, "turn_queued", "chat-pr", &[]);
+            if !recorded_inputs {
+                chat_queue["payload"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("action_messages");
+            }
+            let (mut app, updates) = replay_app();
+            apply_page(&mut app, vec![completion.clone()]);
+            // Confirm before the poller delivers the concurrent chat request.
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let mut reply = dispatched(&updates);
+            let Update::SessionAction {
+                completion: 4,
+                result,
+                ..
+            } = &mut reply
+            else {
+                panic!("expected confirmation on completion 4");
+            };
+            *result = queued.clone();
+            app.apply_update(reply);
+            let mut chat_result = event(
+                9,
+                "session_action_result",
+                json!({"status": "succeeded", "summary": "PR #27 opened from chat"}),
+            );
+            if tagged {
+                chat_result["turn_id"] = json!("chat-pr");
+            }
+            let chat_finished = vec![
+                json!({"seq": 8, "kind": "turn_started", "turn_id": "chat-pr", "payload": {"role": "orchestrator"}}),
+                chat_result,
+                json!({"seq": 10, "kind": "turn_finished", "turn_id": "chat-pr", "payload": {"status": "done"}}),
+            ];
+            let card_success = SessionActionResult::Succeeded {
+                summary: "PR #28 opened from the completion".into(),
+            };
+            let mut card_queue = action_turn(11, "turn_queued", "card-pr", &[2]);
+            let mut card_result = event(13, "session_action_result", json!(card_success));
+            if recorded_inputs {
+                card_result["turn_id"] = json!("card-pr");
+            } else {
+                card_queue["payload"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("action_messages");
+            }
+            let card_finished = vec![
+                card_queue,
+                json!({"seq": 12, "kind": "turn_started", "turn_id": "card-pr", "payload": {"role": "orchestrator"}}),
+                card_result,
+            ];
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![completion.clone()]);
+                }
+                let mut history = vec![
+                    chat_request.clone(),
+                    chat_queue.clone(),
+                    card_request.clone(),
+                ];
+                history.sort_by_key(|event| event["seq"].as_u64().unwrap());
+                apply_page(&mut app, history);
+                apply_page(&mut app, chat_finished.clone());
+                assert_eq!(
+                    completion_result(&app, 4, action),
+                    Some(queued.clone()),
+                    "request_before_queue={request_before_queue}, recorded_inputs={recorded_inputs}, tagged={tagged}, replay={replay}"
+                );
+                assert!(transcript_text(&mut app).contains("PR #27 opened from chat"));
+                assert_eq!(
+                    app.view.session_action_outcome(),
+                    Some((
+                        "Create PR",
+                        "succeeded: PR #27 opened from chat",
+                        crate::lean::tui::Tone::Done
+                    ))
+                );
+                apply_page(&mut app, card_finished.clone());
+                let expected = if recorded_inputs {
+                    card_success.clone()
+                } else {
+                    // The preceding turn's result does not identify which
+                    // inputs it received. The chat input remains possible.
+                    assert_eq!(
+                        app.view.session_action_outcome(),
+                        Some((
+                            "Create PR",
+                            "succeeded: PR #28 opened from the completion",
+                            crate::lean::tui::Tone::Done
+                        ))
+                    );
+                    queued.clone()
+                };
+                assert_eq!(completion_result(&app, 4, action), Some(expected));
+            }
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn chat_arriving_before_an_earlier_turn_queues_can_still_produce_a_pr() {
+        let (mut app, updates) = replay_app();
+        let completion = session_completed(4);
+        apply_page(&mut app, vec![completion.clone()]);
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let mut reply = dispatched(&updates);
+        let Update::SessionAction {
+            completion: 4,
+            action: SessionActionKind::CreatePr,
+            result,
+            ..
+        } = &mut reply
+        else {
+            panic!("expected Create PR on completion 4");
+        };
+        let queued = SessionActionResult::Queued { message: 4 };
+        *result = queued.clone();
+        app.apply_update(reply);
+
+        let chat = |seq, message, text| {
+            event(
+                seq,
+                "message",
+                json!({"seq": message, "author": "user", "text": text}),
+            )
+        };
+        let turn = |seq, kind, id, status| {
+            json!({"seq": seq, "kind": kind, "turn_id": id,
+                "payload": {"role": "orchestrator", "status": status}})
+        };
+        let history = vec![
+            chat(5, 1, "Please summarize the completed work."),
+            // This chat arrives after the earlier turn chose its input and
+            // before that turn's queue event is appended.
+            chat(6, 2, "Please open a PR for the completed branch."),
+            turn(7, "turn_queued", "summary", "running"),
+            turn(8, "turn_started", "summary", "running"),
+            turn(9, "turn_finished", "summary", "done"),
+            event(
+                10,
+                "message",
+                json!({"seq": 3, "author": "orchestrator", "text": "The work is complete."}),
+            ),
+            // The chat turn can choose its input before this card request is
+            // appended, even though its queue event comes later.
+            create_pr_message(11, 4),
+            turn(12, "turn_queued", "chat-pr", "running"),
+            turn(13, "turn_started", "chat-pr", "running"),
+        ];
+        let success = event(
+            14,
+            "session_action_result",
+            json!({"status": "succeeded", "summary": "PR #27 opened from chat"}),
+        );
+        for replay in [false, true] {
+            if replay {
+                switched(&mut app, "session-b");
+                switched(&mut app, "session-a");
+                apply_page(&mut app, vec![completion.clone()]);
+            }
+            apply_page(&mut app, history.clone());
+            assert_eq!(
+                completion_result(&app, 4, SessionActionKind::CreatePr),
+                Some(queued.clone())
+            );
+            apply_page(&mut app, vec![success.clone()]);
+            assert_eq!(
+                completion_result(&app, 4, SessionActionKind::CreatePr),
+                Some(queued.clone())
+            );
+            assert_eq!(
+                app.view.session_action_outcome(),
+                Some((
+                    "Create PR",
+                    "succeeded: PR #27 opened from chat",
+                    crate::lean::tui::Tone::Done
+                ))
+            );
+            assert!(frame_text(&mut app).contains("PR #27 opened from chat"));
+        }
+        assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn comment_pr_result_keeps_later_completion_request_queued() {
+        let action = SessionActionKind::CreatePr;
+        let completion = session_completed(4);
+        let queued = SessionActionResult::Queued { message: 2 };
+        let comment = "Please open a PR for the completed branch.";
+        let comment_input = event(
+            5,
+            "message",
+            json!({"seq": 1, "author": "user", "text": format!("[user comment #1 on plan] {comment}")}),
+        );
+        let comment_event = event(
+            6,
+            "comment",
+            json!({"id": 1, "target": "plan:example", "label": "plan", "text": comment, "status": "open", "message": 1}),
+        );
+        let card_request = create_pr_message(7, 2);
+        let success = event(
+            10,
+            "session_action_result",
+            json!({"status": "succeeded", "summary": "PR #27 opened from the plan comment"}),
+        );
+
+        for with_turn in [true, false] {
+            let (mut app, updates) = replay_app();
+            apply_page(&mut app, vec![completion.clone()]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let mut reply = dispatched(&updates);
+            let Update::SessionAction {
+                completion: 4,
+                action: SessionActionKind::CreatePr,
+                result,
+                ..
+            } = &mut reply
+            else {
+                panic!("expected Create PR on completion 4");
+            };
+            *result = queued.clone();
+            app.apply_update(reply);
+
+            // The comment marks the orchestration boundary before the card
+            // request. Legacy results may have neither turn nor input IDs.
+            let mut history = vec![
+                comment_input.clone(),
+                comment_event.clone(),
+                card_request.clone(),
+            ];
+            if with_turn {
+                for (seq, kind) in [(8, "turn_queued"), (9, "turn_started")] {
+                    let mut turn = event(seq, kind, json!({"role": "orchestrator"}));
+                    turn["turn_id"] = json!("comment-pr");
+                    history.push(turn);
+                }
+            }
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![completion.clone()]);
+                }
+                apply_page(&mut app, history.clone());
+                assert_eq!(completion_result(&app, 4, action), Some(queued.clone()));
+                apply_page(&mut app, vec![success.clone()]);
+                assert_eq!(
+                    completion_result(&app, 4, action),
+                    Some(queued.clone()),
+                    "with_turn={with_turn}, replay={replay}"
+                );
+                assert_eq!(
+                    app.view.session_action_outcome(),
+                    Some((
+                        "Create PR",
+                        "succeeded: PR #27 opened from the plan comment",
+                        crate::lean::tui::Tone::Done
+                    ))
+                );
+                assert!(frame_text(&mut app).contains("PR #27 opened from the plan comment"));
+                assert!(app.key(key(KeyCode::Enter)));
+            }
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn card_pr_result_settles_after_a_previously_answered_and_resolved_comment() {
+        let action = SessionActionKind::CreatePr;
+        let completion = session_completed(4);
+        let comment = |seq, id, status| {
+            event(
+                seq,
+                "comment",
+                json!({"id": id, "target": "plan:example", "text": "Which checks ran?",
+                    "status": status, "message": 1}),
+            )
+        };
+        let turn = |seq, kind, id, fields: Value| {
+            let mut payload = fields;
+            payload["role"] = json!("orchestrator");
+            let mut entry = event(seq, kind, payload);
+            entry["turn_id"] = json!(id);
+            entry
+        };
+        let success = SessionActionResult::Succeeded {
+            summary: "PR #27 opened from the completion".into(),
+        };
+        let queued = SessionActionResult::Queued { message: 3 };
+        let scenarios = [
+            ("done", Some(7), json!({"comments": []}), false, true, true),
+            (
+                "interrupted",
+                Some(7),
+                json!({"comments": []}),
+                false,
+                true,
+                false,
+            ),
+            (
+                "done",
+                Some(11),
+                json!({"comments": []}),
+                false,
+                true,
+                false,
+            ),
+            ("done", Some(11), json!({}), false, true, true),
+            (
+                "done",
+                Some(11),
+                json!({"comments": [1]}),
+                false,
+                true,
+                true,
+            ),
+            (
+                "done",
+                Some(11),
+                json!({"comments": [1, 2]}),
+                true,
+                true,
+                true,
+            ),
+            (
+                "done",
+                Some(11),
+                json!({"comments": [1]}),
+                true,
+                true,
+                false,
+            ),
+            ("done", Some(11), json!({}), false, false, true),
+            ("done", None, json!({}), false, true, false),
+            ("done", Some(14), json!({}), false, true, false),
+            ("interrupted", Some(11), json!({}), false, true, false),
+        ];
+        // A successful turn with no open comments cannot disambiguate two
+        // separate submitted messages, even after both comments are closed.
+        let ambiguous = ("done", Some(7), json!({"comments": []}), false, true, false);
+        for ((comment_status, closed_at, membership, batch, card_turn, settles), separate) in
+            scenarios
+                .into_iter()
+                .map(|scenario| (scenario, false))
+                .chain([(ambiguous, true)])
+        {
+            let (mut app, updates) = replay_app();
+            let mut prior = vec![
+                event(
+                    5,
+                    "message",
+                    json!({"seq": 1, "author": "user", "text": "[user comment #1 on plan] Which checks ran?"}),
+                ),
+                comment(6, 1, "open"),
+            ];
+            if batch {
+                prior.push(comment(7, 2, "open"));
+            }
+            let queued_at = if separate {
+                prior.push(event(
+                    8,
+                    "message",
+                    json!({"seq": 2, "author": "user", "text": "[user comment #2 on plan] Please summarize the work."}),
+                ));
+                let mut second_comment = comment(9, 2, "resolved");
+                second_comment["payload"]["message"] = json!(2);
+                prior.push(second_comment);
+                10
+            } else {
+                8
+            };
+            prior.extend([
+                turn(queued_at, "turn_queued", "comment", json!({})),
+                turn(queued_at + 1, "turn_started", "comment", membership.clone()),
+                turn(
+                    queued_at + 2,
+                    "turn_finished",
+                    "comment",
+                    json!({"status": comment_status}),
+                ),
+            ]);
+            let mut result_page = vec![create_pr_message(13, 3)];
+            if let Some(seq) = closed_at {
+                if seq < 13 {
+                    prior.push(comment(seq, 1, "resolved"));
+                    if batch {
+                        prior.push(comment(seq + 1, 2, "resolved"));
+                    }
+                } else {
+                    result_page.push(comment(seq, 1, "resolved"));
+                }
+            }
+            prior.sort_by_key(|event| event["seq"].as_u64());
+            if card_turn {
+                result_page.extend([
+                    turn(15, "turn_queued", "card-pr", json!({})),
+                    turn(16, "turn_started", "card-pr", json!({})),
+                ]);
+            }
+            result_page.push(event(17, "session_action_result", json!(success)));
+
+            apply_page(&mut app, vec![completion.clone()]);
+            apply_page(&mut app, prior.clone());
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let mut reply = dispatched(&updates);
+            let Update::SessionAction {
+                completion: 4,
+                action: SessionActionKind::CreatePr,
+                result,
+                ..
+            } = &mut reply
+            else {
+                panic!("expected Create PR on completion 4");
+            };
+            *result = queued.clone();
+            app.apply_update(reply);
+
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![completion.clone()]);
+                    apply_page(&mut app, prior.clone());
+                }
+                apply_page(&mut app, result_page.clone());
+                let expected = if settles { &success } else { &queued };
+                assert_eq!(
+                    completion_result(&app, 4, action).as_ref(),
+                    Some(expected),
+                    "status={comment_status}, closed_at={closed_at:?}, membership={membership}, batch={batch}, separate={separate}, card_turn={card_turn}, replay={replay}"
+                );
+                assert_eq!(app.view.session_action_outcome().is_none(), settles);
+            }
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn older_action_failure_stays_on_its_row_after_replaying_pr_success() {
+        let (mut app, updates) = replay_app();
+        let completion = session_completed(4);
+        let request = create_pr_message(5, 1);
+        let persisted = pr_success();
+        apply_page(&mut app, vec![completion.clone()]);
+        assert!(app.key(key(KeyCode::Char('3'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let mut reply = dispatched(&updates);
+        let Update::SessionAction {
+            completion: 4,
+            action: SessionActionKind::MergeWithMain,
+            result,
+            ..
+        } = &mut reply
+        else {
+            panic!("expected a merge attempt");
+        };
+        let merge_refusal = SessionActionResult::Failed {
+            details: "merge request failed before acceptance".into(),
+        };
+        *result = merge_refusal.clone();
+        app.apply_update(reply);
+
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let late_reply = dispatched(&updates);
+        assert!(matches!(
+            late_reply,
+            Update::SessionAction {
+                completion: 4,
+                action: SessionActionKind::CreatePr,
+                result: SessionActionResult::Failed { .. },
+                ..
+            }
+        ));
+        apply_page(&mut app, vec![request.clone(), persisted.clone()]);
+        app.apply_update(late_reply);
+        let check_card = |app: &App| {
+            let Some(view::TranscriptCard::Completion {
+                actions,
+                latest_result,
+                ..
+            }) = app
+                .view
+                .completion_for(&view::CompletionTarget::Sequence(4))
+            else {
+                panic!("missing completion 4");
+            };
+            assert_eq!(latest_result.as_deref(), Some("PR #12 opened"));
+            assert_eq!(
+                result_for(actions, SessionActionKind::CreatePr),
+                Some(SessionActionResult::Succeeded {
+                    summary: "PR #12 opened".into()
+                })
+            );
+            assert_eq!(
+                result_for(actions, SessionActionKind::MergeWithMain),
+                Some(merge_refusal.clone())
+            );
+        };
+        check_card(&app);
+
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_page(&mut app, vec![completion, request, persisted]);
+        check_card(&app);
+        assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn persisted_pr_success_uses_the_current_completion_after_an_abandoned_request() {
+        let action = SessionActionKind::CreatePr;
+        for (finish, requested_in_chat) in [
+            (Some("interrupted"), false),
+            (None, true),
+            (Some("interrupted"), true),
+            (Some("cancelled"), true),
+        ] {
+            let (mut app, updates) = replay_app();
+            let older = session_completed(4);
+            let newer = session_completed(8);
+            apply_page(&mut app, vec![older.clone()]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let Update::SessionAction {
+                conversation,
+                operation_id,
+                completion: 4,
+                ..
+            } = dispatched(&updates)
+            else {
+                panic!("expected confirmation on completion 4");
+            };
+            let queued = SessionActionResult::Queued { message: 1 };
+            app.apply_update(Update::SessionAction {
+                conversation,
+                completion: 4,
+                operation_id,
+                action,
+                result: queued.clone(),
+                delivery_uncertain: false,
+            });
+            let mut first_page = vec![create_pr_message(5, 1)];
+            if let Some(status) = finish {
+                first_page.push(action_turn(6, "turn_started", "create-pr", &[1]));
+                let mut finished = event(7, "turn_finished", json!({"status": status}));
+                finished["turn_id"] = json!("create-pr");
+                first_page.push(finished);
+            }
+            first_page.push(newer);
+            let mut second_page = Vec::new();
+            if requested_in_chat {
+                second_page.push(event(
+                    9,
+                    "message",
+                    json!({
+                        "seq": 2, "author": "user", "text": "Open a PR for the completed branch."
+                    }),
+                ));
+                if finish.is_some() {
+                    second_page.push(action_turn(10, "turn_started", "chat-pr", &[]));
+                }
+            }
+            let mut success = event(
+                11,
+                "session_action_result",
+                json!({
+                    "status": "succeeded", "summary": "PR #23 opened"
+                }),
+            );
+            if finish == Some("cancelled") {
+                success["turn_id"] = json!("chat-pr");
+            }
+            second_page.push(success);
+            let expected = Some(SessionActionResult::Succeeded {
+                summary: "PR #23 opened".into(),
+            });
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![older.clone()]);
+                }
+                apply_page(&mut app, first_page.clone());
+                apply_page(&mut app, second_page.clone());
+                assert_eq!(
+                    completion_result(&app, 4, action),
+                    Some(queued.clone()),
+                    "older card changed (finish={finish:?}, chat={requested_in_chat}, replay={replay})"
+                );
+                assert_eq!(
+                    completion_result(&app, 8, action),
+                    expected,
+                    "newer card missed its PR result (finish={finish:?}, chat={requested_in_chat}, replay={replay})"
+                );
+            }
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn delayed_reply_for_older_completion_preserves_newer_cards_queued_action() {
+        for persisted_older_result in [false, true] {
+            let (mut app, updates) = replay_app();
+            let action = SessionActionKind::CreatePr;
+            apply_page(&mut app, vec![session_completed(4)]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let older = dispatched(&updates);
+            assert!(matches!(
+                older,
+                Update::SessionAction {
+                    completion: 4,
+                    action: SessionActionKind::CreatePr,
+                    ..
+                }
+            ));
+            let mut history = Vec::new();
+            if persisted_older_result {
+                history.push(create_pr_message(5, 1));
+                history.push(pr_success());
+            }
+            history.push(session_completed(7));
+            apply_page(&mut app, history);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let newer = dispatched(&updates);
+            assert!(matches!(
+                newer,
+                Update::SessionAction {
+                    completion: 7,
+                    action: SessionActionKind::CreatePr,
+                    ..
+                }
+            ));
+            app.apply_update(older);
+            assert_eq!(
+                completion_result(&app, 7, action),
+                Some(SessionActionResult::Queued { message: 0 })
+            );
+            let older_result = completion_result(&app, 4, action);
+            if persisted_older_result {
+                assert_eq!(
+                    older_result,
+                    Some(SessionActionResult::Succeeded {
+                        summary: "PR #12 opened".into()
+                    })
+                );
+            } else {
+                assert!(matches!(
+                    older_result,
+                    Some(SessionActionResult::Failed { .. })
+                ));
+            }
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
+            app.apply_update(newer);
+            assert!(matches!(
+                completion_result(&app, 7, action),
+                Some(SessionActionResult::Failed { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn older_acceptance_and_outcome_preserve_the_newer_submission() {
+        let action = SessionActionKind::CreatePr;
+        for (acknowledgement_first, followed_up) in
+            [(true, false), (false, false), (true, true), (false, true)]
+        {
+            let (mut app, updates) = replay_app();
+            let older = session_completed(4);
+            let newer = session_completed(7);
+            let mut action_history = vec![create_pr_message(8, 2)];
+            if followed_up {
+                action_history.push(event(
+                    9,
+                    "message",
+                    json!({"seq": 3, "author": "user", "text": "Which checks passed?"}),
+                ));
+            }
+            action_history.push(action_turn(10, "turn_started", "create-pr", &[2]));
+            action_history.push(event(
+                11,
+                "session_action_result",
+                json!({
+                    "status": "succeeded", "summary": "PR #4 opened"
+                }),
+            ));
+            let confirm = |app: &mut App, completion| {
+                assert!(app.key(key(KeyCode::Char('2'))));
+                assert!(app.key(key(KeyCode::Enter)));
+                let Update::SessionAction {
+                    completion: dispatched_completion,
+                    operation_id,
+                    ..
+                } = dispatched(&updates)
+                else {
+                    panic!("expected a Create PR dispatch");
+                };
+                assert_eq!(dispatched_completion, completion);
+                operation_id
+            };
+            apply_page(&mut app, vec![older.clone()]);
+            let older_operation = confirm(&mut app, 4);
+            let acknowledgement = Update::SessionAction {
+                conversation: app.conversation.clone(),
+                completion: 4,
+                operation_id: older_operation,
+                action,
+                result: SessionActionResult::Queued { message: 2 },
+                delivery_uncertain: false,
+            };
+            let mut late_acknowledgement = Some(acknowledgement);
+            if acknowledgement_first {
+                app.apply_update(late_acknowledgement.take().unwrap());
+            }
+            apply_page(&mut app, vec![newer.clone()]);
+            let newer_operation = confirm(&mut app, 7);
+            apply_page(&mut app, action_history.clone());
+            if !acknowledgement_first {
+                assert!(frame_text(&mut app).contains("succeeded: PR #4 opened"));
+                if !followed_up {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![older.clone(), newer.clone()]);
+                    apply_page(&mut app, action_history.clone());
+                    assert!(frame_text(&mut app).contains("succeeded: PR #4 opened"));
+                }
+                assert_eq!(
+                    completion_result(&app, 4, action),
+                    Some(SessionActionResult::Queued { message: 0 })
+                );
+            }
+            if let Some(acknowledgement) = late_acknowledgement {
+                app.apply_update(acknowledgement);
+            }
+            let older_success = Some(SessionActionResult::Succeeded {
+                summary: "PR #4 opened".into(),
+            });
+            assert_eq!(
+                completion_result(&app, 4, action),
+                older_success,
+                "live result after acknowledgement (acknowledgement_first={acknowledgement_first}, followed_up={followed_up})"
+            );
+            assert_eq!(
+                completion_result(&app, 7, action),
+                Some(SessionActionResult::Queued { message: 0 })
+            );
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
+
+            let refusal = SessionActionResult::Failed {
+                details: "fixture daemon refused the newer request".into(),
+            };
+            app.apply_update(Update::SessionAction {
+                conversation: app.conversation.clone(),
+                completion: 7,
+                operation_id: newer_operation,
+                action,
+                result: refusal.clone(),
+                delivery_uncertain: false,
+            });
+            assert_eq!(completion_result(&app, 4, action), older_success);
+            assert_eq!(completion_result(&app, 7, action), Some(refusal.clone()));
+
+            switched(&mut app, "session-b");
+            switched(&mut app, "session-a");
+            apply_page(&mut app, vec![older, newer]);
+            apply_page(&mut app, action_history);
+            assert_eq!(completion_result(&app, 4, action), older_success);
+            assert_eq!(completion_result(&app, 7, action), Some(refusal));
+            if followed_up {
+                assert!(app.view.active_completion().is_none());
+            } else {
+                assert!(frame_text(&mut app).contains("fixture daemon refused the newer request"));
+                confirm(&mut app, 7);
+            }
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn foreign_request_before_ack_does_not_reassign_local_pr() {
+        let action = SessionActionKind::CreatePr;
+        let older = session_completed(4);
+        let newer = session_completed(8);
+        let foreign = vec![
+            create_pr_message(5, 1),
+            action_turn(6, "turn_started", "foreign", &[1]),
+            json!({"seq": 7, "kind": "turn_finished", "turn_id": "foreign", "payload": {"status": "done"}}),
+        ];
+        let local = vec![
+            create_pr_message(9, 2),
+            action_turn(10, "turn_started", "local", &[2]),
+            event(
+                11,
+                "session_action_result",
+                json!({"status": "succeeded", "summary": "PR #42 opened"}),
+            ),
+        ];
+        for (lost_reply, reply_before_outcome, replay_before_reply) in [
+            (false, true, false),
+            (false, false, false),
+            (true, true, false),
+            (true, false, false),
+            (true, false, true),
+        ] {
+            let (mut app, updates) = replay_app();
+            apply_page(&mut app, vec![older.clone()]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let mut reply = dispatched(&updates);
+            let Update::SessionAction {
+                completion: 4,
+                result,
+                delivery_uncertain,
+                ..
+            } = &mut reply
+            else {
+                panic!("expected confirmation on completion 4");
+            };
+            *delivery_uncertain = lost_reply;
+            *result = if lost_reply {
+                SessionActionResult::Failed {
+                    details: "daemon disconnected before acknowledging".into(),
+                }
+            } else {
+                SessionActionResult::Queued { message: 2 }
+            };
+            apply_page(&mut app, foreign.clone());
+            assert_eq!(
+                completion_result(&app, 4, action),
+                Some(SessionActionResult::Queued { message: 1 })
+            );
+            apply_page(&mut app, vec![newer.clone()]);
+            if reply_before_outcome {
+                app.apply_update(reply);
+                apply_page(&mut app, local.clone());
+            } else {
+                apply_page(&mut app, local.clone());
+                assert_eq!(completion_result(&app, 8, action), None);
+                if replay_before_reply {
+                    switched(&mut app, "session-b");
+                }
+                app.apply_update(reply);
+                if replay_before_reply {
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![older.clone()]);
+                    apply_history_page(&mut app, foreign.clone(), true);
+                    apply_page(&mut app, vec![newer.clone()]);
+                    apply_page(&mut app, local.clone());
+                }
+            }
+            let assert_outcomes = |app: &mut App| {
+                let expected = if lost_reply {
+                    assert!(
+                        app.session_action_submissions[&app.conversation][&4][0].delivery_uncertain
+                    );
+                    assert!(frame_text(app).contains("succeeded: PR #42 opened"));
+                    SessionActionResult::Queued { message: 1 }
+                } else {
+                    assert!(app.session_action_submissions.is_empty());
+                    SessionActionResult::Succeeded {
+                        summary: "PR #42 opened".into(),
+                    }
+                };
+                assert_eq!(completion_result(app, 4, action), Some(expected));
+                assert_eq!(completion_result(app, 8, action), None);
+            };
+            assert_outcomes(&mut app);
+            switched(&mut app, "session-b");
+            switched(&mut app, "session-a");
+            apply_page(&mut app, vec![older.clone()]);
+            apply_page(&mut app, foreign.clone());
+            apply_page(&mut app, vec![newer.clone()]);
+            apply_page(&mut app, local.clone());
+            assert_outcomes(&mut app);
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn two_acknowledged_pr_requests_in_one_turn_leave_the_result_at_session_level() {
+        let action = SessionActionKind::CreatePr;
+        for (tagged, older_first) in [(false, true), (true, false)] {
+            let (mut app, updates) = replay_app();
+            let older = session_completed(4);
+            let newer = session_completed(7);
+            let requests = [create_pr_message(8, 1), create_pr_message(9, 2)];
+            let started = action_turn(10, "turn_started", "shared-turn", &[1, 2]);
+            let details = "gh pr create failed: the preserved branch diverged";
+            let payload = if tagged {
+                json!({"status": "failed", "details": details})
+            } else {
+                json!({"status": "succeeded", "summary": "PR #12 opened"})
+            };
+            let mut result = event(11, "session_action_result", payload);
+            if tagged {
+                result["turn_id"] = json!("shared-turn");
+            }
+            let expected_text = if tagged { details } else { "PR #12 opened" };
+
+            let older_message = if older_first { 1 } else { 2 };
+            let newer_message = if older_first { 2 } else { 1 };
+            let acknowledge = |app: &mut App, completion, message| {
+                assert!(app.key(key(KeyCode::Char('2'))));
+                assert!(app.key(key(KeyCode::Enter)));
+                let mut reply = dispatched(&updates);
+                let Update::SessionAction {
+                    completion: target,
+                    result,
+                    ..
+                } = &mut reply
+                else {
+                    panic!("expected a Create PR dispatch");
+                };
+                assert_eq!(*target, completion);
+                *result = SessionActionResult::Queued { message };
+                app.apply_update(reply);
+            };
+
+            apply_page(&mut app, vec![older.clone()]);
+            acknowledge(&mut app, 4, older_message);
+            apply_page(&mut app, vec![newer.clone()]);
+            acknowledge(&mut app, 7, newer_message);
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![older.clone(), newer.clone()]);
+                }
+                apply_page(&mut app, requests.to_vec());
+                apply_page(&mut app, vec![started.clone(), result.clone()]);
+                for (completion, message) in [(4, older_message), (7, newer_message)] {
+                    assert_eq!(
+                        completion_result(&app, completion, action),
+                        Some(SessionActionResult::Queued { message }),
+                        "completion={completion}, tagged={tagged}, replay={replay}"
+                    );
+                }
+                let (title, outcome, _) = app.view.session_action_outcome().unwrap();
+                assert_eq!(title, "Create PR");
+                assert!(outcome.contains(expected_text));
+                assert!(transcript_text(&mut app).contains(expected_text));
+                assert!(app.key(key(KeyCode::Enter)));
+                assert_no_dispatch(&updates);
+            }
+        }
+    }
+
+    #[test]
+    fn newer_refusal_keeps_unattributed_pr_success_at_session_level() {
+        let action = SessionActionKind::CreatePr;
+        let older = session_completed(4);
+        let newer = session_completed(7);
+        let accepted = create_pr_message(8, 2);
+        let mut started = event(9, "turn_started", json!({"role": "orchestrator"}));
+        started["turn_id"] = json!("pr-request");
+        let success = event(
+            10,
+            "session_action_result",
+            json!({"status": "succeeded", "summary": "PR #4 opened"}),
+        );
+        let refusal = SessionActionResult::Failed {
+            details: "fixture daemon refused the newer request".into(),
+        };
+        let lost_reply = SessionActionResult::Failed {
+            details: "daemon disconnected before acknowledging".into(),
+        };
+        let competing_request = create_pr_message(11, 3);
+        for (reply_while_away, ambiguous) in [(false, false), (true, false), (true, true)] {
+            let (mut app, updates) = replay_app();
+            let mut replies = Vec::new();
+            for (seq, card) in [(4, &older), (7, &newer)] {
+                apply_page(&mut app, vec![card.clone()]);
+                assert!(app.key(key(KeyCode::Char('2'))));
+                assert!(app.key(key(KeyCode::Enter)));
+                let Update::SessionAction {
+                    conversation,
+                    completion,
+                    operation_id,
+                    ..
+                } = dispatched(&updates)
+                else {
+                    panic!("expected a Create PR dispatch");
+                };
+                assert_eq!(completion, seq);
+                replies.push(Update::SessionAction {
+                    conversation,
+                    completion,
+                    operation_id,
+                    action,
+                    result: if seq == 4 {
+                        lost_reply.clone()
+                    } else {
+                        refusal.clone()
+                    },
+                    delivery_uncertain: seq == 4,
+                });
+            }
+            let newer_reply = replies.pop().unwrap();
+            app.apply_update(replies.pop().unwrap());
+            apply_page(
+                &mut app,
+                vec![accepted.clone(), started.clone(), success.clone()],
+            );
+            assert_eq!(completion_result(&app, 4, action), Some(lost_reply.clone()));
+            assert_eq!(
+                completion_result(&app, 7, action),
+                Some(SessionActionResult::Queued { message: 0 })
+            );
+            assert_eq!(
+                app.view.session_action_outcome(),
+                Some((
+                    "Create PR",
+                    "succeeded: PR #4 opened",
+                    crate::lean::tui::Tone::Done
+                ))
+            );
+            assert!(frame_text(&mut app).contains("succeeded: PR #4 opened"));
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
+
+            if reply_while_away {
+                switched(&mut app, "session-b");
+            }
+            app.apply_update(newer_reply);
+            if !reply_while_away {
+                assert_eq!(completion_result(&app, 4, action), Some(lost_reply.clone()));
+                assert_eq!(completion_result(&app, 7, action), Some(refusal.clone()));
+                switched(&mut app, "session-b");
+            }
+            switched(&mut app, "session-a");
+            apply_history_page(
+                &mut app,
+                vec![
+                    older.clone(),
+                    newer.clone(),
+                    accepted.clone(),
+                    started.clone(),
+                    success.clone(),
+                ],
+                ambiguous,
+            );
+            if ambiguous {
+                apply_page(&mut app, vec![competing_request.clone()]);
+            }
+            assert_eq!(completion_result(&app, 4, action), Some(lost_reply.clone()));
+            assert_eq!(completion_result(&app, 7, action), Some(refusal.clone()));
+            let frame = frame_text(&mut app);
+            assert!(frame.contains("succeeded: PR #4 opened"));
+            assert!(frame.contains("fixture daemon refused the newer request"));
+            assert_no_dispatch(&updates);
+        }
+    }
+
     fn projected(events: [Value; 4]) -> App {
         let mut app = App::test_app();
         for event in &events {
@@ -935,7 +3280,7 @@ mod tests {
             vec![
                 (3, QueueId::Approval("early".into())),
                 (5, QueueId::Question(5)),
-                (7, QueueId::Completion),
+                (7, QueueId::Completion(7)),
                 (9, QueueId::Approval("late".into())),
             ]
         );
@@ -999,7 +3344,7 @@ mod tests {
             vec![
                 (4, QueueId::Approval("again".into())),
                 (8, QueueId::Approval("other".into())),
-                (14, QueueId::Completion),
+                (14, QueueId::Completion(14)),
             ]
         );
         let Subject::Approval(again) = queue[0].subject else {
@@ -1021,7 +3366,7 @@ mod tests {
             slots(&queue),
             vec![
                 (5, QueueId::Question(5)),
-                (7, QueueId::Completion),
+                (7, QueueId::Completion(7)),
                 (11, QueueId::Approval("cli".into())),
             ]
         );
@@ -1033,93 +3378,6 @@ mod tests {
         app.view
             .apply(&approval_requested(2, "cli", "orchestrator", "Allow?"));
         assert!(app.decision_queue().is_empty());
-    }
-
-    #[test]
-    fn submit_state_drops_when_its_decision_leaves_the_queue() {
-        let mut app = App::test_app();
-        let conversation = app.conversation.clone();
-        for event in [
-            approval_requested(3, "cli", "user", "Allow?"),
-            question_requested(5),
-            session_completed(7),
-        ] {
-            app.view.apply(&event);
-        }
-        app.sync_interview();
-        for (id, answer) in [
-            (
-                QueueId::Approval("cli".into()),
-                Answer::Choice("deny".into()),
-            ),
-            (QueueId::Question(5), Answer::Reply("Queue only".into())),
-            (
-                QueueId::Completion,
-                Answer::Action(SessionActionKind::CreatePr),
-            ),
-        ] {
-            app.decision_submissions.insert(
-                (conversation.clone(), id),
-                Submit::Sending {
-                    operation_id: "op".into(),
-                    answer,
-                },
-            );
-        }
-        // The daemon has settled the frontend's submission; the projection
-        // records that on the form, which takes the question out of the queue.
-        app.interview_forms
-            .get_mut(&conversation)
-            .expect("question form")
-            .sent = true;
-        app.view
-            .apply(&event(9, "approval_resolved", json!({"request": "cli"})));
-        app.prune_decision_submissions();
-        assert_eq!(
-            app.decision_submissions
-                .keys()
-                .filter(|(owner, _)| *owner == conversation)
-                .map(|(_, id)| id.clone())
-                .collect::<Vec<_>>(),
-            [QueueId::Completion],
-            "a resolved approval and an answered question lose their state"
-        );
-        // Continuing the session withdraws the completion card.
-        app.apply_update(Update::Events {
-            conversation: conversation.clone(),
-            generation: app.generation,
-            events: vec![event(
-                11,
-                "session_action_result",
-                json!({"action": "continue_work", "result": {"status": "succeeded", "summary": "kept going"}}),
-            )],
-            idle: false,
-            observer: false,
-        });
-        assert!(
-            app.decision_submissions
-                .keys()
-                .all(|(owner, _)| *owner != conversation),
-            "a withdrawn completion loses its state too"
-        );
-    }
-
-    #[test]
-    fn submit_state_of_another_conversation_survives_a_switch() {
-        let mut app = App::test_app();
-        app.decision_submissions.insert(
-            ("other-session".into(), QueueId::Approval("cli".into())),
-            Submit::Failed {
-                operation_id: "op".into(),
-                answer: Answer::Choice("deny".into()),
-                error: "socket closed".into(),
-            },
-        );
-        app.prune_decision_submissions();
-        assert!(
-            app.decision_submissions
-                .contains_key(&("other-session".into(), QueueId::Approval("cli".into())))
-        );
     }
 
     #[test]
@@ -1144,13 +3402,14 @@ mod tests {
         else {
             panic!("sending records the operation and the choice it sent");
         };
-        assert_eq!(*answer, Answer::Choice("deny".into()));
+        assert_eq!(answer, "deny");
         let operation_id = operation_id.clone();
         app.apply_approval_result(Update::ApprovalResult {
             conversation: conversation.clone(),
             request: "cli".into(),
             operation_id: "older-operation".into(),
             result: Err("a late reply for another submit".into()),
+            delivery_uncertain: false,
         });
         assert!(
             matches!(app.decision_submissions[&key], Submit::Sending { .. }),
@@ -1164,6 +3423,7 @@ mod tests {
             request: "cli".into(),
             operation_id: operation_id.clone(),
             result: Err("another conversation's dialog failed".into()),
+            delivery_uncertain: false,
         });
         assert!(
             matches!(app.decision_submissions[&key], Submit::Sending { .. }),
@@ -1181,123 +3441,18 @@ mod tests {
             request: "cli".into(),
             operation_id,
             result: Err("raw daemon error".into()),
+            delivery_uncertain: false,
         });
         let Submit::Failed { answer, error, .. } = &app.decision_submissions[&key] else {
             panic!("the raw failure stays visible with the decision");
         };
-        assert_eq!(*answer, Answer::Choice("deny".into()));
+        assert_eq!(answer, "deny");
         assert_eq!(error, "raw daemon error");
-    }
-
-    #[test]
-    fn a_session_action_failure_survives_switching_conversations() {
-        let mut app = App::test_app();
-        let shown = app.conversation.clone();
-        app.view.apply(&session_completed(4));
-        // The user chose Create PR while this conversation was on screen. The
-        // daemon learns of the choice only from the request the frontend sends,
-        // so the frontend keeps the fact that it was made.
-        assert_eq!(
-            app.record_session_action(
-                &shown,
-                None,
-                SessionActionKind::CreatePr,
-                &SessionActionResult::Queued { message: 0 },
-            ),
-            Some(4),
-            "the choice is keyed to the completion the dock was showing"
-        );
-        // The user switches to another session, which drops this view and
-        // rebuilds it from that session's events, and the raw failure arrives.
-        app.conversation = "another-session".into();
-        app.view = View::default();
-        let failed = SessionActionResult::Failed {
-            details: "gh: authentication failed".into(),
-        };
-        app.apply_update(Update::SessionAction {
-            conversation: shown.clone(),
-            action: SessionActionKind::CreatePr,
-            result: failed.clone(),
-        });
-        assert!(
-            app.decision_queue().is_empty(),
-            "the conversation now shown has no decision of the other one"
-        );
-        // Switching back rebuilds the view from the event stream.
-        app.conversation = shown.clone();
-        app.view = View::default();
-        app.apply_update(Update::Events {
-            conversation: shown.clone(),
-            generation: app.generation,
-            events: vec![session_completed(4)],
-            idle: false,
-            observer: false,
-        });
-        let actions = match app
-            .decision_queue()
-            .iter()
-            .find(|decision| decision.id == QueueId::Completion)
-            .expect("the completion is queued again")
-            .subject
-        {
-            Subject::Completion(view::TranscriptCard::Completion { actions, .. }) => actions,
-            _ => panic!("the queued completion carries its actions"),
-        };
-        assert_eq!(
-            result_for(actions, SessionActionKind::CreatePr),
-            Some(failed),
-            "a failure that arrived while another conversation was shown is\
-             still there after switching back"
-        );
-    }
-
-    #[test]
-    fn an_action_result_does_not_follow_to_a_later_completion() {
-        let mut app = App::test_app();
-        let shown = app.conversation.clone();
-        app.view.apply(&session_completed(4));
-        assert_eq!(
-            app.record_session_action(
-                &shown,
-                None,
-                SessionActionKind::CreatePr,
-                &SessionActionResult::Failed {
-                    details: "gh: authentication failed".into(),
-                },
-            ),
-            Some(4),
-            "the failure is keyed to the completion the choice was made on"
-        );
-        // The session completed again, so the recorded result belongs to work
-        // the user has already moved past.
-        app.view = View::default();
-        app.view.apply(&session_completed(9));
-        app.restore_session_action_status(&shown);
-        let actions = match app
-            .decision_queue()
-            .iter()
-            .find(|decision| decision.id == QueueId::Completion)
-            .expect("the new completion is queued")
-            .subject
-        {
-            Subject::Completion(view::TranscriptCard::Completion { actions, .. }) => actions,
-            _ => panic!("the queued completion carries its actions"),
-        };
-        assert_eq!(
-            result_for(actions, SessionActionKind::CreatePr),
-            None,
-            "an older failure is not shown as the result of a new action"
-        );
-        assert!(
-            !app.session_action_status.contains_key(&shown),
-            "a record for a completion the user moved past is dropped"
-        );
     }
 
     #[test]
     fn a_result_reaches_the_completion_whose_action_retired_it() {
         let mut app = App::test_app();
-        let shown = app.conversation.clone();
         app.view.apply(&session_completed(4));
         // The user confirmed the completion's second option, Create PR, which
         // is the confirm the dock's raised row makes.
@@ -1307,11 +3462,7 @@ mod tests {
         );
         // The daemon's own route posts the action as a user message, and a card
         // the user has written to is no longer offered for a choice.
-        app.view.apply(&event(
-            5,
-            "message",
-            json!({"author": "user", "text": "Create a pull request for this session"}),
-        ));
+        app.view.apply(&create_pr_message(5, 1));
         assert!(
             app.decision_queue().is_empty(),
             "the completion left the queue the moment its action was sent"
@@ -1354,18 +3505,6 @@ mod tests {
             Some("PR #12 opened"),
             "the card reads the daemon's own summary"
         );
-        assert_eq!(
-            app.record_session_action(
-                &shown,
-                None,
-                SessionActionKind::CreatePr,
-                &SessionActionResult::Succeeded {
-                    summary: "PR #12 opened".into()
-                },
-            ),
-            Some(4),
-            "the record of the choice stays keyed to the completion it was made on"
-        );
     }
 
     #[test]
@@ -1376,11 +3515,7 @@ mod tests {
             app.select_session_action(1),
             "Create PR was confirmed on the first completion"
         );
-        app.view.apply(&event(
-            5,
-            "message",
-            json!({"author": "user", "text": "Create a pull request for this session"}),
-        ));
+        app.view.apply(&create_pr_message(5, 1));
         // The session completed again while that action was still running, so a
         // newer card is queued now and never had an action sent from it.
         app.view.apply(&session_completed(9));
@@ -1410,143 +3545,6 @@ mod tests {
             }),
             "the answer reaches the card that is still waiting on it"
         );
-    }
-
-    /// A confirm posts the answer the daemon was already given, rather than one
-    /// built from wherever the highlight has moved to: the daemon repeats an
-    /// approval answer only while the choice and the answerer match the first
-    /// attempt, so a retry that re-read the highlight would be read as a second
-    /// answer to the same dialog.
-    #[test]
-    fn a_retry_answers_with_the_choice_the_daemon_was_first_given() {
-        let mut app = App::test_app();
-        let conversation = app.conversation.clone();
-        app.set_focus(Focus::Chat);
-        app.view
-            .apply(&approval_requested(3, "cli", "user", "Allow?"));
-        let cli = QueueId::Approval("cli".into());
-        // Deny is the option raised, and the answer naming it failed. The tab
-        // key the dock's hint names is what raises it.
-        assert!(
-            app.key(key(KeyCode::Tab)),
-            "the head would not take the key that raises its second option"
-        );
-        assert_eq!(
-            app.raised_options
-                .get(&(conversation.clone(), cli.clone()))
-                .copied(),
-            Some(1),
-            "the key raised something other than the second option"
-        );
-        app.confirm_head_option(1);
-        let (first, operation) = match app.submission(&cli) {
-            Submit::Sending {
-                answer,
-                operation_id,
-            } => (answer, operation_id),
-            other => panic!("a raised option posted nothing: {other:?}"),
-        };
-        assert_eq!(first, Answer::Choice("deny".into()));
-        app.apply_approval_result(Update::ApprovalResult {
-            conversation: conversation.clone(),
-            request: "cli".into(),
-            operation_id: operation.clone(),
-            result: Err("socket closed".into()),
-        });
-        assert_eq!(
-            app.submission(&cli).error(),
-            Some("socket closed"),
-            "the raw failure is what the dock has to show"
-        );
-        // The decision stays at the head while it waits unanswered, which is
-        // what gives the dock a head to carry those words on.
-        assert_eq!(
-            app.decision_queue()
-                .first()
-                .map(|decision| decision.id.clone()),
-            Some(cli.clone()),
-            "a failed answer took the decision out of the queue it still waits in"
-        );
-
-        // Retrying a decision whose answer is still in flight asks for the same
-        // bytes, even from a confirm naming the other option.
-        app.confirm_head_option(0);
-        let resent = match app.submission(&cli) {
-            Submit::Sending { answer, .. } => answer,
-            other => panic!("the retry posted nothing: {other:?}"),
-        };
-        assert_eq!(resent, first, "the retry posted an answer of its own");
-
-        // Once the answer landed the dialog stops repeating it, so the same
-        // confirm posts nothing rather than a second answer.
-        let settled = match app.submission(&cli) {
-            Submit::Sending { operation_id, .. } => operation_id,
-            _ => unreachable!("the retry recorded its own operation"),
-        };
-        app.apply_approval_result(Update::ApprovalResult {
-            conversation: conversation.clone(),
-            request: "cli".into(),
-            operation_id: settled,
-            result: Ok(()),
-        });
-        let settled_state = app.submission(&cli);
-        assert!(
-            matches!(settled_state, Submit::Accepted { .. }),
-            "the daemon's reply did not settle the dialog: {settled_state:?}"
-        );
-        app.confirm_head_option(0);
-        assert_eq!(
-            app.submission(&cli),
-            settled_state,
-            "a settled dialog was answered twice"
-        );
-
-        // A settled dialog asks for nothing further: the same confirm repeats
-        // the answer the daemon already took rather than inventing a second one.
-        app.confirm_head_option(1);
-        assert_eq!(
-            app.submission(&cli),
-            settled_state,
-            "a settled dialog was answered a second time"
-        );
-
-        // A decision queued on its own, with nothing settled about it,
-        // answers the option in front of the user rather than repeating an
-        // answer another dialog was given.
-        let mut fresh = App::test_app();
-        fresh.set_focus(Focus::Chat);
-        fresh.view.apply(&approval_requested(
-            6,
-            "another",
-            "user",
-            "Allow the second command?",
-        ));
-        assert!(
-            fresh.key(key(KeyCode::Down)),
-            "the second option was not raised"
-        );
-        assert_eq!(
-            fresh
-                .raised_options
-                .get(&(
-                    fresh.conversation.clone(),
-                    QueueId::Approval("another".into())
-                ))
-                .copied(),
-            Some(1),
-            "the key raised something other than the second option"
-        );
-        fresh.confirm_head_option(1);
-        match fresh.submission(&QueueId::Approval("another".into())) {
-            Submit::Sending {
-                answer: Answer::Choice(choice),
-                ..
-            } => assert_eq!(
-                choice, "deny",
-                "a fresh dialog answered with another decision's choice"
-            ),
-            other => panic!("a fresh decision answered nothing: {other:?}"),
-        }
     }
 
     /// The degraded rule: a terminal that never answered the enhanced-keyboard

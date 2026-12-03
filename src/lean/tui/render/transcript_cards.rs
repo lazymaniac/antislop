@@ -318,7 +318,7 @@ fn system_rows(
     )
 }
 
-fn tone_style(tone: &Tone, theme: &Theme) -> Style {
+pub(super) fn tone_style(tone: &Tone, theme: &Theme) -> Style {
     match tone {
         Tone::Active => theme.accent(),
         Tone::Done => theme.status("completed"),

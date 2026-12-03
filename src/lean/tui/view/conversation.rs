@@ -31,7 +31,8 @@ impl View {
             match card {
                 TranscriptCard::Message(message)
                     if message.kind == "user"
-                        && matches!(message.state.as_str(), "sent" | "delivered" | "answered") =>
+                        && matches!(message.state.as_str(), "sent" | "delivered" | "answered")
+                        && !self.nonblocking_action_messages.contains(&message.id) =>
                 {
                     return None;
                 }
@@ -84,34 +85,15 @@ impl View {
         self.cards.get(self.completion_target_index(target)?)
     }
 
-    /// Index of the completion card `target` names: the card queued at that
-    /// sequence, or the newest one still carrying a queued marker for the
-    /// awaited action. An `Awaiting` target no card carries is the newest
-    /// completion, because that is the one the user is being asked about — a
-    /// transcript rebuilt from its events carries no queued marker on any card.
+    /// Look up the completion independently of its displayed action results.
     pub(super) fn completion_target_index(&self, target: &CompletionTarget) -> Option<usize> {
-        use crate::lean::daemon::SessionActionResult;
-        let mut newest_completion = None;
-        for (index, card) in self.cards.iter().enumerate().rev() {
-            let TranscriptCard::Completion { seq, actions, .. } = card else {
-                continue;
-            };
-            // Scanned newest first, so the first completion seen is the newest.
-            newest_completion.get_or_insert(index);
-            match target {
-                CompletionTarget::Sequence(wanted) if *seq == *wanted => return Some(index),
-                CompletionTarget::Awaiting(kind)
-                    if actions.iter().any(|action| {
-                        action.kind == *kind
-                            && matches!(action.result, Some(SessionActionResult::Queued { .. }))
-                    }) =>
-                {
-                    return Some(index);
-                }
-                _ => {}
+        self.cards.iter().rposition(|card| match (card, target) {
+            (TranscriptCard::Completion { seq, .. }, CompletionTarget::Sequence(wanted)) => {
+                seq == wanted
             }
-        }
-        newest_completion.filter(|_| matches!(target, CompletionTarget::Awaiting(_)))
+            (TranscriptCard::Completion { .. }, CompletionTarget::Latest) => true,
+            _ => false,
+        })
     }
 
     pub fn comment_state(&self, id: u64) -> &str {
