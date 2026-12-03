@@ -1,49 +1,31 @@
 use super::super::*;
-
-fn selected_session_action_request(
-    view: &mut View,
-    conversation: &str,
-    index: usize,
-) -> Option<(
-    u64,
-    crate::lean::daemon::SessionActionKind,
-    crate::lean::daemon::Request,
-)> {
-    let (completion, kind) = match view.active_completion_mut() {
-        Some(crate::lean::tui::TranscriptCard::Completion {
-            seq,
-            actions,
-            selected,
-            ..
-        }) => {
-            *selected = index;
-            actions.get(index).map(|action| (*seq, action.kind))
-        }
-        _ => None,
-    }?;
-    Some((
-        completion,
-        kind,
-        crate::lean::daemon::Request::Session(crate::lean::daemon::SessionRequest::SessionAction {
-            conversation: conversation.to_owned(),
-            action: kind,
-        }),
-    ))
-}
+use crate::lean::daemon::{SessionActionResult, SessionRequest};
 
 impl App {
     pub(in crate::lean::tui) fn select_session_action(&mut self, index: usize) -> bool {
-        // A choice already queued on this card is waiting on the daemon's own
-        // reply, so a second one would leave the user unsure which action is
-        // running. The queued marker is also what routes that reply back to
-        // this card, so the guard and the result read one state.
-        if let Some(crate::lean::tui::TranscriptCard::Completion { actions, .. }) =
-            self.view.active_completion()
-            && actions.iter().any(|action| {
-                matches!(
-                    action.result,
-                    Some(crate::lean::daemon::SessionActionResult::Queued { .. })
-                )
+        let Some(TranscriptCard::Completion { seq, actions, .. }) = self.view.active_completion()
+        else {
+            return false;
+        };
+        let Some(action) = actions.get(index).map(|entry| entry.kind) else {
+            return false;
+        };
+        let completion = *seq;
+        let queued_in_view = actions
+            .iter()
+            .any(|entry| matches!(entry.result, Some(SessionActionResult::Queued { .. })));
+        let conversation = self.conversation.clone();
+        let submissions = self
+            .session_action_submissions
+            .entry(conversation.clone())
+            .or_default()
+            .entry(completion)
+            .or_default();
+        if queued_in_view
+            || submissions.iter().any(|item| {
+                item.result
+                    .as_ref()
+                    .is_none_or(|result| matches!(result, SessionActionResult::Queued { .. }))
             })
         {
             self.notice = Some(
@@ -52,40 +34,38 @@ impl App {
             );
             return true;
         }
-        let Some((completion, kind, request)) =
-            selected_session_action_request(&mut self.view, &self.conversation, index)
-        else {
-            return false;
-        };
-        let queued = crate::lean::daemon::SessionActionResult::Queued { message: 0 };
-        // The daemon learns of the choice only from the request below, so the
-        // fact that it was made is kept here: switching conversations and
-        // rebuilding the view must still show the action as queued. The record
-        // and the marker go onto the completion the user chose on, which is
-        // where the daemon's answer then has to be routed.
-        self.record_session_action(&self.conversation.clone(), Some(completion), kind, &queued);
+
+        let operation_id = crate::id();
+        submissions.retain(|item| item.action != action);
+        submissions.push(decision_queue::SessionActionSubmission {
+            action,
+            operation_id: operation_id.clone(),
+            after: self.view.after,
+            result: None,
+        });
         self.view.set_session_action_result(
             view::CompletionTarget::Sequence(completion),
-            kind,
-            queued,
+            action,
+            SessionActionResult::Queued { message: 0 },
         );
-        let conversation = self.conversation.clone();
+
         let client = self.client.clone();
         let updates = self.updates.clone();
         std::thread::spawn(move || {
-            let result = client.call(&request).and_then(|value| {
-                serde_json::from_value::<crate::lean::daemon::SessionActionResult>(value)
-                    .map_err(crate::Error::from)
-            });
-            let result = match result {
-                Ok(result) => result,
-                Err(error) => crate::lean::daemon::SessionActionResult::Failed {
+            let result = client
+                .call(&Request::Session(SessionRequest::SessionAction {
+                    conversation: conversation.clone(),
+                    action,
+                }))
+                .and_then(|value| serde_json::from_value(value).map_err(crate::Error::from))
+                .unwrap_or_else(|error| SessionActionResult::Failed {
                     details: error.to_string(),
-                },
-            };
+                });
             let _ = updates.send(Update::SessionAction {
                 conversation,
-                action: kind,
+                completion,
+                operation_id,
+                action,
                 result,
             });
         });

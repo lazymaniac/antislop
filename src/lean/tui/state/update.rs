@@ -22,27 +22,7 @@ impl App {
                 id,
                 result,
             } => self.apply_conversation_deleted(project, id, result),
-            Update::SessionAction {
-                conversation,
-                action,
-                result,
-            } => {
-                // The record of the choice is kept whichever conversation the
-                // session belongs to, keyed to the completion the daemon
-                // answered for. Only a conversation this view is showing has
-                // rows to mark, and only a named completion has a row: a reply
-                // about work this rebuilt transcript holds no card for stays in
-                // the event stream the view is rebuilt from, where it is read
-                // again with the card.
-                let completion = self.record_session_action(&conversation, None, action, &result);
-                if let Some(completion) = completion.filter(|_| conversation == self.conversation) {
-                    self.view.set_session_action_result(
-                        view::CompletionTarget::Sequence(completion),
-                        action,
-                        result,
-                    );
-                }
-            }
+            update @ Update::SessionAction { .. } => self.apply_session_action_result(update),
             Update::ResultDocument {
                 conversation,
                 generation,
@@ -150,9 +130,6 @@ impl App {
             update @ Update::CommentResult { .. } => self.apply_comment_result(update),
             update @ Update::PlanRevisionResult { .. } => self.apply_plan_revision_result(update),
         }
-        // A decision leaves the queue by being answered, resolved or continued;
-        // its submit state leaves with it.
-        self.prune_decision_submissions();
     }
 }
 

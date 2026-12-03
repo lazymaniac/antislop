@@ -14,6 +14,7 @@
 //! for the rule the dock names in its key hint.
 
 use super::{Focus, NavigationFocus, interview, view};
+use crate::lean::daemon::{SessionActionKind, SessionActionResult};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// Which decision a queue slot or a submit state refers to.
@@ -23,47 +24,35 @@ pub(in crate::lean::tui) enum QueueId {
     Approval(String),
     /// Interview or scope question, by the sequence of the event that raised it.
     Question(u64),
-    /// The conversation's session completion; only one is ever active.
-    Completion,
+    /// A session completion, by its arrival sequence.
+    Completion(u64),
 }
 
-/// The answer a submit sends, pinned so a retry repeats that same decision.
-/// The daemon accepts a repeated approval answer only while the choice and the
-/// answerer match the first attempt, and rejects free text for an approval.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::lean::tui) enum Answer {
-    /// Approval option id.
-    Choice(String),
-    /// Free-text reply to an interview or scope question.
-    Reply(String),
-    /// Session completion action.
-    Action(crate::lean::daemon::SessionActionKind),
-}
-
-/// How far sending one queued decision's [`Answer`] has gotten.
+/// How far sending an approval answer has gotten.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::lean::tui) enum Submit {
     /// Nothing has been sent for this decision yet.
     Idle,
     Sending {
         operation_id: String,
-        answer: Answer,
+        answer: String,
     },
     /// The daemon accepted the answer; the decision stays queued until it
     /// resolves, so no second answer is sent.
     Accepted {
         operation_id: String,
-        answer: Answer,
+        answer: String,
     },
     Failed {
         operation_id: String,
-        answer: Answer,
+        answer: String,
         error: String,
     },
 }
 
 impl Submit {
     /// Id of this submit's operation; `None` while nothing was sent.
+    #[cfg(test)]
     pub(in crate::lean::tui) fn operation(&self) -> Option<&str> {
         match self {
             Self::Idle => None,
@@ -86,16 +75,15 @@ impl Submit {
             _ => None,
         }
     }
+}
 
-    /// The answer a retry must resubmit; `None` while nothing was sent.
-    pub(in crate::lean::tui) fn answer(&self) -> Option<&Answer> {
-        match self {
-            Self::Idle => None,
-            Self::Sending { answer, .. }
-            | Self::Accepted { answer, .. }
-            | Self::Failed { answer, .. } => Some(answer),
-        }
-    }
+/// A completion action's local state, retained while history is replayed.
+pub(super) struct SessionActionSubmission {
+    pub(super) action: SessionActionKind,
+    pub(super) operation_id: String,
+    /// Reapply the attempt only after projecting the history it was made on.
+    pub(super) after: u64,
+    pub(super) result: Option<SessionActionResult>,
 }
 
 /// One decision waiting for the user, with the arrival key that orders it.
@@ -127,29 +115,6 @@ impl Decision<'_> {
             Subject::Question(form) => form.question.options.len() + 1,
             Subject::Completion(view::TranscriptCard::Completion { actions, .. }) => actions.len(),
             Subject::Completion(_) => 0,
-        }
-    }
-}
-
-impl Subject<'_> {
-    /// The answer that confirms this decision's `option`, or `None` when the
-    /// item has no such option. A question is answered by its option label; a
-    /// typed reply travels as [`Answer::Reply`] too, supplied by the caller.
-    pub(in crate::lean::tui) fn option_answer(&self, option: usize) -> Option<Answer> {
-        match self {
-            Self::Approval(approval) => approval
-                .options
-                .get(option)
-                .map(|(id, ..)| Answer::Choice(id.clone())),
-            Self::Question(form) => form
-                .question
-                .options
-                .get(option)
-                .map(|choice| Answer::Reply(choice.label.clone())),
-            Self::Completion(view::TranscriptCard::Completion { actions, .. }) => actions
-                .get(option)
-                .map(|action| Answer::Action(action.kind)),
-            Self::Completion(_) => None,
         }
     }
 }
@@ -268,7 +233,7 @@ impl super::App {
             self.view.active_completion()
         {
             queue.push(Decision {
-                id: QueueId::Completion,
+                id: QueueId::Completion(*seq),
                 seq: *seq,
                 subject: Subject::Completion(card),
             });
@@ -328,21 +293,10 @@ impl super::App {
             .unwrap_or(Submit::Idle)
     }
 
-    /// Drop submit state whose decision left the active conversation's queue:
-    /// an approval that resolved, a question that was answered, or a completion
-    /// whose work continued. Another conversation's state stays, so a failure
-    /// is still there when the user switches back.
-    pub(in crate::lean::tui) fn prune_decision_submissions(&mut self) {
-        let queued = self
-            .decision_queue()
-            .into_iter()
-            .map(|decision| decision.id)
-            .collect::<Vec<_>>();
-        let conversation = &self.conversation;
-        self.decision_submissions
-            .retain(|(owner, id), _| owner != conversation || queued.contains(id));
-        self.raised_options
-            .retain(|(owner, id), _| owner != conversation || queued.contains(id));
+    pub(super) fn retire_decision(&mut self, conversation: &str, id: QueueId) {
+        let key = (conversation.to_owned(), id);
+        self.decision_submissions.remove(&key);
+        self.raised_options.remove(&key);
     }
 
     /// The option the dock highlights for `decision`: the one the user raised
@@ -383,61 +337,9 @@ impl super::App {
                     form.selected = option;
                 }
             }
-            QueueId::Completion => self.view.raise_completion_action(option),
+            QueueId::Completion(_) => self.view.raise_completion_action(option),
             QueueId::Approval(_) => {}
         }
-    }
-
-    /// Record what this conversation was told about an action on its session
-    /// completion: that the user chose it, and what came back. The daemon
-    /// records its own results as events; a request that failed before it
-    /// landed is known only here, so without this record the failure vanishes
-    /// when the view is rebuilt after a conversation switch.
-    ///
-    /// The completion a record is about: `completion` when the caller knows
-    /// it, as the confirm that just chose on a card does; otherwise the record
-    /// already kept for this conversation, which is the choice still waiting on
-    /// an answer; and failing that the completion awaiting this action, which
-    /// for the confirm that first made the choice is the card the dock showed.
-    /// Returns that sequence, so the caller can record the same answer on the
-    /// same card, or `None` when nothing names one: a result about a
-    /// conversation this view is not showing with no earlier record to key it
-    /// to.
-    pub(in crate::lean::tui) fn record_session_action(
-        &mut self,
-        conversation: &str,
-        completion: Option<u64>,
-        action: crate::lean::daemon::SessionActionKind,
-        result: &crate::lean::daemon::SessionActionResult,
-    ) -> Option<u64> {
-        let completion = completion
-            .or_else(|| {
-                self.session_action_status
-                    .get(conversation)
-                    .map(|(completion, _)| *completion)
-            })
-            .or_else(|| {
-                (conversation == self.conversation).then(|| {
-                    self.view
-                        .completion_seq(&view::CompletionTarget::Awaiting(action))
-                })?
-            });
-        let completion = completion?;
-        match self.session_action_status.get_mut(conversation) {
-            Some((seen, results)) if *seen == completion => {
-                match results.iter_mut().find(|(kind, _)| *kind == action) {
-                    Some(seen) => seen.1 = result.clone(),
-                    None => results.push((action, result.clone())),
-                }
-            }
-            _ => {
-                self.session_action_status.insert(
-                    conversation.to_owned(),
-                    (completion, vec![(action, result.clone())]),
-                );
-            }
-        }
-        Some(completion)
     }
 
     /// Send the answer that confirms `option` of the queue head. The dock calls
@@ -454,18 +356,11 @@ impl super::App {
         self.apply_confirmation(confirmation);
     }
 
-    /// What answering `option` of the queue head amounts to: where the answer
-    /// goes and what it says, or `None` while no head waits or offers that
-    /// option. Where a send is in flight or has failed the head answers with
-    /// the option that send pinned, which is the option the dock still
-    /// highlights unless a later step moved it: the daemon repeats an approval
-    /// answer only while the choice and the answerer match the first attempt,
-    /// so re-deriving the answer from a highlight the user has since moved
-    /// would post a second, different answer. Read off the queue before any
-    /// effect, because the queue borrows the view that answering changes.
+    /// Confirm the displayed option. The send guard prevents a second attempt
+    /// while an answer is pending. After refusal the selected option is sent,
+    /// whether the user keeps the same choice or deliberately changes it.
     fn head_confirmation(&self, option: usize) -> Option<Confirmation> {
         let head = self.decision_queue().into_iter().next()?;
-        let option = self.pinned_option(&head).unwrap_or(option);
         match (&head.id, head.subject) {
             // The dialog answers with one of its own option ids. The daemon
             // rejects free text here, which is why a reply the user typed never
@@ -492,7 +387,7 @@ impl super::App {
             }
             // A session action names itself, and the completion that offered it
             // still has to be offering it.
-            (QueueId::Completion, Subject::Completion(card)) => {
+            (QueueId::Completion(_), Subject::Completion(card)) => {
                 let view::TranscriptCard::Completion { actions, .. } = card else {
                     // The queue offers a completion card as a decision and
                     // nothing else, so any other card was withdrawn between the
@@ -505,18 +400,6 @@ impl super::App {
             // meant for another kind has no head here to answer.
             _ => None,
         }
-    }
-
-    /// The option whose answer this head has already been sent: the pinned
-    /// answer, compared against the answers the head offers. `None` while
-    /// nothing is pinned, or while the pinned answer names an option the head no
-    /// longer offers — a re-published dialog or a rebuilt card — where the
-    /// option in front of the user answers instead.
-    fn pinned_option(&self, head: &Decision<'_>) -> Option<usize> {
-        let submission = self.submission(&head.id);
-        let pinned = submission.answer()?;
-        (0..head.option_count())
-            .find(|option| head.subject.option_answer(*option).as_ref() == Some(pinned))
     }
 
     /// Post one decision's answer. The decision still has to be waiting: the
@@ -622,12 +505,12 @@ impl super::App {
         match key.code {
             KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => {
                 let option = head.stepped(matches!(key.code, KeyCode::Up | KeyCode::BackTab))?;
-                self.highlight_head_option(&head, option);
+                self.raise_head_option(&head.id, option);
                 Some(true)
             }
             KeyCode::Char(digit @ '1'..='9') if !control && !alt => {
                 let option = head.named(digit)?;
-                self.highlight_head_option(&head, option);
+                self.raise_head_option(&head.id, option);
                 Some(true)
             }
             KeyCode::PageUp | KeyCode::PageDown => {
@@ -668,20 +551,6 @@ impl super::App {
         })
     }
 
-    /// Raise `option` of the snapshot head as the one a confirm posts, where
-    /// `option` is already one this head offers because the caller named it
-    /// from the head's own snapshot. Moving the highlight starts a new
-    /// decision: the answer a failed submit pinned belonged to the option it
-    /// was made on, and the daemon reads a different choice as a second answer
-    /// to the same dialog, so the pin goes with the option it was pinned to.
-    fn highlight_head_option(&mut self, head: &HeadSnapshot, option: usize) {
-        self.raise_head_option(&head.id, option);
-        if option != head.raised && matches!(self.submission(&head.id), Submit::Failed { .. }) {
-            self.decision_submissions
-                .remove(&(self.conversation.clone(), head.id.clone()));
-        }
-    }
-
     /// Whether the dock paints a question's own body under the head line: its
     /// answer surface is open, or a scope summary reproduces a paragraph there.
     /// One rule, read by the frame that reserves the rows for it and by the
@@ -704,14 +573,7 @@ impl super::App {
         }
     }
 
-    /// Send this conversation's answer to `request`. `choice` is the option id
-    /// the caller resolved through [`Subject::option_answer`], so the first
-    /// answer and the retry after a failure post the same bytes.
-    ///
-    /// One answer is owed per decision: while a send is in flight, or once the
-    /// daemon has taken it, the answer it pinned is still the answer to this
-    /// request, so confirming again posts nothing. A failed send is not pending,
-    /// so the retry the user can see at the head resubmits that same choice.
+    /// Send the confirmed choice if this approval has no pending answer.
     pub(super) fn send_approval_decision(&mut self, request: String, choice: &str) {
         let id = QueueId::Approval(request.clone());
         if self.submission(&id).pending() {
@@ -719,10 +581,7 @@ impl super::App {
         }
         let conversation = self.conversation.clone();
         let operation_id = crate::id();
-        // Pin the answer to this operation: the daemon repeats an approval
-        // answer only while the choice and answerer match the first attempt, so
-        // a retry must resubmit this choice rather than the highlighted one.
-        let answer = Answer::Choice(choice.to_owned());
+        let answer = choice.to_owned();
         self.decision_submissions.insert(
             (conversation.clone(), id),
             Submit::Sending {
@@ -769,15 +628,17 @@ impl super::App {
             unreachable!()
         };
         let key = (conversation, QueueId::Approval(request));
-        let Some(status) = self.decision_submissions.get(&key) else {
+        let Some(Submit::Sending {
+            operation_id: pending,
+            answer,
+        }) = self.decision_submissions.get(&key)
+        else {
             return;
         };
-        if status.operation() != Some(&operation_id) {
+        if *pending != operation_id {
             return;
         }
-        let Some(answer) = status.answer().cloned() else {
-            return;
-        };
+        let answer = answer.clone();
         let settled = match result {
             Ok(()) => Submit::Accepted {
                 operation_id,
@@ -804,29 +665,84 @@ impl super::App {
     pub(in crate::lean::tui) fn completion_heads_the_queue(&self) -> bool {
         self.decision_queue()
             .first()
-            .is_none_or(|head| matches!(head.id, QueueId::Completion))
+            .is_none_or(|head| matches!(head.id, QueueId::Completion(_)))
     }
 
-    /// Re-apply what this conversation was told about its session completion
-    /// after its view was rebuilt from the event stream. Each result goes back
-    /// onto the completion it was recorded for, and the record goes away once
-    /// no card of that completion is left to record on: a rebuilt transcript
-    /// carries no queued marker of the frontend's, so the recorded sequence is
-    /// the only thing that ties a result to its card.
-    pub(in crate::lean::tui) fn restore_session_action_status(&mut self, conversation: &str) {
-        let recorded = self.session_action_status.get(conversation).cloned();
-        let Some((completion, results)) = recorded else {
+    /// Apply a reply to the completion and attempt that dispatched it. The
+    /// card may be absent from the view while its conversation is replaying.
+    pub(super) fn apply_session_action_result(&mut self, update: super::Update) {
+        let super::Update::SessionAction {
+            conversation,
+            completion,
+            operation_id,
+            action,
+            result,
+        } = update
+        else {
+            unreachable!()
+        };
+        let Some(submission) = self
+            .session_action_submissions
+            .get_mut(&conversation)
+            .and_then(|completions| completions.get_mut(&completion))
+            .and_then(|items| {
+                items.iter_mut().find(|item| {
+                    item.action == action
+                        && item.operation_id == operation_id
+                        && item.result.is_none()
+                })
+            })
+        else {
             return;
         };
-        for (action, result) in results {
-            if !self.view.set_session_action_result(
+        submission.result = Some(result.clone());
+        if conversation == self.conversation && submission.after <= self.view.after {
+            self.view.set_session_action_result(
                 view::CompletionTarget::Sequence(completion),
                 action,
                 result,
-            ) {
-                self.session_action_status.remove(conversation);
-                return;
+            );
+        }
+    }
+
+    /// Restore local results once replay reaches the history seen at dispatch.
+    pub(super) fn restore_session_action_status(&mut self) {
+        let Some(completions) = self.session_action_submissions.get(&self.conversation) else {
+            return;
+        };
+        for (completion, submissions) in completions {
+            for item in submissions {
+                if item.after <= self.view.after {
+                    self.view.set_session_action_result(
+                        view::CompletionTarget::Sequence(*completion),
+                        item.action,
+                        item.result
+                            .clone()
+                            .unwrap_or(SessionActionResult::Queued { message: 0 }),
+                    );
+                }
             }
+        }
+    }
+
+    /// A persisted outcome supersedes the RPC result for its completion and
+    /// action. Earlier historical outcomes cannot settle a later retry.
+    pub(super) fn retire_session_action(&mut self, completion: u64, action: SessionActionKind) {
+        use std::collections::hash_map::Entry;
+
+        let Some(completions) = self.session_action_submissions.get_mut(&self.conversation) else {
+            return;
+        };
+        if let Entry::Occupied(mut entry) = completions.entry(completion) {
+            entry
+                .get_mut()
+                .retain(|item| item.action != action || item.after >= self.view.after);
+            if entry.get().is_empty() {
+                entry.remove();
+            }
+        }
+        if completions.is_empty() {
+            self.session_action_submissions.remove(&self.conversation);
         }
     }
 }
@@ -834,9 +750,13 @@ impl super::App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::daemon::{SessionActionKind, SessionActionResult};
-    use crate::lean::tui::{App, InputBuffer, Update, View};
+    use crate::lean::tui::{App, InputBuffer, Update, UpdateReceiver, tests::terminal_text};
+    use ratatui::{Terminal, backend::TestBackend};
     use serde_json::{Value, json};
+    use std::{
+        path::Path,
+        time::{Duration, Instant},
+    };
 
     /// One plain key press, as the frontend's own route receives it.
     fn key(code: KeyCode) -> KeyEvent {
@@ -912,6 +832,425 @@ mod tests {
         )
     }
 
+    fn apply_page(app: &mut App, events: Vec<Value>) {
+        app.apply_update(Update::Events {
+            conversation: app.conversation.clone(),
+            generation: app.generation,
+            events,
+            idle: false,
+            observer: false,
+        });
+    }
+
+    fn switched(app: &mut App, conversation: &str) {
+        app.open(conversation.into());
+        app.set_focus(Focus::Chat);
+    }
+
+    fn replay_app() -> (App, UpdateReceiver) {
+        use crate::lean::daemon::Client;
+
+        let (mut app, updates) = App::test_app_with_client(Client::at(Path::new("/dev/null")));
+        app.conversation = "session-a".into();
+        app.set_focus(Focus::Chat);
+        (app, updates)
+    }
+
+    fn dispatch_reply(updates: &UpdateReceiver, timeout: Duration) -> Option<Update> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let update = updates
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .ok()?;
+            if matches!(
+                update,
+                Update::ApprovalResult { .. } | Update::SessionAction { .. }
+            ) {
+                return Some(update);
+            }
+        }
+    }
+
+    fn dispatched(updates: &UpdateReceiver) -> Update {
+        dispatch_reply(updates, Duration::from_secs(3)).expect("confirmation did not dispatch")
+    }
+
+    fn assert_no_dispatch(updates: &UpdateReceiver) {
+        assert!(
+            dispatch_reply(updates, Duration::from_millis(150)).is_none(),
+            "a confirmation dispatched a second RPC while its first was pending"
+        );
+    }
+
+    fn frame_text(app: &mut App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        terminal_text(&terminal)
+    }
+
+    fn completion_result(
+        app: &App,
+        seq: u64,
+        action: SessionActionKind,
+    ) -> Option<SessionActionResult> {
+        let Some(view::TranscriptCard::Completion { actions, .. }) = app
+            .view
+            .completion_for(&view::CompletionTarget::Sequence(seq))
+        else {
+            panic!("completion {seq} was not projected");
+        };
+        result_for(actions, action)
+    }
+
+    fn pr_success() -> Value {
+        event(
+            6,
+            "session_action_result",
+            json!({
+                "action": "create_pr",
+                "result": {"status": "succeeded", "summary": "PR #12 opened"}
+            }),
+        )
+    }
+
+    #[test]
+    fn approval_submission_survives_switch_during_replay() {
+        let (mut app, updates) = replay_app();
+        let approval = approval_requested(501, "cli", "user", "Allow?");
+        let head = QueueId::Approval("cli".into());
+        apply_page(&mut app, vec![approval.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+        let Update::ApprovalResult {
+            conversation,
+            request,
+            operation_id,
+            ..
+        } = dispatched(&updates)
+        else {
+            panic!("expected an approval attempt");
+        };
+        assert_eq!(conversation, "session-a");
+        assert_eq!(request, "cli");
+        assert_eq!(
+            app.submission(&head).operation(),
+            Some(operation_id.as_str())
+        );
+
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        app.apply_update(Update::Notice("unrelated transport update".into()));
+        apply_page(
+            &mut app,
+            vec![event(1, "notice", json!({"text": "Partial history"}))],
+        );
+        assert!(app.decision_queue().is_empty());
+        apply_page(&mut app, vec![approval.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(
+            app.submission(&head).operation(),
+            Some(operation_id.as_str())
+        );
+        assert_no_dispatch(&updates);
+
+        switched(&mut app, "session-b");
+        apply_page(&mut app, vec![approval.clone()]);
+        app.apply_update(Update::ApprovalResult {
+            conversation,
+            request,
+            operation_id: operation_id.clone(),
+            result: Ok(()),
+        });
+        assert_eq!(app.submission(&head), Submit::Idle);
+        switched(&mut app, "session-a");
+        apply_page(&mut app, vec![approval]);
+        assert_eq!(
+            app.submission(&head),
+            Submit::Accepted {
+                operation_id,
+                answer: "allow".into(),
+            }
+        );
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn approval_refusal_during_partial_replay_allows_same_choice_retry() {
+        let (mut app, updates) = replay_app();
+        let approval = approval_requested(501, "cli", "user", "Allow?");
+        let head = QueueId::Approval("cli".into());
+        apply_page(&mut app, vec![approval.clone()]);
+        assert!(app.key(key(KeyCode::Char('2'))));
+        app.input = InputBuffer::with_text("draft for the first session");
+        assert!(app.key(key(KeyCode::Enter)));
+        let Update::ApprovalResult {
+            conversation,
+            request,
+            operation_id,
+            ..
+        } = dispatched(&updates)
+        else {
+            panic!("expected an approval attempt");
+        };
+
+        switched(&mut app, "session-b");
+        assert!(app.input.is_empty());
+        app.input = InputBuffer::with_text("separate draft for the second session");
+        switched(&mut app, "session-a");
+        assert_eq!(app.input.text, "draft for the first session");
+        apply_page(
+            &mut app,
+            vec![event(1, "notice", json!({"text": "Partial history"}))],
+        );
+        assert!(app.decision_queue().is_empty());
+        let refusal = "daemon refused: the approval choice could not be applied";
+        app.apply_update(Update::ApprovalResult {
+            conversation: conversation.clone(),
+            request: request.clone(),
+            operation_id: operation_id.clone(),
+            result: Err(refusal.into()),
+        });
+        apply_page(&mut app, vec![approval]);
+        assert!(frame_text(&mut app).contains(refusal));
+        assert!(app.key(key(KeyCode::Enter)));
+        let retry = app.submission(&head);
+        let Submit::Sending {
+            operation_id: retry_id,
+            answer,
+        } = &retry
+        else {
+            panic!("the failed approval could not be retried");
+        };
+        assert_eq!(answer, "deny");
+        assert_ne!(retry_id, &operation_id);
+        let retry_reply = dispatched(&updates);
+        assert!(
+            matches!(&retry_reply, Update::ApprovalResult { operation_id, .. } if operation_id == retry_id)
+        );
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(app.submission(&head), retry);
+        assert_no_dispatch(&updates);
+
+        apply_page(
+            &mut app,
+            vec![event(502, "approval_resolved", json!({"request": request}))],
+        );
+        assert_eq!(app.submission(&head), Submit::Idle);
+        assert!(app.decision_queue().is_empty());
+        assert!(
+            !app.raised_options
+                .contains_key(&(conversation, head.clone()))
+        );
+        app.apply_update(retry_reply);
+        assert_eq!(app.submission(&head), Submit::Idle);
+        switched(&mut app, "session-b");
+        assert_eq!(app.input.text, "separate draft for the second session");
+    }
+
+    #[test]
+    fn completion_submission_survives_switch_during_paged_replay() {
+        let (mut app, updates) = replay_app();
+        let action = SessionActionKind::ContinueWork;
+        apply_page(&mut app, vec![session_completed(501)]);
+        assert!(app.key(key(KeyCode::Enter)));
+        let reply = dispatched(&updates);
+        let Update::SessionAction {
+            completion: 501,
+            action: SessionActionKind::ContinueWork,
+            operation_id,
+            result: SessionActionResult::Failed { details },
+            ..
+        } = &reply
+        else {
+            panic!("expected a Continue work transport failure");
+        };
+        let details = details.clone();
+        let operation_id = operation_id.clone();
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_page(
+            &mut app,
+            vec![event(1, "notice", json!({"text": "Partial history"}))],
+        );
+        assert!(app.decision_queue().is_empty());
+        apply_page(&mut app, vec![session_completed(501)]);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(
+            completion_result(&app, 501, action),
+            Some(SessionActionResult::Queued { message: 0 })
+        );
+        assert_no_dispatch(&updates);
+
+        app.apply_update(reply);
+        assert!(frame_text(&mut app).contains(&details));
+        assert_eq!(
+            completion_result(&app, 501, action),
+            Some(SessionActionResult::Failed {
+                details: details.clone()
+            })
+        );
+        assert!(app.key(key(KeyCode::Enter)));
+        let retry = dispatched(&updates);
+        assert!(
+            matches!(&retry, Update::SessionAction { operation_id: retry_id, completion: 501,
+            action: SessionActionKind::ContinueWork, .. } if retry_id != &operation_id)
+        );
+
+        app.apply_update(Update::SessionAction {
+            conversation: app.conversation.clone(),
+            completion: 501,
+            operation_id,
+            action,
+            result: SessionActionResult::Failed { details },
+        });
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(
+            completion_result(&app, 501, action),
+            Some(SessionActionResult::Queued { message: 0 })
+        );
+        assert_no_dispatch(&updates);
+    }
+
+    #[test]
+    fn persisted_completion_success_wins_over_transport_failure_in_view_and_replay() {
+        let action = SessionActionKind::CreatePr;
+        let success = Some(SessionActionResult::Succeeded {
+            summary: "PR #12 opened".into(),
+        });
+        let message = event(
+            5,
+            "message",
+            json!({"author": "user", "text": "Create a pull request"}),
+        );
+        let flat_result = event(
+            6,
+            "session_action_result",
+            json!({
+                "status": "succeeded", "summary": "PR #12 opened"
+            }),
+        );
+        for (failure_first, persisted_result) in [(false, pr_success()), (true, flat_result)] {
+            let (mut app, updates) = replay_app();
+            apply_page(&mut app, vec![session_completed(4)]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let reply = dispatched(&updates);
+            assert!(matches!(
+                reply,
+                Update::SessionAction {
+                    completion: 4,
+                    action: SessionActionKind::CreatePr,
+                    result: SessionActionResult::Failed { .. },
+                    ..
+                }
+            ));
+            if failure_first {
+                app.apply_update(reply);
+                assert!(matches!(
+                    completion_result(&app, 4, action),
+                    Some(SessionActionResult::Failed { .. })
+                ));
+                switched(&mut app, "session-b");
+                switched(&mut app, "session-a");
+                apply_page(&mut app, vec![session_completed(4)]);
+                assert!(matches!(
+                    completion_result(&app, 4, action),
+                    Some(SessionActionResult::Failed { .. })
+                ));
+                apply_page(&mut app, vec![message.clone(), persisted_result.clone()]);
+            } else {
+                apply_page(&mut app, vec![message.clone(), persisted_result.clone()]);
+                assert_eq!(completion_result(&app, 4, action), success);
+                app.apply_update(reply);
+            }
+            assert_eq!(completion_result(&app, 4, action), success);
+            assert!(app.session_action_submissions.is_empty());
+            switched(&mut app, "session-b");
+            switched(&mut app, "session-a");
+            apply_page(
+                &mut app,
+                vec![
+                    session_completed(4),
+                    message.clone(),
+                    persisted_result.clone(),
+                ],
+            );
+            assert_eq!(completion_result(&app, 4, action), success);
+            assert_eq!(
+                completion_result(&app, 4, SessionActionKind::ContinueWork),
+                None
+            );
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
+    fn delayed_reply_for_older_completion_preserves_newer_cards_queued_action() {
+        for persisted_older_result in [false, true] {
+            let (mut app, updates) = replay_app();
+            let action = SessionActionKind::CreatePr;
+            apply_page(&mut app, vec![session_completed(4)]);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let older = dispatched(&updates);
+            assert!(matches!(
+                older,
+                Update::SessionAction {
+                    completion: 4,
+                    action: SessionActionKind::CreatePr,
+                    ..
+                }
+            ));
+            let mut history = vec![event(
+                5,
+                "message",
+                json!({"author": "user", "text": "Create a pull request"}),
+            )];
+            if persisted_older_result {
+                history.push(pr_success());
+            }
+            history.push(session_completed(7));
+            apply_page(&mut app, history);
+            assert!(app.key(key(KeyCode::Char('2'))));
+            assert!(app.key(key(KeyCode::Enter)));
+            let newer = dispatched(&updates);
+            assert!(matches!(
+                newer,
+                Update::SessionAction {
+                    completion: 7,
+                    action: SessionActionKind::CreatePr,
+                    ..
+                }
+            ));
+            app.apply_update(older);
+            assert_eq!(
+                completion_result(&app, 7, action),
+                Some(SessionActionResult::Queued { message: 0 })
+            );
+            let older_result = completion_result(&app, 4, action);
+            if persisted_older_result {
+                assert_eq!(
+                    older_result,
+                    Some(SessionActionResult::Succeeded {
+                        summary: "PR #12 opened".into()
+                    })
+                );
+            } else {
+                assert!(matches!(
+                    older_result,
+                    Some(SessionActionResult::Failed { .. })
+                ));
+            }
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
+            app.apply_update(newer);
+            assert!(matches!(
+                completion_result(&app, 7, action),
+                Some(SessionActionResult::Failed { .. })
+            ));
+        }
+    }
+
     fn projected(events: [Value; 4]) -> App {
         let mut app = App::test_app();
         for event in &events {
@@ -943,7 +1282,7 @@ mod tests {
             vec![
                 (3, QueueId::Approval("early".into())),
                 (5, QueueId::Question(5)),
-                (7, QueueId::Completion),
+                (7, QueueId::Completion(7)),
                 (9, QueueId::Approval("late".into())),
             ]
         );
@@ -1007,7 +1346,7 @@ mod tests {
             vec![
                 (4, QueueId::Approval("again".into())),
                 (8, QueueId::Approval("other".into())),
-                (14, QueueId::Completion),
+                (14, QueueId::Completion(14)),
             ]
         );
         let Subject::Approval(again) = queue[0].subject else {
@@ -1029,7 +1368,7 @@ mod tests {
             slots(&queue),
             vec![
                 (5, QueueId::Question(5)),
-                (7, QueueId::Completion),
+                (7, QueueId::Completion(7)),
                 (11, QueueId::Approval("cli".into())),
             ]
         );
@@ -1041,93 +1380,6 @@ mod tests {
         app.view
             .apply(&approval_requested(2, "cli", "orchestrator", "Allow?"));
         assert!(app.decision_queue().is_empty());
-    }
-
-    #[test]
-    fn submit_state_drops_when_its_decision_leaves_the_queue() {
-        let mut app = App::test_app();
-        let conversation = app.conversation.clone();
-        for event in [
-            approval_requested(3, "cli", "user", "Allow?"),
-            question_requested(5),
-            session_completed(7),
-        ] {
-            app.view.apply(&event);
-        }
-        app.sync_interview();
-        for (id, answer) in [
-            (
-                QueueId::Approval("cli".into()),
-                Answer::Choice("deny".into()),
-            ),
-            (QueueId::Question(5), Answer::Reply("Queue only".into())),
-            (
-                QueueId::Completion,
-                Answer::Action(SessionActionKind::CreatePr),
-            ),
-        ] {
-            app.decision_submissions.insert(
-                (conversation.clone(), id),
-                Submit::Sending {
-                    operation_id: "op".into(),
-                    answer,
-                },
-            );
-        }
-        // The daemon has settled the frontend's submission; the projection
-        // records that on the form, which takes the question out of the queue.
-        app.interview_forms
-            .get_mut(&conversation)
-            .expect("question form")
-            .sent = true;
-        app.view
-            .apply(&event(9, "approval_resolved", json!({"request": "cli"})));
-        app.prune_decision_submissions();
-        assert_eq!(
-            app.decision_submissions
-                .keys()
-                .filter(|(owner, _)| *owner == conversation)
-                .map(|(_, id)| id.clone())
-                .collect::<Vec<_>>(),
-            [QueueId::Completion],
-            "a resolved approval and an answered question lose their state"
-        );
-        // Continuing the session withdraws the completion card.
-        app.apply_update(Update::Events {
-            conversation: conversation.clone(),
-            generation: app.generation,
-            events: vec![event(
-                11,
-                "session_action_result",
-                json!({"action": "continue_work", "result": {"status": "succeeded", "summary": "kept going"}}),
-            )],
-            idle: false,
-            observer: false,
-        });
-        assert!(
-            app.decision_submissions
-                .keys()
-                .all(|(owner, _)| *owner != conversation),
-            "a withdrawn completion loses its state too"
-        );
-    }
-
-    #[test]
-    fn submit_state_of_another_conversation_survives_a_switch() {
-        let mut app = App::test_app();
-        app.decision_submissions.insert(
-            ("other-session".into(), QueueId::Approval("cli".into())),
-            Submit::Failed {
-                operation_id: "op".into(),
-                answer: Answer::Choice("deny".into()),
-                error: "socket closed".into(),
-            },
-        );
-        app.prune_decision_submissions();
-        assert!(
-            app.decision_submissions
-                .contains_key(&("other-session".into(), QueueId::Approval("cli".into())))
-        );
     }
 
     #[test]
@@ -1152,7 +1404,7 @@ mod tests {
         else {
             panic!("sending records the operation and the choice it sent");
         };
-        assert_eq!(*answer, Answer::Choice("deny".into()));
+        assert_eq!(answer, "deny");
         let operation_id = operation_id.clone();
         app.apply_approval_result(Update::ApprovalResult {
             conversation: conversation.clone(),
@@ -1193,119 +1445,13 @@ mod tests {
         let Submit::Failed { answer, error, .. } = &app.decision_submissions[&key] else {
             panic!("the raw failure stays visible with the decision");
         };
-        assert_eq!(*answer, Answer::Choice("deny".into()));
+        assert_eq!(answer, "deny");
         assert_eq!(error, "raw daemon error");
-    }
-
-    #[test]
-    fn a_session_action_failure_survives_switching_conversations() {
-        let mut app = App::test_app();
-        let shown = app.conversation.clone();
-        app.view.apply(&session_completed(4));
-        // The user chose Create PR while this conversation was on screen. The
-        // daemon learns of the choice only from the request the frontend sends,
-        // so the frontend keeps the fact that it was made.
-        assert_eq!(
-            app.record_session_action(
-                &shown,
-                None,
-                SessionActionKind::CreatePr,
-                &SessionActionResult::Queued { message: 0 },
-            ),
-            Some(4),
-            "the choice is keyed to the completion the dock was showing"
-        );
-        // The user switches to another session, which drops this view and
-        // rebuilds it from that session's events, and the raw failure arrives.
-        app.conversation = "another-session".into();
-        app.view = View::default();
-        let failed = SessionActionResult::Failed {
-            details: "gh: authentication failed".into(),
-        };
-        app.apply_update(Update::SessionAction {
-            conversation: shown.clone(),
-            action: SessionActionKind::CreatePr,
-            result: failed.clone(),
-        });
-        assert!(
-            app.decision_queue().is_empty(),
-            "the conversation now shown has no decision of the other one"
-        );
-        // Switching back rebuilds the view from the event stream.
-        app.conversation = shown.clone();
-        app.view = View::default();
-        app.apply_update(Update::Events {
-            conversation: shown.clone(),
-            generation: app.generation,
-            events: vec![session_completed(4)],
-            idle: false,
-            observer: false,
-        });
-        let actions = match app
-            .decision_queue()
-            .iter()
-            .find(|decision| decision.id == QueueId::Completion)
-            .expect("the completion is queued again")
-            .subject
-        {
-            Subject::Completion(view::TranscriptCard::Completion { actions, .. }) => actions,
-            _ => panic!("the queued completion carries its actions"),
-        };
-        assert_eq!(
-            result_for(actions, SessionActionKind::CreatePr),
-            Some(failed),
-            "a failure that arrived while another conversation was shown is\
-             still there after switching back"
-        );
-    }
-
-    #[test]
-    fn an_action_result_does_not_follow_to_a_later_completion() {
-        let mut app = App::test_app();
-        let shown = app.conversation.clone();
-        app.view.apply(&session_completed(4));
-        assert_eq!(
-            app.record_session_action(
-                &shown,
-                None,
-                SessionActionKind::CreatePr,
-                &SessionActionResult::Failed {
-                    details: "gh: authentication failed".into(),
-                },
-            ),
-            Some(4),
-            "the failure is keyed to the completion the choice was made on"
-        );
-        // The session completed again, so the recorded result belongs to work
-        // the user has already moved past.
-        app.view = View::default();
-        app.view.apply(&session_completed(9));
-        app.restore_session_action_status(&shown);
-        let actions = match app
-            .decision_queue()
-            .iter()
-            .find(|decision| decision.id == QueueId::Completion)
-            .expect("the new completion is queued")
-            .subject
-        {
-            Subject::Completion(view::TranscriptCard::Completion { actions, .. }) => actions,
-            _ => panic!("the queued completion carries its actions"),
-        };
-        assert_eq!(
-            result_for(actions, SessionActionKind::CreatePr),
-            None,
-            "an older failure is not shown as the result of a new action"
-        );
-        assert!(
-            !app.session_action_status.contains_key(&shown),
-            "a record for a completion the user moved past is dropped"
-        );
     }
 
     #[test]
     fn a_result_reaches_the_completion_whose_action_retired_it() {
         let mut app = App::test_app();
-        let shown = app.conversation.clone();
         app.view.apply(&session_completed(4));
         // The user confirmed the completion's second option, Create PR, which
         // is the confirm the dock's raised row makes.
@@ -1362,18 +1508,6 @@ mod tests {
             Some("PR #12 opened"),
             "the card reads the daemon's own summary"
         );
-        assert_eq!(
-            app.record_session_action(
-                &shown,
-                None,
-                SessionActionKind::CreatePr,
-                &SessionActionResult::Succeeded {
-                    summary: "PR #12 opened".into()
-                },
-            ),
-            Some(4),
-            "the record of the choice stays keyed to the completion it was made on"
-        );
     }
 
     #[test]
@@ -1418,143 +1552,6 @@ mod tests {
             }),
             "the answer reaches the card that is still waiting on it"
         );
-    }
-
-    /// A confirm posts the answer the daemon was already given, rather than one
-    /// built from wherever the highlight has moved to: the daemon repeats an
-    /// approval answer only while the choice and the answerer match the first
-    /// attempt, so a retry that re-read the highlight would be read as a second
-    /// answer to the same dialog.
-    #[test]
-    fn a_retry_answers_with_the_choice_the_daemon_was_first_given() {
-        let mut app = App::test_app();
-        let conversation = app.conversation.clone();
-        app.set_focus(Focus::Chat);
-        app.view
-            .apply(&approval_requested(3, "cli", "user", "Allow?"));
-        let cli = QueueId::Approval("cli".into());
-        // Deny is the option raised, and the answer naming it failed. The tab
-        // key the dock's hint names is what raises it.
-        assert!(
-            app.key(key(KeyCode::Tab)),
-            "the head would not take the key that raises its second option"
-        );
-        assert_eq!(
-            app.raised_options
-                .get(&(conversation.clone(), cli.clone()))
-                .copied(),
-            Some(1),
-            "the key raised something other than the second option"
-        );
-        app.confirm_head_option(1);
-        let (first, operation) = match app.submission(&cli) {
-            Submit::Sending {
-                answer,
-                operation_id,
-            } => (answer, operation_id),
-            other => panic!("a raised option posted nothing: {other:?}"),
-        };
-        assert_eq!(first, Answer::Choice("deny".into()));
-        app.apply_approval_result(Update::ApprovalResult {
-            conversation: conversation.clone(),
-            request: "cli".into(),
-            operation_id: operation.clone(),
-            result: Err("socket closed".into()),
-        });
-        assert_eq!(
-            app.submission(&cli).error(),
-            Some("socket closed"),
-            "the raw failure is what the dock has to show"
-        );
-        // The decision stays at the head while it waits unanswered, which is
-        // what gives the dock a head to carry those words on.
-        assert_eq!(
-            app.decision_queue()
-                .first()
-                .map(|decision| decision.id.clone()),
-            Some(cli.clone()),
-            "a failed answer took the decision out of the queue it still waits in"
-        );
-
-        // Retrying a decision whose answer is still in flight asks for the same
-        // bytes, even from a confirm naming the other option.
-        app.confirm_head_option(0);
-        let resent = match app.submission(&cli) {
-            Submit::Sending { answer, .. } => answer,
-            other => panic!("the retry posted nothing: {other:?}"),
-        };
-        assert_eq!(resent, first, "the retry posted an answer of its own");
-
-        // Once the answer landed the dialog stops repeating it, so the same
-        // confirm posts nothing rather than a second answer.
-        let settled = match app.submission(&cli) {
-            Submit::Sending { operation_id, .. } => operation_id,
-            _ => unreachable!("the retry recorded its own operation"),
-        };
-        app.apply_approval_result(Update::ApprovalResult {
-            conversation: conversation.clone(),
-            request: "cli".into(),
-            operation_id: settled,
-            result: Ok(()),
-        });
-        let settled_state = app.submission(&cli);
-        assert!(
-            matches!(settled_state, Submit::Accepted { .. }),
-            "the daemon's reply did not settle the dialog: {settled_state:?}"
-        );
-        app.confirm_head_option(0);
-        assert_eq!(
-            app.submission(&cli),
-            settled_state,
-            "a settled dialog was answered twice"
-        );
-
-        // A settled dialog asks for nothing further: the same confirm repeats
-        // the answer the daemon already took rather than inventing a second one.
-        app.confirm_head_option(1);
-        assert_eq!(
-            app.submission(&cli),
-            settled_state,
-            "a settled dialog was answered a second time"
-        );
-
-        // A decision queued on its own, with nothing settled about it,
-        // answers the option in front of the user rather than repeating an
-        // answer another dialog was given.
-        let mut fresh = App::test_app();
-        fresh.set_focus(Focus::Chat);
-        fresh.view.apply(&approval_requested(
-            6,
-            "another",
-            "user",
-            "Allow the second command?",
-        ));
-        assert!(
-            fresh.key(key(KeyCode::Down)),
-            "the second option was not raised"
-        );
-        assert_eq!(
-            fresh
-                .raised_options
-                .get(&(
-                    fresh.conversation.clone(),
-                    QueueId::Approval("another".into())
-                ))
-                .copied(),
-            Some(1),
-            "the key raised something other than the second option"
-        );
-        fresh.confirm_head_option(1);
-        match fresh.submission(&QueueId::Approval("another".into())) {
-            Submit::Sending {
-                answer: Answer::Choice(choice),
-                ..
-            } => assert_eq!(
-                choice, "deny",
-                "a fresh dialog answered with another decision's choice"
-            ),
-            other => panic!("a fresh decision answered nothing: {other:?}"),
-        }
     }
 
     /// The degraded rule: a terminal that never answered the enhanced-keyboard

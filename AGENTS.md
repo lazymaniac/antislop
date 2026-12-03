@@ -2063,22 +2063,19 @@ src
     = TWO_COLUMNS=118,GAP=3,WHOLE
     - gauge,para,item,{first,continuation,empty}_item_line,chip,join_chips
    decision_queue
-    Answer(E{Choice,Reply,Action})
     Decision(C{id,seq,subject})
      option_count():usize > len
     HeadKeys(C{confirm,selection})
     QueueId,Subject(E{Approval,Question,Completion})
-     Subject: option_answer(option):Option<Answer>
+    SessionActionSubmission(C{action,operation_id,after,result})
     Submit(E{Idle,Sending,Accepted,Failed})
      operation():Option<&str>
      pending():bool
      error():Option<&str>
-     answer():Option<&Answer>
-    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; decisions_waiting_text(waiting):String; live_question():Option<&interview::Form>; submission(id):Submit; prune_decision_submissions() > decision_queue; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; record_session_action(conversation,completion,action,result):Option<u64> > completion_seq; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,highlight}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) ~41 > submission; apply_approval_result(update); completion_heads_the_queue():bool > decision_queue; restore_session_action_status(conversation) > set_session_action_result,remove
+    super::App: decision_queue():Vec<Decision<'_>> > Decision,live_question,active_completion; decisions_waiting():usize > len,decision_queue,decisions_left_with_orchestrator; decisions_waiting_text(waiting):String; live_question():Option<&interview::Form>; submission(id):Submit; retire_decision(conversation,id) > remove; head_option(decision):usize > option_count; raise_head_option(id,option) > raise_completion_action; confirm_head_option(option) > {head,apply}_confirmation; head_keys():HeadKeys > chat_surface_holds_keys,HeadKeys; route_head_keys(key):Option<bool> > keystroke_head,{confirm,raise}_head_option,scroll_head_body; question_body_is_shown(form):bool; send_approval_decision(request,choice) > submission; apply_approval_result(update); completion_heads_the_queue():bool > decision_queue; apply_session_action_result(update) > set_session_action_result; restore_session_action_status() > set_session_action_result; retire_session_action(completion,action) > remove
     = NONE
     - Confirmation,HeadSnapshot
     - HeadSnapshot: confirmable,stepped,named
-    - super::App: pinned_option
    details
     checks
      check_rows(stored):Vec<CheckRow> > obligations,make_check_row
@@ -2645,7 +2642,7 @@ src
     chrome
      brand(frame,area,app,theme):Option<Rect> ~54 > Theme.{clean,chrome},accent
      branded_area(app,frame,theme):Rect > inset,brand
-     direction(frame,area,target,theme) > Theme.{card,text}
+     direction(frame,area,target,failure,theme) > Theme.{card,fit,clean,error,text}
      inset(area):Rect
      keybar(app,frame,area,keys,theme) > Theme.{chrome,dim}
     composer
@@ -2655,7 +2652,7 @@ src
      panel_wrap_width(area):usize > panel_editor_area
      Panel(C{title,status,lines,focused,cursor})
     direction
-     draw(app,frame,theme,head) ~163 > claimed,extension_height,areas,draw_extension,editing,direction,raised,Theme.{fit,clean,dim,chrome},accent,visual_text_lines
+     draw(app,frame,theme,head) ~164 > claimed,extension_height,areas,draw_extension,editing,direction,raised,Theme.{dim,chrome},accent,visual_text_lines
      footer_height(app,viewport,head):u16 > interview_visible,editing,extension_height
      keybar(app,frame,area,theme,head):bool ~65 > claimed,paint_head_line,editing
      paint_head_line(frame,area,head,theme) > head_line,Theme.decision
@@ -2779,7 +2776,7 @@ src
     update_records
      - {save,apply_saved}_config
    state.rs
-    App(C{native_views,workbench_sessions,workbench_sessions_{request_id,inflight,pending,after,fetch_after},conversations_request_id,conversation_deletions,plan_history,graph_layout_cache,transcript_layout,text_{selection,area,origin},pending_clipboard,config_{editor,drafts},agent_drafts,client,project,conversation,generation,stop_poller,tick,view,interview_forms,input,input_{shown,width},editor_width,enhanced_keyboard,scroll,found,notice,updates,result_fetch,navigation,navigation_revision,send_navigation,selected,relations,offset,details,diff,plan_view,editor,picker,rigor_recommendations_shown,help,help_scroll,terminal_area,history,history_{path,index,draft,draft_cursor,draft_preferred_col,item_cursors},sending,sending_comment,pending_{send,comment},{send,comment,diff,task}_request_id,failed_send,image_drafts,send_{images,operation_keys},failed_comment,{conversation,comment}_drafts,{comment,send}_operations,observer,comment_draft_cursors,conversation_{states,projects},graph_{scope,visibility_exception,revealed,collapsed,grouping,expanded},animate_graph,graph_{anim,anim_anchor,tab,inspector_visible},chrome_keys,workbench_tabs,direction_{actions,area,input_area,choices},inspector_{hits,messages},graph_card_{scroll,area},{detail,diff}_states,{details_scroll,workbench,details_query}_memory,{graph,now}_area,now_click_targets,phase_action_{area,command},chat_area,workbench_{areas,dragging},graph_viewport,unblock,recovery_consent,decision_submissions,raised_options,session_action_status,graph_filters,flow_editor,graph_link_source,projects,active_project,new_conversation_request_id,deleted_conversations})
+    App(C{native_views,workbench_sessions,workbench_sessions_{request_id,inflight,pending,after,fetch_after},conversations_request_id,conversation_deletions,plan_history,graph_layout_cache,transcript_layout,text_{selection,area,origin},pending_clipboard,config_{editor,drafts},agent_drafts,client,project,conversation,generation,stop_poller,tick,view,interview_forms,input,input_{shown,width},editor_width,enhanced_keyboard,scroll,found,notice,updates,result_fetch,navigation,navigation_revision,send_navigation,selected,relations,offset,details,diff,plan_view,editor,picker,rigor_recommendations_shown,help,help_scroll,terminal_area,history,history_{path,index,draft,draft_cursor,draft_preferred_col,item_cursors},sending,sending_comment,pending_{send,comment},{send,comment,diff,task}_request_id,failed_send,image_drafts,send_{images,operation_keys},failed_comment,{conversation,comment}_drafts,{comment,send}_operations,observer,comment_draft_cursors,conversation_{states,projects},graph_{scope,visibility_exception,revealed,collapsed,grouping,expanded},animate_graph,graph_{anim,anim_anchor,tab,inspector_visible},chrome_keys,workbench_tabs,direction_{actions,area,input_area,choices},inspector_{hits,messages},graph_card_{scroll,area},{detail,diff}_states,{details_scroll,workbench,details_query}_memory,{graph,now}_area,now_click_targets,phase_action_{area,command},chat_area,workbench_{areas,dragging},graph_viewport,unblock,recovery_consent,decision_submissions,raised_options,session_action_submissions,graph_filters,flow_editor,graph_link_source,projects,active_project,new_conversation_request_id,deleted_conversations})
      open_unblock(named) > agent_key,audit_retryable,auditor,targets_orchestrator,orchestrator,unblock_task,Unblock.new
      unblock_choice(state,choice) > open_unblock_note,start_unblock_recovery
      run_workflow(command) > open_{interview_answer,plan_history,current_plan},reject_plan,resume_plan,request_cancel,set_paused,open_{config,unblock},take_control,new_conversation,{open_conversation,open_projects}_picker,apply_rigor_team,rigor,open_flow_{edit,add_dependent,split},toggle_flow_hold,open_{flow_retire,live_steer},accept_plan,trigger_direct_execute,toggle_flow_link
@@ -2845,7 +2842,7 @@ src
      request(request,done)
      task_row_round(key):Option<u64>
      refetch_stale_details() > schedule_output_document_fetch,details_are_stale,fetch_task
-     select_session_action(index):bool ~59 > active_completion,selected_session_action_request,record_session_action,set_session_action_result
+     select_session_action(index):bool ~69 > active_completion,set_session_action_result
      handle_plan_action(action) > accept_plan,open_plan_{rejection,comment},submit_plan_review,set_comment
      header_line(width):Line<'static> > header_line_themed
      header_line_themed(width,theme):Line<'static> > header_project_label,decisions_waiting,Theme.chrome,header_status,controls,prepend_header_notice
@@ -2892,7 +2889,7 @@ src
      show_help(help)
      help_key(key):bool > help_max_scroll
      picker_key(key):bool ~48 > delete_selected_conversation,len,pick_selected
-     apply_conversation_deleted(project,id,result) ~61 > remove,err
+     apply_conversation_deleted(project,id,result) ~66 > remove,err
      run(command):bool > run_command
      load_plan_history(offset)
      draw_chat(frame,area,theme) > chat_layout,draw_{phase_action,sending,transcript,chat_input}
@@ -2906,17 +2903,17 @@ src
      draw_transcript(frame,area,theme) > prepare_transcript_rows,add_workflow_card,{add_plain,add_empty}_transcript,draw_transcript_viewport
      transcript_visible_rows(start,end,history_height,extra,theme):Vec<Row> > append_visible_history
      transcript_card_rows(entry,found,width,theme):Vec<Row> > comment_{card_ref,rows},standard_card_rows
-     apply_update_inner(update) ~144 > apply_{conversations,conversation_deleted},record_session_action,apply_native_input_rejected,fetch_workbench_sessions,apply_{plan_history,agent_message,config,events,conversation,conversation_created,project_ready,project_status,notice,task_failed,task,diff,interview_result,approval_result,send_result,comment_result,plan_revision_result},prune_decision_submissions
+     apply_update_inner(update) ~121 > apply_{conversations,conversation_deleted,session_action_result,native_input_rejected},fetch_workbench_sessions,apply_{plan_history,agent_message,config,events,conversation,conversation_created,project_ready,project_status,notice,task_failed,task,diff,interview_result,approval_result,send_result,comment_result,plan_revision_result}
      apply_native_input_rejected(update) > recover_native_input
      apply_agent_message(update) > apply_agent_receipt
-     apply_interview_result(update)
+     apply_interview_result(update) > retire_decision
      apply_send_result(update) ~63 > remove,state_dir,finish_{active_send,background_send},open_details
      apply_comment_result(update) > {finish_active,finish_background}_comment
      apply_plan_revision_result(update) > as_str
      apply_task_failed(update) > {fail_active,fail_background}_task
      apply_task(update) > apply_task_snapshot,TaskSnapshotReply
      apply_diff(update)
-     apply_events(update) > apply_{delivery_events,active_event_batch},restore_session_action_status
+     apply_events(update) > apply_{delivery_events,active_event_batch}
      apply_plan_history(update)
      apply_config(update) > state_dir,apply_config_save,refresh_config
      apply_conversation(update) > open
@@ -3147,7 +3144,7 @@ src
       on_planning_progress(view,event,payload,key,turn) > as_str
       on_scope_confirmation_requested(view,_event,payload,_key,_turn) > as_str
       on_scope_revision_resolved(view,_event,payload,_key,_turn) ~40 > proposed_tasks,update_contract,TaskRow,proposed_task_meta
-      on_session_action_result(view,_event,payload,_key,_turn)
+      on_session_action_result(view,payload):Option<(u64,crate::lean::daemon::SessionActionKind)>
       on_session_completed(view,event,payload,_key,_turn) > as_str,arrival_seq,CompletionActionState
       on_session_finalizing(view,_event,payload,_key,_turn) > as_str
       on_session_started(view,event,payload,key,turn) > as_str
@@ -3165,7 +3162,7 @@ src
       on_mail_delivered(view,event,payload,key,turn) > as_str,flatten,remove
       on_mail_rejected(view,payload) > event_text,mark_rejected_messages
      mod
-      apply(view,event) > as_str,event_is_visible
+      apply(view,event):Option<(u64,crate::lean::daemon::SessionActionKind)> > as_str,event_is_visible,on_session_action_result
       arrival_seq(view,event):u64
       - graph_{task,updated},task,integration,task_recovery,mail_{message,rejected},comment
      plan
@@ -3208,8 +3205,9 @@ src
     TranscriptCard(E{Message,Plan,System,Comment,Completion})
      sent_at():Option<i64>
     View(C{team,team_{reason,recommended},plan_head_revision,task_meta,workflow_{phase,sent_at},session_{branch,time},interview_question,scope_confirmation_summary,user_decision,requirements_{summary,progress},latest_user_message,comment_scopes,layout_revision,{check,task_check}_events,transcript,tasks,plan,plan_{doc,preview},activity,idle,after,event_created_ms,agents,links,mailbox,comments,comment_progress,reviews,audit_error,paused,autonomous,approvals,messages,cards,pending_scope_revision,{plan,conversation}_revision_token,roles,comment_turns,mail,task_rows})
-     set_session_action_result(target,action,result):bool ~44 > completion_target_index
-     apply(event)
+     set_session_action_result(target,action,result):bool > completion_target_index
+     apply(event) > project_event
+     project_event(event):Option<(u64,crate::lean::daemon::SessionActionKind)>
      active_rigor():crate::lean::tasks::Team
      rigor_label():&'static str
      task_downstream_dependents(task_id):Vec<String> > downstream_unfinished_dependents
@@ -3503,6 +3501,6 @@ work/visualizations
    run_test.py:*main
    task_cli.py:*_fixture_{tool,emit,block,contract}
    wrapping_stream
-· 194,156 LOC · input 1,809,531 · output 53,160 tokens · state 08e6e91d8aec · targets AGENTS.md
+· 194,224 LOC · input 1,809,244 · output 53,169 tokens · state 692078b70ba2 · targets AGENTS.md
 ```
 <!-- hologram:end -->

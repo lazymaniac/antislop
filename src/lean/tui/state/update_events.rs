@@ -17,7 +17,6 @@ impl App {
         if conversation == self.conversation && generation == self.generation {
             self.observer = observer;
             self.apply_active_event_batch(&events, idle);
-            self.restore_session_action_status(&conversation);
         }
     }
 
@@ -113,11 +112,43 @@ impl App {
     }
 
     fn apply_view_events(&mut self, events: &[Value]) -> bool {
+        use decision_queue::QueueId;
+
         let mut manual_plan = false;
+        let conversation = self.conversation.clone();
+        let active_completion = |view: &View| match view.active_completion() {
+            Some(TranscriptCard::Completion { seq, .. }) => Some(*seq),
+            _ => None,
+        };
+        let previous_completion = active_completion(&self.view);
         for event in events {
             manual_plan |=
                 event["kind"] == "plan_proposed" && event["payload"]["automatic"] != true;
-            self.view.apply(event);
+            if event["kind"] == "approval_resolved"
+                && let Some(request) = event["payload"]["request"].as_str()
+            {
+                self.retire_decision(&conversation, QueueId::Approval(request.to_owned()));
+            }
+            if event["kind"] == "session_action_result" {
+                // A completion earlier in this page may supply the queued
+                // marker used to associate the persisted result with its card.
+                self.restore_session_action_status();
+            }
+            let previous_question = self.view.interview_question.as_ref().map(|(seq, _)| *seq);
+            if let Some((completion, action)) = self.view.project_event(event) {
+                self.retire_session_action(completion, action);
+            }
+            if let Some(seq) = previous_question
+                && self.view.interview_question.as_ref().map(|(seq, _)| *seq) != Some(seq)
+            {
+                self.retire_decision(&conversation, QueueId::Question(seq));
+            }
+        }
+        self.restore_session_action_status();
+        if let Some(seq) = previous_completion
+            && active_completion(&self.view) != Some(seq)
+        {
+            self.retire_decision(&conversation, QueueId::Completion(seq));
         }
         manual_plan
     }

@@ -68,7 +68,13 @@ pub(super) fn brand(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) -> 
     right
 }
 
-pub(super) fn direction(frame: &mut Frame, area: Rect, target: &str, theme: &Theme) {
+pub(super) fn direction(
+    frame: &mut Frame,
+    area: Rect,
+    target: &str,
+    failure: Option<&str>,
+    theme: &Theme,
+) {
     if area.is_empty() {
         return;
     }
@@ -81,13 +87,21 @@ pub(super) fn direction(frame: &mut Frame, area: Rect, target: &str, theme: &The
     } else {
         "Give direction to this task…"
     };
-    let line = Line::from(vec![
-        Span::styled(":  ", theme.accent()),
-        Span::styled(
-            theme.fit(&theme.chrome(label), usize::from(width.saturating_sub(12))),
-            theme.dim(),
-        ),
-    ]);
+    let line = if let Some(failure) = failure {
+        let available = width.saturating_sub(if width >= 24 { 8 } else { 0 });
+        Line::styled(
+            theme.fit(&theme.clean(failure), usize::from(available)),
+            theme.error(),
+        )
+    } else {
+        Line::from(vec![
+            Span::styled(":  ", theme.accent()),
+            Span::styled(
+                theme.fit(&theme.chrome(label), usize::from(width.saturating_sub(12))),
+                theme.dim(),
+            ),
+        ])
+    };
     frame.render_widget(
         Paragraph::new(line),
         Rect::new(area.x + padding, y, width, 1),

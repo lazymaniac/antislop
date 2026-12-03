@@ -6224,9 +6224,9 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
         antislop::lean::daemon::SessionActionKind::CreatePr,
         antislop::lean::daemon::SessionActionKind::MergeWithMain,
     ];
-    let card = || TranscriptCard::Completion {
+    let card = |seq| TranscriptCard::Completion {
         sent_at: None,
-        seq: 3,
+        seq,
         branch: Some("antislop/session/example".into()),
         summary: "Implemented the completion card".into(),
         actions: kinds
@@ -6240,7 +6240,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
         // Each key answers the session's live completion card, and continuing
         // the session withdraws the card it was sent on, so every key runs
         // against a session that has just completed.
-        app.view.cards.push(card());
+        app.view.cards.push(card(index as u64 + 3));
         app.key(KeyEvent::new(
             KeyCode::Char(char::from(b'1' + index as u8)),
             KeyModifiers::NONE,
@@ -6285,6 +6285,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
                 conversation: ref updated_conversation,
                 action: updated_action,
                 result: antislop::lean::daemon::SessionActionResult::Succeeded { .. },
+                ..
             } if updated_conversation == conversation && updated_action == kind
         ));
         app.apply_update(update);

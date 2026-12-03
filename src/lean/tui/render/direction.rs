@@ -509,6 +509,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             } else {
                 "task"
             },
+            head.and_then(|head| head.failure.as_deref()),
             theme,
         );
         app.chrome_keys

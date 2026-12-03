@@ -1,7 +1,7 @@
 //! Clicking the dock's queue head: the first click raises an option, and only
 //! a click on the option the dock highlights posts an answer.
 use super::*;
-use crate::lean::tui::decision_queue::{Answer, QueueId, Submit};
+use crate::lean::tui::decision_queue::{QueueId, Submit};
 use crate::lean::tui::render::direction::Action;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
@@ -63,7 +63,7 @@ fn a_second_confirm_must_not_post_a_second_answer() {
     else {
         panic!("the confirm started a submit");
     };
-    assert_eq!(answer, Answer::Choice("allow".into()));
+    assert_eq!(answer, "allow");
 
     // Nothing has confirmed that first answer, and an approval stays queued
     // until the daemon resolves it, so the dock paints the very same confirm
@@ -76,7 +76,7 @@ fn a_second_confirm_must_not_post_a_second_answer() {
         app.submission(&head),
         Submit::Sending {
             operation_id: operation_id.clone(),
-            answer: Answer::Choice("allow".into()),
+            answer: "allow".into(),
         },
         "a click while an answer is owed kept the operation it is pinned to"
     );
@@ -97,7 +97,7 @@ fn a_second_confirm_must_not_post_a_second_answer() {
         app.submission(&head),
         Submit::Accepted {
             operation_id,
-            answer: Answer::Choice("allow".into()),
+            answer: "allow".into(),
         },
         "a click after the daemon accepted the answer sent no second one"
     );
@@ -108,6 +108,103 @@ fn a_second_confirm_must_not_post_a_second_answer() {
         Submit::Idle,
         "the decision behind the head was never touched"
     );
+}
+
+#[test]
+fn raising_a_different_option_after_a_failure_posts_the_raised_choice() {
+    check_approval_choice_after_refusal(false);
+}
+
+#[test]
+fn raising_a_different_option_while_sending_posts_it_after_a_failure() {
+    check_approval_choice_after_refusal(true);
+}
+
+fn check_approval_choice_after_refusal(raise_while_sending: bool) {
+    let mut app = App::test_app();
+    for event in approvals() {
+        app.view.apply(&event);
+    }
+    let head = QueueId::Approval("early".into());
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let area = terminal.get_frame().area();
+
+    let confirm = row_for(&app, Action::Answer(0));
+    click(&mut app, area, confirm);
+    let Submit::Sending {
+        operation_id,
+        answer,
+    } = app.submission(&head)
+    else {
+        panic!("the confirm started a submit");
+    };
+    assert_eq!(answer, "allow");
+
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let area = terminal.get_frame().area();
+    if raise_while_sending {
+        let raise = row_for(&app, Action::Highlight(1));
+        click(&mut app, area, raise);
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let confirm = row_for(&app, Action::Answer(1));
+        click(&mut app, area, confirm);
+        assert_eq!(
+            app.submission(&head).operation(),
+            Some(operation_id.as_str()),
+            "confirming while Allow was sending started another operation"
+        );
+    }
+
+    app.apply_update(Update::ApprovalResult {
+        conversation: app.conversation.clone(),
+        request: "early".into(),
+        operation_id,
+        result: Err("the daemon refused the answer".into()),
+    });
+    assert_eq!(
+        app.submission(&head).error(),
+        Some("the daemon refused the answer"),
+        "the failure the dock has to show did not reach it"
+    );
+
+    if !raise_while_sending {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let raise = row_for(&app, Action::Highlight(1));
+        click(&mut app, area, raise);
+    }
+    assert!(
+        !matches!(app.submission(&head), Submit::Sending { .. }),
+        "raising an option with a click is not a send"
+    );
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let area = terminal.get_frame().area();
+    let screen = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(
+        screen.contains("> Deny"),
+        "the click did not move the highlight the dock paints: {screen:?}"
+    );
+
+    // The row in front of the user is the confirm for Deny, so Deny is what
+    // has to go out: the answer that failed belonged to Allow.
+    let confirm = row_for(&app, Action::Answer(1));
+    click(&mut app, area, confirm);
+    let retry = app.submission(&head);
+    let Submit::Sending { answer, .. } = &retry else {
+        panic!("the confirm of the raised option posted nothing");
+    };
+    assert_eq!(
+        answer, "deny",
+        "the dock highlighted Deny but the click posted the answer that failed"
+    );
+    click(&mut app, area, confirm);
+    assert_eq!(app.submission(&head), retry);
 }
 
 #[test]
@@ -148,11 +245,7 @@ fn first_click_raises_a_queued_option_and_the_second_confirms() {
     let Submit::Sending { answer, .. } = app.submission(&head) else {
         panic!("the second click started a submit");
     };
-    assert_eq!(
-        answer,
-        Answer::Choice("deny".into()),
-        "the confirm posts the option it raised"
-    );
+    assert_eq!(answer, "deny", "the confirm posts the option it raised");
     // The decision behind the head is untouched and still waits its turn.
     assert_eq!(
         app.submission(&QueueId::Approval("late".into())),

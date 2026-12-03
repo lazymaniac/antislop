@@ -160,8 +160,7 @@ pub struct App {
     pub(super) unblock: Option<unblock::Unblock>,
     pub(super) recovery_consent: Option<consent::RecoveryConsent>,
     /// How far sending each queued decision's answer has gotten, keyed by
-    /// conversation and queue item so a failure survives a conversation switch
-    /// and a retry repeats the pinned answer.
+    /// conversation and queue item so a failure survives a conversation switch.
     pub(super) decision_submissions: std::collections::HashMap<
         (String, super::decision_queue::QueueId),
         super::decision_queue::Submit,
@@ -172,21 +171,11 @@ pub struct App {
     /// it survives a view rebuild, and a decision leaving the queue drops it.
     pub(super) raised_options:
         std::collections::HashMap<(String, super::decision_queue::QueueId), usize>,
-    /// What this frontend told the user about each conversation's current
-    /// session completion, keyed by that completion's arrival sequence:
-    /// choosing an action and the outcome of a request that failed before it
-    /// became a daemon event are known only here, so they survive a
-    /// conversation switch and a view rebuilt from the event stream. A record
-    /// for an older completion is dropped rather than shown on a newer one.
-    pub(super) session_action_status: std::collections::HashMap<
+    /// Session action attempts and their RPC results, keyed by conversation
+    /// and completion sequence, until history supplies the action outcome.
+    pub(super) session_action_submissions: std::collections::HashMap<
         String,
-        (
-            u64,
-            Vec<(
-                crate::lean::daemon::SessionActionKind,
-                crate::lean::daemon::SessionActionResult,
-            )>,
-        ),
+        std::collections::HashMap<u64, Vec<super::decision_queue::SessionActionSubmission>>,
     >,
     /// The graph filter menu, while it is open.
     pub(super) graph_filters: Option<super::graph_filters::FilterMenu>,
@@ -330,7 +319,7 @@ macro_rules! initial_app {
             recovery_consent: None,
             decision_submissions: Default::default(),
             raised_options: Default::default(),
-            session_action_status: Default::default(),
+            session_action_submissions: Default::default(),
             graph_filters: None,
             flow_editor: None,
             graph_link_source: None,

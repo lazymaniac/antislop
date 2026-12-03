@@ -13,6 +13,8 @@ pub enum Update {
     },
     SessionAction {
         conversation: String,
+        completion: u64,
+        operation_id: String,
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
     },

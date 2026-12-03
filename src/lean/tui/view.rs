@@ -314,22 +314,14 @@ pub fn dim() -> Style {
 }
 
 impl View {
-    /// Record what the daemon said about one completion action on the card
-    /// `target` names, and say whether the transcript held that card.
-    ///
-    /// The card is deliberately not always `View::active_completion`: taking
-    /// an action makes the daemon post a message on the user's behalf, and a
-    /// card the user has written to is no longer offered for a choice even
-    /// though its result is still on the way. A caller that kept its own
-    /// record of the action uses the answer to drop it rather than keep
-    /// repeating a result no card is waiting for.
+    /// Update the action outcome on the completion identified by `target`,
+    /// including cards that have left the decision queue.
     pub fn set_session_action_result(
         &mut self,
         target: CompletionTarget,
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
     ) -> bool {
-        use crate::lean::daemon::SessionActionResult::{Failed, MissingInputs, Queued, Succeeded};
         let Some(index) = self.completion_target_index(&target) else {
             return false;
         };
@@ -342,28 +334,16 @@ impl View {
         else {
             return false;
         };
-        *selected = actions
-            .iter()
-            .position(|entry| entry.kind == action)
-            .unwrap_or(*selected);
-        let reported = |entry: &CompletionActionState| {
-            matches!(
-                entry.result,
-                Some(Succeeded { .. } | Failed { .. } | MissingInputs { .. })
-            )
+        let Some(index) = actions.iter().position(|entry| entry.kind == action) else {
+            return false;
         };
-        // A late "queued" reply cannot undo an outcome the card reported, and
-        // must not rewrite the summary of what it reported.
-        if matches!(result, Queued { .. })
-            && actions
-                .iter()
-                .any(|entry| entry.kind == action && reported(entry))
-        {
+        let entry = &mut actions[index];
+        if entry.result.as_ref() == Some(&result) {
             return true;
         }
-        if let Some(entry) = actions.iter_mut().find(|entry| entry.kind == action) {
-            entry.result = Some(result.clone());
-        }
+        *selected = index;
+        entry.result = Some(result.clone());
+        use crate::lean::daemon::SessionActionResult::{Failed, MissingInputs, Queued, Succeeded};
         *latest_result = Some(match result {
             Queued { .. } => "Action queued for the existing session orchestrator.".into(),
             Succeeded { summary } => summary,
@@ -374,8 +354,15 @@ impl View {
     }
 
     pub fn apply(&mut self, event: &Value) {
+        self.project_event(event);
+    }
+
+    pub(super) fn project_event(
+        &mut self,
+        event: &Value,
+    ) -> Option<(u64, crate::lean::daemon::SessionActionKind)> {
         self.session_time.observe(event);
-        projection::apply(self, event);
+        projection::apply(self, event)
     }
 
     /// Returns the active rigor/team template, defaulting to the runtime's `Feature` team.

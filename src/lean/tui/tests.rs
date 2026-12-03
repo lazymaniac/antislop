@@ -571,7 +571,7 @@ fn result_for_test(state: &std::path::Path) -> document::Document {
     result.finish().unwrap()
 }
 
-fn terminal_text(terminal: &Terminal<TestBackend>) -> String {
+pub(super) fn terminal_text(terminal: &Terminal<TestBackend>) -> String {
     terminal
         .backend()
         .buffer()
@@ -2015,10 +2015,7 @@ fn a_decision_nobody_answered_stays_queued_and_enter_answers_it() {
         "the head refused its own confirm"
     );
     match app.submission(&dialog) {
-        decision_queue::Submit::Sending {
-            answer: decision_queue::Answer::Choice(choice),
-            ..
-        } => assert_eq!(choice, "allow"),
+        decision_queue::Submit::Sending { answer: choice, .. } => assert_eq!(choice, "allow"),
         other => panic!("the head's confirm posted nothing: {other:?}"),
     }
 }
@@ -3979,33 +3976,30 @@ fn completion_actions_expire_when_work_continues_and_return_for_the_next_complet
             terminal.draw(|frame| app.draw(frame)).unwrap();
             assert!(head_shown(&terminal));
             let previous = workbench_summary::project(&app.view, "conversation");
-            match resumed_by {
-                "acknowledgement" => {
-                    app.view.set_session_action_result(
-                        view::CompletionTarget::Sequence(1),
-                        SessionActionKind::ContinueWork,
-                        SessionActionResult::Queued { message: 0 },
-                    );
-                    terminal.draw(|frame| app.draw(frame)).unwrap();
-                    assert!(head_shown(&terminal));
-                    app.apply_update(Update::SessionAction {
-                        conversation: app.conversation.clone(),
-                        action: SessionActionKind::ContinueWork,
-                        result: SessionActionResult::Queued { message: 7 },
-                    });
-                }
-                "replay" => {
-                    app.view.apply(&serde_json::json!({"seq":2,"kind":"message","payload":{"author":"user","text":"Continue work in this session","seq":7}}));
-                    app.view.apply(&serde_json::json!({"seq":3,"turn_id":"continued","kind":"turn_started","payload":{"role":"orchestrator"}}));
-                    app.view.apply(&serde_json::json!({"seq":4,"turn_id":"continued","kind":"turn_finished","payload":{"role":"orchestrator","status":"done"}}));
-                }
-                _ => app.apply_update(Update::SessionAction {
+            if resumed_by == "replay" {
+                app.view.apply(&serde_json::json!({"seq":2,"kind":"message","payload":{"author":"user","text":"Continue work in this session","seq":7}}));
+                app.view.apply(&serde_json::json!({"seq":3,"turn_id":"continued","kind":"turn_started","payload":{"role":"orchestrator"}}));
+                app.view.apply(&serde_json::json!({"seq":4,"turn_id":"continued","kind":"turn_finished","payload":{"role":"orchestrator","status":"done"}}));
+            } else {
+                assert!(app.select_session_action(0));
+                terminal.draw(|frame| app.draw(frame)).unwrap();
+                assert!(head_shown(&terminal));
+                let operation_id = app.session_action_submissions[&app.conversation][&1][0]
+                    .operation_id
+                    .clone();
+                app.apply_update(Update::SessionAction {
                     conversation: app.conversation.clone(),
+                    completion: 1,
+                    operation_id,
                     action: SessionActionKind::ContinueWork,
-                    result: SessionActionResult::Failed {
-                        details: "socket disconnected".into(),
+                    result: if resumed_by == "acknowledgement" {
+                        SessionActionResult::Queued { message: 7 }
+                    } else {
+                        SessionActionResult::Failed {
+                            details: "socket disconnected".into(),
+                        }
                     },
-                }),
+                });
             }
             terminal.draw(|frame| app.draw(frame)).unwrap();
             if resumed_by == "failure" {

@@ -68,12 +68,12 @@ fn enter_reaches_exactly_one_consumer() {
         app.enhanced_keyboard = enhanced;
         assert_eq!(
             app.decision_queue().first().map(|head| head.id.clone()),
-            Some(decision_queue::QueueId::Completion),
+            Some(decision_queue::QueueId::Completion(9)),
             "the completion never reached the head of the queue"
         );
         assert!(app.key(key_press(KeyCode::Char('2'))));
         assert_eq!(
-            raised(&app, &decision_queue::QueueId::Completion),
+            raised(&app, &decision_queue::QueueId::Completion(9)),
             1,
             "the completion head did not raise the action its digit named"
         );
@@ -261,7 +261,7 @@ fn enter_reaches_exactly_one_consumer() {
 #[test]
 fn a_digit_behind_the_head_is_text_and_not_an_action() {
     let mut app = chat_app_with_a_queued_completion();
-    let completion = decision_queue::QueueId::Completion;
+    let completion = decision_queue::QueueId::Completion(9);
     // A dialog queued ahead of it, which is what makes the completion second.
     app.view.apply(&serde_json::json!({
         "seq": 3,

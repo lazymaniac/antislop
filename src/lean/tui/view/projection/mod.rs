@@ -9,7 +9,10 @@ mod plan;
 mod reviews;
 mod tasks;
 
-pub(super) fn apply(view: &mut View, event: &Value) {
+pub(super) fn apply(
+    view: &mut View,
+    event: &Value,
+) -> Option<(u64, crate::lean::daemon::SessionActionKind)> {
     view.event_created_ms = event["created_ms"].as_i64();
     view.layout_revision = view.layout_revision.wrapping_add(1);
     view.after = event["seq"].as_u64().unwrap_or(view.after);
@@ -18,7 +21,10 @@ pub(super) fn apply(view: &mut View, event: &Value) {
     let key = view.roles.get(turn).cloned().unwrap_or_default();
     let kind = event["kind"].as_str().unwrap_or_default();
     if !event_is_visible(kind, payload, &key) {
-        return;
+        return None;
+    }
+    if kind == "session_action_result" {
+        return conversation::on_session_action_result(view, payload);
     }
     let handler = if kind == "message" && payload["internal"] == true {
         Some(conversation::on_message as Handler)
@@ -33,6 +39,7 @@ pub(super) fn apply(view: &mut View, event: &Value) {
     if let Some(handler) = handler {
         handler(view, event, payload, key, turn);
     }
+    None
 }
 
 /// Arrival key of the event being projected: the sequence the daemon assigned.
@@ -62,10 +69,6 @@ const HANDLERS: &[(&str, Handler)] = &[
     ("interview_question", conversation::on_interview_question),
     ("session_started", conversation::on_session_started),
     ("session_completed", conversation::on_session_completed),
-    (
-        "session_action_result",
-        conversation::on_session_action_result,
-    ),
     ("session_finalizing", conversation::on_session_finalizing),
     ("session_cleanup_pending", reviews::on_notice),
     ("team_selected", conversation::on_team_selected),

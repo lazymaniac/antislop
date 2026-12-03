@@ -347,37 +347,27 @@ pub(super) fn on_session_completed(
 
 pub(super) fn on_session_action_result(
     view: &mut View,
-    _event: &Value,
     payload: &Value,
-    _key: String,
-    _turn: &str,
-) {
+) -> Option<(u64, crate::lean::daemon::SessionActionKind)> {
     let result_value = payload.get("result").unwrap_or(payload);
     let result =
         serde_json::from_value::<crate::lean::daemon::SessionActionResult>(result_value.clone())
             .unwrap_or_else(|error| crate::lean::daemon::SessionActionResult::Failed {
                 details: format!("Invalid session_action_result {result_value}: {error}"),
             });
-    let action = payload.get("action").and_then(|value| {
-        serde_json::from_value::<crate::lean::daemon::SessionActionKind>(value.clone()).ok()
-    });
-    // One rule picks the completion card the result belongs to, so an answer
-    // reaches the card that asked for it even after the message the action
-    // itself posted retired that card from the queue. An event that named no
-    // action is read from that card's own cursor.
-    let target = CompletionTarget::Awaiting(
-        action.unwrap_or(crate::lean::daemon::SessionActionKind::CreatePr),
-    );
-    let Some(TranscriptCard::Completion {
-        actions, selected, ..
-    }) = view.completion_for(&target)
-    else {
-        return;
-    };
-    let action = action
-        .or_else(|| actions.get(*selected).map(|entry| entry.kind))
+    // The PR tool persists a flat result without an action field. Its
+    // identity is independent of which option the user currently highlights.
+    let action = payload
+        .get("action")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
         .unwrap_or(crate::lean::daemon::SessionActionKind::CreatePr);
-    view.set_session_action_result(target, action, result);
+    let completion = view.completion_seq(&CompletionTarget::Awaiting(action))?;
+    let terminal = !matches!(
+        result,
+        crate::lean::daemon::SessionActionResult::Queued { .. }
+    );
+    view.set_session_action_result(CompletionTarget::Sequence(completion), action, result);
+    terminal.then_some((completion, action))
 }
 
 pub(super) fn on_session_finalizing(
