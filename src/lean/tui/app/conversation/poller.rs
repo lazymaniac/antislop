@@ -37,21 +37,22 @@ impl Poller {
                 wait_ms: cursor.wait_ms,
             },
         ));
-        let update = self.make_update(result, cursor);
-        !self.stop.load(Ordering::SeqCst) && self.updates.send(update).is_ok()
+        self.make_updates(result, cursor)
+            .into_iter()
+            .all(|update| !self.stop.load(Ordering::SeqCst) && self.updates.send(update).is_ok())
     }
 
-    fn make_update(&self, result: Result<Value>, cursor: &mut HistoryCursor) -> Update {
+    fn make_updates(&self, result: Result<Value>, cursor: &mut HistoryCursor) -> Vec<Update> {
         match result {
-            Ok(reply) => self.event_update(reply, cursor),
+            Ok(reply) => self.event_updates(reply, cursor),
             Err(error) => {
                 std::thread::sleep(Duration::from_secs(1));
-                Update::Notice(format!("daemon is not responding: {error}"))
+                vec![Update::Notice(format!("daemon is not responding: {error}"))]
             }
         }
     }
 
-    fn event_update(&self, reply: Value, cursor: &mut HistoryCursor) -> Update {
+    fn event_updates(&self, reply: Value, cursor: &mut HistoryCursor) -> Vec<Update> {
         let events = reply["events"].as_array().cloned().unwrap_or_default();
         if let Some(last) = events.last() {
             cursor.after = last["seq"].as_u64().unwrap_or(cursor.after);
@@ -65,6 +66,7 @@ impl Poller {
         } else {
             latest_seq
         };
+        let advertised_more = latest_seq > cursor.latest_seq && latest_seq > cursor.after;
         cursor.latest_seq = cursor.latest_seq.max(latest_seq);
         let history_pending = has_more || cursor.after < cursor.latest_seq;
         cursor.wait_ms = if events.is_empty() && !history_pending {
@@ -72,14 +74,23 @@ impl Poller {
         } else {
             0
         };
-        Update::Events {
+        let mut updates = Vec::with_capacity(2);
+        if advertised_more {
+            updates.push(Update::HistoryBound {
+                conversation: self.conversation.clone(),
+                generation: self.generation,
+                through: cursor.latest_seq,
+            });
+        }
+        updates.push(Update::Events {
             conversation: self.conversation.clone(),
             generation: self.generation,
             events,
             history_pending,
             idle: reply["idle"] == true,
             observer: reply["observer"] == true,
-        }
+        });
+        updates
     }
 }
 
@@ -101,6 +112,11 @@ mod tests {
             stop: app.stop_poller.clone(),
         };
         let completion = |seq| json!({"seq": seq, "kind": "session_completed", "payload": {"summary": "Finished"}});
+        let apply = |app: &mut App, replay: &Poller, reply, cursor: &mut HistoryCursor| {
+            for update in replay.event_updates(reply, cursor) {
+                app.apply_update(update);
+            }
+        };
         let confirm = |app: &mut App| {
             for code in [event::KeyCode::Char('2'), event::KeyCode::Enter] {
                 assert!(app.key(event::KeyEvent::new(code, event::KeyModifiers::NONE)));
@@ -108,10 +124,13 @@ mod tests {
         };
         let mut cursor = HistoryCursor::default();
         app.set_focus(Focus::Chat);
-        app.apply_update(poller(&app).event_update(
+        let initial = poller(&app);
+        apply(
+            &mut app,
+            &initial,
             json!({"events": [completion(4)], "has_more": false, "latest_seq": 4}),
             &mut cursor,
-        ));
+        );
         confirm(&mut app);
         let operation_id = app.session_action_submissions[&conversation][&4][0]
             .operation_id
@@ -133,10 +152,12 @@ mod tests {
         app.set_focus(Focus::Chat);
         let mut replay = poller(&app);
         cursor = HistoryCursor::default();
-        app.apply_update(replay.event_update(
+        apply(
+            &mut app,
+            &replay,
             json!({"events": [completion(4)], "has_more": true}),
             &mut cursor,
-        ));
+        );
         confirm(&mut app);
         let saved = &app.session_action_submissions[&conversation][&4][0];
         assert_eq!(
@@ -149,10 +170,10 @@ mod tests {
         // or the exact sequence once it is known.
         for reply in [
             json!({"events": [], "has_more": false}),
-            json!({"events": [], "has_more": false, "latest_seq": 7}),
+            json!({"events": [], "has_more": false, "latest_seq": 9}),
             json!({"events": []}),
         ] {
-            app.apply_update(replay.event_update(reply, &mut cursor));
+            apply(&mut app, &replay, reply, &mut cursor);
             confirm(&mut app);
             assert_eq!(
                 app.session_action_submissions[&conversation][&4][0].operation_id,
@@ -168,20 +189,33 @@ mod tests {
         app.set_focus(Focus::Chat);
         replay = poller(&app);
         cursor = HistoryCursor::default();
-        app.apply_update(replay.event_update(
+        apply(
+            &mut app,
+            &replay,
             json!({"events": [completion(4)], "has_more": false}),
             &mut cursor,
-        ));
+        );
         confirm(&mut app);
         assert_eq!(
             app.session_action_submissions[&conversation][&4][0].operation_id, operation_id,
             "reopening the conversation forgot the advertised history"
         );
 
-        app.apply_update(replay.event_update(
+        apply(
+            &mut app,
+            &replay,
             json!({"events": [completion(7)], "has_more": false, "latest_seq": 7}),
             &mut cursor,
-        ));
+        );
+        confirm(&mut app);
+        assert!(!app.session_action_submissions[&conversation].contains_key(&7));
+
+        apply(
+            &mut app,
+            &replay,
+            json!({"events": [{"seq": 9, "kind": "notice", "payload": {"text": "Caught up"}}]}),
+            &mut cursor,
+        );
         confirm(&mut app);
         assert_eq!(
             app.session_action_submissions[&conversation][&4][0].operation_id,

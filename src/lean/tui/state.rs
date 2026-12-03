@@ -177,6 +177,11 @@ pub struct App {
         String,
         std::collections::HashMap<u64, Vec<super::decision_queue::SessionActionSubmission>>,
     >,
+    /// Origin of acknowledged requests, retained when the view is replayed.
+    pub(super) session_action_acknowledgements: std::collections::HashMap<
+        String,
+        std::collections::HashMap<u64, super::decision_queue::SessionActionReceipt>,
+    >,
     /// The graph filter menu, while it is open.
     pub(super) graph_filters: Option<super::graph_filters::FilterMenu>,
     /// Direct DAG flow editor for in-place task contract and dependency edits.
@@ -320,6 +325,7 @@ macro_rules! initial_app {
             decision_submissions: Default::default(),
             raised_options: Default::default(),
             session_action_submissions: Default::default(),
+            session_action_acknowledgements: Default::default(),
             graph_filters: None,
             flow_editor: None,
             graph_link_source: None,

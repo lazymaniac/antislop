@@ -52,7 +52,7 @@ pub(super) fn on_turn_started(
     ) && let Some(completion) = view.latest_completion
         && !turn.is_empty()
     {
-        view.legacy_pr_turn = view
+        view.untagged_pr_turn = view
             .session_action_origins
             .contains_key(&SessionActionKind::CreatePr)
             .then(|| turn.to_owned());
@@ -60,7 +60,6 @@ pub(super) fn on_turn_started(
             turn.to_owned(),
             SessionActionTurn {
                 completion,
-                started_at: view.after,
                 requests: view.session_action_origins.clone(),
             },
         );
@@ -155,19 +154,22 @@ pub(super) fn on_turn_finished(
 }
 
 fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn: &str) {
-    if payload["status"] != "cancelled" && view.legacy_pr_turn.as_deref() == Some(turn) {
-        view.legacy_pr_turn = None;
+    if payload["status"] != "cancelled" && view.untagged_pr_turn.as_deref() == Some(turn) {
+        view.untagged_pr_turn = None;
     }
-    if key == ORCHESTRATOR
+    if matches!(key, ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR)
         && matches!(
             payload["status"].as_str(),
             Some("cancelled" | "interrupted")
         )
         && let Some(work) = view.session_action_turns.get(turn)
     {
-        // A request appended during this turn belongs to later work.
-        view.session_action_origins
-            .retain(|_, origin| origin.requested_at > work.started_at);
+        // Expire only the requests observed by the interrupted turn.
+        view.session_action_origins.retain(|action, origin| {
+            work.requests
+                .get(action)
+                .is_none_or(|started| started.message != origin.message)
+        });
     }
 }
 

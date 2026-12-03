@@ -213,6 +213,7 @@ impl App {
                 self.raised_options
                     .retain(|(owner, _), _| owner != &selected.id);
                 self.session_action_submissions.remove(&selected.id);
+                self.session_action_acknowledgements.remove(&selected.id);
                 self.deleted_conversations.insert((
                     std::path::PathBuf::from(&selected.project),
                     selected.id.clone(),

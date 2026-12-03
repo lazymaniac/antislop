@@ -31,7 +31,8 @@ impl View {
             match card {
                 TranscriptCard::Message(message)
                     if message.kind == "user"
-                        && matches!(message.state.as_str(), "sent" | "delivered" | "answered") =>
+                        && matches!(message.state.as_str(), "sent" | "delivered" | "answered")
+                        && !self.nonblocking_action_messages.contains(&message.id) =>
                 {
                     return None;
                 }

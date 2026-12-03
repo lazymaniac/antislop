@@ -28,6 +28,7 @@ pub use presentation::{
     session_action_words, status_label, target_name, truncate, wrap,
 };
 pub(super) use presentation::{bounded_coverage, bounded_landing};
+pub(super) use projection::session_action_message;
 
 pub const MIN_TERM_WIDTH: u16 = 12;
 pub const MIN_TERM_HEIGHT: u16 = 5;
@@ -70,15 +71,36 @@ pub struct CompletionActionState {
 
 #[derive(Debug, Clone, Copy)]
 struct SessionActionOrigin {
-    completion: u64,
+    completion: Option<u64>,
     requested_at: u64,
+    message: u64,
 }
 
 #[derive(Debug)]
 struct SessionActionTurn {
     completion: u64,
-    started_at: u64,
     requests: HashMap<crate::lean::daemon::SessionActionKind, SessionActionOrigin>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ActionMessageOrigin {
+    Latest,
+    Completion(u64),
+    Unconfirmed,
+}
+
+pub(super) struct SessionActionSettlement {
+    pub completion: u64,
+    pub action: crate::lean::daemon::SessionActionKind,
+    pub requested_at: u64,
+    pub message: Option<u64>,
+}
+
+#[derive(Debug)]
+struct DeferredActionMessage {
+    action: crate::lean::daemon::SessionActionKind,
+    requested_at: u64,
+    outcome: Option<(u64, crate::lean::daemon::SessionActionResult)>,
 }
 
 /// A completion card in the projected transcript.
@@ -266,12 +288,19 @@ pub struct View {
     latest_completion: Option<u64>,
     /// Originating completion of the latest persisted request for each action.
     session_action_origins: HashMap<crate::lean::daemon::SessionActionKind, SessionActionOrigin>,
+    /// Requests whose origin cannot be determined until their RPC is acknowledged.
+    deferred_action_messages: HashMap<u64, DeferredActionMessage>,
+    /// Completions confirmed after an ambiguous message entered history.
+    resolved_action_messages: HashMap<u64, u64>,
+    /// User messages for a historical card or whose origin is still unknown.
+    nonblocking_action_messages: std::collections::HashSet<String>,
     /// Completion and requests seen when an orchestrator turn began.
     session_action_turns: HashMap<String, SessionActionTurn>,
-    /// PR results from old daemons can arrive without a turn id, even after cancellation.
-    legacy_pr_turn: Option<String>,
+    /// PR results carry no turn id and may arrive even after cancellation.
+    untagged_pr_turn: Option<String>,
     /// Sequence of the latest persisted action result on each completion.
     session_action_result_seqs: HashMap<u64, u64>,
+    persisted_action_seqs: HashMap<(u64, crate::lean::daemon::SessionActionKind), u64>,
     pub comment_scopes: HashMap<u64, (Option<u64>, Option<String>)>,
     /// Local projection revision; repeated frames do not rebuild graph layout.
     pub layout_revision: u64,
@@ -343,7 +372,7 @@ impl View {
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
     ) -> bool {
-        self.update_session_action_result(target, action, result, None)
+        self.update_session_action_result(target, action, result, self.after, true)
     }
 
     pub(super) fn set_local_session_action_result(
@@ -357,7 +386,24 @@ impl View {
             CompletionTarget::Sequence(completion),
             action,
             result,
-            Some(submitted_after),
+            submitted_after,
+            false,
+        );
+    }
+
+    fn record_session_action_result(
+        &mut self,
+        completion: u64,
+        action: crate::lean::daemon::SessionActionKind,
+        result: crate::lean::daemon::SessionActionResult,
+        at: u64,
+    ) {
+        self.update_session_action_result(
+            CompletionTarget::Sequence(completion),
+            action,
+            result,
+            at,
+            true,
         );
     }
 
@@ -366,7 +412,8 @@ impl View {
         target: CompletionTarget,
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
-        submitted_after: Option<u64>,
+        at: u64,
+        persisted: bool,
     ) -> bool {
         let Some(index) = self.completion_target_index(&target) else {
             return false;
@@ -385,22 +432,25 @@ impl View {
             return false;
         };
         let entry = &mut actions[index];
-        if submitted_after.is_some() && entry.result.as_ref() == Some(&result) {
+        let persisted_at = self.persisted_action_seqs.get(&(*seq, action)).copied();
+        if persisted_at.is_some_and(|seq| seq > at)
+            || (!persisted && entry.result.as_ref() == Some(&result))
+        {
             return true;
         }
-        // A replayed local result still belongs on its action row. The card's
-        // summary and default selection follow the newer persisted outcome.
-        let update_summary = match submitted_after {
-            Some(after) => self
-                .session_action_result_seqs
-                .get(seq)
-                .is_none_or(|persisted| *persisted <= after),
-            None => {
-                self.session_action_result_seqs.insert(*seq, self.after);
-                true
+        if persisted {
+            self.persisted_action_seqs.insert((*seq, action), at);
+        }
+        // A result for another action can update its own row without
+        // replacing the card summary from later persisted history.
+        if self
+            .session_action_result_seqs
+            .get(seq)
+            .is_none_or(|seq| *seq <= at)
+        {
+            if persisted {
+                self.session_action_result_seqs.insert(*seq, at);
             }
-        };
-        if update_summary {
             *selected = index;
             use crate::lean::daemon::SessionActionResult::{
                 Failed, MissingInputs, Queued, Succeeded,
@@ -417,15 +467,16 @@ impl View {
     }
 
     pub fn apply(&mut self, event: &Value) {
-        self.project_event(event);
+        self.project_event(event, ActionMessageOrigin::Latest);
     }
 
     pub(super) fn project_event(
         &mut self,
         event: &Value,
-    ) -> Option<(u64, crate::lean::daemon::SessionActionKind)> {
+        action_origin: ActionMessageOrigin,
+    ) -> Option<SessionActionSettlement> {
         self.session_time.observe(event);
-        projection::apply(self, event)
+        projection::apply(self, event, action_origin)
     }
 
     /// Returns the active rigor/team template, defaulting to the runtime's `Feature` team.

@@ -77,6 +77,11 @@ pub enum Update {
         idle: bool,
         observer: bool,
     },
+    HistoryBound {
+        conversation: String,
+        generation: u64,
+        through: u64,
+    },
     Conversation(String),
     ConversationCreated {
         project: std::path::PathBuf,

@@ -150,12 +150,13 @@ pub(super) fn on_transcript_message(
     view: &mut View,
     event: &Value,
     payload: &Value,
-) -> Option<(u64, SessionActionKind)> {
+    action_origin: ActionMessageOrigin,
+) -> Option<SessionActionSettlement> {
     match payload["author"].as_str().unwrap_or_default() {
         // Shown by their `comment` and `code_review` events.
         "user" if message_text(payload).starts_with(crate::lean::COMMENT_PREFIX) => {}
         "code-review" => {}
-        "user" => return record_user_message(view, event, payload),
+        "user" => return record_user_message(view, event, payload, action_origin),
         "runtime" => record_runtime_message(view),
         ORCHESTRATOR if view.workflow_phase.as_deref() == Some("planning") => {}
         ORCHESTRATOR => record_agent_message(view, event, ORCHESTRATOR, payload),
@@ -172,35 +173,25 @@ fn record_user_message(
     view: &mut View,
     event: &Value,
     payload: &Value,
-) -> Option<(u64, SessionActionKind)> {
+    hint: ActionMessageOrigin,
+) -> Option<SessionActionSettlement> {
     let text = message_text(payload);
     update_user_message_state(view, payload, &text);
-    view.completion_history_after = view.completion_history_after.max(view.after);
-    let completion = view.latest_completion;
-    if let Some(completion) = completion {
-        // A message after a newer completion starts work from that card. A
-        // prior action can still finish after a completion without a message.
-        view.session_action_origins
-            .retain(|_, origin| origin.completion == completion);
+    let request = session_action_message(payload);
+    let id = format!("m{}", view.after);
+    let from_latest = request.is_none()
+        || match hint {
+            ActionMessageOrigin::Latest => true,
+            ActionMessageOrigin::Completion(seq) => view.latest_completion == Some(seq),
+            ActionMessageOrigin::Unconfirmed => false,
+        };
+    if from_latest {
+        record_completion_continuation(view, request.is_none());
+    } else {
+        view.nonblocking_action_messages.insert(id.clone());
     }
-    // The daemon records a user message before acknowledging a session action.
-    let accepted = SessionActionKind::from_request_text(&text).and_then(|action| {
-        let completion = completion?;
-        view.session_action_origins.insert(
-            action,
-            SessionActionOrigin {
-                completion,
-                requested_at: view.after,
-            },
-        );
-        let message = payload["seq"].as_u64().filter(|seq| *seq > 0)?;
-        view.set_session_action_result(
-            CompletionTarget::Sequence(completion),
-            action,
-            SessionActionResult::Queued { message },
-        );
-        Some((completion, action))
-    });
+    let accepted =
+        request.and_then(|(action, message)| record_action_message(view, hint, action, message));
     let text = if let Some((heading, answer)) = text.split_once('\n')
         && heading
             .strip_prefix("Interview answer (")
@@ -212,7 +203,7 @@ fn record_user_message(
         text
     };
     let message = MessageEntry {
-        id: format!("m{}", view.after),
+        id,
         sent_at: event["created_ms"].as_i64(),
         sender: "You".into(),
         target: "orchestrator".into(),
@@ -222,6 +213,130 @@ fn record_user_message(
     };
     append_user_message(view, message, text);
     accepted
+}
+
+pub(in crate::lean::tui) fn session_action_message(
+    payload: &Value,
+) -> Option<(SessionActionKind, u64)> {
+    if payload["author"] != "user" || payload["internal"] == true {
+        return None;
+    }
+    let message = payload["seq"].as_u64().filter(|seq| *seq > 0)?;
+    let action = SessionActionKind::from_request_text(payload["text"].as_str()?)?;
+    Some((action, message))
+}
+
+fn record_completion_continuation(view: &mut View, ordinary_chat: bool) {
+    view.completion_history_after = view.completion_history_after.max(view.after);
+    if let Some(completion) = view.latest_completion {
+        let resolved = &view.resolved_action_messages;
+        // A new message after a newer completion resumes work from that card.
+        view.session_action_origins.retain(|_, origin| {
+            origin
+                .completion
+                .or_else(|| resolved.get(&origin.message).copied())
+                == Some(completion)
+        });
+        if ordinary_chat
+            && view
+                .untagged_pr_turn
+                .as_ref()
+                .and_then(|turn| view.session_action_turns.get(turn))
+                .is_some_and(|work| work.completion != completion)
+        {
+            view.untagged_pr_turn = None;
+        }
+    }
+}
+
+fn record_action_message(
+    view: &mut View,
+    hint: ActionMessageOrigin,
+    action: SessionActionKind,
+    message: u64,
+) -> Option<SessionActionSettlement> {
+    let completion = match hint {
+        ActionMessageOrigin::Latest => Some(view.latest_completion?),
+        ActionMessageOrigin::Completion(seq) => Some(seq),
+        ActionMessageOrigin::Unconfirmed => None,
+    };
+    let requested_at = view.after;
+    let origin = SessionActionOrigin {
+        completion,
+        requested_at,
+        message,
+    };
+    // Keep a request from the newer card even if an older acknowledgement
+    // enters history while that card is waiting for its own result.
+    let keep_newer = view
+        .session_action_origins
+        .get(&action)
+        .and_then(|prior| view.action_origin_completion(prior))
+        .zip(completion)
+        .is_some_and(|(prior, incoming)| prior > incoming);
+    if !keep_newer {
+        view.session_action_origins.insert(action, origin);
+    }
+    if let Some(completion) = completion {
+        view.record_session_action_result(
+            completion,
+            action,
+            SessionActionResult::Queued { message },
+            requested_at,
+        );
+        Some(SessionActionSettlement {
+            completion,
+            action,
+            requested_at,
+            message: Some(message),
+        })
+    } else {
+        view.deferred_action_messages.insert(
+            message,
+            DeferredActionMessage {
+                action,
+                requested_at,
+                outcome: None,
+            },
+        );
+        None
+    }
+}
+
+impl View {
+    fn action_origin_completion(&self, origin: &SessionActionOrigin) -> Option<u64> {
+        origin
+            .completion
+            .or_else(|| self.resolved_action_messages.get(&origin.message).copied())
+    }
+
+    pub(in crate::lean::tui) fn resolve_action_message(
+        &mut self,
+        completion: u64,
+        action: SessionActionKind,
+        message: u64,
+    ) -> Option<SessionActionSettlement> {
+        let deferred = self.deferred_action_messages.remove(&message)?;
+        debug_assert_eq!(deferred.action, action);
+        self.resolved_action_messages.insert(message, completion);
+        if self.latest_completion == Some(completion) {
+            self.nonblocking_action_messages
+                .remove(&format!("m{}", deferred.requested_at));
+            self.completion_history_after =
+                self.completion_history_after.max(deferred.requested_at);
+        }
+        let (at, result) = deferred.outcome.unwrap_or((
+            deferred.requested_at,
+            SessionActionResult::Queued { message },
+        ));
+        self.record_session_action_result(completion, action, result, at);
+        Some(SessionActionSettlement {
+            completion,
+            action,
+            requested_at: deferred.requested_at,
+            message: Some(message),
+        })
+    }
 }
 
 fn update_user_message_state(view: &mut View, payload: &Value, text: &str) {
@@ -382,7 +497,7 @@ pub(super) fn on_session_action_result(
     view: &mut View,
     payload: &Value,
     turn: &str,
-) -> Option<(u64, SessionActionKind)> {
+) -> Option<SessionActionSettlement> {
     let result_value = payload.get("result").unwrap_or(payload);
     let result = serde_json::from_value::<SessionActionResult>(result_value.clone())
         .unwrap_or_else(|error| SessionActionResult::Failed {
@@ -394,48 +509,56 @@ pub(super) fn on_session_action_result(
         .get("action")
         .and_then(|value| serde_json::from_value(value.clone()).ok())
         .unwrap_or(SessionActionKind::CreatePr);
-    // Older PR events have no turn id. Until another turn starts, a PR
-    // requested in the last cancelled turn can still finish independently.
+    // A flat PR outcome can follow a cancelled PR turn until another turn
+    // starts or ordinary chat resumes work from a newer completion.
     let result_turn = if turn.is_empty() && action == SessionActionKind::CreatePr {
-        view.legacy_pr_turn.as_deref().unwrap_or_default()
+        view.untagged_pr_turn.as_deref().unwrap_or_default()
     } else {
         turn
     };
     let work = view.session_action_turns.get(result_turn);
-    // A persisted request keeps its origin even if the RPC reply is lost.
-    let completion = work
-        .map(|work| {
-            work.requests
-                .get(&action)
-                .map_or(work.completion, |origin| origin.completion)
-        })
-        .or_else(|| {
+    let origin = match work {
+        Some(work) => work.requests.get(&action),
+        None => view.session_action_origins.get(&action),
+    }
+    .copied();
+    let completion = match origin {
+        Some(origin) => view.action_origin_completion(&origin),
+        None => work
+            .map(|work| work.completion)
+            .or(view.latest_completion)
+            .or_else(|| view.completion_seq(&CompletionTarget::Latest)),
+    };
+    let terminal = !matches!(result, SessionActionResult::Queued { .. });
+    let retire_pr_turn = action == SessionActionKind::CreatePr
+        && view.untagged_pr_turn.as_deref() == Some(result_turn);
+    if terminal {
+        if origin.is_some_and(|origin| {
             view.session_action_origins
                 .get(&action)
-                .map(|origin| origin.completion)
-        })
-        .or_else(|| view.completion_seq(&CompletionTarget::Latest))?;
-    let requested_through = work.map_or(view.after, |work| work.started_at);
-    let retire_request = view
-        .session_action_origins
-        .get(&action)
-        .is_some_and(|origin| {
-            origin.completion == completion && origin.requested_at <= requested_through
+                .is_some_and(|current| current.message == origin.message)
+        }) {
+            view.session_action_origins.remove(&action);
+        }
+        if retire_pr_turn {
+            view.untagged_pr_turn = None;
+        }
+    }
+    if let Some(completion) = completion {
+        view.record_session_action_result(completion, action, result, view.after);
+        return terminal.then_some(SessionActionSettlement {
+            completion,
+            action,
+            requested_at: origin.map_or(view.after, |origin| origin.requested_at),
+            message: origin.map(|origin| origin.message),
         });
-    let retire_legacy_pr = action == SessionActionKind::CreatePr
-        && view.legacy_pr_turn.as_deref() == Some(result_turn);
-    let terminal = !matches!(result, SessionActionResult::Queued { .. });
-    view.set_session_action_result(CompletionTarget::Sequence(completion), action, result);
-    if !terminal {
-        return None;
     }
-    if retire_request {
-        view.session_action_origins.remove(&action);
+    if let Some(deferred) =
+        origin.and_then(|origin| view.deferred_action_messages.get_mut(&origin.message))
+    {
+        deferred.outcome = Some((view.after, result));
     }
-    if retire_legacy_pr {
-        view.legacy_pr_turn = None;
-    }
-    Some((completion, action))
+    None
 }
 
 pub(super) fn on_session_finalizing(

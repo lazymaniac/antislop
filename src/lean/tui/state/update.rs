@@ -99,6 +99,16 @@ impl App {
             update @ Update::AgentMessage { .. } => self.apply_agent_message(update),
             update @ Update::Config { .. } => self.apply_config(update),
             update @ Update::Events { .. } => self.apply_events(update),
+            Update::HistoryBound {
+                conversation,
+                generation,
+                through,
+            } => {
+                if conversation == self.conversation && generation == self.generation {
+                    self.view.history_pending_through =
+                        self.view.history_pending_through.max(through);
+                }
+            }
             update @ Update::Conversation { .. } => self.apply_conversation(update),
             update @ Update::ConversationCreated { .. } => self.apply_conversation_created(update),
             update @ Update::ProjectReady { .. } => self.apply_project_ready(update),

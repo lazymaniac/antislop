@@ -16,6 +16,7 @@
 use super::{Focus, NavigationFocus, interview, view};
 use crate::lean::daemon::{SessionActionKind, SessionActionResult};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde_json::Value;
 
 /// Which decision a queue slot or a submit state refers to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -95,6 +96,11 @@ pub(super) struct SessionActionSubmission {
     pub(super) result: Option<SessionActionResult>,
     /// The request may have been accepted even though its reply was lost.
     pub(super) delivery_uncertain: bool,
+}
+
+pub(super) struct SessionActionReceipt {
+    completion: u64,
+    operation_id: String,
 }
 
 /// One decision waiting for the user, with the arrival key that orders it.
@@ -714,9 +720,69 @@ impl super::App {
         };
         submission.result = Some(result.clone());
         submission.delivery_uncertain = delivery_uncertain;
-        if conversation == self.conversation && submission.after <= self.view.after {
+        let after = submission.after;
+        if let SessionActionResult::Queued { message } = result
+            && message > 0
+        {
+            self.session_action_acknowledgements
+                .entry(conversation.clone())
+                .or_default()
+                .insert(
+                    message,
+                    SessionActionReceipt {
+                        completion,
+                        operation_id,
+                    },
+                );
+            if conversation == self.conversation
+                && let Some(settlement) = self
+                    .view
+                    .resolve_action_message(completion, action, message)
+            {
+                self.retire_session_action(settlement);
+                return;
+            }
+        }
+        if conversation == self.conversation && after <= self.view.after {
             self.view
-                .set_local_session_action_result(completion, action, result, submission.after);
+                .set_local_session_action_result(completion, action, result, after);
+        }
+    }
+
+    pub(super) fn action_message_origin(&self, event: &Value) -> view::ActionMessageOrigin {
+        use view::{ActionMessageOrigin, CompletionTarget};
+        if event["kind"] != "message" {
+            return ActionMessageOrigin::Latest;
+        }
+        let Some((action, message)) = view::session_action_message(&event["payload"]) else {
+            return ActionMessageOrigin::Latest;
+        };
+        if let Some(receipt) = self
+            .session_action_acknowledgements
+            .get(&self.conversation)
+            .and_then(|receipts| receipts.get(&message))
+        {
+            return ActionMessageOrigin::Completion(receipt.completion);
+        }
+        let latest = self.view.completion_seq(&CompletionTarget::Latest);
+        let at = event["seq"].as_u64().unwrap_or(self.view.after);
+        let earlier_request_may_match = self
+            .session_action_submissions
+            .get(&self.conversation)
+            .into_iter()
+            .flatten()
+            .any(|(completion, submissions)| {
+                Some(*completion) != latest
+                    && submissions.iter().any(|item| {
+                        item.action == action
+                            && item.after < at
+                            && (item.result.is_none() || item.delivery_uncertain)
+                    })
+            });
+        if earlier_request_may_match {
+            ActionMessageOrigin::Unconfirmed
+        } else {
+            ActionMessageOrigin::Latest
         }
     }
 
@@ -743,16 +809,48 @@ impl super::App {
 
     /// A persisted acceptance or outcome supersedes the RPC reply. Earlier
     /// history cannot settle a later retry on the same completion and action.
-    pub(super) fn retire_session_action(&mut self, completion: u64, action: SessionActionKind) {
+    pub(super) fn retire_session_action(&mut self, settlement: view::SessionActionSettlement) {
         use std::collections::hash_map::Entry;
 
+        let view::SessionActionSettlement {
+            completion,
+            action,
+            requested_at,
+            message,
+        } = settlement;
+        let receipts = self
+            .session_action_acknowledgements
+            .entry(self.conversation.clone())
+            .or_default();
+        let receipt = message.and_then(|number| receipts.get(&number));
         let Some(completions) = self.session_action_submissions.get_mut(&self.conversation) else {
             return;
         };
         if let Entry::Occupied(mut entry) = completions.entry(completion) {
-            entry
-                .get_mut()
-                .retain(|item| item.action != action || item.after >= self.view.after);
+            let mut settled = None;
+            entry.get_mut().retain(|item| {
+                let matches_request = receipt.map_or_else(
+                    || {
+                        item.after < requested_at && !matches!(
+                            (&item.result, message),
+                            (Some(SessionActionResult::Queued { message: acknowledged }), Some(persisted))
+                                if *acknowledged != persisted
+                        )
+                    },
+                    |receipt| item.operation_id == receipt.operation_id,
+                );
+                if item.action != action || !matches_request {
+                    return true;
+                }
+                settled = Some(item.operation_id.clone());
+                false
+            });
+            if let Some((message, operation_id)) = message.zip(settled) {
+                receipts.entry(message).or_insert(SessionActionReceipt {
+                    completion,
+                    operation_id,
+                });
+            }
             if entry.get().is_empty() {
                 entry.remove();
             }
@@ -1806,6 +1904,91 @@ mod tests {
                 completion_result(&app, 7, action),
                 Some(SessionActionResult::Failed { .. })
             ));
+        }
+    }
+
+    #[test]
+    fn older_acceptance_and_outcome_preserve_the_newer_submission() {
+        let action = SessionActionKind::CreatePr;
+        for acknowledgement_first in [true, false] {
+            let (mut app, updates) = replay_app();
+            let older = session_completed(4);
+            let newer = session_completed(7);
+            let accepted = create_pr_message(8, 2);
+            let success = event(
+                9,
+                "session_action_result",
+                json!({
+                    "status": "succeeded", "summary": "PR #4 opened"
+                }),
+            );
+            let confirm = |app: &mut App, completion| {
+                assert!(app.key(key(KeyCode::Char('2'))));
+                assert!(app.key(key(KeyCode::Enter)));
+                let Update::SessionAction {
+                    completion: dispatched_completion,
+                    operation_id,
+                    ..
+                } = dispatched(&updates)
+                else {
+                    panic!("expected a Create PR dispatch");
+                };
+                assert_eq!(dispatched_completion, completion);
+                operation_id
+            };
+            apply_page(&mut app, vec![older.clone()]);
+            let older_operation = confirm(&mut app, 4);
+            let acknowledgement = Update::SessionAction {
+                conversation: app.conversation.clone(),
+                completion: 4,
+                operation_id: older_operation,
+                action,
+                result: SessionActionResult::Queued { message: 2 },
+                delivery_uncertain: false,
+            };
+            let mut late_acknowledgement = Some(acknowledgement);
+            if acknowledgement_first {
+                app.apply_update(late_acknowledgement.take().unwrap());
+            }
+            apply_page(&mut app, vec![newer.clone()]);
+            let newer_operation = confirm(&mut app, 7);
+            apply_page(&mut app, vec![accepted.clone(), success.clone()]);
+            assert_eq!(
+                completion_result(&app, 7, action),
+                Some(SessionActionResult::Queued { message: 0 })
+            );
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
+
+            let refusal = SessionActionResult::Failed {
+                details: "fixture daemon refused the newer request".into(),
+            };
+            app.apply_update(Update::SessionAction {
+                conversation: app.conversation.clone(),
+                completion: 7,
+                operation_id: newer_operation,
+                action,
+                result: refusal.clone(),
+                delivery_uncertain: false,
+            });
+            if let Some(acknowledgement) = late_acknowledgement {
+                app.apply_update(acknowledgement);
+            }
+            let older_success = Some(SessionActionResult::Succeeded {
+                summary: "PR #4 opened".into(),
+            });
+            assert_eq!(completion_result(&app, 4, action), older_success);
+            assert_eq!(completion_result(&app, 7, action), Some(refusal.clone()));
+
+            switched(&mut app, "session-b");
+            switched(&mut app, "session-a");
+            apply_page(&mut app, vec![older, newer, accepted, success]);
+            assert_eq!(completion_result(&app, 4, action), older_success);
+            assert_eq!(completion_result(&app, 7, action), Some(refusal));
+            assert!(frame_text(&mut app).contains("fixture daemon refused the newer request"));
+            confirm(&mut app, 7);
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_no_dispatch(&updates);
         }
     }
 

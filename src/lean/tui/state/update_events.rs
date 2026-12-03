@@ -137,8 +137,9 @@ impl App {
                 self.retire_decision(&conversation, QueueId::Approval(request.to_owned()));
             }
             let previous_question = self.view.interview_question.as_ref().map(|(seq, _)| *seq);
-            if let Some((completion, action)) = self.view.project_event(event) {
-                self.retire_session_action(completion, action);
+            let origin = self.action_message_origin(event);
+            if let Some(settlement) = self.view.project_event(event, origin) {
+                self.retire_session_action(settlement);
             }
             if let Some(seq) = previous_question
                 && self.view.interview_question.as_ref().map(|(seq, _)| *seq) != Some(seq)

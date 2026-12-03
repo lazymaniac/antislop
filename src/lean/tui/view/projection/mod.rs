@@ -9,10 +9,13 @@ mod plan;
 mod reviews;
 mod tasks;
 
+pub(in crate::lean::tui) use conversation::session_action_message;
+
 pub(super) fn apply(
     view: &mut View,
     event: &Value,
-) -> Option<(u64, crate::lean::daemon::SessionActionKind)> {
+    action_origin: ActionMessageOrigin,
+) -> Option<SessionActionSettlement> {
     view.event_created_ms = event["created_ms"].as_i64();
     view.layout_revision = view.layout_revision.wrapping_add(1);
     view.after = event["seq"].as_u64().unwrap_or(view.after);
@@ -27,7 +30,7 @@ pub(super) fn apply(
         return conversation::on_session_action_result(view, payload, turn);
     }
     if kind == "message" && payload["internal"] != true {
-        return conversation::on_transcript_message(view, event, payload);
+        return conversation::on_transcript_message(view, event, payload, action_origin);
     }
     let handler = if kind == "message" {
         Some(conversation::on_message as Handler)
