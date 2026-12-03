@@ -136,6 +136,7 @@ pub struct App {
     pub direction_area: Rect,
     pub direction_input_area: Rect,
     pub(in crate::lean::tui) direction_choices: Vec<(Rect, super::render::direction::Action)>,
+    pub(super) completion_error_scroll: super::render::direction::ErrorScroll,
     pub inspector_hits: Vec<(Rect, super::work_units::InspectorAction)>,
     pub(super) inspector_messages: super::message_inspector::MessageInspector,
     /// Lines the expanded card's Results tab is scrolled down.
@@ -304,6 +305,7 @@ macro_rules! initial_app {
             direction_area: Rect::default(),
             direction_input_area: Rect::default(),
             direction_choices: Vec::new(),
+            completion_error_scroll: Default::default(),
             inspector_hits: Vec::new(),
             inspector_messages: Default::default(),
             graph_card_scroll: 0,

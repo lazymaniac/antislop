@@ -350,8 +350,11 @@ fn draw_workbench_dock(
     theme: &Theme,
     head: Option<&super::direction::Head>,
 ) {
-    app.direction_area = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
-    let keys = Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1);
+    let (direction, keys) = super::direction::dock_areas(area, head);
+    app.direction_area = direction;
+    if keys.is_empty() {
+        return;
+    }
     if super::direction::keybar(app, frame, keys, theme, head) {
         return;
     }
@@ -566,12 +569,12 @@ impl App {
         // alone; and wherever neither holds it, the canvas opens what it has
         // selected. The option keys follow the head's `selection` claim.
         let claimed = head.map_or(HeadKeys::NONE, |head| head.claimed_keys());
-        let enter = if claimed.confirm {
-            super::direction::ENTER_CONFIRM
+        let confirm = if let Some(head) = head.filter(|_| claimed.confirm) {
+            head.confirm_key
         } else if self.navigation.background_focus == Focus::Chat && !self.input.is_empty() {
-            "enter send"
+            ("enter send", KeyCode::Enter, KeyModifiers::NONE)
         } else {
-            "enter inspect"
+            ("enter inspect", KeyCode::Enter, KeyModifiers::NONE)
         };
         super::chrome::keybar(
             self,
@@ -596,7 +599,7 @@ impl App {
                     KeyCode::Down,
                     KeyModifiers::NONE,
                 ),
-                (enter, KeyCode::Enter, KeyModifiers::NONE),
+                confirm,
                 (pause, KeyCode::Char(' '), KeyModifiers::NONE),
                 ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
                 ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
@@ -655,9 +658,11 @@ impl App {
         self.draw_graph(frame, canvas, theme);
         self.now_area = status_area;
 
-        self.direction_area = Rect::new(dock.x, dock.y, dock.width, dock.height.saturating_sub(1));
-        let footer = Rect::new(dock.x, dock.bottom().saturating_sub(1), dock.width, 1);
-        self.draw_footer(frame, footer, theme, head);
+        let (direction, keys) = super::direction::dock_areas(dock, head);
+        self.direction_area = direction;
+        if !keys.is_empty() {
+            self.draw_footer(frame, keys, theme, head);
+        }
     }
 }
 

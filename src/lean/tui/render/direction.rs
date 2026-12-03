@@ -1,7 +1,9 @@
 //! One bottom dock for direction, editing, questions and contextual actions.
-use super::super::decision_queue::{HeadKeys, Subject};
+use super::super::decision_queue::{HeadKeys, QueueId, Subject};
 use super::super::sanitize::sanitize_bounded;
 use super::super::*;
+use crate::lean::daemon::SessionActionResult;
+use unicode_width::UnicodeWidthStr;
 
 /// What a click on one dock row does. The dock renders only the head of the
 /// decision queue, so an option row either raises an option as the one to
@@ -125,6 +127,113 @@ struct Offering {
     options: Vec<(Vec<Text>, Vec<Text>)>,
 }
 
+struct Diagnostic {
+    card: QueueId,
+    operation_id: String,
+    heading: Vec<String>,
+    selected: Vec<String>,
+    reason: Option<&'static str>,
+    preferred_rows: u16,
+}
+
+enum DeliveryLabel<'a> {
+    Uncertain(&'a str),
+    Retry {
+        action: &'a str,
+        hint: Option<&'a str>,
+    },
+}
+
+impl Diagnostic {
+    fn new(
+        card: &QueueId,
+        operation_id: &str,
+        error: &str,
+        viewport: Rect,
+        label: DeliveryLabel<'_>,
+    ) -> Self {
+        let width = super::chrome::inset(viewport).width;
+        let heading_width = width.saturating_sub(2);
+        let wrap = |text: &str| diagnostic_rows(text, heading_width).collect::<Vec<_>>();
+        let (heading, selected, reason) = match label {
+            DeliveryLabel::Uncertain(action) => {
+                let status = "delivery uncertain";
+                let combined = format!("{action} · {status}");
+                let heading = if combined.width() <= usize::from(heading_width) {
+                    vec![combined]
+                } else {
+                    let mut heading = wrap(action);
+                    heading.extend(wrap(status));
+                    heading
+                };
+                let reason = [
+                    view::COMPLETION_RETRY_RISK,
+                    "Retry may repeat.",
+                    "May repeat",
+                ]
+                .into_iter()
+                .find(|reason| reason.width() <= usize::from(heading_width));
+                (heading, Vec::new(), reason)
+            }
+            DeliveryLabel::Retry { action, hint } => {
+                let heading = hint.map_or_else(Vec::new, |hint| {
+                    wrap(if heading_width < 15 {
+                        hint.split_whitespace().next().unwrap_or(hint)
+                    } else {
+                        hint
+                    })
+                });
+                (heading, wrap(&format!("> Retry {action}")), None)
+            }
+        };
+        let preferred_rows = diagnostic_rows(error, width)
+            .take(usize::from(diagnostic_cap(viewport)))
+            .count() as u16;
+        Self {
+            card: card.clone(),
+            operation_id: operation_id.to_owned(),
+            heading,
+            selected,
+            reason,
+            preferred_rows,
+        }
+    }
+
+    fn context_height(&self) -> u16 {
+        (self.heading.len() + self.selected.len()) as u16
+    }
+
+    fn minimum_height(&self) -> u16 {
+        self.context_height() + 1
+    }
+}
+
+#[derive(Default)]
+pub(in crate::lean::tui) struct ErrorScroll {
+    pub(in crate::lean::tui) area: Rect,
+    operation_id: String,
+    size: (u16, u16),
+    explanation: [Option<&'static str>; 2],
+    offset: usize,
+    more: bool,
+}
+
+impl ErrorScroll {
+    pub(in crate::lean::tui) fn step(&mut self, down: bool) -> bool {
+        if self.area.is_empty() || (!self.more && self.offset == 0) {
+            return false;
+        }
+        if down && self.more {
+            self.offset += 1;
+            // Until the next draw, the new window's end is unknown.
+            self.more = false;
+        } else if !down {
+            self.offset = self.offset.saturating_sub(1);
+        }
+        true
+    }
+}
+
 /// The queue head as one frame paints it: what its head line states, the rows
 /// under it, and which surface owns those rows. A frame builds it once and
 /// hands it to every caller that asks about the head, so a long CLI summary is
@@ -140,6 +249,9 @@ pub(in crate::lean::tui) struct Head {
     raised: usize,
     /// Label of that option, for the head line.
     option: Vec<Text>,
+    /// An uncertain action and its status take priority over the queue heading.
+    delivery_uncertain: bool,
+    diagnostic: Option<Diagnostic>,
     rows: Vec<Row>,
     /// The head is a live question whose own answer surface paints the body
     /// under the head line instead of the option rows built here.
@@ -153,6 +265,7 @@ pub(in crate::lean::tui) struct Head {
     /// reads the queue once for the head rather than once per surface that
     /// asks.
     keys: HeadKeys,
+    pub(super) confirm_key: (&'static str, KeyCode, KeyModifiers),
     /// The raw failure that keeps this head unanswered, as the daemon wrote it.
     /// The status line shows it ahead of the chat notice, so the reason a retry
     /// is needed is the daemon's own words; resolved with the head itself.
@@ -177,7 +290,55 @@ impl Head {
     pub(in crate::lean::tui) fn docked(app: &App) -> Option<Self> {
         let queue = app.decision_queue();
         let head = queue.first()?;
+        let failures: Vec<_> = app.completion_delivery_failures(&head.id).collect();
+        if let Some(&(attempt, error)) = failures
+            .iter()
+            .find(|(attempt, _)| attempt.delivery_uncertain)
+        {
+            return Some(Self {
+                waiting: queue.len(),
+                raised: 0,
+                option: vec![Text::chrome(format!(
+                    "{} · delivery uncertain",
+                    view::session_action_name(attempt.action)
+                ))],
+                delivery_uncertain: true,
+                diagnostic: Some(Diagnostic::new(
+                    &head.id,
+                    &attempt.operation_id,
+                    error,
+                    app.terminal_area,
+                    DeliveryLabel::Uncertain(view::session_action_name(attempt.action)),
+                )),
+                rows: Vec::new(),
+                question_body: false,
+                scope_summary: false,
+                keys: app.head_keys(true),
+                confirm_key: ("waiting for history", KeyCode::Enter, KeyModifiers::NONE),
+                failure: None,
+            });
+        }
+        let retry_error = |action: &view::CompletionActionState| {
+            let Some(SessionActionResult::Failed { details }) = &action.result else {
+                return None;
+            };
+            failures.iter().find_map(|&(attempt, error)| {
+                (attempt.action == action.kind && error == details.as_str()).then_some(error)
+            })
+        };
         let raised = app.head_option(head);
+        let keys = app.head_keys(false);
+        let retry = app.completion_retry(&head.id, raised);
+        let needs_retry_arm = retry.is_some_and(|item| !item.retry_armed);
+        let retry_hint = retry
+            .filter(|_| keys.confirm || app.workbench_completion_holds_retry_keys())
+            .map(|_| {
+                if needs_retry_arm {
+                    "Alt+R then Enter to retry"
+                } else {
+                    "Enter to retry"
+                }
+            });
         let offering = match head.subject {
             Subject::Approval(approval) => Offering {
                 detail: vec![
@@ -222,7 +383,13 @@ impl Head {
                 }
                 Offering {
                     detail,
-                    options: actions.iter().map(completion_option).collect(),
+                    options: actions
+                        .iter()
+                        .enumerate()
+                        .map(|(index, action)| {
+                            completion_option(action, retry_error(action), index == raised)
+                        })
+                        .collect(),
                 }
             }
             Subject::Completion(_) => return None,
@@ -247,47 +414,90 @@ impl Head {
                 || vec![Text::chrome(NO_OPTION)],
                 |(option, _)| option.clone(),
             );
-        let rows = std::iter::once(Row {
-            label: detail,
-            action: None,
-            mark: Mark::Detail,
-        })
-        .chain(options.iter().enumerate().map(|(index, (_, label))| Row {
-            label: label.clone(),
-            mark: if index == raised {
-                Mark::Raised
-            } else {
-                Mark::Option
-            },
-            // Every queued decision is asked as a question, so confirming an
-            // option is always the answer to it; the rest only raise themselves.
-            action: Some(if index == raised {
-                Action::Answer(index)
-            } else {
-                Action::Highlight(index)
-            }),
-        }))
-        .collect();
+        let mut rows: Vec<_> = options
+            .into_iter()
+            .enumerate()
+            .map(|(index, (_, label))| Row {
+                label,
+                mark: if index == raised {
+                    Mark::Raised
+                } else {
+                    Mark::Option
+                },
+                action: Some(if index == raised {
+                    Action::Answer(index)
+                } else {
+                    Action::Highlight(index)
+                }),
+            })
+            .collect();
+        let diagnostic = if let Some(attempt) = retry
+            && let Some(SessionActionResult::Failed { details }) = &attempt.result
+        {
+            rows.remove(raised);
+            Some(Diagnostic::new(
+                &head.id,
+                &attempt.operation_id,
+                details,
+                app.terminal_area,
+                DeliveryLabel::Retry {
+                    action: view::session_action_name(attempt.action),
+                    hint: retry_hint,
+                },
+            ))
+        } else {
+            rows.insert(
+                0,
+                Row {
+                    label: detail,
+                    action: None,
+                    mark: Mark::Detail,
+                },
+            );
+            None
+        };
         Some(Self {
             waiting: queue.len(),
             raised,
             option,
+            delivery_uncertain: false,
+            diagnostic,
             rows,
             question_body,
             scope_summary,
             // What the head claims of the chat keys, and the failure that keeps
             // it waiting: both read here, with the queue already built, so
             // neither the key hint nor the status line asks the queue again.
-            keys: app.head_keys(),
-            failure: app.submission(&head.id).error().map(str::to_owned),
+            keys,
+            confirm_key: if needs_retry_arm {
+                ("alt+r arm retry", KeyCode::Char('r'), KeyModifiers::ALT)
+            } else {
+                ENTER_CONFIRM
+            },
+            failure: match head.subject {
+                Subject::Completion(_) => None,
+                _ => app.submission(&head.id).error().map(str::to_owned),
+            },
         })
     }
 }
 
 /// One completion option: the action's name, and what the daemon has already
 /// said about it when it has said anything.
-fn completion_option(action: &view::CompletionActionState) -> (Vec<Text>, Vec<Text>) {
+fn completion_option(
+    action: &view::CompletionActionState,
+    retry_error: Option<&str>,
+    raised: bool,
+) -> (Vec<Text>, Vec<Text>) {
     let label = view::session_action_name(action.kind);
+    if let Some(error) = retry_error {
+        let label = Text::chrome(format!("Retry {label}"));
+        let mut row = vec![label.clone()];
+        if !raised {
+            row.extend([Text::chrome(" · "), Text::verbatim(error)]);
+        }
+        return (vec![label], row);
+    }
     let row = match &action.result {
         Some(result) => vec![
             Text::chrome(format!("{label} · ")),
@@ -306,34 +516,55 @@ fn head_line(head: &Head, width: usize, theme: &Theme) -> String {
     // terminal's glyph set, and a CLI's words are sanitized and cut but keep
     // their own characters.
     let option = painted(&head.option, width, theme);
+    captioned_head_line(head.waiting, &option, width, theme, head.delivery_uncertain)
+}
+
+fn captioned_head_line(
+    waiting: usize,
+    option: &str,
+    width: usize,
+    theme: &Theme,
+    prioritize_option: bool,
+) -> String {
     for marker in [
-        format!("{HEAD_LABEL} · 1 of {} · ", head.waiting),
-        format!("{HEAD_MARKER} 1 of {} · ", head.waiting),
-        format!("{HEAD_MARKER} 1/{} ", head.waiting),
+        format!("{HEAD_LABEL} · 1 of {waiting} · "),
+        format!("{HEAD_MARKER} 1 of {waiting} · "),
+        format!("{HEAD_MARKER} 1/{waiting} "),
     ] {
         let marker = theme.chrome(&marker);
-        let room = width.saturating_sub(unicode_width::UnicodeWidthStr::width(marker.as_str()));
-        if room == 0 {
+        let room = width.saturating_sub(marker.width());
+        if room == 0 || (prioritize_option && option.width() > room) {
             continue;
         }
-        let line = format!("{marker}{}", theme.fit(&option, room));
-        if unicode_width::UnicodeWidthStr::width(line.as_str()) <= width {
+        let line = format!("{marker}{}", theme.fit(option, room));
+        if line.width() <= width {
             return line;
         }
     }
+    if prioritize_option {
+        return theme.fit(option, width);
+    }
     // With no room left for the option, the position is the part that stays:
     // it is what tells the user another decision waits behind this one.
-    let position = theme.chrome(&format!("{HEAD_MARKER} 1/{}", head.waiting));
-    if unicode_width::UnicodeWidthStr::width(position.as_str()) <= width {
+    let position = theme.chrome(&format!("{HEAD_MARKER} 1/{waiting}"));
+    if position.width() <= width {
         return position;
     }
     theme.fit(&theme.chrome(HEAD_MARKER), width)
 }
 
-fn extension_height(app: &App, viewport: Rect, head: Option<&Head>) -> u16 {
+fn extension_cap(viewport: Rect) -> u16 {
     // Half the terminal at generous sizes, but never less than the head needs:
     // a queued decision that cannot be read cannot be answered.
-    let cap = (viewport.height / 2).max(HEAD_ROWS);
+    (viewport.height / 2).max(HEAD_ROWS)
+}
+
+fn diagnostic_cap(viewport: Rect) -> u16 {
+    extension_cap(viewport).max(5)
+}
+
+fn extension_height(app: &App, viewport: Rect, head: Option<&Head>) -> u16 {
+    let cap = extension_cap(viewport);
     // An open question's expanded form paints the rows its head lists, so it
     // needs the same room; only the scope-confirmation summary asks for more,
     // because it reproduces a paragraph the head line can only name.
@@ -341,6 +572,19 @@ fn extension_height(app: &App, viewport: Rect, head: Option<&Head>) -> u16 {
         return SCOPE_SUMMARY_ROWS.min(cap);
     }
     if let Some(head) = head {
+        if let Some(diagnostic) = &head.diagnostic {
+            let reason_rows = u16::from(diagnostic.reason.is_some());
+            let context_rows = diagnostic.context_height()
+                + reason_rows
+                + if head.delivery_uncertain {
+                    1
+                } else {
+                    head.rows.len() as u16
+                };
+            return (context_rows + diagnostic.preferred_rows)
+                .min(diagnostic_cap(viewport).max(diagnostic.minimum_height() + reason_rows))
+                .max(diagnostic.minimum_height());
+        }
         return (1 + head.rows.len() as u16).max(HEAD_ROWS).min(cap);
     }
     // With nothing queued the only standing prompt is the one to review a
@@ -380,7 +624,8 @@ pub(in crate::lean::tui) fn footer_height(app: &App, viewport: Rect, head: Optio
 /// What a key row calls Enter while a queued decision answers with it. Both the
 /// dock's row and the canvas row name that confirm from here, so the two cannot
 /// drift apart in wording.
-pub(in crate::lean::tui) const ENTER_CONFIRM: &str = "enter confirm";
+const ENTER_CONFIRM: (&str, KeyCode, KeyModifiers) =
+    ("enter confirm", KeyCode::Enter, KeyModifiers::NONE);
 
 pub(super) fn keybar(
     app: &mut App,
@@ -430,7 +675,7 @@ pub(super) fn keybar(
             ("alt enter newline", KeyCode::Enter, KeyModifiers::ALT)
         };
         vec![
-            (ENTER_CONFIRM, KeyCode::Enter, KeyModifiers::NONE),
+            head.map_or(ENTER_CONFIRM, |head| head.confirm_key),
             send,
             choice,
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
@@ -459,7 +704,7 @@ pub(super) fn keybar(
 /// the only sign a decision waits while it is open.
 pub(super) fn paint_head_line(frame: &mut Frame, area: Rect, head: &Head, theme: &Theme) {
     let line = head_line(head, usize::from(area.width), theme);
-    let width = unicode_width::UnicodeWidthStr::width(line.as_str()).min(usize::from(area.width));
+    let width = line.width().min(usize::from(area.width));
     frame.render_widget(
         Paragraph::new(line).style(theme.decision()),
         Rect::new(area.x, area.y, width as u16, 1),
@@ -487,17 +732,32 @@ pub(in crate::lean::tui) fn reserve_head_row(area: Rect, queued: bool) -> (Rect,
     )
 }
 
+pub(super) fn dock_areas(area: Rect, head: Option<&Head>) -> (Rect, Rect) {
+    // At minimum size, the generic shortcuts yield to the delivery context and
+    // the first line of the daemon error.
+    let keybar = head
+        .and_then(|head| head.diagnostic.as_ref())
+        .is_none_or(|diagnostic| diagnostic.minimum_height() + 1 < area.height);
+    reserve_head_row(area, keybar)
+}
+
 pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option<&Head>) {
     if claimed(app) || app.direction_area.is_empty() {
         return;
     }
     let area = app.direction_area;
-    // The dock always keeps its last row for the composer's input, which is
-    // where a typed answer is written; every row above it is the head's.
-    let extra = extension_height(app, frame.area(), head).min(area.height.saturating_sub(1));
+    // Keep an input row whenever the delivery context and an error row fit.
+    let input = u16::from(
+        head.and_then(|head| head.diagnostic.as_ref())
+            .is_none_or(|diagnostic| diagnostic.minimum_height() < area.height),
+    );
+    let extra = extension_height(app, frame.area(), head).min(area.height.saturating_sub(input));
     let [extension, input_area] =
-        Layout::vertical([Constraint::Length(extra), Constraint::Min(1)]).areas(area);
+        Layout::vertical([Constraint::Length(extra), Constraint::Min(input)]).areas(area);
     draw_extension(app, frame, extension, head, theme);
+    if input_area.is_empty() {
+        return;
+    }
     if !editing(app) {
         super::chrome::direction(
             frame,
@@ -697,6 +957,9 @@ fn draw_extension(
     if area.is_empty() {
         return;
     }
+    if head.is_some_and(|head| head.diagnostic.is_some()) {
+        frame.render_widget(Clear, area);
+    }
     frame.render_widget(Block::default().style(theme.card()), area);
     let head_row = Rect::new(area.x + 1, area.y, area.width.saturating_sub(2), 1);
     let Some(head) = head else {
@@ -717,10 +980,20 @@ fn draw_extension(
         }
         return;
     };
-    frame.render_widget(
-        Paragraph::new(head_line(head, usize::from(head_row.width), theme)).style(theme.decision()),
-        head_row,
-    );
+    if let Some(diagnostic) = &head.diagnostic {
+        let first = draw_delivery_diagnostic(app, frame, area, head, diagnostic, theme);
+        for (y, item) in (first..area.bottom()).zip(&head.rows) {
+            paint_row(
+                app,
+                frame,
+                Rect::new(head_row.x, y, head_row.width, 1),
+                item,
+                theme,
+            );
+        }
+        return;
+    }
+    paint_head_line(frame, head_row, head, theme);
     let body_area = Rect::new(
         area.x,
         area.y.saturating_add(1),
@@ -748,21 +1021,185 @@ fn draw_extension(
         }
         return;
     }
-    for (index, item) in head.rows.iter().enumerate() {
-        let row = Rect::new(
-            area.x + 1,
-            area.y.saturating_add(1 + index as u16),
-            area.width.saturating_sub(2),
-            1,
-        );
-        // A row the dock could not keep falls to the option list's end: the
-        // head line and the raised option are what a confirm needs, and the
-        // input area below must stay its own row.
-        if row.y >= area.bottom() {
-            break;
-        }
+    let rows = Rect::new(head_row.x, body_area.y, head_row.width, body_area.height);
+    for (y, item) in (rows.y..rows.bottom()).zip(&head.rows) {
+        let row = Rect::new(rows.x, y, rows.width, 1);
         paint_row(app, frame, row, item, theme);
     }
+}
+
+fn draw_delivery_diagnostic(
+    app: &mut App,
+    frame: &mut Frame,
+    area: Rect,
+    head: &Head,
+    diagnostic: &Diagnostic,
+    theme: &Theme,
+) -> u16 {
+    let context = area.inner(ratatui::layout::Margin::new(1, 0));
+    let mut y = context.y;
+    let context_end = context.bottom().saturating_sub(1);
+    for line in &diagnostic.heading {
+        if y >= context_end {
+            break;
+        }
+        let mut line = theme.chrome(line);
+        if diagnostic.heading.len() == 1 {
+            line =
+                captioned_head_line(head.waiting, &line, usize::from(context.width), theme, true);
+        }
+        frame.render_widget(
+            Paragraph::new(line).style(theme.decision()),
+            Rect::new(context.x, y, context.width, 1),
+        );
+        y += 1;
+    }
+    for line in &diagnostic.selected {
+        if y >= context_end {
+            break;
+        }
+        let row = Rect::new(context.x, y, context.width, 1);
+        frame.render_widget(Paragraph::new(line.as_str()).style(theme.accent()), row);
+        app.direction_choices
+            .push((row, Action::Answer(head.raised)));
+        y += 1;
+    }
+    let reason = diagnostic.reason.filter(|_| y < context_end);
+    if let Some(reason) = reason {
+        frame.render_widget(
+            Paragraph::new(reason).style(theme.dim()),
+            Rect::new(context.x, y, context.width, 1),
+        );
+        y += 1;
+    }
+    let body = Rect::new(area.x, y, area.width, area.bottom() - y);
+    let width = usize::from(body.width);
+    const SHORT_WAIT: &str = "Waiting for history.";
+    // With one text row and a scroll cue, keep the explanation readable in
+    // one scroll position when the shorter wording fits.
+    let wait = if body.height == 2
+        && (SHORT_WAIT.width()..view::COMPLETION_DELIVERY_WAIT.width()).contains(&width)
+    {
+        SHORT_WAIT
+    } else {
+        view::COMPLETION_DELIVERY_WAIT
+    };
+    let explanation = [
+        head.delivery_uncertain.then_some(wait),
+        (head.delivery_uncertain && reason.is_none()).then_some(view::COMPLETION_RETRY_RISK),
+    ];
+    y + draw_diagnostic(app, frame, theme, diagnostic, body, explanation)
+}
+
+fn diagnostic_rows(error: &str, width: u16) -> impl Iterator<Item = String> + '_ {
+    theme::wrapped_rows([error], usize::from(width), theme::Paragraphs::Lines)
+}
+
+fn draw_diagnostic(
+    app: &mut App,
+    frame: &mut Frame,
+    theme: &Theme,
+    diagnostic: &Diagnostic,
+    area: Rect,
+    explanation: [Option<&'static str>; 2],
+) -> u16 {
+    if area.is_empty() {
+        return 0;
+    }
+    let size = (area.width, area.height);
+    let scroll = &app.completion_error_scroll;
+    let offset = if scroll.operation_id == diagnostic.operation_id
+        && scroll.size == size
+        && scroll.explanation == explanation
+    {
+        scroll.offset
+    } else {
+        0
+    };
+    let Some((_, error)) = app
+        .completion_delivery_failures(&diagnostic.card)
+        .find(|(attempt, _)| attempt.operation_id == diagnostic.operation_id)
+    else {
+        return 0;
+    };
+    let rows = |width| {
+        let explanation = explanation
+            .into_iter()
+            .flatten()
+            .flat_map(move |line| diagnostic_rows(line, width))
+            .map(|row| (row, theme.dim()));
+        diagnostic_rows(error, width)
+            .map(|row| (row, theme.error()))
+            .chain(explanation)
+    };
+    // Keep wrapping stable while scrolling. The wrapper can yield a wider
+    // row for an indivisible grapheme, so let that row borrow cue columns.
+    let cues = if theme.ascii {
+        ["Alt+^/v", "Alt^v", "^/v"]
+    } else {
+        ["Alt+↑/↓", "Alt↑↓", "↑/↓"]
+    };
+    let hint_width = cues[0].width() as u16;
+    let inline_hint =
+        area.height == 1 && area.width > hint_width + 1 && rows(area.width).nth(1).is_some();
+    let wrap_width = area.width - if inline_hint { hint_width + 1 } else { 0 };
+    let (mut visible, more) = {
+        let mut rows = rows(wrap_width).skip(offset);
+        let visible: Vec<_> = rows.by_ref().take(usize::from(area.height)).collect();
+        (visible, rows.next().is_some())
+    };
+    let scrolling = more || offset != 0;
+    let hint = scrolling && area.height > 1;
+    let more = more || (hint && visible.len() == usize::from(area.height));
+    if hint {
+        visible.truncate(usize::from(area.height - 1));
+    }
+    let used = visible.len() as u16 + u16::from(hint);
+    let width = usize::from(area.width);
+    for (y, (line, style)) in (area.y..).zip(visible) {
+        let line = line.trim_end_matches(' ');
+        // A hanging indent can take columns away from a wide grapheme.
+        let line_width = line.width();
+        let (line, line_width) = if line_width > width {
+            let line = line.trim_start_matches(' ');
+            (line, line.width())
+        } else {
+            (line, line_width)
+        };
+        let mut row = Rect::new(area.x, y, area.width, 1);
+        let room = width.saturating_sub(line_width);
+        if inline_hint && let Some(cue) = cues.into_iter().find(|cue| cue.width() <= room) {
+            let columns = cue.width() as u16;
+            row.width -= columns;
+            frame.render_widget(
+                Paragraph::new(cue).style(theme.dim()),
+                Rect::new(row.right(), y, columns, 1),
+            );
+        }
+        frame.render_widget(Paragraph::new(line).style(style), row);
+    }
+    if hint {
+        let text = if area.width >= 21 {
+            theme.chrome("Alt+↑/↓ scroll error")
+        } else if theme.ascii {
+            "Alt+arrows".into()
+        } else {
+            "Alt+↑/↓".into()
+        };
+        frame.render_widget(
+            Paragraph::new(text).style(theme.dim()),
+            Rect::new(area.x, area.y + used - 1, area.width, 1),
+        );
+    }
+    app.completion_error_scroll = ErrorScroll {
+        area: Rect::new(area.x, area.y, area.width, used),
+        operation_id: diagnostic.operation_id.clone(),
+        size,
+        explanation,
+        offset,
+        more,
+    };
+    used
 }
 
 #[cfg(test)]

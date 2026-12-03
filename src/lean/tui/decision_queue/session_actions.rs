@@ -1,7 +1,7 @@
 //! Completion action submission and acknowledgement across event replay.
 
 use crate::lean::daemon::{SessionActionKind, SessionActionResult};
-use crate::lean::tui::{App, Update, view};
+use crate::lean::tui::{App, Update, decision_queue::QueueId, view};
 use serde_json::Value;
 
 /// A completion action's local state, retained while history is replayed.
@@ -13,6 +13,8 @@ pub(in crate::lean::tui) struct SessionActionSubmission {
     pub(in crate::lean::tui) result: Option<SessionActionResult>,
     /// The request may have been accepted even though its reply was lost.
     pub(in crate::lean::tui) delivery_uncertain: bool,
+    /// The user has armed this failed attempt for explicit confirmation.
+    pub(in crate::lean::tui) retry_armed: bool,
     /// Same-action messages projected on this card while the reply is pending.
     pub(in crate::lean::tui) observed_requests: Vec<view::SessionActionSettlement>,
 }
@@ -29,6 +31,79 @@ pub(in crate::lean::tui) struct SessionActionReceipt {
 }
 
 impl App {
+    pub(super) fn completion_submissions(&self, id: &QueueId) -> &[SessionActionSubmission] {
+        let QueueId::Completion(completion) = id else {
+            return &[];
+        };
+        self.session_action_submissions
+            .get(&self.conversation)
+            .and_then(|cards| cards.get(completion))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn arm_completion_retry(&mut self, id: &QueueId, action: SessionActionKind) {
+        if let QueueId::Completion(completion) = id
+            && let Some(submission) = self
+                .session_action_submissions
+                .get_mut(&self.conversation)
+                .and_then(|cards| cards.get_mut(completion))
+                .and_then(|items| items.iter_mut().find(|item| item.action == action))
+        {
+            submission.retry_armed = true;
+        }
+    }
+
+    pub(in crate::lean::tui) fn completion_retry(
+        &self,
+        id: &QueueId,
+        option: usize,
+    ) -> Option<&SessionActionSubmission> {
+        let submissions = self.completion_submissions(id);
+        if submissions.is_empty() {
+            return None;
+        }
+        let view::TranscriptCard::Completion { seq, actions, .. } =
+            self.view.active_completion()?
+        else {
+            return None;
+        };
+        if *id != QueueId::Completion(*seq) {
+            return None;
+        }
+        let action = actions.get(option)?;
+        let Some(result @ SessionActionResult::Failed { .. }) = &action.result else {
+            return None;
+        };
+        submissions.iter().find(|item| {
+            item.action == action.kind
+                && item.result.as_ref() == Some(result)
+                && !item.delivery_uncertain
+        })
+    }
+
+    pub(in crate::lean::tui) fn session_action_shortcut(&mut self, index: usize) -> bool {
+        if let Some(view::TranscriptCard::Completion { seq, .. }) = self.view.active_completion() {
+            let id = QueueId::Completion(*seq);
+            if self.completion_retry(&id, index).is_some() {
+                self.raise_head_option(&id, index);
+                return true;
+            }
+        }
+        self.select_session_action(index)
+    }
+
+    pub(in crate::lean::tui) fn completion_delivery_failures(
+        &self,
+        id: &QueueId,
+    ) -> impl Iterator<Item = (&SessionActionSubmission, &str)> {
+        self.completion_submissions(id)
+            .iter()
+            .filter_map(|item| match &item.result {
+                Some(SessionActionResult::Failed { details }) => Some((item, details.as_str())),
+                _ => None,
+            })
+    }
+
     pub(in crate::lean::tui) fn select_session_action(&mut self, index: usize) -> bool {
         let Some(view::TranscriptCard::Completion { seq, actions, .. }) =
             self.view.active_completion()
@@ -44,6 +119,12 @@ impl App {
                 Some("Wait for session history to catch up before choosing an action.".into());
             return true;
         }
+        if self
+            .completion_retry(&QueueId::Completion(completion), index)
+            .is_some_and(|retry| !retry.retry_armed)
+        {
+            return true;
+        }
         let queued_in_view = actions
             .iter()
             .any(|entry| matches!(entry.result, Some(SessionActionResult::Queued { .. })));
@@ -57,7 +138,11 @@ impl App {
         // An empty history page cannot tell us whether the daemon committed
         // the request before the acknowledgement was lost.
         if submissions.iter().any(|item| item.delivery_uncertain) {
-            self.notice = Some("Wait for session history to confirm the previous action.".into());
+            self.notice = Some(format!(
+                "{} {}",
+                view::COMPLETION_DELIVERY_WAIT,
+                view::COMPLETION_RETRY_RISK
+            ));
             return true;
         }
         if queued_in_view
@@ -82,6 +167,7 @@ impl App {
             after: self.view.after,
             result: None,
             delivery_uncertain: false,
+            retry_armed: false,
             observed_requests: Vec::new(),
         });
         self.view.set_local_session_action_result(
@@ -89,6 +175,7 @@ impl App {
             action,
             SessionActionResult::Queued { message: 0 },
             self.view.after,
+            false,
         );
 
         let client = self.client.clone();
@@ -172,8 +259,13 @@ impl App {
         }
         if conversation == self.conversation {
             if observed.is_none() && after <= self.view.after {
-                self.view
-                    .set_local_session_action_result(completion, action, result, after);
+                self.view.set_local_session_action_result(
+                    completion,
+                    action,
+                    result,
+                    after,
+                    delivery_uncertain,
+                );
             }
             self.resolve_deferred_action_messages();
         }
@@ -265,6 +357,7 @@ impl App {
                             .clone()
                             .unwrap_or(SessionActionResult::Queued { message: 0 }),
                         item.after,
+                        item.delivery_uncertain,
                     );
                 }
             }

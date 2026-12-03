@@ -13,8 +13,8 @@
 //! [`super::App::route_head_keys`] for the split and [`super::App::head_keys`]
 //! for the rule the dock names in its key hint.
 
-use super::{Focus, NavigationFocus, interview, view};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use super::{Focus, NavigationFocus, Screen, WorkbenchTab, interview, view};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 pub(super) mod session_actions;
 
@@ -349,6 +349,19 @@ impl super::App {
         self.apply_confirmation(confirmation);
     }
 
+    pub(in crate::lean::tui) fn click_head_option(&mut self, option: usize) {
+        if let Some(head) = self.decision_queue().into_iter().next()
+            && let Some(retry) = self.completion_retry(&head.id, option)
+            && !retry.retry_armed
+        {
+            // Clicking the highlighted action is already an explicit confirmation.
+            let action = retry.action;
+            let id = head.id;
+            self.arm_completion_retry(&id, action);
+        }
+        self.confirm_head_option(option);
+    }
+
     /// Confirm the displayed option. The send guard prevents a second attempt
     /// while an answer is pending. After refusal the selected option is sent,
     /// whether the user keeps the same choice or deliberately changes it.
@@ -425,31 +438,67 @@ impl super::App {
             && self.graph_expanded.is_none()
     }
 
+    pub(in crate::lean::tui) fn workbench_completion_holds_retry_keys(&self) -> bool {
+        self.navigation.screen == Screen::Workbench
+            && self.navigation.focus == NavigationFocus::WorkbenchContent
+            && self.navigation.presentation().tab == WorkbenchTab::Summary
+            && self.details.as_ref().is_some_and(|details| {
+                details.key == "conversation" && !details.editing && !details.searching
+            })
+    }
+
     /// What the decision at the head of the queue claims of the chat surface's
     /// keys, for a caller that already knows a decision waits — a frame reads
     /// that off the head it built, a keystroke off the snapshot it read.
     ///
-    /// `confirm` is a plain Enter; `selection` is the keys that name or move a
-    /// highlighted option. The two differ in exactly one state: something is
-    /// written to send and the terminal tells Ctrl+Enter from Enter. There the
-    /// draft keeps its own send, so the head takes only the Enter the send no
-    /// longer needs, and the keys that edit a draft — history recall, the focus
-    /// cycle, the transcript scroll — stay with the composer. Anywhere else the
-    /// head either holds everything or nothing at all.
-    pub(in crate::lean::tui) fn head_keys(&self) -> HeadKeys {
+    /// `confirm` claims plain Enter; `selection` claims the option keys. With
+    /// an enhanced-keyboard draft, the head keeps Enter and the composer keeps
+    /// Ctrl+Enter and the editing keys. An uncertain completion claims Enter
+    /// under the same draft rules and offers no options.
+    pub(in crate::lean::tui) fn head_keys(&self, delivery_uncertain: bool) -> HeadKeys {
         let held = self.chat_surface_holds_keys();
         let drafted = !self.input.is_empty();
         HeadKeys {
             confirm: held && (!drafted || self.enhanced_keyboard),
-            selection: held && !drafted,
+            selection: held && !drafted && !delivery_uncertain,
         }
+    }
+
+    /// Alt+R arms a retry and Enter confirms it on either completion surface.
+    /// The first key can keep repeating through a refusal without a new RPC.
+    pub(in crate::lean::tui) fn route_completion_retry(
+        &mut self,
+        id: &QueueId,
+        option: usize,
+        key: KeyEvent,
+    ) -> bool {
+        if !matches!(
+            (key.code, key.modifiers),
+            (KeyCode::Char('r'), KeyModifiers::ALT) | (KeyCode::Enter, KeyModifiers::NONE)
+        ) {
+            return false;
+        }
+        let Some(retry) = self.completion_retry(id, option) else {
+            return false;
+        };
+        if key.kind != KeyEventKind::Press {
+            return true;
+        }
+        if key.code == KeyCode::Char('r') {
+            let action = retry.action;
+            self.arm_completion_retry(id, action);
+        } else if retry.retry_armed {
+            self.select_session_action(option);
+        }
+        true
     }
 
     /// Give one chat key to the queue head, or delegate it. `Some` is the head
     /// consuming the key, so no second surface sees it.
     ///
-    /// Enter confirms the option the dock highlights. Ctrl+Enter, its partner
-    /// for sending chat, goes to chat. Alt+Enter is delegated so that it keeps
+    /// Enter confirms the highlighted option. Retrying a failed completion
+    /// first requires Alt+R, including on terminals that report Ctrl+Enter.
+    /// Ctrl+Enter goes to chat. Alt+Enter is delegated so that it keeps
     /// inserting a newline and can never gain a confirm or a scroll meaning.
     /// Up/Down and Tab/BackTab move the highlight and a digit names one,
     /// PgUp/PgDn page the body the dock paints under this head — all only while
@@ -466,10 +515,18 @@ impl super::App {
         // state, so a key is never claimed by a rule that disagrees with the
         // option it names.
         let head = self.keystroke_head()?;
+        if head.keys.confirm
+            && let Some(option) = head.confirmable()
+            && self.route_completion_retry(&head.id, option, key)
+        {
+            return Some(true);
+        }
         if key.code == KeyCode::Enter && !alt && head.keys.confirm {
             if control {
                 self.submit();
-            } else if let Some(option) = head.confirmable() {
+            } else if key.kind == KeyEventKind::Press
+                && let Some(option) = head.confirmable()
+            {
                 // The keyboard confirms what the dock highlights; there is no
                 // row to name a slot for.
                 self.confirm_head_option(option);
@@ -505,7 +562,10 @@ impl super::App {
     /// option changes the view the queue reads.
     fn keystroke_head(&self) -> Option<HeadSnapshot> {
         let head = self.decision_queue().into_iter().next()?;
-        let keys = self.head_keys();
+        let delivery_uncertain = self
+            .completion_delivery_failures(&head.id)
+            .any(|(attempt, _)| attempt.delivery_uncertain);
+        let keys = self.head_keys(delivery_uncertain);
         if keys == HeadKeys::NONE {
             return None;
         }
@@ -518,9 +578,14 @@ impl super::App {
             Subject::Question(form) if self.question_body_is_shown(form) => Some(form.event),
             _ => None,
         };
+        let raised = self.head_option(&head);
         Some(HeadSnapshot {
-            options: head.option_count(),
-            raised: self.head_option(&head),
+            options: if delivery_uncertain {
+                0
+            } else {
+                head.option_count()
+            },
+            raised,
             id: head.id,
             keys,
             body,

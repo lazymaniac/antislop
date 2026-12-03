@@ -3958,8 +3958,12 @@ fn completion_actions_expire_when_work_continues_and_return_for_the_next_complet
             }
             terminal.draw(|frame| app.draw(frame)).unwrap();
             if resumed_by == "failure" {
-                assert!(head_shown(&terminal));
-                assert!(terminal_text(&terminal).contains("socket disconnected"));
+                let screen = terminal_text(&terminal);
+                assert!(screen.contains(&question));
+                assert!(screen.contains(&chrome.chrome("Continue work · delivery uncertain")));
+                assert!(screen.contains("socket disconnected"));
+                assert!(app.direction_choices.is_empty());
+                assert_eq!(app.input.text, "Retained draft 👩‍💻");
                 continue;
             }
             assert!(!head_shown(&terminal), "{resumed_by}");

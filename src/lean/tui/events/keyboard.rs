@@ -54,6 +54,15 @@ impl App {
         if key.code == KeyCode::Esc && (self.editor.is_some() || self.plan_view.is_some()) {
             return self.route_screen(key).unwrap_or(true);
         }
+        if matches!(
+            self.input_owner(InputKind::Key),
+            InputOwner::Navigation | InputOwner::Composer
+        ) && key.modifiers == KeyModifiers::ALT
+            && matches!(key.code, KeyCode::Up | KeyCode::Down)
+            && self.completion_error_scroll.step(key.code == KeyCode::Down)
+        {
+            return true;
+        }
         // The queue head owns the chat keys for as long as it waits, so that it
         // is asked before the composer and before any navigation shortcut:
         // every key it leaves to those surfaces keeps its meaning today, and

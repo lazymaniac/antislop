@@ -97,6 +97,9 @@ pub fn session_action_words(result: &crate::lean::daemon::SessionActionResult) -
     }
 }
 
+pub(in crate::lean::tui) const COMPLETION_DELIVERY_WAIT: &str = "Waiting for session history.";
+pub(in crate::lean::tui) const COMPLETION_RETRY_RISK: &str = "Retrying could repeat the action.";
+
 pub fn status_label(status: &str) -> &str {
     match status {
         "proposed" => "proposed",

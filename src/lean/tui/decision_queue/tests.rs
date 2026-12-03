@@ -1,9 +1,11 @@
 use super::*;
-use crate::lean::daemon::{SessionActionKind, SessionActionResult};
+use crate::lean::daemon::{Client, SessionActionKind, SessionActionResult, socket};
 use crate::lean::tui::{App, InputBuffer, Theme, Update, UpdateReceiver, tests::terminal_text};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 use std::{
+    io::{BufReader, ErrorKind},
+    os::unix::net::{UnixListener, UnixStream},
     path::Path,
     sync::atomic::Ordering,
     time::{Duration, Instant},
@@ -113,9 +115,11 @@ fn switched(app: &mut App, conversation: &str) {
 }
 
 fn replay_app() -> (App, UpdateReceiver) {
-    use crate::lean::daemon::Client;
+    replay_app_at(Path::new("/dev/null"))
+}
 
-    let (mut app, updates) = App::test_app_with_client(Client::at(Path::new("/dev/null")));
+fn replay_app_at(state: &Path) -> (App, UpdateReceiver) {
+    let (mut app, updates) = App::test_app_with_client(Client::at(state));
     app.conversation = "session-a".into();
     app.set_focus(Focus::Chat);
     (app, updates)
@@ -151,6 +155,47 @@ fn frame_text(app: &mut App) -> String {
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
     terminal_text(&terminal)
+}
+
+fn assert_compact_retry_dock(app: &mut App, action: SessionActionKind, details: &str, hint: &str) {
+    let selected = format!("> Retry {}", view::session_action_name(action));
+    for theme in [Theme::new(true, false), Theme::new(false, true)] {
+        for width in [40, 48, 60] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 8)).unwrap();
+            let dock = dock_rows(app, &mut terminal, &theme);
+            assert!(dock.iter().any(|row| row.trim() == selected), "{dock:?}");
+            if details.len() <= usize::from(app.direction_area.width) {
+                assert!(dock.iter().any(|row| row.trim() == details), "{dock:?}");
+            }
+            // Join wrapped error lines while ignoring terminal cell padding.
+            let words = dock
+                .iter()
+                .flat_map(|row| row.split_whitespace())
+                .collect::<Vec<_>>()
+                .join(" ");
+            for expected in [selected.as_str(), details, hint] {
+                assert!(
+                    words.contains(expected),
+                    "{width}x8 lost {expected:?} (focus={:?}): {dock:?}",
+                    app.navigation.focus
+                );
+            }
+        }
+    }
+}
+
+fn dock_rows(app: &mut App, terminal: &mut Terminal<TestBackend>, theme: &Theme) -> Vec<String> {
+    let rendered = terminal
+        .draw(|frame| app.draw_with_theme(frame, theme))
+        .unwrap();
+    let buffer = rendered.buffer;
+    buffer
+        .content
+        .chunks(usize::from(buffer.area.width))
+        .skip(usize::from(app.direction_area.y))
+        .take(usize::from(app.direction_area.height))
+        .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+        .collect()
 }
 
 fn transcript_text(app: &mut App) -> String {
@@ -273,9 +318,6 @@ fn approval_submission_survives_switch_during_replay() {
 
 #[test]
 fn lost_approval_acknowledgement_keeps_replayed_answer_pending() {
-    use crate::lean::daemon::{Client, socket};
-    use std::{io::BufReader, os::unix::net::UnixListener};
-
     let state = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(socket(state.path())).unwrap();
     let daemon = std::thread::spawn(move || {
@@ -449,119 +491,570 @@ fn resolved_approval_cannot_be_resubmitted_from_incomplete_replay() {
 
 #[test]
 fn completion_submission_survives_switch_during_paged_replay() {
-    let (mut app, updates) = replay_app();
-    let action = SessionActionKind::ContinueWork;
-    apply_page(&mut app, vec![session_completed(501)]);
-    assert!(app.key(key(KeyCode::Enter)));
-    let reply = dispatched(&updates);
-    let Update::SessionAction {
-        completion: 501,
-        action: SessionActionKind::ContinueWork,
-        operation_id,
-        result: SessionActionResult::Failed { details },
-        delivery_uncertain: false,
-        ..
-    } = &reply
-    else {
-        panic!("expected a Continue work transport failure");
-    };
-    let details = details.clone();
-    let operation_id = operation_id.clone();
-    switched(&mut app, "session-b");
-    switched(&mut app, "session-a");
-    apply_page(
-        &mut app,
-        vec![event(1, "notice", json!({"text": "Partial history"}))],
-    );
-    assert!(app.decision_queue().is_empty());
-    apply_page(&mut app, vec![session_completed(501)]);
-    assert!(app.key(key(KeyCode::Enter)));
-    assert_eq!(
-        completion_result(&app, 501, action),
-        Some(SessionActionResult::Queued { message: 0 })
-    );
-    assert_no_dispatch(&updates);
+    let actions = [
+        ('1', SessionActionKind::ContinueWork, "continue_work"),
+        ('2', SessionActionKind::CreatePr, "create_pr"),
+        ('3', SessionActionKind::MergeWithMain, "merge_with_main"),
+    ];
+    for ((digit, action, wire_name), refused) in actions
+        .into_iter()
+        .flat_map(|action| [false, true].map(|refused| (action, refused)))
+    {
+        let state = tempfile::tempdir().unwrap();
+        let path = socket(state.path());
+        let mut listener = refused.then(|| UnixListener::bind(&path).unwrap());
+        let details = if refused {
+            "fixture daemon refused the completion action".to_owned()
+        } else {
+            UnixStream::connect(&path).unwrap_err().to_string()
+        };
+        let (mut app, updates) = replay_app_at(state.path());
+        app.enhanced_keyboard = false;
+        let completion = session_completed(4);
+        apply_page(&mut app, vec![completion.clone()]);
+        assert!(app.key(key(KeyCode::Char(digit))));
+        assert!(app.key(key(KeyCode::Enter)));
+        if let Some(listener) = &listener {
+            listener.set_nonblocking(true).unwrap();
+            let (mut stream, request) = completion_rpc(listener, Duration::from_secs(3)).unwrap();
+            assert_eq!(request["action"], wire_name);
+            crate::transport::write(
+                &mut stream,
+                &json!({"data": {"status": "failed", "details": details}}),
+            )
+            .unwrap();
+        }
+        let reply = dispatched(&updates);
+        assert!(matches!(&reply, Update::SessionAction {
+            completion: 4, action: received, delivery_uncertain: false,
+            result: SessionActionResult::Failed { details: raw }, ..
+        } if *received == action && raw == &details));
 
-    app.apply_update(reply);
-    assert!(frame_text(&mut app).contains(&details));
-    assert_eq!(
-        completion_result(&app, 501, action),
-        Some(SessionActionResult::Failed {
-            details: details.clone()
-        })
-    );
-    assert!(app.key(key(KeyCode::Enter)));
-    let retry = dispatched(&updates);
-    assert!(
-        matches!(&retry, Update::SessionAction { operation_id: retry_id, completion: 501,
-        action: SessionActionKind::ContinueWork, .. } if retry_id != &operation_id)
-    );
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_page(
+            &mut app,
+            vec![event(1, "notice", json!({"text": "Partial history"}))],
+        );
+        assert!(app.decision_queue().is_empty());
+        apply_page(&mut app, vec![completion.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(
+            completion_result(&app, 4, action),
+            Some(SessionActionResult::Queued { message: 0 })
+        );
+        assert_no_dispatch(&updates);
 
-    app.apply_update(Update::SessionAction {
-        conversation: app.conversation.clone(),
-        completion: 501,
-        operation_id,
-        action,
-        result: SessionActionResult::Failed { details },
-        delivery_uncertain: false,
-    });
-    assert!(app.key(key(KeyCode::Enter)));
-    assert_eq!(
-        completion_result(&app, 501, action),
-        Some(SessionActionResult::Queued { message: 0 })
-    );
-    assert_no_dispatch(&updates);
+        app.apply_update(copy_completion_reply(&reply));
+        switched(&mut app, "session-b");
+        switched(&mut app, "session-a");
+        apply_page(&mut app, vec![completion]);
+        let label = format!("Retry {}", view::session_action_name(action));
+        let frame = frame_text(&mut app);
+        assert!(frame.contains(&label), "{frame}");
+        assert!(frame.contains("Alt+R then Enter to retry"), "{frame}");
+        assert!(frame.contains(&details), "{frame}");
+        assert!(!frame.contains("delivery uncertain"), "{frame}");
+        for focus in [NavigationFocus::Chat, NavigationFocus::Composer] {
+            app.navigation.focus = focus;
+            assert_compact_retry_dock(&mut app, action, &details, "Alt+R then Enter to retry");
+        }
+        app.set_focus(Focus::Chat);
+
+        let listener = listener.get_or_insert_with(|| UnixListener::bind(&path).unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let held_enter =
+            KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Repeat);
+        assert!(app.key(held_enter));
+        // Legacy terminals report the same Press for a new Enter and autorepeat.
+        for _ in 0..3 {
+            assert!(app.key(key(KeyCode::Enter)));
+        }
+        assert!(completion_rpc(listener, Duration::from_millis(150)).is_none());
+        assert_eq!(
+            completion_result(&app, 4, action),
+            Some(SessionActionResult::Failed {
+                details: details.clone(),
+            })
+        );
+        assert!(app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT)));
+        assert!(completion_rpc(listener, Duration::from_millis(150)).is_none());
+        let frame = frame_text(&mut app);
+        assert!(frame.contains(&details), "{frame}");
+        assert!(!frame.contains("Alt+R then Enter to retry"), "{frame}");
+        assert!(frame.contains("Enter to retry"), "{frame}");
+        assert_compact_retry_dock(&mut app, action, &details, "Enter to retry");
+        assert!(app.key(key(KeyCode::Enter)));
+        let (mut stream, request) = completion_rpc(listener, Duration::from_secs(3)).unwrap();
+        assert_eq!(request["action"], wire_name);
+        app.apply_update(reply);
+        assert!(app.key(key(KeyCode::Enter)));
+        assert!(completion_rpc(listener, Duration::from_millis(150)).is_none());
+        assert!(!frame_text(&mut app).contains(&details));
+
+        crate::transport::write(
+            &mut stream,
+            &json!({"data": {"status": "queued", "message": 1}}),
+        )
+        .unwrap();
+        app.apply_update(dispatched(&updates));
+        assert!(app.session_action_submissions[&app.conversation].contains_key(&4));
+        apply_page(
+            &mut app,
+            vec![event(
+                5,
+                "message",
+                json!({"seq": 1, "author": "user", "text": action.request_text()}),
+            )],
+        );
+        assert!(app.session_action_submissions.is_empty());
+    }
+}
+
+#[test]
+fn workbench_completion_refusal_requires_the_dock_retry_gesture() {
+    for enhanced in [false, true] {
+        let state = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(socket(state.path())).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (mut app, updates) = replay_app_at(state.path());
+        app.enhanced_keyboard = enhanced;
+        apply_page(&mut app, vec![session_completed(4)]);
+        app.open_details("conversation".into());
+        frame_text(&mut app);
+
+        assert!(app.key(key(KeyCode::Char('1'))));
+        let (mut stream, request) = completion_rpc(&listener, Duration::from_secs(3)).unwrap();
+        assert_eq!(request["action"], "continue_work");
+        let raw_error = "fixture daemon refused the completion action";
+        crate::transport::write(
+            &mut stream,
+            &json!({"data": {"status": "failed", "details": raw_error}}),
+        )
+        .unwrap();
+        drop(stream);
+        app.apply_update(dispatched(&updates));
+        let frame = frame_text(&mut app);
+        assert!(frame.contains(raw_error), "{frame}");
+        assert!(frame.contains("Alt+R then Enter to retry"), "{frame}");
+        assert_compact_retry_dock(
+            &mut app,
+            SessionActionKind::ContinueWork,
+            raw_error,
+            "Alt+R then Enter to retry",
+        );
+
+        let digit = KeyEvent::new_with_kind(
+            KeyCode::Char('1'),
+            KeyModifiers::NONE,
+            if enhanced {
+                KeyEventKind::Repeat
+            } else {
+                KeyEventKind::Press
+            },
+        );
+        assert!(app.key(digit));
+        assert!(app.key(key(KeyCode::Enter)));
+        assert!(completion_rpc(&listener, Duration::from_millis(150)).is_none());
+        assert!(app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT)));
+        assert!(app.key(digit));
+        assert!(completion_rpc(&listener, Duration::from_millis(150)).is_none());
+        let frame = frame_text(&mut app);
+        assert!(frame.contains(raw_error), "{frame}");
+        assert!(frame.contains("Enter to retry"), "{frame}");
+
+        assert!(app.key(key(KeyCode::Enter)));
+        let (mut stream, request) = completion_rpc(&listener, Duration::from_secs(3)).unwrap();
+        assert_eq!(request["action"], "continue_work");
+        assert!(app.key(key(KeyCode::Enter)));
+        assert!(completion_rpc(&listener, Duration::from_millis(150)).is_none());
+        crate::transport::write(
+            &mut stream,
+            &json!({"data": {"status": "failed", "details": raw_error}}),
+        )
+        .unwrap();
+        drop(stream);
+        app.apply_update(dispatched(&updates));
+        assert!(app.key(key(KeyCode::Enter)));
+        assert!(app.key(digit));
+        assert!(completion_rpc(&listener, Duration::from_millis(150)).is_none());
+    }
 }
 
 #[test]
 fn lost_continue_reply_stays_guarded_and_history_can_withdraw_the_card() {
-    let (mut app, updates) = replay_app();
-    let action = SessionActionKind::ContinueWork;
-    let completion = session_completed(4);
-    apply_page(&mut app, vec![completion.clone()]);
-    assert!(app.key(key(KeyCode::Enter)));
+    for committed in [false, true] {
+        let state = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(socket(state.path())).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (mut app, updates) = replay_app_at(state.path());
+        let completion = session_completed(4);
+        apply_page(&mut app, vec![completion.clone()]);
+        assert!(app.key(key(KeyCode::Enter)));
+        let (stream, request) = completion_rpc(&listener, Duration::from_secs(3)).unwrap();
+        assert_eq!(request["action"], "continue_work");
+        let history = if committed {
+            vec![event(
+                5,
+                "message",
+                json!({"seq": 1, "author": "user", "text": SessionActionKind::ContinueWork.request_text()}),
+            )]
+        } else {
+            vec![]
+        };
+        drop(stream);
+        let reply = dispatched(&updates);
+        assert!(matches!(&reply, Update::SessionAction {
+            completion: 4, action: SessionActionKind::ContinueWork, delivery_uncertain: true,
+            result: SessionActionResult::Failed { details }, ..
+        } if details == "the daemon disconnected"));
+        app.apply_update(copy_completion_reply(&reply));
+        for replayed in [false, true] {
+            if replayed {
+                switched(&mut app, "session-b");
+                switched(&mut app, "session-a");
+                apply_page(&mut app, vec![completion.clone()]);
+            }
+            for focus in [NavigationFocus::Chat, NavigationFocus::Composer] {
+                app.navigation.focus = focus;
+                for theme in [Theme::new(true, false), Theme::new(false, true)] {
+                    for width in [40, 48, 60, 72, 80] {
+                        let mut terminal = Terminal::new(TestBackend::new(width, 8)).unwrap();
+                        terminal
+                            .draw(|frame| app.draw_with_theme(frame, &theme))
+                            .unwrap();
+                        let frame = terminal_text(&terminal);
+                        for expected in [
+                            &theme.chrome("Continue work · delivery uncertain"),
+                            "the daemon disconnected",
+                            "Retrying could repeat the action.",
+                        ] {
+                            assert!(
+                                frame.contains(expected),
+                                "{width}x8 lost {expected:?} (replayed={replayed}, focus={focus:?}): {frame}"
+                            );
+                        }
+                        assert!(app.direction_choices.is_empty());
+                    }
+                }
+            }
+        }
+        app.set_focus(Focus::Chat);
+
+        let mut received_empty_history = false;
+        for _ in 0..2 {
+            let frame = frame_text(&mut app);
+            assert!(
+                frame.contains(&Theme::from_env().chrome("Continue work · delivery uncertain")),
+                "{frame}"
+            );
+            assert!(frame.contains(view::COMPLETION_DELIVERY_WAIT), "{frame}");
+            assert!(frame.contains(view::COMPLETION_RETRY_RISK), "{frame}");
+            assert!(frame.contains("the daemon disconnected"), "{frame}");
+            assert!(!frame.contains("enter confirm"), "{frame}");
+            assert!(app.direction_choices.is_empty());
+            assert!(app.key(key(KeyCode::Enter)));
+            assert!(completion_rpc(&listener, Duration::from_millis(150)).is_none());
+            while let Ok(update) = updates.try_recv() {
+                if matches!(&update, Update::Events { generation, events, .. }
+                    if *generation == app.generation && events.is_empty())
+                {
+                    app.apply_update(update);
+                    received_empty_history = true;
+                }
+            }
+        }
+        assert!(
+            received_empty_history,
+            "the reopened poller returned no empty page"
+        );
+        let transcript = transcript_text(&mut app);
+        assert!(transcript.contains("Continue work · delivery uncertain"));
+        assert!(transcript.contains("the daemon disconnected"));
+
+        apply_page(&mut app, history);
+        if !committed {
+            assert_eq!(app.decision_queue()[0].id, QueueId::Completion(4));
+            continue;
+        }
+        assert!(app.decision_queue().is_empty());
+        // The persisted continuation withdraws the card. Only an exact receipt
+        // can distinguish this submission from another client's same-text request.
+        assert!(app.session_action_submissions[&app.conversation][&4][0].delivery_uncertain);
+        assert_eq!(
+            completion_result(&app, 4, SessionActionKind::ContinueWork),
+            Some(SessionActionResult::Queued { message: 1 })
+        );
+
+        apply_page(&mut app, vec![session_completed(6)]);
+        assert!(app.key(key(KeyCode::Char('2'))));
+        assert!(app.key(key(KeyCode::Enter)));
+        let (mut stream, request) = completion_rpc(&listener, Duration::from_secs(3)).unwrap();
+        assert_eq!(request["action"], "create_pr");
+        app.apply_update(copy_completion_reply(&reply));
+        assert_eq!(
+            completion_result(&app, 6, SessionActionKind::CreatePr),
+            Some(SessionActionResult::Queued { message: 0 })
+        );
+        crate::transport::write(
+            &mut stream,
+            &json!({"data": {"status": "queued", "message": 2}}),
+        )
+        .unwrap();
+        app.apply_update(dispatched(&updates));
+        let mut success = pr_success();
+        success["seq"] = json!(8);
+        apply_page(&mut app, vec![create_pr_message(7, 2), success]);
+        app.apply_update(reply);
+        assert_eq!(
+            completion_result(&app, 6, SessionActionKind::CreatePr),
+            Some(SessionActionResult::Succeeded {
+                summary: "PR #12 opened".into()
+            })
+        );
+        let submissions = &app.session_action_submissions[&app.conversation];
+        assert!(submissions[&4][0].delivery_uncertain);
+        assert!(!submissions.contains_key(&6));
+    }
+}
+
+#[test]
+fn compact_uncertain_completion_exposes_timeout_and_decode_diagnostics() {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+
+    // Seven bases joined by viramas form one seven-column grapheme.
+    const CONJUNCT: &str = "क्क्क्क्क्क्क";
+    assert_eq!(CONJUNCT.graphemes(true).count(), 1);
+    assert_eq!(CONJUNCT.width(), 7);
+    for malformed in [false, true] {
+        let state = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(socket(state.path())).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (mut app, updates) = replay_app_at(state.path());
+        apply_page(&mut app, vec![session_completed(4)]);
+        let action = if malformed {
+            assert!(app.key(key(KeyCode::Char('3'))));
+            SessionActionKind::MergeWithMain
+        } else {
+            SessionActionKind::ContinueWork
+        };
+        assert!(app.key(key(KeyCode::Enter)));
+        let (mut stream, request) = completion_rpc(&listener, Duration::from_secs(3)).unwrap();
+        assert_eq!(
+            request["action"],
+            if malformed {
+                "merge_with_main"
+            } else {
+                "continue_work"
+            }
+        );
+        if malformed {
+            crate::transport::write(
+                &mut stream,
+                &json!({"data": {"status": format!("invalid reply from the fixture with {CONJUNCT} 👩‍💻 and a combining e\u{301} before the diagnostic tail")}}),
+            )
+            .unwrap();
+        }
+        // Keep the accepted socket open for the real client's read timeout.
+        let reply = dispatch_reply(&updates, Duration::from_secs(15)).expect("missing reply");
+        drop(stream);
+        let Update::SessionAction {
+            result: SessionActionResult::Failed { details },
+            delivery_uncertain: true,
+            ..
+        } = &reply
+        else {
+            panic!("expected an uncertain delivery diagnostic");
+        };
+        assert!(
+            details.contains(if malformed {
+                "unknown variant"
+            } else {
+                "os error"
+            }),
+            "{details}"
+        );
+        let words = details.split_whitespace().collect::<Vec<_>>().join(" ");
+        let prefix: String = words.graphemes(true).take(4).collect();
+        app.apply_update(reply);
+        let name = view::session_action_name(action);
+        let heading = format!("{name} · delivery uncertain");
+        let compact = |text: &str| text.split_whitespace().collect::<String>();
+        for theme in [Theme::new(true, false), Theme::new(false, true)] {
+            let (compact_hint, short_hint) = if theme.ascii {
+                ("Alt+^/v", "Alt^v")
+            } else {
+                ("Alt+↑/↓", "Alt↑↓")
+            };
+            for (width, height) in [
+                (12, 5),
+                (13, 5),
+                (14, 5),
+                (16, 8),
+                (20, 8),
+                (24, 8),
+                (32, 8),
+                (36, 8),
+                (40, 5),
+                (40, 8),
+                (48, 8),
+                (60, 8),
+            ] {
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                let first = dock_rows(&mut app, &mut terminal, &theme);
+                let error_area = app.completion_error_scroll.area;
+                let start = usize::from(error_area.y - app.direction_area.y);
+                let context = first[..start].join(" ");
+                let context = context.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(
+                    context.contains(name) && context.contains("delivery uncertain"),
+                    "{width}x{height} lost the action or uncertainty status: {first:?}"
+                );
+                let pinned_risk = context.to_lowercase().contains("repeat");
+                if height == 8 {
+                    assert!(
+                        pinned_risk,
+                        "{width}x{height} lost the retry warning: {first:?}"
+                    );
+                }
+                if height == 8 && width >= 40 {
+                    assert!(first[0].contains(&theme.chrome(&heading)), "{first:?}");
+                    assert!(first[1].contains(view::COMPLETION_RETRY_RISK), "{first:?}");
+                }
+                assert!(first[start].trim_start().starts_with(&prefix), "{first:?}");
+                let single_row = width <= 14 || matches!((width, height), (16, 8) | (40, 5));
+                if malformed && single_row {
+                    assert_eq!(error_area.height, 1, "{width}x{height}: {first:?}");
+                    assert!(first[start].trim_end().ends_with(compact_hint), "{first:?}");
+                    assert!(app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT)));
+                    let next = dock_rows(&mut app, &mut terminal, &theme);
+                    assert_eq!(&next[..start], &first[..start]);
+                    assert_ne!(next[start], first[start]);
+                    assert!(next[start].trim_end().ends_with(compact_hint));
+                    assert!(app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT)));
+                    assert_eq!(dock_rows(&mut app, &mut terminal, &theme), first);
+                }
+                let mut expected = compact(&words);
+                let mut current = first.clone();
+                let mut read = String::new();
+                let mut saw_conjunct_with_hint = false;
+                let short_wait = matches!((width, height), (20, 8) | (24, 8));
+                let wait = if short_wait {
+                    "Waiting for history."
+                } else {
+                    view::COMPLETION_DELIVERY_WAIT
+                };
+                let scroll_limit = words.len()
+                    + view::COMPLETION_DELIVERY_WAIT.len()
+                    + view::COMPLETION_RETRY_RISK.len();
+                for _ in 0..=scroll_limit {
+                    assert!(app.direction_choices.is_empty());
+                    assert_eq!(&current[..start], &first[..start]);
+                    let visible_rows = app.completion_error_scroll.area.height;
+                    let end = start + usize::from(visible_rows);
+                    let rows = current[start..end].iter().map(|row| row.trim());
+                    let mut visible = rows.filter_map(|row| {
+                        if visible_rows > 1 && row.starts_with("Alt+") {
+                            return None;
+                        }
+                        let with_hint = row
+                            .strip_suffix(compact_hint)
+                            .or_else(|| row.strip_suffix(short_hint));
+                        saw_conjunct_with_hint |=
+                            with_hint.is_some_and(|text| text.contains(CONJUNCT));
+                        Some(compact(with_hint.unwrap_or(row)))
+                    });
+                    let top = visible.next().unwrap();
+                    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
+                    let next = dock_rows(&mut app, &mut terminal, &theme);
+                    read.push_str(&top);
+                    if next == current {
+                        read.extend(visible);
+                        if short_wait {
+                            assert_eq!(current[start].trim(), wait, "{width}x{height}");
+                        }
+                        expected.push_str(&compact(wait));
+                        if !pinned_risk {
+                            expected.push_str(&compact(view::COMPLETION_RETRY_RISK));
+                        }
+                        break;
+                    }
+                    current = next;
+                }
+                assert_eq!(read, expected, "{width}x{height} lost diagnostic text");
+                if malformed && width <= 14 {
+                    assert!(saw_conjunct_with_hint, "{width}x{height} lost the shortcut");
+                }
+                if malformed && (width, height) == (40, 8) {
+                    let area = app.completion_error_scroll.area;
+                    assert!(app.mouse(crossterm::event::MouseEvent {
+                        kind: crossterm::event::MouseEventKind::ScrollUp,
+                        column: area.x,
+                        row: area.y,
+                        modifiers: KeyModifiers::NONE,
+                    }));
+                    let previous = dock_rows(&mut app, &mut terminal, &theme);
+                    assert_ne!(previous[start], current[start]);
+                    assert_eq!(&previous[..start], &current[..start]);
+                    assert!(app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT)));
+                    assert_eq!(dock_rows(&mut app, &mut terminal, &theme), current);
+                }
+            }
+        }
+        assert!(app.key(key(KeyCode::Enter)));
+        assert!(completion_rpc(&listener, Duration::from_millis(150)).is_none());
+    }
+}
+
+fn completion_rpc(listener: &UnixListener, timeout: Duration) -> Option<(UnixStream, Value)> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let request = crate::transport::read::<Value>(&mut BufReader::new(&stream))
+                    .unwrap()
+                    .unwrap()["request"]
+                    .clone();
+                if request["op"] == "session_action" {
+                    return Some((stream, request));
+                }
+                // Conversation switches also reconnect the history poller.
+                let _ = crate::transport::write(&mut stream, &json!({"data": {"events": []}}));
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("fixture accept failed: {error}"),
+        }
+    }
+    None
+}
+
+fn copy_completion_reply(reply: &Update) -> Update {
     let Update::SessionAction {
         conversation,
-        operation_id,
-        ..
-    } = dispatched(&updates)
-    else {
-        panic!("expected a Continue work attempt");
-    };
-    switched(&mut app, "session-b");
-    switched(&mut app, "session-a");
-    app.apply_update(Update::SessionAction {
-        conversation: conversation.clone(),
-        completion: 4,
+        completion,
         operation_id,
         action,
-        result: SessionActionResult::Failed {
-            details: "the daemon disconnected".into(),
-        },
-        delivery_uncertain: true,
-    });
-    apply_history_page(&mut app, vec![completion], true);
-    apply_page(&mut app, vec![]);
-    assert!(frame_text(&mut app).contains("the daemon disconnected"));
-    assert!(app.key(key(KeyCode::Enter)));
-    assert_no_dispatch(&updates);
-
-    apply_page(
-        &mut app,
-        vec![event(
-            5,
-            "message",
-            json!({"seq": 1, "author": "user", "text": action.request_text()}),
-        )],
-    );
-    assert!(app.decision_queue().is_empty());
-    // History proves this card was continued, but the message has no
-    // receipt that ties it to this particular operation.
-    assert!(app.session_action_submissions[&conversation][&4][0].delivery_uncertain);
-    assert_eq!(
-        completion_result(&app, 4, action),
-        Some(SessionActionResult::Queued { message: 1 })
-    );
+        result,
+        delivery_uncertain,
+    } = reply
+    else {
+        panic!("expected a completion RPC reply");
+    };
+    Update::SessionAction {
+        conversation: conversation.clone(),
+        completion: *completion,
+        operation_id: operation_id.clone(),
+        action: *action,
+        result: result.clone(),
+        delivery_uncertain: *delivery_uncertain,
+    }
 }
 
 #[test]
@@ -728,6 +1221,9 @@ fn newer_continue_refusal_survives_ambiguous_history_across_pages() {
         assert!(frame_text(&mut app).contains("newer action refused"));
 
         assert!(app.key(key(KeyCode::Enter)));
+        assert_no_dispatch(&updates);
+        assert!(app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT)));
+        assert!(app.key(key(KeyCode::Enter)));
         assert!(matches!(
             dispatched(&updates),
             Update::SessionAction {
@@ -775,6 +1271,7 @@ fn replay_cannot_confirm_a_superseded_completion() {
         Some(SessionActionResult::Queued { message: 0 })
     );
     app.apply_update(reply);
+    assert!(app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT)));
     assert!(app.key(key(KeyCode::Enter)));
     assert!(matches!(
         dispatched(&updates),
@@ -1470,6 +1967,7 @@ fn late_persisted_pr_success_after_provider_exit_preserves_the_newer_request() {
             }
         }
         if !accepted && !chat {
+            assert!(app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT)));
             confirm(&mut app, 11);
             assert!(app.key(key(KeyCode::Enter)));
         }
@@ -2338,6 +2836,7 @@ fn older_acceptance_and_outcome_preserve_the_newer_submission() {
             assert!(app.view.active_completion().is_none());
         } else {
             assert!(frame_text(&mut app).contains("fixture daemon refused the newer request"));
+            assert!(app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT)));
             confirm(&mut app, 7);
         }
         assert!(app.key(key(KeyCode::Enter)));

@@ -135,6 +135,8 @@ fn the_head_line_is_bounded_grapheme_safe_and_mode_correct() {
         waiting: 2,
         raised: 0,
         option: vec![Text::verbatim(option)],
+        delivery_uncertain: false,
+        diagnostic: None,
         rows: vec![Row {
             label: vec![
                 Text::verbatim("worker:t1"),
@@ -147,6 +149,7 @@ fn the_head_line_is_bounded_grapheme_safe_and_mode_correct() {
         question_body: false,
         scope_summary: false,
         keys: HeadKeys::NONE,
+        confirm_key: ENTER_CONFIRM,
         failure: None,
     };
     for (color, ascii) in [(true, false), (false, true)] {
@@ -189,10 +192,13 @@ fn a_long_summary_is_sanitized_only_as_far_as_the_row_shows() {
         waiting: 1,
         raised: 0,
         option: vec![Text::verbatim(format!("{}👩‍👩‍👧‍👦z", "x".repeat(10_000)))],
+        delivery_uncertain: false,
+        diagnostic: None,
         rows: vec![],
         question_body: false,
         scope_summary: false,
         keys: HeadKeys::NONE,
+        confirm_key: ENTER_CONFIRM,
         failure: None,
     };
     let ascii = Theme::new(false, true);

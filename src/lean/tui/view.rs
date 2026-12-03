@@ -23,11 +23,13 @@ mod session_time;
 pub(super) use goals::task_goal;
 pub use header::{main_footer_hint, transcript_empty_state};
 pub use model::*;
+pub(super) use presentation::{
+    COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
+};
 pub use presentation::{
     agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,
     session_action_words, status_label, target_name, truncate, wrap,
 };
-pub(super) use presentation::{bounded_coverage, bounded_landing};
 pub(super) use projection::session_action_message;
 
 pub const MIN_TERM_WIDTH: u16 = 12;
@@ -141,7 +143,9 @@ impl CommentInput {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActionResultSource {
-    Local,
+    Local {
+        delivery_uncertain: bool,
+    },
     /// The request event sequence, when the result can be tied to a message.
     PersistedRequest(Option<u64>),
     PersistedFallback,
@@ -500,13 +504,14 @@ impl View {
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
         submitted_after: u64,
+        delivery_uncertain: bool,
     ) {
         let _ = self.update_session_action_result(
             CompletionTarget::Sequence(completion),
             action,
             result,
             submitted_after,
-            ActionResultSource::Local,
+            ActionResultSource::Local { delivery_uncertain },
         );
     }
 
@@ -552,7 +557,7 @@ impl View {
             return Err(result);
         };
         let entry = &mut actions[index];
-        let persisted = source != ActionResultSource::Local;
+        let persisted = !matches!(source, ActionResultSource::Local { .. });
         let prior = self.persisted_action_seqs.get(&(*seq, action)).copied();
         if let ActionResultSource::PersistedRequest(Some(requested_at)) = source
             && let Some((_, ActionResultSource::PersistedRequest(Some(displayed_at)))) = prior
@@ -601,6 +606,19 @@ impl View {
             *latest_result = Some(match &result {
                 Queued { .. } => "Action queued for the existing session orchestrator.".into(),
                 Succeeded { summary } => summary.clone(),
+                Failed { .. }
+                    if matches!(
+                        source,
+                        ActionResultSource::Local {
+                            delivery_uncertain: true
+                        }
+                    ) =>
+                {
+                    format!(
+                        "{} · delivery uncertain. {COMPLETION_DELIVERY_WAIT} {COMPLETION_RETRY_RISK}",
+                        session_action_name(action)
+                    )
+                }
                 Failed { details } => format!("Failed: {details}"),
                 MissingInputs { inputs } => format!("Missing inputs: {}", inputs.join(", ")),
             });
