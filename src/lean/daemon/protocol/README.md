@@ -33,7 +33,7 @@ grant execution permissions.
 
 ## Compatibility inventory
 
-All 58 operations below have literal expected JSON and independently constructed
+All 59 operations below have literal expected JSON and independently constructed
 grouped values in `tests/fixtures.rs`. This inventory and those fixtures are
 maintained separately from the production declaration.
 
@@ -42,7 +42,7 @@ maintained separately from the production declaration.
 | Control (13) | `identity`, `activate_runtime`, `runtime_activation_status`, `runtime_activation_operation`, `cancel_runtime_activation`, `classify_runtime_failure`, `runtime_notice`, `get_config`, `set_config`, `shutdown`, `force_shutdown`, `conversations`, `start` |
 | Conversation (25) | `add_source`, `get_source`, `recover`, `comment`, `send_to_agent`, `send`, `reject`, `resume`, `take_control`, `restart_orchestrator`, `cancel`, `pause`, `set_approval_mode`, `answer_approval`, `review_comments`, `plans`, `plan`, `comments`, `comment_status`, `diff`, `review`, `task_checks`, `task`, `revise_plan`, `select_team` |
 | History (7) | `task_rounds`, `task_round`, `history_content`, `history_messages`, `events`, `history`, `mail` |
-| Session (8) | `session_action`, `run_context`, `session_events`, `session_content`, `result_documents`, `result_document_content`, `sessions`, `delete_session` |
+| Session (9) | `session_action`, `completion_action`, `run_context`, `session_events`, `session_content`, `result_documents`, `result_document_content`, `sessions`, `delete_session` |
 | Terminal (5) | `terminal_open`, `terminal_read`, `terminal_input`, `terminal_resize`, `terminal_detach` |
 
 For every operation the tests check encoding against literal JSON and decoding
@@ -59,3 +59,17 @@ and `scope_hash` on record operations remain rejected. A frozen diagnostic lists
 all operations in the original order; selected missing-field, unknown-field,
 numeric-range and envelope errors are checked independently. Tests also exercise
 duplicate keys through the real transport and version rejection through lifecycle.
+
+## Completion action receipts
+
+The daemon advertises `completion_action_receipts_v1` in the identity response.
+Send `completion_action` with `conversation`, the `completion` event sequence,
+`action` (`continue_work`, `create_pr`, or `merge_with_main`), and a UUID
+`operation_id`. The response data contains `{"message": <user message sequence>}`
+after the action is queued. A refusal uses the standard error envelope.
+
+Replay the same UUID, completion, and action in the same conversation to recover
+the original receipt. The daemon checks project and frontend access on each call.
+Reusing the UUID with another completion or action in that conversation fails.
+A fresh UUID requires the latest completion to remain active. The original
+`session_action` contract remains available to older clients.

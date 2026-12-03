@@ -10,8 +10,8 @@ pub(crate) use envelope::RequestEnvelope;
 #[cfg(test)]
 use operations::WireRequest;
 pub use request::{
-    ControlRequest, ConversationRequest, HistoryRequest, Request, SessionActionKind,
-    SessionActionResult, SessionRequest, TerminalRequest,
+    CompletionActionReceipt, ControlRequest, ConversationRequest, HistoryRequest, Request,
+    SessionActionKind, SessionActionResult, SessionRequest, TerminalRequest,
 };
 
 #[cfg(test)]

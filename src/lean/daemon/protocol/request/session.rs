@@ -32,6 +32,13 @@ impl SessionActionKind {
     }
 }
 
+/// A durable acknowledgement of the user message queued for a completion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompletionActionReceipt {
+    pub message: u64,
+}
+
 /// Outcomes an orchestrator may report for a selected session action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]

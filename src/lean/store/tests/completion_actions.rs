@@ -1,0 +1,195 @@
+use super::*;
+use crate::lean::daemon::SessionActionKind::{ContinueWork, CreatePr};
+use serde_json::json;
+
+fn completed(store: &Store, conversation: &str) -> u64 {
+    store
+        .append_event(
+            conversation,
+            None,
+            None,
+            "session_completed",
+            &json!({"cleanup_complete":true}),
+        )
+        .unwrap()
+}
+
+fn counts(store: &Store, conversation: &str) -> (i64, i64, i64) {
+    store
+        .db()
+        .query_row(
+            "SELECT (SELECT count(*) FROM messages WHERE conversation_id=?1),
+                    (SELECT count(*) FROM events WHERE conversation_id=?1),
+                    (SELECT count(*) FROM completion_action_receipts WHERE conversation_id=?1)",
+            [conversation],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn completion_receipt_failure_rolls_back_enqueue_and_committed_receipt_survives_reopen() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("core.db");
+    let store = Store::open(&path).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let completion = completed(&store, &conversation);
+    let operation = crate::id();
+    store.db().execute_batch(
+        "CREATE TRIGGER reject_receipt BEFORE INSERT ON completion_action_receipts
+         WHEN EXISTS(SELECT 1 FROM messages WHERE seq=NEW.message_seq AND conversation_id=NEW.conversation_id)
+          AND EXISTS(SELECT 1 FROM events WHERE conversation_id=NEW.conversation_id AND kind='message'
+                     AND json_extract(payload,'$.seq')=NEW.message_seq)
+         BEGIN SELECT RAISE(FAIL,'injected receipt failure after message and event insertion'); END;"
+    ).unwrap();
+    let before = counts(&store, &conversation);
+    let error = store
+        .queue_completion_action(&conversation, completion, ContinueWork, &operation)
+        .unwrap_err();
+    assert!(error.to_string().contains("injected receipt failure"));
+    assert_eq!(counts(&store, &conversation), before);
+
+    store
+        .db()
+        .execute_batch("DROP TRIGGER reject_receipt")
+        .unwrap();
+    let receipt = store
+        .queue_completion_action(&conversation, completion, ContinueWork, &operation)
+        .unwrap();
+    assert_eq!(
+        counts(&store, &conversation),
+        (before.0 + 1, before.1 + 1, 1)
+    );
+    let events = store.events_since(&conversation, completion, 10).unwrap();
+    assert_eq!(events[0].kind, "message");
+    assert_eq!(
+        events[0].payload,
+        json!({"seq":receipt.message,"author":"user","text":ContinueWork.request_text()})
+    );
+    drop(store);
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(
+        reopened
+            .queue_completion_action(
+                &conversation,
+                completion,
+                ContinueWork,
+                &operation.to_uppercase()
+            )
+            .unwrap(),
+        receipt
+    );
+    for (sequence, action) in [(completion, CreatePr), (completion + 1, ContinueWork)] {
+        let error = reopened
+            .queue_completion_action(&conversation, sequence, action, &operation)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("already used for a different completion or action")
+        );
+    }
+    assert_eq!(
+        counts(&reopened, &conversation),
+        (before.0 + 1, before.1 + 1, 1)
+    );
+    reopened.delete_session(&conversation).unwrap();
+    assert_eq!(counts(&reopened, &conversation), (0, 0, 0));
+}
+
+#[test]
+fn completion_admission_rechecks_history_and_replay_bypasses_staleness() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("core.db");
+    let store = Store::open(&path).unwrap();
+    // History arrives through a second connection after the client observes
+    // the completion, but before its request reaches the write transaction.
+    let other = Store::open(&path).unwrap();
+    for (change, rejection) in [
+        ("chat", "withdrawn by subsequent user input"),
+        ("new completion", "no longer the latest"),
+        ("continuation", "already continued"),
+    ] {
+        for committed in [false, true] {
+            let conversation = store.create_conversation("project").unwrap().id;
+            let completion = completed(&store, &conversation);
+            assert_eq!(store.latest_event_seq(&conversation).unwrap(), completion);
+            let operation = crate::id();
+            let receipt = committed.then(|| {
+                store
+                    .queue_completion_action(&conversation, completion, ContinueWork, &operation)
+                    .unwrap()
+            });
+            match change {
+                "chat" => {
+                    other
+                        .add_message(&conversation, "user", "A different goal")
+                        .unwrap();
+                }
+                "new completion" => {
+                    completed(&other, &conversation);
+                }
+                _ => {
+                    other.append_event(&conversation, None, None, "session_action_result",
+                        &json!({"action":"continue_work","result":{"status":"succeeded","summary":"Continued"}})).unwrap();
+                }
+            }
+            let before = counts(&store, &conversation);
+            let error = store
+                .queue_completion_action(&conversation, completion, ContinueWork, &crate::id())
+                .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(if committed && change == "continuation" {
+                        "withdrawn by subsequent user input"
+                    } else {
+                        rejection
+                    }),
+                "{error}"
+            );
+            if let Some(receipt) = receipt {
+                assert_eq!(
+                    store
+                        .queue_completion_action(
+                            &conversation,
+                            completion,
+                            ContinueWork,
+                            &operation
+                        )
+                        .unwrap(),
+                    receipt
+                );
+            }
+            assert_eq!(counts(&store, &conversation), before);
+        }
+    }
+}
+
+#[test]
+fn comments_and_internal_messages_leave_completion_actions_available() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(&temp.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let completion = completed(&store, &conversation);
+    store
+        .add_message(
+            &conversation,
+            "user",
+            "[user comment #1 on plan] Clarify the result",
+        )
+        .unwrap();
+    store
+        .append_event(
+            &conversation,
+            None,
+            None,
+            "message",
+            &json!({"author":"user","text":"internal","internal":true}),
+        )
+        .unwrap();
+    store
+        .queue_completion_action(&conversation, completion, ContinueWork, &crate::id())
+        .unwrap();
+}

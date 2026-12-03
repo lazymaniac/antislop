@@ -175,6 +175,18 @@ pub(super) fn fixtures() -> Vec<Fixture> {
             omitted: &[],
         },
         Fixture {
+            request: Request::Session(SessionRequest::CompletionAction {
+                conversation: "c".into(),
+                completion: 42,
+                action: SessionActionKind::ContinueWork,
+                operation_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".into(),
+            }),
+            expected: json!({"op":"completion_action","conversation":"c","completion":42,"action":"continue_work","operation_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}),
+            defaults: json!({}),
+            optional: &[],
+            omitted: &[],
+        },
+        Fixture {
             request: Request::Conversation(ConversationRequest::Comment {
                 conversation: "c".into(),
                 operation_id: Some("optional".into()),

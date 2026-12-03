@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::daemon::SessionRequest;
 
 pub(super) fn route(context: &Context<'_>, request: Request) -> Result<Route> {
     route_pipeline(
@@ -26,7 +27,22 @@ fn session_action(context: &Context<'_>, request: Request) -> Result<Route> {
     let core = context.core;
     let project = context.project;
     Ok(match request {
-        Request::Session(crate::lean::daemon::SessionRequest::SessionAction {
+        Request::Session(SessionRequest::CompletionAction {
+            conversation,
+            completion,
+            action,
+            operation_id,
+        }) => {
+            validate_project_conversation(core, project, &conversation)?;
+            let receipt = core.store.queue_completion_action(
+                &conversation, completion, action, &operation_id,
+            )?;
+            // A previous daemon can stop after committing the receipt but
+            // before waking the orchestrator.
+            core.wake(&conversation);
+            Route::Handled(json!(receipt))
+        }
+        Request::Session(SessionRequest::SessionAction {
             conversation,
             action,
         }) => Route::Handled((|| -> Result<serde_json::Value> {
