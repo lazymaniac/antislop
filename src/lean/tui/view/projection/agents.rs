@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::daemon::SessionActionKind;
 use serde_json::Value;
 
 pub(super) fn on_agent_final(
@@ -45,8 +46,24 @@ pub(super) fn on_turn_started(
     let _ = (event, &key, turn, &text);
     let key = view.agent_key(&text("role"));
     let provider = text("provider");
-    if key == ORCHESTRATOR {
-        view.orchestrator_turn_start = Some((turn.into(), view.after));
+    if matches!(
+        key.as_str(),
+        ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
+    ) && let Some(completion) = view.latest_completion
+        && !turn.is_empty()
+    {
+        view.legacy_pr_turn = view
+            .session_action_origins
+            .contains_key(&SessionActionKind::CreatePr)
+            .then(|| turn.to_owned());
+        view.session_action_turns.insert(
+            turn.to_owned(),
+            SessionActionTurn {
+                completion,
+                started_at: view.after,
+                requests: view.session_action_origins.clone(),
+            },
+        );
     }
     start_role_activity(view, &key, &provider, payload, turn);
     record_agent_start(view, &key, &provider, event, payload, turn);
@@ -111,15 +128,7 @@ pub(super) fn on_turn_finished(
     let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
     let _ = (event, &key, turn, &text);
     let failed = payload["status"] != "done";
-    if let Some((_, started_at)) = view
-        .orchestrator_turn_start
-        .take_if(|(started_turn, _)| started_turn == turn)
-        && payload["status"] == "interrupted"
-    {
-        // A request appended during this turn belongs to later work.
-        view.session_action_origins
-            .retain(|_, origin| origin.requested_at > started_at);
-    }
+    finish_session_action_turn(view, payload, &key, turn);
     if key == AUDITOR && failed {
         view.audit_error = Some(
             payload["error"]
@@ -143,6 +152,23 @@ pub(super) fn on_turn_finished(
         };
     }
     finish_agent_turn(view, &key, event, payload, failed);
+}
+
+fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn: &str) {
+    if payload["status"] != "cancelled" && view.legacy_pr_turn.as_deref() == Some(turn) {
+        view.legacy_pr_turn = None;
+    }
+    if key == ORCHESTRATOR
+        && matches!(
+            payload["status"].as_str(),
+            Some("cancelled" | "interrupted")
+        )
+        && let Some(work) = view.session_action_turns.get(turn)
+    {
+        // A request appended during this turn belongs to later work.
+        view.session_action_origins
+            .retain(|_, origin| origin.requested_at > work.started_at);
+    }
 }
 
 pub(super) fn on_provider_activity(

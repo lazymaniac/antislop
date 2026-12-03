@@ -24,7 +24,7 @@ pub(super) fn apply(
         return None;
     }
     if kind == "session_action_result" {
-        return conversation::on_session_action_result(view, payload);
+        return conversation::on_session_action_result(view, payload, turn);
     }
     if kind == "message" && payload["internal"] != true {
         return conversation::on_transcript_message(view, event, payload);

@@ -68,10 +68,17 @@ pub struct CompletionActionState {
     pub result: Option<crate::lean::daemon::SessionActionResult>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct SessionActionOrigin {
     completion: u64,
     requested_at: u64,
+}
+
+#[derive(Debug)]
+struct SessionActionTurn {
+    completion: u64,
+    started_at: u64,
+    requests: HashMap<crate::lean::daemon::SessionActionKind, SessionActionOrigin>,
 }
 
 /// A completion card in the projected transcript.
@@ -259,7 +266,10 @@ pub struct View {
     latest_completion: Option<u64>,
     /// Originating completion of the latest persisted request for each action.
     session_action_origins: HashMap<crate::lean::daemon::SessionActionKind, SessionActionOrigin>,
-    orchestrator_turn_start: Option<(String, u64)>,
+    /// Completion and requests seen when an orchestrator turn began.
+    session_action_turns: HashMap<String, SessionActionTurn>,
+    /// PR results from old daemons can arrive without a turn id, even after cancellation.
+    legacy_pr_turn: Option<String>,
     /// Sequence of the latest persisted action result on each completion.
     session_action_result_seqs: HashMap<u64, u64>,
     pub comment_scopes: HashMap<u64, (Option<u64>, Option<String>)>,

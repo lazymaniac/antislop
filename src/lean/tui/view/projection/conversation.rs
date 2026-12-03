@@ -381,6 +381,7 @@ pub(super) fn on_session_completed(
 pub(super) fn on_session_action_result(
     view: &mut View,
     payload: &Value,
+    turn: &str,
 ) -> Option<(u64, SessionActionKind)> {
     let result_value = payload.get("result").unwrap_or(payload);
     let result = serde_json::from_value::<SessionActionResult>(result_value.clone())
@@ -393,18 +394,48 @@ pub(super) fn on_session_action_result(
         .get("action")
         .and_then(|value| serde_json::from_value(value.clone()).ok())
         .unwrap_or(SessionActionKind::CreatePr);
+    // Older PR events have no turn id. Until another turn starts, a PR
+    // requested in the last cancelled turn can still finish independently.
+    let result_turn = if turn.is_empty() && action == SessionActionKind::CreatePr {
+        view.legacy_pr_turn.as_deref().unwrap_or_default()
+    } else {
+        turn
+    };
+    let work = view.session_action_turns.get(result_turn);
     // A persisted request keeps its origin even if the RPC reply is lost.
-    let completion = view
+    let completion = work
+        .map(|work| {
+            work.requests
+                .get(&action)
+                .map_or(work.completion, |origin| origin.completion)
+        })
+        .or_else(|| {
+            view.session_action_origins
+                .get(&action)
+                .map(|origin| origin.completion)
+        })
+        .or_else(|| view.completion_seq(&CompletionTarget::Latest))?;
+    let requested_through = work.map_or(view.after, |work| work.started_at);
+    let retire_request = view
         .session_action_origins
         .get(&action)
-        .map(|origin| origin.completion)
-        .or_else(|| view.completion_seq(&CompletionTarget::Latest))?;
+        .is_some_and(|origin| {
+            origin.completion == completion && origin.requested_at <= requested_through
+        });
+    let retire_legacy_pr = action == SessionActionKind::CreatePr
+        && view.legacy_pr_turn.as_deref() == Some(result_turn);
     let terminal = !matches!(result, SessionActionResult::Queued { .. });
     view.set_session_action_result(CompletionTarget::Sequence(completion), action, result);
-    if terminal {
+    if !terminal {
+        return None;
+    }
+    if retire_request {
         view.session_action_origins.remove(&action);
     }
-    terminal.then_some((completion, action))
+    if retire_legacy_pr {
+        view.legacy_pr_turn = None;
+    }
+    Some((completion, action))
 }
 
 pub(super) fn on_session_finalizing(

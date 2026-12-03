@@ -1512,6 +1512,96 @@ mod tests {
     }
 
     #[test]
+    fn late_persisted_pr_success_after_cancellation_preserves_the_newer_request() {
+        let action = SessionActionKind::CreatePr;
+        for tagged in [false, true] {
+            let (mut app, updates) = replay_app();
+            let older = session_completed(4);
+            let newer = session_completed(10);
+            let turn_event = |seq, kind, turn, status| {
+                let mut value = event(seq, kind, json!({"role": "orchestrator", "status": status}));
+                value["turn_id"] = json!(turn);
+                value
+            };
+            let older_work = vec![
+                create_pr_message(5, 1),
+                turn_event(6, "turn_started", "older-pr", "running"),
+                turn_event(7, "turn_finished", "older-pr", "cancelled"),
+                event(
+                    8,
+                    "message",
+                    json!({"seq": 2, "author": "user", "text": "Continue work."}),
+                ),
+                newer,
+            ];
+            let newer_request = create_pr_message(11, 3);
+            let mut older_success = event(
+                13,
+                "session_action_result",
+                json!({"status": "succeeded", "summary": "PR #4 opened"}),
+            );
+            let newer_started = turn_event(12, "turn_started", "newer-pr", "running");
+            if tagged {
+                older_success["turn_id"] = json!("older-pr");
+            }
+            let mut newer_success = event(
+                14,
+                "session_action_result",
+                json!({"status": "succeeded", "summary": "PR #10 opened"}),
+            );
+            newer_success["turn_id"] = json!("newer-pr");
+
+            apply_page(&mut app, vec![older.clone()]);
+            for completion in [4, 10] {
+                assert!(app.key(key(KeyCode::Char('2'))));
+                assert!(app.key(key(KeyCode::Enter)));
+                assert!(matches!(dispatched(&updates), Update::SessionAction {
+                    completion: seq, action: SessionActionKind::CreatePr, ..
+                } if seq == completion));
+                if completion == 4 {
+                    apply_page(&mut app, older_work.clone());
+                }
+            }
+
+            for replay in [false, true] {
+                if replay {
+                    switched(&mut app, "session-b");
+                    switched(&mut app, "session-a");
+                    apply_page(&mut app, vec![older.clone()]);
+                    apply_page(&mut app, older_work.clone());
+                }
+                apply_page(&mut app, vec![newer_request.clone()]);
+                if tagged {
+                    apply_page(&mut app, vec![newer_started.clone()]);
+                }
+                apply_page(&mut app, vec![older_success.clone()]);
+                assert_eq!(
+                    completion_result(&app, 4, action),
+                    Some(SessionActionResult::Succeeded {
+                        summary: "PR #4 opened".into(),
+                    }),
+                    "tagged={tagged}, replay={replay}"
+                );
+                assert_eq!(
+                    completion_result(&app, 10, action),
+                    Some(SessionActionResult::Queued { message: 3 }),
+                    "tagged={tagged}, replay={replay}"
+                );
+                if tagged {
+                    apply_page(&mut app, vec![newer_success.clone()]);
+                    assert_eq!(
+                        completion_result(&app, 10, action),
+                        Some(SessionActionResult::Succeeded {
+                            summary: "PR #10 opened".into(),
+                        })
+                    );
+                }
+            }
+            assert_no_dispatch(&updates);
+        }
+    }
+
+    #[test]
     fn older_action_failure_stays_on_its_row_after_replaying_pr_success() {
         let (mut app, updates) = replay_app();
         let completion = session_completed(4);
