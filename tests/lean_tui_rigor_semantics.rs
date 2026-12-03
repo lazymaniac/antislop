@@ -346,7 +346,6 @@ fn replay_events(
         conversation: conversation.to_owned(),
         generation: app.generation,
         events: events.clone(),
-        history_pending: reply["has_more"] == true,
         idle: reply["idle"] == true,
         observer: false,
     });

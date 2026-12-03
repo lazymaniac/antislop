@@ -598,7 +598,7 @@ impl super::App {
         if self.submission(&id).pending() {
             return;
         }
-        if self.view.after < self.view.history_pending_through {
+        if self.history_replay_pending() {
             self.notice =
                 Some("Wait for session history to catch up before answering an approval.".into());
             return;
@@ -925,6 +925,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::{
         path::Path,
+        sync::atomic::Ordering,
         time::{Duration, Instant},
     };
 
@@ -1007,11 +1008,20 @@ mod tests {
     }
 
     fn apply_history_page(app: &mut App, events: Vec<Value>, history_pending: bool) {
+        if history_pending {
+            let page_end = events
+                .last()
+                .and_then(|event| event["seq"].as_u64())
+                .unwrap_or(app.view.after);
+            app.history_bounds
+                .entry(app.conversation.clone())
+                .or_default()
+                .fetch_max(page_end.saturating_add(1), Ordering::SeqCst);
+        }
         app.apply_update(Update::Events {
             conversation: app.conversation.clone(),
             generation: app.generation,
             events,
-            history_pending,
             idle: false,
             observer: false,
         });

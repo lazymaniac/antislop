@@ -11,9 +11,7 @@ impl App {
             return false;
         };
         let completion = *seq;
-        if self.view.after < self.view.history_pending_through
-            || completion < self.view.completion_history_after
-        {
+        if self.history_replay_pending() || completion < self.view.completion_history_after {
             self.notice =
                 Some("Wait for session history to catch up before choosing an action.".into());
             return true;

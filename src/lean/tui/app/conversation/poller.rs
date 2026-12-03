@@ -6,12 +6,12 @@ pub(super) struct Poller {
     pub(super) conversation: String,
     pub(super) generation: u64,
     pub(super) stop: Arc<AtomicBool>,
+    pub(super) history_bound: Arc<AtomicU64>,
 }
 
 #[derive(Default)]
 struct HistoryCursor {
     after: u64,
-    latest_seq: u64,
     wait_ms: u64,
 }
 
@@ -37,29 +37,25 @@ impl Poller {
                 wait_ms: cursor.wait_ms,
             },
         ));
-        self.publish(self.make_updates(result, cursor))
+        let update = self.make_update(result, cursor);
+        self.publish(update)
     }
 
-    fn publish(&self, updates: Vec<Update>) -> bool {
-        updates.into_iter().all(|update| {
-            // A reply from the old poller can still establish how far
-            // this conversation must replay when the user returns.
-            (matches!(update, Update::HistoryBound { .. }) || !self.stop.load(Ordering::SeqCst))
-                && self.updates.send(update).is_ok()
-        })
+    fn publish(&self, update: Update) -> bool {
+        !self.stop.load(Ordering::SeqCst) && self.updates.send(update).is_ok()
     }
 
-    fn make_updates(&self, result: Result<Value>, cursor: &mut HistoryCursor) -> Vec<Update> {
+    fn make_update(&self, result: Result<Value>, cursor: &mut HistoryCursor) -> Update {
         match result {
-            Ok(reply) => self.event_updates(reply, cursor),
+            Ok(reply) => self.event_update(reply, cursor),
             Err(error) => {
                 std::thread::sleep(Duration::from_secs(1));
-                vec![Update::Notice(format!("daemon is not responding: {error}"))]
+                Update::Notice(format!("daemon is not responding: {error}"))
             }
         }
     }
 
-    fn event_updates(&self, reply: Value, cursor: &mut HistoryCursor) -> Vec<Update> {
+    fn event_update(&self, reply: Value, cursor: &mut HistoryCursor) -> Update {
         let events = reply["events"].as_array().cloned().unwrap_or_default();
         if let Some(last) = events.last() {
             cursor.after = last["seq"].as_u64().unwrap_or(cursor.after);
@@ -73,30 +69,22 @@ impl Poller {
         } else {
             latest_seq
         };
-        let bound_advanced = latest_seq > cursor.latest_seq;
-        cursor.latest_seq = cursor.latest_seq.max(latest_seq);
-        let history_pending = has_more || cursor.after < cursor.latest_seq;
+        // Record the bound before the page can reach the UI. A reply received
+        // after a switch still tells us how far that conversation must replay.
+        let previous_bound = self.history_bound.fetch_max(latest_seq, Ordering::SeqCst);
+        let history_pending = has_more || cursor.after < previous_bound.max(latest_seq);
         cursor.wait_ms = if events.is_empty() && !history_pending {
             10_000
         } else {
             0
         };
-        let mut updates = Vec::with_capacity(2);
-        if bound_advanced {
-            updates.push(Update::HistoryBound {
-                conversation: self.conversation.clone(),
-                through: cursor.latest_seq,
-            });
-        }
-        updates.push(Update::Events {
+        Update::Events {
             conversation: self.conversation.clone(),
             generation: self.generation,
             events,
-            history_pending,
             idle: reply["idle"] == true,
             observer: reply["observer"] == true,
-        });
-        updates
+        }
     }
 }
 
@@ -110,18 +98,21 @@ mod tests {
     fn replay_waits_for_unseen_completion_before_allowing_a_retry() {
         let mut app = App::test_app();
         let conversation = app.conversation.clone();
-        let poller = |app: &App| Poller {
+        let poller = |app: &mut App| Poller {
             client: app.client.clone(),
             updates: app.updates.clone(),
             conversation: app.conversation.clone(),
             generation: app.generation,
             stop: app.stop_poller.clone(),
+            history_bound: app
+                .history_bounds
+                .entry(app.conversation.clone())
+                .or_default()
+                .clone(),
         };
         let completion = |seq| json!({"seq": seq, "kind": "session_completed", "payload": {"summary": "Finished"}});
         let apply = |app: &mut App, replay: &Poller, reply, cursor: &mut HistoryCursor| {
-            for update in replay.event_updates(reply, cursor) {
-                app.apply_update(update);
-            }
+            app.apply_update(replay.event_update(reply, cursor));
         };
         let confirm = |app: &mut App| {
             for code in [event::KeyCode::Char('2'), event::KeyCode::Enter] {
@@ -130,7 +121,7 @@ mod tests {
         };
         let mut cursor = HistoryCursor::default();
         app.set_focus(Focus::Chat);
-        let initial = poller(&app);
+        let initial = poller(&mut app);
         apply(
             &mut app,
             &initial,
@@ -155,7 +146,7 @@ mod tests {
 
         app.open("other".into());
         let mut old_cursor = HistoryCursor::default();
-        let late_updates = initial.event_updates(
+        let late_update = initial.event_update(
             json!({"events": [], "has_more": true, "latest_seq": 5}),
             &mut old_cursor,
         );
@@ -165,29 +156,23 @@ mod tests {
             updates: sender,
             ..initial
         };
-        assert!(!initial.publish(late_updates));
-        app.apply_update(
-            receiver
-                .try_recv()
-                .expect("old poller lost the history bound"),
-        );
+        assert!(!initial.publish(late_update));
         assert!(
             receiver.try_recv().is_err(),
             "old poller published a stale page"
         );
-        assert_eq!(app.view.history_pending_through, 0);
+        assert!(!app.history_replay_pending());
         app.open(conversation.clone());
         app.set_focus(Focus::Chat);
         app.apply_update(Update::Events {
             conversation: conversation.clone(),
             generation: initial.generation,
             events: vec![completion(99)],
-            history_pending: false,
             idle: true,
             observer: false,
         });
         assert_eq!(app.view.after, 0, "old generation projected a stale page");
-        let mut replay = poller(&app);
+        let mut replay = poller(&mut app);
         cursor = HistoryCursor::default();
         apply(
             &mut app,
@@ -200,11 +185,17 @@ mod tests {
             app.session_action_submissions[&conversation][&4][0].operation_id, operation_id,
             "reopening the conversation forgot the old poller's advertisement"
         );
-        app.apply_update(Update::HistoryBound {
-            conversation: conversation.clone(),
-            through: 6,
-        });
-        assert_eq!(app.view.history_pending_through, 6);
+        let unapplied_page = replay.event_update(
+            json!({"events": [], "has_more": false, "latest_seq": 6}),
+            &mut cursor,
+        );
+        assert_eq!(app.history_bounds[&conversation].load(Ordering::SeqCst), 6);
+        confirm(&mut app);
+        assert_eq!(
+            app.session_action_submissions[&conversation][&4][0].operation_id, operation_id,
+            "history advertised by the poller must guard confirmation before the page is applied"
+        );
+        app.apply_update(unapplied_page);
         apply(
             &mut app,
             &replay,
@@ -240,7 +231,7 @@ mod tests {
         app.open("other".into());
         app.open(conversation.clone());
         app.set_focus(Focus::Chat);
-        replay = poller(&app);
+        replay = poller(&mut app);
         cursor = HistoryCursor::default();
         apply(
             &mut app,

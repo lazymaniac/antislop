@@ -51,7 +51,6 @@ fn recommendation_notice_preserves_focus_and_explicit_picker_preselects_rigor() 
     app.apply_update(Update::Events {
         conversation: app.conversation.clone(),
         generation: app.generation,
-        history_pending: false,
         idle: false,
         observer: false,
         events: vec![json!({"seq":1,"kind":"team_selected","payload":{

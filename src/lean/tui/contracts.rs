@@ -73,13 +73,8 @@ pub enum Update {
         conversation: String,
         generation: u64,
         events: Vec<Value>,
-        history_pending: bool,
         idle: bool,
         observer: bool,
-    },
-    HistoryBound {
-        conversation: String,
-        through: u64,
     },
     Conversation(String),
     ConversationCreated {
@@ -355,7 +350,6 @@ pub struct ConversationState {
     pub flow_editor: Option<flow_editor::FlowEditor>,
     pub recovery_consent: Option<consent::RecoveryConsent>,
     pub graph_link_source: Option<String>,
-    pub(super) history_pending_through: u64,
     /// Latest event known to supersede an earlier completion card.
     completion_history_after: u64,
 }
@@ -413,7 +407,6 @@ impl ConversationState {
         self.details_scroll_memory = app.details_scroll_memory.clone();
         self.details_query_memory = app.details_query_memory.clone();
         self.workbench_memory = app.workbench_memory.clone();
-        self.history_pending_through = app.view.history_pending_through;
         self.completion_history_after = app.view.completion_history_after;
     }
 
@@ -467,7 +460,6 @@ impl ConversationState {
         app.details_scroll_memory = self.details_scroll_memory.clone();
         app.details_query_memory = self.details_query_memory.clone();
         app.workbench_memory = self.workbench_memory.clone();
-        app.view.history_pending_through = self.history_pending_through;
         app.view.completion_history_after = self.completion_history_after;
     }
 }

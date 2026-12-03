@@ -30,6 +30,8 @@ pub struct App {
     pub conversation: String,
     pub generation: u64,
     pub stop_poller: Arc<AtomicBool>,
+    /// Highest history sequence advertised by the daemon for each conversation.
+    pub(super) history_bounds: std::collections::HashMap<String, Arc<AtomicU64>>,
     /// Frames drawn so far: advances spinners; tests set it directly.
     pub(super) tick: u64,
     pub view: View,
@@ -216,6 +218,7 @@ macro_rules! initial_app {
             conversation: "test-conv".into(),
             generation: 1,
             stop_poller: Arc::new(AtomicBool::new(false)),
+            history_bounds: Default::default(),
             tick: 0,
             view: View::default(),
             interview_forms: Default::default(),

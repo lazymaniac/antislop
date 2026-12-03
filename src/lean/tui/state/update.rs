@@ -99,19 +99,6 @@ impl App {
             update @ Update::AgentMessage { .. } => self.apply_agent_message(update),
             update @ Update::Config { .. } => self.apply_config(update),
             update @ Update::Events { .. } => self.apply_events(update),
-            Update::HistoryBound {
-                conversation,
-                through,
-            } => {
-                // This conversation-level evidence outlives the poller that
-                // received it. The page itself still belongs to its generation.
-                if conversation == self.conversation {
-                    self.view.history_pending_through =
-                        self.view.history_pending_through.max(through);
-                } else if let Some(state) = self.conversation_states.get_mut(&conversation) {
-                    state.history_pending_through = state.history_pending_through.max(through);
-                }
-            }
             update @ Update::Conversation { .. } => self.apply_conversation(update),
             update @ Update::ConversationCreated { .. } => self.apply_conversation_created(update),
             update @ Update::ProjectReady { .. } => self.apply_project_ready(update),
@@ -176,7 +163,7 @@ mod tests {
         app.workbench_sessions_request_id = 1;
         app.workbench_sessions_inflight = Some((app.conversation.clone(), app.generation, 1));
         app.apply_update(Update::Events { conversation: app.conversation.clone(), generation: app.generation,
-            events: vec![serde_json::json!({"seq":1,"kind":"turn_started","payload":{"role":"orchestrator","provider":"codex"}})], history_pending: false, idle:false, observer:false });
+            events: vec![serde_json::json!({"seq":1,"kind":"turn_started","payload":{"role":"orchestrator","provider":"codex"}})], idle:false, observer:false });
         assert!(app.workbench_sessions.is_empty());
         assert!(app.workbench_sessions_pending);
         assert_eq!(app.workbench_sessions_request_id, 1);

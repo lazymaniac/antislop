@@ -289,8 +289,6 @@ pub struct View {
     pub requirements_summary: String,
     pub requirements_progress: Option<(bool, String)>,
     latest_user_message: u64,
-    /// Lower bound on the history cursor required by advertised pages.
-    pub(super) history_pending_through: u64,
     /// Most recent completion or user message that can supersede an earlier card.
     pub(super) completion_history_after: u64,
     /// Sequence of the newest completion projected from history.

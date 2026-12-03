@@ -7,7 +7,6 @@ impl App {
             conversation,
             generation,
             events,
-            history_pending,
             idle,
             observer,
         } = update
@@ -17,16 +16,6 @@ impl App {
         self.apply_delivery_events(&conversation, &events);
         if conversation == self.conversation && generation == self.generation {
             self.observer = observer;
-            if history_pending {
-                let page_end = events
-                    .last()
-                    .and_then(|event| event["seq"].as_u64())
-                    .unwrap_or(self.view.after);
-                self.view.history_pending_through = self
-                    .view
-                    .history_pending_through
-                    .max(page_end.saturating_add(1));
-            }
             self.apply_active_event_batch(&events, idle);
         }
     }

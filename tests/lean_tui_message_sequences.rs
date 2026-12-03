@@ -376,7 +376,6 @@ fn refresh_app_from_core(app: &mut App, client: &Client, conversation: &str) {
         conversation: conversation.to_owned(),
         generation: app.generation,
         events: reply["events"].as_array().cloned().unwrap_or_default(),
-        history_pending: reply["has_more"] == true,
         idle: reply["idle"] == true,
         observer: reply["observer"] == true,
     });
