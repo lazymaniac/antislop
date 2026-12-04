@@ -1,5 +1,6 @@
 //! One bottom dock for direction, editing, questions and contextual actions.
 use super::super::decision_queue::{HeadKeys, QueueId, Subject};
+use super::super::input_owner::{InputKind, InputOwner};
 use super::super::sanitize::sanitize_bounded;
 use super::super::*;
 use crate::lean::daemon::SessionActionResult;
@@ -43,8 +44,9 @@ const NO_OPTION: &str = "nothing to confirm";
 
 fn editing(app: &App) -> bool {
     app.interview_visible()
-        || app.navigation.focus == NavigationFocus::Composer
-        || app.details.as_ref().is_some_and(|details| details.editing)
+        || (app.input_owner(InputKind::Key) != InputOwner::Decision
+            && (app.navigation.focus == NavigationFocus::Composer
+                || app.details.as_ref().is_some_and(|details| details.editing)))
 }
 
 /// Whether an editor or the plan review owns the dock's rows, so [`draw`] and
@@ -645,6 +647,23 @@ pub(super) fn keybar(
             return true;
         }
     }
+    if app.input_owner(InputKind::Key) == InputOwner::Decision
+        && let Some(head) = head
+    {
+        super::chrome::keybar(
+            app,
+            frame,
+            area,
+            &[
+                ("↑ ↓ choice", KeyCode::Down, KeyModifiers::NONE),
+                head.confirm_key,
+                ("esc back", KeyCode::Esc, KeyModifiers::NONE),
+                ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
+            ],
+            theme,
+        );
+        return true;
+    }
     if !editing(app) {
         return false;
     }
@@ -1004,11 +1023,18 @@ fn draw_extension(
         area.height.saturating_sub(1),
     );
     if head.question_body {
+        let focused = app.interview_visible();
         if let Some(form) = app.interview_forms.get_mut(&app.conversation) {
             let raised = head.raised;
             // The form owns its own padding, which costs two of the rows a
             // minimum terminal can give; below that it paints compact.
-            form.draw_inline(frame, body_area, theme, body_area.height < FORM_ROWS);
+            form.draw_inline(
+                frame,
+                body_area,
+                theme,
+                body_area.height < FORM_ROWS,
+                focused,
+            );
             app.direction_choices
                 .extend(form.choice_areas.iter().map(|(rect, index)| {
                     (

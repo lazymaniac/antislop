@@ -20,7 +20,7 @@ struct FormRows {
 
 impl Form {
     pub fn draw(&mut self, frame: &mut Frame, screen: Rect, theme: &Theme) {
-        self.draw_layout(frame, screen, theme, false, false);
+        self.draw_layout(frame, screen, theme, false, false, true);
     }
 
     /// Draw the form in the rows the dock gives it. `compact` drops the
@@ -32,8 +32,9 @@ impl Form {
         screen: Rect,
         theme: &Theme,
         compact: bool,
+        focused: bool,
     ) {
-        self.draw_layout(frame, screen, theme, true, compact);
+        self.draw_layout(frame, screen, theme, true, compact, focused);
     }
 
     fn draw_layout(
@@ -43,6 +44,7 @@ impl Form {
         theme: &Theme,
         inline: bool,
         compact: bool,
+        focused: bool,
     ) {
         if screen.is_empty() {
             return;
@@ -66,7 +68,7 @@ impl Form {
             input: input_row,
             scope_insert,
             choices,
-        } = self.rows(inner_width, custom, theme, inline);
+        } = self.rows(inner_width, custom, theme, inline, focused);
         let has_scope = self.scope_summary.is_some();
         let scope_count = self.scope_cache.row_count(
             self.scope_revision,
@@ -120,7 +122,7 @@ impl Form {
         let block = if row_count > viewport {
             block.title_bottom(format!(
                 " {} | {}-{}/{} ",
-                if inline && !self.visible {
+                if !focused {
                     theme.chrome("Mouse wheel scroll · click scope to focus")
                 } else {
                     "PgUp/PgDn / Mouse wheel".to_owned()
@@ -152,17 +154,20 @@ impl Form {
         }
     }
 
-    fn rows(&self, width: usize, custom: bool, theme: &Theme, inline: bool) -> FormRows {
+    fn rows(
+        &self,
+        width: usize,
+        custom: bool,
+        theme: &Theme,
+        inline: bool,
+        focused: bool,
+    ) -> FormRows {
         let scope = self.scope_summary.is_some();
         let mut rows = question_rows(&self.question, scope, width, theme);
         let (option_selected, mut choices) = option_rows(
             &mut rows,
             &self.question.options,
-            if inline && !self.visible {
-                usize::MAX
-            } else {
-                self.selected
-            },
+            if !focused { usize::MAX } else { self.selected },
             width,
             theme,
         );

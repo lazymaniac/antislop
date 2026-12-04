@@ -56,6 +56,11 @@ impl App {
                         Ok(()) => {
                             form.sent = true;
                             form.error = None;
+                            if conversation == self.conversation
+                                && self.newest_prompt_arrival().is_none()
+                            {
+                                self.prompt_focus = decision_queue::PromptFocus::Idle;
+                            }
                             self.retire_decision(
                                 &conversation,
                                 decision_queue::QueueId::Question(question),

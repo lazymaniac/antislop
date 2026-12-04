@@ -69,6 +69,7 @@ impl App {
         self.conversation = conversation;
         self.workbench_sessions.clear();
         self.view = View::default();
+        self.prompt_focus = decision_queue::PromptFocus::Idle;
         self.plan_history = None;
     }
 

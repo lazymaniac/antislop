@@ -8,8 +8,8 @@
 //! escalated approval is re-stamped to the escalation event, and an elapsed
 //! time would then disagree with the position that re-stamping produced.
 //!
-//! The head also owns the chat surface's keys for as long as it waits, which is
-//! what keeps one key reaching exactly one consumer: see
+//! Arriving prompts focus the dock. An unfocused head can still claim the
+//! chat shortcuts. See
 //! [`super::App::route_head_keys`] for the split and [`super::App::head_keys`]
 //! for the rule the dock names in its key hint.
 
@@ -17,6 +17,14 @@ use super::{Focus, NavigationFocus, Screen, WorkbenchTab, interview, view};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 pub(super) mod session_actions;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PromptFocus {
+    #[default]
+    Idle,
+    Focused,
+    Dismissed,
+}
 
 /// Which decision a queue slot or a submit state refers to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -206,6 +214,25 @@ impl HeadSnapshot {
 }
 
 impl super::App {
+    /// The latest unresolved prompt directed to the user. Replayed copies
+    /// retain their sequence, so unrelated events do not reacquire focus.
+    pub(super) fn newest_prompt_arrival(&self) -> Option<u64> {
+        let question = self.view.interview_question.as_ref().and_then(|(seq, _)| {
+            let sent = self
+                .interview_forms
+                .get(&self.conversation)
+                .is_some_and(|form| form.event == *seq && form.sent);
+            (!sent).then_some(*seq)
+        });
+        self.view
+            .approvals
+            .iter()
+            .filter(|approval| approval.awaits_user())
+            .map(|approval| approval.seq)
+            .chain(question)
+            .max()
+    }
+
     /// Every decision the user must answer, ordered by the event sequence that
     /// queued it. An approval joins when the user owns it (escalation moves it
     /// from the orchestrator to the user at that moment), a question joins
@@ -456,7 +483,15 @@ impl super::App {
     /// Ctrl+Enter and the editing keys. An uncertain completion claims Enter
     /// under the same draft rules and offers no options.
     pub(in crate::lean::tui) fn head_keys(&self, delivery_uncertain: bool) -> HeadKeys {
-        let held = self.chat_surface_holds_keys();
+        if self.input_owner(super::input_owner::InputKind::Key)
+            == super::input_owner::InputOwner::Decision
+        {
+            return HeadKeys {
+                confirm: true,
+                selection: !delivery_uncertain,
+            };
+        }
+        let held = self.prompt_focus != PromptFocus::Dismissed && self.chat_surface_holds_keys();
         let drafted = !self.input.is_empty();
         HeadKeys {
             confirm: held && (!drafted || self.enhanced_keyboard),
@@ -523,7 +558,9 @@ impl super::App {
         }
         if key.code == KeyCode::Enter && !alt && head.keys.confirm {
             if control {
-                self.submit();
+                if self.prompt_focus != PromptFocus::Focused {
+                    self.submit();
+                }
             } else if key.kind == KeyEventKind::Press
                 && let Some(option) = head.confirmable()
             {
@@ -598,7 +635,7 @@ impl super::App {
     /// keys that page it, so a page key can never name a body the dock is not
     /// painting.
     pub(in crate::lean::tui) fn question_body_is_shown(&self, form: &interview::Form) -> bool {
-        form.visible || self.view.scope_confirmation_summary.is_some()
+        form.visible || self.interview_visible() || self.view.scope_confirmation_summary.is_some()
     }
 
     /// Page the body the dock paints under the queue head, named by the event

@@ -36,6 +36,7 @@ pub struct App {
     /// Frames drawn so far: advances spinners; tests set it directly.
     pub(super) tick: u64,
     pub view: View,
+    pub(super) prompt_focus: decision_queue::PromptFocus,
     pub interview_forms: std::collections::HashMap<String, interview::Form>,
     pub input: InputBuffer,
     pub input_shown: usize,
@@ -221,6 +222,7 @@ macro_rules! initial_app {
             history_bounds: Default::default(),
             tick: 0,
             view: View::default(),
+            prompt_focus: Default::default(),
             interview_forms: Default::default(),
             input: InputBuffer::new(),
             input_shown: 0,

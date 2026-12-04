@@ -35,11 +35,15 @@ impl App {
         {
             return false;
         }
+        self.question_at_head(event)
+    }
+
+    fn question_at_head(&self, event: u64) -> bool {
         let earlier_approval = self
             .view
             .approvals
             .iter()
-            .any(|approval| approval.awaits_user() && approval.seq < event);
+            .any(|approval| approval.awaits_user() && approval.seq <= event);
         let earlier_completion = self.view.active_completion().is_some_and(
             |card| matches!(card, view::TranscriptCard::Completion { seq, .. } if *seq < event),
         );
@@ -48,16 +52,16 @@ impl App {
 
     pub(in crate::lean::tui) fn interview_visible(&self) -> bool {
         self.plan_view.is_none()
-            && (self.view.workflow_phase.as_deref() == Some("interview") || self.view.user_decision)
-            && self
-                .view
-                .interview_question
-                .as_ref()
-                .is_some_and(|(event, _)| {
-                    self.interview_forms
-                        .get(&self.conversation)
-                        .is_some_and(|form| form.event == *event && form.visible && !form.sent)
-                })
+            && self.live_question().is_some_and(|form| {
+                self.question_at_head(form.event)
+                    && if self.prompt_focus == decision_queue::PromptFocus::Focused {
+                        self.editor.is_none()
+                    } else {
+                        form.visible
+                            && (self.view.workflow_phase.as_deref() == Some("interview")
+                                || self.view.user_decision)
+                    }
+            })
     }
 
     pub(in crate::lean::tui) fn send_interview_answer(&mut self, text: String) {

@@ -3154,6 +3154,106 @@ fn queue_orders_every_kind_by_arrival_seq() {
 }
 
 #[test]
+fn arriving_prompts_take_input_from_graph_composer_and_workbench_terminal() {
+    use crate::lean::tui::{
+        input_owner::{InputKind, InputOwner},
+        view::TaskRow,
+    };
+    use crossterm::event::{MouseEvent, MouseEventKind};
+
+    for screen in [Screen::Graph, Screen::Workbench] {
+        let mut app = App::test_app();
+        app.input = InputBuffer::with_text("saved draft 👩‍💻");
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let native = if screen == Screen::Workbench {
+            app.view.tasks.push(TaskRow {
+                id: "t1".into(),
+                ..Default::default()
+            });
+            app.open_details("worker:t1".into());
+            app.workbench_select_tab(WorkbenchTab::Pty);
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let received = app.bind_native_input_for_test();
+            app.key(key(KeyCode::Char('t')));
+            assert!(app.native_focused());
+            Some(received)
+        } else {
+            app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+            assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);
+            None
+        };
+        let navigation = app.navigation.clone();
+        let wheel = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 8,
+            row: 6,
+            modifiers: KeyModifiers::NONE,
+        };
+
+        apply_page(
+            &mut app,
+            vec![approval_requested(2, "cli", "orchestrator", "Allow?")],
+        );
+        assert!(!app.native_input_blocked() || screen == Screen::Graph);
+        apply_page(
+            &mut app,
+            vec![event(3, "approval_escalated", json!({"request": "cli"}))],
+        );
+        assert_eq!(app.input_owner(InputKind::Key), InputOwner::Decision);
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(terminal_text(&terminal).contains("enter confirm"));
+        assert!(!app.native_focused());
+        let approval = QueueId::Approval("cli".into());
+        app.mouse(wheel);
+        assert_eq!(raised(&app, &approval), 1);
+        app.key(key(KeyCode::Up));
+        assert_eq!(raised(&app, &approval), 0);
+        app.paste("clipboard text");
+        app.key(key(KeyCode::Down));
+        assert_eq!(app.submission(&approval), Submit::Idle);
+        app.key(key(KeyCode::Enter));
+        assert!(
+            matches!(app.submission(&approval), Submit::Sending { answer, .. } if answer == "deny")
+        );
+
+        apply_page(&mut app, vec![question_requested(4)]);
+        assert_eq!(app.input_owner(InputKind::Key), InputOwner::Decision);
+        apply_page(
+            &mut app,
+            vec![event(5, "approval_resolved", json!({"request": "cli"}))],
+        );
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert_eq!(app.input_owner(InputKind::Key), InputOwner::Interview);
+        let painted = terminal_text(&terminal);
+        assert!(painted.contains("enter answer"));
+        assert!(!painted.contains("click scope to focus"));
+        app.mouse(wheel);
+        assert!(app.live_question().unwrap().scroll > 0);
+        app.key(key(KeyCode::Down));
+        assert_eq!(app.live_question().unwrap().selected, 1);
+        app.key(key(KeyCode::Esc));
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(!app.interview_visible());
+        assert_eq!(app.navigation, navigation);
+        assert_eq!(app.input.text, "saved draft 👩‍💻");
+        if let Some(native) = native {
+            assert!(app.native_focused());
+            assert!(native.try_iter().all(|command| !matches!(
+                command,
+                crate::lean::tui::native_view::Command::Input(_)
+            )));
+        }
+
+        // A later prompt restores focus even when the previous one was dismissed.
+        apply_page(&mut app, vec![question_requested(6)]);
+        assert_eq!(app.input_owner(InputKind::Key), InputOwner::Interview);
+        app.key(key(KeyCode::Down));
+        app.key(key(KeyCode::Enter));
+        assert!(app.live_question().unwrap().sending);
+    }
+}
+
+#[test]
 fn all_three_kinds_share_one_queue() {
     let app = projected([
         approval_requested(3, "cli", "user", "Allow the command?"),

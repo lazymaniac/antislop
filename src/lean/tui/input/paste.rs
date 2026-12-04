@@ -3,10 +3,10 @@ use super::*;
 
 impl App {
     pub fn paste(&mut self, text: &str) {
+        self.sync_interview();
         if self.paste_native_or_overlay(text) {
             return;
         }
-        self.sync_interview();
         if self.paste_form(text) || self.paste_details(text) {
             return;
         }
@@ -92,7 +92,8 @@ impl App {
             | InputOwner::Flow
             | InputOwner::Filters
             | InputOwner::Consent
-            | InputOwner::Recovery => true,
+            | InputOwner::Recovery
+            | InputOwner::Decision => true,
             InputOwner::Config => {
                 if let Some(editor) = self.config_editor.as_mut() {
                     editor.paste(text);

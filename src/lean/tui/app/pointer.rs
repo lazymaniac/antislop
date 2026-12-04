@@ -115,7 +115,7 @@ impl App {
     fn mouse_inner(&mut self, mouse: event::MouseEvent) -> bool {
         self.sync_interview();
         let owner = self.input_owner(InputKind::Mouse);
-        if owner == InputOwner::Interview {
+        if matches!(owner, InputOwner::Interview | InputOwner::Decision) {
             self.workbench_dragging = false;
         }
         let dock_uncovered = matches!(
@@ -124,6 +124,7 @@ impl App {
                 | InputOwner::Composer
                 | InputOwner::DetailsInput
                 | InputOwner::Interview
+                | InputOwner::Decision
         );
         if !dock_uncovered && self.handle_modal_mouse(mouse) {
             self.workbench_dragging = false;
@@ -187,9 +188,23 @@ impl App {
             }
             return true;
         }
+        if owner == InputOwner::Decision
+            && matches!(
+                mouse.kind,
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            )
+        {
+            let code = if mouse.kind == MouseEventKind::ScrollDown {
+                KeyCode::Down
+            } else {
+                KeyCode::Up
+            };
+            return self.key(event::KeyEvent::new(code, KeyModifiers::NONE));
+        }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && dock_uncovered
             && (self.navigation.focus == NavigationFocus::Composer
+                || owner == InputOwner::Decision
                 || self.interview_visible()
                 || self.details.as_ref().is_some_and(|details| details.editing))
             && let Some((_, code, modifiers)) = self
@@ -224,6 +239,9 @@ impl App {
                     self.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
                 }
             }
+            return true;
+        }
+        if owner == InputOwner::Decision {
             return true;
         }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
@@ -510,6 +528,7 @@ impl App {
             | InputOwner::Consent
             | InputOwner::Editor => {}
             InputOwner::Plan
+            | InputOwner::Decision
             | InputOwner::Composer
             | InputOwner::DetailsInput
             | InputOwner::Navigation => return false,

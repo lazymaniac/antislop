@@ -1,9 +1,8 @@
 //! Input ownership is derived, never stored alongside navigation or drafts.
 //! The order preserves keyboard priority. Event adapters explicitly delegate
 //! supported actions; an unsupported event belongs to the same layer and stops.
-//! A waiting CLI approval is not an owner: it is the head of the decision
-//! queue, and the queue claims only the chat surface's keys — see
-//! [`super::App::route_head_keys`]. F1, application
+//! An arriving question or approval focuses the decision dock until the user
+//! dismisses it or answers the waiting prompts. F1, application
 //! exit, the config palette shortcut and the interview's conversation/palette
 //! shortcuts keep their existing positions in the keyboard adapter. Native key
 //! releases are still admitted only by shell's native_focused gate; other
@@ -30,6 +29,7 @@ pub(super) enum InputOwner {
     Recovery,
     Editor,
     Interview,
+    Decision,
     Plan,
     Composer,
     DetailsInput,
@@ -71,6 +71,8 @@ impl App {
             Interview
         } else if self.plan_view.is_some() {
             Plan
+        } else if self.prompt_focus == decision_queue::PromptFocus::Focused {
+            Decision
         } else if self
             .details
             .as_ref()

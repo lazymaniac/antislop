@@ -72,7 +72,15 @@ impl App {
     }
 
     fn apply_active_event_batch(&mut self, events: &[Value], idle: bool) {
+        let previous_prompt = self.newest_prompt_arrival();
         let manual_plan = self.apply_view_events(events);
+        let latest_prompt = self.newest_prompt_arrival();
+        if latest_prompt > previous_prompt {
+            self.prompt_focus = decision_queue::PromptFocus::Focused;
+        } else if latest_prompt.is_none() {
+            self.prompt_focus = decision_queue::PromptFocus::Idle;
+        }
+        self.sync_interview();
         self.view.idle = idle;
         self.refetch_stale_details();
         let owner = self.workbench_terminal_owner();

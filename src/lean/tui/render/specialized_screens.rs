@@ -184,13 +184,14 @@ fn draw_workbench(
             }
         }
     }
+    let native_input = presentation.native_input && !app.native_input_blocked();
     if let Some(details) = &mut app.details {
         draw_workbench_terminal(
             frame,
             areas.terminal,
             details,
             &terminal_view_role,
-            presentation.native_input,
+            native_input,
             historical_terminal,
             theme,
         );

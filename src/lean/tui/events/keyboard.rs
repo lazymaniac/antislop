@@ -8,10 +8,10 @@ mod tests;
 
 impl App {
     pub(in crate::lean::tui) fn key_inner(&mut self, key: KeyEvent) -> bool {
+        self.sync_interview();
         if let Some(result) = self.route_native_or_history(key) {
             return result;
         }
-        self.sync_interview();
         self.sync_rigor_recommendation();
         if self.input_owner(InputKind::Key) == InputOwner::Help
             && let Some(result) = self.route_overlays(key)
@@ -36,8 +36,10 @@ impl App {
         }
         // The visible interview form owns input before navigation shortcuts and
         // zoom handling. Its own key handler keeps Ctrl+P/Ctrl+O exceptions.
-        if self.input_owner(InputKind::Key) == InputOwner::Interview {
-            return self.route_interview(key).unwrap_or(true);
+        match self.input_owner(InputKind::Key) {
+            InputOwner::Interview => return self.route_interview(key).unwrap_or(true),
+            InputOwner::Decision => return self.route_focused_decision(key),
+            _ => {}
         }
         if self.details.as_ref().is_some_and(|details| details.editing) && self.editor.is_none() {
             return self.route_screen(key).unwrap_or(true);
@@ -557,6 +559,7 @@ impl App {
 
     fn is_editing(&self) -> bool {
         self.interview_visible()
+            || self.input_owner(InputKind::Key) == InputOwner::Decision
             || self.graph_filters.is_some()
             || self.editor.is_some()
             || self.flow_editor.is_some()
@@ -710,6 +713,19 @@ impl App {
         self.diff.is_some() && self.graph_expanded.is_some()
     }
 
+    fn route_focused_decision(&mut self, key: KeyEvent) -> bool {
+        if key.code == KeyCode::Esc {
+            self.prompt_focus = decision_queue::PromptFocus::Dismissed;
+        } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('o') {
+            self.open_conversation_picker();
+        } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
+            self.picker = Some(Picker::new(Kind::Commands));
+        } else {
+            self.route_head_keys(key);
+        }
+        true
+    }
+
     fn route_interview(&mut self, key: KeyEvent) -> Option<bool> {
         if !self.interview_visible() {
             return None;
@@ -720,7 +736,14 @@ impl App {
             self.picker = Some(Picker::new(Kind::Commands));
         } else if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
             let event = form.event;
+            if key.code == KeyCode::Enter && key.kind != event::KeyEventKind::Press {
+                return Some(true);
+            }
             let answer = form.key(key);
+            if key.code == KeyCode::Esc && self.prompt_focus == decision_queue::PromptFocus::Focused
+            {
+                self.prompt_focus = decision_queue::PromptFocus::Dismissed;
+            }
             let selected = form.selected;
             self.raised_options.insert(
                 (
