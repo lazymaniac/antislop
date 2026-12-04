@@ -95,30 +95,103 @@ impl Store {
             )?;
         }
         crate::require(
-            !legacy_continuation(tx, conversation, completion)?,
+            !self.legacy_continuation(tx, conversation, completion)?,
             "completion was already continued",
         )
     }
-}
 
-// Older structured continuation results could apply directly to a completion
-// without a request message or an associated turn.
-fn legacy_continuation(tx: &Transaction<'_>, conversation: &str, completion: i64) -> Result<bool> {
-    let result: Option<String> = tx
-        .query_row(
-            "SELECT payload -> '$.result' FROM events
+    // Older structured results can apply directly to the latest completion,
+    // but first resolve the pending request using persisted history.
+    fn legacy_continuation(
+        &self,
+        tx: &Transaction<'_>,
+        conversation: &str,
+        completion: i64,
+    ) -> Result<bool> {
+        let last_result: Option<i64> = tx.query_row(
+            "SELECT MAX(seq) FROM events
              WHERE conversation_id=?1 AND seq>?2 AND kind='session_action_result'
              AND turn_id IS NULL AND json_extract(payload,'$.action')='continue_work'
-             AND json_type(payload,'$.result') IS NOT NULL ORDER BY seq DESC LIMIT 1",
+             AND json_type(payload,'$.result') IS NOT NULL",
             params![conversation, completion],
             |row| row.get(0),
-        )
-        .optional()?;
-    Ok(
-        match result.and_then(|result| serde_json::from_str(&result).ok()) {
-            Some(SessionActionResult::Succeeded { .. }) => true,
-            Some(SessionActionResult::Queued { message }) => message > 0,
-            _ => false,
-        },
-    )
+        )?;
+        let Some(last_result) = last_result else {
+            return Ok(false);
+        };
+        let mut statement = tx.prepare(
+            "SELECT e.seq,e.kind,e.payload,t.upto_message,e.turn_id IS NULL FROM events e
+             LEFT JOIN turns t ON t.id=e.turn_id AND t.conversation_id=e.conversation_id
+                 AND t.role IN (?3,?4)
+             WHERE e.conversation_id=?1 AND e.seq<=?2 AND (
+                 e.kind='session_completed'
+                 OR (e.kind='message' AND json_extract(e.payload,'$.author')='user'
+                     AND COALESCE(json_type(e.payload,'$.internal'),'null')<>'true')
+                 OR (e.kind='turn_finished' AND t.id IS NOT NULL)
+                 OR (e.kind='session_action_result'
+                     AND json_extract(e.payload,'$.action')='continue_work'
+                     AND json_type(e.payload,'$.result') IS NOT NULL)
+             ) ORDER BY e.seq",
+        )?;
+        let mut events = statement.query(params![
+            conversation,
+            last_result,
+            crate::lean::ORCHESTRATOR,
+            crate::lean::COMMENT_ORCHESTRATOR,
+        ])?;
+        let mut latest = 0;
+        let mut pending = Vec::<(i64, i64)>::new();
+        let mut continued = false;
+        while let Some(row) = events.next()? {
+            match row.get::<_, String>(1)?.as_str() {
+                "session_completed" => latest = row.get(0)?,
+                "message" if latest > 0 => {
+                    let payload =
+                        self.hydrate_event_payload("message", &row.get::<_, String>(2)?)?;
+                    let text = payload["text"].as_str().unwrap_or_default();
+                    let message = payload["seq"].as_i64().filter(|seq| *seq > 0);
+                    if message.is_some() && text.starts_with(crate::lean::COMMENT_PREFIX) {
+                        continue;
+                    }
+                    pending.retain(|&(_, origin)| origin == latest);
+                    if let Some(message) = message
+                        && text == SessionActionKind::ContinueWork.request_text()
+                    {
+                        pending.push((message, latest));
+                    }
+                }
+                "turn_finished" => {
+                    let upto: i64 = row.get(3)?;
+                    pending.retain(|&(message, _)| message > upto);
+                }
+                "session_action_result" => {
+                    let turnless: bool = row.get(4)?;
+                    let upto: Option<i64> = row.get(3)?;
+                    let mut origins = pending.iter().filter(|&&(message, _)| {
+                        turnless || upto.is_some_and(|upto| message <= upto)
+                    });
+                    let origin = origins.next().copied();
+                    if origins.next().is_some() || (!turnless && origin.is_none()) {
+                        continue;
+                    }
+                    let payload: Value = serde_json::from_str(&row.get::<_, String>(2)?)?;
+                    let result = serde_json::from_value(payload["result"].clone());
+                    if !matches!(result, Ok(SessionActionResult::Queued { .. }))
+                        && let Some((message, _)) = origin
+                    {
+                        pending.retain(|&(candidate, _)| candidate != message);
+                    }
+                    if origin.map_or(latest, |(_, origin)| origin) == completion {
+                        continued = match result {
+                            Ok(SessionActionResult::Succeeded { .. }) => true,
+                            Ok(SessionActionResult::Queued { message }) => message > 0,
+                            _ => false,
+                        };
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(continued)
+    }
 }

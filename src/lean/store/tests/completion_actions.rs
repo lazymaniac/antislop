@@ -168,6 +168,62 @@ fn completion_admission_rechecks_history_and_replay_bypasses_staleness() {
 }
 
 #[test]
+fn completion_admission_attributes_delayed_legacy_results_to_their_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(&temp.path().join("core.db")).unwrap();
+    for (queued_first, direct_result) in [(false, false), (true, false), (false, true)] {
+        let conversation = store.create_conversation("project").unwrap().id;
+        completed(&store, &conversation);
+        let request = store
+            .add_message(&conversation, "user", ContinueWork.request_text())
+            .unwrap();
+        let latest = completed(&store, &conversation);
+        let success = json!({"status":"succeeded","summary":"Continued"});
+        let append_result = |result| {
+            store
+                .append_event(
+                    &conversation,
+                    None,
+                    None,
+                    "session_action_result",
+                    &json!({"action":"continue_work","result":result}),
+                )
+                .unwrap();
+        };
+        if queued_first {
+            // Queued keeps the old origin pending for a subsequent success.
+            append_result(json!({"status":"queued","message":request.seq}));
+        }
+        append_result(success.clone());
+        if direct_result {
+            // Once the old request settles, an origin-free result can
+            // retire the latest card through the direct-result fallback.
+            append_result(success);
+            let before = counts(&store, &conversation);
+            let error = store
+                .queue_completion_action(&conversation, latest, CreatePr, &crate::id())
+                .unwrap_err();
+            assert!(error.to_string().contains("already continued"), "{error}");
+            assert_eq!(counts(&store, &conversation), before);
+        } else {
+            let before = counts(&store, &conversation);
+            let receipt = store
+                .queue_completion_action(&conversation, latest, CreatePr, &crate::id())
+                .unwrap();
+            assert_eq!(
+                counts(&store, &conversation),
+                (before.0 + 1, before.1 + 1, 1)
+            );
+            let messages = store
+                .messages_by(&conversation, "user", request.seq)
+                .unwrap();
+            assert_eq!(messages[0].seq, receipt.message);
+            assert_eq!(messages[0].text, CreatePr.request_text());
+        }
+    }
+}
+
+#[test]
 fn comments_and_internal_messages_leave_completion_actions_available() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(&temp.path().join("core.db")).unwrap();
