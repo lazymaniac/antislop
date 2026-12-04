@@ -94,18 +94,36 @@ pub(super) fn sidebar_with_units(
 }
 
 pub fn visible_start(rows: &[SidebarRow], target: &WorkbenchTarget, height: u16) -> usize {
+    sidebar_position(rows, target, height).0
+}
+
+pub(super) fn sidebar_position<'a>(
+    rows: &'a [SidebarRow],
+    target: &WorkbenchTarget,
+    height: u16,
+) -> (usize, Option<&'a SidebarRow>) {
     let selected = match target {
         WorkbenchTarget::Session => "conversation",
         WorkbenchTarget::Agent(key) => key,
     };
-    let at = rows
-        .iter()
-        .position(|row| row.stage && row.key == selected)
-        .or_else(|| rows.iter().position(|row| row.key == selected))
-        .unwrap_or(0);
+    let stage = |key: &str| {
+        rows.iter()
+            .enumerate()
+            .find(|(_, row)| row.stage && row.key == key)
+    };
+    let active = stage(selected)
+        .or_else(|| rows.iter().enumerate().find(|(_, row)| row.key == selected))
+        .or_else(|| {
+            // A task can be inspected as a reviewer before that stage starts.
+            let task = selected.strip_prefix("reviewer:")?;
+            stage(&format!("worker:{task}"))
+        });
+    let at = active.map_or(0, |(index, _)| index);
     let height = usize::from(height);
-    at.saturating_sub(height / 2)
-        .min(rows.len().saturating_sub(height))
+    let start = at
+        .saturating_sub(height / 2)
+        .min(rows.len().saturating_sub(height));
+    (start, active.map(|(_, row)| row))
 }
 
 const MIN_PANEL_HEIGHT: u16 = 8;

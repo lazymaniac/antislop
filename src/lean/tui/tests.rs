@@ -1762,7 +1762,7 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
         (view::PLAN_REVIEWER, "Review the proposed plan"),
         (view::AUDITOR, "Verify the completed work"),
         ("worker:t1", "Write the export"),
-        ("reviewer:t1", "Write the export"),
+        ("reviewer:t1", "checks settled"),
     ] {
         let mut app = test_app();
         app.view.requirements_summary = "Prepare a workspace export".into();
@@ -1783,6 +1783,12 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
             );
         }
         app.open_details(target.into());
+        if target == "reviewer:t1" {
+            app.details.as_mut().unwrap().load_task(serde_json::json!({
+                "spec": {"goal":"Write the export"},
+                "checks": [{"id":"goal","state":"settled","status":"ok"}]
+            }));
+        }
         app.workbench_select_tab(WorkbenchTab::Summary);
         let _native = app.bind_native_input_for_test();
         let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
@@ -5661,13 +5667,41 @@ fn sidebar_scroll_click_and_refresh_preserve_stage_order() {
         0
     );
     let mut terminal = Terminal::new(TestBackend::new(140, 12)).unwrap();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let theme = Theme::new(true, false);
+    terminal
+        .draw(|frame| app.draw_with_theme(frame, &theme))
+        .unwrap();
     let area = app.workbench_areas.list;
     let start = rows.len() - usize::from(area.height);
     assert_eq!(
         workbench::visible_start(&rows, &app.navigation.target, area.height),
         start
     );
+    let buffer = terminal.backend().buffer();
+    for (offset, row) in rows
+        .iter()
+        .skip(start)
+        .take(usize::from(area.height))
+        .enumerate()
+    {
+        let y = area.y + offset as u16;
+        let selected = !row.label.is_empty()
+            && matches!(
+                row.key.as_str(),
+                "worker:options" | "worker:t19" | "reviewer:t19"
+            );
+        let fill = if selected {
+            theme.selected()
+        } else {
+            theme.overlay()
+        };
+        for x in area.x..area.right() {
+            assert_eq!(Some(buffer[(x, y)].bg), fill.bg, "sidebar row {row:?}");
+        }
+        if row.stage && row.key == "reviewer:t19" {
+            assert_eq!(Some(buffer[(area.x + 2, y)].fg), theme.accent().fg);
+        }
+    }
     let (offset, expected) = rows
         .iter()
         .skip(start)
@@ -5693,6 +5727,23 @@ fn sidebar_scroll_click_and_refresh_preserve_stage_order() {
     assert!(text.contains("Changed title"));
     assert!(text.contains("round 7"));
     assert!(text.contains("research"));
+    app.view.tasks[19].reviewer_summary = None;
+    app.open_details("reviewer:t19".into());
+    terminal
+        .draw(|frame| app.draw_with_theme(frame, &theme))
+        .unwrap();
+    let rows = workbench::sidebar(&app.view);
+    let area = app.workbench_areas.list;
+    let start = workbench::visible_start(&rows, &app.navigation.target, area.height);
+    let worker = rows[start..]
+        .iter()
+        .take(usize::from(area.height))
+        .position(|row| row.stage && row.key == "worker:t19")
+        .expect("the active task is visible before a reviewer appears");
+    assert_eq!(
+        Some(terminal.backend().buffer()[(area.x, area.y + worker as u16)].bg),
+        theme.selected().bg
+    );
     app.view = view::View::default();
     app.open_details("orchestrator".into());
     terminal.draw(|frame| app.draw(frame)).unwrap();

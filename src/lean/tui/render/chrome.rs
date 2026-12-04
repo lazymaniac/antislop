@@ -78,15 +78,12 @@ pub(super) fn direction(
     if area.is_empty() {
         return;
     }
-    let (fill, label) = if session {
-        (
-            theme.raised(),
-            "Give direction, change scope, ask a question…",
-        )
+    let label = if session {
+        "Give direction, change scope, ask a question…"
     } else {
-        (theme.card(), "Give direction to this task…")
+        "Give direction to this task…"
     };
-    frame.render_widget(Block::default().style(fill), area);
+    frame.render_widget(Block::default().style(theme.raised()), area);
     let y = area.y + u16::from(area.height >= 3);
     let padding = u16::from(area.width >= 20) * 2;
     let width = area.width.saturating_sub(padding * 2);

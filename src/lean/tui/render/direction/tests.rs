@@ -730,8 +730,21 @@ fn the_queue_is_still_indicated_while_the_plan_review_owns_the_frame() {
 fn collapsed_direction_input_has_empty_lines_above_and_below_text() {
     for (color, ascii) in [(true, false), (false, true)] {
         let theme = Theme::new(color, ascii);
-        for (width, height) in [(80, 24), (100, 30), (160, 50)] {
+        for (width, height, target) in [
+            (80, 24, None),
+            (100, 30, None),
+            (160, 50, None),
+            (80, 24, Some("worker:t1")),
+            (160, 50, Some("reviewer:t1")),
+        ] {
             let mut app = app_with(&[]);
+            if let Some(target) = target {
+                app.view.tasks.push(view::TaskRow {
+                    id: "t1".into(),
+                    ..Default::default()
+                });
+                app.open_details(target.into());
+            }
             let terminal = draw(&mut app, width, height, &theme);
             let dock = app.direction_area;
             assert_eq!(

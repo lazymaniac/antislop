@@ -434,12 +434,13 @@ fn draw_workbench_list(
 ) {
     let work = super::super::work_units::WorkUnits::new(view);
     let rows = super::super::workbench::sidebar_with_units(view, &work);
-    let start = super::super::workbench::visible_start(&rows, target, area.height);
+    let (start, selected_row) =
+        super::super::workbench::sidebar_position(&rows, target, area.height);
     let selected = match target {
         WorkbenchTarget::Session => "conversation",
         WorkbenchTarget::Agent(key) => key,
     };
-    let selected_unit = work.for_stage(selected);
+    let selected_unit = selected_row.and_then(|row| work.for_stage(&row.key));
     for (index, row) in rows
         .iter()
         .skip(start)
@@ -448,24 +449,22 @@ fn draw_workbench_list(
     {
         let row_area = Rect::new(area.x, area.y + index as u16, area.width, 1);
         let current = row.key == selected;
-        let group_selected = !row.stage
-            && !row.label.is_empty()
+        let group_selected = !row.label.is_empty()
             && work
                 .for_stage(&row.key)
                 .zip(selected_unit)
                 .is_some_and(|(a, b)| a.id == b.id);
-        let style = if group_selected {
-            theme.selected().patch(if row.label.starts_with(' ') {
-                theme.dim()
-            } else {
-                theme.text()
-            })
-        } else if current && row.stage {
+        let style = if current && row.stage {
             theme.accent()
         } else if row.stage || row.label.starts_with(' ') || row.key == "conversation" {
             theme.dim()
         } else {
             theme.text()
+        };
+        let style = if group_selected {
+            theme.selected().patch(style)
+        } else {
+            style
         };
         let label = if row.stage {
             let health = crate::lean::tui::graph::health(view, &row.key);

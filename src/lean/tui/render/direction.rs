@@ -855,10 +855,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             status,
         )
     };
-    let fill = if session {
-        theme.focus_surface()
-    } else {
+    let fill = if answering {
         theme.raised()
+    } else {
+        theme.focus_surface()
     };
     frame.render_widget(Block::default().style(fill), input_area);
     if meta > 0 {

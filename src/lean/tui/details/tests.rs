@@ -881,6 +881,7 @@ fn reviewer_summary_displays_accepted_pending_and_issue_checks() {
         .map(|(_, line)| line)
         .collect::<Vec<_>>()
         .join("\n");
+    assert!(pending.starts_with("0/"), "{pending}");
     for row in check_rows(details.task.as_ref().unwrap()) {
         assert!(
             pending.contains(&row.id) && pending.contains(&row.text),
@@ -930,13 +931,21 @@ fn reviewer_summary_displays_accepted_pending_and_issue_checks() {
         .map(|(_, line)| line)
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(
-        final_text.contains("minor notes") && final_text.contains("a.rs:3"),
-        "{final_text}"
-    );
-    assert_eq!(final_text.matches("Review note café 👩‍💻").count(), 1);
+    assert!(!final_text.contains("Review note café 👩‍💻"), "{final_text}");
     assert_eq!(final_text.matches("Final evidence goal").count(), 1);
     assert!(!final_text.contains("Old live evidence") && !final_text.contains("not checked yet"));
+    let report = details
+        .project_dialogue_entries(&view)
+        .iter()
+        .map(|record| record.search_text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        report.contains("minor notes")
+            && report.contains("a.rs:3")
+            && report.contains("Review note café 👩‍💻"),
+        "{report}"
+    );
     for row in check_rows(details.task.as_ref().unwrap()) {
         assert_eq!(row.state, "settled");
         assert_eq!(row.status.as_deref(), Some("ok"));
@@ -953,7 +962,7 @@ fn reviewer_summary_displays_accepted_pending_and_issue_checks() {
         .map(|(_, line)| line)
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(rejected_text.contains("issues found") && rejected_text.contains("Goal needs repair"));
+    assert!(rejected_text.contains("1 with issues") && rejected_text.contains("Goal needs repair"));
     assert!(!rejected_text.contains("reviewer approved"));
     assert_eq!(
         check_rows(details.task.as_ref().unwrap())[0]
