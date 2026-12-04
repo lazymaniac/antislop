@@ -117,21 +117,31 @@ pub struct CardProps<'a> {
 
 /// A card: a colored accent bar, a heading row, wrapped body rows and a gap.
 pub fn card(theme: &Theme, props: CardProps<'_>) -> Vec<Row> {
+    let heading = props.fill;
+    card_rows(theme, props, heading, Row::gap())
+}
+
+pub(in crate::lean::tui) fn conversation_card(theme: &Theme, props: CardProps<'_>) -> Vec<Row> {
+    let heading = props.fill.patch(theme.card_header());
+    card_rows(theme, props, heading, Row::new(theme.overlay(), Vec::new()))
+}
+
+fn card_rows(theme: &Theme, props: CardProps<'_>, heading: Style, gap: Row) -> Vec<Row> {
     let width = usize::from(props.width);
     if width == 0 {
         return vec![];
     }
-    let mut rows = vec![card_heading(theme, &props, width)];
+    let mut rows = vec![card_heading(theme, &props, heading, width)];
     rows.extend(card_body(theme, &props, width));
-    rows.push(Row::gap());
+    rows.push(gap);
     rows
 }
 
-fn card_heading(theme: &Theme, props: &CardProps<'_>, width: usize) -> Row {
-    let bar = Span::styled(theme.glyphs().bar, props.fill.patch(props.accent));
+fn card_heading(theme: &Theme, props: &CardProps<'_>, fill: Style, width: usize) -> Row {
+    let bar = Span::styled(theme.glyphs().bar, fill.patch(props.accent));
     let mut left = vec![bar];
     if width > 1 {
-        left.push(Span::styled(" ", props.fill));
+        left.push(Span::styled(" ", fill));
     }
     let heading_width: usize = props.head.iter().map(|span| span.content.width()).sum();
     let title_room = heading_width.min(8).min(width.saturating_sub(3) / 2);
@@ -144,15 +154,15 @@ fn card_heading(theme: &Theme, props: &CardProps<'_>, width: usize) -> Row {
         let text = theme.fit(&span.content, room);
         let truncated = span.content.width() > room;
         room = room.saturating_sub(text.width());
-        left.push(Span::styled(text, props.fill.patch(span.style)));
+        left.push(Span::styled(text, fill.patch(span.style)));
         if truncated {
             break;
         }
     }
     split_row(
-        props.fill,
+        fill,
         left,
-        Span::styled(right, props.fill.patch(theme.dim())),
+        Span::styled(right, fill.patch(theme.dim())),
         width,
     )
 }

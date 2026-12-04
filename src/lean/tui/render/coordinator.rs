@@ -64,6 +64,65 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
+    fn workbench_conversation_appends_separate_message_cards() {
+        for target in ["conversation", "worker:t1"] {
+            for theme in [Theme::new(true, false), Theme::new(false, true)] {
+                let mut app = App::test_app();
+                app.view.idle = true;
+                app.open_details(target.into());
+                app.workbench_select_tab(WorkbenchTab::Conversation);
+                let mut terminal = Terminal::new(TestBackend::new(120, 27)).unwrap();
+                for (id, sender, text) in [
+                    ("one", "You", "First message\nIts second line"),
+                    ("two", "planner", "Second message"),
+                ] {
+                    app.view.cards.push(TranscriptCard::Message(MessageEntry {
+                        id: id.into(),
+                        sent_at: None,
+                        sender: sender.into(),
+                        target: "worker:t1".into(),
+                        text: text.into(),
+                        state: "sent".into(),
+                        kind: "agent".into(),
+                    }));
+                    terminal
+                        .draw(|frame| app.draw_with_theme(frame, &theme))
+                        .unwrap();
+                }
+
+                let area = app.text_area.unwrap();
+                let buffer = terminal.backend().buffer();
+                let find_row = |text: &str| {
+                    (area.y..area.bottom())
+                        .find(|&y| {
+                            (area.x..area.right())
+                                .map(|x| buffer[(x, y)].symbol())
+                                .collect::<String>()
+                                .contains(text)
+                        })
+                        .unwrap_or_else(|| panic!("missing {text:?} for {target}"))
+                };
+                let first = find_row("First message");
+                let second = find_row("Second message");
+                assert_eq!(find_row("Its second line"), first + 1);
+                assert_eq!(find_row("You "), first - 1);
+                assert_eq!(find_row("planner "), second - 1);
+                assert_eq!(second, first + 4);
+                let gap = first + 2;
+                assert!((area.x..area.right()).all(|x| {
+                    let cell = &buffer[(x, gap)];
+                    cell.symbol() == " " && cell.bg == theme.overlay().bg.unwrap_or(Color::Reset)
+                }));
+                for y in [first - 1, second - 1] {
+                    let cell = &buffer[(area.right() - 1, y)];
+                    assert_eq!(cell.bg, theme.card_header().bg.unwrap_or(Color::Reset));
+                    assert_eq!(cell.modifier.contains(Modifier::REVERSED), !theme.color);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn workbench_f5_targets_the_visible_agent_before_graph_and_audit() {
         for diff in [false, true] {
             for audit_retryable in [false, true] {

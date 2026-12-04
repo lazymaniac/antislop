@@ -27,6 +27,7 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 mod rows;
+pub(super) use rows::conversation_card;
 pub use rows::{CardProps, Row, card, draw_rows, scrollbar, section, split_row, title_row};
 
 #[cfg(test)]

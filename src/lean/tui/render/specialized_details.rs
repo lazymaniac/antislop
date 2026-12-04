@@ -105,15 +105,17 @@ impl Details {
                 line.style = line.style.add_modifier(Modifier::REVERSED);
             }
         }
-        frame.render_widget(
-            Paragraph::new(
-                lines
-                    .into_iter()
-                    .map(|line| theme.line(line))
-                    .collect::<Vec<_>>(),
-            ),
-            self.text_area,
-        );
+        let rows = lines
+            .into_iter()
+            .map(|line| {
+                let line = theme.line(line);
+                Row {
+                    fill: line.style,
+                    line,
+                }
+            })
+            .collect::<Vec<_>>();
+        draw_rows(frame.buffer_mut(), self.text_area, &rows);
         draw_record_scrollbar(frame, inner, total, self.scroll, theme);
         let mut hint = if self.searching {
             records_hint(self, footer.width, theme)

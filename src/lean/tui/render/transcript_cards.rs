@@ -1,4 +1,4 @@
-use super::super::*;
+use super::super::{theme::conversation_card, *};
 use unicode_width::UnicodeWidthStr;
 
 struct CommentCardRef<'a> {
@@ -157,7 +157,7 @@ fn card_fill(found: bool, theme: &Theme) -> Style {
 }
 
 fn message_rows(msg: &MessageEntry, found: bool, width: u16, theme: &Theme) -> Vec<Row> {
-    card(theme, message_card_props(msg, found, width, theme))
+    conversation_card(theme, message_card_props(msg, found, width, theme))
 }
 
 pub(in crate::lean::tui) fn message_card_props<'a>(
@@ -249,7 +249,7 @@ fn comment_card(
     width: u16,
     theme: &Theme,
 ) -> Vec<Row> {
-    card(
+    conversation_card(
         theme,
         CardProps {
             fill: card_fill(found, theme),
@@ -274,7 +274,7 @@ fn plan_rows(
     width: u16,
     theme: &Theme,
 ) -> Vec<Row> {
-    card(
+    conversation_card(
         theme,
         CardProps {
             fill: card_fill(found, theme),
@@ -301,7 +301,7 @@ fn system_rows(
     theme: &Theme,
 ) -> Vec<Row> {
     let accent = tone_style(tone, theme);
-    card(
+    conversation_card(
         theme,
         CardProps {
             fill: card_fill(found, theme),

@@ -133,12 +133,17 @@ impl App {
             } else {
                 entry.style
             };
-            for line in wrap(&entry.text, usize::from(width)) {
-                rows.extra.push(Row::new(
-                    theme.card(),
-                    vec![Span::styled(theme.clean(&line), theme.style(style))],
-                ));
+            let gutter = if width > 2 { 2 } else { 0 };
+            for line in wrap(&entry.text, usize::from(width - gutter)) {
+                let style = theme.style(style);
+                let mut spans = Vec::new();
+                if gutter > 0 {
+                    spans.extend([Span::styled(theme.glyphs().bar, style), Span::raw(" ")]);
+                }
+                spans.push(Span::styled(theme.clean(&line), style));
+                rows.extra.push(Row::new(theme.card(), spans));
             }
+            rows.extra.push(Row::new(theme.overlay(), Vec::new()));
         }
     }
 

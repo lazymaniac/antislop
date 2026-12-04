@@ -115,9 +115,13 @@ impl LayoutCache {
                     };
                     let start = self.lines.len();
                     self.lines.extend(
-                        super::super::message_inspector::formatted_card(&theme, props)
-                            .into_iter()
-                            .map(|row| row.line.style(row.fill)),
+                        super::super::message_inspector::formatted_card(
+                            &theme,
+                            props,
+                            super::super::theme::conversation_card,
+                        )
+                        .into_iter()
+                        .map(|row| row.line.style(row.fill)),
                     );
                     self.chat_entries.push(chat::Entry {
                         lines: start..self.lines.len(),

@@ -184,16 +184,26 @@ impl MessageInspector {
 }
 
 fn formatted_message(message: &MessageEntry, width: u16, theme: &Theme) -> Vec<Row> {
-    formatted_card(theme, message_card_props(message, false, width, theme))
+    formatted_card(
+        theme,
+        message_card_props(message, false, width, theme),
+        card,
+    )
 }
 
-pub(in crate::lean::tui) fn formatted_card(theme: &Theme, props: CardProps<'_>) -> Vec<Row> {
+pub(in crate::lean::tui) fn formatted_card(
+    theme: &Theme,
+    props: CardProps<'_>,
+    base_card: fn(&Theme, CardProps<'_>) -> Vec<Row>,
+) -> Vec<Row> {
     let body = props.body;
     let width = props.width;
     let fill = props.fill;
     let accent = props.accent;
-    let mut rows = card(theme, CardProps { body: "", ..props });
-    rows.pop();
+    let mut rows = base_card(theme, CardProps { body: "", ..props });
+    let Some(gap) = rows.pop() else {
+        return rows;
+    };
     for line in format::body(body, usize::from(width.saturating_sub(3)), theme) {
         let mut spans = vec![
             Span::styled(theme.glyphs().bar, fill.patch(accent)),
@@ -206,7 +216,7 @@ pub(in crate::lean::tui) fn formatted_card(theme: &Theme, props: CardProps<'_>) 
         );
         rows.push(Row::new(fill, spans));
     }
-    rows.push(Row::gap());
+    rows.push(gap);
     rows
 }
 
