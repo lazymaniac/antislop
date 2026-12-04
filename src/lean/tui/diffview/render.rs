@@ -28,7 +28,7 @@ impl DiffView {
         self.draw_body(frame, body, view, theme);
     }
 
-    /// The Workbench owns the title, tabs and global keybar.
+    /// The Workbench owns the tabs and global keybar.
     pub(in crate::lean::tui) fn paint_content(
         &mut self,
         frame: &mut Frame,
@@ -41,30 +41,15 @@ impl DiffView {
         }
     }
 
-    pub(in crate::lean::tui) fn workbench_labels(&self, theme: &Theme) -> (String, String) {
-        let (added, removed) = self
-            .files()
+    pub(in crate::lean::tui) fn workbench_counts(&self, theme: &Theme) -> String {
+        let (added, removed) = self.line_totals();
+        theme.chrome(&format!("+{added} / −{removed}"))
+    }
+
+    fn line_totals(&self) -> (usize, usize) {
+        self.files()
             .iter()
-            .fold((0, 0), |(a, r), file| (a + file.added, r + file.removed));
-        let metadata = format!(
-            "{}{}{}",
-            self.range,
-            if self.truncated { " · truncated" } else { "" },
-            self.reviewer.as_ref().map_or_else(String::new, |reviewer| {
-                format!(
-                    " · reviewer: {}{}",
-                    reviewer.provider,
-                    reviewer
-                        .model
-                        .as_ref()
-                        .map_or_else(String::new, |model| format!(" ({model})"))
-                )
-            }),
-        );
-        (
-            theme.chrome(&format!("+{added} / −{removed}")),
-            theme.chrome(&metadata),
-        )
+            .fold((0, 0), |(a, r), file| (a + file.added, r + file.removed))
     }
 
     fn draw_body(&mut self, frame: &mut Frame, body: Rect, view: &View, theme: &Theme) {
@@ -182,10 +167,7 @@ fn draw_header_footer(
     footer: Rect,
     theme: &Theme,
 ) {
-    let (added, removed) = view
-        .files()
-        .iter()
-        .fold((0, 0), |(a, r), file| (a + file.added, r + file.removed));
+    let (added, removed) = view.line_totals();
     frame.render_widget(
         Paragraph::new(theme.line(diff_header_themed(
             &view.task,

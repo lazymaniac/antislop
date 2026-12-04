@@ -134,49 +134,23 @@ fn draw_workbench(
             u16::from(areas.content.width >= 80) * 2,
             u16::from(areas.content.height >= 10),
         ));
-        let [heading, tabs, content] = Layout::vertical([
-            Constraint::Length(if panel.height >= 16 { 2 } else { 0 }),
-            Constraint::Length(if panel.height >= 12 { 2 } else { 1 }),
+        let [tabs, _, content] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(u16::from(panel.height >= 3)),
             Constraint::Min(0),
         ])
         .areas(panel);
-        let task = app
-            .details
-            .as_ref()
-            .and_then(|details| details.task_id())
-            .and_then(|id| app.view.tasks.iter().find(|task| task.id == id));
-        let title = task.map_or("Changes", |task| task.title.as_str());
-        let mut label = vec![Span::styled(theme.clean(title), theme.text())];
-        if let Some(branch) = &app.view.session_branch {
-            label.push(Span::styled(
-                format!("    {}", theme.clean(branch)),
-                theme.dim(),
-            ));
-        }
-        frame.render_widget(
-            Paragraph::new(Line::from(label)),
-            Rect::new(heading.x, heading.y, heading.width, 1),
-        );
-        let (counts, metadata) = diff.workbench_labels(theme);
-        let counts_width = unicode_width::UnicodeWidthStr::width(counts.as_str()) as u16;
-        if heading.width >= counts_width + 24 {
-            frame.render_widget(
-                Paragraph::new(counts).style(theme.accent()),
-                Rect::new(heading.right() - counts_width, heading.y, counts_width, 1),
-            );
-        }
-        if tabs.height > 1 {
-            frame.render_widget(
-                Paragraph::new(metadata).style(theme.dim()),
-                Rect::new(tabs.x, tabs.y + 1, tabs.width, 1),
-            );
-        }
         if let Some(details) = &app.details {
             app.workbench_tabs = super::super::workbench::tab_hits(tabs, &details.key, true);
-            frame.render_widget(
-                super::super::workbench::tab_line(&details.key, true, WorkbenchTab::Diff, theme),
-                Rect::new(tabs.x, tabs.y, tabs.width, 1),
+            let labels =
+                super::super::workbench::tab_line(&details.key, true, WorkbenchTab::Diff, theme);
+            let row = split_row(
+                Style::default(),
+                labels.spans,
+                Span::styled(diff.workbench_counts(theme), theme.accent()),
+                usize::from(tabs.width),
             );
+            frame.render_widget(row.line, tabs);
         }
         if historical_diff {
             frame.render_widget(

@@ -886,9 +886,11 @@ fn code_task_card_offers_diff_and_brackets_walk_its_files() {
     app.graph_viewport = Some((120, 48));
     app.view.tasks = vec![view::TaskRow {
         id: "t1".into(),
+        title: "Diff task title".into(),
         change_kind: crate::lean::tasks::ChangeKind::Code,
         ..Default::default()
     }];
+    app.view.session_branch = Some("diff/test-branch".into());
     app.selected = "worker:t1".into();
     app.key(key_press(KeyCode::Enter));
     assert_eq!(
@@ -909,9 +911,11 @@ fn code_task_card_offers_diff_and_brackets_walk_its_files() {
     app.diff
         .as_mut()
         .expect("the Diff tab opens the DiffView")
-        .load(Ok(
-            serde_json::json!({"files": [file("a.rs"), file("b.rs")]}),
-        ));
+        .load(Ok(serde_json::json!({
+            "base":"0123456789abcdef",
+            "head":"fedcba9876543210",
+            "files":[file("a.rs"), file("b.rs")]
+        })));
     let target = |app: &App| app.diff.as_ref().and_then(|diff| diff.target());
     assert_eq!(target(&app).as_deref(), Some("diff:t1:a.rs:1"));
     app.key(key_press(KeyCode::Char(']')));
@@ -928,8 +932,28 @@ fn code_task_card_offers_diff_and_brackets_walk_its_files() {
         WorkbenchTarget::Agent("worker:t1".into())
     );
     let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal
+        .draw(|frame| app.draw_with_theme(frame, &Theme::new(true, false)))
+        .unwrap();
     assert!(terminal_text(&terminal).contains("a.rs"));
+    let panel = app.workbench_areas.content;
+    let (diff_tab, _) = app
+        .workbench_tabs
+        .iter()
+        .find(|(_, tab)| *tab == WorkbenchTab::Diff)
+        .unwrap();
+    let tab_y = diff_tab.y;
+    assert_eq!(tab_y, panel.y + 1);
+    let buffer = terminal.backend().buffer();
+    let row = |y| {
+        (panel.x + 2..panel.right() - 2)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect::<String>()
+    };
+    assert!(row(tab_y).starts_with("1 Summary  2 PTY  3 Diff  4 Conversation"));
+    assert!(row(tab_y).ends_with("+2 / −0"));
+    assert!(row(tab_y - 1).trim().is_empty());
+    assert!(row(tab_y + 1).trim().is_empty());
 }
 
 #[test]
