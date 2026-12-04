@@ -205,11 +205,14 @@ impl Store {
         let Some((summary, upto_message)) = current_interview(&tx, conversation)? else {
             return Ok(false);
         };
-        let latest_user: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(seq),0) FROM messages WHERE conversation_id=?1 AND author='user'",
-            [conversation],
-            |row| row.get(0),
-        )?;
+        let latest_user: Option<(u64, String)> = tx
+            .query_row(
+                "SELECT seq, text FROM messages WHERE conversation_id=?1 AND author='user' ORDER BY seq DESC LIMIT 1",
+                [conversation],
+                |row| Ok((row.get::<_, i64>(0)? as u64, self.content.sql_text(row, 1)?)),
+            )
+            .optional()?;
+        let latest_user_seq = latest_user.as_ref().map_or(0, |(seq, _)| *seq);
         if summary.is_empty() {
             return Ok(false);
         }
@@ -223,16 +226,40 @@ impl Store {
             return Ok(false);
         }
 
-        if let Some((_, requested_summary, requested_upto, requested_title)) =
+        if let Some((question, requested_summary, requested_upto, requested_title)) =
             latest_scope_confirmation(&tx, conversation)?
             && requested_summary == summary
             && requested_upto == upto_message
             && requested_title == scope_title(&tx, conversation)?
         {
+            if let Some((answer_seq, answer_text)) = latest_user
+                && answer_seq > upto_message
+                && is_scope_confirmation_text(&answer_text, &question.id)
+                && is_latest_user_decision(&tx, conversation, &question.id)?
+                && !self.decision_answered_before(
+                    &tx,
+                    conversation,
+                    &question.id,
+                    upto_message,
+                    answer_seq,
+                )?
+                && confirm_and_promote_interview(
+                    &tx,
+                    conversation,
+                    &question.id,
+                    &requested_title,
+                    &summary,
+                    upto_message,
+                    answer_seq,
+                )?
+            {
+                tx.commit()?;
+                return Ok(true);
+            }
             return Ok(false);
         }
 
-        if upto_message != latest_user as u64 {
+        if upto_message < latest_user_seq {
             return Ok(false);
         }
 
@@ -244,6 +271,7 @@ impl Store {
 
 impl Store {
     pub(super) fn record_scope_confirmation_answer(
+        &self,
         tx: &rusqlite::Transaction<'_>,
         conversation: &str,
         text: &str,
@@ -254,46 +282,112 @@ impl Store {
         else {
             return Ok(());
         };
-        let answer_prefix = format!("Interview answer ({})\n", question.id);
-        let Some(selection) = text.strip_prefix(&answer_prefix).and_then(|answer| {
-            answer
-                .lines()
-                .find_map(|line| line.strip_prefix("Answer: "))
-        }) else {
-            return Ok(());
-        };
-        if !selection.trim().eq_ignore_ascii_case("Confirm scope") {
+        if !is_scope_confirmation_text(text, &question.id) {
             return Ok(());
         }
         let current = current_interview(tx, conversation)?;
-        let previous_user: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(seq),0) FROM messages WHERE conversation_id=?1 AND author='user' AND seq<?2",
-            params![conversation, seq as i64],
-            |row| row.get(0),
-        )?;
         if current.as_ref() != Some(&(summary.clone(), upto_message))
-            || previous_user as u64 != upto_message
+            || summary.trim().is_empty()
             || title != scope_title(tx, conversation)?
+            || !is_latest_user_decision(tx, conversation, &question.id)?
+            || self.decision_answered_before(tx, conversation, &question.id, upto_message, seq)?
         {
             return Ok(());
         }
-        tx.execute(
-            "UPDATE session_workflow SET upto_message=?2 WHERE conversation_id=?1 AND phase='interview' AND summary=?3 AND upto_message=?4",
-            params![conversation, seq as i64, summary, upto_message as i64],
+        confirm_and_promote_interview(
+            tx,
+            conversation,
+            &question.id,
+            &title,
+            &summary,
+            upto_message,
+            seq,
         )?;
-        tx.execute(
-            "INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'workflow',?2,?3)",
-            params![conversation,serde_json::json!({"phase":"interview","summary":summary,"upto_message":seq}).to_string(),now_ms()],
-        )?;
-        tx.execute(
-            "INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'scope_confirmed',?2,?3)",
-            params![conversation,serde_json::json!({"question_id":question.id,"title":title,"summary":summary,"upto_message":seq,"answer_message":seq}).to_string(),now_ms()],
-        )?;
-        if promote_current_interview(tx, conversation)? {
-            queue_planning_message(tx, conversation)?;
-        }
         Ok(())
     }
+
+    fn decision_answered_before(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        conversation: &str,
+        question_id: &str,
+        after_seq: u64,
+        before_seq: u64,
+    ) -> Result<bool> {
+        let answer_prefix = format!("Interview answer ({question_id})\n");
+        let mut statement = tx.prepare(
+            "SELECT text FROM messages WHERE conversation_id=?1 AND author='user' AND seq>?2 AND seq<?3 ORDER BY seq",
+        )?;
+        let rows = statement.query_map(
+            params![conversation, after_seq as i64, before_seq as i64],
+            |row| self.content.sql_text(row, 0),
+        )?;
+        for text in rows {
+            if text?.starts_with(&answer_prefix) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn is_scope_confirmation_text(text: &str, question_id: &str) -> bool {
+    let answer_prefix = format!("Interview answer ({question_id})\n");
+    text.strip_prefix(&answer_prefix)
+        .and_then(|answer| {
+            answer
+                .lines()
+                .find_map(|line| line.strip_prefix("Answer: "))
+        })
+        .is_some_and(|selection| selection.trim().eq_ignore_ascii_case("Confirm scope"))
+}
+
+fn is_latest_user_decision(
+    tx: &rusqlite::Transaction<'_>,
+    conversation: &str,
+    question_id: &str,
+) -> Result<bool> {
+    let latest: Option<String> = tx
+        .query_row(
+            "SELECT json_extract(payload,'$.id') FROM events WHERE conversation_id=?1 AND kind='user_decision_requested' ORDER BY seq DESC LIMIT 1",
+            [conversation],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(latest.as_deref() == Some(question_id))
+}
+
+fn confirm_and_promote_interview(
+    tx: &rusqlite::Transaction<'_>,
+    conversation: &str,
+    question_id: &str,
+    title: &str,
+    summary: &str,
+    upto_message: u64,
+    answer_seq: u64,
+) -> Result<bool> {
+    tx.execute(
+        "UPDATE session_workflow SET upto_message=?2 WHERE conversation_id=?1 AND phase='interview' AND summary=?3 AND upto_message=?4",
+        params![conversation, answer_seq as i64, summary, upto_message as i64],
+    )?;
+    tx.execute(
+        "INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'workflow',?2,?3)",
+        params![
+            conversation,
+            serde_json::json!({"phase":"interview","summary":summary,"upto_message":answer_seq})
+                .to_string(),
+            now_ms()
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'scope_confirmed',?2,?3)",
+        params![conversation,serde_json::json!({"question_id":question_id,"title":title,"summary":summary,"upto_message":answer_seq,"answer_message":answer_seq}).to_string(),now_ms()],
+    )?;
+    if promote_current_interview(tx, conversation)? {
+        queue_planning_message(tx, conversation)?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn current_interview(

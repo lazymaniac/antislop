@@ -116,10 +116,18 @@ fn draw_workbench(
             .and_then(|details| details.task_id())
             .and_then(|id| app.view.tasks.iter().find(|task| task.id == id))
             .is_some_and(|task| task.change_kind.has_delivery());
-        app.workbench_tabs = super::super::workbench::tab_hits(areas.content, key, delivers);
+        let pad_x = u16::from(areas.content.width >= 80) * 2;
+        let pad_y = u16::from(areas.content.height >= 3);
+        let tab_bar = Rect::new(
+            areas.content.x.saturating_add(pad_x),
+            areas.content.y.saturating_add(pad_y),
+            areas.content.width.saturating_sub(pad_x * 2),
+            areas.content.height.min(1),
+        );
+        app.workbench_tabs = super::super::workbench::tab_hits(tab_bar, key, delivers);
         frame.render_widget(
             super::super::workbench::tab_line(key, delivers, presentation.tab, theme),
-            areas.content,
+            tab_bar,
         );
     } else if let Some(diff) = &mut app.diff {
         let panel = areas.content.inner(ratatui::layout::Margin::new(

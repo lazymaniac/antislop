@@ -723,6 +723,61 @@ fn the_queue_is_still_indicated_while_the_plan_review_owns_the_frame() {
     }
 }
 
+/// The collapsed direction prompt keeps symmetric empty card lines above and
+/// below its text whenever the terminal is tall enough, and collapses to one
+/// row on short viewports.
+#[test]
+fn collapsed_direction_input_has_empty_lines_above_and_below_text() {
+    for (color, ascii) in [(true, false), (false, true)] {
+        let theme = Theme::new(color, ascii);
+        for (width, height) in [(80, 24), (100, 30), (160, 50)] {
+            let mut app = app_with(&[]);
+            let terminal = draw(&mut app, width, height, &theme);
+            let dock = app.direction_area;
+            assert_eq!(
+                dock.height, 3,
+                "collapsed direction input gets 3 rows at {width}x{height}: {dock:?}"
+            );
+            let slice = |y| {
+                let buffer = terminal.backend().buffer();
+                (dock.x..dock.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            assert!(
+                slice(dock.y).trim().is_empty(),
+                "expected empty line above direction text at {width}x{height}: {:?}",
+                slice(dock.y)
+            );
+            assert!(
+                slice(dock.y + 1).contains(":  Give direction"),
+                "expected direction text on middle row at {width}x{height}: {:?}",
+                slice(dock.y + 1)
+            );
+            assert!(
+                slice(dock.y + 2).trim().is_empty(),
+                "expected empty line below direction text at {width}x{height}: {:?}",
+                slice(dock.y + 2)
+            );
+            if color {
+                let buffer = terminal.backend().buffer();
+                for y in dock.y..dock.bottom() {
+                    assert_eq!(
+                        buffer[(dock.x, y)].bg,
+                        theme.card().bg.unwrap(),
+                        "direction card fill covers row {y} at {width}x{height}"
+                    );
+                }
+            }
+        }
+        let mut compact = app_with(&[]);
+        let terminal = draw(&mut compact, 80, 19, &theme);
+        let dock = compact.direction_area;
+        assert_eq!(dock.height, 1);
+        assert!(row(&terminal, dock.y, 80).contains(":  Give direction"));
+    }
+}
+
 /// The text one frame row shows, left to right.
 fn row(terminal: &Terminal<TestBackend>, row: u16, width: u16) -> String {
     let buffer = terminal.backend().buffer();

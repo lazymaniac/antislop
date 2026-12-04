@@ -86,10 +86,7 @@ impl Form {
             self.error = Some("Enter your answer first.".into());
             None
         } else {
-            Some(format!(
-                "Interview answer ({})\nQuestion: {}\nAnswer: {}",
-                self.question.id, self.question.question, answer
-            ))
+            Some(self.answer_message(&answer))
         }
     }
 

@@ -80,7 +80,7 @@ impl Store {
         // enqueue can be retained in SQLite by this transaction.
         let text = action.request_text();
         let message = insert_message(&tx, conversation, "user", text)?;
-        record_message_effects(&tx, conversation, "user", text, message)?;
+        self.record_message_effects(&tx, conversation, "user", text, message)?;
         tx.execute(
             "INSERT INTO completion_action_receipts(conversation_id,operation_id,completion_seq,action,message_seq)
              VALUES(?1,?2,?3,?4,?5)",

@@ -3826,6 +3826,103 @@ fn a_head_with_one_option_answers_no_arrow_it_cannot_move() {
     );
 }
 
+/// Confirming the queued scope decision (via Enter or clicking the dock row)
+/// must send the structured `Interview answer (<id>)` message so the store
+/// records scope confirmation and promotes the workflow into planning.
+#[test]
+fn confirming_scope_from_the_queue_starts_planning() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::lean::store::Store::open(&dir.path().join("state.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let first = store
+        .add_message(&conversation, "user", "Build the feature")
+        .unwrap();
+    store
+        .interview_summary(&conversation, "Deliver the requested feature", first.seq)
+        .unwrap();
+    assert!(!store.finish_interview(&conversation).unwrap());
+    let initial_events: Vec<Value> = store
+        .events_since(&conversation, 0, 100)
+        .unwrap()
+        .into_iter()
+        .map(|ev| event(ev.seq, &ev.kind, ev.payload))
+        .collect();
+    let after_request = initial_events.last().unwrap()["seq"].as_u64().unwrap();
+
+    let state = tempfile::tempdir().unwrap();
+    let listener = UnixListener::bind(socket(state.path())).unwrap();
+    let daemon = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let envelope = crate::transport::read::<Value>(&mut BufReader::new(&stream))
+            .unwrap()
+            .unwrap();
+        crate::transport::write(&mut stream, &json!({"data": 2})).unwrap();
+        envelope["request"].clone()
+    });
+
+    let (mut app, updates) = App::test_app_with_client(Client::at(state.path()));
+    app.conversation = conversation.clone();
+    app.set_focus(Focus::Chat);
+    apply_page(&mut app, initial_events);
+    app.sync_interview();
+    assert!(app.view.scope_confirmation_summary.is_some());
+    assert!(matches!(
+        app.decision_queue().first().map(|head| &head.subject),
+        Some(Subject::Question(_))
+    ));
+
+    // Confirming "Confirm scope" (option 0) via the dock queue path (used by
+    // clicking the raised option or pressing Enter on the head).
+    app.confirm_head_option(0);
+    let request = daemon.join().unwrap();
+    let sent_text = request["text"].as_str().unwrap().to_owned();
+    assert!(
+        sent_text.starts_with("Interview answer (scope-confirmation-")
+            && sent_text.contains("\nAnswer: Confirm scope"),
+        "expected structured interview answer, got: {sent_text:?}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let reply = loop {
+        let update = updates
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        if matches!(update, Update::InterviewResult { .. }) {
+            break update;
+        }
+    };
+    assert!(matches!(
+        reply,
+        Update::InterviewResult { result: Ok(()), .. }
+    ));
+    app.apply_update(reply);
+
+    // Deliver the exact text the TUI sent into the store, as the daemon does.
+    store
+        .add_message(&conversation, "user", &sent_text)
+        .unwrap();
+    let workflow = store.workflow(&conversation).unwrap();
+    assert!(
+        workflow.planning(),
+        "confirming scope must transition workflow to planning, got {:?}",
+        workflow.phase
+    );
+    assert!(store.awaiting_first_plan(&conversation).unwrap());
+    assert_eq!(store.open_user_decision(&conversation).unwrap(), Some(None));
+
+    // Replaying the resulting events clears the pending scope decision in the TUI.
+    let followup_events: Vec<Value> = store
+        .events_since(&conversation, after_request, 100)
+        .unwrap()
+        .into_iter()
+        .map(|ev| event(ev.seq, &ev.kind, ev.payload))
+        .collect();
+    apply_page(&mut app, followup_events);
+    assert_eq!(app.view.workflow_phase.as_deref(), Some("planning"));
+    assert!(app.view.interview_question.is_none());
+    assert!(!app.view.user_decision);
+    assert!(app.view.scope_confirmation_summary.is_none());
+}
+
 fn result_for(
     actions: &[crate::lean::tui::view::CompletionActionState],
     kind: SessionActionKind,

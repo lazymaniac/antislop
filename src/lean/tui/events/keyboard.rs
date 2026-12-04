@@ -720,12 +720,20 @@ impl App {
             self.open_conversation_picker();
         } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
             self.picker = Some(Picker::new(Kind::Commands));
-        } else if let Some(answer) = self
-            .interview_forms
-            .get_mut(&self.conversation)
-            .and_then(|form| form.key(key))
-        {
-            self.send_interview_answer(answer);
+        } else if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+            let event = form.event;
+            let answer = form.key(key);
+            let selected = form.selected;
+            self.raised_options.insert(
+                (
+                    self.conversation.clone(),
+                    decision_queue::QueueId::Question(event),
+                ),
+                selected,
+            );
+            if let Some(answer) = answer {
+                self.send_interview_answer(answer);
+            }
         }
         Some(true)
     }

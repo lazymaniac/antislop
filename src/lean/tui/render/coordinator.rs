@@ -571,12 +571,15 @@ mod tests {
         assert_eq!(buffer[(2, 1)].fg, crate::lean::tui::theme::ayu::CYAN);
         assert_eq!(buffer[(122, 3)].bg, crate::lean::tui::theme::ayu::PANEL);
         assert_eq!(buffer[(121, 3)].bg, crate::lean::tui::theme::ayu::BG);
+        assert_eq!(buffer[(2, 45)].bg, crate::lean::tui::theme::ayu::PANEL);
         assert_eq!(buffer[(2, 46)].bg, crate::lean::tui::theme::ayu::PANEL);
+        assert_eq!(buffer[(2, 47)].bg, crate::lean::tui::theme::ayu::PANEL);
+        assert_eq!(buffer[(4, 46)].symbol(), ":");
         assert_eq!(buffer[(2, 48)].symbol(), "i");
         assert!(
             app.chrome_keys
                 .iter()
-                .any(|(rect, key, mods)| rect.height == 2
+                .any(|(rect, key, mods)| rect.height == 3
                     && *key == KeyCode::Char('k')
                     && mods.contains(KeyModifiers::CONTROL))
         );

@@ -369,12 +369,35 @@ fn pty_tab_owns_the_terminal_and_summary_keeps_the_full_content_area() {
         assert!(app.diff.is_none());
         assert!(app.workbench_areas.terminal.is_empty());
         assert!(!app.workbench_areas.split);
+        let summary_tabs = app.workbench_tabs.clone();
         app.workbench_select_tab(WorkbenchTab::Pty);
         terminal.draw(|frame| app.draw(frame)).unwrap();
         if height > 5 {
             assert!(!app.workbench_areas.terminal.is_empty());
+            assert_eq!(app.workbench_areas.content.height, 3);
+            assert_eq!(
+                app.workbench_tabs, summary_tabs,
+                "entering PTY must keep the tab bar at the exact same position ({width}x{height})"
+            );
+            let tab_y = app.workbench_tabs[0].0.y;
+            let content = app.workbench_areas.content;
+            let buffer = terminal.backend().buffer();
+            let row_text = |y| {
+                (content.x..content.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            assert!(
+                row_text(tab_y - 1).trim().is_empty(),
+                "expected empty line above tab bar on PTY tab ({width}x{height})"
+            );
+            assert!(
+                row_text(tab_y + 1).trim().is_empty(),
+                "expected empty line below tab bar on PTY tab ({width}x{height})"
+            );
+        } else {
+            assert!(app.workbench_areas.content.height <= 1);
         }
-        assert!(app.workbench_areas.content.height <= 1);
         if width >= 80 {
             assert!(terminal_text(&terminal).contains("PTY"));
             assert!(!app.details.as_ref().unwrap().native_areas[0].is_empty());

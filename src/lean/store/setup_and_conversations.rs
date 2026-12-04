@@ -379,7 +379,7 @@ impl Store {
             tx.execute("INSERT INTO message_images(message_seq,image_id,mime_type,bytes,name) VALUES(?1,?2,?3,?4,?5)",
                 params![seq as i64, image.id, image.mime_type, image.bytes as i64, image.name])?;
         }
-        record_message_effects(&tx, conversation, author, text, seq)?;
+        self.record_message_effects(&tx, conversation, author, text, seq)?;
         tx.commit()?;
         Ok(Message {
             seq,
@@ -426,7 +426,7 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let seq = insert_message(&tx, conversation, author, &stored_text)?;
-        record_message_effects(&tx, conversation, author, text, seq)?;
+        self.record_message_effects(&tx, conversation, author, text, seq)?;
         tx.commit()?;
         Ok(Message {
             seq,
@@ -465,18 +465,21 @@ fn insert_message_event(
     Ok(())
 }
 
-fn record_message_effects(
-    tx: &rusqlite::Transaction<'_>,
-    conversation: &str,
-    author: &str,
-    text: &str,
-    seq: u64,
-) -> Result<()> {
-    maybe_restart_workflow(tx, conversation, author, text)?;
-    if author == "user" {
-        Store::record_scope_confirmation_answer(tx, conversation, text, seq)?;
+impl Store {
+    pub(super) fn record_message_effects(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        conversation: &str,
+        author: &str,
+        text: &str,
+        seq: u64,
+    ) -> Result<()> {
+        maybe_restart_workflow(tx, conversation, author, text)?;
+        if author == "user" {
+            self.record_scope_confirmation_answer(tx, conversation, text, seq)?;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn maybe_restart_workflow(

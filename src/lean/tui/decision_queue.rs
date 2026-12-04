@@ -382,7 +382,7 @@ impl super::App {
                         option,
                     });
                 }
-                let answer = form.question.options.get(option)?.label.clone();
+                let answer = form.answer_message(&form.question.options.get(option)?.label);
                 Some(Confirmation::Question { answer })
             }
             Subject::Completion(view::TranscriptCard::Completion { actions, .. }) => {

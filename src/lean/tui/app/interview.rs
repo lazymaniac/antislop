@@ -3,23 +3,47 @@ use super::super::*;
 impl App {
     pub(in crate::lean::tui) fn sync_interview(&mut self) {
         if let Some((event, question)) = &self.view.interview_question {
+            let autofocus = self.should_autofocus_question(*event);
             let form = self
                 .interview_forms
                 .entry(self.conversation.clone())
                 .or_insert_with(|| {
                     let mut form = interview::Form::new(*event, question.clone());
-                    form.visible = false;
+                    form.visible = autofocus;
                     form
                 });
             if form.event != *event {
                 *form = interview::Form::new(*event, question.clone());
-                form.visible = false;
+                form.visible = autofocus;
             }
             form.sync_scope_summary(
                 self.view.scope_confirmation_summary.as_deref(),
                 self.view.after,
             );
         }
+    }
+
+    fn should_autofocus_question(&self, event: u64) -> bool {
+        if self.plan_view.is_some()
+            || self.native_focused()
+            || !(self.view.workflow_phase.as_deref() == Some("interview")
+                || self.view.user_decision)
+            || !matches!(
+                self.input_owner(input_owner::InputKind::Key),
+                input_owner::InputOwner::Navigation | input_owner::InputOwner::Interview
+            )
+        {
+            return false;
+        }
+        let earlier_approval = self
+            .view
+            .approvals
+            .iter()
+            .any(|approval| approval.awaits_user() && approval.seq < event);
+        let earlier_completion = self.view.active_completion().is_some_and(
+            |card| matches!(card, view::TranscriptCard::Completion { seq, .. } if *seq < event),
+        );
+        !earlier_approval && !earlier_completion
     }
 
     pub(in crate::lean::tui) fn interview_visible(&self) -> bool {

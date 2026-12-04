@@ -83,6 +83,13 @@ impl Form {
         }
     }
 
+    pub(in crate::lean::tui) fn answer_message(&self, answer: &str) -> String {
+        format!(
+            "Interview answer ({})\nQuestion: {}\nAnswer: {}",
+            self.question.id, self.question.question, answer
+        )
+    }
+
     pub fn paste(&mut self, text: &str) {
         if !self.sending {
             self.selected = self.question.options.len();

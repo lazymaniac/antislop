@@ -352,3 +352,177 @@ fn changing_only_the_scope_title_requires_a_new_confirmation() {
     store.confirm_scope_for_test(&conversation);
     assert_eq!(store.workflow(&conversation).unwrap().phase, "planning");
 }
+
+#[test]
+fn confirming_open_scope_after_intervening_user_chat_starts_planning() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let first = store
+        .add_message(&conversation, "user", "Repair the runtime")
+        .unwrap();
+    store
+        .interview_summary_with_title(
+            &conversation,
+            "Repair the runtime scope",
+            "Runtime repair",
+            first.seq,
+        )
+        .unwrap();
+    assert!(!store.finish_interview(&conversation).unwrap());
+    let request = store
+        .events_since(&conversation, 0, 100)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == "scope_confirmation_requested")
+        .unwrap();
+    let question_id = request.payload["question"]["id"].as_str().unwrap();
+
+    // User chats while the confirmation card remains open; orchestrator replies without changing scope.
+    store
+        .add_message(&conversation, "user", "Does that include restart handling?")
+        .unwrap();
+    store
+        .add_message(&conversation, "orchestrator", "Yes, already covered.")
+        .unwrap();
+    assert!(!store.finish_interview(&conversation).unwrap());
+    assert_eq!(store.workflow(&conversation).unwrap().phase, "interview");
+
+    // Confirming the still-open scope card must promote the session into planning.
+    store
+        .add_message(
+            &conversation,
+            "user",
+            &format!(
+                "Interview answer ({question_id})\nQuestion: Do you confirm this scope so planning can begin?\nAnswer: Confirm scope"
+            ),
+        )
+        .unwrap();
+    assert_eq!(store.workflow(&conversation).unwrap().phase, "planning");
+    assert!(store.awaiting_first_plan(&conversation).unwrap());
+    assert_eq!(store.open_user_decision(&conversation).unwrap(), Some(None));
+}
+
+#[test]
+fn requesting_changes_or_superseding_decision_invalidates_old_scope_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let first = store
+        .add_message(&conversation, "user", "Build feature A")
+        .unwrap();
+    store
+        .interview_summary(&conversation, "Build feature A", first.seq)
+        .unwrap();
+    assert!(!store.finish_interview(&conversation).unwrap());
+    let request = store
+        .events_since(&conversation, 0, 100)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == "scope_confirmation_requested")
+        .unwrap();
+    let question_id = request.payload["question"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Answering with Request changes closes this confirmation id.
+    store
+        .add_message(
+            &conversation,
+            "user",
+            &format!("Interview answer ({question_id})\nAnswer: Request changes"),
+        )
+        .unwrap();
+    // A replayed Confirm scope for the already-answered id must not promote.
+    store
+        .add_message(
+            &conversation,
+            "user",
+            &format!("Interview answer ({question_id})\nAnswer: Confirm scope"),
+        )
+        .unwrap();
+    assert_eq!(store.workflow(&conversation).unwrap().phase, "interview");
+    assert!(!store.finish_interview(&conversation).unwrap());
+
+    // A newer decision also supersedes an earlier unanswered scope confirmation.
+    let updated = store
+        .add_message(&conversation, "user", "Use scope B")
+        .unwrap();
+    store
+        .interview_summary(&conversation, "Build feature B", updated.seq)
+        .unwrap();
+    assert!(!store.finish_interview(&conversation).unwrap());
+    let second_id = store
+        .events_since(&conversation, 0, 100)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == "scope_confirmation_requested")
+        .unwrap()
+        .payload["question"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let newer_decision: crate::lean::interview::Question = serde_json::from_value(
+        serde_json::json!({"id":"other-decision","context":"Side decision.","question":"Approve side decision?","options":[{"label":"Approve"},{"label":"Reject"}]}),
+    )
+    .unwrap();
+    store
+        .ask_user_decision(&conversation, &newer_decision)
+        .unwrap();
+    store
+        .add_message(
+            &conversation,
+            "user",
+            &format!("Interview answer ({second_id})\nAnswer: Confirm scope"),
+        )
+        .unwrap();
+    assert_eq!(store.workflow(&conversation).unwrap().phase, "interview");
+}
+
+#[test]
+fn finish_interview_handles_runtime_upto_and_recovers_recorded_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    store
+        .add_message(&conversation, "user", "Deliver the fix")
+        .unwrap();
+    let runtime = store
+        .add_message(&conversation, "runtime", "Runtime notice")
+        .unwrap();
+    store
+        .interview_summary(&conversation, "Deliver the fix", runtime.seq)
+        .unwrap();
+    assert!(!store.finish_interview(&conversation).unwrap());
+    let request = store
+        .events_since(&conversation, 0, 100)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == "scope_confirmation_requested")
+        .expect("scope confirmation must be requested even when upto_message is a later runtime message");
+    let question_id = request.payload["question"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Simulate a confirmation message already persisted before this fix (without scope_confirmed).
+    let answer_text = format!(
+        "Interview answer ({question_id})\nQuestion: Do you confirm this scope so planning can begin?\nAnswer: Confirm scope"
+    );
+    store
+        .db()
+        .execute(
+            "INSERT INTO messages(conversation_id,author,text,created_ms) VALUES(?1,'user',?2,?3)",
+            params![&conversation, &answer_text, now_ms()],
+        )
+        .unwrap();
+    assert_eq!(store.workflow(&conversation).unwrap().phase, "interview");
+    assert!(store.finish_interview(&conversation).unwrap());
+    assert_eq!(store.workflow(&conversation).unwrap().phase, "planning");
+    assert!(store.awaiting_first_plan(&conversation).unwrap());
+}

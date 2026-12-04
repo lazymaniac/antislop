@@ -1714,7 +1714,7 @@ fn compact_workbench_tab_navigation_reveals_content_and_names_the_focused_pane()
     app.workbench_select_tab(WorkbenchTab::Pty);
     app.key(key_press(KeyCode::Tab));
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    assert_eq!(app.workbench_areas.content.height, 1);
+    assert_eq!(app.workbench_areas.content.height, 3);
     assert!(terminal_text(&terminal).contains("Terminal"));
     app.key(event::KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
     terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -2459,6 +2459,9 @@ fn execution_decision_opens_the_question_form_without_discarding_chat() {
     let question = serde_json::from_value(serde_json::json!({"id":"metadata","context":"Scope decision","question":"Allow metadata?","options":[{"label":"Allow"},{"label":"Reject"}]})).unwrap();
     app.view.interview_question = Some((42, question));
     app.sync_interview();
+    assert!(app.interview_visible());
+    assert_eq!(app.input.text, "Unsent chat draft 👩‍💻");
+    app.key(key_press(KeyCode::Esc));
     assert!(!app.interview_visible());
     app.run_workflow(Command::InterviewQuestion);
     assert!(app.interview_visible());
@@ -2673,8 +2676,12 @@ fn interview_questions_reach_the_dock_and_leave_the_canvas_and_draft_intact() {
     app.view.interview_question = Some((42, serde_json::from_value(serde_json::json!({"id":"scope","context":"Scope affects timing.","question":"Which scope?","options":[{"label":"Small"},{"label":"Full"}]})).unwrap()));
     let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    assert!(!app.interview_visible());
+    assert!(app.interview_visible());
     assert!(app.graph_area.is_some());
+    // Dismissing focus leaves the question in the dock and keeps the canvas
+    // and background draft intact.
+    app.key(key_press(KeyCode::Esc));
+    assert!(!app.interview_visible());
     // The question is the queue head on its own: no key opens a layer to show
     // it, and the dock paints it over the composer.
     terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -3518,8 +3525,8 @@ fn scope_confirmation_card_shows_the_complete_requirements_summary() {
     assert!(screen.contains("Doyouconfirmthisscope"));
     assert!(screen.contains("planningcanbegin?"));
     assert!(
-        !app.interview_visible(),
-        "the scope is visible before focusing or choosing an answer"
+        app.interview_visible(),
+        "the pending scope confirmation autofocuses so the user can act immediately"
     );
 
     // The scope decision spans both panels with margins and starts at the
@@ -5674,6 +5681,10 @@ fn merged_scope_dock_scroll_and_click_resume_after_help() {
     app.input = InputBuffer::with_text("session draft 👩‍💻 é");
     let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
+    assert!(app.interview_visible());
+    app.key(key_press(KeyCode::Esc));
+    assert!(!app.interview_visible());
+    terminal.draw(|frame| app.draw(frame)).unwrap();
     let hit = app
         .direction_choices
         .iter()
@@ -5708,6 +5719,65 @@ fn merged_scope_dock_scroll_and_click_resume_after_help() {
     assert!(!app.interview_forms[&app.conversation].sending);
     assert_eq!(app.offset, offset);
     assert_eq!(app.input.text, "session draft 👩‍💻 é");
+}
+
+#[test]
+fn pending_question_autofocuses_for_immediate_interaction() {
+    let question = serde_json::json!({
+        "seq": 10,
+        "kind": "interview_question",
+        "payload": {
+            "id": "q-auto",
+            "context": "Choose an option.",
+            "question": "Which option should we take?",
+            "options": [
+                {"label": "First option", "description": "Take option 1"},
+                {"label": "Second option", "description": "Take option 2"}
+            ]
+        }
+    });
+
+    // From Canvas (Graph) and from Workbench (Session / Conversation), a new
+    // pending question autofocuses immediately so arrow keys and Enter act on it.
+    for in_workbench in [false, true] {
+        let mut app = test_app();
+        if in_workbench {
+            app.open_details("conversation".into());
+            app.navigation
+                .update_presentation(|p| p.tab = WorkbenchTab::Conversation);
+            app.navigation.focus = NavigationFocus::WorkbenchContent;
+        }
+        app.view.workflow_phase = Some("interview".into());
+        app.view.apply(&question);
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(
+            app.interview_visible(),
+            "pending question should autofocus (in_workbench={in_workbench})"
+        );
+        app.key(key_press(KeyCode::Down));
+        assert_eq!(app.interview_forms[&app.conversation].selected, 1);
+        app.key(key_press(KeyCode::Esc));
+        assert!(!app.interview_visible());
+        // Dismissed question stays unfocused on later frames until refocused.
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(!app.interview_visible());
+    }
+
+    // Active overlays, composer editing, and earlier queued approvals are not
+    // interrupted by an incoming question.
+    let mut with_help = test_app();
+    with_help.show_help(Help::Chat);
+    with_help.view.workflow_phase = Some("interview".into());
+    with_help.view.apply(&question);
+    with_help.sync_interview();
+    assert!(!with_help.interview_visible());
+
+    let mut behind_approval = chat_app_with_a_queued_approval();
+    behind_approval.view.workflow_phase = Some("interview".into());
+    behind_approval.view.apply(&question);
+    behind_approval.sync_interview();
+    assert!(!behind_approval.interview_visible());
 }
 /// Which option of the queued decision `id` the frontend has raised as the one
 /// a confirm posts, which is the option the dock highlights: the same record

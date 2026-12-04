@@ -607,8 +607,10 @@ pub(in crate::lean::tui) fn footer_height(app: &App, viewport: Rect, head: Optio
     };
     let input = if editing(app) {
         lines as u16 + 2
+    } else if viewport.height < 20 {
+        1
     } else {
-        if viewport.height < 20 { 1 } else { 2 }
+        3
     };
     // A queued decision may take the whole footer, because `draw_main` sizes
     // the canvas with `Constraint::Min(0)` and an unanswered decision is the

@@ -223,8 +223,9 @@ pub(in crate::lean::tui) fn areas_with_footer(
         && !presentation.zoomed
         && work.height > MIN_PANEL_HEIGHT * 2;
     let (content, separator, terminal) = if presentation.tab == WorkbenchTab::Pty {
+        let tabs_height = if work.height >= 10 { 3 } else { 1 };
         let [tabs, terminal] =
-            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(work);
+            Layout::vertical([Constraint::Length(tabs_height), Constraint::Min(0)]).areas(work);
         (tabs, Rect::default(), terminal)
     } else if can_split {
         let usable = work.height.saturating_sub(1);
