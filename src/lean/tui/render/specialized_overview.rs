@@ -1,22 +1,15 @@
 use super::super::*;
 
 impl Details {
-    pub(super) fn draw_workbench_terminal(
-        &mut self,
-        frame: &mut Frame,
-        area: Rect,
-        view: &View,
-        theme: &Theme,
-    ) {
+    pub(super) fn draw_workbench_terminal(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         let key = self.key.clone();
-        self.draw_workbench_terminal_for(frame, area, view, &key, theme);
+        self.draw_workbench_terminal_for(frame, area, &key, theme);
     }
 
     pub(super) fn draw_workbench_terminal_for(
         &mut self,
         frame: &mut Frame,
         area: Rect,
-        view: &View,
         key: &str,
         theme: &Theme,
     ) {
@@ -27,84 +20,44 @@ impl Details {
         let content_area = self.text_area;
         let content_scroll = self.scroll;
         frame.render_widget(Block::default().style(theme.terminal()), area);
-        let [header, inner, footer] = Layout::vertical([
-            Constraint::Length(2),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .areas(area);
-        frame.render_widget(Block::default().style(theme.raised()), header);
-        let role = key.split(':').next().unwrap_or(key);
-        let round = self
-            .selected_round
-            .or_else(|| self.task.as_ref().and_then(|task| task["round"].as_u64()));
-        let owner = key
-            .split_once(':')
-            .and_then(|(_, id)| {
-                view.tasks
-                    .iter()
-                    .find(|task| task.id == id || task.uuid.as_deref() == Some(id))
-            })
-            .map(|task| format!("{} / {role}", task.title))
-            .unwrap_or_else(|| role.to_owned());
-        frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled("  PTY    ", theme.text()),
-                Span::styled(
-                    theme.chrome(&format!("{} {owner}", if theme.ascii { ">" } else { "›" })),
-                    theme.accent(),
-                ),
-                Span::styled(
-                    theme.chrome(&format!(
-                        "    round {}",
-                        round.map_or_else(|| "—".into(), |round| round.to_string())
-                    )),
-                    theme.dim(),
-                ),
-            ])),
-            Rect::new(header.x, header.y, header.width, 1),
-        );
+        let [inner, footer] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
         let inner = inner.inner(ratatui::layout::Margin::new(
             u16::from(area.width >= 30) * 2,
             0,
         ));
         self.native_areas[0] = inner;
-        frame.render_widget(
-            Paragraph::new(theme.chrome("  t focus terminal    PgUp scrollback    Ctrl+] return"))
-                .style(theme.dim()),
-            footer,
-        );
         let editing = std::mem::replace(&mut self.editing, false);
-        if !self.draw_native_panel(frame, key, 0, true, inner, theme) {
-            let status = self
-                .native
-                .get(key)
-                .and_then(|snapshot| snapshot.error.as_deref())
-                .map(|error| theme.clean(error))
-                .unwrap_or_else(|| {
-                    theme
-                        .chrome("native session has not started · t input/retry · Ctrl+K direction")
-                });
-            frame.render_widget(Paragraph::new(status).style(theme.dim()), inner);
-        }
-        if let Some(error) = self.native.get(key).and_then(|snapshot| {
+        let rendered = self.draw_native_panel(frame, key, 0, true, inner, theme);
+        let error = self.native.get(key).and_then(|snapshot| {
             snapshot.error.as_deref().or_else(|| {
                 snapshot
                     .screen
                     .as_ref()
                     .and_then(|screen| screen.error.as_deref())
             })
-        }) {
-            frame.render_widget(
-                Paragraph::new(theme.clean(error)).style(theme.warning()),
-                Rect::new(
-                    header.x + 2,
-                    header.y + 1,
-                    header.width.saturating_sub(4),
-                    1,
-                ),
-            );
+        });
+        if !rendered {
+            let status =
+                match error {
+                    Some(error) => Paragraph::new(theme.clean(error)).style(theme.warning()),
+                    None => Paragraph::new(theme.chrome(
+                        "native session has not started · t input/retry · Ctrl+K direction",
+                    ))
+                    .style(theme.dim()),
+                };
+            frame.render_widget(status, inner);
         }
+        let footer_text = match error {
+            Some(error) if rendered || inner.is_empty() => {
+                Paragraph::new(theme.clean(error)).style(theme.warning())
+            }
+            _ => Paragraph::new(
+                theme.chrome("  t focus terminal    PgUp scrollback    Ctrl+] return"),
+            )
+            .style(theme.dim()),
+        };
+        frame.render_widget(footer_text, footer);
         self.editing = editing;
         self.text_area = content_area;
         self.scroll = content_scroll;
@@ -410,13 +363,12 @@ mod delivery_tests {
             let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
             terminal
                 .draw(|frame| {
-                    details.draw_workbench_terminal(frame, area, &View::default(), &theme);
+                    details.draw_workbench_terminal(frame, area, &theme);
                 })
                 .unwrap();
             assert_eq!(details.text_area, content);
             assert_eq!(details.scroll, 17);
-            let inner = session_block(&details, "orchestrator", true, false, &theme).inner(area);
-            assert_eq!(details.native_areas[0].width, inner.width.saturating_sub(2));
+            assert_eq!(details.native_areas[0], Rect::new(2, 12, 56, 9));
             let text = terminal
                 .backend()
                 .buffer()
@@ -425,6 +377,8 @@ mod delivery_tests {
                 .map(|cell| cell.symbol())
                 .collect::<String>();
             assert!(text.contains("native session has not started"));
+            assert!(!text.contains("PTY"));
+            assert_eq!(terminal.backend().buffer()[(2, 12)].symbol(), "n");
             assert!(!text.contains("To "));
             assert_eq!(terminal.backend().buffer()[(0, 12)].symbol(), " ");
         }

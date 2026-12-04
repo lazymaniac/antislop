@@ -1321,16 +1321,17 @@ fn wheel_over_an_expanded_card_scrolls_its_tab_not_the_graph() {
     app.key(key_press(KeyCode::Char('t')));
     assert!(app.native_focused());
     let native = app.details.as_ref().unwrap().native_areas[0];
+    assert_eq!(native.y, app.workbench_areas.terminal.y);
     let mouse = event::MouseEvent {
         kind: MouseEventKind::ScrollDown,
         column: native.x + native.width / 2,
-        row: native.y + native.height / 2,
+        row: native.y,
         modifiers: KeyModifiers::NONE,
     };
     app.mouse(mouse);
     assert!(
         matches!(received.try_recv(), Ok(native_view::Command::Input(crate::lean::terminal::Input::Mouse { event }))
-        if event.column == mouse.column - native.x && event.row == mouse.row - native.y && event.kind == mouse.kind)
+        if event.column == mouse.column - native.x && event.row == 0 && event.kind == mouse.kind)
     );
     app.key(key_ctrl(']'));
     app.workbench_select_tab(WorkbenchTab::Conversation);

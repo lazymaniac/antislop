@@ -35,7 +35,7 @@ impl Details {
         }
         if area.width == 0 || area.height == 0 {
             if let Some(terminal) = terminal {
-                self.draw_workbench_terminal(frame, terminal, view, theme);
+                self.draw_workbench_terminal(frame, terminal, theme);
             }
             return;
         }
@@ -49,14 +49,14 @@ impl Details {
         if self.on_tab(WorkbenchTab::Conversation) {
             self.draw_conversation(frame, body, areas.footer, view, theme);
             if let Some(terminal) = terminal {
-                self.draw_workbench_terminal(frame, terminal, view, theme);
+                self.draw_workbench_terminal(frame, terminal, theme);
             }
             return;
         }
         if workbench_tab == Some(WorkbenchTab::Summary) && self.key.starts_with("reviewer:") {
             self.draw_detail_content(frame, body, areas.footer, view, theme);
             if let Some(terminal) = terminal {
-                self.draw_workbench_terminal(frame, terminal, view, theme);
+                self.draw_workbench_terminal(frame, terminal, theme);
             }
             return;
         }
@@ -64,19 +64,19 @@ impl Details {
             && self.draw_workbench_summary(frame, body, view, theme)
         {
             if let Some(terminal) = terminal {
-                self.draw_workbench_terminal(frame, terminal, view, theme);
+                self.draw_workbench_terminal(frame, terminal, theme);
             }
             return;
         }
         if self.draw_secondary_screen(frame, body, areas.footer, view, theme, terminal.is_some()) {
             if let Some(terminal) = terminal {
-                self.draw_workbench_terminal(frame, terminal, view, theme);
+                self.draw_workbench_terminal(frame, terminal, theme);
             }
             return;
         }
         self.draw_detail_content(frame, body, areas.footer, view, theme);
         if let Some(terminal) = terminal {
-            self.draw_workbench_terminal(frame, terminal, view, theme);
+            self.draw_workbench_terminal(frame, terminal, theme);
         }
     }
 

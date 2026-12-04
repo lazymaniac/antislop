@@ -618,7 +618,7 @@ mod tests {
         let buffer = terminal.backend().buffer();
         assert_eq!(
             buffer[(areas.terminal.x, areas.terminal.y)].bg,
-            crate::lean::tui::theme::ayu::RAISED
+            crate::lean::tui::theme::ayu::TERMINAL
         );
         assert_eq!(
             buffer[(areas.terminal.x, areas.terminal.y + 3)].bg,

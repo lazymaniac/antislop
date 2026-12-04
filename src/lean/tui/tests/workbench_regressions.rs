@@ -398,7 +398,9 @@ fn pty_tab_owns_the_terminal_and_summary_keeps_the_full_content_area() {
         }
         if width >= 80 {
             assert!(terminal_text(&terminal).contains("PTY"));
-            assert!(!app.details.as_ref().unwrap().native_areas[0].is_empty());
+            let native = app.details.as_ref().unwrap().native_areas[0];
+            assert_eq!(native.top(), app.workbench_areas.terminal.top());
+            assert_eq!(native.bottom() + 1, app.workbench_areas.terminal.bottom());
         }
         app.workbench_select_tab(WorkbenchTab::Summary);
         terminal.draw(|frame| app.draw(frame)).unwrap();

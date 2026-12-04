@@ -225,7 +225,6 @@ fn draw_workbench(
             frame,
             areas.terminal,
             details,
-            &app.view,
             &terminal_view_role,
             presentation.native_input,
             historical_terminal,
@@ -428,12 +427,10 @@ fn details_match_terminal_owner(details: &super::super::Details, owner: &str) ->
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_workbench_terminal(
     frame: &mut Frame,
     area: Rect,
     details: &mut super::super::Details,
-    view: &View,
     role: &str,
     native_input: bool,
     historical: bool,
@@ -453,7 +450,7 @@ fn draw_workbench_terminal(
         );
     } else {
         details.native_focus = native_input;
-        details.draw_workbench_terminal_for(frame, area, view, role, theme);
+        details.draw_workbench_terminal_for(frame, area, role, theme);
     }
 }
 
