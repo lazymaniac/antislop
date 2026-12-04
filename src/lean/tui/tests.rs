@@ -5444,14 +5444,26 @@ fn sidebar_scroll_click_and_refresh_preserve_stage_order() {
         &stages[stages.len() - 3..],
         ["worker:options", "worker:t19", "reviewer:t19"]
     );
-    let target = WorkbenchTarget::Agent("worker:t19".into());
-    let start = workbench::visible_start(&rows, &target, 2);
-    assert!(rows[start].stage, "prefer stage over header with same key");
+    let middle = WorkbenchTarget::Agent("worker:t10".into());
+    let start = workbench::visible_start(&rows, &middle, 9);
+    let centered = &rows[start + 4];
+    assert_eq!(centered.key, "worker:t10");
+    assert!(centered.stage, "center the agent row with the matching key");
+    let first = WorkbenchTarget::Agent(ORCHESTRATOR.into());
+    assert_eq!(workbench::visible_start(&rows, &first, 9), 0);
+    let full_height = u16::try_from(rows.len()).unwrap();
+    assert_eq!(
+        workbench::visible_start(&rows, &app.navigation.target, full_height),
+        0
+    );
     let mut terminal = Terminal::new(TestBackend::new(140, 12)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let area = app.workbench_areas.list;
-    let start = workbench::visible_start(&rows, &app.navigation.target, area.height);
-    assert!(start > 0);
+    let start = rows.len() - usize::from(area.height);
+    assert_eq!(
+        workbench::visible_start(&rows, &app.navigation.target, area.height),
+        start
+    );
     let (offset, expected) = rows
         .iter()
         .skip(start)

@@ -103,7 +103,9 @@ pub fn visible_start(rows: &[SidebarRow], target: &WorkbenchTarget, height: u16)
         .position(|row| row.stage && row.key == selected)
         .or_else(|| rows.iter().position(|row| row.key == selected))
         .unwrap_or(0);
-    at.saturating_sub(usize::from(height.saturating_sub(2)))
+    let height = usize::from(height);
+    at.saturating_sub(height / 2)
+        .min(rows.len().saturating_sub(height))
 }
 
 const MIN_PANEL_HEIGHT: u16 = 8;
