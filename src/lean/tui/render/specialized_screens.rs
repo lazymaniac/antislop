@@ -105,7 +105,7 @@ fn draw_workbench(
             theme,
         );
     }
-    let (tabs, content) = workbench::split_tab_row(areas);
+    let (tabs, content) = workbench::tab_strip_and_body(areas);
     if !tabs.is_empty() {
         let strip = Rect {
             x: areas.content.x,
@@ -129,6 +129,13 @@ fn draw_workbench(
         let (mut line, hits) =
             workbench::tab_line(tabs, &details.key, delivers, presentation.tab, theme);
         app.workbench_tabs = hits;
+        if let Some((active, _)) = app
+            .workbench_tabs
+            .iter()
+            .find(|(_, tab)| *tab == presentation.tab)
+        {
+            frame.render_widget(Block::default().style(theme.card()), *active);
+        }
         let width = usize::from(tabs.width);
         let mut remaining = width.saturating_sub(line.width() + 2);
         let counts = app
@@ -155,7 +162,12 @@ fn draw_workbench(
             line.spans.push(Span::raw(" ".repeat(gap)));
             line.spans.extend(right.spans);
         }
-        frame.render_widget(line, tabs);
+        let labels = Rect {
+            y: tabs.y + tabs.height.saturating_sub(1) / 2,
+            height: tabs.height.min(1),
+            ..tabs
+        };
+        frame.render_widget(line, labels);
     }
     match presentation.tab {
         WorkbenchTab::Pty => {}

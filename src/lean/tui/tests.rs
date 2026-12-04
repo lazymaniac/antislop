@@ -942,7 +942,8 @@ fn code_task_card_offers_diff_and_brackets_walk_its_files() {
         .iter()
         .find(|(_, tab)| *tab == WorkbenchTab::Diff)
         .unwrap();
-    let tab_y = diff_tab.y;
+    assert_eq!(diff_tab.height, 3);
+    let tab_y = diff_tab.y + 1;
     assert_eq!(tab_y, panel.y + 1);
     let buffer = terminal.backend().buffer();
     let row = |y| {
@@ -1813,19 +1814,23 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
             assert_eq!(app.workbench_tabs, expected_tabs, "{target} {tab:?}");
             let area = app.workbench_areas.content;
             let buffer = terminal.backend().buffer();
-            assert_eq!(buffer[(hit.x, hit.y)].symbol(), " ");
-            assert_eq!(buffer[(hit.right() - 1, hit.y)].symbol(), " ");
-            for x in area.x..area.right() {
-                let expected = if hit.contains((x, hit.y).into()) {
-                    theme.card()
-                } else {
-                    theme.workbench_tab_bar()
-                };
-                assert_eq!(
-                    Some(buffer[(x, hit.y)].bg),
-                    expected.bg,
-                    "{target} {tab:?} at column {x}"
-                );
+            assert_eq!(hit.height, 3, "{target} {tab:?}");
+            let label_y = hit.y + 1;
+            assert_eq!(buffer[(hit.x, label_y)].symbol(), " ");
+            assert_eq!(buffer[(hit.right() - 1, label_y)].symbol(), " ");
+            for y in hit.y..hit.bottom() {
+                for x in area.x..area.right() {
+                    let expected = if hit.contains((x, y).into()) {
+                        theme.card()
+                    } else {
+                        theme.workbench_tab_bar()
+                    };
+                    assert_eq!(
+                        Some(buffer[(x, y)].bg),
+                        expected.bg,
+                        "{target} {tab:?} at ({x}, {y})"
+                    );
+                }
             }
             let row = |y| {
                 (area.x..area.right())
@@ -1833,10 +1838,11 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
                     .collect::<String>()
             };
             if target != "conversation" {
-                assert!(row(hit.y).contains("codex"), "{target} {tab:?}");
-                assert!(row(hit.y).contains("busy 1 min"), "{target} {tab:?}");
+                assert!(row(label_y).contains("codex"), "{target} {tab:?}");
+                assert!(row(label_y).contains("busy 1 min"), "{target} {tab:?}");
             }
-            assert!(row(hit.y + 1).trim().is_empty(), "{target} {tab:?}");
+            assert!(row(label_y - 1).trim().is_empty(), "{target} {tab:?}");
+            assert!(row(label_y + 1).trim().is_empty(), "{target} {tab:?}");
         }
         terminal.draw(|frame| app.draw(frame)).unwrap();
         app.key(key_press(KeyCode::Char('t')));
@@ -4027,7 +4033,7 @@ fn workbench_summary_shows_task_goal_and_keeps_recovery_in_its_dialog() {
             .collect::<String>()
     };
     let area = app.workbench_areas.content;
-    let tab_y = app.workbench_tabs[0].0.y;
+    let tab_y = app.workbench_tabs[0].0.y + 1;
     let row = |y| {
         (area.x + 2..area.right() - 2)
             .map(|x| terminal.backend().buffer()[(x, y)].symbol())

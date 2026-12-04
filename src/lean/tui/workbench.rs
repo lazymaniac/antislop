@@ -225,13 +225,11 @@ pub(in crate::lean::tui) fn areas_with_footer(
         && !presentation.zoomed
         && work.height > MIN_PANEL_HEIGHT * 2;
     let (content, separator, terminal) = if presentation.tab == WorkbenchTab::Pty {
-        let tabs_height = match work.height {
-            10.. => 3,
-            3..=9 => 2,
-            _ => 1,
-        };
-        let [tabs, terminal] =
-            Layout::vertical([Constraint::Length(tabs_height), Constraint::Min(0)]).areas(work);
+        let [tabs, terminal] = Layout::vertical([
+            Constraint::Length(tab_strip_height(work.height)),
+            Constraint::Min(0),
+        ])
+        .areas(work);
         (tabs, Rect::default(), terminal)
     } else if can_split {
         let usable = work.height.saturating_sub(1);
@@ -297,25 +295,35 @@ pub(in crate::lean::tui) fn resize_areas(
     true
 }
 
-/// The tab row has the same padding on every Workbench surface. Leave a gap
-/// below it when there is room for both the gap and content.
-pub(super) fn split_tab_row(areas: WorkbenchAreas) -> (Rect, Rect) {
+fn tab_strip_height(height: u16) -> u16 {
+    match height {
+        10.. => 3,
+        3..=9 => 2,
+        _ => 1,
+    }
+}
+
+/// Keep the same tab strip height when switching between Workbench surfaces.
+pub(super) fn tab_strip_and_body(areas: WorkbenchAreas) -> (Rect, Rect) {
     let area = areas.content;
     if area.is_empty() {
         return (area, area);
     }
     let height = area.height + areas.separator.height + areas.terminal.height;
-    let padding = ratatui::layout::Margin::new(
+    let panel = area.inner(ratatui::layout::Margin::new(
         u16::from(area.width >= 80) * 2,
-        u16::from(height >= 10 && area.height >= 3),
-    );
-    let panel = area.inner(padding);
-    let [tabs, _, body] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(u16::from(panel.height >= 3)),
-        Constraint::Min(0),
-    ])
-    .areas(panel);
+        0,
+    ));
+    let tabs = Rect {
+        height: tab_strip_height(height).min(panel.height),
+        ..panel
+    };
+    let remaining = panel.bottom().saturating_sub(tabs.bottom());
+    let body = Rect {
+        y: tabs.bottom(),
+        height: remaining.saturating_sub(u16::from(tabs.height == 3)),
+        ..panel
+    };
     (tabs, body)
 }
 
@@ -370,7 +378,7 @@ pub(super) fn tab_line(
         spans.push(Span::styled(
             label,
             if tab == active {
-                theme.card().patch(theme.accent())
+                theme.accent()
             } else {
                 theme.dim()
             },

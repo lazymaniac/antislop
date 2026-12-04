@@ -377,7 +377,7 @@ fn pty_tab_owns_the_terminal_and_summary_keeps_the_full_content_area() {
                 app.workbench_tabs, summary_tabs,
                 "entering PTY must keep the tab bar at the exact same position ({width}x{height})"
             );
-            let tab_y = app.workbench_tabs[0].0.y;
+            let tab_y = app.workbench_tabs[0].0.y + 1;
             let content = app.workbench_areas.content;
             let buffer = terminal.backend().buffer();
             let row_text = |y| {
