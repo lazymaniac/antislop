@@ -22,7 +22,6 @@ impl App {
                 details.follow = false;
                 details.scroll = 0;
                 details.check = 0;
-                details.comment = 0;
                 if details.dashboard_visible() {
                     details.dash_jump(false);
                 }
@@ -50,7 +49,7 @@ impl App {
         if self
             .details
             .as_ref()
-            .is_some_and(|d| d.on_tab(WorkbenchTab::Results) || d.shows_checks())
+            .is_some_and(|d| d.on_tab(WorkbenchTab::Conversation) || d.shows_checks())
         {
             self.refetch_stale_details();
         }
@@ -184,13 +183,13 @@ mod tests {
         app.details = Some(Details::new("reviewer:task".into()));
 
         press(&mut app, KeyCode::Char('2'));
-        assert_eq!(app.details.as_ref().unwrap().tab, details::RESULT);
+        assert_eq!(app.details.as_ref().unwrap().tab, details::CONVERSATION);
         press(&mut app, KeyCode::Char('3'));
         assert_eq!(app.details.as_ref().unwrap().tab, details::CHECKS);
     }
 
     #[test]
-    fn entering_results_fetches_the_default_artifact_after_snapshot_arrives() {
+    fn entering_conversation_fetches_the_default_artifact_after_snapshot_arrives() {
         let mut app = App::test_app();
         let mut details = Details::new("orchestrator".into());
         details.task = Some(serde_json::json!({
@@ -202,7 +201,7 @@ mod tests {
         press(&mut app, KeyCode::Char('2'));
 
         let details = app.details.as_ref().unwrap();
-        assert_eq!(details.tab, details::RESULT);
+        assert_eq!(details.tab, details::CONVERSATION);
         assert_eq!(
             details.selected_result_document.as_deref(),
             Some("result_document:doc-1")
@@ -220,7 +219,7 @@ mod tests {
             ..TaskRow::default()
         });
         let mut details = Details::new("worker:task".into());
-        details.tab = details::RESULT;
+        details.tab = details::CONVERSATION;
         details.available_rounds = vec![1, 2, 3];
         details.selected_round = Some(1);
         app.details = Some(details);

@@ -39,6 +39,13 @@ impl Document {
         };
         let bottom = index.lines.saturating_sub(height);
         let scroll = if follow { bottom } else { scroll.min(bottom) };
+        if height == 0 {
+            return Ok(Some(Viewport {
+                lines: Vec::new(),
+                total: index.lines,
+                scroll,
+            }));
+        }
         read_viewport(&index, height, scroll)
     }
 

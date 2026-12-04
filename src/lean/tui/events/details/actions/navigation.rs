@@ -39,7 +39,7 @@ impl App {
             details.switch_role();
             return true;
         }
-        if details.on_tab(WorkbenchTab::Results)
+        if details.on_tab(WorkbenchTab::Conversation)
             && details
                 .visible_result_keys()
                 .iter()
@@ -78,7 +78,7 @@ impl App {
         key: KeyEvent,
         plain: bool,
     ) -> bool {
-        if self.details_check_comment_key(key) {
+        if self.details_check_key(key) {
             return true;
         }
         if self.details_round_key(key) || self.details_control_scroll_key(key) {
@@ -87,7 +87,7 @@ impl App {
         self.details_scroll_key(key, plain)
     }
 
-    fn details_check_comment_key(&mut self, key: KeyEvent) -> bool {
+    fn details_check_key(&mut self, key: KeyEvent) -> bool {
         let Some(details) = &mut self.details else {
             return false;
         };
@@ -99,10 +99,6 @@ impl App {
             KeyCode::Up if details.shows_checks() => {
                 details.check = details.check.saturating_sub(1);
                 details.reveal_check = true;
-            }
-            KeyCode::Down if details.on_tab(WorkbenchTab::Comments) => details.comment += 1,
-            KeyCode::Up if details.on_tab(WorkbenchTab::Comments) => {
-                details.comment = details.comment.saturating_sub(1)
             }
             _ => return false,
         }
@@ -191,9 +187,6 @@ impl App {
         details.scroll = usize::MAX;
         if details.shows_checks() {
             details.check = details.check_count().saturating_sub(1);
-        }
-        if details.on_tab(WorkbenchTab::Comments) {
-            details.comment = self.view.comments_on(&details.key).len().saturating_sub(1);
         }
         true
     }

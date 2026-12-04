@@ -232,7 +232,7 @@ impl App {
         let Some(details) = self
             .details
             .as_mut()
-            .filter(|details| details.on_tab(WorkbenchTab::Results))
+            .filter(|details| details.on_tab(WorkbenchTab::Conversation))
         else {
             self.result_fetch.cancel_document_fetch();
             if let Some(details) = self.details.as_mut() {
@@ -459,7 +459,7 @@ impl App {
         } else {
             self.diff = None;
         }
-        if self.navigation.presentation().tab == WorkbenchTab::Results {
+        if self.navigation.presentation().tab == WorkbenchTab::Conversation {
             self.schedule_output_document_fetch();
         }
         self.fetch_task();

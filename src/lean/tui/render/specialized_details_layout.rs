@@ -91,21 +91,8 @@ pub(super) fn detail_block(details: &Details, body: Rect, theme: &Theme) -> Bloc
         .padding(Padding::horizontal(u16::from(body.width >= 20)))
 }
 
-pub(super) fn document_key(details: &super::super::details::Details) -> Option<String> {
-    match details.content_tab() {
-        Some(WorkbenchTab::Results) if details.key.starts_with("reviewer:") => {
-            Some("reviewer_result".into())
-        }
-        Some(WorkbenchTab::Results) => details
-            .selected_result_document
-            .as_ref()
-            .filter(|key| details.has_result_key(key))
-            .cloned()
-            .or_else(|| details.visible_result_keys().first().cloned())
-            .or_else(|| Some("result".into())),
-        None if details.tab == REVIEW => Some("review".into()),
-        _ => None,
-    }
+pub(super) fn document_key(details: &Details) -> Option<&'static str> {
+    (details.content_tab().is_none() && details.tab == REVIEW).then_some("review")
 }
 
 pub(super) fn position_record_scroll(

@@ -411,7 +411,7 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
     for (tab, expected) in [
         (WorkbenchTab::Summary, "retained round one details"),
         (WorkbenchTab::Pty, "Historical PTY is read-only"),
-        (WorkbenchTab::Results, "result for retained round one"),
+        (WorkbenchTab::Conversation, "result for retained round one"),
         (WorkbenchTab::Diff, "No historical diff is retained"),
     ] {
         for _ in 0..workbench::tabs_for("worker:t1", true).len() {
@@ -422,7 +422,7 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
         }
         assert_eq!(app.navigation.presentation().tab, tab);
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        if tab == WorkbenchTab::Results {
+        if tab == WorkbenchTab::Conversation {
             // The disk-backed document builds its line index asynchronously.
             let deadline = std::time::Instant::now() + Duration::from_secs(3);
             while std::time::Instant::now() < deadline {
@@ -852,8 +852,6 @@ fn embedded_diff_keeps_graph_tabs_and_selection_navigation_available() {
         WorkbenchTab::Conversation,
         WorkbenchTab::Summary,
         WorkbenchTab::Pty,
-        WorkbenchTab::Results,
-        WorkbenchTab::Comments,
         WorkbenchTab::Diff,
     ] {
         app.key(event::KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
@@ -869,7 +867,7 @@ fn embedded_diff_keeps_graph_tabs_and_selection_navigation_available() {
     app.key(event::KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
     app.view.tasks[0].change_kind = crate::lean::tasks::ChangeKind::None;
     app.key(event::KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
-    assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Comments);
+    assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Pty);
     assert!(
         app.diff.is_none(),
         "a task without delivery has no Diff tab"
@@ -1718,7 +1716,10 @@ fn compact_workbench_tab_navigation_reveals_content_and_names_the_focused_pane()
     assert!(terminal_text(&terminal).contains("Terminal"));
     app.key(event::KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Comments);
+    assert_eq!(
+        app.navigation.presentation().tab,
+        WorkbenchTab::Conversation
+    );
     assert!(!app.workbench_areas.content.is_empty());
     assert!(terminal_text(&terminal).contains("Content"));
     assert!(
@@ -4708,7 +4709,7 @@ fn late_document_fetches_cannot_replace_selection_or_discard_a_draft() {
     app.input = InputBuffer::with_text("Keep my draft 👩‍💻");
     let mut details = Details::new("orchestrator".into());
     details.load_task(serde_json::json!({"_result_documents":[{"id":"new","path":"new.md"}]}));
-    details.switch_tab(details::RESULT);
+    details.switch_tab(details::CONVERSATION);
     details.query = "café".into();
     details.selected_result_document = Some("result_document:new".into());
     details.result_selection_generation = 2;
@@ -5576,8 +5577,8 @@ fn graph_inspector_prioritizes_each_selected_roles_content_and_preserves_actions
             let (hit, _) = app
                 .inspector_hits
                 .iter()
-                .find(|(_, action)| matches!(action, InspectorAction::Results(role) if role == key))
-                .expect("the selected stage retains its results action");
+                .find(|(_, action)| matches!(action, InspectorAction::Conversation(role) if role == key))
+                .expect("the selected stage retains its conversation action");
             let buffer = terminal.backend().buffer();
             let inspector = buffer
                 .content
@@ -5598,7 +5599,7 @@ fn graph_inspector_prioritizes_each_selected_roles_content_and_preserves_actions
                 inspector.contains(text),
                 "{key} {width}x{height}: {inspector}"
             );
-            assert!(inspector.contains("Results & evidence"), "{inspector}");
+            assert!(inspector.contains("Conversation"), "{inspector}");
             assert!(!inspector.contains("Unrelated private mail"));
             assert!(!inspector.contains("Obsolete exchange"));
             if key == ORCHESTRATOR && height == 40 {

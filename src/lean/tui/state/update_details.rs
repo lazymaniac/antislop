@@ -352,7 +352,7 @@ mod tests {
         let client = Client::at(state.path());
         let (mut app, updates) = crate::lean::tui::App::test_app_with_client(client);
         let mut details = crate::lean::tui::details::Details::new(ORCHESTRATOR.into());
-        details.tab = crate::lean::tui::details::RESULT;
+        details.tab = crate::lean::tui::details::CONVERSATION;
         details.load_task(
             json!({"_result_documents":[{"id":"A","path":"a.md","source_commit":"12345678"}]}),
         );

@@ -18,18 +18,15 @@ mod model;
 mod navigation;
 mod presentation;
 mod records;
+pub(in crate::lean::tui) use model::ChatPage;
 pub use model::DetailRecord;
 pub use model::{Composer, Details, Drafts};
 pub use presentation::{
     CheckRow, check_rows, details_footer_hint, details_footer_hint_for, format_tabs,
 };
 
-pub const TABS: [&str; 7] = [
-    "Overview", "Results", "Checks", "Comments", "Review", "Reviewer", "Plan",
-];
-pub const RESULT: usize = 1;
+pub const CONVERSATION: usize = 1;
 pub const CHECKS: usize = 2;
-pub const COMMENTS: usize = 3;
 pub const REVIEW: usize = 4;
 /// The reviewer's own Overview: what it checks, and its terminal.
 pub const REVIEWER: usize = 5;
@@ -37,16 +34,14 @@ pub const PLAN: usize = 6;
 
 /// The label of a tab for this agent.
 pub fn tab_name(key: &str, tab: usize) -> &'static str {
-    let role = key.split_once(':').map_or(key, |(role, _)| role);
-    match (tab, role) {
-        (0, "worker") => "Worker",
-        (RESULT, "planner") => "Plan",
-        (RESULT, "reviewer" | "plan-reviewer") => "Review",
-        (RESULT, "auditor") => "Audit",
-        (RESULT, "orchestrator") => "Response",
-        (RESULT, crate::lean::COMMENT_ORCHESTRATOR) => "Response",
-        (RESULT, role) if role.starts_with("requirements-") => "Requirements",
-        _ => TABS[tab],
+    match tab {
+        CONVERSATION => "Conversation",
+        CHECKS => "Checks",
+        REVIEW => "Review",
+        REVIEWER => "Reviewer",
+        PLAN => "Plan",
+        _ if key.starts_with("worker:") => "Worker",
+        _ => "Overview",
     }
 }
 
@@ -57,13 +52,10 @@ pub fn is_overview(tab: usize) -> bool {
 
 /// Each role exposes only its own tabs.
 pub fn tabs_for(key: &str) -> Vec<usize> {
-    match key.split_once(':').map_or(key, |(role, _)| role) {
-        "worker" => vec![0, RESULT, COMMENTS],
-        "reviewer" => vec![REVIEWER, RESULT, CHECKS, COMMENTS],
-        "planner" => vec![0, RESULT, COMMENTS],
-        "plan-reviewer" | "auditor" => vec![0, RESULT, COMMENTS],
-        "conversation" => vec![0, COMMENTS],
-        _ => vec![0, RESULT, COMMENTS],
+    if key.starts_with("reviewer:") {
+        vec![REVIEWER, CONVERSATION, CHECKS]
+    } else {
+        vec![0, CONVERSATION]
     }
 }
 
@@ -73,9 +65,8 @@ impl Details {
         use super::WorkbenchTab;
         self.workbench_tab.or(match self.tab {
             0 | REVIEWER => Some(WorkbenchTab::Summary),
-            RESULT => Some(WorkbenchTab::Results),
+            CONVERSATION => Some(WorkbenchTab::Conversation),
             CHECKS => Some(WorkbenchTab::Checks),
-            COMMENTS => Some(WorkbenchTab::Comments),
             _ => None,
         })
     }
@@ -176,18 +167,6 @@ impl Details {
                 self.documents.insert(key, document);
             }
         }
-        let source = self.task.as_ref().map(|task| &task["_result_documents"]);
-        let has_result = self.documents.contains_key("result");
-        if source != Some(&self.result_metadata_source)
-            || has_result != self.result_index.first().is_some_and(|key| key == "result")
-            || self.result_index.is_empty()
-        {
-            self.rebuild_result_index();
-        }
-        if self.round_report_pending && self.documents.contains_key("result") {
-            self.selected_result_document = Some("result".into());
-            self.round_report_pending = false;
-        }
     }
 
     pub fn new(key: String) -> Self {
@@ -218,11 +197,27 @@ impl Details {
             .collect()
     }
 
-    /// The id of the selected comment, on the Comments tab.
     pub fn selected_comment(&self, view: &View) -> Option<u64> {
-        (self.on_tab(super::WorkbenchTab::Comments))
-            .then(|| self.comments(view).get(self.comment).map(|c| c.id))
-            .flatten()
+        if !self.on_tab(super::WorkbenchTab::Conversation) {
+            return None;
+        }
+        let id = self
+            .selected_conversation_comment
+            .filter(|id| {
+                self.conversation_comments
+                    .iter()
+                    .any(|(_, visible)| visible == id)
+            })
+            .or_else(|| {
+                self.conversation_comments
+                    .iter()
+                    .find(|(rows, _)| rows.contains(&0))
+                    .map(|(_, id)| *id)
+            })?;
+        view.comments
+            .get(&id)
+            .filter(|comment| comment.status != "deleted")
+            .map(|comment| comment.id)
     }
 
     /// The id of the selected check, wherever check records are displayed.
@@ -276,7 +271,9 @@ impl Details {
     /// that a live PTY is attached.
     pub fn terminal_visible(&self) -> bool {
         self.native_areas.iter().any(|area| !area.is_empty())
-            || (self.overview() && (!self.show_info || self.split))
+            || (self.overview()
+                && !self.on_tab(super::WorkbenchTab::Conversation)
+                && (!self.show_info || self.split))
     }
 
     /// The terminal and composer always belong to the selected role.

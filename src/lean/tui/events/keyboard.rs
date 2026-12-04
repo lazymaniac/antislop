@@ -208,7 +208,7 @@ impl App {
         }
         if alt
             && matches!(key.code, KeyCode::Left | KeyCode::Right)
-            && self.navigation.presentation().tab == WorkbenchTab::Results
+            && self.navigation.presentation().tab == WorkbenchTab::Conversation
             && let Some(details) = self.details.as_mut()
             && details.visible_result_keys().len() > 1
         {
@@ -419,7 +419,7 @@ impl App {
             .details
             .as_ref()
             .is_some_and(|details| details.key.starts_with("reviewer:"))
-            && matches!(next, WorkbenchTab::Results | WorkbenchTab::Checks)
+            && next == WorkbenchTab::Checks
         {
             WorkbenchTab::Summary
         } else {
@@ -454,9 +454,7 @@ impl App {
         if next == WorkbenchTab::Pty {
             self.fetch_workbench_sessions();
         }
-        if next == WorkbenchTab::Results {
-            self.schedule_output_document_fetch();
-        }
+        self.schedule_output_document_fetch();
         if next == WorkbenchTab::Conversation && details_key != "conversation" {
             self.fetch_task();
         }

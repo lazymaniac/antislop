@@ -196,9 +196,7 @@ pub enum WorkbenchTab {
     Summary,
     Conversation,
     Pty,
-    Results,
     Checks,
-    Comments,
     Diff,
 }
 

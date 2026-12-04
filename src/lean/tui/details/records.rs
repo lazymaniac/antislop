@@ -1,10 +1,10 @@
 use super::*;
+use crate::lean::tui::document;
 use crate::lean::tui::view;
 mod checks;
-mod comments;
+mod outcomes;
 mod overview;
 mod plan;
-mod results;
 mod review;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -13,6 +13,7 @@ pub(super) struct ConversationCache {
     width: u16,
     messages: std::collections::HashMap<String, (view::MessageEntry, Rc<DetailRecord>)>,
     cards: Vec<(view::TranscriptCard, Vec<Rc<DetailRecord>>)>,
+    comments: std::collections::HashMap<u64, Rc<DetailRecord>>,
     empty: Option<Rc<DetailRecord>>,
 }
 
@@ -28,12 +29,10 @@ impl Details {
                 overview::overview(self, view, &mut records)
             }
             Some(WorkbenchTab::Conversation) => return self.project_dialogue_entries(view),
-            Some(WorkbenchTab::Results) => results::results(self, view, &mut records),
-            Some(WorkbenchTab::Comments) => comments::comments(self, view, &mut records),
             Some(WorkbenchTab::Checks) => checks::checks(self, view, &mut records),
             None if self.tab == PLAN => plan::plan(self, view, &mut records),
             None if self.tab == REVIEW => review::review(self, view, &mut records),
-            None => results::results(self, view, &mut records),
+            None => return self.project_dialogue_entries(view),
         }
         records
     }
@@ -79,18 +78,17 @@ mod conversation {
             .flatten()
             .filter_map(|prompt| serde_json::from_value(prompt.clone()).ok())
             .collect();
-        let mut messages: Vec<_> = prompts
-            .iter()
-            .chain(view.messages.iter())
-            .chain(view.cards.iter().filter_map(|card| {
-                if let TranscriptCard::Message(message) = card {
-                    Some(message)
-                } else {
-                    None
-                }
-            }))
-            .collect();
-        messages.sort_by_key(|message| message.sent_at.unwrap_or(i64::MAX));
+        let messages =
+            prompts
+                .iter()
+                .chain(view.messages.iter())
+                .chain(view.cards.iter().filter_map(|card| {
+                    if let TranscriptCard::Message(message) = card {
+                        Some(message)
+                    } else {
+                        None
+                    }
+                }));
         for message in messages {
             if !retained_ids.insert(message.id.as_str()) {
                 continue;
@@ -101,15 +99,13 @@ mod conversation {
             if let Some((old, projected)) = cache.messages.get(&message.id)
                 && old == message
             {
-                records.push(Rc::clone(projected));
+                records.push((message.sent_at, Rc::clone(projected)));
             } else {
-                let mut projected = Vec::new();
-                push_message(&mut projected, details, message.clone());
-                let projected = projected.pop().unwrap();
+                let projected = message_record(details, message);
                 cache
                     .messages
                     .insert(message.id.clone(), (message.clone(), Rc::clone(&projected)));
-                records.push(projected);
+                records.push((message.sent_at, projected));
             }
         }
         cache
@@ -119,7 +115,11 @@ mod conversation {
             if let Some((old, projected)) = cache.cards.get(index)
                 && old == card
             {
-                records.extend(projected.iter().map(Rc::clone));
+                records.extend(
+                    projected
+                        .iter()
+                        .map(|record| (card.sent_at(), Rc::clone(record))),
+                );
                 continue;
             }
             let mut projected = Vec::new();
@@ -150,7 +150,11 @@ mod conversation {
                     );
                 }
             }
-            records.extend(projected.iter().map(Rc::clone));
+            records.extend(
+                projected
+                    .iter()
+                    .map(|record| (card.sent_at(), Rc::clone(record))),
+            );
             if index < cache.cards.len() {
                 cache.cards[index] = (card.clone(), projected);
             } else {
@@ -158,25 +162,106 @@ mod conversation {
             }
         }
         cache.cards.truncate(view.cards.len());
+        if details.key != "conversation" {
+            append_comments(details, view, cache, &mut records);
+            if let Some((title, body, document, sent_at)) = outcomes::report(details, view) {
+                let mut report = chat_record(details, title, &body, sent_at);
+                report.document = document;
+                records.push((sent_at, Rc::new(report)));
+            }
+            append_attachments(details, &mut records);
+        }
         if records.is_empty() {
-            records.push(Rc::clone(cache.empty.get_or_insert_with(|| {
+            return vec![Rc::clone(cache.empty.get_or_insert_with(|| {
                 record(
                     vec![plain(
                         "No retained conversation history is available for this target.".into(),
                     )],
                     " ",
                 )
-            })));
+            }))];
         }
-        records
+        records.sort_by_key(|(sent_at, _)| sent_at.unwrap_or(i64::MAX));
+        records.into_iter().map(|(_, record)| record).collect()
     }
 
-    fn push_message(records: &mut Vec<Rc<DetailRecord>>, details: &Details, message: MessageEntry) {
+    fn message_record(details: &Details, message: &MessageEntry) -> Rc<DetailRecord> {
         let title = format!(
             "{} → {} · {}",
             message.sender, message.target, message.state
         );
-        push_record(records, details, title, message.text, message.sent_at);
+        Rc::new(chat_record(details, &title, &message.text, message.sent_at))
+    }
+
+    fn append_comments(
+        details: &Details,
+        view: &View,
+        cache: &mut ConversationCache,
+        records: &mut Vec<(Option<i64>, Rc<DetailRecord>)>,
+    ) {
+        let mut dates = std::collections::HashMap::new();
+        for card in &view.cards {
+            if let TranscriptCard::Comment { id, sent_at, .. } = card {
+                dates.entry(*id).or_insert(*sent_at);
+            }
+        }
+        let mut previous = std::mem::take(&mut cache.comments);
+        for comment in details.comments(view).into_iter().rev() {
+            let date = dates.get(&comment.id).copied().flatten();
+            let mut title = format!(
+                "Comment #{} · {} · {}",
+                comment.id,
+                view::target_name(&comment.target),
+                view.comment_state(comment.id)
+            );
+            if view.stale(comment) {
+                title.push_str(" · from previous plan");
+            }
+            if view
+                .comment_scopes
+                .get(&comment.id)
+                .is_none_or(|(round, run)| round.is_none() && run.is_none())
+            {
+                title.push_str(" · shared");
+            }
+            let mut projected = chat_record(details, &title, &comment.text, date);
+            projected.comment = Some(comment.id);
+            let record = previous
+                .remove(&comment.id)
+                .filter(|old| **old == projected)
+                .unwrap_or_else(|| Rc::new(projected));
+            records.push((date, Rc::clone(&record)));
+            cache.comments.insert(comment.id, record);
+        }
+    }
+
+    fn append_attachments(details: &Details, records: &mut Vec<(Option<i64>, Rc<DetailRecord>)>) {
+        for key in details.visible_result_keys() {
+            let metadata = details.result_metadata.get(key).unwrap_or(&Value::Null);
+            let path = metadata["path"]
+                .as_str()
+                .unwrap_or_else(|| key.strip_prefix("result_document:").unwrap_or(key));
+            let date = metadata["created_ms"].as_i64();
+            let title = format!("Result document · {path}");
+            let selected = details.selected_result_document.as_ref() == Some(key);
+            let document = details.documents.get(key).filter(|_| selected);
+            let message = if document.is_some() {
+                String::new()
+            } else if selected {
+                details
+                    .result_error
+                    .as_ref()
+                    .filter(|(failed, _)| failed == key)
+                    .map(|(_, error)| format!("Could not load result document: {error}"))
+                    .unwrap_or_else(|| "Loading result document…".into())
+            } else {
+                path.to_owned()
+            };
+            let mut projected = chat_record(details, &title, &message, date);
+            projected.document = document.cloned();
+            projected.selected_attachment = selected;
+            records.push((date, Rc::new(projected)));
+        }
     }
 
     fn push_event_card(
@@ -231,18 +316,36 @@ mod conversation {
         body: String,
         sent_at: Option<i64>,
     ) {
+        records.push(Rc::new(chat_record(details, &title, &body, sent_at)));
+    }
+
+    fn chat_record(
+        details: &Details,
+        title: &str,
+        body: &str,
+        sent_at: Option<i64>,
+    ) -> DetailRecord {
         let date = sent_at.and_then(message_datetime).unwrap_or_default();
         let date_width = UnicodeWidthStr::width(date.as_str());
         let width = usize::from(details.text_area.width.saturating_sub(3));
-        let title = fit_header(&title, width.saturating_sub(date_width + 1));
-        let title_width = UnicodeWidthStr::width(title.as_str());
+        let heading = if details.text_area.width == 0 {
+            title.to_owned()
+        } else {
+            fit_header(title, width.saturating_sub(date_width + 1))
+        };
+        let title_width = UnicodeWidthStr::width(heading.as_str());
         let gap = width.saturating_sub(title_width + date_width).max(1);
         let mut lines = vec![(
             Style::default().add_modifier(Modifier::BOLD),
-            format!("{title}{}{date}", " ".repeat(gap)),
+            format!("{heading}{}{date}", " ".repeat(gap)),
         )];
         lines.extend(body.lines().map(|line| plain(line.to_owned())));
-        records.push(record(lines, "\n"));
+        let search_text = format!("{title}\n{date}\n{body}");
+        DetailRecord {
+            lines,
+            search_text,
+            ..Default::default()
+        }
     }
 
     fn fit_header(text: &str, width: usize) -> String {
@@ -293,7 +396,11 @@ fn record(lines: Vec<(Style, String)>, separator: &str) -> Rc<DetailRecord> {
         .map(|(_, text)| text.as_str())
         .collect::<Vec<_>>()
         .join(separator);
-    Rc::new(DetailRecord { lines, search_text })
+    Rc::new(DetailRecord {
+        lines,
+        search_text,
+        ..Default::default()
+    })
 }
 
 fn plain(text: String) -> (Style, String) {
@@ -486,6 +593,67 @@ mod tests {
                 .iter()
                 .any(|record| record.search_text.contains("session completed"))
         );
+    }
+
+    #[test]
+    fn agent_conversation_interleaves_report_and_scoped_comments_with_messages() {
+        let mut view = View::default();
+        for (seq, created_ms, kind, payload) in [
+            (
+                1,
+                100,
+                "mail",
+                serde_json::json!({"id": 1, "sender":"orchestrator","recipient":"worker:t1","text":"Earlier message","kind":"agent"}),
+            ),
+            (
+                2,
+                200,
+                "comment",
+                serde_json::json!({"id":2,"target":"worker:t1","text":"Comment on this round","status":"open","round":2}),
+            ),
+            (
+                3,
+                250,
+                "comment",
+                serde_json::json!({"id":3,"target":"worker:t1","text":"Comment on a different round","status":"open","round":1}),
+            ),
+            (
+                4,
+                400,
+                "mail",
+                serde_json::json!({"id": 4, "sender":"worker:t1","recipient":"orchestrator","text":"Later message","kind":"agent"}),
+            ),
+            (
+                5,
+                500,
+                "comment",
+                serde_json::json!({"id":2,"target":"worker:t1","text":"Comment on this round","status":"resolved","round":2}),
+            ),
+        ] {
+            view.apply(&serde_json::json!({"seq":seq,"created_ms":created_ms,"kind":kind,"payload":payload}));
+        }
+        let mut details = Details::new("worker:t1".into());
+        details.text_area.width = 100;
+        details.load_task(serde_json::json!({
+            "round":2,
+            "report":"Submitted work 👩‍💻",
+            "turns": [{"role":"worker:t1","finished_ms":300}]
+        }));
+        let records = details.project_dialogue_entries(&view);
+        assert_eq!(records.len(), 4);
+        for (record, expected) in records.iter().zip([
+            "Earlier message",
+            "Comment on this round",
+            "Submitted work 👩‍💻",
+            "Later message",
+        ]) {
+            assert!(
+                record.search_text.contains(expected),
+                "{}",
+                record.search_text
+            );
+        }
+        assert!(records[1].search_text.contains("resolved"));
     }
 
     #[test]

@@ -8,6 +8,9 @@ impl Details {
     ) {
         let previous_state = (self.scroll, self.query.clone());
         self.workbench_tab = Some(next);
+        self.conversation_comments.clear();
+        self.selected_conversation_comment = None;
+        self.reveal_attachment = false;
         if let Some(previous) = previous {
             self.workbench_memory
                 .insert((self.key.clone(), previous), previous_state);
@@ -18,6 +21,9 @@ impl Details {
         } else if previous.is_some() {
             self.scroll = 0;
             self.query.clear();
+            if next == super::super::WorkbenchTab::Conversation {
+                self.follow = self.selected_round.is_none();
+            }
         }
         self.searching = false;
         self.show_info = next == crate::lean::tui::WorkbenchTab::Summary;
@@ -40,12 +46,11 @@ impl Details {
             self.workbench_tab = None;
             self.restore_current_tab();
         }
-        let next_tab = next % TABS.len();
-        if next_tab == self.tab || !tabs_for(&self.key).contains(&next_tab) {
+        if next == self.tab || !tabs_for(&self.key).contains(&next) {
             return;
         }
         self.save_current_tab();
-        self.tab = next_tab;
+        self.tab = next;
         self.restore_current_tab();
         self.searching = false;
     }
@@ -54,6 +59,9 @@ impl Details {
         self.save_current_tab();
         self.workbench_tab = None;
         self.key = new_key;
+        self.conversation_comments.clear();
+        self.selected_conversation_comment = None;
+        self.reveal_attachment = false;
         let tabs = tabs_for(&self.key);
         if !tabs.contains(&self.tab) {
             self.tab = tabs[0];
@@ -61,7 +69,6 @@ impl Details {
         self.fetch_in_flight = false;
         self.show_info = false;
         self.selected_round = None;
-        self.round_report_pending = false;
         self.resume_round = false;
         self.task_uuid = None;
         self.available_rounds.clear();
@@ -156,7 +163,9 @@ impl Details {
                 return;
             }
             self.selected_round = (round != latest).then_some(round);
-            self.round_report_pending = true;
+            self.conversation_comments.clear();
+            self.selected_conversation_comment = None;
+            self.reveal_attachment = false;
             self.editing = false;
             self.task = None;
             self.documents.clear();
@@ -229,10 +238,11 @@ impl Details {
         self.result_selection_generation = self.result_selection_generation.wrapping_add(1);
         self.result_loading = None;
         self.result_error = None;
-        self.scroll = 0;
+        self.reveal_attachment = true;
+        self.follow = false;
     }
 
-    /// Result documents in the order shown in the Results tab.
+    /// Result documents available in Conversation.
     pub(in crate::lean::tui) fn visible_result_keys(&self) -> &[String] {
         &self.result_index
     }
@@ -251,13 +261,7 @@ impl Details {
             .unwrap_or_default();
         let mut keys = Vec::new();
         let mut records = std::collections::HashMap::new();
-        if self.documents.contains_key("result") {
-            keys.push("result".into());
-        }
-        let mut membership = keys
-            .iter()
-            .cloned()
-            .collect::<std::collections::HashSet<_>>();
+        let mut membership = std::collections::HashSet::new();
         let mut artifacts = Vec::new();
         for item in &metadata {
             if let Some(id) = item["id"].as_str() {
@@ -286,7 +290,7 @@ impl Details {
         if self
             .selected_result_document
             .as_ref()
-            .is_some_and(|key| !self.result_index_membership.contains(key))
+            .is_some_and(|key| !self.has_result_key(key))
         {
             self.selected_result_document = None;
             self.result_selection_generation = self.result_selection_generation.wrapping_add(1);
@@ -294,11 +298,7 @@ impl Details {
             self.result_error = None;
         }
         if self.selected_result_document.is_none() {
-            self.selected_result_document = self
-                .result_index
-                .iter()
-                .find(|key| key.starts_with("result_document:"))
-                .cloned();
+            self.selected_result_document = self.result_index.first().cloned();
         }
     }
 }

@@ -184,20 +184,12 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
             "workbench-tab-conversation",
             "conversation-compact",
             "conversation-no-history",
+            "conversation-attachment-waiting",
+            "conversation-attachment-error",
         ],
     ),
     (
-        "05 Workbench Results tab",
-        &[
-            "workbench-tab-results",
-            "results-compact",
-            "results-empty",
-            "results-waiting",
-            "results-error",
-        ],
-    ),
-    (
-        "06 Workbench Checks tab",
+        "05 Workbench Checks tab",
         &[
             "workbench-tab-checks",
             "checks-compact",
@@ -207,15 +199,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "07 Workbench Comments tab",
-        &[
-            "workbench-tab-comments",
-            "comments-compact",
-            "comments-empty",
-        ],
-    ),
-    (
-        "08 Workbench Diff tab",
+        "06 Workbench Diff tab",
         &[
             "workbench-tab-diff",
             "diff-compact",
@@ -226,7 +210,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "09 Plan and plan history",
+        "07 Plan and plan history",
         &[
             "plan-view",
             "plan-history-ordinary",
@@ -236,7 +220,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "10 Configuration",
+        "08 Configuration",
         &[
             "config-error",
             "config-ordinary",
@@ -246,7 +230,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "11 Decision queue",
+        "09 Decision queue",
         &[
             "decision-queue-head",
             "decision-queue-no-options",
@@ -255,7 +239,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "12 Message composer",
+        "10 Message composer",
         &[
             "workbench-chat-empty",
             "send-empty",
@@ -268,7 +252,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "13 Comment, rejection, and recovery editors",
+        "11 Comment, rejection, and recovery editors",
         &[
             "comment-editor",
             "comment-editor-empty",
@@ -277,16 +261,16 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "14 Question and scope confirmation",
+        "12 Question and scope confirmation",
         &["interview-question", "interview-scope", "interview-error"],
     ),
-    ("15 CLI consent", &["cli-approval"]),
+    ("13 CLI consent", &["cli-approval"]),
     (
-        "16 Stopped task actions and recovery",
+        "14 Stopped task actions and recovery",
         &["unblock", "unblock-manual-fix", "unblock-error"],
     ),
     (
-        "17 Flow editor",
+        "15 Flow editor",
         &[
             "flow-editor",
             "flow-editor-empty",
@@ -295,7 +279,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "18 Palette and existing picker variants",
+        "16 Palette and existing picker variants",
         &[
             "palette",
             "palette-empty",
@@ -320,11 +304,11 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
             "rigor-document",
         ],
     ),
-    ("19 Graph filters", &["graph-filters"]),
-    ("20 Contextual help", &["help"]),
-    ("21 Delete confirmation", &["delete-confirmation"]),
+    ("17 Graph filters", &["graph-filters"]),
+    ("18 Contextual help", &["help"]),
+    ("19 Delete confirmation", &["delete-confirmation"]),
     (
-        "22 New session",
+        "20 New session",
         &["new-session-empty", "new-session-composer"],
     ),
 ];
@@ -371,18 +355,8 @@ const FIXTURES: &[Fixture] = &[
         state: "compact",
     },
     Fixture {
-        id: "results-compact",
-        view: "workbench-results",
-        state: "compact",
-    },
-    Fixture {
         id: "checks-compact",
         view: "workbench-checks",
-        state: "compact",
-    },
-    Fixture {
-        id: "comments-compact",
-        view: "workbench-comments",
         state: "compact",
     },
     Fixture {
@@ -451,18 +425,13 @@ const FIXTURES: &[Fixture] = &[
         state: "no_history",
     },
     Fixture {
-        id: "results-empty",
-        view: "workbench-results",
-        state: "empty",
-    },
-    Fixture {
-        id: "results-waiting",
-        view: "workbench-results",
+        id: "conversation-attachment-waiting",
+        view: "workbench-conversation",
         state: "waiting",
     },
     Fixture {
-        id: "results-error",
-        view: "workbench-results",
+        id: "conversation-attachment-error",
+        view: "workbench-conversation",
         state: "error",
     },
     Fixture {
@@ -479,11 +448,6 @@ const FIXTURES: &[Fixture] = &[
         id: "checks-error",
         view: "workbench-checks",
         state: "error",
-    },
-    Fixture {
-        id: "comments-empty",
-        view: "workbench-comments",
-        state: "empty",
     },
     Fixture {
         id: "diff-empty",
@@ -711,18 +675,8 @@ const FIXTURES: &[Fixture] = &[
         state: "ordinary",
     },
     Fixture {
-        id: "workbench-tab-results",
-        view: "workbench-results",
-        state: "ordinary",
-    },
-    Fixture {
         id: "workbench-tab-checks",
         view: "workbench-checks",
-        state: "ordinary",
-    },
-    Fixture {
-        id: "workbench-tab-comments",
-        view: "workbench-comments",
         state: "ordinary",
     },
     Fixture {
@@ -846,9 +800,7 @@ fn apply_fixture(app: &mut App, id: &str) {
     match id {
         "summary-compact" => apply_fixture(app, "workbench-summary"),
         "conversation-compact" => apply_fixture(app, "workbench-tab-conversation"),
-        "results-compact" => apply_fixture(app, "workbench-tab-results"),
         "checks-compact" => apply_fixture(app, "workbench-tab-checks"),
-        "comments-compact" => apply_fixture(app, "workbench-tab-comments"),
         "diff-compact" => apply_fixture(app, "workbench-tab-diff"),
         "config-compact" => apply_fixture(app, "config-ordinary"),
         "graph-waiting" | "graph-error" => {
@@ -1037,16 +989,12 @@ fn apply_fixture(app: &mut App, id: &str) {
         }
         "workbench-tab-conversation"
         | "conversation-no-history"
-        | "workbench-tab-results"
-        | "results-empty"
-        | "results-waiting"
-        | "results-error"
+        | "conversation-attachment-waiting"
+        | "conversation-attachment-error"
         | "workbench-tab-checks"
         | "checks-empty"
         | "checks-waiting"
         | "checks-error"
-        | "workbench-tab-comments"
-        | "comments-empty"
         | "workbench-tab-diff"
         | "diff-empty"
         | "diff-waiting"
@@ -1571,14 +1519,13 @@ fn apply_workbench_fixture(app: &mut App, id: &str) {
         app.navigation.focus = NavigationFocus::WorkbenchContent;
     }
     let tab = match id {
-        "workbench-tab-conversation" | "conversation-no-history" => WorkbenchTab::Conversation,
-        "workbench-tab-results" | "results-empty" | "results-waiting" | "results-error" => {
-            WorkbenchTab::Results
-        }
+        "workbench-tab-conversation"
+        | "conversation-no-history"
+        | "conversation-attachment-waiting"
+        | "conversation-attachment-error" => WorkbenchTab::Conversation,
         "workbench-tab-checks" | "checks-empty" | "checks-waiting" | "checks-error" => {
             WorkbenchTab::Summary
         }
-        "workbench-tab-comments" | "comments-empty" => WorkbenchTab::Comments,
         "summary-empty" | "summary-waiting" => WorkbenchTab::Summary,
         _ => WorkbenchTab::Diff,
     };
@@ -1608,20 +1555,30 @@ fn apply_workbench_fixture(app: &mut App, id: &str) {
     }
     details.prepare_workbench_details(None, tab);
     match id {
-        "workbench-tab-conversation" => app.view.messages.push(MessageEntry {
-            id: "capture-message".into(),
-            sent_at: None,
-            sender: "user".into(),
-            target: key.into(),
-            text: "Capture dialogue t1".into(),
-            state: "sent".into(),
-            kind: "message".into(),
-        }),
-        "conversation-no-history" => details.history_unavailable = true,
-        "workbench-tab-results" => {
-            details.task.as_mut().unwrap()["report"] = json!("Capture result report verified")
+        "workbench-tab-conversation" => {
+            app.view.messages.push(MessageEntry {
+                id: "capture-message".into(),
+                sent_at: None,
+                sender: "user".into(),
+                target: key.into(),
+                text: "Capture dialogue t1".into(),
+                state: "sent".into(),
+                kind: "message".into(),
+            });
+            app.view.comments.insert(
+                42,
+                view::Comment {
+                    id: 42,
+                    plan_id: Some("p-fixture".into()),
+                    target: "worker:t1".into(),
+                    text: "Capture comment belongs to t1".into(),
+                    status: "open".into(),
+                },
+            );
+            details.task.as_mut().unwrap()["report"] = json!("Capture result report verified");
         }
-        "results-waiting" | "results-error" => {
+        "conversation-no-history" => details.history_unavailable = true,
+        "conversation-attachment-waiting" | "conversation-attachment-error" => {
             details.task.as_mut().unwrap()["_result_documents"] =
                 json!([{"id":"capture-output","path":"capture-output.md"}]);
             details.rebuild_result_index();
@@ -1629,7 +1586,7 @@ fn apply_workbench_fixture(app: &mut App, id: &str) {
                 .selected_result_document
                 .clone()
                 .expect("result document selected");
-            if id == "results-waiting" {
+            if id == "conversation-attachment-waiting" {
                 details.result_loading = Some((selected, details.result_selection_generation, 0));
             } else {
                 details.result_error = Some((selected, "Fixture result read failed".into()));
@@ -1643,18 +1600,6 @@ fn apply_workbench_fixture(app: &mut App, id: &str) {
         }
         "checks-waiting" => details.task = None,
         "checks-empty" => details.task = Some(json!({"id":"t1","round":1})),
-        "workbench-tab-comments" => {
-            app.view.comments.insert(
-                42,
-                view::Comment {
-                    id: 42,
-                    plan_id: Some("p-fixture".into()),
-                    target: "worker:t1".into(),
-                    text: "Capture comment belongs to t1".into(),
-                    status: "open".into(),
-                },
-            );
-        }
         "summary-empty" => {
             app.view.tasks.clear();
             details.task = None;
@@ -1698,9 +1643,7 @@ fn workbench_identity(app: &App, fixture: Fixture) -> bool {
     }
     let expected_tab = match fixture.view {
         "workbench-conversation" => WorkbenchTab::Conversation,
-        "workbench-results" => WorkbenchTab::Results,
         "workbench-checks" => WorkbenchTab::Summary,
-        "workbench-comments" => WorkbenchTab::Comments,
         "workbench-diff" => WorkbenchTab::Diff,
         "workbench-summary" => WorkbenchTab::Summary,
         _ => return false,
@@ -1781,16 +1724,10 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
                     .as_ref()
                     .is_some_and(|details| details.history_unavailable)
         }
-        "results-empty" => app.details.as_ref().is_some_and(|details| {
-            details
-                .task
-                .as_ref()
-                .is_some_and(|task| task["report"].is_null())
-        }),
-        "results-waiting" => app.details.as_ref().is_some_and(|details| {
+        "conversation-attachment-waiting" => app.details.as_ref().is_some_and(|details| {
             details.result_loading.is_some() && details.result_error.is_none()
         }),
-        "results-error" => app.details.as_ref().is_some_and(|details| {
+        "conversation-attachment-error" => app.details.as_ref().is_some_and(|details| {
             details.result_error.is_some() && details.result_loading.is_none()
         }),
         "checks-empty" => app.details.as_ref().is_some_and(|details| {
@@ -1810,7 +1747,6 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
                     .any(|row| row.status.as_deref() == Some("issue"))
             })
         }),
-        "comments-empty" => app.view.comments.is_empty(),
         "diff-empty" | "diff-waiting" | "diff-error" => {
             app.diff.as_ref().is_some_and(|diff| diff.task == "t1")
                 && !app.historical_diff_selected()
@@ -1861,9 +1797,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
     let id = match id {
         "summary-compact" => "workbench-summary",
         "conversation-compact" => "workbench-tab-conversation",
-        "results-compact" => "workbench-tab-results",
         "checks-compact" => "workbench-tab-checks",
-        "comments-compact" => "workbench-tab-comments",
         "diff-compact" => "workbench-tab-diff",
         "config-compact" => return Some("Config:"),
         _ => id,
@@ -1890,18 +1824,15 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "plan-history-error" => "Fixture history read failed",
         "summary-empty" => "worker",
         "shell-session-empty" => "Session",
+        "workbench-tab-conversation" if geometry.height <= 12 => "Capture result report verified",
         "workbench-tab-conversation" => "Capture dialogue t1",
         "conversation-no-history" => "No retained conversation history",
-        "workbench-tab-results" => "Capture result report verified",
-        "results-empty" => "Worker has not submitted a report yet",
-        "results-waiting" => "Loading result document",
-        "results-error" => "Could not load result document",
+        "conversation-attachment-waiting" => "Loading result document",
+        "conversation-attachment-error" => "Fixture result read failed",
         "workbench-tab-checks" => "checks settled",
         "checks-empty" => "Reviewer has not started yet",
         "checks-waiting" => "Loading",
         "checks-error" => "with issues",
-        "workbench-tab-comments" => "Capture comment belongs to t1",
-        "comments-empty" => "No comments yet",
         "workbench-tab-diff" => "verified capture state",
         "diff-empty" => "No changes in this task",
         "diff-waiting" => "Loading task diff from daemon",
@@ -2107,11 +2038,9 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "recovery-summary" | "recovery-integrated" => {
             app.navigation.screen == Screen::Workbench && agent_selected(&app, "worker:t4")
         }
-        "workbench-tab-conversation"
-        | "workbench-tab-results"
-        | "workbench-tab-checks"
-        | "workbench-tab-comments"
-        | "workbench-tab-diff" => workbench_identity(&app, fixture),
+        "workbench-tab-conversation" | "workbench-tab-checks" | "workbench-tab-diff" => {
+            workbench_identity(&app, fixture)
+        }
         "decision-queue-head" => !app.decision_queue().is_empty(),
         "interview-question" | "interview-scope" => app.view.interview_question.is_some(),
         "cli-approval" => !app.decision_queue().is_empty(),
@@ -2252,9 +2181,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "composer-attachment" => app.image_drafts.get(&app.conversation).is_some_and(|paths| !paths.is_empty()),
         "composer-broadcast" | "composer-steer" | "composer-interrupt" => app.details.as_ref().is_some_and(|details| details.drafts.borrow().values().any(|draft| match fixture.id { "composer-broadcast" => draft.address.as_deref() == Some("all"), "composer-steer" => draft.mode == crate::lean::store::Delivery::Steer, _ => draft.mode == crate::lean::store::Delivery::Interrupt })),
         "workbench-tab-conversation" => app.navigation.presentation().tab == WorkbenchTab::Conversation,
-        "workbench-tab-results" => app.navigation.presentation().tab == WorkbenchTab::Results,
         "workbench-tab-checks" => app.navigation.presentation().tab == WorkbenchTab::Summary,
-        "workbench-tab-comments" => app.navigation.presentation().tab == WorkbenchTab::Comments,
         "workbench-tab-diff" => app.navigation.presentation().tab == WorkbenchTab::Diff,
         "comment-editor" => app.editor.as_ref().is_some_and(|editor| editor.target == "task:t1"),
         "reject-reason-editor" => app.editor.as_ref().is_some_and(|editor| editor.target.starts_with("reject:")),
@@ -2682,10 +2609,22 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
             record["task_integration"]["outcome"] == "integrated",
             "integrated recovery state is not present in the task fixture"
         ),
-        "workbench-tab-conversation" => assert_eq!(record["active_tab"], "Conversation"),
-        "workbench-tab-results" => assert_eq!(record["active_tab"], "Results"),
+        "workbench-tab-conversation" => {
+            assert_eq!(record["active_tab"], "Conversation");
+            if width >= 80 && height >= 24 {
+                for message in [
+                    "Capture dialogue t1",
+                    "Capture comment belongs to t1",
+                    "Capture result report verified",
+                ] {
+                    assert!(
+                        text.contains(message),
+                        "missing Conversation entry: {message}"
+                    );
+                }
+            }
+        }
         "workbench-tab-checks" => assert_eq!(record["active_tab"], "Summary"),
-        "workbench-tab-comments" => assert_eq!(record["active_tab"], "Comments"),
         "workbench-tab-diff" => {
             assert_eq!(record["active_tab"], "Diff");
             if height >= 30 {
@@ -2914,9 +2853,7 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         | "workbench-chat"
         | "workbench-summary"
         | "workbench-conversation"
-        | "workbench-results"
         | "workbench-checks"
-        | "workbench-comments"
         | "workbench-diff"
         | "session-native-pty" => theme.card(),
         "configuration" => theme.title(),
@@ -3012,7 +2949,7 @@ const CATALOG_STATES: [&str; 6] = [
 /// Absence of a fixture never decides applicability. Each row describes the
 /// surface's own model; child surfaces (tabs, PTY, composer) have their own rows.
 fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
-    if state == "compact" && !matches!(catalog, 0..=7 | 9) {
+    if state == "compact" && !matches!(catalog, 0..=5 | 7) {
         return Some(
             "Compact is a responsive geometry, not a separate data state of this surface. Its applicable data states are rendered at compact-40x12; responsive exclusions are recorded separately.",
         );
@@ -3030,62 +2967,56 @@ fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
         (3, "empty") => Some(
             "The Conversation renderer defines an absent retained transcript as no_history, not an independently distinguishable empty state.",
         ),
-        (3, "waiting" | "error") => Some(
-            "Conversation projects retained messages synchronously; it has no own fetch progress or error renderer. Delivery failures belong to the composer.",
-        ),
-        (4..=6, "no_history") => Some(
-            "Results, Checks and Comments use their own absent-data state; they do not implement a separate pruned-history body. Round metadata alone is not such a state.",
-        ),
-        (6, "waiting" | "error") => Some(
-            "Comments reads the retained scoped comment collection synchronously; no loading or failure body exists in this tab.",
-        ),
-        (8, "no_history") => Some(
+        (4, "no_history") => {
+            Some("Checks shows an empty state when no recorded checks are available.")
+        }
+        (6, "no_history") => Some(
             "No retained plan records is the existing empty history state; there is no distinct second no-history renderer.",
         ),
-        (9, "no_history") => Some(
+        (7, "no_history") => Some(
             "Configuration edits a current draft; historical session retention is not part of its model.",
         ),
-        (10, "ordinary") => Some(
+        (8, "ordinary") => Some(
             "An open decision is intrinsically waiting for an answer; the settled state closes the decision rather than becoming an ordinary decision.",
         ),
-        (10, "no_history") => Some(
+        (8, "no_history") => Some(
             "The decision queue shows the decisions still open, not retained decision history.",
         ),
-        (11, "no_history") => Some(
+        (9, "no_history") => Some(
             "Composer owns an unsent draft and delivery status; retained conversation belongs to the Conversation tab.",
         ),
-        (12, "waiting" | "error") => Some(
+        (10, "waiting" | "error") => Some(
             "The comment/rejection/recovery text overlay owns target and input only; transport status is outside this Editor model.",
         ),
-        (12, "no_history") => Some("An input editor does not own retained history."),
-        (13, "empty") => Some(
+        (10, "no_history") => Some("An input editor does not own retained history."),
+        (11, "empty") => Some(
             "A question or scope confirmation requires an actual question. An empty answer is part of the waiting fixture, not an empty question surface.",
         ),
-        (13, "no_history") => {
+        (11, "no_history") => {
             Some("Only the current unanswered question is displayed by the form.")
         }
-        (14, "ordinary" | "empty" | "error" | "no_history") => Some(
+        (12, "ordinary" | "empty" | "error" | "no_history") => Some(
             "The CLI consent card requires a pending approval and its choices. It owns no ordinary/empty/history or error state; a rejected answer is written on the dock's status line, which is the same row for every queued decision.",
         ),
-        (15, "ordinary" | "empty" | "no_history") => Some(
+        (13, "ordinary" | "empty" | "no_history") => Some(
             "Recovery actions require a concrete stopped task and await a choice. No task means no recovery surface; integrated results belong to Summary, not this dialog.",
         ),
-        (16, "no_history") => {
+        (14, "no_history") => {
             Some("Flow editor edits the current task contract, not retained history.")
         }
-        (17, "no_history") => Some(
+        (15, "no_history") => Some(
             "Session lists expose asynchronous fetch/deletion status, but no distinct history-availability flag. An empty history picker is the empty state.",
         ),
-        (18, "empty" | "waiting" | "error" | "no_history") => Some(
+        (16, "empty" | "waiting" | "error" | "no_history") => Some(
             "Graph filters are a fixed set of local toggles; no empty collection, request lifecycle, or historical data is owned by this menu.",
         ),
-        (19, "empty" | "waiting" | "error" | "no_history") => Some(
+        (17, "empty" | "waiting" | "error" | "no_history") => Some(
             "Contextual help is static local content selected by context, without an empty, asynchronous, or historical state.",
         ),
-        (20, "ordinary" | "empty" | "error" | "no_history") => Some(
+        (18, "ordinary" | "empty" | "error" | "no_history") => Some(
             "Delete confirmation exists only while waiting for a choice about a selected session; absence of a target closes it. It does not own deletion transport status.",
         ),
-        (21, "waiting" | "error" | "no_history") => Some(
+        (19, "waiting" | "error" | "no_history") => Some(
             "New session owns the initial goal draft before sending. Sending/errors belong to Message composer, and a new session has no retained history to lose.",
         ),
         _ => None,
@@ -3103,9 +3034,7 @@ fn catalog_owns_fixture(catalog: usize, fixture: Fixture) -> bool {
         ],
         &["workbench-summary"],
         &["workbench-conversation"],
-        &["workbench-results"],
         &["workbench-checks"],
-        &["workbench-comments"],
         &["workbench-diff"],
         &["plan", "plan-history"],
         &["configuration"],
@@ -3159,7 +3088,7 @@ fn combination_index(samples: &[(Fixture, Geometry)]) -> Vec<Value> {
 
 #[test]
 fn fixture_contracts_reach_the_requested_views_and_export_full_buffers() {
-    assert_eq!(SECTION_2_CATALOG.len(), 22);
+    assert_eq!(SECTION_2_CATALOG.len(), 20);
     let fixture_ids = FIXTURES
         .iter()
         .map(|fixture| fixture.id)
@@ -3181,7 +3110,10 @@ fn fixture_contracts_reach_the_requested_views_and_export_full_buffers() {
         "fixture is omitted from the section 2 map"
     );
     let samples = selected_samples();
-    assert_eq!(combination_index(&samples).len(), 22 * 6 * 6);
+    assert_eq!(
+        combination_index(&samples).len(),
+        SECTION_2_CATALOG.len() * 6 * 6
+    );
     for (fixture, geometry) in samples {
         let record = capture(fixture, geometry);
         assert_capture_contract(&record, fixture, geometry);

@@ -686,7 +686,7 @@ fn f1_help_follows_the_active_view_and_preserves_navigation() {
             Help::Details | Help::Diff | Help::Comment | Help::Picker
         ) {
             let mut details = Details::new("worker:t1".into());
-            details.tab = antislop::lean::tui::details::RESULT;
+            details.tab = antislop::lean::tui::details::CONVERSATION;
             details.scroll = 3;
             app.details = Some(details);
         }
@@ -722,7 +722,7 @@ fn f1_help_follows_the_active_view_and_preserves_navigation() {
             matches!(help, Help::Diff | Help::Comment | Help::Picker)
         );
         if let Some(details) = &app.details {
-            assert_eq!(details.tab, antislop::lean::tui::details::RESULT);
+            assert_eq!(details.tab, antislop::lean::tui::details::CONVERSATION);
             assert_eq!(Some(details.scroll), details_scroll);
         }
         assert_eq!(app.diff.as_ref().and_then(DiffView::target), diff_target);
@@ -4099,9 +4099,9 @@ fn test_inspector_scroll_and_query_memory_per_agent_and_tab() {
     details.scroll = 15;
     details.query = "analysis".into();
 
-    // Switch to Comments
-    details.switch_tab(antislop::lean::tui::details::COMMENTS);
-    assert_eq!(details.tab, antislop::lean::tui::details::COMMENTS);
+    // Switch to Conversation
+    details.switch_tab(antislop::lean::tui::details::CONVERSATION);
+    assert_eq!(details.tab, antislop::lean::tui::details::CONVERSATION);
     assert_eq!(details.scroll, 0);
     assert_eq!(details.query, "");
     details.scroll = 8;
@@ -4115,7 +4115,7 @@ fn test_inspector_scroll_and_query_memory_per_agent_and_tab() {
     details.scroll = 25;
     details.query = "dowody".into();
 
-    // Switch back to worker:t1: restores Comments scroll 8 and query "logi"
+    // Switch back to worker:t1: restores Conversation scroll 8 and query "logi"
     details.switch_key("worker:t1".into());
     assert_eq!(details.key, "worker:t1");
     assert_eq!(details.scroll, 8);
@@ -4136,9 +4136,9 @@ fn test_inspector_scroll_and_query_memory_per_agent_and_tab() {
     assert_eq!(details.key, "reviewer:t1");
     assert_eq!(details.tab, antislop::lean::tui::details::REVIEWER);
     assert_eq!(details.scroll, 0);
-    // Switch to Comments on reviewer:t1: restores scroll 25 and query "dowody"
-    details.switch_tab(antislop::lean::tui::details::COMMENTS);
-    assert_eq!(details.tab, antislop::lean::tui::details::COMMENTS);
+    // Switch to Conversation on reviewer:t1: restores scroll 25 and query "dowody"
+    details.switch_tab(antislop::lean::tui::details::CONVERSATION);
+    assert_eq!(details.tab, antislop::lean::tui::details::CONVERSATION);
     assert_eq!(details.scroll, 25);
     assert_eq!(details.query, "dowody");
 }
@@ -4220,7 +4220,7 @@ fn test_inspector_whole_record_search() {
         "findings": ["Finding A: analysis_key_xyz"],
         "artifacts": ["src/main.rs", "target/report.json"]
     }));
-    details.tab = antislop::lean::tui::details::RESULT; // RESULT tab
+    details.tab = antislop::lean::tui::details::CONVERSATION; // Conversation tab
 
     let mut view = antislop::lean::tui::view::View::default();
     view.tasks.push(antislop::lean::tui::view::TaskRow {
@@ -4242,7 +4242,7 @@ fn test_inspector_whole_record_search() {
     assert!(
         filtered_lines
             .iter()
-            .any(|(_, text)| text.contains("Report")),
+            .any(|(_, text)| text.contains("Worker report")),
         "record header must be included"
     );
     assert!(
@@ -7098,7 +7098,7 @@ mod text_selection_acceptance {
                     app.key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
                     let details = app.details.as_mut().unwrap();
                     details.task = Some(json!({"report": "sample café 👩‍👩‍👧‍👦"}));
-                    details.switch_tab(antislop::lean::tui::details::RESULT);
+                    details.switch_tab(antislop::lean::tui::details::CONVERSATION);
                 }
                 _ => {
                     app.view.plan_doc = "sample café 👩‍👩‍👧‍👦".into();
@@ -7593,7 +7593,7 @@ fn vim_details_navigation_isolated_from_search_and_other_commands() {
     app.details
         .as_mut()
         .unwrap()
-        .switch_tab(antislop::lean::tui::details::COMMENTS);
+        .switch_tab(antislop::lean::tui::details::CONVERSATION);
     app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
     for c in ['g', 'g', 'G'] {
         app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
@@ -8424,10 +8424,10 @@ fn retained_details_visibility_includes_layout_before_attachment() {
     assert!(!visible(&details));
     details.split = true;
     assert!(visible(&details));
-    details.tab = 1;
+    details.tab = antislop::lean::tui::details::CONVERSATION;
     assert!(
         !visible(&details),
-        "results do not request the overview fallback"
+        "conversation does not request the overview terminal fallback"
     );
     details.native_areas[1] = Rect::new(0, 0, 10, 2);
     assert!(visible(&details), "allocated area is an independent branch");

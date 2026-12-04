@@ -184,11 +184,11 @@ mod tests {
 
         app.details.as_mut().unwrap().editing = false;
         app.navigation
-            .update_presentation(|presentation| presentation.tab = WorkbenchTab::Results);
+            .update_presentation(|presentation| presentation.tab = WorkbenchTab::Conversation);
         app.details
             .as_mut()
             .unwrap()
-            .prepare_workbench_details(None, WorkbenchTab::Results);
+            .prepare_workbench_details(None, WorkbenchTab::Conversation);
         app.key(event::KeyEvent::new(
             KeyCode::Char('1'),
             event::KeyModifiers::NONE,
@@ -208,10 +208,13 @@ mod tests {
             KeyCode::Right,
             event::KeyModifiers::SHIFT,
         ));
-        assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Results);
+        assert_eq!(
+            app.navigation.presentation().tab,
+            WorkbenchTab::Conversation
+        );
         assert_eq!(
             app.details.as_ref().unwrap().content_tab(),
-            Some(WorkbenchTab::Results)
+            Some(WorkbenchTab::Conversation)
         );
     }
 

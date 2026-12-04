@@ -75,12 +75,7 @@ impl App {
         !details.shows_checks()
             && (matches!(
                 details.content_tab(),
-                Some(
-                    WorkbenchTab::Summary
-                        | WorkbenchTab::Conversation
-                        | WorkbenchTab::Diff
-                        | WorkbenchTab::Results
-                )
+                Some(WorkbenchTab::Summary | WorkbenchTab::Conversation | WorkbenchTab::Diff)
             ) || (details.workbench_tab.is_none() && details.tab == details::REVIEW))
             && details.selected_round.is_none()
             && details.fetched_events != self.view.after

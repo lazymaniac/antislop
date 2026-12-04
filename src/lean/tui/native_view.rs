@@ -540,7 +540,7 @@ mod tests {
         app.graph_expanded = Some(app.selected.clone());
         app.graph_tab = 1;
         let mut details = Details::new(app.selected.clone());
-        details.switch_tab(crate::lean::tui::details::RESULT);
+        details.switch_tab(crate::lean::tui::details::CONVERSATION);
         app.details = Some(details);
         let mut terminal = Terminal::new(TestBackend::new(120, 48)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -607,7 +607,7 @@ mod tests {
             ..Default::default()
         }];
         let mut details = Details::new("worker:options".into());
-        details.switch_tab(crate::lean::tui::details::RESULT);
+        details.switch_tab(crate::lean::tui::details::CONVERSATION);
         details.task_uuid = Some("task-uuid".into());
         details.task = Some(json!({
             "round": 1,

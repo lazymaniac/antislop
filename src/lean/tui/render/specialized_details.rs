@@ -46,7 +46,7 @@ impl Details {
         let areas = detail_areas(area, self.overview(), summary.len());
         self.draw_header(frame, &areas, summary, theme, view, workbench_tab);
         let body = self.draw_round_header(frame, areas.body, view, theme);
-        if workbench_tab == Some(WorkbenchTab::Conversation) {
+        if self.on_tab(WorkbenchTab::Conversation) {
             self.draw_conversation(frame, body, areas.footer, view, theme);
             if let Some(terminal) = terminal {
                 self.draw_workbench_terminal(frame, terminal, view, theme);
@@ -109,36 +109,58 @@ impl Details {
         let inner = self.draw_detail_block(frame, body, theme);
         let width = usize::from(inner.width.saturating_sub(1));
         let records = self.project_dialogue_entries(view);
-        let lines = self
-            .layout_cache
+        self.layout_cache
             .update_chat(records, &self.query, width, theme);
-        let bottom = lines.len().saturating_sub(usize::from(inner.height));
-        self.scroll = if self.follow && self.query.is_empty() {
-            bottom
-        } else {
-            self.scroll.min(bottom)
-        };
-        let end = self
-            .scroll
-            .saturating_add(usize::from(inner.height))
-            .min(lines.len());
+        let reveal = std::mem::take(&mut self.reveal_attachment);
+        let super::super::details::ChatPage {
+            mut lines,
+            comments,
+            scroll,
+            total,
+        } = self.layout_cache.chat_page(
+            usize::from(inner.height),
+            self.scroll,
+            self.follow && self.query.is_empty(),
+            reveal,
+            theme,
+        );
+        self.scroll = scroll;
+        if lines.is_empty() && !self.query.is_empty() {
+            lines.push(Line::styled("No messages match the search.", theme.dim()));
+        }
+        self.conversation_comments = comments;
+        let selected = self.selected_comment(view);
+        if let Some((rows, _)) = self
+            .conversation_comments
+            .iter()
+            .find(|(_, id)| Some(*id) == selected)
+        {
+            for line in &mut lines[rows.clone()] {
+                line.style = line.style.add_modifier(Modifier::REVERSED);
+            }
+        }
         frame.render_widget(
             Paragraph::new(
-                lines[self.scroll..end]
-                    .iter()
-                    .cloned()
+                lines
+                    .into_iter()
                     .map(|line| theme.line(line))
                     .collect::<Vec<_>>(),
             ),
             self.text_area,
         );
-        draw_record_scrollbar(frame, inner, lines.len(), self.scroll, theme);
-        self.draw_footer_hint(
-            frame,
-            footer,
-            theme.chrome("↑/↓ scroll · Ctrl+F search history · G latest"),
-            theme,
-        );
+        draw_record_scrollbar(frame, inner, total, self.scroll, theme);
+        let mut hint = if self.searching {
+            records_hint(self, footer.width, theme)
+        } else {
+            theme.chrome("↑/↓ scroll · Ctrl+F search · G latest")
+        };
+        if selected.is_some() {
+            hint.push_str(&theme.chrome(" · r/o/x resolve/reopen/delete"));
+        }
+        if self.visible_result_keys().len() > 1 {
+            hint.push_str(&theme.chrome(" · Alt+←/→ attachments"));
+        }
+        self.draw_footer_hint(frame, footer, hint, theme);
     }
 
     fn normalize_tab(&mut self) {
@@ -353,21 +375,7 @@ impl Details {
         let Some(key) = document_key(self) else {
             return false;
         };
-        let Some(document) = self.documents.get(&key) else {
-            if key.starts_with("result_document:") {
-                let message = self
-                    .result_error
-                    .as_ref()
-                    .filter(|(failed, _)| failed == &key)
-                    .map(|(_, error)| format!("Could not load result document: {error}"))
-                    .unwrap_or_else(|| "Loading result document…".into());
-                frame.render_widget(
-                    Paragraph::new(theme.clean(&message)).style(theme.dim()),
-                    self.text_area,
-                );
-                self.draw_result_document_footer(frame, footer, theme);
-                return true;
-            }
+        let Some(document) = self.documents.get(key) else {
             return false;
         };
         let result = document.viewport_filtered(
@@ -378,16 +386,13 @@ impl Details {
             &self.query,
         );
         self.draw_document_result(frame, inner, result, theme);
-        self.draw_result_document_footer(frame, footer, theme);
+        self.draw_footer_hint(
+            frame,
+            footer,
+            records_hint(self, footer.width, theme),
+            theme,
+        );
         true
-    }
-
-    fn draw_result_document_footer(&self, frame: &mut Frame, footer: Rect, theme: &Theme) {
-        let mut hint = self.footer_hint(usize::from(footer.width));
-        if self.visible_result_keys().len() > 1 {
-            hint.push_str(" · Alt+←/→ documents");
-        }
-        self.draw_footer_hint(frame, footer, theme.chrome(&hint), theme);
     }
 
     fn draw_document_result(

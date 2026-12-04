@@ -538,9 +538,9 @@ impl App {
                 theme.decision(),
             ));
         }
-        hits.push((lines.len(), InspectorAction::Results(selected.clone())));
+        hits.push((lines.len(), InspectorAction::Conversation(selected.clone())));
         lines.push(Line::styled(
-            theme.chrome("Results & evidence · o"),
+            theme.chrome("Conversation · o"),
             theme.accent(),
         ));
         if has_diff {

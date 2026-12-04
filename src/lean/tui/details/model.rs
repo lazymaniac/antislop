@@ -2,12 +2,19 @@ use super::super::{dashboard, document, native_view};
 use super::*;
 use crate::lean::store::SessionInfo;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 
-#[derive(Debug, Clone, PartialEq)]
+mod chat;
+pub(in crate::lean::tui) use chat::ChatPage;
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DetailRecord {
     pub lines: Vec<(Style, String)>,
     pub search_text: String,
+    pub(super) document: Option<document::Document>,
+    pub(super) comment: Option<u64>,
+    pub(super) selected_attachment: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -17,6 +24,7 @@ pub(in crate::lean::tui) struct LayoutCache {
     width: usize,
     mode: Option<Theme>,
     lines: Vec<Line<'static>>,
+    chat_entries: Vec<chat::Entry>,
 }
 
 impl LayoutCache {
@@ -70,12 +78,15 @@ impl LayoutCache {
                 self.records.len()
             } else {
                 self.lines.clear();
+                self.chat_entries.clear();
                 0
             };
             if let Some(theme) = mode {
                 let query = query.to_lowercase();
                 for record in &records[start..] {
-                    if !query.is_empty() && !record.search_text.to_lowercase().contains(&query) {
+                    let matches =
+                        query.is_empty() || record.search_text.to_lowercase().contains(&query);
+                    if !matches && record.document.is_none() {
                         continue;
                     }
                     let Some((_, heading)) = record.lines.first() else {
@@ -102,11 +113,24 @@ impl LayoutCache {
                         max_body: usize::MAX,
                         width: width.min(usize::from(u16::MAX)) as u16,
                     };
+                    let start = self.lines.len();
                     self.lines.extend(
                         super::super::message_inspector::formatted_card(&theme, props)
                             .into_iter()
                             .map(|row| row.line.style(row.fill)),
                     );
+                    self.chat_entries.push(chat::Entry {
+                        lines: start..self.lines.len(),
+                        document: record.document.clone(),
+                        document_query: if matches {
+                            String::new()
+                        } else {
+                            query.clone()
+                        },
+                        fill,
+                        comment: record.comment,
+                        selected_attachment: record.selected_attachment,
+                    });
                 }
                 if self.lines.is_empty() && !query.is_empty() {
                     self.lines.push(Line::styled(
@@ -163,8 +187,6 @@ pub struct Details {
     pub text_area: Rect,
     /// None follows the current round; an explicit older round freezes selection.
     pub selected_round: Option<u64>,
-    /// After changing rounds, show that round's report before shared output files.
-    pub(in crate::lean::tui) round_report_pending: bool,
     pub available_rounds: Vec<u64>,
     pub latest_observed: u64,
     pub active_panel: usize,
@@ -176,8 +198,9 @@ pub struct Details {
     pub panel_expanded: [bool; 2],
     /// Disk-backed history documents of the fetched task: result, review.
     pub documents: HashMap<String, document::Document>,
-    /// Selected output document on the Results tab; `None` selects the first.
+    /// Output attachment whose content is expanded in the conversation.
     pub selected_result_document: Option<String>,
+    pub(in crate::lean::tui) reveal_attachment: bool,
     pub(in crate::lean::tui) result_index: Vec<String>,
     pub(in crate::lean::tui) result_index_membership: std::collections::HashSet<String>,
     pub(in crate::lean::tui) result_metadata: HashMap<String, Value>,
@@ -207,8 +230,8 @@ pub struct Details {
     /// Request identity belongs to the saved details, including across A→B→A.
     pub fetched_generation: Option<u64>,
     pub fetched_plan: Option<String>,
-    /// The selected comment on the Comments tab.
-    pub comment: usize,
+    pub(in crate::lean::tui) conversation_comments: Vec<(Range<usize>, u64)>,
+    pub(in crate::lean::tui) selected_conversation_comment: Option<u64>,
     /// The selected check on the Checks tab.
     pub check: usize,
     /// The selection moved: the next draw scrolls it into view.

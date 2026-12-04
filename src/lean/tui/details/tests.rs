@@ -144,37 +144,37 @@ fn ac_copy_01_tab_names_preserved_and_windowed_when_narrow() {
         let tab = tab_name("orchestrator", tab);
         assert!(rendered.contains(tab), "missing tab {tab} in {rendered}");
     }
-    assert!(rendered.contains("Response") && !rendered.contains("Checks"));
+    assert!(rendered.contains("Conversation") && !rendered.contains("Checks"));
 
     // Narrow: 50 columns -> active tab still visible
-    let line = format_tabs("worker:t1", RESULT, 50);
+    let line = format_tabs("worker:t1", CONVERSATION, 50);
     let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     assert!(
-        rendered.contains("[Results]"),
-        "active tab Results missing in {rendered}"
+        rendered.contains("[Conversation]"),
+        "active tab Conversation missing in {rendered}"
     );
 }
 
 #[test]
 fn tab_window_keeps_the_active_tab_visible_at_minimum_width() {
-    let line = format_tabs("worker:t1", COMMENTS, 12);
+    let line = format_tabs("worker:t1", CONVERSATION, 12);
     let rendered: String = line
         .spans
         .iter()
         .map(|span| span.content.as_ref())
         .collect();
     assert!(
-        rendered.contains("[Comments]"),
+        rendered.contains("[Conversation]"),
         "active tab missing: {rendered}"
     );
 }
 
 #[test]
 fn details_footer_hints_prioritized_by_width() {
-    // COMMENTS tab
-    assert!(details_footer_hint(COMMENTS, 100).contains("Shift+→ changes"));
-    assert!(!details_footer_hint(COMMENTS, 30).contains("Shift+→ changes"));
-    assert!(details_footer_hint(COMMENTS, 30).contains("Esc"));
+    // CONVERSATION tab
+    assert!(details_footer_hint(CONVERSATION, 100).contains("Shift+→ changes"));
+    assert!(!details_footer_hint(CONVERSATION, 30).contains("Shift+→ changes"));
+    assert!(details_footer_hint(CONVERSATION, 30).contains("Esc"));
 
     // Other tabs
     assert!(details_footer_hint(0, 100).contains("PgUp/PgDn"));
@@ -186,10 +186,10 @@ fn details_footer_hints_prioritized_by_width() {
 fn planner_plan_preview_tracks_submitted_and_published_versions() {
     let mut view = View::default();
     let mut details = Details::new("planner".into());
-    details.switch_tab(RESULT);
+    details.switch_tab(CONVERSATION);
     let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
     terminal.draw(|frame| details.draw(frame, &view)).unwrap();
-    assert!(screen(&terminal).contains("No plan submitted yet"));
+    assert!(screen(&terminal).contains("No retained conversation history"));
     view.apply(&serde_json::json!({"seq":1,"turn_id":"p","kind":"turn_started","payload":{"role":"planner"}}));
     let draft = |seq, document| {
         serde_json::json!({
@@ -228,9 +228,13 @@ fn details_empty_states() {
     let view = View::default();
     let mut details = Details::new("worker:t1".into());
 
-    details.tab = COMMENTS;
+    details.tab = CONVERSATION;
     let lines = details.lines(&view);
-    assert!(lines.iter().any(|(_, text)| text.contains("No comments")));
+    assert!(
+        lines
+            .iter()
+            .any(|(_, text)| text.contains("No retained conversation history"))
+    );
 }
 
 #[test]
@@ -274,15 +278,11 @@ fn each_agent_has_only_the_tabs_that_mean_something_for_it() {
             .map(|tab| tab_name(key, tab))
             .collect()
     };
-    assert_eq!(names("worker:t1"), ["Worker", "Results", "Comments"]);
-    assert_eq!(
-        names("reviewer:t1"),
-        ["Reviewer", "Review", "Checks", "Comments"]
-    );
-    assert_eq!(names("auditor"), ["Overview", "Audit", "Comments"]);
-    assert_eq!(names("plan-reviewer"), ["Overview", "Review", "Comments"]);
-    assert_eq!(names("conversation"), ["Overview", "Comments"]);
-    assert_eq!(names("planner"), ["Overview", "Plan", "Comments"]);
+    assert_eq!(names("worker:t1"), ["Worker", "Conversation"]);
+    assert_eq!(names("reviewer:t1"), ["Reviewer", "Conversation", "Checks"]);
+    for key in ["auditor", "plan-reviewer", "conversation", "planner"] {
+        assert_eq!(names(key), ["Overview", "Conversation"]);
+    }
 
     for key in ["worker:t1", "reviewer:t1"] {
         let mut details = Details::new(key.into());
@@ -294,14 +294,18 @@ fn each_agent_has_only_the_tabs_that_mean_something_for_it() {
             assert_eq!(details.tab, *tab);
         }
         details.switch_tab(details.neighbour_tab(-1));
-        assert_eq!(details.tab, COMMENTS);
+        assert_eq!(details.tab, *tabs.last().unwrap());
         for (n, tab) in tabs.iter().enumerate() {
             assert_eq!(details.nth_tab(n), Some(*tab));
         }
         assert_eq!(details.nth_tab(tabs.len()), None);
         let hidden = PLAN;
         details.switch_tab(hidden);
-        assert_eq!(details.tab, COMMENTS, "hidden tabs cannot be selected");
+        assert_eq!(
+            details.tab,
+            *tabs.last().unwrap(),
+            "hidden tabs cannot be selected"
+        );
         let rendered = format_tabs(key, tabs[0], 120)
             .spans
             .iter()
@@ -342,14 +346,14 @@ fn switching_roles_preserves_round_and_each_roles_search() {
 }
 
 #[test]
-fn reviewers_show_their_latest_verdict_on_the_review_tab() {
+fn reviewers_show_their_latest_verdict_in_conversation() {
     let mut view = View::default();
     view.reviews
         .insert("auditor".into(), vec!["✗ failed: missing tests".into()]);
     let mut details = Details::new("auditor".into());
-    details.switch_tab(RESULT);
+    details.switch_tab(CONVERSATION);
     let shown: Vec<String> = details.lines(&view).into_iter().map(|(_, l)| l).collect();
-    assert_eq!(shown, ["✗ failed: missing tests"]);
+    assert!(shown.iter().any(|line| line == "✗ failed: missing tests"));
     details.switch_tab(0);
     assert!(
         details
@@ -358,16 +362,16 @@ fn reviewers_show_their_latest_verdict_on_the_review_tab() {
             .all(|(_, line)| !line.contains("missing tests"))
     );
     let mut empty = Details::new("plan-reviewer".into());
-    empty.switch_tab(RESULT);
+    empty.switch_tab(CONVERSATION);
     assert!(
         empty.lines(&View::default())[0]
             .1
-            .contains("No submitted results")
+            .contains("No retained conversation history")
     );
 }
 
 #[test]
-fn every_agent_exposes_results_and_keeps_reviewer_output_separate() {
+fn every_agent_shows_its_own_report_in_conversation() {
     let roles = [
         "orchestrator",
         "planner",
@@ -380,8 +384,8 @@ fn every_agent_exposes_results_and_keeps_reviewer_output_separate() {
     let state = tempfile::tempdir().unwrap();
     for key in roles {
         let mut details = Details::new(key.into());
-        assert_eq!(details.nth_tab(1), Some(RESULT), "{key}");
-        details.switch_tab(RESULT);
+        assert_eq!(details.nth_tab(1), Some(CONVERSATION), "{key}");
+        details.switch_tab(CONVERSATION);
         let mut builder = super::super::document::Builder::new(state.path()).unwrap();
         builder
             .append("", |sink| sink("Own result: café 👩‍💻"))
@@ -419,7 +423,7 @@ fn every_agent_exposes_results_and_keeps_reviewer_output_separate() {
 fn result_documents_are_individually_selectable_and_readable_in_the_session() {
     let state = tempfile::tempdir().unwrap();
     let mut details = Details::new("orchestrator".into());
-    details.switch_tab(RESULT);
+    details.switch_tab(CONVERSATION);
     let mut result = super::super::document::Builder::new(state.path()).unwrap();
     result
         .append("Session response\n", |sink| sink("Original answer"))
@@ -448,7 +452,7 @@ fn result_documents_are_individually_selectable_and_readable_in_the_session() {
         let shown = screen(&terminal);
         if shown.contains("First output: café") {
             assert!(shown.contains("brief.md"), "{shown}");
-            assert!(!shown.contains("Original answer"), "{shown}");
+            assert!(shown.contains("Original answer"), "{shown}");
             break;
         }
         assert!(std::time::Instant::now() < deadline);
@@ -460,7 +464,7 @@ fn result_documents_are_individually_selectable_and_readable_in_the_session() {
         let shown = screen(&terminal);
         if shown.contains("Second output:") {
             assert!(shown.contains("notes.txt"), "{shown}");
-            assert!(!shown.contains("Original answer"), "{shown}");
+            assert!(shown.contains("Original answer"), "{shown}");
             break;
         }
         assert!(std::time::Instant::now() < deadline);
@@ -471,7 +475,7 @@ fn result_documents_are_individually_selectable_and_readable_in_the_session() {
 #[test]
 fn result_document_loading_state_keeps_document_navigation_visible() {
     let mut details = Details::new("orchestrator".into());
-    details.switch_tab(RESULT);
+    details.switch_tab(CONVERSATION);
     details.task = Some(serde_json::json!({
         "_result_documents": [
             {"id": "one", "path": "brief.md"},
@@ -488,7 +492,7 @@ fn result_document_loading_state_keeps_document_navigation_visible() {
         .unwrap();
     let shown = screen(&terminal);
     assert!(shown.contains("Loading result document"), "{shown}");
-    assert!(shown.contains("Alt+←/→ documents"), "{shown}");
+    assert!(shown.contains("Alt+←/→ attachments"), "{shown}");
 }
 
 #[test]
@@ -614,10 +618,9 @@ fn session_snapshot_loads_result_artifact_from_session_api_for_display() {
         crate::lean::tui::inspection::run_snapshot(&client, "conversation-1", "orchestrator", None)
             .unwrap();
     assert_eq!(snapshot.task["_result_documents"][0]["id"], "doc-1");
-    assert_eq!(
-        snapshot.documents.len(),
-        2,
-        "snapshot contains only result/review"
+    assert!(
+        snapshot.documents.is_empty(),
+        "the run has no submitted report"
     );
     assert!(
         !seen
@@ -633,7 +636,7 @@ fn session_snapshot_loads_result_artifact_from_session_api_for_display() {
     app.updates = updates;
     app.task_request_id = 1;
     let mut details = Details::new("orchestrator".into());
-    details.switch_tab(RESULT);
+    details.switch_tab(CONVERSATION);
     app.details = Some(details);
     let round = snapshot.task["round"].as_u64().unwrap_or(0);
     app.apply_update(crate::lean::tui::Update::Task {
@@ -753,32 +756,13 @@ fn result_document_replies_are_scoped_to_the_current_conversation_and_selection(
             .contains_key("result_document:doc-current")
     );
     let mut details = app.details.take().unwrap();
-    details.switch_tab(RESULT);
+    details.switch_tab(CONVERSATION);
     details.result_index = vec!["result_document:doc-current".into()];
     let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
     terminal
         .draw(|frame| details.draw(frame, &View::default()))
         .unwrap();
     assert!(screen(&terminal).contains("artifact was removed"));
-}
-
-#[test]
-fn result_tab_names_describe_the_roles_deliverable() {
-    for (key, name) in [
-        ("worker:t1", "Results"),
-        ("reviewer:t1", "Review"),
-        ("planner", "Plan"),
-        ("orchestrator", "Response"),
-        ("plan-reviewer", "Review"),
-        ("auditor", "Audit"),
-    ] {
-        assert_eq!(tab_name(key, RESULT), name);
-        assert_eq!(
-            tabs_for(key).iter().filter(|tab| **tab == RESULT).count(),
-            1
-        );
-        assert!(!tabs_for(key).contains(&PLAN) && !tabs_for(key).contains(&REVIEW));
-    }
 }
 
 #[test]
@@ -831,9 +815,8 @@ fn typed_workbench_tabs_ignore_the_standalone_selection_and_keep_role_identity()
         for (index, tab) in [
             WorkbenchTab::Summary,
             WorkbenchTab::Conversation,
-            WorkbenchTab::Results,
+            WorkbenchTab::Pty,
             WorkbenchTab::Checks,
-            WorkbenchTab::Comments,
             WorkbenchTab::Diff,
         ]
         .into_iter()
@@ -854,22 +837,21 @@ fn typed_workbench_tabs_ignore_the_standalone_selection_and_keep_role_identity()
         details.query.clear();
         details.scroll = 0;
         details.restore_current_tab();
-        assert_eq!(details.scroll, 6);
+        assert_eq!(details.scroll, 5);
         assert_eq!(details.query, format!("{key} Diff 👩‍💻"));
         assert!(details.scroll_memory.is_empty());
         for tab in [
             WorkbenchTab::Summary,
             WorkbenchTab::Conversation,
-            WorkbenchTab::Results,
+            WorkbenchTab::Pty,
             WorkbenchTab::Checks,
-            WorkbenchTab::Comments,
             WorkbenchTab::Diff,
         ] {
             details.prepare_workbench_details(None, tab);
             assert_eq!(details.query, format!("{key} {tab:?} 👩‍💻"));
         }
-        details.switch_tab(COMMENTS);
-        assert_eq!(details.content_tab(), Some(WorkbenchTab::Comments));
+        details.switch_tab(CONVERSATION);
+        assert_eq!(details.content_tab(), Some(WorkbenchTab::Conversation));
     }
 }
 

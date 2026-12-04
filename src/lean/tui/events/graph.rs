@@ -234,7 +234,7 @@ impl App {
             KeyCode::Char('o') => {
                 if let Some(key) = self.selected_work_stage() {
                     self.activate_inspector(
-                        crate::lean::tui::work_units::InspectorAction::Results(key),
+                        crate::lean::tui::work_units::InspectorAction::Conversation(key),
                     );
                 }
             }

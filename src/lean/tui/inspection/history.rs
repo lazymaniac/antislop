@@ -124,10 +124,16 @@ fn round_documents(
     task: &Value,
 ) -> Result<std::collections::HashMap<String, document::Document>> {
     let mut documents = std::collections::HashMap::new();
-    documents.insert(
-        "result".into(),
-        result_document(client, conversation, uuid, round, task)?,
-    );
+    if !task["report"].is_null()
+        || task["base"].is_string()
+        || task["result"].is_string()
+        || task["history_unavailable"] == true
+    {
+        documents.insert(
+            "result".into(),
+            result_document(client, conversation, uuid, round, task)?,
+        );
+    }
     if let Some(run) = task["turns"].as_array().and_then(|turns| {
         turns.iter().rev().find(|run| {
             run["role"]

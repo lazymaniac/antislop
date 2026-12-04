@@ -41,19 +41,17 @@ fn numbered_tabs_and_global_agent_keys_respect_native_input_and_editors() {
         [
             WorkbenchTab::Summary,
             WorkbenchTab::Pty,
-            WorkbenchTab::Comments,
             WorkbenchTab::Diff,
             WorkbenchTab::Conversation,
         ]
     );
-    for former_tab in [WorkbenchTab::Results, WorkbenchTab::Checks] {
-        app.workbench_select_tab(former_tab);
-        assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Summary);
-        assert_eq!(
-            app.details.as_ref().unwrap().content_tab(),
-            Some(WorkbenchTab::Summary)
-        );
-    }
+    app.workbench_select_tab(WorkbenchTab::Checks);
+    assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Summary);
+    app.workbench_select_tab(WorkbenchTab::Conversation);
+    assert_eq!(
+        app.details.as_ref().unwrap().content_tab(),
+        Some(WorkbenchTab::Conversation)
+    );
     app.details.as_mut().unwrap().searching = true;
     app.key(event::KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
     assert_eq!(app.details.as_ref().unwrap().key, "reviewer:t1");
@@ -151,7 +149,7 @@ fn merged_agent_shortcuts_wait_for_modal_owner_and_keep_typed_tab_memory() {
         ..Default::default()
     });
     app.open_details("worker:t1".into());
-    app.workbench_select_tab(WorkbenchTab::Results);
+    app.workbench_select_tab(WorkbenchTab::Conversation);
     app.details.as_mut().unwrap().query = "saved 👩‍💻 é".into();
     app.details.as_mut().unwrap().scroll = 7;
     let input = app.bind_native_input_for_test();
@@ -178,10 +176,10 @@ fn merged_agent_shortcuts_wait_for_modal_owner_and_keep_typed_tab_memory() {
     );
     app.key(event::KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
     assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Pty);
-    app.workbench_select_tab(WorkbenchTab::Results);
+    app.workbench_select_tab(WorkbenchTab::Conversation);
     let details = app.details.as_ref().unwrap();
     assert_eq!(details.key, "worker:t1");
-    assert_eq!(details.content_tab(), Some(WorkbenchTab::Results));
+    assert_eq!(details.content_tab(), Some(WorkbenchTab::Conversation));
     assert_eq!(details.query, "saved 👩‍💻 é");
     assert_eq!(details.scroll, 7);
     app.input = InputBuffer::with_text("draft é 👩‍💻");
@@ -194,7 +192,7 @@ fn merged_agent_shortcuts_wait_for_modal_owner_and_keep_typed_tab_memory() {
     assert_eq!(app.input.text, "draft é 👩‍💻");
     assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Pty);
     assert_eq!(app.details.as_ref().unwrap().query, "PTY query é 👩‍💻");
-    app.workbench_select_tab(WorkbenchTab::Results);
+    app.workbench_select_tab(WorkbenchTab::Conversation);
     assert_eq!(app.details.as_ref().unwrap().query, "saved 👩‍💻 é");
 }
 

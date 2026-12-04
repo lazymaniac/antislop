@@ -14,7 +14,7 @@ pub(super) fn checks(details: &mut Details, view: &View, records: &mut Vec<Rc<De
         (None, Some(_)) => records.push(record(vec![(dim(), "Loading…".into())], " ")),
         (Some(stored), Some(_)) => {
             if details.key.starts_with("reviewer:") && !stored["verdict"].is_null() {
-                records.push(super::results::reviewer_result(&stored["verdict"], false));
+                records.push(super::outcomes::reviewer_result(&stored["verdict"], false));
             }
             append_checks(&mut details.check, view, &task_id, stored, records)
         }

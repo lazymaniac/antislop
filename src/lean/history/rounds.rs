@@ -235,10 +235,10 @@ type HandoffRound = (u32, String, bool, bool);
 
 fn load_round_turns(db: &rusqlite::Connection, task: &str, round: u32) -> Result<Vec<Value>> {
     let mut statement = db.prepare(
-        "SELECT t.id,t.role,t.status,t.session_id FROM turns t JOIN turn_scopes s ON s.turn_id=t.id WHERE s.task_id=?1 AND s.round=?2 ORDER BY t.started_ms,t.rowid",
+        "SELECT t.id,t.role,t.status,t.session_id,t.finished_ms FROM turns t JOIN turn_scopes s ON s.turn_id=t.id WHERE s.task_id=?1 AND s.round=?2 ORDER BY t.started_ms,t.rowid",
     )?;
     statement.query_map(params![task, round], |row| Ok(serde_json::json!({
-        "turn_id":row.get::<_,String>(0)?,"role":row.get::<_,String>(1)?,"status":row.get::<_,String>(2)?,"session_id":row.get::<_,Option<String>>(3)?
+        "turn_id":row.get::<_,String>(0)?,"role":row.get::<_,String>(1)?,"status":row.get::<_,String>(2)?,"session_id":row.get::<_,Option<String>>(3)?,"finished_ms":row.get::<_,Option<i64>>(4)?
     })))?.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
 }
 

@@ -36,7 +36,7 @@ impl App {
                 _ => {}
             }
         }
-        if self.details_overview_key(key, plain) {
+        if (plain && self.details_comment_status(key)) || self.details_overview_key(key, plain) {
             return true;
         }
         if plain && (key.code == KeyCode::F(5) || key.code == KeyCode::Char('u')) {
@@ -74,9 +74,6 @@ impl App {
         }
         if key.code == KeyCode::Char('c') {
             self.details_open_comment();
-            return true;
-        }
-        if self.details_comment_status(key) {
             return true;
         }
         false
@@ -129,7 +126,11 @@ impl App {
                 self.set_focus(Focus::Graph);
                 true
             }
-            KeyCode::Char('/') if !details.overview() || details.dashboard_visible() => {
+            KeyCode::Char('/')
+                if details.on_tab(WorkbenchTab::Conversation)
+                    || !details.overview()
+                    || details.dashboard_visible() =>
+            {
                 details.searching = true;
                 details.follow = false;
                 details.query.clear();

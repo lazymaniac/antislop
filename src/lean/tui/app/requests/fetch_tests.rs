@@ -457,9 +457,7 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
                         assert_eq!(request["request"]["round"], round);
                         json!({"id":uuid,"round":round,"status":"done","report":format!("Retained report for round {round}"),"turns":[]})
                     }
-                    _ => {
-                        json!([{"id":"latest-output","path":"latest.md","source_commit":"latest-commit"}])
-                    }
+                    _ => json!([]),
                 };
                 crate::transport::write(reader.get_mut(), &json!({"data":data,"error":null}))
                     .unwrap();
@@ -477,11 +475,11 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
     app.navigation.screen = Screen::Workbench;
     app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
     app.navigation
-        .update_presentation(|presentation| presentation.tab = WorkbenchTab::Results);
+        .update_presentation(|presentation| presentation.tab = WorkbenchTab::Conversation);
     let mut details = Details::new("worker:t1".into());
     details.task_uuid = Some(uuid.into());
     details.available_rounds = vec![1, 2];
-    details.prepare_workbench_details(None, WorkbenchTab::Results);
+    details.prepare_workbench_details(None, WorkbenchTab::Conversation);
     app.details = Some(details);
     for (key, round) in [(',', 1), ('.', 2)] {
         app.key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));

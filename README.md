@@ -184,11 +184,12 @@ The TUI opens the Canvas. Cards represent work: orchestration, planning and plan
 review, tasks with their dedicated options and applicable reviewer stages, and
 final audit. Shared options and work without an established owner stay separate.
 Tab selects an underlying stage in the inspector; Enter opens that stage's
-Workbench. Each stage retains its own history, results, evidence, checks,
-comments, recovery actions, draft, and native terminal. Agents without known file
+Workbench. Each stage retains its checks, recovery actions, draft, and native
+terminal. Agents without known file
 changes initially show their PTY; selecting a tab opens content. Reviewer Summary
-shows acceptance checks and their evidence. Conversation is the last tab and
-shows the agent's recorded prompt and message exchange as a scrollable chat.
+shows acceptance checks and their evidence. Conversation shows the stage's
+recorded prompts, messages, comments, reports, and attachments in one history.
+Select a comment in the history to resolve, reopen, or delete it with `r`, `o`, or `x`.
 Prompts are retained for new turns; prompts not recorded by older runtimes cannot
 be reconstructed. The orchestration inspector shows full recent messages, with
 wheel and Shift+PgUp/PgDn scrolling independent of the graph.
@@ -199,7 +200,7 @@ wheel and Shift+PgUp/PgDn scrolling independent of the graph.
 | Sessions and projects | Ctrl+N new; Ctrl+O sessions; Ctrl+G projects |
 | Workflow | `h` plan history; Ctrl+L plan; Space pause/continue; Ctrl+X cancel; Enter confirms the decision waiting above the composer |
 | Canvas | arrows select; Enter Workbench; Tab/Shift+Tab stages; `/` search; `f` filters; `g` grouping; 1–4 relations; `z` fold/expand |
-| Workbench | 1–9 tabs; Left/Right or Shift+Left/Right previous/next tab; Shift+Up/Down agents; Tab/Shift+Tab panes; `,`/`.` rounds; Alt+Left/Right result documents |
+| Workbench | 1–9 tabs; Left/Right or Shift+Left/Right previous/next tab; Shift+Up/Down agents; Tab/Shift+Tab panes; `,`/`.` rounds; Alt+Left/Right conversation attachments |
 | Presentation | Ctrl+B inspector/sidebar; `p` pin terminal; `z` zoom; Alt+Up/Down resize |
 | Native PTY | `t` enables input; Ctrl+] returns to navigation; Shift+Up/Down switches agents; other keys go to the CLI |
 | Composer | displayed, changeable recipient; Ctrl+R recipients/broadcast; Ctrl+T queue/steer/interrupt; Enter send, or Ctrl+Enter while a waiting decision holds Enter; Alt+Enter/Ctrl+J newline; Esc retains draft |

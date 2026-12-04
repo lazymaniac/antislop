@@ -343,6 +343,17 @@ impl App {
                 .contains((mouse.column, mouse.row).into())
         {
             self.focus_workbench_content();
+            if let Some(details) = &mut self.details
+                && details.on_tab(WorkbenchTab::Conversation)
+                && details.text_area.contains((mouse.column, mouse.row).into())
+            {
+                let offset = usize::from(mouse.row - details.text_area.y);
+                details.selected_conversation_comment = details
+                    .conversation_comments
+                    .iter()
+                    .find(|(rows, _)| rows.contains(&offset))
+                    .map(|(_, id)| *id);
+            }
             return false;
         }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)

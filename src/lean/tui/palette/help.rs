@@ -301,7 +301,7 @@ fn help_details() -> &'static [&'static str] {
         "PTY: Ctrl+]      navigation; Shift+Up/Down agents; other keys go to CLI",
         "Ctrl+W           switch worker / reviewer target",
         "h / r            plan history / retry native attachment",
-        "↑/↓ PgUp/PgDn    scroll; on Comments select",
+        "↑/↓ PgUp/PgDn    scroll conversation and other content",
         "gg / G           first / last entry; G follows live session",
         "m                task dashboard / terminals (Overview)",
         "Ctrl+D / Ctrl+U  half page down / up",

@@ -293,13 +293,8 @@ pub(in crate::lean::tui) fn resize_areas(
     true
 }
 
-pub fn tabs_for(key: &str, delivers_changes: bool) -> Vec<WorkbenchTab> {
-    let role = key.split_once(':').map_or(key, |(role, _)| role);
+pub fn tabs_for(_key: &str, delivers_changes: bool) -> Vec<WorkbenchTab> {
     let mut tabs = vec![WorkbenchTab::Summary, WorkbenchTab::Pty];
-    if key != "conversation" && role != "reviewer" {
-        tabs.push(WorkbenchTab::Results);
-    }
-    tabs.push(WorkbenchTab::Comments);
     if delivers_changes {
         tabs.push(WorkbenchTab::Diff);
     }
@@ -351,9 +346,7 @@ fn tab_label(tab: WorkbenchTab) -> &'static str {
         WorkbenchTab::Summary => "Summary",
         WorkbenchTab::Conversation => "Conversation",
         WorkbenchTab::Pty => "PTY",
-        WorkbenchTab::Results => "Results",
         WorkbenchTab::Checks => "Checks",
-        WorkbenchTab::Comments => "Comments",
         WorkbenchTab::Diff => "Diff",
     }
 }
@@ -429,27 +422,24 @@ mod tests {
     }
 
     #[test]
-    fn tab_policy_includes_pty_and_limits_role_specific_tabs() {
-        for key in [
-            "worker:task",
-            "reviewer:task",
-            "worker:options",
-            "planner",
-            "plan-reviewer",
-            "auditor",
-            "conversation",
-            "orchestrator",
-        ] {
-            for delivers in [false, true] {
-                assert_eq!(default_tab(key, delivers), WorkbenchTab::Summary);
-                assert_eq!(tabs_for(key, delivers)[1], WorkbenchTab::Pty);
-            }
-        }
-        assert!(tabs_for("worker:task", true).contains(&WorkbenchTab::Pty));
-        assert!(!tabs_for("reviewer:task", false).contains(&WorkbenchTab::Checks));
-        assert!(!tabs_for("reviewer:task", false).contains(&WorkbenchTab::Results));
-        assert!(!tabs_for("worker:task", true).contains(&WorkbenchTab::Checks));
-        assert!(!tabs_for("worker:task", false).contains(&WorkbenchTab::Diff));
+    fn tab_policy_keeps_one_conversation_and_shows_diff_for_deliveries() {
+        assert_eq!(
+            tabs_for("conversation", false),
+            [
+                WorkbenchTab::Summary,
+                WorkbenchTab::Pty,
+                WorkbenchTab::Conversation
+            ]
+        );
+        assert_eq!(
+            tabs_for("worker:t1", true),
+            [
+                WorkbenchTab::Summary,
+                WorkbenchTab::Pty,
+                WorkbenchTab::Diff,
+                WorkbenchTab::Conversation
+            ]
+        );
     }
 
     #[test]

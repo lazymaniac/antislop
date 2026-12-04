@@ -44,8 +44,7 @@ impl Details {
                     checks_hint(width)
                 }
                 crate::lean::tui::WorkbenchTab::Checks => checks_hint(width),
-                crate::lean::tui::WorkbenchTab::Comments => comments_hint(width),
-                crate::lean::tui::WorkbenchTab::Results => content_hint(width),
+                crate::lean::tui::WorkbenchTab::Conversation => content_hint(width),
                 _ => overview_hint(width),
             }),
             None => details_footer_hint_for(&self.key, self.tab, width),
@@ -57,7 +56,6 @@ pub fn details_footer_hint(tab: usize, width: usize) -> &'static str {
     match tab {
         tab if is_overview(tab) => overview_hint(width),
         CHECKS => checks_hint(width),
-        COMMENTS => comments_hint(width),
         _ => content_hint(width),
     }
 }
@@ -81,19 +79,6 @@ fn checks_hint(width: usize) -> &'static str {
             "Shift+←/→ tabs · ,/. rounds · ↑/↓ select check · c comment on check · / search · Shift+→ changes · ? help · Esc back"
         }
         45..=79 => "Shift+←/→ tabs · ,/. rounds · ↑/↓ select · c comment · Esc",
-        _ => "c com · Esc back",
-    }
-}
-
-fn comments_hint(width: usize) -> &'static str {
-    match width {
-        95.. => {
-            "Shift+←/→ tabs · ,/. rounds · ↑/↓ select · / search · c comment · r resolve · o reopen · x delete · Shift+→ changes · ? help · Esc back"
-        }
-        65..=94 => {
-            "Shift+←/→ tabs · ,/. rounds · ↑/↓ select · / search · c add · r/o/x status · Shift+→ changes · Esc back"
-        }
-        45..=64 => "Shift+←/→ tabs · ,/. rounds · ↑/↓ select · c add · r/o/x · Esc",
         _ => "c com · Esc back",
     }
 }

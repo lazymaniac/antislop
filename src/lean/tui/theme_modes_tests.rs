@@ -387,17 +387,14 @@ fn actual_draw_mode_child() {
 }
 
 fn search_footer_preserves_query(theme: &Theme) {
-    for tab in [WorkbenchTab::Results, WorkbenchTab::Comments] {
+    let tab = WorkbenchTab::Conversation;
+    {
         let mut app = app();
         app.navigation.screen = Screen::Workbench;
         app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
         app.navigation.update_presentation(|p| p.tab = tab);
         let mut details = Details::new("worker:t1".into());
-        details.tab = if tab == WorkbenchTab::Results {
-            details::RESULT
-        } else {
-            details::COMMENTS
-        };
+        details.tab = details::CONVERSATION;
         details.searching = true;
         details.query = DOCUMENT.into();
         app.details = Some(details);

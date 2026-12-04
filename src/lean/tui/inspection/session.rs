@@ -255,14 +255,16 @@ fn selected_run_snapshot(
     let turn = run["turn_id"].as_str().unwrap_or_default();
     let mut builder = document::Builder::new(client.state_dir())?;
     append_run_status(&mut builder, run)?;
-    if !append_answers(client, conversation, turn, &mut builder)? {
-        builder.append("", |sink| sink("No result submitted for this turn yet."))?;
-    }
-    let document = builder.finish()?;
-    let documents = std::collections::HashMap::from([
-        ("result".into(), document.clone()),
-        ("review".into(), document),
-    ]);
+    let documents =
+        if append_answers(client, conversation, turn, &mut builder)? || run["error"].is_string() {
+            let document = builder.finish()?;
+            std::collections::HashMap::from([
+                ("result".into(), document.clone()),
+                ("review".into(), document),
+            ])
+        } else {
+            Default::default()
+        };
     append_result_documents(client, conversation, &mut task)?;
     Ok(Snapshot { task, documents })
 }
