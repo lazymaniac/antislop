@@ -1,4 +1,4 @@
-use super::super::{FileDiff, truncate};
+use super::super::{FileDiff, FilePicker, truncate};
 use crate::lean::tui::theme::Theme;
 use ratatui::{
     Frame,
@@ -17,7 +17,7 @@ pub(super) fn draw_files(
     focused: bool,
     compact: bool,
     theme: &Theme,
-) {
+) -> FilePicker {
     let block = if compact {
         Block::default()
             .borders(Borders::ALL)
@@ -26,7 +26,7 @@ pub(super) fn draw_files(
             } else {
                 theme.dim()
             })
-            .title(" Changed files [Tab: switch to diff] ")
+            .title(" Changed files ")
     } else {
         Block::default().padding(ratatui::widgets::Padding::right(2))
     };
@@ -39,7 +39,12 @@ pub(super) fn draw_files(
     let height = usize::from(inner.height);
     let start = selected.saturating_sub(height.saturating_sub(1));
     let rows = file_rows(files, selected, start, height, width, focused, theme);
+    let visible = Rect::new(inner.x, inner.y, inner.width, rows.len() as u16);
     frame.render_widget(Paragraph::new(rows), inner);
+    FilePicker::List {
+        area: visible,
+        first_file: start,
+    }
 }
 
 fn file_rows(

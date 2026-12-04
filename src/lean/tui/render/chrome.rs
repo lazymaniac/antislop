@@ -71,22 +71,25 @@ pub(super) fn brand(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) -> 
 pub(super) fn direction(
     frame: &mut Frame,
     area: Rect,
-    target: &str,
+    session: bool,
     failure: Option<&str>,
     theme: &Theme,
 ) {
     if area.is_empty() {
         return;
     }
-    frame.render_widget(Block::default().style(theme.card()), area);
+    let (fill, label) = if session {
+        (
+            theme.raised(),
+            "Give direction, change scope, ask a question…",
+        )
+    } else {
+        (theme.card(), "Give direction to this task…")
+    };
+    frame.render_widget(Block::default().style(fill), area);
     let y = area.y + u16::from(area.height >= 3);
     let padding = u16::from(area.width >= 20) * 2;
     let width = area.width.saturating_sub(padding * 2);
-    let label = if target == "session" {
-        "Give direction, change scope, ask a question…"
-    } else {
-        "Give direction to this task…"
-    };
     let line = if let Some(failure) = failure {
         let available = width.saturating_sub(if width >= 24 { 8 } else { 0 });
         Line::styled(

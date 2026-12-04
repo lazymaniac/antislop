@@ -114,12 +114,15 @@ fn file_title(
     width: usize,
     theme: &Theme,
 ) -> Line<'static> {
-    let title = if let Some(old) = &file.old_path {
-        format!(" {old} {} {}", theme.glyphs().to, file.path)
-    } else if compact && count > 1 {
-        format!(" [{}/{}] {} [Tab: files]", index + 1, count, file.path)
+    let path = if let Some(old) = &file.old_path {
+        format!("{old} {} {}", theme.glyphs().to, file.path)
     } else {
-        format!(" {}", file.path)
+        file.path.clone()
+    };
+    let title = if compact && count > 1 {
+        format!(" [Files] [{}/{}] {path}", index + 1, count)
+    } else {
+        format!(" {path}")
     };
     surface_row(
         theme.fit(&title, width),

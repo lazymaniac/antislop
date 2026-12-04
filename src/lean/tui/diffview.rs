@@ -2,6 +2,7 @@ use super::super::diff::{DiffLine, FileDiff, ReviewerProfile};
 mod header;
 mod render;
 use super::view::{Comment, View, clean, truncate};
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 pub use header::{diff_footer_hint, diff_header, diff_header_with_reviewer};
 use ratatui::{
     Frame,
@@ -28,7 +29,14 @@ pub struct DiffView {
     /// width (`f`).
     files_hidden: bool,
     scroll: usize,
+    file_picker: Option<FilePicker>,
     pub reviewer: Option<ReviewerProfile>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FilePicker {
+    List { area: Rect, first_file: usize },
+    Button(Rect),
 }
 
 impl DiffView {
@@ -43,11 +51,13 @@ impl DiffView {
             on_files: false,
             files_hidden: false,
             scroll: 0,
+            file_picker: None,
             reviewer: None,
         }
     }
 
     pub fn load(&mut self, reply: Result<Value, String>) {
+        self.clear_file_picker();
         self.files = Some(reply.and_then(|value| {
             let short = |key: &str| {
                 value[key]
@@ -81,6 +91,41 @@ impl DiffView {
         self.files()
             .get(self.file)
             .map_or(0, |file| file.lines.len())
+    }
+
+    pub(in crate::lean::tui) fn clear_file_picker(&mut self) {
+        self.file_picker = None;
+    }
+
+    pub(in crate::lean::tui) fn file_pointer(&mut self, mouse: MouseEvent) -> bool {
+        let position = (mouse.column, mouse.row).into();
+        match self.file_picker {
+            Some(FilePicker::List { area, first_file }) if area.contains(position) => {
+                match mouse.kind {
+                    MouseEventKind::Down(MouseButton::Left) => {
+                        self.file = first_file + usize::from(mouse.row - area.y);
+                        self.line = 0;
+                        self.scroll = 0;
+                        self.on_files = false;
+                        self.clear_file_picker();
+                    }
+                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                        self.move_file(mouse.kind == MouseEventKind::ScrollDown);
+                    }
+                    _ => return false,
+                }
+            }
+            Some(FilePicker::Button(area))
+                if area.contains(position)
+                    && mouse.kind == MouseEventKind::Down(MouseButton::Left) =>
+            {
+                self.on_files = true;
+                self.files_hidden = false;
+                self.clear_file_picker();
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// What `c` comments on: the selected line, or the file.

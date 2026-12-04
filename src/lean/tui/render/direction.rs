@@ -764,13 +764,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
         super::chrome::direction(
             frame,
             input_area,
-            if matches!(app.navigation.target, WorkbenchTarget::Session)
-                || app.navigation.screen == Screen::Graph
-            {
-                "session"
-            } else {
-                "task"
-            },
+            matches!(app.navigation.target, WorkbenchTarget::Session)
+                || app.navigation.screen == Screen::Graph,
             head.and_then(|head| head.failure.as_deref()),
             theme,
         );
@@ -780,6 +775,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
     }
     let answering = app.interview_visible();
     let agent = !answering && app.details.as_ref().is_some_and(|details| details.editing);
+    let session = !agent && !answering;
     let meta = u16::from(input_area.height >= 3);
     let inner = Rect::new(
         input_area.x + u16::from(input_area.width >= 6) * 2,
@@ -859,7 +855,12 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             status,
         )
     };
-    frame.render_widget(Block::default().style(theme.raised()), input_area);
+    let fill = if session {
+        theme.focus_surface()
+    } else {
+        theme.raised()
+    };
+    frame.render_widget(Block::default().style(fill), input_area);
     if meta > 0 {
         let buttons = input_area.width >= 45;
         let reserve = if buttons { 20 } else { 0 };
@@ -896,7 +897,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
     }
     let (column, row) = input.visual_cursor(wrap_width);
     let first = row.saturating_sub(usize::from(inner.height.saturating_sub(1)));
-    if !agent && !answering {
+    if session {
         app.input_shown = first;
     }
     let lines = visual_text_lines(&input.text, wrap_width)

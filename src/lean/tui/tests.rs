@@ -957,6 +957,77 @@ fn code_task_card_offers_diff_and_brackets_walk_its_files() {
 }
 
 #[test]
+fn workbench_diff_mouse_opens_the_clicked_file_after_the_list_scrolls() {
+    for (width, compact) in [(160, false), (80, true)] {
+        let mut app = test_app();
+        app.view.tasks.push(view::TaskRow {
+            id: "t1".into(),
+            change_kind: crate::lean::tasks::ChangeKind::Code,
+            ..Default::default()
+        });
+        app.open_diff("worker:t1");
+        let files = (0..24)
+            .map(|index| {
+                serde_json::json!({
+                    "path": format!("file-{index:02}.rs"),
+                    "status": "modified",
+                    "added": 1, "removed": 0, "binary": false,
+                    "lines": [{"kind": "add", "old": null, "new": 1, "text": format!("change {index}")}],
+                })
+            })
+            .collect::<Vec<_>>();
+        app.diff
+            .as_mut()
+            .unwrap()
+            .load(Ok(serde_json::json!({"files": files})));
+        let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        let pointer = |app: &mut App, terminal: &Terminal<TestBackend>, text, kind| {
+            let buffer = terminal.backend().buffer();
+            let (column, row) = (0..buffer.area.height)
+                .find_map(|y| {
+                    let line = (0..width)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>();
+                    let x = line.find(text)?;
+                    Some((unicode_width::UnicodeWidthStr::width(&line[..x]) as u16, y))
+                })
+                .unwrap_or_else(|| panic!("missing {text:?} at width {width}"));
+            app.mouse(event::MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            });
+        };
+        let click = MouseEventKind::Down(MouseButton::Left);
+        for _ in 0..20 {
+            app.key(key_press(KeyCode::Char(']')));
+        }
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        if compact {
+            pointer(&mut app, &terminal, "[Files]", click);
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+        }
+        assert!(!terminal_text(&terminal).contains("M file-00.rs"));
+        pointer(
+            &mut app,
+            &terminal,
+            "M file-20.rs",
+            MouseEventKind::ScrollDown,
+        );
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(terminal_text(&terminal).contains("M file-21.rs"));
+        pointer(&mut app, &terminal, "M file-19.rs", click);
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert_eq!(
+            app.diff.as_ref().and_then(DiffView::target).as_deref(),
+            Some("diff:t1:file-19.rs:1")
+        );
+        assert!(terminal_text(&terminal).contains("change 19"));
+    }
+}
+
+#[test]
 fn expanded_card_panels_stay_inside_the_card_when_the_graph_scrolls() {
     let mut app = test_app();
     app.set_focus(Focus::Graph);

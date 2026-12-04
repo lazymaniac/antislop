@@ -40,6 +40,9 @@ impl App {
                     .cloned()
                     .unwrap_or_else(|| DiffView::new(task.to_owned())),
             );
+            if let Some(diff) = &mut self.diff {
+                diff.clear_file_picker();
+            }
             self.fetch_diff();
         }
     }

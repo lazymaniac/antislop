@@ -759,16 +759,29 @@ fn collapsed_direction_input_has_empty_lines_above_and_below_text() {
                 "expected empty line below direction text at {width}x{height}: {:?}",
                 slice(dock.y + 2)
             );
-            if color {
-                let buffer = terminal.backend().buffer();
-                for y in dock.y..dock.bottom() {
-                    assert_eq!(
-                        buffer[(dock.x, y)].bg,
-                        theme.card().bg.unwrap(),
-                        "direction card fill covers row {y} at {width}x{height}"
-                    );
-                }
+            let buffer = terminal.backend().buffer();
+            let idle_fill = theme.raised().bg.unwrap_or(ratatui::style::Color::Reset);
+            for y in dock.y..dock.bottom() {
+                assert_eq!(
+                    buffer[(dock.x, y)].bg,
+                    idle_fill,
+                    "direction input fill covers row {y} at {width}x{height}"
+                );
             }
+            app.key(crossterm::event::KeyEvent::new(
+                KeyCode::Char('k'),
+                KeyModifiers::CONTROL,
+            ));
+            let terminal = draw(&mut app, width, height, &theme);
+            let input = app.direction_input_area;
+            assert!(!input.is_empty());
+            assert_eq!(
+                terminal.backend().buffer()[(input.x, input.y)].bg,
+                theme
+                    .focus_surface()
+                    .bg
+                    .unwrap_or(ratatui::style::Color::Reset)
+            );
         }
         let mut compact = app_with(&[]);
         let terminal = draw(&mut compact, 80, 19, &theme);

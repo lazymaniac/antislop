@@ -13,6 +13,9 @@ impl App {
         self.inspector_messages.area = Rect::default();
         self.chrome_keys.clear();
         self.workbench_tabs.clear();
+        if let Some(diff) = &mut self.diff {
+            diff.clear_file_picker();
+        }
         self.direction_actions = None;
         self.direction_area = Rect::default();
         self.direction_input_area = Rect::default();
@@ -574,9 +577,9 @@ mod tests {
         assert_eq!(buffer[(2, 1)].fg, crate::lean::tui::theme::ayu::CYAN);
         assert_eq!(buffer[(122, 3)].bg, crate::lean::tui::theme::ayu::PANEL);
         assert_eq!(buffer[(121, 3)].bg, crate::lean::tui::theme::ayu::BG);
-        assert_eq!(buffer[(2, 45)].bg, crate::lean::tui::theme::ayu::PANEL);
-        assert_eq!(buffer[(2, 46)].bg, crate::lean::tui::theme::ayu::PANEL);
-        assert_eq!(buffer[(2, 47)].bg, crate::lean::tui::theme::ayu::PANEL);
+        assert_eq!(buffer[(2, 45)].bg, crate::lean::tui::theme::ayu::RAISED);
+        assert_eq!(buffer[(2, 46)].bg, crate::lean::tui::theme::ayu::RAISED);
+        assert_eq!(buffer[(2, 47)].bg, crate::lean::tui::theme::ayu::RAISED);
         assert_eq!(buffer[(4, 46)].symbol(), ":");
         assert_eq!(buffer[(2, 48)].symbol(), "i");
         assert!(

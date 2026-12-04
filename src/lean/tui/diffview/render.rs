@@ -15,7 +15,8 @@ impl DiffView {
     }
 
     pub fn paint_with_theme(&mut self, frame: &mut Frame, area: Rect, view: &View, theme: &Theme) {
-        if area.width == 0 || area.height == 0 {
+        if area.is_empty() {
+            self.clear_file_picker();
             return;
         }
         let [header, body, footer] = Layout::vertical([
@@ -36,9 +37,7 @@ impl DiffView {
         view: &View,
         theme: &Theme,
     ) {
-        if !area.is_empty() {
-            self.draw_body(frame, area, view, theme);
-        }
+        self.draw_body(frame, area, view, theme);
     }
 
     pub(in crate::lean::tui) fn workbench_counts(&self, theme: &Theme) -> String {
@@ -53,10 +52,10 @@ impl DiffView {
     }
 
     fn draw_body(&mut self, frame: &mut Frame, body: Rect, view: &View, theme: &Theme) {
-        if !draw_placeholder(frame, body, &self.files, theme) {
-            return;
+        self.clear_file_picker();
+        if !body.is_empty() && draw_placeholder(frame, body, &self.files, theme) {
+            self.draw_loaded_body(frame, body, view, theme);
         }
-        self.draw_loaded_body(frame, body, view, theme);
     }
 
     fn draw_loaded_body(&mut self, frame: &mut Frame, body: Rect, view: &View, theme: &Theme) {
@@ -65,7 +64,7 @@ impl DiffView {
             let width = (body.width / 3).min(44);
             let [list, rest] =
                 Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(body);
-            files::draw_files(
+            self.file_picker = Some(files::draw_files(
                 frame,
                 list,
                 self.files(),
@@ -73,10 +72,18 @@ impl DiffView {
                 self.on_files,
                 false,
                 theme,
-            );
+            ));
             self.draw_lines(frame, rest, view, false, file_count, theme);
         } else if self.on_files {
-            files::draw_files(frame, body, self.files(), self.file, true, true, theme);
+            self.file_picker = Some(files::draw_files(
+                frame,
+                body,
+                self.files(),
+                self.file,
+                true,
+                true,
+                theme,
+            ));
         } else {
             self.draw_lines(frame, body, view, true, file_count, theme);
         }
@@ -109,6 +116,15 @@ impl DiffView {
             width,
             theme,
         });
+        let (rows, cursor_row, area) = if compact && file_count > 1 {
+            let [title, body] =
+                Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+            frame.render_widget(rows[0].clone(), title);
+            self.file_picker = Some(FilePicker::Button(title));
+            (&rows[1..], cursor_row.saturating_sub(1), body)
+        } else {
+            (rows.as_slice(), cursor_row, area)
+        };
         let height = usize::from(area.height);
         self.scroll = lines::scroll_to_cursor(self.scroll, cursor_row, rows.len(), height);
         let end = (self.scroll + height).min(rows.len());

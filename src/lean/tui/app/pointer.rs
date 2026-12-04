@@ -251,6 +251,12 @@ impl App {
         if self.handle_native_mouse(mouse) {
             return true;
         }
+        if !self.historical_diff_selected()
+            && let Some(diff) = &mut self.diff
+            && diff.file_pointer(mouse)
+        {
+            return true;
+        }
         self.handle_content_mouse(mouse);
         true
     }
