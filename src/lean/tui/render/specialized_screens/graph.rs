@@ -332,7 +332,7 @@ impl App {
                 let columns = Layout::horizontal([
                     Constraint::Min(1),
                     Constraint::Length(3),
-                    Constraint::Length(36),
+                    Constraint::Length(41),
                 ])
                 .areas::<3>(frame_inner);
                 frame_inner = columns[0];

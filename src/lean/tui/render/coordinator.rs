@@ -274,7 +274,16 @@ mod tests {
     #[test]
     fn draw_keeps_graph_viewport_in_sync_and_guards_small_terminals() {
         let mut app = App::test_app();
-        for (width, height) in [(140, 30), (100, 24), (99, 24), (85, 24), (84, 24), (12, 5)] {
+        for (width, height) in [
+            (140, 30),
+            (120, 24),
+            (119, 24),
+            (100, 24),
+            (99, 24),
+            (85, 24),
+            (84, 24),
+            (12, 5),
+        ] {
             for focus in [Focus::Chat, Focus::Graph] {
                 app.set_focus(focus);
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -288,10 +297,13 @@ mod tests {
                     app.graph_viewport,
                     Some((graph_area.width, graph_area.height))
                 );
-                assert!(graph_area.right() <= width);
-                assert!(
-                    graph_area.right() >= width.saturating_sub(if width >= 120 { 44 } else { 3 })
-                );
+                let reserved = match width {
+                    120.. => 2 + 3 + 41,
+                    100..=119 => 2,
+                    40..=99 => 1,
+                    _ => 0,
+                };
+                assert_eq!(graph_area.right(), width - reserved);
             }
         }
 
@@ -576,8 +588,8 @@ mod tests {
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer[(2, 1)].symbol(), ">");
         assert_eq!(buffer[(2, 1)].fg, crate::lean::tui::theme::ayu::CYAN);
-        assert_eq!(buffer[(122, 3)].bg, crate::lean::tui::theme::ayu::PANEL);
-        assert_eq!(buffer[(121, 3)].bg, crate::lean::tui::theme::ayu::BG);
+        assert_eq!(buffer[(117, 3)].bg, crate::lean::tui::theme::ayu::PANEL);
+        assert_eq!(buffer[(116, 3)].bg, crate::lean::tui::theme::ayu::BG);
         assert_eq!(buffer[(2, 45)].bg, crate::lean::tui::theme::ayu::RAISED);
         assert_eq!(buffer[(2, 46)].bg, crate::lean::tui::theme::ayu::RAISED);
         assert_eq!(buffer[(2, 47)].bg, crate::lean::tui::theme::ayu::RAISED);
