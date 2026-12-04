@@ -25,6 +25,7 @@ pub(super) fn report(
     let (title, document_key) = match role {
         "worker" => ("Worker report", "result"),
         "reviewer" => ("Reviewer report", "reviewer_result"),
+        _ if view::planning_specialist(&details.key).is_some() => ("Final report", "result"),
         _ => ("Submitted result", "result"),
     };
     if details.key == crate::lean::PLANNER && details.selected_round.is_none() {

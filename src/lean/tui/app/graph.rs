@@ -207,9 +207,9 @@ impl App {
         use super::super::work_units::InspectorAction;
         match action {
             InspectorAction::Stage(key) => self.select_work_stage(key),
-            InspectorAction::Conversation(key) => {
+            InspectorAction::Pty(key) => {
                 self.open_details(key);
-                self.workbench_select_tab(WorkbenchTab::Conversation);
+                self.workbench_select_tab(WorkbenchTab::Pty);
             }
             InspectorAction::Diff(key) => self.open_diff(&key),
             InspectorAction::Recovery(key) => self.open_unblock(Some(key)),

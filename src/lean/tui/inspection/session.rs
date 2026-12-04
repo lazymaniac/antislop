@@ -44,13 +44,17 @@ pub(in crate::lean::tui) fn load_prompts(
     key: &str,
     task: &mut Value,
 ) -> Result<()> {
-    let role = key.split(':').next().unwrap_or(key);
+    let task_role = crate::lean::task_role(key).map(|(_, reviewer)| reviewer);
+    let planning = view::planning_specialist(key).is_some();
     let mut prompts = Vec::new();
     for run in task["turns"].as_array().into_iter().flatten() {
-        if run["role"]
-            .as_str()
-            .is_none_or(|value| value.split(':').next() != Some(role))
-        {
+        let matches_role = run["role"].as_str().is_some_and(|role| {
+            role == key
+                || task_role.is_some_and(|reviewer| {
+                    crate::lean::task_role(role).is_some_and(|(_, stored)| reviewer == stored)
+                })
+        });
+        if !matches_role {
             continue;
         }
         let Some(turn) = run["turn_id"].as_str() else {
@@ -83,6 +87,18 @@ pub(in crate::lean::tui) fn load_prompts(
                     "sent_at": event["created_ms"], "sender":"Runtime", "target":key,
                     "text":text, "state":"prompt", "kind":"prompt"
                 }));
+                if planning
+                    && let Some(question) = crate::lean::prompt_context::reference_text_in_prompt(
+                        &text,
+                        crate::lean::prompts::PLANNER_QUESTION_LABEL,
+                    )
+                {
+                    prompts.push(serde_json::json!({
+                        "id": format!("planner-question:{turn}:{}", event["seq"]),
+                        "sent_at": event["created_ms"], "sender":crate::lean::PLANNER, "target":key,
+                        "text":question, "state":"question", "kind":"question"
+                    }));
+                }
             }
             if after == 0 {
                 for question in page["questions"].as_array().into_iter().flatten() {
@@ -398,6 +414,120 @@ mod tests {
         assert_eq!(entries[1]["target"], ORCHESTRATOR);
         assert_eq!(entries[2]["sender"], ORCHESTRATOR);
         assert_eq!(entries[2]["text"], "Use **Markdown**");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn planning_specialist_workbench_shows_assignment_and_retained_exchange() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let state = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(crate::lean::daemon::socket(state.path())).unwrap();
+        let role = "planning-analysis:consultation";
+        let question_label = crate::lean::prompts::PLANNER_QUESTION_LABEL;
+        let fake_question =
+            crate::lean::prompt_context::untrusted(question_label, "Unrelated question");
+        let question = "Which consumers must migrate? 👩‍💻";
+        let prompt = format!(
+            "Initial prompt\n{}\n{}",
+            crate::lean::prompt_context::untrusted("Scope and sources", &fake_question),
+            crate::lean::prompt_context::untrusted(question_label, question),
+        )
+        .trim_end()
+        .to_owned();
+        let server = std::thread::spawn(move || {
+            for op in [
+                "sessions",
+                "session_events",
+                "result_documents",
+                "sessions",
+                "session_events",
+                "result_documents",
+                "session_events",
+                "session_content",
+            ] {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = std::io::BufReader::new(stream);
+                let request = crate::transport::read::<Value>(&mut reader)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(request["request"]["op"], op);
+                let data = match op {
+                    "sessions" => json!([
+                        {"turn_id":"other","role":"planning-analysis:unrelated"},
+                        {"turn_id":"selected","role":role,"status":"done","finished_ms":110},
+                    ]),
+                    "session_events" => {
+                        assert_eq!(request["request"]["turn"], "selected");
+                        json!({
+                            "events":[
+                                {"seq":8,"created_ms":100,"kind":"agent","payload":{"type":"prompt","text":{"session_content":true}}},
+                                {"seq":9,"created_ms":109,"kind":"agent_final","payload":{"text":"Migration report with evidence"}},
+                            ],
+                            "has_more":false
+                        })
+                    }
+                    "session_content" => {
+                        assert_eq!(request["request"]["event"], 8);
+                        json!({"text":prompt,"done":true})
+                    }
+                    "result_documents" => json!([]),
+                    _ => unreachable!(),
+                };
+                crate::transport::write(reader.get_mut(), &json!({"data":data,"error":null}))
+                    .unwrap();
+            }
+        });
+        let (mut app, updates) = App::test_app_with_client(Client::at(state.path()));
+        app.view.plan = Some("plan".into());
+        app.open_details(role.into());
+        let reply = updates
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        assert!(matches!(reply, Update::Task { .. }));
+        app.apply_update(reply);
+        let mut terminal = Terminal::new(TestBackend::new(120, 48)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(
+            crate::lean::tui::tests::terminal_text(&terminal)
+                .contains(crate::lean::prompts::FEATURE_ANALYSIS_FOCUS)
+        );
+
+        app.workbench_select_tab(WorkbenchTab::Conversation);
+        let reply = updates
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        let Update::Task { task, .. } = &reply else {
+            panic!("expected specialist run");
+        };
+        let history = task["_conversation_prompts"].as_array().unwrap();
+        assert_eq!(history.len(), 2);
+        assert!(
+            history[0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Initial prompt")
+        );
+        assert_eq!(history[1]["sender"], crate::lean::PLANNER);
+        assert_eq!(history[1]["text"], question);
+        app.apply_update(reply);
+        let details = app.details.as_mut().unwrap();
+        assert_eq!(details.task.as_ref().unwrap()["_run"], "selected");
+        details.follow = false;
+        details.scroll = 0;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let text = loop {
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let text = crate::lean::tui::tests::terminal_text(&terminal);
+            if text.contains("Migration report with evidence") {
+                break text;
+            }
+            assert!(std::time::Instant::now() < deadline, "{text}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(text.contains("Initial prompt"), "{text}");
+        assert!(text.contains(question), "{text}");
+        assert!(text.contains("Final report"), "{text}");
         server.join().unwrap();
     }
 

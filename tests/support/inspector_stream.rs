@@ -187,7 +187,9 @@ fn actual_app_draw_inspector_suffix_work() {
             work.0,
             work.1
         );
-        assert!(app.inspector_hits.iter().any(|(_, action)| matches!(action, InspectorAction::Conversation(key) if key == crate::lean::PLANNER)));
+        assert!(app.inspector_hits.iter().any(
+            |(_, action)| matches!(action, InspectorAction::Pty(key) if key == crate::lean::PLANNER)
+        ));
         let text = terminal
             .backend()
             .buffer()

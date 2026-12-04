@@ -231,11 +231,15 @@ impl App {
                     self.selected_work_stage()
                 },
             ),
-            KeyCode::Char('o') => {
+            KeyCode::Char('t')
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
                 if let Some(key) = self.selected_work_stage() {
-                    self.activate_inspector(
-                        crate::lean::tui::work_units::InspectorAction::Conversation(key),
-                    );
+                    self.activate_inspector(crate::lean::tui::work_units::InspectorAction::Pty(
+                        key,
+                    ));
                 }
             }
             KeyCode::Char('v') => {

@@ -241,7 +241,7 @@ impl Details {
 
     /// The task id of a worker or reviewer.
     pub fn task_id(&self) -> Option<&str> {
-        self.key.split_once(':').map(|(_, id)| id)
+        crate::lean::task_role(&self.key).map(|(id, _)| id)
     }
 
     pub fn lines(&mut self, view: &View) -> Vec<(Style, String)> {

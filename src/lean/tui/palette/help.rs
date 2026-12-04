@@ -255,7 +255,7 @@ fn help_graph() -> &'static [&'static str] {
         "/                find agent",
         "Ctrl+K           give direction to the orchestrator",
         "Space            pause / continue",
-        "o / v            selected stage results / changes",
+        "t / v            open selected stage PTY / changes",
         "u                agent actions: restart orchestrator/worker or unblock",
         "c                comment on selected element",
         "g                toggle grouping (dependencies / state)",

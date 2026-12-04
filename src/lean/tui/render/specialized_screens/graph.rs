@@ -382,30 +382,41 @@ impl App {
         let selected = self
             .selected_work_stage()
             .unwrap_or_else(|| unit.active_stage(&self.view).id.0.clone());
-        let width = usize::from(area.width.saturating_sub(4));
-        let mut lines = vec![
-            Line::styled(theme.chrome("SELECTED WORK"), theme.dim()),
-            Line::raw(unit.title.clone()),
-            Line::raw(""),
-        ];
+        let content = area.inner(ratatui::layout::Margin::new(2, 2));
+        if content.is_empty() {
+            return;
+        }
+        let width = usize::from(content.width);
+        let available = usize::from(content.height);
+        let mut lines = Vec::new();
         let mut hits = Vec::new();
-        let active_task = selected
-            .split_once(':')
-            .and_then(|(_, id)| self.view.tasks.iter().find(|task| task.id == id));
+        let active_task = crate::lean::task_role(&selected)
+            .and_then(|(id, _)| self.view.tasks.iter().find(|task| task.id == id));
         let task = active_task.or_else(|| {
             unit.task
                 .as_deref()
                 .and_then(|id| self.view.tasks.iter().find(|task| task.id == id))
         });
-        if let Some(task) = task {
+        for stage in &unit.stages {
+            let state = graph::health(&self.view, &stage.id.0);
+            let style = if stage.id.0 == selected {
+                theme.selected()
+            } else {
+                theme.dim()
+            };
+            hits.push((lines.len(), InspectorAction::Stage(stage.id.0.clone())));
             lines.push(Line::styled(
-                if selected.starts_with("reviewer:") {
-                    taskinfo::reviewer_status(task)
-                } else {
-                    taskinfo::worker_status(task)
-                },
-                theme.dim(),
+                format!(
+                    "{} {} {} {}",
+                    theme.status_glyph(state.name()),
+                    stage.label,
+                    theme.glyphs().dot,
+                    state.name(),
+                ),
+                style,
             ));
+        }
+        if let Some(task) = task {
             let downstream = self.view.task_bottleneck_count(&task.id);
             if downstream > 0 {
                 lines.push(Line::styled(
@@ -416,21 +427,15 @@ impl App {
                     theme.dim(),
                 ));
             }
+            if let Some(reason) = &task.reason {
+                lines.extend(
+                    wrap(reason, width)
+                        .into_iter()
+                        .take(3)
+                        .map(|line| Line::styled(line, theme.error())),
+                );
+            }
         }
-        for stage in &unit.stages {
-            let state = graph::health(&self.view, &stage.id.0);
-            let style = if stage.id.0 == selected {
-                theme.selected()
-            } else {
-                theme.dim()
-            };
-            hits.push((lines.len(), InspectorAction::Stage(stage.id.0.clone())));
-            lines.push(Line::styled(
-                format!("{} {}", theme.status_glyph(state.name()), stage.label),
-                style,
-            ));
-        }
-        lines.push(Line::raw(""));
         let decisions = unit.decisions(&self.view);
         let has_diff = task.is_some_and(|task| task.change_kind.has_delivery());
         let has_recovery = task.is_some_and(|task| {
@@ -439,52 +444,8 @@ impl App {
                 "failed" | "needs_user" | "coordinating"
             )
         });
-        // Role content comes before activity and relation metadata. Reserve the
-        // action rows so even a long plan leaves the inspector usable.
-        let footer_rows = 2
-            + usize::from(has_diff)
-            + usize::from(has_recovery)
-            + if decisions > 0 { 6 } else { 0 };
-        let preview_height =
-            usize::from(area.height.saturating_sub(4)).saturating_sub(lines.len() + footer_rows);
-        let message_row = lines.len();
-        let messages = matches!(
-            selected.as_str(),
-            ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
-        );
-        if messages {
-            lines.resize(lines.len() + preview_height, Line::default());
-        } else {
-            lines.extend(inspector::role_content(
-                &self.view,
-                &selected,
-                task,
-                width,
-                preview_height,
-                theme,
-            ));
-        }
-        for stage in &unit.stages {
-            if let Some(agent) = self.view.agents.get(&stage.id.0) {
-                let problem = graph::health(&self.view, &stage.id.0) == graph::Health::Problem;
-                if (stage.id.0 == selected || problem) && !agent.activity.trim().is_empty() {
-                    for line in wrap(
-                        &format!("{}: {}", stage.label, view::clean(&agent.activity)),
-                        width,
-                    )
-                    .into_iter()
-                    .take(4)
-                    {
-                        lines.push(Line::styled(
-                            line,
-                            if problem { theme.error() } else { theme.dim() },
-                        ));
-                    }
-                }
-            }
-        }
         for member in &unit.stages {
-            if let Some((_, id)) = member.id.0.split_once(':')
+            if let Some((id, _)) = crate::lean::task_role(&member.id.0)
                 && let Some(member_task) = self.view.tasks.iter().find(|task| task.id == id)
                 && task.is_none_or(|selected| selected.id != member_task.id)
                 && let Some(reason) = &member_task.reason
@@ -512,6 +473,23 @@ impl App {
             }
         }
         let action_start = lines.len();
+        hits.push((lines.len(), InspectorAction::Pty(selected.clone())));
+        lines.push(Line::styled(theme.chrome("PTY · t"), theme.accent()));
+        if has_diff {
+            hits.push((lines.len(), InspectorAction::Diff(selected.clone())));
+            lines.push(Line::styled(theme.chrome("Changes · v"), theme.accent()));
+        }
+        if has_recovery {
+            hits.push((lines.len(), InspectorAction::Recovery(selected.clone())));
+            lines.push(Line::styled(
+                theme.chrome("Recovery actions · u"),
+                theme.decision(),
+            ));
+        }
+        lines.push(Line::styled(
+            theme.chrome("Enter Workbench · Tab stage"),
+            theme.dim(),
+        ));
         if decisions > 0 {
             lines.push(Line::raw(""));
             lines.push(Line::styled(
@@ -538,36 +516,36 @@ impl App {
                 theme.decision(),
             ));
         }
-        hits.push((lines.len(), InspectorAction::Conversation(selected.clone())));
-        lines.push(Line::styled(
-            theme.chrome("Conversation · o"),
-            theme.accent(),
-        ));
-        if has_diff {
-            hits.push((lines.len(), InspectorAction::Diff(selected.clone())));
-            lines.push(Line::styled(theme.chrome("Changes · v"), theme.accent()));
+        if let Some(integration) = task.and_then(|task| task.integration.as_ref()) {
+            let commit = integration["detail"]
+                .as_str()
+                .and_then(|detail| detail.strip_prefix("committed as "))
+                .or_else(|| {
+                    (integration["outcome"] == "committed")
+                        .then(|| integration["commit"].as_str())
+                        .flatten()
+                });
+            if let Some(commit) = commit {
+                lines.extend(
+                    wrap(&format!("committed as {commit}"), width)
+                        .into_iter()
+                        .map(|line| Line::styled(line, theme.dim())),
+                );
+            }
         }
-        if has_recovery {
-            hits.push((lines.len(), InspectorAction::Recovery(selected.clone())));
-            lines.push(Line::styled(
-                theme.chrome("Recovery actions · u"),
-                theme.decision(),
-            ));
-        }
-        lines.push(Line::styled(
-            theme.chrome("Enter Workbench · Tab stage"),
-            theme.dim(),
-        ));
-        let content = Rect::new(
-            area.x + 2,
-            area.y + 2,
-            area.width.saturating_sub(4),
-            area.height.saturating_sub(4),
-        );
-        let available = usize::from(content.height);
-        if lines.len() > available {
+        let title = task.map_or(unit.title.as_str(), |task| task.title.as_str());
+        let mut body: Vec<_> = crate::lean::tui::theme::wrapped_rows(
+            [title],
+            width,
+            crate::lean::tui::theme::Paragraphs::Lines,
+        )
+        .take(available.saturating_sub(1))
+        .map(Line::raw)
+        .collect();
+        let footer_budget = available.saturating_sub(body.len());
+        if lines.len() > footer_budget {
             let actions = lines.split_off(action_start);
-            let keep = available.saturating_sub(actions.len());
+            let keep = footer_budget.saturating_sub(actions.len());
             lines.truncate(keep);
             hits.retain(|(row, _)| *row < keep || *row >= action_start);
             for (row, _) in &mut hits {
@@ -575,19 +553,44 @@ impl App {
                     *row = keep + *row - action_start;
                 }
             }
-            lines.extend(actions);
+            lines.extend(actions.into_iter().take(footer_budget));
         }
+        let preview_height = footer_budget.saturating_sub(lines.len());
+        let message_row = body.len();
+        let messages = matches!(
+            selected.as_str(),
+            ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
+        );
+        if messages {
+            body.resize(body.len() + preview_height, Line::default());
+        } else {
+            body.extend(inspector::role_content(
+                &self.view,
+                &selected,
+                task,
+                width,
+                preview_height,
+                theme,
+            ));
+        }
+        let footer_row = body.len();
         self.inspector_hits.extend(
             hits.into_iter()
-                .filter(|(row, _)| *row < usize::from(content.height))
+                .filter(|(row, _)| footer_row + *row < available)
                 .map(|(row, action)| {
                     (
-                        Rect::new(content.x, content.y + row as u16, content.width, 1),
+                        Rect::new(
+                            content.x,
+                            content.y + (footer_row + row) as u16,
+                            content.width,
+                            1,
+                        ),
                         action,
                     )
                 }),
         );
-        frame.render_widget(Paragraph::new(lines).style(theme.text()), content);
+        body.extend(lines);
+        frame.render_widget(Paragraph::new(body).style(theme.text()), content);
         if messages {
             let height = preview_height.min(available.saturating_sub(message_row));
             self.inspector_messages.draw(

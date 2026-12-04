@@ -25,6 +25,7 @@ pub use header::{main_footer_hint, transcript_empty_state};
 pub use model::*;
 pub(super) use presentation::{
     COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
+    planning_specialist,
 };
 pub use presentation::{
     agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,

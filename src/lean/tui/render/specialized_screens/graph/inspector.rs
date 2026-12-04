@@ -1,4 +1,3 @@
-use crate::lean::tui::taskinfo;
 use crate::lean::tui::theme::Theme;
 use crate::lean::tui::view::{self, AUDITOR, ORCHESTRATOR, PLAN_REVIEWER, TaskRow, View};
 use ratatui::{style::Style, text::Line};
@@ -46,7 +45,7 @@ pub(super) fn role_content(
             }
         }
         _ => match task {
-            Some(task) => preview.task(task, key.starts_with("reviewer:"), view),
+            Some(task) => preview.task_goal(task, view),
             None => preview.messages(view, key),
         },
     }
@@ -169,44 +168,12 @@ impl Preview<'_> {
         }
     }
 
-    fn task(&mut self, task: &TaskRow, reviewer: bool, view: &View) {
-        if let Some(reason) = &task.reason {
-            self.text(reason, self.theme.error(), 3);
-        }
-        if reviewer {
-            self.heading("Review result");
-            self.text(
-                task.reviewer_summary
-                    .as_deref()
-                    .unwrap_or("No review submitted yet."),
-                self.theme.text(),
-                4,
-            );
-            self.text(
-                &format!("Coverage: {}", taskinfo::coverage_full(task)),
-                self.theme.dim(),
-                3,
-            );
-        } else {
-            self.heading("Worker result");
-            if let Some(effect) = taskinfo::effect_front(task) {
-                self.text(&effect, self.theme.text(), 4);
-            }
-            if let Some(summary) = &task.summary {
-                self.text(summary, self.theme.text(), 3);
-            }
-            if task.integration.is_some() {
-                self.text(&taskinfo::integration_line(task), self.theme.dim(), 2);
-            }
-        }
-        if self.remaining() == 0 {
-            return;
-        }
+    fn task_goal(&mut self, task: &TaskRow, view: &View) {
         self.heading("Goal");
         self.text(
             &view::task_goal(&task.kind, &task.title, &task.goal, None),
             self.theme.text(),
-            3,
+            self.remaining(),
         );
         if let Some(meta) = view.task_meta.get(&task.id) {
             for criterion in &meta.acceptance_criteria {

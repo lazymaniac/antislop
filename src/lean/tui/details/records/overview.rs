@@ -57,7 +57,7 @@ pub(super) fn role_brief(details: &Details, view: &View) -> Rc<DetailRecord> {
         view::AUDITOR => {
             Some("Verify the completed work against the agreed scope and acceptance criteria.")
         }
-        _ => None,
+        _ => view::planning_specialist(key).map(|specialist| specialist.focus),
     };
     let mut lines: Vec<_> = assignment
         .into_iter()
@@ -420,6 +420,36 @@ mod tests {
         assert_eq!(
             readable_goal_context("before {invalid} after [1,2] end"),
             "before {invalid} after  end"
+        );
+    }
+
+    #[test]
+    fn current_and_historical_task_briefs_preserve_paragraphs_and_list_indent() {
+        let goal = "Keep current data.\n\n1. Reopen the store.\n   Preserve 👩‍💻 and é.\n2. Rebuild the index.";
+        let spec = serde_json::json!({
+            "id": "t1",
+            "title": "Storage",
+            "kind": "implementation",
+            "change_kind": "code",
+            "goal": goal
+        });
+        let mut view = View::default();
+        view.apply(&serde_json::json!({
+            "seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[&spec]}
+        }));
+        let mut details = Details::new("worker:t1".into());
+        let current = task_brief(&details, &view);
+        details.selected_round = Some(1);
+        details.task = Some(serde_json::json!({"spec": spec}));
+        let historical = task_brief(&details, &view);
+        assert_eq!(current.lines, historical.lines);
+        assert_eq!(
+            current
+                .lines
+                .iter()
+                .map(|(_, line)| line.as_str())
+                .collect::<Vec<_>>(),
+            goal.lines().collect::<Vec<_>>()
         );
     }
 

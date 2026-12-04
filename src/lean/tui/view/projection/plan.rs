@@ -103,11 +103,18 @@ fn proposed_task(task: &Value, peers: &Value) -> TaskRow {
         id: line("id"),
         uuid: None,
         title: line("title"),
-        summary: optional("summary"),
+        summary: task["summary"].as_str().map(|summary| {
+            let text = clean(summary);
+            if text.trim().is_empty() {
+                String::new()
+            } else {
+                text
+            }
+        }),
         reviewer_summary: task["reviewer"]["summary"].as_str().map(clean_line),
         section: optional("section"),
         kind: line("kind"),
-        goal: line("goal"),
+        goal: clean(task["goal"].as_str().unwrap_or_default()),
         depends_on: strings(&task["depends_on"]),
         parallel_with: strings(peers),
         change_kind: serde_json::from_value(task["change_kind"].clone())

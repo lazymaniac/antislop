@@ -47,15 +47,18 @@ fn compound_target_name(rest: &str, label: &str, fallback: &str) -> String {
     }
 }
 
+pub(in crate::lean::tui) fn planning_specialist(
+    key: &str,
+) -> Option<&'static crate::lean::tasks::PredefinedAgent> {
+    let (kind, _) = key.strip_prefix("planning-")?.split_once(':')?;
+    crate::lean::tasks::FEATURE_SPECIALISTS
+        .iter()
+        .find(|specialist| crate::lean::tasks::work_kind_name(specialist.kind) == kind)
+}
+
 /// A human name for an agent key.
 pub fn agent_name(key: &str) -> String {
-    if let Some((kind, _)) = key
-        .strip_prefix("planning-")
-        .and_then(|role| role.split_once(':'))
-        && let Some(specialist) = crate::lean::tasks::FEATURE_SPECIALISTS
-            .iter()
-            .find(|specialist| crate::lean::tasks::work_kind_name(specialist.kind) == kind)
-    {
+    if let Some(specialist) = planning_specialist(key) {
         return specialist.title.into();
     }
     match key.split_once(':') {

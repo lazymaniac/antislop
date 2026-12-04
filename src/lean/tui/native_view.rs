@@ -535,14 +535,6 @@ mod tests {
         app.details = Some(details);
         let mut terminal = Terminal::new(TestBackend::new(120, 48)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        let rendered = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
-        assert!(!rendered.contains("PTY"), "{rendered}");
         assert!(app.native_views.is_empty());
         assert!(!app.native_focused());
     }

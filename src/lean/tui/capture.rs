@@ -2003,7 +2003,11 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         && app.details.as_ref().is_some_and(|details| {
             details.native.contains_key("orchestrator") && !details.native_areas[0].is_empty()
         });
-    let graph_inspector = fixture.view == "graph" && text_has_inspector(&cells);
+    let graph_inspector = fixture.view == "graph"
+        && app
+            .inspector_hits
+            .iter()
+            .any(|(_, action)| matches!(action, super::work_units::InspectorAction::Pty(_)));
     let diff_file_list_rendered = fixture.id == "workbench-tab-diff"
         && cells.chunks(usize::from(width)).any(|row| {
             let line = row
@@ -2299,14 +2303,6 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         record["model_state"]["deletion_pending"] = json!(!app.conversation_deletions.is_empty());
     }
     record
-}
-
-fn text_has_inspector(cells: &[Value]) -> bool {
-    cells
-        .iter()
-        .filter_map(|cell| cell["text"].as_str())
-        .collect::<String>()
-        .contains("SELECTED WORK")
 }
 
 fn agent_selected(app: &App, key: &str) -> bool {

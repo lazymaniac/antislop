@@ -21,7 +21,7 @@ impl App {
 
     /// The round of the task row behind a details key, if the row is shown.
     pub(in crate::lean::tui) fn task_row_round(&self, key: &str) -> Option<u64> {
-        let id = key.split_once(':')?.1;
+        let (id, _) = crate::lean::task_role(key)?;
         self.view
             .tasks
             .iter()

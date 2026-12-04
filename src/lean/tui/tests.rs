@@ -1919,10 +1919,7 @@ fn phone_controls_open_inspector_and_full_width_session_tasks() {
             modifiers: KeyModifiers::NONE,
         });
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        assert!(
-            terminal_text(&terminal).contains("SELECTED WORK"),
-            "width {width}"
-        );
+        assert!(terminal_text(&terminal).contains("PTY"), "width {width}");
         app.open_details("conversation".into());
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let hit = app
@@ -5778,9 +5775,10 @@ fn graph_inspector_prioritizes_each_selected_roles_content_and_preserves_actions
         app.view.plan_preview = Some("Proposed migration plan\n".repeat(100));
         app.view.tasks.push(view::TaskRow {
             id: "t1".into(),
-            title: "Migration".into(),
-            goal: "Keep persisted data".into(),
-            status: "approved".into(),
+            title: "Migration protocol for all existing consumers TITLE-END".into(),
+            goal: "Keep persisted data.\nDescribe the rollback.\nCheck empty projects.\nVerify older schemas.\nGOAL-END".into(),
+            status: "reviewing".into(),
+            integration: Some(serde_json::json!({"detail":"committed as d34db33f"})),
             round: 2,
             effect: Some("Worker migrated the schema".into()),
             effect_cut: Some(true),
@@ -5834,24 +5832,21 @@ fn graph_inspector_prioritizes_each_selected_roles_content_and_preserves_actions
             ),
             (PLAN_REVIEWER, "Latest review", "Plan verdict: approved"),
             (AUDITOR, "Latest review", "Audit verdict: complete"),
-            ("worker:t1", "Worker result", "effect: [fragment]"),
-            (
-                "reviewer:t1",
-                "Review result",
-                "Reviewer checked data integrity",
-            ),
+            ("worker:t1", "Goal", "Keep persisted data"),
+            ("reviewer:t1", "Goal", "Keep persisted data"),
         ] {
             app.select_work_stage(key.into());
             terminal.draw(|frame| app.draw(frame)).unwrap();
             let (hit, _) = app
                 .inspector_hits
                 .iter()
-                .find(|(_, action)| matches!(action, InspectorAction::Conversation(role) if role == key))
-                .expect("the selected stage retains its conversation action");
+                .find(|(_, action)| matches!(action, InspectorAction::Pty(role) if role == key))
+                .expect("the selected stage has its own PTY action");
             let buffer = terminal.backend().buffer();
             let inspector = buffer
                 .content
                 .chunks(usize::from(width))
+                .take(usize::from(app.direction_area.y))
                 .map(|row| {
                     row[usize::from(hit.x)..usize::from(hit.right())]
                         .iter()
@@ -5868,7 +5863,36 @@ fn graph_inspector_prioritizes_each_selected_roles_content_and_preserves_actions
                 inspector.contains(text),
                 "{key} {width}x{height}: {inspector}"
             );
-            assert!(inspector.contains("Conversation"), "{inspector}");
+            assert!(inspector.contains("PTY"), "{inspector}");
+            assert!(!inspector.contains("Conversation"));
+            assert!(!inspector.contains("SELECTED WORK"));
+            if key.ends_with(":t1") {
+                assert!(inspector.find("TITLE-END") < inspector.find("Goal"));
+                assert!(inspector.contains("TITLE-END"));
+                assert!(inspector.contains("GOAL-END"), "{inspector}");
+                assert!(inspector.find("GOAL-END") < inspector.find("Worker"));
+                assert!(
+                    inspector
+                        .lines()
+                        .any(|line| line.contains("Worker") && line.contains("done"))
+                );
+                assert!(
+                    inspector
+                        .lines()
+                        .any(|line| line.contains("Reviewer") && line.contains("working"))
+                );
+                assert_eq!(
+                    inspector
+                        .lines()
+                        .rfind(|line| !line.trim().is_empty())
+                        .unwrap()
+                        .trim(),
+                    "committed as d34db33f"
+                );
+                assert!(!inspector.contains("Worker result"));
+                assert!(!inspector.contains("Review result"));
+                assert!(!inspector.contains("turn finished"));
+            }
             assert!(!inspector.contains("Unrelated private mail"));
             assert!(!inspector.contains("Obsolete exchange"));
             if key == ORCHESTRATOR && height == 40 {
@@ -5883,6 +5907,33 @@ fn graph_inspector_prioritizes_each_selected_roles_content_and_preserves_actions
             }
             assert_eq!(app.input.text, "Unsent 👩‍💻 é draft");
         }
+
+        app.key(key_press(KeyCode::Char('o')));
+        assert_eq!(app.navigation.screen, Screen::Graph);
+        if width == 80 {
+            let hit = app
+                .inspector_hits
+                .iter()
+                .find_map(|(area, action)| {
+                    matches!(action, InspectorAction::Pty(role) if role == "reviewer:t1")
+                        .then_some(*area)
+                })
+                .unwrap();
+            app.mouse(event::MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: hit.x,
+                row: hit.y,
+                modifiers: KeyModifiers::NONE,
+            });
+        } else {
+            app.key(key_press(KeyCode::Char('t')));
+        }
+        assert_eq!(
+            app.navigation.target,
+            WorkbenchTarget::Agent("reviewer:t1".into())
+        );
+        assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Pty);
+        assert!(!app.navigation.presentation().native_input);
     }
 }
 

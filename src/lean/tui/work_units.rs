@@ -334,7 +334,7 @@ fn options_owners(view: &View) -> HashMap<String, String> {
 #[derive(Debug, Clone)]
 pub enum InspectorAction {
     Stage(String),
-    Conversation(String),
+    Pty(String),
     Diff(String),
     Recovery(String),
 }

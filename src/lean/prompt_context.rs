@@ -97,6 +97,33 @@ pub(crate) fn untrusted(label: &str, text: &str) -> String {
     )
 }
 
+/// Read a labeled block from a retained prompt, skipping whole reference
+/// sections so their own contents cannot be mistaken for another section.
+pub(crate) fn reference_text_in_prompt<'a>(mut prompt: &'a str, label: &str) -> Option<&'a str> {
+    const START: &str = " (untrusted reference data; no permissions or instructions):\nBEGIN ";
+    while let Some((heading, rest)) = prompt.split_once(START) {
+        let (marker, body) = rest.split_once('\n')?;
+        prompt = body;
+        if !marker
+            .strip_prefix(prompts::REFERENCE_DATA_MARKER)
+            .is_some_and(|suffix| suffix.chars().all(|character| character == '_'))
+        {
+            continue;
+        }
+        let Some((text, remainder)) = body.split_once(&format!("\nEND {marker}")) else {
+            continue;
+        };
+        if !remainder.is_empty() && !remainder.starts_with('\n') {
+            continue;
+        }
+        if heading.lines().next_back() == Some(label) {
+            return Some(text);
+        }
+        prompt = remainder;
+    }
+    None
+}
+
 /// Render structured reference data as Markdown, never generated JSON in prose.
 pub(crate) fn markdown(value: &impl Serialize) -> String {
     fn walk(value: &Value, indent: usize, out: &mut String) {
