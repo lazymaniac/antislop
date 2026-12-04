@@ -155,6 +155,13 @@ impl Theme {
         self.pick(card_style(ayu::LINE, ayu::FG), Style::default())
     }
 
+    pub(in crate::lean::tui) fn workbench_tab_bar(&self) -> Style {
+        self.pick(
+            card_style(ayu::WORKBENCH_TAB_BAR, ayu::FG),
+            Style::default(),
+        )
+    }
+
     /// The tab an open graph card shows: a filled label on the strip.
     pub fn tab_active(&self) -> Style {
         self.pick(

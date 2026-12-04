@@ -344,19 +344,31 @@ pub fn neighbour_tab(
 }
 
 pub(super) fn tab_line(
+    area: Rect,
     key: &str,
     delivers: bool,
     active: WorkbenchTab,
     theme: &super::Theme,
-) -> ratatui::text::Line<'static> {
+) -> (ratatui::text::Line<'static>, Vec<(Rect, WorkbenchTab)>) {
     use ratatui::text::Span;
     let mut spans = Vec::new();
+    let mut hits = Vec::new();
+    let mut x = area.x;
     for (index, tab) in tabs_for(key, delivers).into_iter().enumerate() {
-        if index > 0 {
-            spans.push(Span::styled("  ", theme.dim()));
+        let label = format!(" {} {} ", index + 1, tab_label(tab));
+        let width = label.len() as u16;
+        let hit = Rect::new(
+            x,
+            area.y,
+            width.min(area.right().saturating_sub(x)),
+            area.height,
+        );
+        if !hit.is_empty() {
+            hits.push((hit, tab));
         }
+        x = x.saturating_add(width);
         spans.push(Span::styled(
-            format!("{} {}", index + 1, tab_label(tab)),
+            label,
             if tab == active {
                 theme.card().patch(theme.accent())
             } else {
@@ -364,7 +376,7 @@ pub(super) fn tab_line(
             },
         ));
     }
-    ratatui::text::Line::from(spans)
+    (ratatui::text::Line::from(spans), hits)
 }
 
 fn tab_label(tab: WorkbenchTab) -> &'static str {
@@ -375,23 +387,6 @@ fn tab_label(tab: WorkbenchTab) -> &'static str {
         WorkbenchTab::Checks => "Checks",
         WorkbenchTab::Diff => "Diff",
     }
-}
-
-pub(super) fn tab_hits(area: Rect, key: &str, delivers: bool) -> Vec<(Rect, WorkbenchTab)> {
-    if area.is_empty() {
-        return Vec::new();
-    }
-    let mut x = area.x;
-    tabs_for(key, delivers)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, tab)| {
-            let width = format!("{} {}", index + 1, tab_label(tab)).len() as u16;
-            let hit = Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1);
-            x = x.saturating_add(width + 2);
-            (!hit.is_empty()).then_some((hit, tab))
-        })
-        .collect()
 }
 
 #[cfg(test)]

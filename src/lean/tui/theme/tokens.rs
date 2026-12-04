@@ -142,6 +142,7 @@ pub mod ayu {
     pub const TERMINAL: Color = Color::Rgb(0x0A, 0x11, 0x14);
     pub const ROUTE: Color = Color::Rgb(0x36, 0x50, 0x58);
     pub const BG: Color = Color::Rgb(0x10, 0x16, 0x19);
+    pub const WORKBENCH_TAB_BAR: Color = Color::Rgb(0x0B, 0x0D, 0x0E);
     pub const PANEL: Color = Color::Rgb(0x19, 0x22, 0x26);
     pub const LINE: Color = Color::Rgb(0x19, 0x22, 0x26);
     pub const RAISED: Color = Color::Rgb(0x22, 0x30, 0x35);

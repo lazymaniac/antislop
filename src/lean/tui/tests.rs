@@ -950,7 +950,7 @@ fn code_task_card_offers_diff_and_brackets_walk_its_files() {
             .map(|x| buffer[(x, y)].symbol())
             .collect::<String>()
     };
-    assert!(row(tab_y).starts_with("1 Summary  2 PTY  3 Diff  4 Conversation"));
+    assert!(row(tab_y).starts_with(" 1 Summary  2 PTY  3 Diff  4 Conversation "));
     assert!(row(tab_y).ends_with("+2 / −0"));
     assert!(row(tab_y - 1).trim().is_empty());
     assert!(row(tab_y + 1).trim().is_empty());
@@ -1813,11 +1813,13 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
             assert_eq!(app.workbench_tabs, expected_tabs, "{target} {tab:?}");
             let area = app.workbench_areas.content;
             let buffer = terminal.backend().buffer();
+            assert_eq!(buffer[(hit.x, hit.y)].symbol(), " ");
+            assert_eq!(buffer[(hit.right() - 1, hit.y)].symbol(), " ");
             for x in area.x..area.right() {
                 let expected = if hit.contains((x, hit.y).into()) {
                     theme.card()
                 } else {
-                    theme.overlay()
+                    theme.workbench_tab_bar()
                 };
                 assert_eq!(
                     Some(buffer[(x, hit.y)].bg),
@@ -4032,7 +4034,7 @@ fn workbench_summary_shows_task_goal_and_keeps_recovery_in_its_dialog() {
             .collect::<String>()
     };
     let tabs = row(tab_y);
-    assert!(tabs.starts_with("1 Summary"));
+    assert!(tabs.starts_with(" 1 Summary "));
     assert!(tabs.contains("codex · default model · high"));
     assert!(tabs.contains("checks"));
     assert!(tabs.ends_with(&format!("busy {}", view::duration(60_000))));

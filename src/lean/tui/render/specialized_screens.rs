@@ -108,10 +108,17 @@ fn draw_workbench(
     let (tabs, content) = workbench::split_tab_row(areas);
     if !tabs.is_empty() {
         let strip = Rect {
-            height: tabs.bottom().saturating_sub(areas.content.y),
+            x: areas.content.x,
+            width: areas.content.width,
+            ..tabs
+        };
+        let panel = Rect {
+            y: strip.bottom(),
+            height: areas.content.bottom().saturating_sub(strip.bottom()),
             ..areas.content
         };
-        frame.render_widget(Block::default().style(theme.overlay()), strip);
+        frame.render_widget(Block::default().style(theme.workbench_tab_bar()), strip);
+        frame.render_widget(Block::default().style(theme.card()), panel);
     }
     if let Some(details) = &app.details {
         let delivers = app.diff.is_some()
@@ -119,8 +126,9 @@ fn draw_workbench(
                 .task_id()
                 .and_then(|id| app.view.tasks.iter().find(|task| task.id == id))
                 .is_some_and(|task| task.change_kind.has_delivery());
-        app.workbench_tabs = workbench::tab_hits(tabs, &details.key, delivers);
-        let mut line = workbench::tab_line(&details.key, delivers, presentation.tab, theme);
+        let (mut line, hits) =
+            workbench::tab_line(tabs, &details.key, delivers, presentation.tab, theme);
+        app.workbench_tabs = hits;
         let width = usize::from(tabs.width);
         let mut remaining = width.saturating_sub(line.width() + 2);
         let counts = app
@@ -295,7 +303,6 @@ fn draw_workbench_chrome(
             areas.separator,
         );
     }
-    frame.render_widget(Block::default().style(theme.card()), areas.content);
 }
 
 /// The Workbench's dock: the queue head's rows fill the footer the shell just
