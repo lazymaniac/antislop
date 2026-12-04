@@ -1,7 +1,7 @@
 use super::*;
 use crate::lean::daemon::{CompletionActionReceipt, SessionActionKind, SessionActionResult};
 use rusqlite::{Transaction, TransactionBehavior};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
 struct ContinuationRequest {
@@ -20,10 +20,10 @@ impl ContinuationTurn {
         &mut self,
         pending: &[ContinuationRequest],
         members: Option<&[Value]>,
-        comment_turn: bool,
+        competing_comment: bool,
         upto: i64,
     ) {
-        self.ambiguous = members.is_none() && comment_turn && !pending.is_empty();
+        self.ambiguous = members.is_none() && competing_comment && !pending.is_empty();
         self.requests = pending
             .iter()
             .copied()
@@ -31,9 +31,7 @@ impl ContinuationTurn {
                 Some(messages) => messages
                     .iter()
                     .any(|message| message.as_i64() == Some(request.message)),
-                // Legacy comment turns consume comments, even when their
-                // message cutoff also includes an earlier action request.
-                None => !comment_turn && request.message <= upto,
+                None => !competing_comment && request.message <= upto,
             })
             .collect();
     }
@@ -157,7 +155,7 @@ impl Store {
             return Ok(false);
         };
         let mut statement = tx.prepare(
-            "SELECT e.seq,e.kind,e.payload,e.turn_id,t.role,t.upto_message FROM events e
+            "SELECT e.seq,e.kind,e.payload,e.turn_id,t.upto_message FROM events e
              LEFT JOIN turns t ON t.id=e.turn_id AND t.conversation_id=e.conversation_id
                  AND t.role IN (?3,?4)
              WHERE e.conversation_id=?1 AND e.seq<=?2 AND (
@@ -177,7 +175,7 @@ impl Store {
             crate::lean::COMMENT_ORCHESTRATOR,
         ])?;
         let mut latest = 0;
-        let mut comment_messages = HashSet::new();
+        let mut competing_comment = false;
         let mut pending = Vec::<ContinuationRequest>::new();
         let mut turns = HashMap::<String, ContinuationTurn>::new();
         let mut continued = false;
@@ -186,17 +184,15 @@ impl Store {
             match row.get::<_, String>(1)?.as_str() {
                 "session_completed" => {
                     latest = row.get(0)?;
-                    comment_messages.clear();
+                    competing_comment = false;
                 }
                 "message" if latest > 0 => {
                     let payload =
                         self.hydrate_event_payload("message", &row.get::<_, String>(2)?)?;
                     let text = payload["text"].as_str().unwrap_or_default();
                     let message = payload["seq"].as_i64().filter(|seq| *seq > 0);
-                    if let Some(message) = message
-                        && text.starts_with(crate::lean::COMMENT_PREFIX)
-                    {
-                        comment_messages.insert(message);
+                    if message.is_some() && text.starts_with(crate::lean::COMMENT_PREFIX) {
+                        competing_comment = true;
                         continue;
                     }
                     pending.retain(|request| request.completion == latest);
@@ -222,10 +218,9 @@ impl Store {
                         Entry::Occupied(entry) if members.is_some() => entry.into_mut(),
                         Entry::Occupied(_) => continue,
                     };
-                    let upto = row.get(5)?;
-                    let comment_turn = comment_messages.contains(&upto)
-                        || row.get::<_, String>(4)? == crate::lean::COMMENT_ORCHESTRATOR;
-                    turn.capture(&pending, members, comment_turn, upto);
+                    // Legacy ownership is ambiguous when a comment arrived
+                    // between this completion and the turn's capture.
+                    turn.capture(&pending, members, competing_comment, row.get(4)?);
                 }
                 "turn_finished" => {
                     let id: String = row.get(3)?;
