@@ -163,6 +163,7 @@ impl Details {
     /// narrows the text with a search.
     pub fn dashboard_visible(&self) -> bool {
         self.overview()
+            && !self.shows_task_brief()
             && (self.show_info || self.split)
             && self.key != "conversation"
             && self.query.is_empty()

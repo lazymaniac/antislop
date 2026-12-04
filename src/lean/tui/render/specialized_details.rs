@@ -42,19 +42,28 @@ impl Details {
         if let Some(tab) = workbench_tab {
             self.show_info = tab == WorkbenchTab::Summary;
         }
-        let summary = self.summary(view, theme);
-        let areas = detail_areas(area, self.overview(), summary.len());
+        let task_summary = self.shows_task_brief();
+        let summary = if task_summary {
+            Vec::new()
+        } else {
+            self.summary(view, theme)
+        };
+        let areas = detail_areas(
+            area,
+            task_summary || self.overview(),
+            if task_summary { 1 } else { summary.len() },
+        );
         self.draw_header(frame, &areas, summary, theme, view, workbench_tab);
-        let body = self.draw_round_header(frame, areas.body, view, theme);
-        if self.on_tab(WorkbenchTab::Conversation) {
-            self.draw_conversation(frame, body, areas.footer, view, theme);
+        if task_summary {
+            self.draw_detail_content(frame, areas.body, areas.footer, view, theme);
             if let Some(terminal) = terminal {
                 self.draw_workbench_terminal(frame, terminal, theme);
             }
             return;
         }
-        if workbench_tab == Some(WorkbenchTab::Summary) && self.key.starts_with("reviewer:") {
-            self.draw_detail_content(frame, body, areas.footer, view, theme);
+        let body = self.draw_round_header(frame, areas.body, view, theme);
+        if self.on_tab(WorkbenchTab::Conversation) {
+            self.draw_conversation(frame, body, areas.footer, view, theme);
             if let Some(terminal) = terminal {
                 self.draw_workbench_terminal(frame, terminal, theme);
             }
@@ -192,6 +201,16 @@ impl Details {
                 format!(" [🔍 \"{}\"]", self.query),
                 Style::default().fg(super::super::theme::ayu::BLUE),
             ));
+        }
+        if self.shows_task_brief() {
+            let width = usize::from(areas.header.width);
+            let room = width.saturating_sub(tabs.width() + 1);
+            let metrics = self.summary_metrics(view, theme, room);
+            if !metrics.spans.is_empty() {
+                let gap = width - tabs.width() - metrics.width();
+                tabs.spans.push(Span::raw(" ".repeat(gap)));
+                tabs.spans.extend(metrics.spans);
+            }
         }
         clean_header_spans(&mut tabs.spans, theme);
         frame.render_widget(Paragraph::new(tabs), areas.header);

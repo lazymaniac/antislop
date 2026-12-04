@@ -22,6 +22,12 @@ impl Details {
         let mut records = Vec::new();
         use crate::lean::tui::WorkbenchTab;
         match self.content_tab() {
+            Some(WorkbenchTab::Summary) if self.shows_task_brief() => {
+                records.push(overview::task_brief(self, view));
+                if self.shows_checks() {
+                    checks::checks(self, view, &mut records);
+                }
+            }
             Some(WorkbenchTab::Summary) if self.shows_checks() => {
                 checks::checks(self, view, &mut records)
             }

@@ -67,30 +67,7 @@ pub fn project(view: &view::View, key: &str) -> Summary {
     if key == view::ORCHESTRATOR {
         return Summary::Recovery(Recovery::from_unblock(unblock::Unblock::orchestrator()));
     }
-    let task_id = key
-        .strip_prefix("worker:")
-        .or_else(|| key.strip_prefix("reviewer:"));
-    let Some(task_id) = task_id else {
-        return Summary::Empty;
-    };
-    let Some(task) = view.tasks.iter().find(|task| task.id == task_id) else {
-        return Summary::Empty;
-    };
-    if !unblock::is_blocked(&task.status)
-        && !matches!(task.status.as_str(), "queued" | "working" | "reviewing")
-    {
-        return Summary::Empty;
-    }
-    Summary::Recovery(Recovery {
-        task: task.id.clone(),
-        title: task.title.clone(),
-        status: task.status.clone(),
-        reason: task
-            .reason
-            .clone()
-            .unwrap_or_else(|| "no reason was recorded".into()),
-        choices: unblock::choices_for(task),
-    })
+    Summary::Empty
 }
 
 /// Compare borrowed inputs before cloning or wrapping potentially large text.
@@ -129,25 +106,7 @@ pub(in crate::lean::tui) fn unchanged(summary: &Summary, view: &view::View, key:
     if key == view::ORCHESTRATOR {
         return matches!(summary, Summary::Recovery(old) if old.task == view::ORCHESTRATOR);
     }
-    let task = key
-        .strip_prefix("worker:")
-        .or_else(|| key.strip_prefix("reviewer:"))
-        .and_then(|id| view.tasks.iter().find(|task| task.id == id))
-        .filter(|task| {
-            unblock::is_blocked(&task.status)
-                || matches!(task.status.as_str(), "queued" | "working" | "reviewing")
-        });
-    match (summary, task) {
-        (Summary::Empty, None) => true,
-        (Summary::Recovery(old), Some(task)) => {
-            old.task == task.id
-                && old.title == task.title
-                && old.status == task.status
-                && old.reason == task.reason.as_deref().unwrap_or("no reason was recorded")
-                && old.choices == unblock::choices_for(task)
-        }
-        _ => false,
-    }
+    matches!(summary, Summary::Empty)
 }
 
 impl Recovery {
@@ -165,59 +124,26 @@ impl Recovery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::{
-        daemon::{SessionActionKind, SessionActionResult},
-        tasks::ChangeKind,
-    };
+    use crate::lean::daemon::{SessionActionKind, SessionActionResult};
 
     #[test]
-    fn recovery_projection_preserves_the_raw_cause_and_existing_choices() {
+    fn audit_recovery_projection_preserves_the_raw_cause_and_retry() {
         let mut view = view::View::default();
         view.plan = Some("plan-7".into());
+        let reason = "audit\nraw cause 👩‍💻".repeat(80);
+        view.audit_error = Some(reason.clone());
         view.tasks.push(view::TaskRow {
-            id: "task-7".into(),
-            title: "Ship safely".into(),
-            status: "needs_user".into(),
-            reason: Some("worker\nraw cause 👩‍💻".repeat(80)),
-            change_kind: ChangeKind::Code,
-            ..view::TaskRow::default()
+            status: "approved".into(),
+            ..Default::default()
         });
-        let Summary::Recovery(projected) = project(&view, "worker:task-7") else {
-            panic!("expected recovery summary");
-        };
-        assert_eq!(projected.reason, view.tasks[0].reason.clone().unwrap());
-        assert_eq!(projected.choices, unblock::choices_for(&view.tasks[0]));
-    }
-
-    #[test]
-    fn task_event_keeps_a_long_raw_cause_through_the_recovery_summary() {
-        let mut view = view::View::default();
-        view.apply(&serde_json::json!({
-            "seq": 1,
-            "kind": "plan_proposed",
-            "payload": {
-                "plan": "plan-7",
-                "tasks": [{"id": "task-7", "title": "Ship safely", "change_kind": "code"}]
-            }
-        }));
-        let reason = format!("full raw cause 👩‍💻\n{} end", "界🙂".repeat(400));
-        view.apply(&serde_json::json!({
-            "seq": 2,
-            "kind": "task",
-            "payload": {
-                "id": "task-7",
-                "task": "task-uuid-7",
-                "status": "needs_user",
-                "round": 1,
-                "reason": reason,
-            }
-        }));
-
-        let Summary::Recovery(projected) = project(&view, "worker:task-7") else {
-            panic!("expected recovery summary");
+        let Summary::Recovery(projected) = project(&view, view::AUDITOR) else {
+            panic!("expected audit recovery summary");
         };
         assert_eq!(projected.reason, reason);
-        assert!(projected.reason.ends_with(" end"));
+        assert_eq!(
+            projected.choices,
+            unblock::Unblock::auditor("plan-7", &reason).choices
+        );
     }
 
     #[test]

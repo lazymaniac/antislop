@@ -12,6 +12,49 @@ pub(super) fn overview(details: &mut Details, view: &View, records: &mut Vec<Rc<
     append_agent_records(details, view, records);
 }
 
+pub(super) fn task_brief(details: &Details, view: &View) -> Rc<DetailRecord> {
+    let task = details
+        .task_id()
+        .and_then(|id| view.tasks.iter().find(|task| task.id == id));
+    let snapshot = details.task.as_ref().map(|task| &task["spec"]);
+    let brief = task
+        .filter(|_| details.selected_round.is_none())
+        .and_then(|task| brief_text(&task.kind, &task.title, &task.goal, task.summary.as_deref()))
+        .or_else(|| {
+            let task = snapshot?;
+            brief_text(
+                task["kind"].as_str().unwrap_or_default(),
+                task["title"].as_str().unwrap_or_default(),
+                task["goal"].as_str().unwrap_or_default(),
+                task["summary"].as_str(),
+            )
+        });
+    match brief {
+        Some(brief) => record(
+            brief.lines().map(|line| plain(line.to_owned())).collect(),
+            "\n",
+        ),
+        None => record(
+            vec![(dim(), "No task description is available.".into())],
+            " ",
+        ),
+    }
+}
+
+fn brief_text<'a>(
+    kind: &str,
+    title: &str,
+    goal: &'a str,
+    summary: Option<&'a str>,
+) -> Option<std::borrow::Cow<'a, str>> {
+    if goal.trim().is_empty() {
+        return summary
+            .filter(|summary| !summary.trim().is_empty())
+            .map(std::borrow::Cow::Borrowed);
+    }
+    Some(view::task_goal(kind, title, goal, None))
+}
+
 fn append_agent_records(details: &Details, view: &View, records: &mut Vec<Rc<DetailRecord>>) {
     let agent = view.agents.get(&details.key);
     if let Some(agent) = agent.filter(|agent| !agent.provider.is_empty()) {

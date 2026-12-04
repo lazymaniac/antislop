@@ -379,6 +379,7 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
     details.task = Some(serde_json::json!({
         "round": 1,
         "title": "retained round one details",
+        "spec": {"goal":"retained round one goal"},
         "status": "complete",
         "_rounds": [{"round": 1}, {"round": 2}]
     }));
@@ -409,7 +410,7 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
 
     let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
     for (tab, expected) in [
-        (WorkbenchTab::Summary, "retained round one details"),
+        (WorkbenchTab::Summary, "retained round one goal"),
         (WorkbenchTab::Pty, "Historical PTY is read-only"),
         (WorkbenchTab::Conversation, "result for retained round one"),
         (WorkbenchTab::Diff, "No historical diff is retained"),
@@ -444,8 +445,10 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
         assert_eq!(app.workbench_terminal_owner(), "worker:t1");
         assert!(terminal_text(&terminal).contains("round 1"));
         assert_eq!(app.details.as_ref().unwrap().key, "worker:t1");
-        if tab != WorkbenchTab::Diff && tab != WorkbenchTab::Pty {
+        if tab == WorkbenchTab::Conversation {
             assert!(terminal_text(&terminal).contains("Round 1"));
+        }
+        if matches!(tab, WorkbenchTab::Summary | WorkbenchTab::Conversation) {
             assert_eq!(app.details.as_ref().unwrap().available_rounds, vec![1, 2]);
         }
         {
@@ -3848,12 +3851,13 @@ fn workbench_recovery_shortcut_uses_the_open_task_even_when_graph_selection_diff
 }
 
 #[test]
-fn workbench_summary_renders_raw_recovery_and_session_completion_panels() {
+fn workbench_summary_shows_task_goal_and_keeps_recovery_in_its_dialog() {
     let mut app = test_app();
     app.view.plan = Some("p1".into());
     app.view.tasks = vec![view::TaskRow {
         id: "t1".into(),
         title: "Storage".into(),
+        goal: "Keep uploaded files available 👩‍💻".into(),
         status: "failed".into(),
         reason: Some("raw cause line one\nraw cause line two".into()),
         ..view::TaskRow::default()
@@ -3861,8 +3865,32 @@ fn workbench_summary_renders_raw_recovery_and_session_completion_panels() {
     app.navigation.screen = Screen::Workbench;
     app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
     app.details = Some(Details::new("worker:t1".into()));
-    let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
+    app.details.as_mut().unwrap().task = Some(serde_json::json!({
+        "spec": {
+            "id":"t1","title":"Storage","goal":"Keep uploaded files available",
+            "change_kind":"code","kind":"implementation",
+            "acceptance_criteria": [{"id":"C1","text":"Files stay available"}]
+        },
+        "checks": [{"id":"C1","state":"settled","status":"ok"}]
+    }));
+    app.view.agents.insert(
+        "worker:t1".into(),
+        view::Agent {
+            provider: "codex".into(),
+            effort: Some("high".into()),
+            busy_ms: 60_000,
+            turns: 1,
+            reported: 1,
+            tokens_in: Some(20),
+            tokens_out: Some(5),
+            ..Default::default()
+        },
+    );
+    let theme = Theme::new(true, false);
+    let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
+    terminal
+        .draw(|frame| app.draw_with_theme(frame, &theme))
+        .unwrap();
     let rows = |terminal: &Terminal<TestBackend>| {
         terminal
             .backend()
@@ -3872,15 +3900,33 @@ fn workbench_summary_renders_raw_recovery_and_session_completion_panels() {
             .map(|cell| cell.symbol())
             .collect::<String>()
     };
-    let recovery = rows(&terminal);
-    assert!(recovery.contains("Available actions"));
-    assert!(recovery.contains("Retry with a hint for the worker"));
-    app.details.as_mut().unwrap().scroll = usize::MAX;
+    let area = app.workbench_areas.content;
+    let tab_y = app.workbench_tabs[0].0.y;
+    let row = |y| {
+        (area.x + 2..area.right() - 2)
+            .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+            .collect::<String>()
+    };
+    let tabs = row(tab_y);
+    assert!(tabs.starts_with("1 Summary"));
+    assert!(tabs.contains("codex · default model · high"));
+    assert!(tabs.contains("checks"));
+    assert!(tabs.ends_with(&format!("busy {}", view::duration(60_000))));
+    assert!(!tabs.contains("tokens"));
+    assert!(row(tab_y + 1).trim().is_empty());
+    assert!(row(tab_y + 2).starts_with("Keep uploaded files available 👩‍💻"));
+    let summary = rows(&terminal);
+    assert!(!summary.contains("Available actions"));
+    assert!(!summary.contains("Raw stop reason"));
+    app.key(key_press(KeyCode::Char('u')));
+    let unblock = app.unblock.as_ref().expect("recovery dialog opened");
+    assert_eq!(unblock.reason, "raw cause line one\nraw cause line two");
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    let recovery_reason = rows(&terminal);
-    assert!(recovery_reason.contains("Raw stop reason"));
-    assert!(recovery_reason.contains("raw cause line one"));
-    assert!(recovery_reason.contains("raw cause line two"));
+    let recovery = rows(&terminal);
+    assert!(recovery.contains("Task actions t1"));
+    assert!(recovery.contains("raw cause line one raw cause line two"));
+    assert!(recovery.contains("Retry with a hint for the worker"));
+    app.unblock = None;
 
     app.navigation.target = WorkbenchTarget::Session;
     app.details = Some(Details::new("conversation".into()));

@@ -188,13 +188,13 @@ fn actual_draw_mode_child() {
             palette.picker = Some(picker);
             application_cells(&draw(&mut palette, size), &theme, "palette variant");
         }
-        let mut recovery = app();
-        recovery.view.tasks[0].status = "needs_user".into();
-        recovery.view.tasks[0].reason = Some("Manual overlap".into());
-        recovery.navigation.screen = Screen::Workbench;
-        recovery.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
-        recovery.details = Some(Details::new("worker:t1".into()));
-        application_cells(&draw(&mut recovery, size), &theme, "recovery");
+        let mut summary = app();
+        summary.view.tasks[0].status = "needs_user".into();
+        summary.view.tasks[0].reason = Some("Manual overlap".into());
+        summary.navigation.screen = Screen::Workbench;
+        summary.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
+        summary.details = Some(Details::new("worker:t1".into()));
+        application_cells(&draw(&mut summary, size), &theme, "summary");
         let mut workbench = app();
         workbench.navigation.screen = Screen::Workbench;
         workbench.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
@@ -303,15 +303,13 @@ fn actual_draw_mode_child() {
             "palette user text"
         );
     }
-    let mut recovery = app();
-    recovery.view.tasks[0].title = "User · name".into();
-    recovery.view.tasks[0].status = "needs_user".into();
-    recovery.view.tasks[0].reason = Some(DOCUMENT.into());
-    recovery.navigation.screen = Screen::Workbench;
-    recovery.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
-    recovery.details = Some(Details::new("worker:t1".into()));
-    let buffer = draw(&mut recovery, (100, 60));
-    assert!(text(&buffer).contains("User · name"));
+    let mut summary = app();
+    summary.view.tasks[0].status = "needs_user".into();
+    summary.view.tasks[0].goal = DOCUMENT.into();
+    summary.navigation.screen = Screen::Workbench;
+    summary.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
+    summary.details = Some(Details::new("worker:t1".into()));
+    let buffer = draw(&mut summary, (100, 60));
     assert!(text(&buffer).contains(DOCUMENT));
     let mut plan = app();
     plan.view.tasks.clear();

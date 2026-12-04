@@ -69,7 +69,7 @@ pub(super) fn round_label(details: &Details, selected: u64) -> String {
 }
 
 pub(super) fn detail_block(details: &Details, body: Rect, theme: &Theme) -> Block<'static> {
-    if !details.overview() {
+    if details.shows_task_brief() || !details.overview() {
         return Block::default()
             .borders(Borders::NONE)
             .border_set(theme.borders())

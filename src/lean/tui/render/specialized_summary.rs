@@ -201,17 +201,18 @@ mod tests {
     fn summary_reuses_full_raw_projection_and_wrap_until_inputs_or_geometry_change() {
         let mut app = App::test_app();
         app.navigation.screen = Screen::Workbench;
-        app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
+        app.navigation.target = WorkbenchTarget::Agent(view::AUDITOR.into());
         app.navigation.update_presentation(|state| {
             state.tab = WorkbenchTab::Summary;
             state.split = false;
             state.list_visible = false;
         });
-        app.details = Some(Details::new("worker:t1".into()));
+        app.details = Some(Details::new(view::AUDITOR.into()));
+        app.view.plan = Some("plan".into());
+        app.view.audit_error = Some(format!("{}END-OF-RAW-CAUSE", "👩‍💻 é ".repeat(10000)));
         app.view.tasks.push(view::TaskRow {
             id: "t1".into(),
-            status: "needs_user".into(),
-            reason: Some(format!("{}END-OF-RAW-CAUSE", "👩‍💻 é ".repeat(10000))),
+            status: "approved".into(),
             ..Default::default()
         });
         let mut terminal = Terminal::new(TestBackend::new(80, 23)).unwrap();
@@ -230,7 +231,7 @@ mod tests {
         assert_eq!(original_reason, recovery.reason.as_ptr());
         assert_eq!(original_lines, cache.lines.as_ptr());
         assert!(recovery.reason.ends_with("END-OF-RAW-CAUSE"));
-        app.view.tasks[0].reason = Some("Changed raw reason 👩‍💻".into());
+        app.view.audit_error = Some("Changed raw reason 👩‍💻".into());
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let cache = &app.details.as_ref().unwrap().summary_cache;
         assert!(

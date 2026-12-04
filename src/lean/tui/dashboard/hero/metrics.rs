@@ -1,6 +1,34 @@
 use super::super::*;
 
 impl Details {
+    pub(in crate::lean::tui) fn summary_metrics(
+        &self,
+        view: &View,
+        theme: &Theme,
+        width: usize,
+    ) -> Line<'static> {
+        let mut chips = self.provider_chip(view, theme, &self.hero_key());
+        chips.extend(self.check_chips(theme));
+        chips.extend(self.busy_chip(view, theme));
+        let mut fitting = Vec::new();
+        let mut remaining = width;
+        // Keep the duration and checks visible first when the pane gets narrower.
+        for chip in chips.into_iter().rev() {
+            let separator = if fitting.is_empty() { 1 } else { 3 };
+            let cost = chip.iter().map(Span::width).sum::<usize>() + separator;
+            if cost <= remaining {
+                remaining -= cost;
+                fitting.push(chip);
+            }
+        }
+        fitting.reverse();
+        if fitting.is_empty() {
+            Line::default()
+        } else {
+            join_chips(theme, fitting)
+        }
+    }
+
     pub(super) fn provider_chip(
         &self,
         view: &View,
@@ -119,10 +147,7 @@ impl Details {
             .filter_map(|key| view.agents.get(key))
             .collect();
         let mut chips = self.token_chip(theme, &agents);
-        let busy: u64 = agents.iter().map(|agent| agent.busy_ms).sum();
-        if busy > 0 {
-            chips.push(chip(theme, "busy", duration(busy), theme.text()));
-        }
+        chips.extend(self.busy_chip(view, theme));
         if let Some(row) = self.row(view).filter(|row| row.integration.is_some()) {
             chips.push(chip(
                 theme,
@@ -132,6 +157,16 @@ impl Details {
             ));
         }
         chips
+    }
+
+    fn busy_chip(&self, view: &View, theme: &Theme) -> Option<Vec<Span<'static>>> {
+        let busy: u64 = self
+            .role_keys()
+            .iter()
+            .filter_map(|key| view.agents.get(key))
+            .map(|agent| agent.busy_ms)
+            .sum();
+        (busy > 0).then(|| chip(theme, "busy", duration(busy), theme.text()))
     }
 
     fn token_chip(

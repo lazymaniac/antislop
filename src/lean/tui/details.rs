@@ -60,6 +60,10 @@ pub fn tabs_for(key: &str) -> Vec<usize> {
 }
 
 impl Details {
+    pub(in crate::lean::tui) fn shows_task_brief(&self) -> bool {
+        self.workbench_tab == Some(super::WorkbenchTab::Summary) && self.task_id().is_some()
+    }
+
     /// Typed selection for active content; numeric tabs are a standalone API boundary.
     pub(in crate::lean::tui) fn content_tab(&self) -> Option<super::WorkbenchTab> {
         use super::WorkbenchTab;
