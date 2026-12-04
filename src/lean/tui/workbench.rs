@@ -358,7 +358,7 @@ pub(super) fn tab_line(
         spans.push(Span::styled(
             format!("{} {}", index + 1, tab_label(tab)),
             if tab == active {
-                theme.accent()
+                theme.card().patch(theme.accent())
             } else {
                 theme.dim()
             },

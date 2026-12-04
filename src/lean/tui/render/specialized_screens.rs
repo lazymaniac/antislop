@@ -106,6 +106,13 @@ fn draw_workbench(
         );
     }
     let (tabs, content) = workbench::split_tab_row(areas);
+    if !tabs.is_empty() {
+        let strip = Rect {
+            height: tabs.bottom().saturating_sub(areas.content.y),
+            ..areas.content
+        };
+        frame.render_widget(Block::default().style(theme.overlay()), strip);
+    }
     if let Some(details) = &app.details {
         let delivers = app.diff.is_some()
             || details

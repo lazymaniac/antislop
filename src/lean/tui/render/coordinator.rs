@@ -607,6 +607,10 @@ mod tests {
         let buffer = terminal.backend().buffer();
         assert_eq!(
             buffer[(areas.content.x, areas.content.y)].bg,
+            crate::lean::tui::theme::ayu::BG
+        );
+        assert_eq!(
+            buffer[(areas.content.x, areas.content.y + 2)].bg,
             crate::lean::tui::theme::ayu::PANEL
         );
         assert_eq!(

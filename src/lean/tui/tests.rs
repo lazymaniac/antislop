@@ -1749,6 +1749,7 @@ fn reopening_a_workbench_target_does_not_restore_a_closed_composer_focus() {
 
 #[test]
 fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
+    let theme = Theme::new(true, false);
     for (target, brief) in [
         ("conversation", "Prepare a workspace export"),
         (ORCHESTRATOR, "Coordinate the session"),
@@ -1806,10 +1807,24 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
             assert_eq!(app.navigation.presentation().tab, tab, "{target}");
             assert!(!app.navigation.presentation().native_input, "{target}");
             assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchContent);
-            terminal.draw(|frame| app.draw(frame)).unwrap();
+            terminal
+                .draw(|frame| app.draw_with_theme(frame, &theme))
+                .unwrap();
             assert_eq!(app.workbench_tabs, expected_tabs, "{target} {tab:?}");
             let area = app.workbench_areas.content;
             let buffer = terminal.backend().buffer();
+            for x in area.x..area.right() {
+                let expected = if hit.contains((x, hit.y).into()) {
+                    theme.card()
+                } else {
+                    theme.overlay()
+                };
+                assert_eq!(
+                    Some(buffer[(x, hit.y)].bg),
+                    expected.bg,
+                    "{target} {tab:?} at column {x}"
+                );
+            }
             let row = |y| {
                 (area.x..area.right())
                     .map(|x| buffer[(x, y)].symbol())
