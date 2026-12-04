@@ -61,7 +61,9 @@ pub(super) fn scope(request: &Request) -> Option<(&str, Access)> {
         | Request::Terminal(T::TerminalInput { conversation, .. }) => {
             (conversation, Access::Change)
         }
-        Request::Session(S::SessionAction { conversation, .. }) => (conversation, Access::Change),
+        Request::Session(
+            S::SessionAction { conversation, .. } | S::CompletionAction { conversation, .. },
+        ) => (conversation, Access::Change),
         _ => return None,
     };
     Some((conversation.as_str(), access))

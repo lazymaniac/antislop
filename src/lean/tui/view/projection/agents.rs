@@ -53,6 +53,17 @@ pub(super) fn on_turn_started(
     {
         // A start may be the first event for this turn or carry exact membership.
         remember_action_turn(view, turn, payload);
+        if view.pr_turn_interruption.is_some_and(|interrupted_at| {
+            view.session_action_turns[turn].queued_at > interrupted_at
+        }) {
+            // An admitted call can finish during shutdown. A fresh turn
+            // confirms that the daemon responsible for those calls has gone.
+            view.untagged_pr_turns.clear();
+            view.pr_turn_interruption = None;
+        }
+        if let Some(comments) = payload["comments"].as_array() {
+            remember_turn_comments(view, turn, comments);
+        }
         view.untagged_pr_turns.insert(turn.to_owned());
     }
     start_role_activity(view, &key, &provider, payload, turn);
@@ -64,34 +75,34 @@ fn remember_action_turn(view: &mut View, turn: &str, payload: &Value) {
     if turn.is_empty() || (messages.is_none() && view.session_action_turns.contains_key(turn)) {
         return;
     }
-    // A queue event follows the prompt snapshot. On older journals, use
-    // unanswered requests already in history. Chat and submitted comments
-    // can still be inputs even if they precede the previous turn's queue event.
+    // A queue event follows the prompt snapshot. For legacy turns, keep
+    // competing inputs unless their settlement predates the action request.
     let completion = view.latest_completion;
-    let competing_input = messages.is_none() && view.has_other_user_input_since_completion();
-    let requests = view
+    let first_request = view
         .session_action_origins
-        .iter()
-        .map(|(action, origins)| {
-            let eligible = origins
-                .iter()
-                .copied()
-                .filter(|origin| match messages {
-                    Some(messages) => messages
-                        .iter()
-                        .any(|id| id.as_u64() == Some(origin.message)),
-                    None => match origin.state {
-                        ActionRequestState::Pending => true,
-                        ActionRequestState::Interrupted => {
-                            !competing_input && origin.requested_at > completion.unwrap_or(0)
-                        }
-                        ActionRequestState::Handled => false,
-                    },
-                })
-                .collect();
-            (*action, eligible)
+        .values()
+        .filter_map(|origins| {
+            origins.iter().find(|origin| match origin.state {
+                ActionRequestState::Pending => true,
+                ActionRequestState::Interrupted { .. } => {
+                    origin.requested_at > completion.unwrap_or(0)
+                }
+                ActionRequestState::Handled => false,
+            })
         })
-        .collect();
+        .map(|origin| origin.requested_at)
+        .min();
+    let competing_input = messages.is_none()
+        && view.has_other_user_input_since_completion(first_request.unwrap_or(view.after));
+    let inputs = ActionTurnInputs {
+        captured_at: view.after,
+        recorded: messages.map(|messages| messages.iter().filter_map(Value::as_u64).collect()),
+    };
+    let legacy_comment = if first_request.is_none() {
+        sole_comment_input(view)
+    } else {
+        None
+    };
     let work = view
         .session_action_turns
         .entry(turn.to_owned())
@@ -99,10 +110,83 @@ fn remember_action_turn(view: &mut View, turn: &str, payload: &Value) {
             completion,
             queued_at: view.after,
             requests: HashMap::new(),
-            competing_input,
+            inputs: None,
+            comment_inputs: legacy_comment.into_iter().collect(),
         });
-    work.requests = requests;
-    work.competing_input = competing_input;
+    work.requests.clear();
+    for (&action, origins) in &view.session_action_origins {
+        let mut eligible = origins.iter().filter(|origin| {
+            inputs.contains(origin, completion)
+                && (!competing_input || origin.state == ActionRequestState::Pending)
+        });
+        if let Some(origin) = eligible.next() {
+            let request = if competing_input || eligible.next().is_some() {
+                Err(())
+            } else {
+                Ok(*origin)
+            };
+            work.requests.insert(action, request);
+        }
+    }
+    work.inputs = (!competing_input).then_some(inputs);
+}
+
+fn sole_comment_input(view: &View) -> Option<u64> {
+    let completion = view.latest_completion.unwrap_or(0);
+    if view.latest_chat_input > completion {
+        return None;
+    }
+    let mut unsettled = view
+        .comment_inputs
+        .iter()
+        .filter(|(_, input)| input.settled_at.is_none());
+    let (&message, input) = unsettled.next()?;
+    (input.at > completion && !input.comments.is_empty() && unsettled.next().is_none())
+        .then_some(message)
+}
+
+fn remember_turn_comments(view: &mut View, turn: &str, comments: &[Value]) {
+    let work = view
+        .session_action_turns
+        .get_mut(turn)
+        .expect("recorded turn");
+    if comments.is_empty() {
+        // The daemon lists open comments. A closed comment can still be the
+        // sole submitted message in the prompt captured for this turn.
+        work.comment_inputs.retain(|message| {
+            view.comment_inputs[message]
+                .comments
+                .values()
+                .all(|closed| *closed)
+        });
+        return;
+    }
+    let members: std::collections::HashSet<_> = comments.iter().filter_map(Value::as_u64).collect();
+    let mut candidates = HashMap::new();
+    for (&message, input) in &view.comment_inputs {
+        if input.at < work.queued_at && input.settled_at.is_none() {
+            for id in input.comments.keys().filter(|id| members.contains(id)) {
+                candidates
+                    .entry(*id)
+                    .and_modify(|owner| *owner = None)
+                    .or_insert(Some(message));
+            }
+        }
+    }
+    // Comment batches share one message. Membership for only part of the
+    // batch cannot establish that the earlier turn consumed the whole input.
+    work.comment_inputs = view
+        .comment_inputs
+        .iter()
+        .filter(|&(&message, input)| {
+            !input.comments.is_empty()
+                && input
+                    .comments
+                    .keys()
+                    .all(|id| candidates.get(id) == Some(&Some(message)))
+        })
+        .map(|(&message, _)| message)
+        .collect();
 }
 
 fn start_role_activity(view: &mut View, key: &str, provider: &str, payload: &Value, turn: &str) {
@@ -192,34 +276,46 @@ pub(super) fn on_turn_finished(
 
 fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn: &str) {
     let status = payload["status"].as_str();
-    // A daemon-side PR call can outlive a provider failure or cancellation.
-    if !matches!(status, Some("cancelled" | "failed")) {
+    if status == Some("interrupted") {
+        view.pr_turn_interruption = Some(view.after);
+    }
+    // The daemon records the prompt size before installing the tool handler.
+    // Only an explicit null here rules out admission: even a normally finished
+    // turn can have a PR call still running in a gateway request thread.
+    let exited_before_prompt = payload.get("prompt_bytes").is_some_and(Value::is_null);
+    if exited_before_prompt {
         view.untagged_pr_turns.remove(turn);
     }
     if !matches!(key, ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR) {
         return;
     }
-    let Some(work) = view.session_action_turns.get(turn) else {
+    let Some(work) = view.session_action_turns.get_mut(turn) else {
         return;
     };
-    if work.competing_input {
-        return;
+    if status == Some("done") {
+        for message in &work.comment_inputs {
+            if let Some(input) = view.comment_inputs.get_mut(message) {
+                input.answered = true;
+                input.settle(view.after);
+            }
+        }
     }
-    // An interrupted turn may be retried with the same input. Keep the
-    // message ID for an explicit match, but exclude it from unscoped results.
-    for (action, origins) in &mut view.session_action_origins {
-        if let Some(requests) = work.requests.get(action) {
-            for origin in origins {
-                if requests
-                    .iter()
-                    .any(|request| request.message == origin.message)
-                {
-                    origin.state = if status == Some("interrupted") {
-                        ActionRequestState::Interrupted
-                    } else {
-                        ActionRequestState::Handled
-                    };
-                }
+    let Some(inputs) = work.inputs.take() else {
+        return;
+    };
+    let captured_origins = view
+        .session_action_origins
+        .iter_mut()
+        .filter(|(action, _)| work.requests.contains_key(action))
+        .flat_map(|(_, origins)| origins);
+    for origin in captured_origins {
+        if inputs.contains(origin, work.completion) {
+            if status != Some("interrupted") {
+                origin.state = ActionRequestState::Handled;
+            } else if origin.state == ActionRequestState::Pending {
+                // A restart can still consume this request. A stale
+                // interruption must not reopen an already handled one.
+                origin.state = ActionRequestState::Interrupted { since: view.after };
             }
         }
     }

@@ -9,7 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Clear, Paragraph};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 mod comments;
@@ -21,18 +21,19 @@ mod presentation;
 mod projection;
 mod session_time;
 pub(super) use goals::task_goal;
-pub use header::*;
+pub use header::{main_footer_hint, transcript_empty_state};
 pub use model::*;
+pub(super) use presentation::{
+    COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
+};
 pub use presentation::{
     agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,
     session_action_words, status_label, target_name, truncate, wrap,
 };
-pub(super) use presentation::{bounded_coverage, bounded_landing};
 pub(super) use projection::session_action_message;
 
 pub const MIN_TERM_WIDTH: u16 = 12;
 pub const MIN_TERM_HEIGHT: u16 = 5;
-pub const SIDE_BY_SIDE_BREAKPOINT: u16 = 85;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelFocus {
@@ -80,23 +81,73 @@ struct SessionActionOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActionRequestState {
     Pending,
-    Interrupted,
+    Interrupted { since: u64 },
     Handled,
+}
+
+#[derive(Debug)]
+struct ActionTurnInputs {
+    captured_at: u64,
+    recorded: Option<HashSet<u64>>,
+}
+
+impl ActionTurnInputs {
+    fn contains(&self, origin: &SessionActionOrigin, completion: Option<u64>) -> bool {
+        if origin.requested_at > self.captured_at {
+            return false;
+        }
+        if let Some(messages) = &self.recorded {
+            return messages.contains(&origin.message);
+        }
+        match origin.state {
+            ActionRequestState::Pending => true,
+            ActionRequestState::Interrupted { since } => {
+                // The request may still have been pending at capture time.
+                since > self.captured_at || origin.requested_at > completion.unwrap_or(0)
+            }
+            ActionRequestState::Handled => false,
+        }
+    }
 }
 
 #[derive(Debug)]
 struct SessionActionTurn {
     completion: Option<u64>,
     queued_at: u64,
-    requests: HashMap<crate::lean::daemon::SessionActionKind, Vec<SessionActionOrigin>>,
-    // A legacy turn could have been woken by chat before a card request arrived.
-    competing_input: bool,
+    // Per action, retain a unique origin or the fact that attribution is ambiguous.
+    requests: HashMap<crate::lean::daemon::SessionActionKind, Result<SessionActionOrigin, ()>>,
+    // Membership is needed only until the turn finishes updating request states.
+    inputs: Option<ActionTurnInputs>,
+    comment_inputs: Vec<u64>,
+}
+
+#[derive(Debug)]
+struct CommentInput {
+    at: u64,
+    // Whether each comment in this submitted message has been closed.
+    comments: HashMap<u64, bool>,
+    answered: bool,
+    settled_at: Option<u64>,
+}
+
+impl CommentInput {
+    fn settle(&mut self, at: u64) {
+        if self.answered
+            && !self.comments.is_empty()
+            && self.comments.values().all(|closed| *closed)
+        {
+            self.settled_at.get_or_insert(at);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActionResultSource {
-    Local,
-    PersistedRequest,
+    Local {
+        delivery_uncertain: bool,
+    },
+    /// The request event sequence, when the result can be tied to a message.
+    PersistedRequest(Option<u64>),
     PersistedFallback,
 }
 
@@ -300,7 +351,8 @@ pub struct View {
     pub requirements_summary: String,
     pub requirements_progress: Option<(bool, String)>,
     latest_user_message: u64,
-    latest_non_action_user_input: u64,
+    latest_chat_input: u64,
+    comment_inputs: HashMap<u64, CommentInput>,
     /// Most recent completion or user message that can supersede an earlier card.
     pub(super) completion_history_after: u64,
     /// Sequence of the newest completion projected from history.
@@ -316,8 +368,10 @@ pub struct View {
     nonblocking_action_messages: std::collections::HashSet<String>,
     /// Completion context and possible action inputs at the start of each turn.
     session_action_turns: HashMap<String, SessionActionTurn>,
-    /// Turns that could still produce a legacy PR result without a turn id.
+    /// Started turns that may have admitted a PR call with an untagged result.
     untagged_pr_turns: std::collections::HashSet<String>,
+    /// Daemon interruption awaiting the start of a fresh turn.
+    pr_turn_interruption: Option<u64>,
     /// Transcript position of the latest result shown at session level.
     session_action_outcome: Option<usize>,
     /// Sequence of the latest persisted action result on each completion.
@@ -387,8 +441,12 @@ pub fn dim() -> Style {
 }
 
 impl View {
-    fn has_other_user_input_since_completion(&self) -> bool {
-        self.latest_non_action_user_input > self.latest_completion.unwrap_or(0)
+    fn has_other_user_input_since_completion(&self, request_at: u64) -> bool {
+        let completion = self.latest_completion.unwrap_or(0);
+        self.latest_chat_input > completion
+            || self.comment_inputs.values().any(|input| {
+                input.at > completion && input.settled_at.is_none_or(|at| at >= request_at)
+            })
     }
 
     pub(super) fn session_action_outcome(&self) -> Option<(&str, &str, super::theme::Tone)> {
@@ -435,8 +493,9 @@ impl View {
             action,
             result,
             self.after,
-            ActionResultSource::PersistedRequest,
+            ActionResultSource::PersistedRequest(None),
         )
+        .is_ok()
     }
 
     pub(super) fn set_local_session_action_result(
@@ -445,13 +504,14 @@ impl View {
         action: crate::lean::daemon::SessionActionKind,
         result: crate::lean::daemon::SessionActionResult,
         submitted_after: u64,
+        delivery_uncertain: bool,
     ) {
-        self.update_session_action_result(
+        let _ = self.update_session_action_result(
             CompletionTarget::Sequence(completion),
             action,
             result,
             submitted_after,
-            ActionResultSource::Local,
+            ActionResultSource::Local { delivery_uncertain },
         );
     }
 
@@ -462,14 +522,14 @@ impl View {
         result: crate::lean::daemon::SessionActionResult,
         at: u64,
         source: ActionResultSource,
-    ) {
+    ) -> Result<(), crate::lean::daemon::SessionActionResult> {
         self.update_session_action_result(
             CompletionTarget::Sequence(completion),
             action,
             result,
             at,
             source,
-        );
+        )
     }
 
     fn update_session_action_result(
@@ -479,9 +539,9 @@ impl View {
         result: crate::lean::daemon::SessionActionResult,
         at: u64,
         source: ActionResultSource,
-    ) -> bool {
+    ) -> Result<(), crate::lean::daemon::SessionActionResult> {
         let Some(index) = self.completion_target_index(&target) else {
-            return false;
+            return Err(result);
         };
         let Some(TranscriptCard::Completion {
             seq,
@@ -491,19 +551,25 @@ impl View {
             ..
         }) = self.cards.get_mut(index)
         else {
-            return false;
+            return Err(result);
         };
         let Some(index) = actions.iter().position(|entry| entry.kind == action) else {
-            return false;
+            return Err(result);
         };
         let entry = &mut actions[index];
-        let persisted = source != ActionResultSource::Local;
+        let persisted = !matches!(source, ActionResultSource::Local { .. });
         let prior = self.persisted_action_seqs.get(&(*seq, action)).copied();
+        if let ActionResultSource::PersistedRequest(Some(requested_at)) = source
+            && let Some((_, ActionResultSource::PersistedRequest(Some(displayed_at)))) = prior
+            && displayed_at > requested_at
+        {
+            return Err(result);
+        }
         if prior.is_some_and(|(seq, prior)| {
-            seq > at && (persisted || prior == ActionResultSource::PersistedRequest)
+            seq > at && (persisted || matches!(prior, ActionResultSource::PersistedRequest(_)))
         }) || (!persisted && entry.result.as_ref() == Some(&result))
         {
-            return true;
+            return Ok(());
         }
         if persisted {
             self.persisted_action_seqs
@@ -540,6 +606,19 @@ impl View {
             *latest_result = Some(match &result {
                 Queued { .. } => "Action queued for the existing session orchestrator.".into(),
                 Succeeded { summary } => summary.clone(),
+                Failed { .. }
+                    if matches!(
+                        source,
+                        ActionResultSource::Local {
+                            delivery_uncertain: true
+                        }
+                    ) =>
+                {
+                    format!(
+                        "{} · delivery uncertain. {COMPLETION_DELIVERY_WAIT} {COMPLETION_RETRY_RISK}",
+                        session_action_name(action)
+                    )
+                }
                 Failed { details } => format!("Failed: {details}"),
                 MissingInputs { inputs } => format!("Missing inputs: {}", inputs.join(", ")),
             });
@@ -548,7 +627,7 @@ impl View {
         if let Some(displaced) = displaced {
             self.show_session_action_result(action, &displaced);
         }
-        true
+        Ok(())
     }
 
     pub fn apply(&mut self, event: &Value) {
@@ -700,6 +779,142 @@ mod tests {
             .iter()
             .find(|action| action.kind == kind)
             .and_then(|action| action.result.clone())
+    }
+
+    #[test]
+    fn completion_turn_snapshots_do_not_duplicate_pending_requests() {
+        use crate::lean::daemon::SessionActionKind::{ContinueWork, CreatePr};
+
+        for count in [128, 256, 512] {
+            let mut view = View::default();
+            view.apply(&event(
+                1,
+                None,
+                "session_completed",
+                json!({"summary": "Finished"}),
+            ));
+            view.apply(&event(
+                2,
+                None,
+                "message",
+                json!({
+                    "author": "user", "seq": 1, "text": "A separate user question"
+                }),
+            ));
+            for message in 2..count + 2 {
+                view.apply(&event(
+                    message + 1,
+                    None,
+                    "message",
+                    json!({
+                        "author": "user", "seq": message, "text": ContinueWork.request_text()
+                    }),
+                ));
+            }
+            for _ in 0..count {
+                let turn = format!("t{}", view.after);
+                for (kind, fields) in [
+                    (
+                        "turn_queued",
+                        json!({"role": "orchestrator", "provider": "codex"}),
+                    ),
+                    (
+                        "turn_started",
+                        json!({"role": "orchestrator", "provider": "codex", "comments": []}),
+                    ),
+                    (
+                        "turn_finished",
+                        json!({"role": "orchestrator", "status": "done", "prompt_bytes": 100}),
+                    ),
+                ] {
+                    view.apply(&event(view.after + 1, Some(&turn), kind, fields));
+                }
+            }
+            let snapshots = view.session_action_turns.values();
+            let retained_entries = snapshots
+                .clone()
+                .map(|turn| turn.requests.len())
+                .sum::<usize>();
+            let origin_copies = snapshots
+                .flat_map(|turn| turn.requests.values())
+                .filter(|origin| origin.is_ok())
+                .count();
+            let pr_candidates = view.untagged_pr_turns.len();
+            println!(
+                "{count} requests and turns: {retained_entries} entries, {origin_copies} origin copies, {pr_candidates} PR candidates"
+            );
+            assert_eq!(
+                view.session_action_origins[&ContinueWork].len(),
+                count as usize
+            );
+            assert_eq!(retained_entries, count as usize);
+            assert_eq!(origin_copies, 0);
+            assert_eq!(pr_candidates, count as usize);
+
+            let result = json!({"status": "succeeded", "summary": "Matched"});
+            view.apply(&event(
+                view.after + 1,
+                Some("tagged"),
+                "turn_started",
+                json!({
+                    "role": "orchestrator", "comments": [], "action_messages": [count + 1]
+                }),
+            ));
+            view.apply(&event(
+                view.after + 1,
+                Some("tagged"),
+                "turn_finished",
+                json!({
+                    "role": "orchestrator", "status": "done"
+                }),
+            ));
+            let matched = view
+                .project_event(
+                    &event(
+                        view.after + 1,
+                        Some("tagged"),
+                        "session_action_result",
+                        json!({"action": ContinueWork, "result": result}),
+                    ),
+                    ActionMessageOrigin::Latest,
+                )
+                .expect("recorded membership settles the matched request");
+            assert_eq!(matched.message, count + 1);
+            assert_eq!(matched.completion, 1);
+        }
+
+        let mut view = View::default();
+        view.apply(&event(
+            1,
+            None,
+            "session_completed",
+            json!({"summary": "Finished"}),
+        ));
+        view.apply(&event(
+            2,
+            None,
+            "message",
+            json!({"author": "user", "seq": 7, "text": CreatePr.request_text()}),
+        ));
+        view.apply(&event(
+            3,
+            Some("sole-pr"),
+            "turn_started",
+            json!({"role": "orchestrator", "provider": "codex", "comments": []}),
+        ));
+        let matched = view
+            .project_event(
+                &event(
+                    4,
+                    None,
+                    "session_action_result",
+                    json!({"status": "succeeded", "summary": "Matched"}),
+                ),
+                ActionMessageOrigin::Latest,
+            )
+            .expect("sole inferred PR origin settles");
+        assert_eq!(matched.message, 7);
+        assert_eq!(matched.completion, 1);
     }
 
     #[test]
@@ -1978,46 +2193,6 @@ mod tests {
     }
 
     #[test]
-    fn ac_resp_01_responsive_breakpoint_compact_switch() {
-        // Breakpoint: width 84 (< 85) -> compact mode with banner
-        let header_chat = render_header("proj", "conv-12345", "ready", PanelFocus::Chat, 84);
-        let chat_text: String = header_chat
-            .spans
-            .iter()
-            .map(|s| s.content.as_ref())
-            .collect();
-        assert!(chat_text.contains("[Session]"));
-        assert!(chat_text.contains("Canvas"));
-        assert!(chat_text.contains("(Ctrl+T session)"));
-
-        let header_graph = render_header("proj", "conv-12345", "ready", PanelFocus::Graph, 84);
-        let graph_text: String = header_graph
-            .spans
-            .iter()
-            .map(|s| s.content.as_ref())
-            .collect();
-        assert!(graph_text.contains("Session"));
-        assert!(graph_text.contains("[Canvas]"));
-        assert!(graph_text.contains("(Ctrl+T session)"));
-    }
-
-    #[test]
-    fn ac_resp_02_wide_header() {
-        // Wide: width 85 (>= 85) -> side-by-side mode, no compact toggle badge
-        let header_wide = render_header("proj", "conv-12345", "ready", PanelFocus::Chat, 85);
-        let wide_text: String = header_wide
-            .spans
-            .iter()
-            .map(|s| s.content.as_ref())
-            .collect();
-        assert!(!wide_text.contains("[Session]"));
-        assert!(!wide_text.contains("(Ctrl+T session)"));
-        assert!(wide_text.contains("proj"));
-        assert!(wide_text.contains("conv-123"));
-        assert!(wide_text.contains("ready"));
-    }
-
-    #[test]
     fn ac_resp_03_minimum_terminal_guard() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
@@ -2047,29 +2222,6 @@ mod tests {
             })
             .unwrap();
         assert!(!guard_triggered_ok);
-    }
-
-    #[test]
-    fn ac_copy_02_status_strings() {
-        let header = render_header("test-proj", "conv-12345", "ready", PanelFocus::Chat, 120);
-        let text: String = header.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(text.contains("test-proj"));
-        assert!(!text.contains("antislop"));
-        assert!(text.contains("ready"));
-
-        let header_auto = render_header(
-            "test-proj",
-            "conv-12345",
-            "tasks in progress…",
-            PanelFocus::Chat,
-            120,
-        );
-        let text_auto: String = header_auto
-            .spans
-            .iter()
-            .map(|s| s.content.as_ref())
-            .collect();
-        assert!(text_auto.contains("tasks in progress…"));
     }
 
     #[test]

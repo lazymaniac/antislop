@@ -148,7 +148,7 @@ impl App {
             // the text they have always been: raising an action the user never
             // confirmed is a request the daemon has to undo.
             && self.completion_heads_the_queue()
-            && self.select_session_action((action as usize) - ('1' as usize))
+            && self.session_action_shortcut((action as usize) - ('1' as usize))
         {
             return true;
         }

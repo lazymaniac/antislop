@@ -129,6 +129,21 @@ impl App {
             self.workbench_dragging = false;
             return true;
         }
+        if dock_uncovered
+            && matches!(
+                mouse.kind,
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            )
+            && self
+                .completion_error_scroll
+                .area
+                .contains((mouse.column, mouse.row).into())
+            && self
+                .completion_error_scroll
+                .step(mouse.kind == MouseEventKind::ScrollDown)
+        {
+            return true;
+        }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && dock_uncovered
             && let Some((_, action)) = self
@@ -146,7 +161,7 @@ impl App {
                         self.raise_head_option(&id, index);
                     }
                 }
-                render::direction::Action::Answer(index) => self.confirm_head_option(index),
+                render::direction::Action::Answer(index) => self.click_head_option(index),
                 render::direction::Action::Review => {
                     if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
                         form.visible = true;

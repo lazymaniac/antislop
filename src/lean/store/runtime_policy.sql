@@ -66,6 +66,13 @@ CREATE TABLE IF NOT EXISTS request_operations(
  operation_id TEXT NOT NULL, kind TEXT NOT NULL, result TEXT NOT NULL,
  created_ms INTEGER NOT NULL,
  PRIMARY KEY(conversation_id,operation_id));
+CREATE TABLE IF NOT EXISTS completion_action_receipts(
+ conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+ operation_id TEXT NOT NULL,
+ completion_seq INTEGER NOT NULL REFERENCES events(seq) ON DELETE CASCADE,
+ action TEXT NOT NULL,
+ message_seq INTEGER NOT NULL REFERENCES messages(seq) ON DELETE CASCADE,
+ PRIMARY KEY(conversation_id,operation_id));
 CREATE TABLE IF NOT EXISTS runtime_activations(
  id TEXT PRIMARY KEY, signature TEXT NOT NULL, executable TEXT NOT NULL, build TEXT NOT NULL,
  project TEXT NOT NULL, config TEXT NOT NULL, launch_path TEXT NOT NULL,

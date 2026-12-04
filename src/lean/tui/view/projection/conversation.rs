@@ -176,13 +176,23 @@ fn record_user_message(
 ) -> Option<SessionActionSettlement> {
     let text = message_text(payload);
     let request = session_action_message(payload);
-    if request.is_none() {
-        view.latest_non_action_user_input = view.after;
-    }
-    // A submitted comment can be the turn's input boundary. Its own event
-    // supplies the transcript card, so only retain its sequence here.
+    // The comment event supplies the transcript card. Retain the message
+    // identity to link subsequent turn and comment status events.
     if text.starts_with(crate::lean::COMMENT_PREFIX) {
+        if let Some(message) = payload["seq"].as_u64().filter(|seq| *seq > 0) {
+            view.comment_inputs.entry(message).or_insert(CommentInput {
+                at: view.after,
+                comments: HashMap::new(),
+                answered: false,
+                settled_at: None,
+            });
+        } else {
+            view.latest_chat_input = view.after;
+        }
         return None;
+    }
+    if request.is_none() {
+        view.latest_chat_input = view.after;
     }
     update_user_message_state(view, payload, &text);
     let id = format!("m{}", view.after);
@@ -270,12 +280,12 @@ fn record_action_message(
         .or_default()
         .push(origin);
     if let Some(completion) = completion {
-        view.record_session_action_result(
+        let _ = view.record_session_action_result(
             completion,
             action,
             SessionActionResult::Queued { message },
             requested_at,
-            ActionResultSource::PersistedRequest,
+            ActionResultSource::PersistedRequest(Some(requested_at)),
         );
         Some(SessionActionSettlement {
             completion,
@@ -338,12 +348,12 @@ impl View {
             deferred.requested_at,
             SessionActionResult::Queued { message },
         ));
-        self.record_session_action_result(
+        let _ = self.record_session_action_result(
             completion,
             action,
             result,
             at,
-            ActionResultSource::PersistedRequest,
+            ActionResultSource::PersistedRequest(Some(deferred.requested_at)),
         );
         Some(SessionActionSettlement {
             completion,
@@ -555,8 +565,8 @@ pub(super) fn on_session_action_result(
                 .filter(|origin| origin.state == ActionRequestState::Pending);
             let origin = unique_action_origin(requests);
             if !legacy_direct_result
-                && matches!(origin, Ok(Some(_)))
-                && view.has_other_user_input_since_completion()
+                && matches!(origin, Ok(Some(origin)) if
+                    view.has_other_user_input_since_completion(origin.requested_at))
             {
                 Err(())
             } else {
@@ -578,27 +588,18 @@ pub(super) fn on_session_action_result(
         },
     };
     let terminal = !matches!(result, SessionActionResult::Queued { .. });
-    if terminal {
-        if let Some(origin) = origin
-            && let std::collections::hash_map::Entry::Occupied(mut active) =
-                view.session_action_origins.entry(action)
-        {
-            active
-                .get_mut()
-                .retain(|request| request.message != origin.message);
-            if active.get().is_empty() {
-                active.remove();
-            }
-        }
-        if action == SessionActionKind::CreatePr {
-            let turns = &view.session_action_turns;
-            view.untagged_pr_turns.retain(|candidate| {
-                Some(candidate.as_str()) != result_turn.as_deref()
-                    && origin.is_none_or(|origin| {
-                        !matches!(turn_action_origin(&turns[candidate], action),
-                            Ok(Some(request)) if request.message == origin.message)
-                    })
-            });
+    // Settling a request leaves its turn eligible for another flat result
+    // from a concurrent call.
+    if terminal
+        && let Some(origin) = origin
+        && let std::collections::hash_map::Entry::Occupied(mut active) =
+            view.session_action_origins.entry(action)
+    {
+        active
+            .get_mut()
+            .retain(|request| request.message != origin.message);
+        if active.get().is_empty() {
+            active.remove();
         }
     }
     if let Some(completion) = completion {
@@ -606,11 +607,16 @@ pub(super) fn on_session_action_result(
         // request message. A flat result placed by fallback has no such link
         // to an in-flight submission on this card.
         let source = if origin.is_some() || legacy_direct_result {
-            ActionResultSource::PersistedRequest
+            ActionResultSource::PersistedRequest(origin.map(|origin| origin.requested_at))
         } else {
             ActionResultSource::PersistedFallback
         };
-        view.record_session_action_result(completion, action, result, view.after, source);
+        if let Err(result) =
+            view.record_session_action_result(completion, action, result, view.after, source)
+        {
+            view.show_session_action_result(action, &result);
+            return None;
+        }
         // Fallback placement can display a chat action, but settling a local
         // submission requires the persisted request that produced the result.
         let origin = origin.filter(|_| terminal)?;
@@ -644,7 +650,7 @@ fn fallback_action_completion(
     let recorded_request = view
         .persisted_action_seqs
         .get(&(completion, action))
-        .is_some_and(|&(_, source)| source == ActionResultSource::PersistedRequest);
+        .is_some_and(|&(_, source)| matches!(source, ActionResultSource::PersistedRequest(_)));
     let outstanding_request = view
         .session_action_origins
         .get(&action)
@@ -663,11 +669,7 @@ fn turn_action_origin(
     work: &SessionActionTurn,
     action: SessionActionKind,
 ) -> Result<Option<SessionActionOrigin>, ()> {
-    let origin = unique_action_origin(work.requests.get(&action).into_iter().flatten())?;
-    if work.competing_input && origin.is_some() {
-        return Err(());
-    }
-    Ok(origin)
+    work.requests.get(&action).copied().transpose()
 }
 
 fn unique_action_origin<'a>(

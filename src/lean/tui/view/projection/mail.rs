@@ -158,6 +158,16 @@ pub(super) fn on_comment(view: &mut View, payload: &Value) {
     let Ok(comment) = serde_json::from_value::<Comment>(payload.clone()) else {
         return;
     };
+    if let Some(message) = payload["message"].as_u64()
+        && let Some(input) = view.comment_inputs.get_mut(&message)
+    {
+        let closed = matches!(comment.status.as_str(), "resolved" | "deleted");
+        input.comments.insert(comment.id, closed);
+        if !closed {
+            input.settled_at = None;
+        }
+        input.settle(view.after);
+    }
     store_comment_scope(view, &comment, payload);
     mark_comment_queued(view, &comment);
     let name = target_name(&comment.target);

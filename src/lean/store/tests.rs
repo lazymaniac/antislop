@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "tests/agent_exchange.rs"]
 mod agent_exchange;
+#[path = "tests/completion_actions.rs"]
+mod completion_actions;
 #[path = "tests/events_and_recovery.rs"]
 mod events_and_recovery;
 #[path = "tests/image_attachments.rs"]

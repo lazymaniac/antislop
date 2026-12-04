@@ -4,9 +4,11 @@
 mod common;
 
 use antislop::lean::daemon::{Client, Request};
+use antislop::lean::tui::palette::Action;
 use antislop::lean::tui::workspace::ProjectConn;
 use antislop::lean::tui::{App, UpdateReceiver, update_channel};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Terminal, backend::TestBackend};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -187,37 +189,50 @@ fn switching_projects_keeps_each_ones_conversation_draft_and_daemon() {
     assert_eq!(app.project, "alpha");
     assert_eq!(app.conversation, conversation_a);
     assert_eq!(app.input.text, "draft in alpha");
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let identity: String = (0..buffer.area.width)
+        .map(|x| buffer[(x, 1)].symbol())
+        .collect();
+    assert!(identity.contains("> antislop  main"), "{identity:?}");
 
-    // The header tells of the other project; the conversation picker lists it.
+    // The conversation picker lists beta's session from its daemon.
+    let beta_id = beta_conversations[0]["id"].as_str().unwrap();
     pump(&mut app, &rx, |app| {
         app.projects[1]
             .conversations
             .iter()
-            .any(|c| c["status"] == "idle")
+            .any(|c| c["id"] == beta_id && c["status"] == "idle")
     });
-    let header: String = app
-        .header_line(120)
-        .spans
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    pump(&mut app, &rx, |app| {
+        app.picker
+            .as_ref()
+            .is_some_and(|picker| picker.status.is_none())
+    });
+    let beta_project = path_b.to_string_lossy();
+    let beta_entry = app
+        .picker
+        .as_ref()
+        .unwrap()
+        .items(&app.view)
         .iter()
-        .map(|s| s.content.as_ref())
-        .collect();
-    assert!(header.contains("alpha (1 more"), "{header}");
-    app.open_conversation_picker();
-    let picker = app.picker.as_ref().unwrap();
-    assert!(
-        picker
-            .conversations
-            .iter()
-            .any(|c| c.project == path_b.to_string_lossy().as_ref())
-    );
+        .position(|(_, action)| {
+            matches!(action, Action::SwitchConversation { id, project }
+                if id == beta_id && project == beta_project.as_ref())
+        })
+        .expect("the picker lists beta's session");
 
     // Choosing beta's conversation there switches the project too.
-    let beta_id = beta_conversations[0]["id"].as_str().unwrap().to_owned();
-    app.picker = None;
-    app.switch_project(second, Some(beta_id.clone()));
+    app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+    for _ in 0..beta_entry {
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    }
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(
         (app.project.as_str(), app.conversation.as_str()),
-        ("beta", beta_id.as_str())
+        ("beta", beta_id)
     );
 }
 

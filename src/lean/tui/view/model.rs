@@ -202,7 +202,7 @@ pub struct CommentProgress {
     pub error: Option<String>,
 }
 
-/// The conversation's step, shown in the header.
+/// The conversation's current workflow stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     Fresh,
@@ -214,64 +214,4 @@ pub enum Stage {
     /// Every task approved; the final audit runs.
     Audit,
     Done,
-}
-
-impl Stage {
-    /// The steps every run goes through, in order.
-    pub const STEPS: [Self; 6] = [
-        Self::Interview,
-        Self::Planning,
-        Self::Review,
-        Self::Executing,
-        Self::Audit,
-        Self::Done,
-    ];
-
-    /// Which of [`Self::STEPS`] this stage is at; a blocked run is stuck in
-    /// execution and a fresh one has not left the interview.
-    pub fn step(self) -> usize {
-        match self {
-            Self::Fresh | Self::Interview => 0,
-            Self::Planning => 1,
-            Self::Review => 2,
-            Self::Executing | Self::Blocked => 3,
-            Self::Audit => 4,
-            Self::Done => 5,
-        }
-    }
-
-    /// One mark per step (done, current, still to come), then this stage's
-    /// name: `✓✓●○○○ plan review`.
-    pub fn strip(self, glyphs: &crate::lean::tui::theme::Glyphs) -> String {
-        let step = self.step();
-        let marks = Self::STEPS
-            .iter()
-            .enumerate()
-            .map(|(index, _)| match index.cmp(&step) {
-                std::cmp::Ordering::Less => glyphs.done,
-                std::cmp::Ordering::Equal if self == Self::Done => glyphs.done,
-                std::cmp::Ordering::Equal => glyphs.active,
-                std::cmp::Ordering::Greater => glyphs.queued,
-            })
-            .collect::<String>();
-        let name = if self == Self::Fresh {
-            "interview"
-        } else {
-            self.label()
-        };
-        format!("{marks} {name}")
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Fresh => "new",
-            Self::Interview => "interview",
-            Self::Planning => "planning",
-            Self::Review => "plan review",
-            Self::Executing => "executing",
-            Self::Blocked => "blocked",
-            Self::Audit => "audit",
-            Self::Done => "done",
-        }
-    }
 }

@@ -450,6 +450,63 @@ mod tests {
     use std::os::unix::net::UnixListener;
 
     #[test]
+    fn completion_action_transport_distinguishes_refusal_from_unacknowledged_delivery() {
+        let state = tempfile::tempdir().unwrap();
+        let socket = super::super::socket(state.path());
+        let client = Client::at(state.path());
+        let submit =
+            || client.submit_session_action("session".into(), SessionActionKind::ContinueWork);
+        let connect_error = UnixStream::connect(&socket).unwrap_err().to_string();
+        assert_eq!(
+            submit(),
+            (
+                SessionActionResult::Failed {
+                    details: connect_error
+                },
+                false
+            )
+        );
+
+        let listener = UnixListener::bind(&socket).unwrap();
+        let listener = &listener;
+        let refusal = "session actions require a completed session";
+        for (response, details, uncertain) in [
+            (
+                Some(json!({"data": {"status": "failed", "details": refusal}})),
+                refusal,
+                false,
+            ),
+            (Some(json!({"error": refusal})), refusal, false),
+            (None, DISCONNECTED, true),
+        ] {
+            std::thread::scope(|scope| {
+                let server = scope.spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let request: Value =
+                        crate::transport::read(&mut BufReader::new(&stream)).unwrap().unwrap();
+                    assert_eq!(
+                        request["request"],
+                        json!({"op":"session_action","conversation":"session","action":"continue_work"})
+                    );
+                    if let Some(response) = response {
+                        crate::transport::write(&mut stream, &response).unwrap();
+                    }
+                });
+                assert_eq!(
+                    submit(),
+                    (
+                        SessionActionResult::Failed {
+                            details: details.into()
+                        },
+                        uncertain
+                    )
+                );
+                server.join().unwrap();
+            });
+        }
+    }
+
+    #[test]
     fn stop_confirmation_releases_its_probe_with_a_shared_descriptor() {
         use std::os::fd::AsRawFd;
         let directory = tempfile::tempdir().unwrap();

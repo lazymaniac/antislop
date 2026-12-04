@@ -1,6 +1,5 @@
 use super::details::Composer;
 use super::input_owner::{InputKind, InputOwner};
-use super::view::render_header;
 use super::*;
 use ratatui::buffer::Buffer;
 use ratatui::{Terminal, backend::TestBackend};
@@ -2259,17 +2258,8 @@ fn created_session_hands_the_goal_to_the_existing_composer() {
 }
 
 #[test]
-fn new_session_header_and_palette_entries_are_available() {
+fn project_and_session_shortcuts_and_palette_entries_are_available() {
     let mut app = test_app();
-    let header = app
-        .header_line(180)
-        .spans
-        .iter()
-        .map(|span| span.content.as_ref())
-        .collect::<String>();
-    assert!(header.contains("[Projects]"));
-    assert!(header.contains("[Sessions]"));
-    assert!(header.contains("[ + New ]"));
     app.key(key_ctrl('g'));
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Projects);
     app.key(key_press(KeyCode::Esc));
@@ -2721,10 +2711,8 @@ fn agent_canvas_remains_available_in_every_workflow_phase() {
             app.input.insert_str("unsent draft");
             let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
             terminal.draw(|frame| app.draw(frame)).unwrap();
-            if width >= SIDE_BY_SIDE_BREAKPOINT {
-                assert!(app.graph_area.is_some(), "{phase}");
-                assert!(!app.interview_visible(), "{phase}");
-            }
+            assert!(app.graph_area.is_some(), "{phase}");
+            assert!(!app.interview_visible(), "{phase}");
             app.key(event::KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
             terminal.draw(|frame| app.draw(frame)).unwrap();
             assert_eq!(app.navigation.background_focus, Focus::Graph, "{phase}");
@@ -2784,28 +2772,10 @@ fn ac_resp_02_app_draw_main_wide_split_at_120_cols() {
         .unwrap();
     let buffer = terminal.backend().buffer();
     let text: String = buffer.content.iter().map(|c| c.symbol()).collect();
-    assert!(!text.contains("[Session]"));
-    assert!(!text.contains("(Ctrl+T session)"));
     assert!(text.contains("ready"));
     assert!(text.contains("antislop"));
     assert!(!text.contains("See the whole plan."), "{text}");
     assert!(!text.contains("Dependencies on the left"), "{text}");
-}
-
-#[test]
-fn the_header_shows_every_step_of_the_run_and_where_it_stands() {
-    let unicode = crate::lean::tui::theme::Theme::new(true, false);
-    let ascii = crate::lean::tui::theme::Theme::new(false, true);
-    assert_eq!(
-        view::Stage::Review.strip(unicode.glyphs()),
-        "✓✓●○○○ plan review"
-    );
-    assert_eq!(
-        view::Stage::Blocked.strip(unicode.glyphs()),
-        "✓✓✓●○○ blocked"
-    );
-    assert_eq!(view::Stage::Done.strip(unicode.glyphs()), "✓✓✓✓✓✓ done");
-    assert_eq!(view::Stage::Audit.strip(ascii.glyphs()), "xxxx*o audit");
 }
 
 #[test]
@@ -3268,18 +3238,6 @@ fn the_plan_opens_from_every_panel_and_rejecting_asks_for_a_reason() {
     decided.view.plan = Some("p1".into());
     decided.handle_plan_action(PlanAction::Reject);
     assert!(decided.editor.is_none());
-}
-
-#[test]
-fn the_narrow_header_keeps_a_clickable_plan_button() {
-    for width in [50, 70, 94] {
-        let line = render_header("p", "conversation-id", "ready", PanelFocus::Chat, width);
-        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(text.contains("[Plan]"), "{width}: {text}");
-    }
-    let wide = render_header("p", "conversation-id", "ready", PanelFocus::Chat, 120);
-    let text: String = wide.spans.iter().map(|s| s.content.as_ref()).collect();
-    assert_eq!(text.matches("[Plan]").count(), 1);
 }
 
 #[test]
@@ -3825,16 +3783,12 @@ fn a_stopped_step_can_be_unblocked_from_a_key_a_command_and_the_header() {
     );
     app.editor = None;
 
-    // The header offers it whenever a step is stuck.
-    assert!(
-        app.header_status(app.decisions_waiting())
-            .ends_with("[Unblock]")
+    assert_eq!(
+        app.phase_action().map(|(_, command)| command),
+        Some(Command::TaskActions)
     );
     app.view.tasks.retain(|t| t.status == "approved");
-    assert!(
-        !app.header_status(app.decisions_waiting())
-            .contains("[Unblock]")
-    );
+    assert!(app.phase_action().is_none());
 }
 
 #[test]
@@ -4004,8 +3958,12 @@ fn completion_actions_expire_when_work_continues_and_return_for_the_next_complet
             }
             terminal.draw(|frame| app.draw(frame)).unwrap();
             if resumed_by == "failure" {
-                assert!(head_shown(&terminal));
-                assert!(terminal_text(&terminal).contains("socket disconnected"));
+                let screen = terminal_text(&terminal);
+                assert!(screen.contains(&question));
+                assert!(screen.contains(&chrome.chrome("Continue work · delivery uncertain")));
+                assert!(screen.contains("socket disconnected"));
+                assert!(app.direction_choices.is_empty());
+                assert_eq!(app.input.text, "Retained draft 👩‍💻");
                 continue;
             }
             assert!(!head_shown(&terminal), "{resumed_by}");
@@ -4044,7 +4002,6 @@ fn a_cancelled_final_audit_is_recoverable_from_u_with_all_tasks_approved() {
         app.view.apply(&event);
     }
     assert!(app.view.plan_resumable());
-    assert!(app.view.controls().resume_plan);
     assert_eq!(app.view.stage(), view::Stage::Blocked);
     assert_eq!(app.phase_action().unwrap().1, Command::TaskActions);
     app.set_focus(Focus::Graph);
@@ -4103,61 +4060,6 @@ fn an_active_step_can_be_restarted_from_the_actions_menu() {
         app.editor.as_ref().unwrap().target,
         "unblock:restart_agent:p1:t1"
     );
-}
-
-fn header_text(app: &App, width: u16) -> String {
-    app.header_line(width)
-        .spans
-        .iter()
-        .map(|s| s.content.as_ref())
-        .collect()
-}
-
-#[test]
-fn the_header_buttons_exist_on_narrow_terminals_and_know_what_they_can_do() {
-    let mut app = test_app();
-    app.view.idle = true;
-    for width in [45, 60, 94, 95, 140, 160] {
-        let text = header_text(&app, width);
-        let tokens = if width >= 140 {
-            [view::PAUSE, view::RESUME, view::CANCEL, view::NEW]
-        } else if width >= 95 {
-            [
-                view::PAUSE_SHORT,
-                view::RESUME_SHORT,
-                view::CANCEL_SHORT,
-                view::NEW_SHORT,
-            ]
-        } else {
-            [
-                view::PAUSE_ICON,
-                view::RESUME_ICON,
-                view::CANCEL_ICON,
-                view::NEW_ICON,
-            ]
-        };
-        for token in tokens {
-            assert!(text.contains(token), "{width}: {text}");
-        }
-    }
-    // Nothing runs: pause and cancel are dim, and a click does nothing.
-    let controls = app.view.controls();
-    assert!(!controls.pause && !controls.cancel && !controls.resume_plan);
-    // While work runs they light up; paused work offers to continue.
-    app.view.idle = false;
-    assert!(app.view.controls().pause && app.view.controls().cancel);
-    app.view.paused = true;
-    assert!(app.view.controls().resume_paused && !app.view.controls().pause);
-    assert!(header_text(&app, 60).contains("[▶]"));
-    assert!(!header_text(&app, 60).contains("[‖]"));
-    // Wide bars show one toggle too: never Pause and Continue side by side.
-    for width in [100, 160] {
-        let text = header_text(&app, width);
-        assert!(
-            text.contains("Continue") && !text.contains("Pause"),
-            "{text}"
-        );
-    }
 }
 
 #[test]
@@ -4271,18 +4173,23 @@ fn the_footer_row_names_the_keys_that_are_live() {
 /// and the header alone says one is pending. Once the daemon escalates it, the
 /// queue takes it over and only then does anything else count it.
 #[test]
-fn the_header_counts_a_dialog_the_user_cannot_answer_yet() {
+fn the_drawn_header_counts_a_dialog_the_user_cannot_answer_yet() {
     let theme = Theme::from_env();
+    let (width, height) = (140, 40);
     let drawn = |app: &mut App| {
-        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>()
+        let buffer = terminal.backend().buffer();
+        let row = |y| {
+            (0..width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        };
+        let dock = (app.direction_area.y..height)
+            .map(row)
+            .collect::<Vec<_>>()
+            .join("\n");
+        (row(2), dock)
     };
     let mut app = test_app();
     app.set_focus(Focus::Chat);
@@ -4313,26 +4220,19 @@ fn the_header_counts_a_dialog_the_user_cannot_answer_yet() {
         None,
         "a dialog the user cannot answer took Enter from the composer"
     );
-    // The header is where the wait shows, and it is the branch of the status
-    // line no other test reaches.
     assert_eq!(
         app.decisions_waiting(),
         1,
         "a pending dialog left the header count"
     );
-    assert!(
-        app.header_status(app.decisions_waiting())
-            .contains("1 decision(s) waiting"),
-        "the header gave no signal that a dialog is pending"
-    );
-    let header = drawn(&mut app);
+    let (header, dock) = drawn(&mut app);
     assert!(
         header.contains(&theme.chrome("1 decision(s) waiting")),
         "the drawn header hid a pending dialog: {header:?}"
     );
     assert!(
-        !header.contains(&theme.chrome("1 of 1")),
-        "the dock drew a card for a decision it cannot show: {header:?}"
+        !dock.contains(&theme.chrome("1 of 1")),
+        "the dock drew a card for a decision it cannot show: {dock:?}"
     );
     // An escalation hands the same dialog to the user. The queue and the card
     // gain it, and the header still counts one item rather than two.
@@ -4356,26 +4256,30 @@ fn the_header_counts_a_dialog_the_user_cannot_answer_yet() {
         1,
         "the card still hid a decision now put to the user"
     );
-    // A second dialog of the user's queues behind the first, so the head line
-    // counts the queue while the header counts the queue plus the held dialog.
+    // The dock counts the two user-owned dialogs. The header also counts
+    // the dialog still held by the orchestrator.
     app.view
         .apply(&an_approval_the_user_must_answer(8, "second"));
+    app.view
+        .apply(&an_approval_the_cli_asked_the_orchestrator(9, "still-held"));
     assert_eq!(app.decision_queue().len(), 2);
-    assert_eq!(app.decisions_waiting(), 2);
-    let both = drawn(&mut app);
+    assert_eq!(app.decisions_waiting(), 3);
+    let (header, dock) = drawn(&mut app);
     assert!(
-        both.contains(&theme.chrome("2 decision(s) waiting"))
-            && both.contains(&theme.chrome("1 of 2")),
-        "the header and the head line disagreed about the two dialogs: {both:?}"
+        header.contains(&theme.chrome("3 decision(s) waiting")),
+        "the header omitted a waiting dialog: {header:?}"
     );
-    // The header's own wording, and its absence with nothing queued.
-    assert!(app.header_status(3).contains("3 decision(s) waiting"));
-    app.view.approvals.clear();
     assert!(
-        !app.header_status(app.decisions_waiting())
-            .contains("decision(s) waiting"),
+        dock.contains(&theme.chrome("1 of 2")),
+        "the dock counted dialogs outside its queue: {dock:?}"
+    );
+    app.view.approvals.clear();
+    let (header, dock) = drawn(&mut app);
+    assert!(
+        !header.contains(&theme.chrome("decision(s) waiting")),
         "the header still counted decisions that resolved"
     );
+    assert!(!dock.contains(&theme.chrome("1 of 2")), "{dock:?}");
 }
 
 /// The queue is drawn where it is, and arriving changes nothing about the
@@ -4698,30 +4602,6 @@ fn the_wheel_scrolls_the_graph_it_is_over_and_the_view_stays_where_the_user_left
 }
 
 #[test]
-fn the_bar_drops_whole_parts_to_fit_rather_than_cutting_a_button() {
-    let mut app = test_app();
-    app.project = "project · a long project name".into();
-    app.conversation = "bebe421c-3365-477b-9bfc-3d5e7d84ef04".into();
-    for width in 25..140u16 {
-        let line = app.header_line(width);
-        let text = header_text(&app, width);
-        assert!(line.width() <= usize::from(width), "{width}: {text:?}");
-        // Every bracket that opens closes: no button is cut in half.
-        assert_eq!(
-            text.matches('[').count(),
-            text.matches(']').count(),
-            "{width}: {text:?}"
-        );
-    }
-    // A phone-wide bar keeps the panel switch and the plan's actions.
-    let phone = header_text(&app, 68);
-    assert!(
-        phone.contains("[Session]") && phone.contains("[Canvas]"),
-        "{phone:?}"
-    );
-}
-
-#[test]
 fn a_wrapped_list_item_continues_under_its_text() {
     use super::theme::wrap;
     assert_eq!(
@@ -4767,7 +4647,7 @@ fn a_hint_drops_its_least_needed_parts_and_keeps_its_way_out() {
 }
 
 #[test]
-fn a_window_another_frontend_steers_says_it_only_watches() {
+fn take_control_waits_for_the_daemon_to_confirm_the_lease_change() {
     let mut app = test_app();
     let follow = |app: &mut App, observer| {
         app.apply_update(Update::Events {
@@ -4779,20 +4659,14 @@ fn a_window_another_frontend_steers_says_it_only_watches() {
         })
     };
     follow(&mut app, true);
-    assert!(
-        app.header_status(app.decisions_waiting())
-            .contains("observer")
-    );
+    assert!(app.observer);
     app.run_workflow(Command::TakeControl);
     assert!(
         app.observer,
         "a request is not confirmation of a lease change"
     );
     follow(&mut app, false);
-    assert!(
-        !app.header_status(app.decisions_waiting())
-            .contains("observer")
-    );
+    assert!(!app.observer);
 }
 
 #[test]

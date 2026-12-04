@@ -1,4 +1,5 @@
-use super::*;
+use super::super::{PanelFocus, dim, truncate};
+use ratatui::text::Line;
 
 /// Prioritizes action hints and notices by available footer width.
 pub fn main_footer_hint(

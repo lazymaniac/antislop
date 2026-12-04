@@ -119,10 +119,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 #[cfg(test)]
-use view::SIDE_BY_SIDE_BREAKPOINT;
-#[cfg(test)]
 use view::dim;
-use view::{ORCHESTRATOR, PanelFocus, View, draw_min_term_guard, target_name, truncate, wrap};
+use view::{ORCHESTRATOR, View, draw_min_term_guard, target_name, truncate, wrap};
 
 /// Bound a centered panel while preserving the full viewport on small terminals.
 fn panel_area(area: Rect, max_width: u16) -> Rect {

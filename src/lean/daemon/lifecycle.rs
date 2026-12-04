@@ -214,11 +214,15 @@ fn error_response(error: Error) -> ConnectionResponse {
 }
 
 #[cfg(test)]
+#[path = "lifecycle/completion_actions.rs"]
+mod completion_action_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::lean::daemon::{Client, Request, SessionRequest};
 
-    fn runtime() -> (tempfile::TempDir, Runtime, UnixListener) {
+    pub(super) fn runtime() -> (tempfile::TempDir, Runtime, UnixListener) {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
         std::fs::create_dir(&project).unwrap();

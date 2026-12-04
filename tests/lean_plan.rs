@@ -86,7 +86,7 @@ fn a_cancelled_final_audit_resumes_without_rerunning_approved_tasks() {
         view.apply(&serde_json::to_value(event).unwrap());
     }
     assert!(!view.audit_retryable());
-    assert!(!view.controls().resume_plan);
+    assert!(!view.plan_resumable());
 }
 
 #[test]

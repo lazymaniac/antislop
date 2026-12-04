@@ -17,6 +17,7 @@ impl App {
         self.direction_area = Rect::default();
         self.direction_input_area = Rect::default();
         self.direction_choices.clear();
+        self.completion_error_scroll.area = Rect::default();
         self.sync_interview();
         self.terminal_area = frame.area();
         self.graph_area = None;

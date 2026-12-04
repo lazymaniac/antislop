@@ -209,6 +209,12 @@ operations! {
         conversation: String,
         action: SessionActionKind,
     },
+    regular Session(SessionRequest) CompletionAction {
+        conversation: String,
+        completion: u64,
+        action: SessionActionKind,
+        operation_id: String,
+    },
     regular Conversation(ConversationRequest) Comment {
         conversation: String,
         operation_id: Option<String>,
