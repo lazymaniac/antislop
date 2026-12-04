@@ -1,11 +1,6 @@
 use super::super::*;
 
 impl Details {
-    pub(super) fn draw_workbench_terminal(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
-        let key = self.key.clone();
-        self.draw_workbench_terminal_for(frame, area, &key, theme);
-    }
-
     pub(super) fn draw_workbench_terminal_for(
         &mut self,
         frame: &mut Frame,
@@ -363,7 +358,7 @@ mod delivery_tests {
             let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
             terminal
                 .draw(|frame| {
-                    details.draw_workbench_terminal(frame, area, &theme);
+                    details.draw_workbench_terminal_for(frame, area, "orchestrator", &theme);
                 })
                 .unwrap();
             assert_eq!(details.text_area, content);

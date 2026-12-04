@@ -105,94 +105,64 @@ fn draw_workbench(
             theme,
         );
     }
-    if presentation.tab == WorkbenchTab::Pty {
-        let key = app
-            .details
+    let (tabs, content) = workbench::split_tab_row(areas);
+    if let Some(details) = &app.details {
+        let delivers = app.diff.is_some()
+            || details
+                .task_id()
+                .and_then(|id| app.view.tasks.iter().find(|task| task.id == id))
+                .is_some_and(|task| task.change_kind.has_delivery());
+        app.workbench_tabs = workbench::tab_hits(tabs, &details.key, delivers);
+        let mut line = workbench::tab_line(&details.key, delivers, presentation.tab, theme);
+        let width = usize::from(tabs.width);
+        let mut remaining = width.saturating_sub(line.width() + 2);
+        let counts = app
+            .diff
             .as_ref()
-            .map_or("conversation", |details| details.key.as_str());
-        let delivers = app
-            .details
-            .as_ref()
-            .and_then(|details| details.task_id())
-            .and_then(|id| app.view.tasks.iter().find(|task| task.id == id))
-            .is_some_and(|task| task.change_kind.has_delivery());
-        let pad_x = u16::from(areas.content.width >= 80) * 2;
-        let pad_y = u16::from(areas.content.height >= 3);
-        let tab_bar = Rect::new(
-            areas.content.x.saturating_add(pad_x),
-            areas.content.y.saturating_add(pad_y),
-            areas.content.width.saturating_sub(pad_x * 2),
-            areas.content.height.min(1),
-        );
-        app.workbench_tabs = super::super::workbench::tab_hits(tab_bar, key, delivers);
-        frame.render_widget(
-            super::super::workbench::tab_line(key, delivers, presentation.tab, theme),
-            tab_bar,
-        );
-    } else if let Some(diff) = &mut app.diff {
-        let panel = areas.content.inner(ratatui::layout::Margin::new(
-            u16::from(areas.content.width >= 80) * 2,
-            u16::from(areas.content.height >= 10),
-        ));
-        let [tabs, _, content] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(u16::from(panel.height >= 3)),
-            Constraint::Min(0),
-        ])
-        .areas(panel);
-        if let Some(details) = &app.details {
-            app.workbench_tabs = super::super::workbench::tab_hits(tabs, &details.key, true);
-            let labels =
-                super::super::workbench::tab_line(&details.key, true, WorkbenchTab::Diff, theme);
-            let row = split_row(
-                Style::default(),
-                labels.spans,
-                Span::styled(diff.workbench_counts(theme), theme.accent()),
-                usize::from(tabs.width),
-            );
-            frame.render_widget(row.line, tabs);
+            .filter(|_| presentation.tab == WorkbenchTab::Diff)
+            .map(|diff| Span::styled(diff.workbench_counts(theme), theme.accent()))
+            .filter(|counts| counts.width() <= remaining);
+        if let Some(counts) = &counts {
+            remaining = remaining.saturating_sub(counts.width() + 3);
         }
-        if historical_diff {
+        let mut right = details.summary_metrics(&app.view, theme, remaining);
+        if let Some(counts) = counts {
+            if !right.spans.is_empty() {
+                right.spans.push(Span::styled(
+                    format!(" {} ", theme.glyphs().vertical),
+                    theme.faint(),
+                ));
+            }
+            right.spans.push(counts);
+        }
+        if !right.spans.is_empty() {
+            let gap = width.saturating_sub(line.width() + right.width());
+            line.spans.push(Span::raw(" ".repeat(gap)));
+            line.spans.extend(right.spans);
+        }
+        frame.render_widget(line, tabs);
+    }
+    match presentation.tab {
+        WorkbenchTab::Pty => {}
+        WorkbenchTab::Diff if historical_diff => {
             frame.render_widget(
-                Paragraph::new(theme.clean("No historical diff is retained for this round."))
-                    .style(theme.dim()),
+                Paragraph::new("No historical diff is retained for this round.").style(theme.dim()),
                 content,
             );
-        } else {
-            diff.paint_content(frame, content, &app.view, theme);
         }
-    } else if app
-        .details
-        .as_ref()
-        .is_some_and(|details| details.key == "conversation")
-        && presentation.tab == WorkbenchTab::Conversation
-    {
-        let [tabs, chat] =
-            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(areas.content);
-        frame.render_widget(
-            super::super::workbench::tab_line("conversation", false, presentation.tab, theme),
-            tabs,
-        );
-        app.workbench_tabs = super::super::workbench::tab_hits(tabs, "conversation", false);
-        app.draw_chat(frame, chat, theme);
-    } else if let Some(details) = &mut app.details {
-        let content = areas.content.inner(ratatui::layout::Margin::new(
-            u16::from(areas.content.width >= 80) * 2,
-            u16::from(areas.content.height >= 10),
-        ));
-        let delivers = details
-            .task_id()
-            .and_then(|id| app.view.tasks.iter().find(|task| task.id == id))
-            .is_some_and(|task| task.change_kind.has_delivery());
-        app.workbench_tabs = super::super::workbench::tab_hits(content, &details.key, delivers);
-        details.draw_workbench_at(
-            frame,
-            content,
-            Rect::default(),
-            &app.view,
-            presentation.tab,
-            theme,
-        );
+        WorkbenchTab::Diff if app.diff.is_some() => {
+            if let Some(diff) = &mut app.diff {
+                diff.paint_content(frame, content, &app.view, theme);
+            }
+        }
+        WorkbenchTab::Conversation if app.navigation.target == WorkbenchTarget::Session => {
+            app.draw_chat(frame, content, theme);
+        }
+        _ => {
+            if let Some(details) = &mut app.details {
+                details.draw_workbench_at(frame, content, &app.view, presentation.tab, theme);
+            }
+        }
     }
     if let Some(details) = &mut app.details {
         draw_workbench_terminal(

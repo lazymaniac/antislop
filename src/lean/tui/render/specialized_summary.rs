@@ -1,4 +1,4 @@
-use super::super::workbench_summary::{Completion, Recovery, Summary};
+use super::super::workbench_summary::{Completion, Summary};
 use super::super::*;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -28,18 +28,15 @@ pub(super) fn draw(
         cache.projection = Some(super::super::workbench_summary::project(view, key));
         cache.key = key.to_owned();
     }
-    let summary = cache.projection.as_ref().unwrap();
-    let title = match summary {
-        Summary::Recovery(_) => " Task status · recovery actions ",
-        Summary::Completion(_) => " Session completion ",
-        Summary::Empty => return false,
+    let Some(Summary::Completion(completion)) = cache.projection.as_ref() else {
+        return false;
     };
     let block = Block::default()
         .borders(Borders::NONE)
         .border_set(theme.borders())
         .border_style(theme.faint())
         .style(theme.card())
-        .title(theme.chrome(title));
+        .title(" Session completion ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.is_empty() {
@@ -47,11 +44,7 @@ pub(super) fn draw(
     }
     let width = usize::from(inner.width.saturating_sub(1)).max(1);
     if changed || cache.width != width || cache.mode != Some((theme.color, theme.ascii)) {
-        cache.lines = match summary {
-            Summary::Recovery(recovery) => recovery_lines(recovery, width, theme),
-            Summary::Completion(completion) => completion_lines(completion, width, theme),
-            Summary::Empty => return false,
-        };
+        cache.lines = completion_lines(completion, width, theme);
         cache.width = width;
         cache.mode = Some((theme.color, theme.ascii));
     }
@@ -70,49 +63,6 @@ pub(super) fn draw(
         theme,
     );
     true
-}
-
-fn recovery_lines(recovery: &Recovery, width: usize, theme: &Theme) -> Vec<Line<'static>> {
-    let dot = theme.glyphs().dot;
-    let mut lines = vec![Line::from(Span::styled(
-        format!(
-            "{} {dot} {} {dot} {} {dot} F5 / u for actions",
-            recovery.task,
-            recovery.title,
-            recovery.status.replace('_', " ")
-        ),
-        theme.title(),
-    ))];
-    lines.push(Line::raw("Available actions:"));
-    lines.extend(
-        recovery
-            .choices
-            .iter()
-            .enumerate()
-            .flat_map(|(index, choice)| {
-                let text = format!(
-                    "{}. {}{}",
-                    index + 1,
-                    choice.label,
-                    if choice.asks_text {
-                        theme.chrome(" · opens a scoped draft")
-                    } else {
-                        String::new()
-                    }
-                );
-                crate::lean::tui::view::wrap(&text, width)
-                    .into_iter()
-                    .map(Line::raw)
-            }),
-    );
-    lines.push(Line::raw(""));
-    lines.push(Line::raw("Raw stop reason:"));
-    lines.extend(recovery.reason.split('\n').flat_map(|paragraph| {
-        crate::lean::tui::view::wrap(paragraph, width)
-            .into_iter()
-            .map(Line::raw)
-    }));
-    lines
 }
 
 fn completion_lines(completion: &Completion, width: usize, theme: &Theme) -> Vec<Line<'static>> {
@@ -198,58 +148,61 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
-    fn summary_reuses_full_raw_projection_and_wrap_until_inputs_or_geometry_change() {
+    fn completion_reuses_projection_and_wrap_until_inputs_or_geometry_change() {
         let mut app = App::test_app();
         app.navigation.screen = Screen::Workbench;
-        app.navigation.target = WorkbenchTarget::Agent(view::AUDITOR.into());
+        app.navigation.target = WorkbenchTarget::Session;
         app.navigation.update_presentation(|state| {
             state.tab = WorkbenchTab::Summary;
             state.split = false;
             state.list_visible = false;
         });
-        app.details = Some(Details::new(view::AUDITOR.into()));
-        app.view.plan = Some("plan".into());
-        app.view.audit_error = Some(format!("{}END-OF-RAW-CAUSE", "👩‍💻 é ".repeat(10000)));
-        app.view.tasks.push(view::TaskRow {
-            id: "t1".into(),
-            status: "approved".into(),
-            ..Default::default()
-        });
+        app.details = Some(Details::new("conversation".into()));
+        app.view
+            .apply(&serde_json::json!({"seq":1,"kind":"session_completed",
+            "payload":{"summary":format!("{}END-OF-RESULT", "👩‍💻 é ".repeat(10000))}}));
         let mut terminal = Terminal::new(TestBackend::new(80, 23)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let cache = &app.details.as_ref().unwrap().summary_cache;
-        let Summary::Recovery(recovery) = cache.projection.as_ref().unwrap() else {
+        let Summary::Completion(completion) = cache.projection.as_ref().unwrap() else {
             panic!()
         };
-        let original_reason = recovery.reason.as_ptr();
+        let original_result = completion.summary.as_ptr();
         let original_lines = cache.lines.as_ptr();
+        let original_width = cache.width;
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let cache = &app.details.as_ref().unwrap().summary_cache;
-        let Summary::Recovery(recovery) = cache.projection.as_ref().unwrap() else {
+        let Summary::Completion(completion) = cache.projection.as_ref().unwrap() else {
             panic!()
         };
-        assert_eq!(original_reason, recovery.reason.as_ptr());
+        assert_eq!(original_result, completion.summary.as_ptr());
         assert_eq!(original_lines, cache.lines.as_ptr());
-        assert!(recovery.reason.ends_with("END-OF-RAW-CAUSE"));
-        app.view.audit_error = Some("Changed raw reason 👩‍💻".into());
+        assert!(completion.summary.ends_with("END-OF-RESULT"));
+        app.view
+            .apply(&serde_json::json!({"seq":2,"kind":"session_completed",
+            "payload":{"summary":"Changed completion 👩‍💻"}}));
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let cache = &app.details.as_ref().unwrap().summary_cache;
         assert!(
             cache
                 .lines
                 .iter()
-                .any(|line| line.to_string().contains("Changed raw reason"))
+                .any(|line| line.to_string().contains("Changed completion"))
         );
-        terminal.backend_mut().resize(40, 12);
+        terminal.backend_mut().resize(40, 23);
         terminal.autoresize().unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let cache = &app.details.as_ref().unwrap().summary_cache;
-        assert!(cache.width < 40);
+        assert!(
+            cache.width < original_width,
+            "wrap width changed from {original_width} to {}",
+            cache.width
+        );
         assert!(
             cache
                 .lines
                 .iter()
-                .any(|line| line.to_string().contains("Changed raw reason"))
+                .any(|line| line.to_string().contains("Changed completion"))
         );
     }
 }

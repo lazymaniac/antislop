@@ -43,7 +43,7 @@ impl Details {
                 crate::lean::tui::WorkbenchTab::Summary if self.shows_checks() => {
                     checks_hint(width)
                 }
-                crate::lean::tui::WorkbenchTab::Summary if self.shows_task_brief() => {
+                crate::lean::tui::WorkbenchTab::Summary if self.is_workbench_summary() => {
                     content_hint(width)
                 }
                 crate::lean::tui::WorkbenchTab::Checks => checks_hint(width),

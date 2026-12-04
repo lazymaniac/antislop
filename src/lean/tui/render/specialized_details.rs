@@ -5,87 +5,44 @@ use ratatui::widgets::Paragraph;
 
 impl Details {
     pub fn draw(&mut self, frame: &mut Frame, view: &View) {
-        self.draw_at_inner(frame, frame.area(), view, None, None, &Theme::from_env());
+        let theme = Theme::from_env();
+        self.workbench_tab = None;
+        self.normalize_tab();
+        let area = frame.area();
+        if area.is_empty() {
+            return;
+        }
+        let summary = self.summary(view, &theme);
+        let areas = detail_areas(area, self.overview(), summary.len());
+        self.draw_header(frame, &areas, summary, &theme);
+        let body = self.draw_round_header(frame, areas.body, view, &theme);
+        if self.on_tab(WorkbenchTab::Conversation) {
+            self.draw_conversation(frame, body, areas.footer, view, &theme);
+        } else if !self.draw_secondary_screen(frame, body, areas.footer, view, &theme, false) {
+            self.draw_detail_content(frame, body, areas.footer, view, &theme);
+        }
     }
 
     pub(super) fn draw_workbench_at(
         &mut self,
         frame: &mut Frame,
-        content: Rect,
-        terminal: Rect,
+        area: Rect,
         view: &View,
         tab: WorkbenchTab,
         theme: &Theme,
     ) {
-        self.draw_at_inner(frame, content, view, Some(terminal), Some(tab), theme);
-    }
-
-    fn draw_at_inner(
-        &mut self,
-        frame: &mut Frame,
-        area: Rect,
-        view: &View,
-        terminal: Option<Rect>,
-        workbench_tab: Option<WorkbenchTab>,
-        theme: &Theme,
-    ) {
-        self.workbench_tab = workbench_tab;
-        if workbench_tab.is_none() {
-            self.normalize_tab();
-        }
-        if area.width == 0 || area.height == 0 {
-            if let Some(terminal) = terminal {
-                self.draw_workbench_terminal(frame, terminal, theme);
-            }
+        self.workbench_tab = Some(tab);
+        self.show_info = tab == WorkbenchTab::Summary;
+        self.split = false;
+        if area.is_empty() {
             return;
         }
-        if let Some(tab) = workbench_tab {
-            self.show_info = tab == WorkbenchTab::Summary;
-        }
-        let task_summary = self.shows_task_brief();
-        let summary = if task_summary {
-            Vec::new()
-        } else {
-            self.summary(view, theme)
-        };
-        let areas = detail_areas(
-            area,
-            task_summary || self.overview(),
-            if task_summary { 1 } else { summary.len() },
-        );
-        self.draw_header(frame, &areas, summary, theme, view, workbench_tab);
-        if task_summary {
-            self.draw_detail_content(frame, areas.body, areas.footer, view, theme);
-            if let Some(terminal) = terminal {
-                self.draw_workbench_terminal(frame, terminal, theme);
-            }
-            return;
-        }
-        let body = self.draw_round_header(frame, areas.body, view, theme);
-        if self.on_tab(WorkbenchTab::Conversation) {
-            self.draw_conversation(frame, body, areas.footer, view, theme);
-            if let Some(terminal) = terminal {
-                self.draw_workbench_terminal(frame, terminal, theme);
-            }
-            return;
-        }
-        if workbench_tab == Some(WorkbenchTab::Summary)
-            && self.draw_workbench_summary(frame, body, view, theme)
-        {
-            if let Some(terminal) = terminal {
-                self.draw_workbench_terminal(frame, terminal, theme);
-            }
-            return;
-        }
-        if self.draw_secondary_screen(frame, body, areas.footer, view, theme, terminal.is_some()) {
-            if let Some(terminal) = terminal {
-                self.draw_workbench_terminal(frame, terminal, theme);
-            }
-            return;
-        }
-        self.draw_detail_content(frame, body, areas.footer, view, theme);
-        if let Some(terminal) = terminal {
-            self.draw_workbench_terminal(frame, terminal, theme);
+        let [body, footer] =
+            Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+        match tab {
+            WorkbenchTab::Conversation => self.draw_conversation(frame, body, footer, view, theme),
+            WorkbenchTab::Summary if self.draw_workbench_summary(frame, body, view, theme) => {}
+            _ => self.draw_detail_content(frame, body, footer, view, theme),
         }
     }
 
@@ -184,33 +141,13 @@ impl Details {
         areas: &DetailAreas,
         summary: Vec<Line<'static>>,
         theme: &Theme,
-        view: &View,
-        workbench_tab: Option<WorkbenchTab>,
     ) {
-        let mut tabs = if let Some(active) = workbench_tab {
-            let delivers = self
-                .task_id()
-                .and_then(|id| view.tasks.iter().find(|task| task.id == id))
-                .is_some_and(|task| task.change_kind.has_delivery());
-            super::super::workbench::tab_line(&self.key, delivers, active, theme)
-        } else {
-            format_tabs(&self.key, self.tab, usize::from(areas.header.width))
-        };
+        let mut tabs = format_tabs(&self.key, self.tab, usize::from(areas.header.width));
         if !self.query.is_empty() {
             tabs.spans.push(Span::styled(
                 format!(" [🔍 \"{}\"]", self.query),
                 Style::default().fg(super::super::theme::ayu::BLUE),
             ));
-        }
-        if self.shows_task_brief() {
-            let width = usize::from(areas.header.width);
-            let room = width.saturating_sub(tabs.width() + 1);
-            let metrics = self.summary_metrics(view, theme, room);
-            if !metrics.spans.is_empty() {
-                let gap = width - tabs.width() - metrics.width();
-                tabs.spans.push(Span::raw(" ".repeat(gap)));
-                tabs.spans.extend(metrics.spans);
-            }
         }
         clean_header_spans(&mut tabs.spans, theme);
         frame.render_widget(Paragraph::new(tabs), areas.header);
@@ -348,6 +285,11 @@ impl Details {
     }
 
     fn draw_footer_hint(&self, frame: &mut Frame, footer: Rect, hint: String, theme: &Theme) {
+        let hint = if self.workbench_tab.is_some() && !self.searching && !self.query.is_empty() {
+            format!("Filter: {}{}{}", self.query, theme.chrome(" · "), hint)
+        } else {
+            hint
+        };
         frame.render_widget(
             Paragraph::new(theme.clean(&hint)).style(theme.dim()),
             footer,

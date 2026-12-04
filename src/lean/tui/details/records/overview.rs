@@ -41,6 +41,83 @@ pub(super) fn task_brief(details: &Details, view: &View) -> Rc<DetailRecord> {
     }
 }
 
+pub(super) fn role_brief(details: &Details, view: &View) -> Rc<DetailRecord> {
+    let key = details.key.as_str();
+    let assignment = match key {
+        view::ORCHESTRATOR => Some("Coordinate the session and deliver the requested work."),
+        crate::lean::COMMENT_ORCHESTRATOR => {
+            Some("Address the submitted comments on the plan or work.")
+        }
+        crate::lean::PLANNER => {
+            Some("Turn the agreed scope into a plan with tasks and acceptance criteria.")
+        }
+        view::PLAN_REVIEWER => {
+            Some("Review the proposed plan against the agreed scope and identify gaps.")
+        }
+        view::AUDITOR => {
+            Some("Verify the completed work against the agreed scope and acceptance criteria.")
+        }
+        _ => None,
+    };
+    let mut lines: Vec<_> = assignment
+        .into_iter()
+        .map(|text| plain(text.into()))
+        .collect();
+    if details.selected_round.is_none() {
+        let context = match key {
+            "conversation"
+            | view::ORCHESTRATOR
+            | crate::lean::PLANNER
+            | view::PLAN_REVIEWER
+            | view::AUDITOR => session_scope(view),
+            crate::lean::COMMENT_ORCHESTRATOR => view
+                .open_plan_comments()
+                .into_iter()
+                .rev()
+                .find(|comment| comment.status == "open")
+                .map(|comment| comment.text.as_str()),
+            _ => view
+                .messages
+                .iter()
+                .rev()
+                .find(|message| {
+                    view.agent_key(&message.target) == key && !message.text.trim().is_empty()
+                })
+                .map(|message| message.text.as_str()),
+        };
+        if let Some(context) = context {
+            if !lines.is_empty() {
+                lines.push(plain(String::new()));
+            }
+            lines.extend(context.lines().map(|line| plain(line.to_owned())));
+        }
+    }
+    if lines.is_empty() {
+        lines.push((dim(), "No work description is available.".into()));
+    }
+    record(lines, "\n")
+}
+
+fn session_scope(view: &View) -> Option<&str> {
+    [
+        view.scope_confirmation_summary.as_deref(),
+        Some(view.requirements_summary.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|text| !text.trim().is_empty())
+    .or_else(|| {
+        view.cards.iter().find_map(|card| match card {
+            view::TranscriptCard::Message(message)
+                if message.kind == "user" && !message.text.trim().is_empty() =>
+            {
+                Some(message.text.as_str())
+            }
+            _ => None,
+        })
+    })
+}
+
 fn brief_text<'a>(
     kind: &str,
     title: &str,

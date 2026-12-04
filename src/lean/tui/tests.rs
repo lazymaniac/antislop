@@ -445,9 +445,6 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
         assert_eq!(app.workbench_terminal_owner(), "worker:t1");
         assert!(terminal_text(&terminal).contains("round 1"));
         assert_eq!(app.details.as_ref().unwrap().key, "worker:t1");
-        if tab == WorkbenchTab::Conversation {
-            assert!(terminal_text(&terminal).contains("Round 1"));
-        }
         if matches!(tab, WorkbenchTab::Summary | WorkbenchTab::Conversation) {
             assert_eq!(app.details.as_ref().unwrap().available_rounds, vec![1, 2]);
         }
@@ -1681,18 +1678,45 @@ fn reopening_a_workbench_target_does_not_restore_a_closed_composer_focus() {
 
 #[test]
 fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
-    for target in ["conversation", "worker:t1", "reviewer:t1"] {
+    for (target, brief) in [
+        ("conversation", "Prepare a workspace export"),
+        (ORCHESTRATOR, "Coordinate the session"),
+        (
+            crate::lean::COMMENT_ORCHESTRATOR,
+            "Address the submitted comments",
+        ),
+        (crate::lean::PLANNER, "Turn the agreed scope into a plan"),
+        (view::PLAN_REVIEWER, "Review the proposed plan"),
+        (view::AUDITOR, "Verify the completed work"),
+        ("worker:t1", "Write the export"),
+        ("reviewer:t1", "Write the export"),
+    ] {
         let mut app = test_app();
+        app.view.requirements_summary = "Prepare a workspace export".into();
         app.view.tasks.push(view::TaskRow {
             id: "t1".into(),
+            goal: "Write the export".into(),
             change_kind: crate::lean::tasks::ChangeKind::Code,
             ..Default::default()
         });
+        if target != "conversation" {
+            app.view.agents.insert(
+                target.into(),
+                view::Agent {
+                    provider: "codex".into(),
+                    busy_ms: 60_000,
+                    ..Default::default()
+                },
+            );
+        }
         app.open_details(target.into());
         app.workbench_select_tab(WorkbenchTab::Summary);
         let _native = app.bind_native_input_for_test();
         let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
-        for tab in workbench::tabs_for(target, target != "conversation") {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert!(terminal_text(&terminal).contains(brief), "{target}");
+        let expected_tabs = app.workbench_tabs.clone();
+        for tab in workbench::tabs_for(target, target.contains(':')) {
             terminal.draw(|frame| app.draw(frame)).unwrap();
             let (hit, _) = app
                 .workbench_tabs
@@ -1711,6 +1735,20 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
             assert_eq!(app.navigation.presentation().tab, tab, "{target}");
             assert!(!app.navigation.presentation().native_input, "{target}");
             assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchContent);
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            assert_eq!(app.workbench_tabs, expected_tabs, "{target} {tab:?}");
+            let area = app.workbench_areas.content;
+            let buffer = terminal.backend().buffer();
+            let row = |y| {
+                (area.x..area.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            if target != "conversation" {
+                assert!(row(hit.y).contains("codex"), "{target} {tab:?}");
+                assert!(row(hit.y).contains("busy 1 min"), "{target} {tab:?}");
+            }
+            assert!(row(hit.y + 1).trim().is_empty(), "{target} {tab:?}");
         }
         terminal.draw(|frame| app.draw(frame)).unwrap();
         app.key(key_press(KeyCode::Char('t')));

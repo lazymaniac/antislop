@@ -129,7 +129,7 @@ impl App {
             KeyCode::Char('/')
                 if details.on_tab(WorkbenchTab::Conversation)
                     || !details.overview()
-                    || details.shows_task_brief()
+                    || details.is_workbench_summary()
                     || details.dashboard_visible() =>
             {
                 details.searching = true;
@@ -203,7 +203,7 @@ impl App {
         let session = details.key != "conversation";
         if key.code != KeyCode::Char('m')
             || !details.overview()
-            || details.shows_task_brief()
+            || details.is_workbench_summary()
             || !plain
             || details.split
             || !session
