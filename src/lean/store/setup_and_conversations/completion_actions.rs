@@ -1,6 +1,43 @@
 use super::*;
 use crate::lean::daemon::{CompletionActionReceipt, SessionActionKind, SessionActionResult};
 use rusqlite::{Transaction, TransactionBehavior};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy)]
+struct ContinuationRequest {
+    message: i64,
+    completion: i64,
+}
+
+struct ContinuationTurn {
+    completion: i64,
+    requests: Vec<ContinuationRequest>,
+    ambiguous: bool,
+}
+
+impl ContinuationTurn {
+    fn capture(
+        &mut self,
+        pending: &[ContinuationRequest],
+        members: Option<&[Value]>,
+        comment_turn: bool,
+        upto: i64,
+    ) {
+        self.ambiguous = members.is_none() && comment_turn && !pending.is_empty();
+        self.requests = pending
+            .iter()
+            .copied()
+            .filter(|request| match members {
+                Some(messages) => messages
+                    .iter()
+                    .any(|message| message.as_i64() == Some(request.message)),
+                // Legacy comment turns consume comments, even when their
+                // message cutoff also includes an earlier action request.
+                None => !comment_turn && request.message <= upto,
+            })
+            .collect();
+    }
+}
 
 impl Store {
     pub(in crate::lean) fn queue_completion_action(
@@ -95,14 +132,14 @@ impl Store {
             )?;
         }
         crate::require(
-            !self.legacy_continuation(tx, conversation, completion)?,
+            !self.completion_continued(tx, conversation, completion)?,
             "completion was already continued",
         )
     }
 
-    // Older structured results can apply directly to the latest completion,
-    // but first resolve the pending request using persisted history.
-    fn legacy_continuation(
+    // Tagged results follow their turn's captured completion or request.
+    // Older turnless results first resolve against pending requests.
+    fn completion_continued(
         &self,
         tx: &Transaction<'_>,
         conversation: &str,
@@ -111,7 +148,7 @@ impl Store {
         let last_result: Option<i64> = tx.query_row(
             "SELECT MAX(seq) FROM events
              WHERE conversation_id=?1 AND seq>?2 AND kind='session_action_result'
-             AND turn_id IS NULL AND json_extract(payload,'$.action')='continue_work'
+             AND json_extract(payload,'$.action')='continue_work'
              AND json_type(payload,'$.result') IS NOT NULL",
             params![conversation, completion],
             |row| row.get(0),
@@ -120,14 +157,14 @@ impl Store {
             return Ok(false);
         };
         let mut statement = tx.prepare(
-            "SELECT e.seq,e.kind,e.payload,t.upto_message,e.turn_id IS NULL FROM events e
+            "SELECT e.seq,e.kind,e.payload,e.turn_id,t.role,t.upto_message FROM events e
              LEFT JOIN turns t ON t.id=e.turn_id AND t.conversation_id=e.conversation_id
                  AND t.role IN (?3,?4)
              WHERE e.conversation_id=?1 AND e.seq<=?2 AND (
                  e.kind='session_completed'
                  OR (e.kind='message' AND json_extract(e.payload,'$.author')='user'
                      AND COALESCE(json_type(e.payload,'$.internal'),'null')<>'true')
-                 OR (e.kind='turn_finished' AND t.id IS NOT NULL)
+                 OR (e.kind IN ('turn_queued','turn_started','turn_finished') AND t.id IS NOT NULL)
                  OR (e.kind='session_action_result'
                      AND json_extract(e.payload,'$.action')='continue_work'
                      AND json_type(e.payload,'$.result') IS NOT NULL)
@@ -140,48 +177,98 @@ impl Store {
             crate::lean::COMMENT_ORCHESTRATOR,
         ])?;
         let mut latest = 0;
-        let mut pending = Vec::<(i64, i64)>::new();
+        let mut comment_messages = HashSet::new();
+        let mut pending = Vec::<ContinuationRequest>::new();
+        let mut turns = HashMap::<String, ContinuationTurn>::new();
         let mut continued = false;
+        let mut recorded_request = false;
         while let Some(row) = events.next()? {
             match row.get::<_, String>(1)?.as_str() {
-                "session_completed" => latest = row.get(0)?,
+                "session_completed" => {
+                    latest = row.get(0)?;
+                    comment_messages.clear();
+                }
                 "message" if latest > 0 => {
                     let payload =
                         self.hydrate_event_payload("message", &row.get::<_, String>(2)?)?;
                     let text = payload["text"].as_str().unwrap_or_default();
                     let message = payload["seq"].as_i64().filter(|seq| *seq > 0);
-                    if message.is_some() && text.starts_with(crate::lean::COMMENT_PREFIX) {
+                    if let Some(message) = message
+                        && text.starts_with(crate::lean::COMMENT_PREFIX)
+                    {
+                        comment_messages.insert(message);
                         continue;
                     }
-                    pending.retain(|&(_, origin)| origin == latest);
+                    pending.retain(|request| request.completion == latest);
                     if let Some(message) = message
                         && text == SessionActionKind::ContinueWork.request_text()
                     {
-                        pending.push((message, latest));
+                        pending.push(ContinuationRequest {
+                            message,
+                            completion: latest,
+                        });
                     }
+                }
+                "turn_queued" | "turn_started" => {
+                    use std::collections::hash_map::Entry;
+                    let payload: Value = serde_json::from_str(&row.get::<_, String>(2)?)?;
+                    let members = payload["action_messages"].as_array().map(Vec::as_slice);
+                    let turn = match turns.entry(row.get(3)?) {
+                        Entry::Vacant(entry) => entry.insert(ContinuationTurn {
+                            completion: latest,
+                            requests: Vec::new(),
+                            ambiguous: false,
+                        }),
+                        Entry::Occupied(entry) if members.is_some() => entry.into_mut(),
+                        Entry::Occupied(_) => continue,
+                    };
+                    let upto = row.get(5)?;
+                    let comment_turn = comment_messages.contains(&upto)
+                        || row.get::<_, String>(4)? == crate::lean::COMMENT_ORCHESTRATOR;
+                    turn.capture(&pending, members, comment_turn, upto);
                 }
                 "turn_finished" => {
-                    let upto: i64 = row.get(3)?;
-                    pending.retain(|&(message, _)| message > upto);
+                    let id: String = row.get(3)?;
+                    if let Some(turn) = turns.get(&id) {
+                        pending.retain(|request| {
+                            !turn
+                                .requests
+                                .iter()
+                                .any(|owned| owned.message == request.message)
+                        });
+                    }
                 }
                 "session_action_result" => {
-                    let turnless: bool = row.get(4)?;
-                    let upto: Option<i64> = row.get(3)?;
-                    let mut origins = pending.iter().filter(|&&(message, _)| {
-                        turnless || upto.is_some_and(|upto| message <= upto)
-                    });
-                    let origin = origins.next().copied();
-                    if origins.next().is_some() || (!turnless && origin.is_none()) {
-                        continue;
-                    }
+                    let id: Option<String> = row.get(3)?;
+                    let (requests, fallback) = match id.as_ref() {
+                        None => (pending.as_slice(), latest),
+                        Some(id) => match turns.get(id) {
+                            Some(turn) if !turn.ambiguous => {
+                                (turn.requests.as_slice(), turn.completion)
+                            }
+                            _ => continue,
+                        },
+                    };
+                    let (origin, target) = match requests {
+                        [request] => (Some(*request), request.completion),
+                        [] if id.is_none() => (None, fallback),
+                        [] if fallback == completion
+                            && !recorded_request
+                            && !pending.iter().any(|request| request.completion == fallback) =>
+                        {
+                            (None, fallback)
+                        }
+                        _ => continue,
+                    };
                     let payload: Value = serde_json::from_str(&row.get::<_, String>(2)?)?;
                     let result = serde_json::from_value(payload["result"].clone());
                     if !matches!(result, Ok(SessionActionResult::Queued { .. }))
-                        && let Some((message, _)) = origin
+                        && let Some(origin) = origin
                     {
-                        pending.retain(|&(candidate, _)| candidate != message);
+                        pending.retain(|request| request.message != origin.message);
                     }
-                    if origin.map_or(latest, |(_, origin)| origin) == completion {
+                    if target == completion {
+                        recorded_request |= id.is_none() || origin.is_some();
                         continued = match result {
                             Ok(SessionActionResult::Succeeded { .. }) => true,
                             Ok(SessionActionResult::Queued { message }) => message > 0,
