@@ -292,19 +292,23 @@ fn completion_admission_attributes_tagged_continuation_to_the_turns_captured_car
 
 #[test]
 fn completion_admission_settles_only_action_messages_owned_by_a_finished_turn() {
+    use crate::lean::{COMMENT_ORCHESTRATOR, ORCHESTRATOR};
+
     let temp = tempfile::tempdir().unwrap();
     let store = Store::open(&temp.path().join("core.db")).unwrap();
-    for (role, owns_request, tagged_first) in [
-        (crate::lean::COMMENT_ORCHESTRATOR, false, false),
-        (crate::lean::ORCHESTRATOR, false, true),
-        (crate::lean::COMMENT_ORCHESTRATOR, true, false),
+    for (role, comment_after_completion, recorded_membership, tagged_first, owns_request) in [
+        (COMMENT_ORCHESTRATOR, true, None, false, false),
+        (ORCHESTRATOR, true, None, true, false),
+        (COMMENT_ORCHESTRATOR, false, None, false, true),
+        (COMMENT_ORCHESTRATOR, true, Some(true), false, true),
+        (COMMENT_ORCHESTRATOR, false, Some(false), false, false),
     ] {
         let conversation = store.create_conversation("project").unwrap().id;
         completed(&store, &conversation);
         let action = store
             .add_message(&conversation, "user", ContinueWork.request_text())
             .unwrap();
-        let latest = completed(&store, &conversation);
+        let latest = comment_after_completion.then(|| completed(&store, &conversation));
         let comment = store
             .add_message(
                 &conversation,
@@ -312,6 +316,7 @@ fn completion_admission_settles_only_action_messages_owned_by_a_finished_turn() 
                 "[user comment #1 on plan] Please continue",
             )
             .unwrap();
+        let latest = latest.unwrap_or_else(|| completed(&store, &conversation));
         let turn = store
             .start_turn(&conversation, role, "fixture", comment.seq, None)
             .unwrap();
@@ -324,11 +329,11 @@ fn completion_admission_settles_only_action_messages_owned_by_a_finished_turn() 
                 )
                 .unwrap();
         }
-        let queued = if owns_request {
-            json!({"role": role, "action_messages": [action.seq]})
-        } else {
-            json!({"role": role})
-        };
+        let mut queued = json!({"role": role});
+        if let Some(includes_request) = recorded_membership {
+            let members: Vec<_> = includes_request.then_some(action.seq).into_iter().collect();
+            queued["action_messages"] = json!(members);
+        }
         store
             .append_event(&conversation, Some(&turn.id), None, "turn_queued", &queued)
             .unwrap();
