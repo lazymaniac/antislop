@@ -249,19 +249,6 @@ mod tests {
         assert!(stopped.load(Ordering::SeqCst));
         assert_eq!(app.native_views[&key].identity, "new:1");
         assert!(!app.navigation.presentation().native_input);
-        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
-        terminal.draw(|frame| app.draw(frame)).unwrap();
-        let screen = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
-        assert!(
-            screen.contains("worker") && screen.contains("round 1"),
-            "{screen}"
-        );
         // A more recent owner snapshot may supersede the older task snapshot.
         app.workbench_sessions_after = 20;
         app.workbench_sessions[0].session_id = Some("newer".into());
@@ -287,6 +274,7 @@ mod tests {
         app.navigation.screen = crate::lean::tui::Screen::Workbench;
         app.navigation.target = WorkbenchTarget::Session;
         app.navigation.update_presentation(|presentation| {
+            presentation.tab = WorkbenchTab::Pty;
             presentation.terminal_owner = Some("worker:t1".into());
             presentation.pinned = true;
         });
@@ -326,7 +314,10 @@ mod tests {
         app.details = Some(details);
         let (commands, _received) = mpsc::sync_channel(8);
         let view = View {
-            state: Arc::new(std::sync::Mutex::new(Snapshot::default())),
+            state: Arc::new(std::sync::Mutex::new(Snapshot {
+                screen: Some(screen("pinned worker output")),
+                error: None,
+            })),
             commands,
             stop: Arc::new(AtomicBool::new(false)),
             dimensions: (40, 10),
@@ -345,7 +336,7 @@ mod tests {
         );
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        let header = terminal
+        let output = terminal
             .backend()
             .buffer()
             .content
@@ -353,7 +344,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert_eq!(app.workbench_terminal_owner(), "worker:t1");
-        assert!(header.contains("worker"), "{header}");
+        assert!(output.contains("pinned worker output"), "{output}");
         assert!(app.navigation.presentation().pinned);
     }
     #[test]

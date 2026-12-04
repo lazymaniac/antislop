@@ -92,7 +92,8 @@ mod tests {
                 }
                 let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
                 terminal.draw(|frame| app.draw(frame)).unwrap();
-                assert_eq!(app.selected, ORCHESTRATOR);
+                assert_eq!(app.selected, "worker:t1");
+                app.selected = ORCHESTRATOR.into();
                 app.key(event::KeyEvent::new(
                     KeyCode::F(5),
                     event::KeyModifiers::NONE,
@@ -601,6 +602,8 @@ mod tests {
             .draw(|frame| app.draw_with_theme(frame, &theme))
             .unwrap();
         let areas = app.workbench_areas;
+        assert_eq!(areas.header.height, 1);
+        assert_eq!(areas.content.y, areas.header.bottom());
         assert_eq!(areas.list.width, 30);
         assert_eq!(areas.content.x, 35);
         assert!(areas.terminal.is_empty());

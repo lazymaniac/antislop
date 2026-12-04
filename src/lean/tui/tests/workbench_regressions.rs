@@ -335,11 +335,72 @@ fn graph_enter_follows_options_and_review_then_defaults_to_worker() {
         app.select_node("worker:build".into());
         app.key(key_press(KeyCode::Enter));
         assert_eq!(app.details.as_ref().unwrap().key, expected);
+        assert_eq!(app.selected, "worker:build");
         assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Summary);
         assert_eq!(app.workbench_terminal_owner(), expected);
         app.key(key_press(KeyCode::Esc));
         assert_eq!(app.navigation.screen, Screen::Graph);
     }
+}
+
+#[test]
+fn selecting_tasks_in_workbench_moves_and_reveals_the_graph_selection() {
+    let mut app = test_app();
+    app.view.tasks = vec![
+        view::TaskRow {
+            id: "t1".into(),
+            title: "First task".into(),
+            ..Default::default()
+        },
+        view::TaskRow {
+            id: "t2".into(),
+            title: "Keyboard task".into(),
+            ..Default::default()
+        },
+        view::TaskRow {
+            id: "t3".into(),
+            title: "Mouse task".into(),
+            reviewer_summary: Some("Review".into()),
+            ..Default::default()
+        },
+    ];
+    app.set_graph_filter(Some("First task".into()));
+    app.select_node("worker:t1".into());
+    app.open_details("worker:t1".into());
+    app.key(event::KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    assert_eq!(app.selected, "worker:t2");
+
+    let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let area = app.workbench_areas.list;
+    let rows = workbench::sidebar(&app.view);
+    let start = workbench::visible_start(&rows, &app.navigation.target, area.height);
+    let reviewer = rows[start..]
+        .iter()
+        .take(usize::from(area.height))
+        .position(|row| row.stage && row.key == "reviewer:t3")
+        .unwrap() as u16;
+    app.mouse(event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: area.x,
+        row: area.y + reviewer,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert_eq!(app.selected, "worker:t3");
+    assert_eq!(app.selected_work_stage().as_deref(), Some("reviewer:t3"));
+    app.key(key_press(KeyCode::Esc));
+    assert_eq!(app.navigation.screen, Screen::Graph);
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    assert_eq!(app.selected, "worker:t3");
+    assert_eq!(app.graph_revealed.as_deref(), Some("worker:t3"));
+    assert!(terminal_text(&terminal).contains("Mouse task"));
+    assert_eq!(app.graph_scope.query.as_deref(), Some("First task"));
+    assert!(app.graph_for_key().node("worker:t3").unwrap().visible);
+
+    app.open_details("reviewer:t2".into());
+    assert_eq!(app.selected, "worker:t2", "reviewer has not started yet");
+    app.open_details("conversation".into());
+    assert_eq!(app.selected, "worker:t2");
 }
 
 #[test]

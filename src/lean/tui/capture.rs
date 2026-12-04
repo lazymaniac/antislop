@@ -1823,7 +1823,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "plan-history-loading" => "loading",
         "plan-history-error" => "Fixture history read failed",
         "summary-empty" => "No task description is available",
-        "shell-session-empty" => "Session",
+        "shell-session-empty" => "No work description is available",
         "workbench-tab-conversation" if geometry.height <= 12 => "Capture result report verified",
         "workbench-tab-conversation" => "Capture dialogue t1",
         "conversation-no-history" => "No retained conversation history",
@@ -2391,18 +2391,10 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
         && record["na_reason"].is_null()
     {
         assert!(
-            record["workbench_header"].as_str().is_some_and(|header| {
-                if width >= 100 {
-                    header.contains("Workbench /")
-                } else {
-                    header.contains(if fixture.id == "new-session-composer" {
-                        "Message"
-                    } else {
-                        "Content"
-                    })
-                }
-            }),
-            "{} did not render the Workbench D3 header",
+            record["workbench_header"]
+                .as_str()
+                .is_some_and(|header| header.starts_with("> antislop")),
+            "{} did not render the Workbench session header",
             fixture.id
         );
     }

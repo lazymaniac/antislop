@@ -209,9 +209,8 @@ pub(in crate::lean::tui) fn areas_with_footer(
         },
         u16::from(viewport.height >= 30),
     );
-    let spacious = viewport.height >= 40;
     let [header, body, footer] = Layout::vertical([
-        Constraint::Length(if spacious { 4 } else { 2 }),
+        Constraint::Length(1),
         Constraint::Min(0),
         Constraint::Length(footer_height),
     ])
@@ -464,7 +463,7 @@ mod tests {
         presentation.zoomed = true;
         let zoom = areas(viewport, &presentation, NavigationFocus::WorkbenchTerminal);
         assert!(zoom.content.is_empty());
-        assert_eq!(zoom.terminal.height, 31);
+        assert_eq!(zoom.terminal.height, 34);
         assert_eq!(presentation.terminal_percent, before);
     }
 

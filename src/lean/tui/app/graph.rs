@@ -1,3 +1,4 @@
+use super::super::work_units::{StageId, WorkSelection, WorkUnit, WorkUnits};
 use super::super::*;
 
 impl App {
@@ -146,16 +147,39 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn select_work_stage(&mut self, key: String) {
-        use super::super::work_units::{StageId, WorkSelection, WorkUnits};
         let work = WorkUnits::new(&self.view);
         if let Some(unit) = work.for_stage(&key) {
-            self.selected = unit.card.clone();
-            let stage = StageId(key);
-            self.navigation.work_selection = Some(WorkSelection {
-                unit: unit.id.clone(),
-                stage: Some(stage),
-            });
+            self.select_unit_stage(unit, Some(StageId(key)));
         }
+    }
+
+    pub(in crate::lean::tui) fn follow_workbench_task(&mut self, key: &str) {
+        let key = self.view.agent_key(key);
+        let Some((task, _)) = crate::lean::task_role(&key) else {
+            return;
+        };
+        let work = WorkUnits::new(&self.view);
+        let Some(unit) = work
+            .for_stage(&key)
+            // A reviewer can be opened before it has appeared in the graph.
+            .or_else(|| work.for_stage(&format!("worker:{task}")))
+        else {
+            return;
+        };
+        let stage = unit.stages.iter().find(|stage| stage.id.0 == key);
+        self.select_unit_stage(unit, stage.map(|stage| stage.id.clone()));
+        self.graph_revealed = None;
+        self.graph_visibility_exception = (self.graph_scope.is_filtered()
+            || self.graph_scope.query.is_some())
+        .then(|| self.selected.clone());
+    }
+
+    fn select_unit_stage(&mut self, unit: &WorkUnit, stage: Option<StageId>) {
+        self.selected = unit.card.clone();
+        self.navigation.work_selection = Some(WorkSelection {
+            unit: unit.id.clone(),
+            stage,
+        });
     }
 }
 

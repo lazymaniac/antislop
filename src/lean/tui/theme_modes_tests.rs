@@ -277,6 +277,11 @@ fn actual_draw_mode_child() {
     } else {
         "implementation · round 0"
     }));
+    assert!(sidebar.contains(&format!(
+        "{} {} Worker",
+        theme.glyphs().to,
+        theme.status_glyph(graph::health(&workbench.view, "worker:t1").name()),
+    )));
     for kind in [
         Kind::Agents,
         Kind::Recipients,

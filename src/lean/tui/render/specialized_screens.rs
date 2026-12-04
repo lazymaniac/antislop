@@ -66,13 +66,6 @@ fn draw_workbench(
     let presentation = app.navigation.presentation();
     let terminal_owner = app.workbench_terminal_owner();
     let terminal_view_role = app.workbench_terminal_view_role();
-    let terminal_round = workbench_terminal_round(
-        &app.workbench_sessions,
-        app.workbench_sessions_after,
-        app.details.as_ref(),
-        &presentation,
-        &terminal_owner,
-    );
     let historical_terminal = historical_workbench_terminal(app.details.as_ref(), &terminal_owner);
     let historical_diff = app.historical_diff_selected();
     let areas = super::super::workbench::areas_with_footer(
@@ -82,15 +75,15 @@ fn draw_workbench(
         super::direction::footer_height(app, frame.area(), head),
     );
     app.workbench_areas = areas;
-    draw_workbench_chrome(
-        frame,
-        areas,
-        app,
-        &presentation,
-        &terminal_owner,
-        terminal_round,
-        theme,
-    );
+    super::chrome::brand(frame, areas.header, app, theme);
+    if !areas.separator.is_empty() {
+        frame.render_widget(
+            Paragraph::new(if theme.ascii { "..." } else { "⋯" })
+                .alignment(Alignment::Center)
+                .style(theme.faint()),
+            areas.separator,
+        );
+    }
     // The dock's own rows belong where the footer was just sized: the queue
     // head takes them while a decision waits, and the shell's keys keep the row
     // below when none does.
@@ -224,99 +217,6 @@ fn draw_workbench(
     true
 }
 
-fn draw_workbench_chrome(
-    frame: &mut Frame,
-    areas: super::super::workbench::WorkbenchAreas,
-    app: &mut App,
-    presentation: &WorkbenchPresentation,
-    terminal_owner: &str,
-    terminal_round: Option<u64>,
-    theme: &Theme,
-) {
-    let role = terminal_owner.split(':').next().unwrap_or(terminal_owner);
-    let state = if presentation.native_input {
-        "native input"
-    } else {
-        "preview"
-    };
-    super::chrome::brand(frame, areas.header, app, theme);
-    let context = theme.chrome(&format!(
-        "{role} {state} · round {} · {}",
-        terminal_round.map_or_else(|| "—".into(), |round| round.to_string()),
-        if presentation.pinned {
-            "pinned"
-        } else {
-            "following"
-        },
-    ));
-    let task = app
-        .details
-        .as_ref()
-        .and_then(|details| details.task_id())
-        .and_then(|id| app.view.tasks.iter().find(|task| task.id == id));
-    let title = task.map_or("Session", |task| task.title.as_str());
-    let pane = match app.navigation.focus {
-        NavigationFocus::WorkbenchList => "Agents",
-        NavigationFocus::WorkbenchTerminal => "Terminal",
-        NavigationFocus::Composer => "Message",
-        _ => "Content",
-    };
-    let y = areas.header.y + if areas.header.height >= 4 { 2 } else { 1 };
-    let context_width = if areas.header.width >= 80 {
-        (unicode_width::UnicodeWidthStr::width(context.as_str()) as u16).min(areas.header.width / 2)
-    } else {
-        0
-    };
-    let title_width = areas
-        .header
-        .width
-        .saturating_sub(context_width + u16::from(context_width > 0) * 6 + 18);
-    let heading = if areas.header.width < 80 {
-        format!("{pane} · {}", theme.clean(title))
-    } else {
-        format!("{pane} · Workbench / {}", theme.clean(title))
-    };
-    frame.render_widget(
-        Paragraph::new(theme.fit(&theme.chrome(&heading), usize::from(title_width)))
-            .style(theme.text()),
-        Rect::new(areas.header.x, y, title_width, 1),
-    );
-    if context_width > 0 {
-        frame.render_widget(
-            Paragraph::new(theme.fit(&context, usize::from(context_width))).style(theme.dim()),
-            Rect::new(
-                areas.header.right() - context_width - 21,
-                y,
-                context_width,
-                1,
-            ),
-        );
-    }
-    super::chrome::keybar(
-        app,
-        frame,
-        Rect::new(
-            areas.header.right().saturating_sub(18).max(areas.header.x),
-            y,
-            areas.header.width.min(18),
-            1,
-        ),
-        &[
-            ("Tasks", KeyCode::Char('b'), KeyModifiers::CONTROL),
-            ("Pane", KeyCode::Tab, KeyModifiers::NONE),
-        ],
-        theme,
-    );
-    if !areas.separator.is_empty() {
-        frame.render_widget(
-            Paragraph::new(if theme.ascii { "..." } else { "⋯" })
-                .alignment(Alignment::Center)
-                .style(theme.faint()),
-            areas.separator,
-        );
-    }
-}
-
 /// The Workbench's dock: the queue head's rows fill the footer the shell just
 /// sized, and the shell's own keys take its last row whenever no decision
 /// needs the space. The graph surface does the same from [`App::draw_footer`].
@@ -340,6 +240,7 @@ fn draw_workbench_dock(
         frame,
         keys,
         &[
+            ("ctrl b tasks", KeyCode::Char('b'), KeyModifiers::CONTROL),
             ("shift ← tabs", KeyCode::Left, KeyModifiers::SHIFT),
             ("shift →", KeyCode::Right, KeyModifiers::SHIFT),
             ("tab panes", KeyCode::Tab, KeyModifiers::NONE),
@@ -352,32 +253,6 @@ fn draw_workbench_dock(
         ],
         theme,
     );
-}
-
-fn workbench_terminal_round(
-    sessions: &[crate::lean::store::SessionInfo],
-    sessions_after: u64,
-    details: Option<&super::super::Details>,
-    presentation: &WorkbenchPresentation,
-    owner: &str,
-) -> Option<u64> {
-    let matching_details = details.filter(|details| details_match_terminal_owner(details, owner));
-    matching_details
-        .and_then(|details| details.selected_round)
-        .or_else(|| {
-            matching_details
-                .filter(|details| details.fetched_events >= sessions_after)
-                .and_then(|details| details.task.as_ref()?.get("round")?.as_u64())
-        })
-        .or_else(|| {
-            sessions
-                .iter()
-                .filter(|session| session.role == owner)
-                .count()
-                .checked_sub(1)
-                .map(|index| index as u64)
-        })
-        .or(presentation.round.filter(|_| matching_details.is_some()))
 }
 
 fn historical_workbench_terminal(details: Option<&super::super::Details>, owner: &str) -> bool {
@@ -475,8 +350,9 @@ fn draw_workbench_list(
             } else {
                 health.name()
             };
+            let marker = if current { theme.glyphs().to } else { " " };
             let left = format!(
-                "  {} {}",
+                "{marker} {} {}",
                 theme.status_glyph(health.name()),
                 row.label.trim_start()
             );

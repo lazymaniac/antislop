@@ -430,6 +430,7 @@ impl App {
         }
         self.navigation.screen = Screen::Workbench;
         self.navigation.target = target;
+        self.follow_workbench_task(&key);
         if !target_initialized {
             let tab = super::super::super::workbench::default_tab(&key, false);
             self.navigation.update_presentation(|presentation| {

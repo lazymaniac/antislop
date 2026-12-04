@@ -148,7 +148,7 @@ impl App {
     pub(in crate::lean::tui) fn graph_for_key(&self) -> Graph {
         Graph::new_with_expanded(
             &self.view,
-            &self.graph_scope,
+            &self.graph_scope_with_exception(),
             &self.graph_collapsed,
             self.graph_grouping,
             self.graph_viewport,

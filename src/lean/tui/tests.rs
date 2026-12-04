@@ -443,7 +443,6 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
         );
         assert_eq!(app.navigation.presentation().round, Some(1));
         assert_eq!(app.workbench_terminal_owner(), "worker:t1");
-        assert!(terminal_text(&terminal).contains("round 1"));
         assert_eq!(app.details.as_ref().unwrap().key, "worker:t1");
         if matches!(tab, WorkbenchTab::Summary | WorkbenchTab::Conversation) {
             assert_eq!(app.details.as_ref().unwrap().available_rounds, vec![1, 2]);
@@ -1870,7 +1869,7 @@ fn rendered_workbench_tabs_are_clickable_and_leave_native_input() {
 }
 
 #[test]
-fn compact_workbench_tab_navigation_reveals_content_and_names_the_focused_pane() {
+fn compact_workbench_tab_navigation_reveals_and_focuses_content() {
     let mut app = test_app();
     app.open_details("conversation".into());
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -1879,7 +1878,7 @@ fn compact_workbench_tab_navigation_reveals_content_and_names_the_focused_pane()
     app.key(key_press(KeyCode::Tab));
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert_eq!(app.workbench_areas.content.height, 3);
-    assert!(terminal_text(&terminal).contains("Terminal"));
+    assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchTerminal);
     app.key(event::KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert_eq!(
@@ -1887,7 +1886,7 @@ fn compact_workbench_tab_navigation_reveals_content_and_names_the_focused_pane()
         WorkbenchTab::Conversation
     );
     assert!(!app.workbench_areas.content.is_empty());
-    assert!(terminal_text(&terminal).contains("Content"));
+    assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchContent);
     assert!(
         !app.workbench_tabs.is_empty(),
         "session history retains its tab strip"
@@ -1934,6 +1933,7 @@ fn phone_controls_open_inspector_and_full_width_session_tasks() {
             })
             .unwrap()
             .0;
+        assert_eq!(hit.y + 1, app.workbench_areas.footer.bottom());
         app.mouse(event::MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: hit.x,
@@ -5698,8 +5698,17 @@ fn sidebar_scroll_click_and_refresh_preserve_stage_order() {
         for x in area.x..area.right() {
             assert_eq!(Some(buffer[(x, y)].bg), fill.bg, "sidebar row {row:?}");
         }
-        if row.stage && row.key == "reviewer:t19" {
-            assert_eq!(Some(buffer[(area.x + 2, y)].fg), theme.accent().fg);
+        if row.stage {
+            let active = row.key == "reviewer:t19";
+            let marker = if active { theme.glyphs().to } else { " " };
+            assert_eq!(buffer[(area.x, y)].symbol(), marker, "{row:?}");
+            assert_eq!(
+                buffer[(area.x + 2, y)].symbol(),
+                theme.status_glyph(graph::health(&app.view, &row.key).name())
+            );
+            if active {
+                assert_eq!(Some(buffer[(area.x + 2, y)].fg), theme.accent().fg);
+            }
         }
     }
     let (offset, expected) = rows
@@ -5722,7 +5731,13 @@ fn sidebar_scroll_click_and_refresh_preserve_stage_order() {
     app.view.tasks[19].title = "Changed title".into();
     app.view.tasks[19].round = 7;
     app.view.tasks[19].kind = "research".into();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal
+        .draw(|frame| app.draw_with_theme(frame, &theme))
+        .unwrap();
+    assert_eq!(
+        terminal.backend().buffer()[(area.x, area.y + offset as u16)].symbol(),
+        theme.glyphs().to
+    );
     let text = terminal_text(&terminal);
     assert!(text.contains("Changed title"));
     assert!(text.contains("round 7"));
