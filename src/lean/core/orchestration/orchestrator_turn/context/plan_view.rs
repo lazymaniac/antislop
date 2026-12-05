@@ -1,5 +1,5 @@
 use super::super::*;
-use crate::lean::prompts;
+use crate::lean::core::orchestration::planning_context::plan_snapshot;
 
 pub(super) struct PlanView {
     pub workflow: store::Workflow,
@@ -9,92 +9,16 @@ pub(super) struct PlanView {
 
 pub(super) fn load(core: &Core, conversation: &str) -> Result<PlanView> {
     let workflow = core.store.workflow(conversation)?;
-    if workflow.planning() {
-        announce_planning(core, conversation)?;
-    }
-
-    let graph = editable_plan(core, conversation)?;
-    record_revision_view(core, conversation, &graph)?;
-    let graph_json = graph_json(core, &graph)?;
+    let graph = match core.store.accepted_plan(conversation)? {
+        Some(plan) => core.store.plan(&plan)?,
+        None => core.store.latest_plan(conversation)?,
+    };
+    let graph_json = plan_snapshot(core, &graph, None)?;
     Ok(PlanView {
         workflow,
         graph,
         graph_json,
     })
-}
-
-/// The plan `revise_plan` edits: the accepted one, which keeps running while
-/// a replacement draft is drafted, sent back or awaits the user. Before any
-/// plan is accepted, the latest draft.
-fn editable_plan(core: &Core, conversation: &str) -> Result<Vec<Task>> {
-    match core.store.accepted_plan(conversation)? {
-        Some(plan) => core.store.plan(&plan),
-        None => core.store.latest_plan(conversation),
-    }
-}
-
-fn announce_planning(core: &Core, conversation: &str) -> Result<()> {
-    core.store.append_event(
-        conversation,
-        None,
-        None,
-        "planning_progress",
-        &json!({"text":"Working on the plan draft"}),
-    )?;
-    Ok(())
-}
-
-fn record_revision_view(core: &Core, conversation: &str, graph: &[Task]) -> Result<()> {
-    let view = graph
-        .first()
-        .map(|task| {
-            Ok::<_, Error>((
-                task.plan_id.clone(),
-                core.store.plan_revision(&task.plan_id)?,
-            ))
-        })
-        .transpose()?;
-    core.revisions
-        .views
-        .lock()
-        .expect("revision views mutex")
-        .insert(conversation.into(), view);
-    Ok(())
-}
-
-fn graph_json(core: &Core, graph: &[Task]) -> Result<String> {
-    let base_revision = graph
-        .first()
-        .map(|task| core.store.plan_revision(&task.plan_id))
-        .transpose()?;
-    let checkpoints = graph
-        .first()
-        .map(|task| {
-            let conversation = core.store.plan_conversation(&task.plan_id)?;
-            core.store
-                .unfinished_checkpoints(&conversation, &task.plan_id)
-        })
-        .transpose()?
-        .unwrap_or_default();
-    let states = graph.iter().map(|task| {
-        let waiting_request = task.feedback.as_ref().and_then(|feedback| feedback["waiting_request"].as_str());
-        let recovery = if task.status == status::WAITING && let Some(request) = waiting_request {
-            let conversation = core.store.plan_conversation(&task.plan_id)?;
-            core.store.agent_answer_recovery(&conversation, request)?
-        } else {
-            None
-        };
-        Ok::<_, Error>(json!({
-        "task":task.spec["id"], "summary":task.spec["summary"].as_str().or(task.spec["title"].as_str()), "depends_on":task.spec["depends_on"], "runtime_id":task.id, "status":task.status, "round":task.round, "input_generation":task.input_generation, "deferred":task.spec["deferred"] == true,
-        "reason":task.current_reason().map(|text| tasks::bound(text, 2000)),
-        "waiting_request":waiting_request,"answer_recovery":recovery,
-    }))}).collect::<Result<Vec<_>>>()?;
-    Ok(crate::lean::prompt_context::untrusted(
-        prompts::CURRENT_PLAN_INDEX_LABEL,
-        &crate::lean::prompt_context::markdown(
-            &json!({"plan":graph.first().map(|task|&task.plan_id),"base_revision":base_revision,"task_states":states,"unfinished_checkpoints":checkpoints}),
-        ),
-    ))
 }
 
 #[cfg(test)]

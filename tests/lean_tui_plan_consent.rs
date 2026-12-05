@@ -1119,7 +1119,9 @@ fn fake_cli(root: &Path, name: &str) -> PathBuf {
         r####"#!/usr/bin/env python3
 import json, sys
 prompt = sys.argv[-1]
-if "Address each new user comment" in prompt:
+if "Role: planner" not in prompt:
+    answer = "Assessment complete."
+elif "Address each new user comment about the plan" in prompt:
     answer = "revision checked\n```plan\n{\"tasks\":[{\"id\":\"storage\",\"title\":\"Storage\",\"goal\":\"Assess storage\",\"change_kind\":\"none\",\"kind\":\"analysis\",\"acceptance_criteria\":[{\"id\":\"C1\",\"text\":\"Evidence is recorded\"}]}]}\n```"
 else:
     answer = "draft\n```plan\n{\"tasks\":[{\"id\":\"storage\",\"title\":\"Storage\",\"goal\":\"Assess storage\",\"change_kind\":\"none\",\"kind\":\"analysis\",\"acceptance_criteria\":[{\"id\":\"C1\",\"text\":\"Evidence is recorded\"}]}]}\n```"

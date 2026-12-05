@@ -143,10 +143,7 @@ impl Core {
         turn: &str,
         args: &Value,
     ) -> Result<Value> {
-        require(
-            ORCHESTRATION_ROLES.contains(&role),
-            "only the orchestrator and the planner submit plans",
-        )?;
+        require(role == PLANNER, "only the Planner can submit a plan")?;
         require(
             !self.store.workflow(conversation)?.interviewing(),
             "the requirements interview is still open; finish it with the requirements summary before submitting a plan",
@@ -189,9 +186,7 @@ impl Core {
             )?;
         }
         self.check_submitted_plan(conversation, tasks, &keep, team)?;
-        if role == PLANNER {
-            self.require_planning_inputs(conversation, turn)?;
-        }
+        self.require_planning_inputs(conversation, turn)?;
         if saved_origin.is_none() {
             self.store.select_planned_team(conversation, team, reason)?;
         }
@@ -206,10 +201,14 @@ impl Core {
         tool: &str,
         args: &Value,
     ) -> Result<Value> {
-        require(
-            matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR),
-            "only the orchestrator may revise the plan",
-        )?;
+        if tool == "request_replan" {
+            require(
+                matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR),
+                "only the orchestrator can hand off a planning request",
+            )?;
+        } else {
+            require(role == PLANNER, "only the Planner can revise the plan")?;
+        }
         if tool == "preview_plan_revision" {
             let (_, revision) = self.prepare_plan_revision(conversation, args)?;
             let baseline = self.store.plan(&revision.plan)?;
@@ -244,7 +243,7 @@ impl Core {
         args: &Value,
     ) -> Result<Value> {
         let (request_key, revision) = self.prepare_plan_revision(conversation, args)?;
-        self.submit_revision(conversation, &request_key, revision)
+        self.submit_revision(conversation, &request_key, revision, true)
     }
 
     fn prepare_plan_revision(
@@ -288,9 +287,18 @@ impl Core {
     }
 
     fn revision_view(&self, conversation: &str) -> Result<(String, i64)> {
-        self.revisions.view(conversation).ok_or_else(|| {
-            Error::Invalid("there is no plan to revise; submit a new plan with submit_plan".into())
-        })
+        let Some((plan, base_revision)) = self.revisions.view(conversation) else {
+            return Err(Error::Invalid(
+                "there is no accepted plan bound to this turn; draft a plan with submit_plan"
+                    .into(),
+            ));
+        };
+        require(
+            self.store.accepted_plan(conversation)?.as_deref() == Some(&plan)
+                && self.store.plan_revision(&plan)? == base_revision,
+            "the accepted plan changed since this turn was prepared",
+        )?;
+        Ok((plan, base_revision))
     }
 
     fn create_session_pr(&self, conversation: &str) -> Result<Value> {

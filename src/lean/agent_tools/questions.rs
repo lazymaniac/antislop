@@ -156,9 +156,6 @@ impl Core {
         tool: &str,
         args: &Value,
     ) -> Result<Value> {
-        if tool == "finish_turn" && matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
-            self.require_plan_correction(conversation, turn)?;
-        }
         if tool == "finish_turn" && role == PLANNER {
             self.require_refused_plan(conversation, turn)?;
         }
@@ -173,18 +170,22 @@ impl Core {
         tool: &str,
         args: &Value,
     ) -> Result<Value> {
+        let interviewing = self.store.workflow(conversation)?.interviewing();
+        let orchestrator = matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR);
         require(
-            matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR),
             if tool == "ask_user" {
-                "only the orchestrator asks the user"
+                (role == PLANNER && !interviewing) || orchestrator
             } else {
-                "only the orchestrator summarizes requirements"
+                orchestrator && interviewing
             },
+            "the tool is unavailable for this role or phase",
         )?;
-        require(
-            self.store.workflow(conversation)?.interviewing() || tool == "ask_user",
-            "the requirements interview is closed; answer with finish_turn or submit a plan",
-        )?;
-        self.record_result(turn, turn_result::tool_result(tool, args)?)
+        let mut result = turn_result::tool_result(tool, args)?;
+        if role == PLANNER
+            && let TurnResult::Question { question } = &mut result
+        {
+            question.id = format!("{PLANNER_DECISION_PREFIX}{turn}-{}", question.id);
+        }
+        self.record_result(turn, result)
     }
 }

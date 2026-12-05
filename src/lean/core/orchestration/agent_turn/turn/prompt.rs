@@ -31,22 +31,32 @@ pub(super) fn prepare_prompt(
         },
     };
     let mut context = PromptContext::default();
-    context.section(
-        prompts::CURRENT_TURN_LABEL,
-        format!(
-            prompts::template!(CURRENT_TURN),
-            task_role(&state.role).map_or_else(
-                || format!(prompts::template!(ROLE), state.role),
-                |(_, reviewer)| format!(
-                    prompts::template!(TASK_ROLE),
-                    if reviewer { "reviewer" } else { "worker" }
-                )
+    let orchestrator = matches!(state.role.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR);
+    if orchestrator {
+        if !core.store.workflow(state.conversation)?.interviewing() {
+            context.section(
+                prompts::ROLE_POLICY_LABEL,
+                prompts::ORCHESTRATOR_EXECUTION_RULES,
+            );
+        }
+    } else {
+        context.section(
+            prompts::CURRENT_TURN_LABEL,
+            format!(
+                prompts::template!(CURRENT_TURN),
+                task_role(&state.role).map_or_else(
+                    || format!(prompts::template!(ROLE), state.role),
+                    |(_, reviewer)| format!(
+                        prompts::template!(TASK_ROLE),
+                        if reviewer { "reviewer" } else { "worker" }
+                    )
+                ),
+                session.start,
+                session.continuation
             ),
-            session.start,
-            session.continuation
-        ),
-    );
-    context.section(prompts::ROLE_POLICY_LABEL, execution_policy(&state.role));
+        );
+        context.section(prompts::ROLE_POLICY_LABEL, execution_policy(&state.role));
+    }
     if task_role(&state.role).is_some() && core.config_snapshot().policy.single_agent {
         context.section(prompts::EXECUTION_MODE_LABEL, prompts::SINGLE_AGENT_POLICY);
     }
@@ -109,9 +119,7 @@ fn execution_policy(role: &str) -> String {
         || role.starts_with("code-review:")
     {
         tasks::READ_ONLY_REVIEW
-    } else if role.starts_with("planning-")
-        || matches!(role, "planner" | "orchestrator" | "comment-orchestrator")
-    {
+    } else if role.starts_with("planning-") || role == PLANNER {
         prompts::COORDINATOR_EXECUTION_RULES
     } else {
         prompts::WORKER_EXECUTION_RULES

@@ -21,7 +21,7 @@ impl Core {
         *current = Arc::new(config);
     }
 
-    /// Records the message at once; the orchestrator answers in the background.
+    /// Records the message at once and schedules the appropriate role.
     pub fn send(self: &Arc<Self>, conversation: &str, text: &str) -> Result<Message> {
         crate::lean::record_message_and_wake(self, conversation, text, &[], || {
             let project = PathBuf::from(self.store.conversation(conversation)?.project);

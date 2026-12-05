@@ -1,4 +1,4 @@
-//! Structured questions from the read-only orchestrator. Answers remain user
+//! Structured questions from the Orchestrator and Planner. Answers remain user
 //! messages, so the same transcript and requirements sources cover both UIs.
 use crate::{Result, require};
 use serde::{Deserialize, Serialize};

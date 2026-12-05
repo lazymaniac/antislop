@@ -270,7 +270,6 @@ mod role_tests {
                 "current_turn",
                 "ask_user",
                 "submit_requirements",
-                "submit_plan",
                 "read_dependency_result", "read_planning_result",
                 "read_plan_context",
                 "read_task_contract",
@@ -281,12 +280,9 @@ mod role_tests {
                 "decide_approval",
                 "retry_task",
                 "resume_task",
-                "revise_plan",
-                "preview_plan_revision",
                 "request_replan",
                 "create_session_pr",
                 "merge_session_with_main",
-                "inspect_plan_witness",
                 "read_turn_input",
                 "prepare_validation", "complete_validation", "invalidate_validation", "read_validations",
             ]
@@ -299,7 +295,7 @@ mod role_tests {
         assert!(merge["description"].as_str().unwrap().contains("session_action_result"));
         assert_eq!(
             allowed_tools("planner"),
-            vec!["submit_plan", "consult_planning", "read_dependency_result", "read_planning_result", "read_plan_context", "read_audit", "finish_turn", "get_images", "read_evidence", "current_turn", "read_task_contract", "inspect_plan_witness", "read_turn_input", "prepare_validation", "complete_validation", "invalidate_validation", "read_validations"]
+            vec!["submit_plan", "ask_user", "revise_plan", "preview_plan_revision", "consult_planning", "read_dependency_result", "read_planning_result", "read_plan_context", "read_audit", "finish_turn", "get_images", "read_evidence", "current_turn", "read_task_contract", "inspect_plan_witness", "read_turn_input", "prepare_validation", "complete_validation", "invalidate_validation", "read_validations"]
         );
         for reviewer in ["auditor", "plan-reviewer", "code-review:t1"] {
             let mut expected = if reviewer == "auditor" {
@@ -550,8 +546,8 @@ fn result_footer_matches_the_gateway_tool_scope() {
         ("worker:t", crate::config::WorkKind::Analysis, vec!["complete", "report_blocker", "wait_for_answer"]),
         ("worker:t", crate::config::WorkKind::Options, vec!["select", "report_blocker", "wait_for_answer"]),
         ("reviewer:t", crate::config::WorkKind::Analysis, vec!["review", "wait_for_answer"]),
-        ("planner", crate::config::WorkKind::Analysis, vec!["submit_plan", "finish_turn"]),
-        ("orchestrator", crate::config::WorkKind::Analysis, vec!["finish_turn", "ask_user", "submit_requirements", "submit_plan"]),
+        ("planner", crate::config::WorkKind::Analysis, vec!["submit_plan", "ask_user", "finish_turn"]),
+        ("orchestrator", crate::config::WorkKind::Analysis, vec!["finish_turn", "ask_user"]),
         ("auditor", crate::config::WorkKind::Analysis, vec!["review"]),
         ("plan-reviewer", crate::config::WorkKind::Analysis, vec!["review"]),
         ("unknown", crate::config::WorkKind::Analysis, vec!["finish_turn"]),
@@ -559,7 +555,7 @@ fn result_footer_matches_the_gateway_tool_scope() {
         task.kind = kind;
         gateway.set_role(role).unwrap();
         gateway.set_task_contract(task.clone()).unwrap();
-        let footer = gateway.completion_footer(None).unwrap();
+        let footer = gateway.completion_footer(None, || Ok(false)).unwrap();
         let tools = footer.split_once(". Choose").unwrap().0.split('`').skip(1).step_by(2).collect::<Vec<_>>();
         assert_eq!(footer.contains("`read_turn_input`"), gateway.tool_names().contains(&"read_turn_input"));
         assert_eq!(tools, expected, "{role}: {footer}");
@@ -569,6 +565,16 @@ fn result_footer_matches_the_gateway_tool_scope() {
         assert_eq!(footer.contains("call current_turn"), gateway.tool_names().contains(&"current_turn"));
         assert!(footer.contains("recorded=true") && footer.contains("if rejected"));
     }
+    gateway.set_role("orchestrator").unwrap();
+    let interview_footer = gateway.completion_footer(None, || Ok(true)).unwrap();
+    assert!(interview_footer.contains("ask_user"));
+    assert!(interview_footer.contains("submit_requirements"));
+    assert!(!interview_footer.contains("submit_plan"));
+    let planning_footer = gateway.completion_footer(None, || Ok(false)).unwrap();
+    assert!(planning_footer.contains("finish_turn"));
+    assert!(planning_footer.contains("ask_user"));
+    assert!(!planning_footer.contains("submit_plan"));
+    assert!(!planning_footer.contains("submit_requirements"));
 }
 
 #[test]

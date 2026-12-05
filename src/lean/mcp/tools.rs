@@ -12,10 +12,7 @@ fn plain_reviewer(role: &str) -> bool {
 
 pub(crate) fn allowed_tools(role: &str) -> Vec<&'static str> {
     let mut names = role_tools(role);
-    if matches!(
-        role,
-        "orchestrator" | "comment-orchestrator" | "planner" | "plan-reviewer"
-    ) {
+    if matches!(role, "planner" | "plan-reviewer") {
         names.push("inspect_plan_witness");
     }
     if names.contains(&"current_turn") {
@@ -40,6 +37,9 @@ fn role_tools(role: &str) -> Vec<&'static str> {
         "orchestrator" | "comment-orchestrator" => orchestrator_tools(),
         "planner" => vec![
             SUBMIT_PLAN,
+            ASK_USER,
+            "revise_plan",
+            "preview_plan_revision",
             "consult_planning",
             "read_dependency_result",
             "read_planning_result",
@@ -168,7 +168,6 @@ fn orchestrator_tools() -> Vec<&'static str> {
         "current_turn",
         ASK_USER,
         SUBMIT_REQUIREMENTS,
-        SUBMIT_PLAN,
         "read_dependency_result",
         "read_planning_result",
         "read_plan_context",
@@ -180,8 +179,6 @@ fn orchestrator_tools() -> Vec<&'static str> {
         "decide_approval",
         "retry_task",
         "resume_task",
-        "revise_plan",
-        "preview_plan_revision",
         "request_replan",
         "create_session_pr",
         "merge_session_with_main",
@@ -225,9 +222,7 @@ fn tool_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
             json!({"offset":{"type":"integer","minimum":0,"default":0}}),
             vec!["turn"],
         ),
-        "submit_plan" | "revise_plan" | "preview_plan_revision" => {
-            plan_contract(name, orchestrator)
-        }
+        "submit_plan" | "revise_plan" | "preview_plan_revision" => plan_contract(name),
         "answer_agent"
         | "defer_to_user"
         | "decide_approval"
@@ -394,16 +389,14 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
     }
 }
 
-fn plan_contract(name: &str, orchestrator: bool) -> ToolSpec {
+fn plan_contract(name: &str) -> ToolSpec {
     if name == "submit_plan" {
         let mut fields = json!({"document":{"type":"string","description":prompts::PLAN_DOCUMENT_DESCRIPTION},"tasks":{"type":"array","minItems":1,"items":schema::planned_task()},"keep":{"type":"array","items":{"type":"string"},"description":prompts::PLAN_KEPT_TASKS_DESCRIPTION}});
         fields["team"] = json!({"enum": crate::lean::tasks::Team::ALL.map(crate::lean::tasks::Team::name), "description": format!(prompts::template!(PLAN_TEAM_DESCRIPTION), crate::lean::tasks::team_catalog())});
         fields["scope"] = json!({"type":"string","description":prompts::PLAN_SCOPE_DESCRIPTION});
         fields["team_reason"] =
             json!({"type": "string", "description": prompts::PLAN_TEAM_REASON_DESCRIPTION});
-        if orchestrator {
-            fields["addressed"] = schema::addressed();
-        }
+        fields["addressed"] = schema::addressed();
         return (
             prompts::SUBMIT_PLAN_TOOL.into(),
             fields,

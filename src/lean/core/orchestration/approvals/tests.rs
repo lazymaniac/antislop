@@ -96,6 +96,10 @@ fn an_autonomous_approval_goes_to_the_orchestrator_who_may_escalate() {
     // This test supplies the orchestrator's decisions directly. Reserve its
     // activity so wake() cannot also launch an unrelated provider process.
     assert!(core.activity.start_orchestrator(&conversation).is_some());
+    core.store
+        .interview_summary(&conversation, "Inspect", 0)
+        .unwrap();
+    core.store.confirm_scope_for_test(&conversation);
     core.set_approval_mode(&conversation, "autonomous").unwrap();
     let seat = seat(&core, &conversation, "worker:t1");
     let worker = core
@@ -124,8 +128,15 @@ fn an_autonomous_approval_goes_to_the_orchestrator_who_may_escalate() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let message = told.expect("the orchestrator is told");
-    assert_eq!(message.author, "runtime");
-    assert!(message.text.contains("decide_approval"), "{}", message.text);
+    assert_eq!(message.author, crate::lean::ORCHESTRATOR_EVENT);
+    assert!(
+        message
+            .text
+            .contains(&format!("Approval request {request}")),
+        "{}",
+        message.text
+    );
+    assert!(!core.planner_owns_turn(&conversation, message.seq).unwrap());
     core.decide_approval_tool(
         &conversation,
         &json!({"request":request,"choice":"escalate_to_user","explanation":"writes outside the project"}),
@@ -164,12 +175,31 @@ fn an_autonomous_approval_goes_to_the_orchestrator_who_may_escalate() {
 }
 
 #[test]
-fn the_deciding_roles_are_never_left_to_the_orchestrator() {
-    let (_directory, core, conversation) = setup();
-    core.set_approval_mode(&conversation, "autonomous").unwrap();
-    let seat = seat(&core, &conversation, crate::lean::PLANNER);
-    let _done = settle(&core, &seat, dialog(COMMAND), true);
-    assert_eq!(open_request(&core, &conversation).1, "user");
+fn planning_dependencies_and_the_deciding_roles_ask_the_user() {
+    for role in [
+        crate::lean::PLANNER,
+        "planning-research:consultation",
+        crate::lean::PLAN_REVIEWER,
+    ] {
+        let (_directory, core, conversation) = setup();
+        core.store
+            .interview_summary(&conversation, "Inspect", 0)
+            .unwrap();
+        core.store.confirm_scope_for_test(&conversation);
+        core.set_approval_mode(&conversation, "autonomous").unwrap();
+        let seat = seat(&core, &conversation, role);
+        let done = settle(&core, &seat, dialog(COMMAND), true);
+        let (request, decider) = open_request(&core, &conversation);
+        assert_eq!(decider, "user", "{role}");
+        core.answer_approval(&conversation, &request, "4").unwrap();
+        assert_eq!(
+            done.recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .0
+                .unwrap(),
+            Verdict::Choose("4".into())
+        );
+    }
 }
 
 #[test]

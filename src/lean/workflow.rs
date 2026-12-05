@@ -48,7 +48,13 @@ impl Store {
     }
 
     pub fn workflow(&self, conversation: &str) -> Result<Workflow> {
-        self.db()
+        self.find_workflow(conversation)?
+            .ok_or_else(|| crate::Error::Invalid("conversation has no workflow".into()))
+    }
+
+    pub(in crate::lean) fn find_workflow(&self, conversation: &str) -> Result<Option<Workflow>> {
+        Ok(self
+            .db()
             .query_row(
                 "SELECT phase,summary,upto_message FROM session_workflow WHERE conversation_id=?1",
                 [conversation],
@@ -60,8 +66,7 @@ impl Store {
                     })
                 },
             )
-            .optional()?
-            .ok_or_else(|| crate::Error::Invalid("conversation has no workflow".into()))
+            .optional()?)
     }
 
     /// Execution decisions are independent of worker questions and workflow approval.
@@ -103,10 +108,10 @@ impl Store {
     /// The decision put to the user now: the newest one, until an answer
     /// names it. A newer decision supersedes an unanswered older one, which
     /// the interface no longer shows either. `None` when none was ever asked.
-    pub fn open_user_decision(
+    pub(in crate::lean) fn latest_user_decision(
         &self,
         conversation: &str,
-    ) -> Result<Option<Option<crate::lean::interview::Question>>> {
+    ) -> Result<Option<crate::lean::interview::Question>> {
         let latest: Option<String> = self
             .db()
             .query_row(
@@ -115,10 +120,18 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
-        let Some(latest) = latest else {
+        latest
+            .map(|payload| serde_json::from_str(&payload).map_err(crate::Error::from))
+            .transpose()
+    }
+
+    pub fn open_user_decision(
+        &self,
+        conversation: &str,
+    ) -> Result<Option<Option<crate::lean::interview::Question>>> {
+        let Some(question) = self.latest_user_decision(conversation)? else {
             return Ok(None);
         };
-        let question: crate::lean::interview::Question = serde_json::from_str(&latest)?;
         let answer = format!("Interview answer ({})\n", question.id);
         let answered = self
             .messages_by(conversation, "user", 0)?

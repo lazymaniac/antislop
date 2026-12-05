@@ -62,6 +62,7 @@ pub(crate) const TOOLS: &[&str] = &[
     "retry_task",
     "resume_task",
     "revise_plan",
+    "preview_plan_revision",
     "request_replan",
     "merge_session_with_main",
 ];
@@ -174,10 +175,19 @@ impl Gateway {
         &self.shared.token
     }
 
-    /// Use the actual tools/list scope for the native transport footer.
-    pub(crate) fn completion_footer(&self, pi_alias: Option<&str>) -> Result<String> {
-        let state = self.shared.state.lock().map_err(invalid)?;
-        let names = super::tools::scoped_tools(&state);
+    /// Advertise result tools allowed for the role and workflow phase.
+    pub(crate) fn completion_footer(
+        &self,
+        pi_alias: Option<&str>,
+        interviewing: impl FnOnce() -> Result<bool>,
+    ) -> Result<String> {
+        let mut names = {
+            let state = self.shared.state.lock().map_err(invalid)?;
+            super::tools::scoped_tools(&state)
+        };
+        if names.contains(&SUBMIT_REQUIREMENTS) && !interviewing()? {
+            names.retain(|name| *name != SUBMIT_REQUIREMENTS);
+        }
         let prefix = pi_alias.map_or_else(String::new, |alias| format!("mcp__{alias}__"));
         let results = names
             .iter()

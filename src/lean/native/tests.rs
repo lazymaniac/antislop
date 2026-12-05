@@ -11,7 +11,7 @@ fn turn_text_keeps_the_current_turn_and_gateway_completion_scope() {
     let text = turn_text(
         "current",
         body,
-        &gateway.completion_footer(None).unwrap(),
+        &gateway.completion_footer(None, || Ok(false)).unwrap(),
         mcp::SERVER,
     );
     assert!(text.starts_with(body));

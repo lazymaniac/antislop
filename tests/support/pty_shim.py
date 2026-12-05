@@ -532,7 +532,7 @@ def main():
             if result is not None:
                 raise RuntimeError(result)
             continue
-        if "consult_planning" in tools:
+        if "consult_planning" in tools and "Accepted plan snapshot" not in prompt:
             prompt += "\nPlanning findings consumed before drafting:\n" + json.dumps(planning_inputs(turn, prompt))
         done = run_fixture(prompt, turn)
         text, seen = answer_of(done.stdout)

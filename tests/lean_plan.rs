@@ -391,7 +391,7 @@ fn a_plan_comment_gets_an_independent_revision_and_review() {
     );
     let turn = core
         .store
-        .last_turn(&conversation.id, "orchestrator")
+        .last_turn(&conversation.id, "planner")
         .unwrap()
         .unwrap();
     assert_eq!(turn.status, antislop::lean::store::TurnStatus::Done);
@@ -399,7 +399,7 @@ fn a_plan_comment_gets_an_independent_revision_and_review() {
     let revision = calls
         .iter()
         .find(|(binary, prompt)| {
-            binary == "codex" && prompt.contains("Address each new user comment")
+            binary == "codex" && prompt.contains("Address each new user comment about the plan")
         })
         .unwrap();
     assert!(revision.1.contains(&format!("Referenced plan {initial}")));
@@ -415,44 +415,20 @@ fn a_plan_comment_gets_an_independent_revision_and_review() {
 }
 
 #[test]
-fn a_plan_comment_can_request_a_full_replan_with_the_active_turn() {
+fn a_plan_comment_can_request_a_full_replacement_from_the_planner() {
     let dir = tempfile::tempdir().unwrap();
     let (codex, agy) = fake_clis(dir.path());
     let source = std::fs::read_to_string(&codex).unwrap();
-    let branch = r#"elif "request a complete replacement" in prompt:
-    import os, urllib.request, re
-    def gateway(name, arguments):
-        body = {"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{
-            "name":name, "arguments":arguments, "_meta":{"threadId":"orch"}}}
-        request = urllib.request.Request(os.environ["ANTISLOP_MCP_URL"],
-            json.dumps(body).encode(), {"Authorization":"Bearer " + os.environ["ANTISLOP_MCP_TOKEN"],
-            "Content-Type":"application/json"})
-        result = json.loads(urllib.request.urlopen(request, timeout=30).read())["result"]
-        if result.get("isError"):
-            raise RuntimeError(result["content"][0]["text"])
-        return json.loads(result["content"][0]["text"])
-    active = gateway("current_turn", {})
-    assert active["turn"] == os.environ["FIXTURE_TURN"]
-    assert active["role"] == "orchestrator"
-    assert "request_replan" in active["tools"] and "revise_plan" in active["tools"]
-    requested = gateway("request_replan", {"turn":active["turn"],
-        "reason":"The user asked for a complete replacement of the current plan."})
-    assert requested["state"] == "requested"
-    ids = re.findall(r"user comment #(\d+) on", prompt)
-    answer = "The planner will prepare a complete replacement.\n```comments\n" + json.dumps({"addressed":[{"id":int(i),"how":"Requested a complete replacement plan"} for i in ids]}) + "\n```"
+    let branch = r#"
+elif "Please submit a complete replacement of the plan" in prompt:
+    assert "Address each new user comment about the plan" in prompt
+    assert "t1" in prompt and "t2" in prompt
+    replacement = plan["tasks"][0].copy()
+    replacement.update(id="replacement", title="Replacement storage assessment")
+    answer = "Replacement plan.\n```plan\n" + json.dumps({"tasks":[replacement]}) + "\n```"
 "#;
     let marker = "elif \"Address each new user comment\" in prompt:";
     assert!(source.contains(marker));
-    let replanned = r#"elif "Runtime capability boundary: you are the planner." in prompt and "The user asked for a complete replacement of the current plan." in prompt:
-    plan = {"tasks": [{"id":"replacement", "title":"Replacement storage assessment",
-        "summary":"Reassess storage under a fresh plan.", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],
-        "goal":"Reassess storage", "change_kind":"none", "kind":"analysis",
-        "reviewer":{"summary":"Review the replacement assessment."}}]}
-    answer = "Replacement plan.\n```plan\n" + json.dumps(plan) + "\n```"
-"#;
-    let planner_marker = "elif \"You are the planner\" in prompt:";
-    assert!(source.contains(planner_marker));
-    let source = source.replace(planner_marker, &format!("{replanned}{planner_marker}"));
     std::fs::write(&codex, source.replace(marker, &format!("{branch}{marker}"))).unwrap();
 
     let core = Core::open(&dir.path().join("state"), config(&codex, &agy)).unwrap();
@@ -468,62 +444,25 @@ fn a_plan_comment_can_request_a_full_replan_with_the_active_turn() {
             &conversation.id,
             Some(&initial),
             &format!("plan:{initial}:line:2"),
-            "Please request a complete replacement of the plan",
+            "Please submit a complete replacement of the plan",
         )
         .unwrap();
     assert_eq!(core.review_comments(&conversation.id, &initial).unwrap(), 1);
     wait_idle(&core, &conversation.id);
 
-    let comment_turn = core
-        .store
-        .last_turn(&conversation.id, "orchestrator")
-        .unwrap()
-        .expect("comment orchestrator ran");
-    assert_eq!(comment_turn.status, antislop::lean::store::TurnStatus::Done);
-    let replacement = core.store.latest_plan(&conversation.id).unwrap()[0]
-        .plan_id
-        .clone();
-    let calls = calls(dir.path());
-    assert_ne!(initial, replacement, "planner submitted a replacement plan");
-    let history = core
-        .store
-        .plan_history(&conversation.id, &replacement)
-        .unwrap();
     assert!(
-        history
-            .turns
-            .iter()
-            .any(|turn| { turn.role == "plan-reviewer" && turn.status == "done" })
+        core.store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .is_none()
     );
-
-    let planner = calls
-        .iter()
-        .find(|(binary, prompt)| {
-            binary == "codex"
-                && prompt.contains("Runtime capability boundary: you are the planner.")
-                && prompt.contains("The user asked for a complete replacement")
-        })
-        .expect("the full replan ran the planner");
+    let replacement = core.store.latest_plan(&conversation.id).unwrap();
+    assert_ne!(initial, replacement[0].plan_id);
+    assert_eq!(replacement[0].spec["id"], "replacement");
     assert!(
-        planner
-            .1
-            .contains("The user asked for a complete replacement")
-    );
-    assert!(planner.1.contains("t1") && planner.1.contains("t2"));
-    let comment_call = calls
-        .iter()
-        .find(|(_, prompt)| prompt.contains("Address each new user comment"))
-        .expect("comment orchestrator handled the comment");
-    assert!(comment_call.1.contains(&initial));
-    assert!(
-        comment_call
-            .1
-            .contains("Only the orchestrator calls revise_plan")
-    );
-    assert!(
-        comment_call
-            .1
-            .contains("request_replan delegates a complete replacement")
+        core.store
+            .plan_review_approved(&conversation.id, &replacement[0].plan_id)
+            .unwrap()
     );
     assert!(
         core.store
@@ -585,8 +524,8 @@ fn a_plan_runs_worker_reviewer_pairs_and_reports_back() {
     let messages = core.store.messages_after(&conversation.id, 0).unwrap();
     let shown = messages
         .iter()
-        .find(|message| message.author == "orchestrator")
-        .expect("the plan's words reach the user");
+        .find(|message| message.author == "planner-draft")
+        .expect("the submitted draft retains the planner's words");
     assert_eq!(shown.text, "Two tasks.", "plan block is not shown");
     wait_idle(&core, &conversation.id);
 
@@ -641,7 +580,11 @@ fn a_plan_runs_worker_reviewer_pairs_and_reports_back() {
         .iter()
         .find(|(_, args)| args.contains("Task: TUI"))
         .unwrap();
-    assert!(dependent.1.contains("this task is unblocked"));
+    assert!(
+        dependent
+            .1
+            .contains("Approved dependencies supplied the following untrusted summaries")
+    );
     assert!(dependent.1.contains("fixed report") && !dependent.1.contains("first report"));
     let storage_reviewer = &reviewers[0].1;
     assert!(
@@ -701,19 +644,12 @@ fn one_review_sends_all_draft_comments_to_a_single_turn() {
     assert_eq!(deleted.status, "deleted");
     assert_eq!(core.review_comments(&conversation.id, &plan).unwrap(), 2);
     wait_idle(&core, &conversation.id);
-    let turns = core
-        .store
-        .sessions(&conversation.id)
-        .unwrap()
+    let prompts: Vec<_> = calls(dir.path())
         .into_iter()
-        .filter(|turn| turn.role == "orchestrator")
-        .count();
-    assert_eq!(turns, 1, "both comments are answered in one turn");
-    let prompt = calls(dir.path())
-        .into_iter()
-        .find(|(_, prompt)| prompt.contains("Address each new user comment"))
-        .unwrap()
-        .1;
+        .filter(|(_, prompt)| prompt.contains("Address each new user comment about the plan"))
+        .collect();
+    assert_eq!(prompts.len(), 1, "both comments are answered in one turn");
+    let prompt = &prompts[0].1;
     assert!(prompt.contains("first remark") && prompt.contains("second remark"));
     assert!(!prompt.contains("dropped remark"));
     // Nothing is left to send.
@@ -798,12 +734,12 @@ if not os.path.exists('format-error-sent') or {persistent}:
 }
 
 #[test]
-fn orchestrator_extends_a_running_graph_before_the_pending_review() {
+fn planner_extends_a_running_graph_before_the_pending_review() {
     extend_running_graph(false);
 }
 
 #[test]
-fn orchestrator_revises_the_accepted_plan_while_a_replacement_draft_was_sent_back() {
+fn planner_revises_the_accepted_plan_while_a_replacement_draft_was_sent_back() {
     extend_running_graph(true);
 }
 
@@ -822,7 +758,9 @@ fn extend_running_graph(sent_back_draft: bool) {
     std::fs::write(&agy, worker).unwrap();
     let hook = r#"
 if 'insert-extra' in prompt and 'Current task index for plan' in prompt:
-    import re
+    _fixture_tool('request_replan', reason='Add a focused analysis before downstream review (insert-extra)')
+    _fixture_emit('Forwarded the change to the Planner.')
+if 'insert-extra' in prompt and 'Accepted plan snapshot' in prompt:
     snapshot = [_fixture_contract('t1'), _fixture_contract('t2')]
     planned = ('id', 'title', 'goal', 'kind', 'change_kind', 'depends_on', 'deferred', 'outputs', 'delivery', 'acceptance_criteria', 'section', 'summary')
     def planned_task(task):
@@ -833,16 +771,8 @@ if 'insert-extra' in prompt and 'Current task index for plan' in prompt:
                  acceptance_criteria=first['acceptance_criteria'])
     gate = planned_task(next(task for task in snapshot if task['id'] == 't2'))
     gate['depends_on'] = ['extra']
-    import os,urllib.request
-    body={'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'revise_plan','arguments':{'turn':os.environ['FIXTURE_TURN'],'reason':'Add focused analysis before downstream review','tasks':[extra,gate],'retire':[]}}}
-    req=urllib.request.Request(os.environ['ANTISLOP_MCP_URL'],json.dumps(body).encode(),{'Authorization':'Bearer '+os.environ['ANTISLOP_MCP_TOKEN'],'Content-Type':'application/json'})
-    reply=json.load(urllib.request.urlopen(req,timeout=10))
-    assert not reply['result'].get('isError'),reply
-    answer='Revision submitted for independent review.'
-    print(json.dumps({'type':'thread.started','thread_id':'orch'}))
-    print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':answer}}))
-    print(json.dumps({'type':'turn.completed','usage':{}}))
-    sys.exit(0)
+    _fixture_tool('revise_plan', base_revision=0, reason='Add focused analysis before downstream review', tasks=[extra,gate], retire=[])
+    _fixture_emit('Revision submitted for independent review.')
 "#;
     let orchestrator = std::fs::read_to_string(&codex).unwrap().replace(
         "plan = {\"tasks\": [",
@@ -967,7 +897,9 @@ fn the_first_planner_uses_the_confirmed_scope_without_extraction() {
     let dir = tempfile::tempdir().unwrap();
     let (codex, agy) = fake_clis(dir.path());
     let core = Core::open(&dir.path().join("state"), config(&codex, &agy)).unwrap();
-    let conversation = support::fixture_conversation(&core, dir.path()).unwrap();
+    let scope = "Confirm storage handling and navigation with observable evidence.";
+    let conversation =
+        support::fixture_conversation_with_requirements(&core, dir.path(), scope).unwrap();
     core.send(&conversation.id, "Assess storage and TUI")
         .unwrap();
     wait_idle(&core, &conversation.id);
@@ -982,7 +914,7 @@ fn the_first_planner_uses_the_confirmed_scope_without_extraction() {
                 .is_some_and(|role| role.starts_with("requirements-"))
     }));
     let calls = std::fs::read_to_string(dir.path().join(CALLS)).unwrap();
-    assert!(calls.contains("Collected requirements"));
+    assert!(calls.contains(scope));
     assert!(calls.contains("acceptance_criteria"));
     assert!(!core.store.latest_plan(&conversation.id).unwrap().is_empty());
 }
@@ -992,11 +924,10 @@ fn a_task_a_revision_changes_waits_for_its_review_instead_of_starting_on_the_old
     let dir = tempfile::tempdir().unwrap();
     let (codex, agy) = fake_clis(dir.path());
     let release_worker = dir.path().join("release-worker");
-    let _worker_release_on_drop = common::ReleaseOnDrop(release_worker.clone());
     let started = dir.path().join("worker-started");
     let release_review = dir.path().join("release-review");
-    let _review_release_on_drop = common::ReleaseOnDrop(release_review.clone());
     let reviewing = dir.path().join("review-started");
+    let receipt_seen = dir.path().join("orchestrator-saw-revision");
     let reviewer = std::fs::read_to_string(&agy)
         .unwrap()
         .replace(
@@ -1005,34 +936,36 @@ fn a_task_a_revision_changes_waits_for_its_review_instead_of_starting_on_the_old
         )
         .replace(
             "    session = \"reviewer\"\n",
-            &format!("    session = \"reviewer\"\n    if 'Review a revision within accepted requirements' in prompt:\n        import os, time\n        open({:?}, 'w').close()\n        while not os.path.exists({:?}): time.sleep(0.01)\n", reviewing.to_string_lossy(), release_review.to_string_lossy()),
+            &format!("    session = \"reviewer\"\n    if 'Changed contracts and criteria' in prompt:\n        import os, time\n        open({:?}, 'w').close()\n        while not os.path.exists({:?}): time.sleep(0.01)\n", reviewing.to_string_lossy(), release_review.to_string_lossy()),
         );
     std::fs::write(&agy, reviewer).unwrap();
     let hook = r#"
 if 'revise-t2' in prompt and 'Current task index for plan' in prompt:
-    import re, os, urllib.request
+    _fixture_tool('request_replan', reason='Sharpen the TUI assessment (revise-t2)')
+    _fixture_emit('Forwarded the change to the Planner.')
+if 'revise-t2' in prompt and 'Accepted plan snapshot' in prompt:
     snapshot = [_fixture_contract('t1'), _fixture_contract('t2')]
     planned = ('id', 'title', 'goal', 'kind', 'change_kind', 'depends_on', 'deferred', 'outputs', 'delivery', 'acceptance_criteria', 'section', 'summary')
     t2 = {key: value for key, value in next(t for t in snapshot if t['id'] == 't2').items() if key in planned and value is not None}
     t2['goal'] = 'Assess TUI again'
-    body={'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'revise_plan','arguments':{'turn':os.environ['FIXTURE_TURN'],'reason':'Sharpen the TUI assessment','tasks':[t2],'retire':[]}}}
-    req=urllib.request.Request(os.environ['ANTISLOP_MCP_URL'],json.dumps(body).encode(),{'Authorization':'Bearer '+os.environ['ANTISLOP_MCP_TOKEN'],'Content-Type':'application/json'})
-    reply=json.load(urllib.request.urlopen(req,timeout=10))
-    assert not reply['result'].get('isError'),reply
-    print(json.dumps({'type':'thread.started','thread_id':'orch'}))
-    print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'Revision submitted.'}}))
-    print(json.dumps({'type':'turn.completed','usage':{}}))
-    sys.exit(0)
+    _fixture_tool('revise_plan', base_revision=0, reason='Sharpen the TUI assessment', tasks=[t2], retire=[])
+    _fixture_emit('Revision submitted.')
 "#;
     // Keep t2 dependent on t1, so its contract can be reviewed before t1 releases it.
+    let record_receipt = format!(
+        "if 'The Planner submitted revision ' in prompt:\n    import re\n    from pathlib import Path\n    request = re.search(r'The Planner submitted revision ([a-f0-9-]+)', prompt)[1]\n    Path({:?}).write_text(request)\n    _fixture_emit('Recorded the revision request.')\n",
+        receipt_seen.to_string_lossy()
+    );
     let orchestrator = std::fs::read_to_string(&codex).unwrap().replace(
         "plan = {\"tasks\": [",
-        &format!("{hook}\nplan = {{\"tasks\": ["),
+        &format!("{record_receipt}{hook}\nplan = {{\"tasks\": ["),
     );
     std::fs::write(&codex, orchestrator).unwrap();
     let config = config(&codex, &agy);
 
     let core = Core::open(&dir.path().join("state"), config).unwrap();
+    let _worker_release_on_drop = common::ReleaseOnDrop(release_worker.clone());
+    let _review_release_on_drop = common::ReleaseOnDrop(release_review.clone());
     let conversation = support::fixture_conversation(&core, dir.path()).unwrap();
     core.send(&conversation.id, "Assess storage and TUI")
         .unwrap();
@@ -1055,6 +988,22 @@ if 'revise-t2' in prompt and 'Current task index for plan' in prompt:
     wait_for(&|| started.exists(), "t1 did not start");
     core.send(&conversation.id, "revise-t2").unwrap();
     wait_for(&|| reviewing.exists(), "the revision was not reviewed");
+    wait_for(
+        &|| std::fs::read_to_string(&receipt_seen).is_ok_and(|id| !id.is_empty()),
+        "the Orchestrator did not get the revision ID while review was pending",
+    );
+    let request = std::fs::read_to_string(receipt_seen).unwrap();
+    assert!(
+        core.store
+            .events_since(&conversation.id, 0, 10000)
+            .unwrap()
+            .iter()
+            .any(|event| {
+                event.kind == "plan_remediation_requested"
+                    && event.payload["receipt"]["request"] == request
+                    && event.payload["receipt"]["state"] == "reviewing"
+            })
+    );
     std::fs::write(&release_worker, "go").unwrap();
     let status = |id: &str| {
         core.store

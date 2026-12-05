@@ -390,13 +390,12 @@ fn check_plan_acceptance(single_agent: bool) {
 
 #[test]
 fn orchestrator_requests_a_user_decision_during_execution_without_reopening_worker_questions() {
-    for phase in ["planning", "implementation"] {
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("codex");
-        std::fs::write(&script, r#"#!/usr/bin/env python3
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("codex");
+    std::fs::write(&script, r#"#!/usr/bin/env python3
 import json, sys
 prompt = sys.argv[-1]
-if 'Interview answer (metadata-scope)' in prompt:
+if 'Answer: Reject' in prompt:
     answer = 'Decision received; existing gates remain unchanged.'
 else:
     answer = '```question\n' + json.dumps({'id':'metadata-scope','context':'Allow read-only access to the current project worktree metadata. No writes or historical evidence reconstruction.','question':'Approve this metadata scope?','options':[{'label':'Approve'},{'label':'Reject'}]}) + '\n```'
@@ -404,62 +403,67 @@ print(json.dumps({'type':'thread.started','thread_id':'execution-decision'}))
 print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':answer}}))
 print(json.dumps({'type':'turn.completed'}))
 "#).unwrap();
-        common::interactive(&script);
-        let source = include_str!("../examples/antislop.toml")
-            .replace("binary = \"codex\"", &format!("binary = {:?}", script));
-        let core = Core::open(
-            &dir.path().join("state"),
-            Config::from_toml(&source).unwrap(),
-        )
+    common::interactive(&script);
+    let source = include_str!("../examples/antislop.toml")
+        .replace("binary = \"codex\"", &format!("binary = {:?}", script));
+    let core = Core::open(
+        &dir.path().join("state"),
+        Config::from_toml(&source).unwrap(),
+    )
+    .unwrap();
+    let conversation = support::fixture_conversation(&core, dir.path()).unwrap();
+    let mut task = core.store.add_plan(&conversation.id, &[serde_json::json!({"id":"context","title":"Context","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect source","change_kind": "none", "kind":"analysis","reviewer":{"summary": "Inspect evidence"}})]).unwrap().remove(0);
+    core.store
+        .queue_plan(&conversation.id, &task.plan_id)
         .unwrap();
-        let conversation = support::fixture_conversation(&core, dir.path()).unwrap();
-        let mut task = core.store.add_plan(&conversation.id, &[serde_json::json!({"id":"context","title":"Context","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Inspect source","change_kind": "none", "kind":"analysis","reviewer":{"summary": "Inspect evidence"}})]).unwrap().remove(0);
-        if phase == "implementation" {
-            core.store
-                .queue_plan(&conversation.id, &task.plan_id)
-                .unwrap();
-        }
-        task.status = "coordinating".into();
-        core.store.update_task(&task).unwrap();
-        core.send(&conversation.id, "Present the scope decision")
-            .unwrap();
-        idle(&core, &conversation.id);
-        let events = core.store.events_since(&conversation.id, 0, 1000).unwrap();
-        let question = events
+    task.status = "coordinating".into();
+    core.store.update_task(&task).unwrap();
+    core.send(&conversation.id, "Present the scope decision")
+        .unwrap();
+    idle(&core, &conversation.id);
+    let events = core.store.events_since(&conversation.id, 0, 1000).unwrap();
+    let question = events
+        .iter()
+        .rev()
+        .find(|event| event.kind == "user_decision_requested")
+        .expect("execution question is delivered");
+    // The runtime names the question; the agent gives only its content.
+    assert_eq!(question.payload["question"], "Approve this metadata scope?");
+    let id = question.payload["id"].as_str().unwrap().to_owned();
+    assert!(!id.is_empty());
+    assert!(!events.iter().any(|event| event.kind == "planning_progress"
+        && event.payload["text"] == "Plan draft requires correction"));
+    assert_eq!(
+        core.store.workflow(&conversation.id).unwrap().phase,
+        "implementation"
+    );
+    assert_eq!(
+        core.store.task_by_id(&task.id).unwrap().unwrap().status,
+        "coordinating"
+    );
+    core.send(
+        &conversation.id,
+        &format!("Interview answer ({id})\nQuestion: Approve this metadata scope?\nAnswer: Reject"),
+    )
+    .unwrap();
+    idle(&core, &conversation.id);
+    assert_eq!(
+        core.store.task_by_id(&task.id).unwrap().unwrap().status,
+        "coordinating"
+    );
+    assert!(
+        !core
+            .store
+            .events_since(&conversation.id, 0, 1000)
+            .unwrap()
             .iter()
-            .rev()
-            .find(|event| event.kind == "user_decision_requested")
-            .expect("execution question is delivered");
-        // The runtime names the question; the agent gives only its content.
-        assert_eq!(question.payload["question"], "Approve this metadata scope?");
-        let id = question.payload["id"].as_str().unwrap().to_owned();
-        assert!(!id.is_empty());
-        assert!(!events.iter().any(|event| event.kind == "planning_progress"
-            && event.payload["text"] == "Plan draft requires correction"));
-        assert_eq!(core.store.workflow(&conversation.id).unwrap().phase, phase);
-        assert_eq!(
-            core.store.task_by_id(&task.id).unwrap().unwrap().status,
-            "coordinating"
-        );
-        core.send(
-            &conversation.id,
-            &format!(
-                "Interview answer ({id})\nQuestion: Approve this metadata scope?\nAnswer: Reject"
-            ),
-        )
-        .unwrap();
-        idle(&core, &conversation.id);
-        assert_eq!(
-            core.store.task_by_id(&task.id).unwrap().unwrap().status,
-            "coordinating"
-        );
-        assert!(
-            !core
-                .store
-                .events_since(&conversation.id, 0, 1000)
-                .unwrap()
-                .iter()
-                .any(|event| event.kind == "agent_tool_rejected")
-        );
-    }
+            .any(|event| event.kind == "agent_tool_rejected")
+    );
+    assert!(
+        core.store
+            .messages_by(&conversation.id, "orchestrator", 0)
+            .unwrap()
+            .iter()
+            .any(|message| message.text == "Decision received; existing gates remain unchanged.")
+    );
 }

@@ -44,7 +44,7 @@ impl Core {
         require(
             task.status == status::FAILED,
             &format!(
-                "task {name} currently has status {} in plan {plan}; retry_task only accepts failed tasks. Use resume_task only for a resolved prerequisite under the unchanged contract; repair contracts with revise_plan",
+                "task {name} currently has status {} in plan {plan}; retry_task only accepts failed tasks. Use resume_task only for a resolved prerequisite under the unchanged contract; hand contract changes to the Planner with request_replan",
                 task.status
             ),
         )?;

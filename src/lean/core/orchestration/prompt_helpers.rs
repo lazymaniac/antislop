@@ -61,7 +61,6 @@ pub(in crate::lean) fn orchestrator_prompt(
     project: &Path,
     first: bool,
     messages: &[Message],
-    open: &[Comment],
     inputs: &mut TurnInputs,
 ) -> String {
     let mut prompt = if first {
@@ -70,7 +69,6 @@ pub(in crate::lean) fn orchestrator_prompt(
         String::new()
     };
     prompt.push_str(&format_messages(messages, inputs));
-    append_open_comments(&mut prompt, open, inputs);
     prompt
 }
 
@@ -102,20 +100,21 @@ pub(in crate::lean) fn format_messages(messages: &[Message], inputs: &mut TurnIn
 
 fn format_message(message: &Message) -> String {
     match message.author.as_str() {
-        RUNTIME => format!(
+        RUNTIME | ORCHESTRATOR_EVENT => format!(
             prompts::template!(RUNTIME_MESSAGE),
             message.seq,
             tasks::bound(&message.text, 12000)
         ),
-        PLAN_REVIEWER => format!(prompts::template!(PLAN_REVIEWER_MESSAGE), message.text),
-        PLANNER_BLOCKER => format!(prompts::template!(PLANNER_BLOCKER_MESSAGE), message.text),
+        PLAN_REVIEWER | REVISION_REVIEWER => {
+            format!(prompts::template!(PLAN_REVIEWER_MESSAGE), message.text)
+        }
         REPLAN => format!(prompts::template!(REPLAN_MESSAGE), message.text),
         "user" => format!(prompts::template!(USER_MESSAGE), message.text),
         _ => message.text.clone(),
     }
 }
 
-fn append_open_comments(prompt: &mut String, open: &[Comment], inputs: &mut TurnInputs) {
+pub(super) fn append_open_comments(prompt: &mut String, open: &[Comment], inputs: &mut TurnInputs) {
     if open.is_empty() {
         return;
     }
@@ -157,7 +156,7 @@ mod stopped_report_tests {
         .unwrap();
         assert!(report.contains("waiting"), "{report}");
         assert!(
-            report.contains("Other tasks have not finished yet"),
+            report.contains("while the rest of the plan keeps running"),
             "{report}"
         );
         assert!(!report.contains("queued"), "{report}");

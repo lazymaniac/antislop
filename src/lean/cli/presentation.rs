@@ -61,6 +61,24 @@ pub fn describe(event: &Value) -> Option<String> {
 
 fn describe_status(kind: &str, payload: &Value) -> Option<String> {
     match kind {
+        "user_decision_requested"
+            if payload["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with(crate::lean::PLANNER_DECISION_PREFIX)) =>
+        {
+            let question: crate::lean::interview::Question =
+                serde_json::from_value(payload.clone()).ok()?;
+            let choices = question
+                .options
+                .iter()
+                .map(|choice| choice.label.as_str())
+                .collect::<Vec<_>>()
+                .join(" / ");
+            Some(format!(
+                "\nPlanner\n{}\n{}\n{}\n\nReply with:\nInterview answer ({})\nAnswer: <your choice or answer>",
+                question.context, question.question, choices, question.id
+            ))
+        }
         "paused" if payload["paused"] == true => {
             Some("⏸ paused: new steps wait, /continue resumes".into())
         }
@@ -113,14 +131,12 @@ fn describe_message(payload: &Value) -> Option<String> {
     if payload["author"] == "runtime" {
         return Some("· task results handed to orchestrator".into());
     }
-    if payload["author"] != "orchestrator" {
-        return None;
-    }
-    Some(format!(
-        "\n{}:\n{}\n",
-        value(payload, "author"),
-        value(payload, "text")
-    ))
+    let author = match payload["author"].as_str()? {
+        "orchestrator" => "orchestrator",
+        crate::lean::PLANNER | crate::lean::PLANNER_BLOCKER => crate::lean::PLANNER,
+        _ => return None,
+    };
+    Some(format!("\n{}:\n{}\n", author, value(payload, "text")))
 }
 
 fn describe_plan(payload: &Value) -> String {

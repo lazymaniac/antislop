@@ -22,8 +22,10 @@ impl ReadFor {
     fn applies(self, tool: &str) -> bool {
         matches!(
             (self, tool),
-            (Self::Plan, "submit_plan")
-                | (Self::Work, "complete" | "select")
+            (
+                Self::Plan,
+                "submit_plan" | "revise_plan" | "revise_plan scope changes"
+            ) | (Self::Work, "complete" | "select")
                 | (Self::Review, "review")
                 | (
                     Self::ScopeChange,

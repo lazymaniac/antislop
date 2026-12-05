@@ -159,6 +159,9 @@ pub(super) fn on_transcript_message(
         "runtime" => record_runtime_message(view),
         ORCHESTRATOR if view.workflow_phase.as_deref() == Some("planning") => {}
         ORCHESTRATOR => record_agent_message(view, event, ORCHESTRATOR, payload),
+        crate::lean::PLANNER | crate::lean::PLANNER_BLOCKER => {
+            record_agent_message(view, event, crate::lean::PLANNER, payload)
+        }
         _ => {}
     }
     None

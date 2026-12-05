@@ -1,6 +1,6 @@
 use super::*;
-use crate::lean::core::plan::answer::PlanAnswer;
 use crate::lean::prompts;
+use crate::lean::turn_result::TurnResult;
 
 pub(super) fn finish(
     core: &Arc<Core>,
@@ -9,13 +9,11 @@ pub(super) fn finish(
     cancel: &AtomicBool,
 ) -> Result<()> {
     let result = super::super::turn_result::TurnResult::decode(answer);
-    let submitted = submitted_graph(core, context.conversation, &result);
     if let Some(audit) = &context.audit_response
         && let Some(error) = audit_response_error(
             audit,
             &result.text(),
-            submitted.as_ref().is_some_and(Result::is_ok)
-                || remediation_requested(core, context.conversation)?,
+            remediation_requested(core, context.conversation)?,
         )
     {
         // A finding the orchestrator answers but leaves open without a plan
@@ -45,40 +43,37 @@ pub(super) fn finish(
             ),
         );
     }
-    let scope = match &result {
-        crate::lean::turn_result::TurnResult::Plan { scope, .. } => scope.clone(),
-        _ => None,
-    };
-    let keep = match &result {
-        crate::lean::turn_result::TurnResult::Plan { keep, .. } => keep.clone(),
-        _ => Vec::new(),
-    };
-    let addressed = result.addressed().map(<[u64]>::to_vec);
+    let conversation = context.conversation;
     let text = result.text();
-    let (plan, awaiting_decision) = submitted_plan(core, context, result, submitted)?;
-    record_answer_progress(core, context, plan.as_ref(), awaiting_decision)?;
-    core.store
-        .add_message(context.conversation, ORCHESTRATOR, &text)?;
+    match result {
+        TurnResult::Question { question } if context.interviewing => {
+            core.store.ask_interview_question(conversation, &question)?;
+        }
+        TurnResult::Question { question } => {
+            core.store.ask_user_decision(conversation, &question)?
+        }
+        TurnResult::Requirements { markdown, title } if context.interviewing => {
+            core.store.interview_summary_with_title(
+                conversation,
+                &markdown,
+                &title,
+                context.upto,
+            )?;
+        }
+        TurnResult::Plan { .. } => {
+            return Err(crate::invalid("only the Planner can submit a plan"));
+        }
+        _ => {}
+    }
+    core.store.add_message(conversation, ORCHESTRATOR, &text)?;
     finish_interview(core, context, cancel)?;
-    core.handle_plan_answer(
-        PlanAnswer {
-            keep: &keep,
-            scope,
-            conversation: context.conversation,
-            project: &context.project,
-            config: &context.config,
-            text: &text,
-            plan,
-            addressed: addressed.as_deref(),
-            is_comment: context.is_comment,
-            answered: context.answered,
-            upto: context.upto,
-        },
-        cancel,
-    )
+    if context.is_comment {
+        core.emit_comment_reply(conversation, context.answered, context.upto)?;
+    }
+    Ok(())
 }
 
-/// A successful revision/replan request is the orchestrator's supported route
+/// A successful handoff to the Planner is the orchestrator's supported route
 /// for remediation. Recording it does not approve the requested work.
 fn remediation_requested(core: &Core, conversation: &str) -> Result<bool> {
     let Some(turn) = core.store.last_orchestration_turn(conversation)? else {
@@ -171,77 +166,6 @@ fn audit_response_error(
         ));
     }
     None
-}
-
-fn submitted_plan(
-    core: &Core,
-    context: &OrchestrationContext<'_>,
-    result: super::super::turn_result::TurnResult,
-    submitted: Option<Result<Vec<TaskContract>>>,
-) -> Result<(Option<Result<Vec<TaskContract>>>, bool)> {
-    let conversation = context.conversation;
-    match result {
-        super::super::turn_result::TurnResult::Plan { .. } => Ok((submitted, false)),
-        super::super::turn_result::TurnResult::Question { question } if context.interviewing => {
-            core.store.ask_interview_question(conversation, &question)?;
-            Ok((None, false))
-        }
-        super::super::turn_result::TurnResult::Question { question } => {
-            core.store.ask_user_decision(conversation, &question)?;
-            Ok((None, true))
-        }
-        super::super::turn_result::TurnResult::Requirements { markdown, title }
-            if context.interviewing =>
-        {
-            core.store.interview_summary_with_title(
-                conversation,
-                &markdown,
-                &title,
-                context.upto,
-            )?;
-            Ok((None, false))
-        }
-        _ => Ok((None, false)),
-    }
-}
-
-fn submitted_graph(
-    core: &Core,
-    conversation: &str,
-    result: &super::super::turn_result::TurnResult,
-) -> Option<Result<Vec<TaskContract>>> {
-    match result {
-        super::super::turn_result::TurnResult::Plan { tasks, keep, .. } => {
-            Some(core.submitted_graph(conversation, tasks.clone(), keep))
-        }
-        _ => None,
-    }
-}
-
-fn record_answer_progress(
-    core: &Core,
-    context: &OrchestrationContext<'_>,
-    plan: Option<&Result<Vec<TaskContract>>>,
-    awaiting_decision: bool,
-) -> Result<()> {
-    if context.interviewing && plan.is_some() {
-        core.notice(context.conversation, "plan withheld during interview; planning starts after the requirements summary is complete");
-    }
-    if context.workflow.planning() && !awaiting_decision {
-        let text = if plan.is_some_and(Result::is_ok) {
-            "Plan draft ready"
-        } else {
-            "Plan draft requires correction"
-        };
-        core.store.append_event(
-            context.conversation,
-            None,
-            None,
-            "planning_progress",
-            &json!({"text":text}),
-        )?;
-    }
-    Ok(())
 }
 
 fn finish_interview(
@@ -534,7 +458,7 @@ mod tests {
             );
             assert!(prompt.contains("AUTHORITATIVE AUDIT RESPONSE INSTRUCTIONS:"));
             assert!(prompt.contains("Missing evidence for the delivered behavior"));
-            assert!(prompt.contains("Address each new user comment explicitly"));
+            assert!(prompt.contains("Address each new user comment about execution"));
 
             finish(
                 core,

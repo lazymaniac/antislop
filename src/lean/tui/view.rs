@@ -1112,8 +1112,8 @@ mod tests {
         let mut view = View::default();
         for (index, author) in [
             crate::lean::REPLAN,
-            crate::lean::PLANNER_BLOCKER,
-            crate::lean::PLANNER,
+            crate::lean::PLANNER_DRAFT,
+            crate::lean::REVISION_REVIEWER,
             PLAN_REVIEWER,
             "requirements-planner",
             "plan-lint",

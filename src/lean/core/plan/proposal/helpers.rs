@@ -252,18 +252,50 @@ mod tests {
                 Some(&accepted.id),
             )
             .unwrap();
-        for (tool, args) in [
-            ("request_replan", json!({"reason":"Add backend ownership"})),
-            (
+        let handoff = core
+            .agent_tool(
+                &conversation,
+                ORCHESTRATOR,
+                &turn.id,
+                "request_replan",
+                &json!({"reason":"Add backend ownership"}),
+            )
+            .unwrap();
+        assert_eq!(handoff["state"], "requested");
+        let denied = core
+            .agent_tool(
+                &conversation,
+                ORCHESTRATOR,
+                &turn.id,
                 "submit_plan",
-                json!({"document":"Expanded scope","tasks":[task]}),
-            ),
-        ] {
-            let error = core
-                .agent_tool(&conversation, ORCHESTRATOR, &turn.id, tool, &args)
-                .unwrap_err();
-            assert!(error.to_string().contains("revise_plan"), "{tool}: {error}");
-        }
+                &json!({"document":"Expanded scope","tasks":[task.clone()]}),
+            )
+            .unwrap_err();
+        assert!(denied.to_string().contains("only the Planner"));
+        let denied = core
+            .agent_tool(
+                &conversation,
+                ORCHESTRATOR,
+                &turn.id,
+                "revise_plan",
+                &json!({"reason":"Add backend ownership","tasks":[task.clone()],"retire":[]}),
+            )
+            .unwrap_err();
+        assert!(denied.to_string().contains("only the Planner"));
+        let planner = core
+            .store
+            .start_turn(&conversation, PLANNER, "fixture", 0, Some(&accepted.id))
+            .unwrap();
+        let denied = core
+            .agent_tool(
+                &conversation,
+                PLANNER,
+                &planner.id,
+                "submit_plan",
+                &json!({"document":"Expanded scope","tasks":[task]}),
+            )
+            .unwrap_err();
+        assert!(denied.to_string().contains("revise_plan"));
         let error = core
             .propose(
                 &conversation,
@@ -318,11 +350,12 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(
+        assert_eq!(
             core.store
                 .messages_by(&conversation, REPLAN, 0)
                 .unwrap()
-                .is_empty()
+                .len(),
+            1
         );
         assert!(
             !core

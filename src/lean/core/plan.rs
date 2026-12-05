@@ -1,5 +1,4 @@
 pub(in crate::lean) mod answer;
-pub(in crate::lean) mod correction;
 pub(in crate::lean) mod helpers;
 pub(in crate::lean) mod kept_tasks;
 pub(in crate::lean) mod proposal;

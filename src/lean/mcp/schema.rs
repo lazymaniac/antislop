@@ -138,10 +138,10 @@ const KINDS: [&str; 18] = [
 ];
 
 /// The properties of `revise_plan`; the plan and its revision are the ones
-/// the orchestrator was shown.
+/// the Planner was shown.
 pub(super) fn revision() -> Value {
     json!({
-        "base_revision":{"type":"integer","minimum":0,"description":"Accepted revision shown in task_states. Required for patches."},
+        "base_revision":{"type":"integer","minimum":0,"description":"Accepted revision shown in the plan snapshot. Required for patches."},
         "scope":{"type":"string","description":prompts::REVISION_SCOPE},
         "reason":{"type":"string","description":prompts::REVISION_REASON},
         "tasks":{"type":"array","items":planned_task(),"description":prompts::REVISION_TASKS},

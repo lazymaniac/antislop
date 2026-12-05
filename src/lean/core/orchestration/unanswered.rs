@@ -16,17 +16,26 @@ impl Core {
             .store
             .messages_after(conversation, after)?
             .into_iter()
-            .filter(|message| message.author != ORCHESTRATOR)
+            .filter(orchestration_input)
             .collect();
-        // Give comments and returned plans their own turn, including messages
-        // preceding them, so a queued comment cannot consume planner feedback.
-        Ok(pending
-            .iter()
-            .find(|message| {
-                message.text.starts_with(COMMENT_PREFIX) || message.author == PLAN_REVIEWER
-            })
-            .or_else(|| pending.last())
-            .map(|message| message.seq))
+        let split = pending.iter().position(|message| {
+            message.text.starts_with(COMMENT_PREFIX)
+                || planner_handoff(message)
+                || message.author == ORCHESTRATOR_EVENT
+        });
+        let boundary = match split {
+            Some(index)
+                if index > 0
+                    && (pending[index].author == ORCHESTRATOR_EVENT
+                        || planner_handoff(&pending[index])
+                            && !self.store.workflow(conversation)?.planning()) =>
+            {
+                pending.get(index - 1)
+            }
+            Some(index) => pending.get(index),
+            None => pending.last(),
+        };
+        Ok(boundary.map(|message| message.seq))
     }
 
     /// The messages a turn up to `upto` is asked, after what was answered.
@@ -40,27 +49,89 @@ impl Core {
             .store
             .messages_after(conversation, answered)?
             .into_iter()
-            .filter(|message| message.author != ORCHESTRATOR && message.seq <= upto)
+            .filter(|message| orchestration_input(message) && message.seq <= upto)
             .collect())
     }
 
-    /// Whether the planner owns the next turn: this planning cycle has no plan
-    /// yet, the orchestrator asked for a new one, or the reviewer returned it.
-    /// User comments and planner blockers belong to the orchestrator.
+    /// Drafts, planning replies and plan feedback go to the Planner. Execution
+    /// questions and comments on task work stay with the orchestrator.
     pub(in crate::lean) fn planner_owns_turn(&self, conversation: &str, upto: u64) -> Result<bool> {
+        let workflow = self.store.workflow(conversation)?;
+        if workflow.interviewing() {
+            return Ok(false);
+        }
         let answered = self.store.last_orchestration_answered(conversation)?;
         let asked = self.asked_since(conversation, answered, upto)?;
-        if includes_comment(&asked)
-            || asked
-                .iter()
-                .any(|message| message.author == PLANNER_BLOCKER)
+        if asked
+            .last()
+            .is_some_and(|message| message.author == ORCHESTRATOR_EVENT)
         {
             return Ok(false);
         }
-        Ok(self.store.awaiting_first_plan(conversation)?
-            || includes_replan(&asked)
-            || asked.iter().any(|message| message.author == PLAN_REVIEWER))
+        if asked.iter().any(|message| {
+            matches!(
+                message.author.as_str(),
+                REPLAN | PLAN_REVIEWER | REVISION_REVIEWER
+            )
+        }) || self.planner_decision_answer(conversation, &asked)?
+        {
+            return Ok(true);
+        }
+        if includes_comment(&asked) {
+            return self.has_plan_feedback(conversation, &asked);
+        }
+        Ok(workflow.planning())
     }
+
+    pub(super) fn has_plan_feedback(&self, conversation: &str, asked: &[Message]) -> Result<bool> {
+        if !includes_comment(asked) {
+            return Ok(false);
+        }
+        Ok(self
+            .store
+            .comments(conversation, "open")?
+            .iter()
+            .any(|comment| {
+                super::comment_helpers::is_plan_target(&comment.target)
+                    && asked.iter().any(|message| message.seq == comment.message)
+            }))
+    }
+
+    fn planner_decision_answer(&self, conversation: &str, asked: &[Message]) -> Result<bool> {
+        if !asked.iter().any(planner_decision_reply) {
+            return Ok(false);
+        }
+        let Some(question) = self.store.latest_user_decision(conversation)? else {
+            return Ok(false);
+        };
+        let prefix = format!("Interview answer ({})\n", question.id);
+        Ok(question.id.starts_with(PLANNER_DECISION_PREFIX)
+            && asked
+                .iter()
+                .any(|message| message.author == "user" && message.text.starts_with(&prefix)))
+    }
+}
+
+fn planner_handoff(message: &Message) -> bool {
+    matches!(
+        message.author.as_str(),
+        REPLAN | PLAN_REVIEWER | REVISION_REVIEWER
+    ) || planner_decision_reply(message)
+}
+
+fn planner_decision_reply(message: &Message) -> bool {
+    message.author == "user"
+        && message
+            .text
+            .strip_prefix("Interview answer (")
+            .is_some_and(|id| id.starts_with(PLANNER_DECISION_PREFIX))
+}
+
+fn orchestration_input(message: &Message) -> bool {
+    !matches!(
+        message.author.as_str(),
+        ORCHESTRATOR | PLANNER | PLANNER_DRAFT | PLANNER_BLOCKER
+    )
 }
 
 /// Whether a message of `asked` is a user comment on the plan.
@@ -68,9 +139,4 @@ pub(in crate::lean) fn includes_comment(asked: &[Message]) -> bool {
     asked
         .iter()
         .any(|message| message.text.starts_with(COMMENT_PREFIX))
-}
-
-/// Whether a message of `asked` is the orchestrator's request for a new plan.
-fn includes_replan(asked: &[Message]) -> bool {
-    asked.iter().any(|message| message.author == REPLAN)
 }

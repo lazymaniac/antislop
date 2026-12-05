@@ -318,6 +318,34 @@ pub(super) fn settle_agent_question(
 }
 
 impl Store {
+    pub(in crate::lean) fn pending_plan_questions(
+        &self,
+        conversation: &str,
+        plan: &str,
+    ) -> Result<Vec<Value>> {
+        let db = self.db();
+        let mut query = db.prepare(
+            "SELECT q.id,q.state,q.question,t.id,json_extract(t.spec,'$.id')
+             FROM agent_questions q JOIN turn_scopes s ON s.turn_id=q.turn_id
+             JOIN tasks t ON t.id=s.task_id
+             WHERE q.conversation_id=?1 AND t.plan_id=?2
+               AND q.state IN ('pending','awaiting_user')
+               AND t.status NOT IN ('approved','cancelled','superseded')
+             ORDER BY q.rowid",
+        )?;
+        Ok(query
+            .query_map(params![conversation, plan], |row| {
+                Ok(serde_json::json!({
+                    "request":row.get::<_,String>(0)?,
+                    "state":row.get::<_,String>(1)?,
+                    "question":row.get::<_,String>(2)?,
+                    "runtime_id":row.get::<_,String>(3)?,
+                    "task":row.get::<_,Option<String>>(4)?
+                }))
+            })?
+            .collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Exact turn history, including settled questions from older input generations.
     pub(in crate::lean) fn turn_question_history(
         &self,

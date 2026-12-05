@@ -8,10 +8,7 @@ use crate::lean::*;
 #[path = "context/plan_view.rs"]
 mod plan_view;
 
-#[path = "context/comments.rs"]
-mod comments;
-pub(super) use comments::CommentContext;
-use comments::comment_context;
+use super::super::comment_helpers::{CommentContext, comment_context};
 
 pub(super) struct OrchestrationContext<'a> {
     conversation: &'a str,
@@ -26,12 +23,16 @@ pub(super) struct OrchestrationContext<'a> {
     workflow: store::Workflow,
     interviewing: bool,
     graph: Vec<Task>,
-    editable_graph: bool,
     graph_json: String,
-    history: Vec<store::Message>,
     scope_context: Option<String>,
-    decision: Option<Option<crate::lean::interview::Question>>,
+    decision: Option<ExecutionDecision>,
+    pending_questions: Vec<serde_json::Value>,
     audit_response: Option<AuditResponse>,
+}
+
+pub(super) enum ExecutionDecision {
+    Open(crate::lean::interview::Question),
+    Answered(String),
 }
 
 pub(super) struct AuditResponse {
@@ -55,9 +56,26 @@ pub(super) fn prepare<'a>(
     let config = core.config_snapshot();
     let project = PathBuf::from(core.store.conversation(conversation)?.project);
     let view = plan_view::load(core, conversation)?;
-    let history = core
-        .store
-        .recent_messages_through(conversation, request.answered)?;
+    let interviewing = view.workflow.interviewing();
+    let comments = comment_context(
+        core,
+        conversation,
+        upto,
+        request
+            .is_comment
+            .then_some(prompts::APPEND_COMMENT_INSTRUCTIONS),
+    )?;
+    let decision = if interviewing {
+        None
+    } else {
+        execution_decision(core, conversation, request.answered, upto)?
+    };
+    let pending_questions = match view.graph.first() {
+        Some(task) if !interviewing => core
+            .store
+            .pending_plan_questions(conversation, &task.plan_id)?,
+        _ => Vec::new(),
+    };
     let scope_context = planning_scope_context(
         core,
         conversation,
@@ -74,16 +92,43 @@ pub(super) fn prepare<'a>(
         config,
         project,
         open: request.open,
-        comments: request.comments,
-        interviewing: view.workflow.interviewing(),
-        editable_graph: !view.graph.is_empty(),
+        comments,
+        interviewing,
         workflow: view.workflow,
         graph: view.graph,
         graph_json: view.graph_json,
-        history,
         scope_context,
-        decision: core.store.open_user_decision(conversation)?,
+        decision,
+        pending_questions,
         audit_response,
+    })
+}
+
+fn execution_decision(
+    core: &Core,
+    conversation: &str,
+    answered: u64,
+    upto: u64,
+) -> Result<Option<ExecutionDecision>> {
+    let Some(question) = core.store.latest_user_decision(conversation)? else {
+        return Ok(None);
+    };
+    if question.id.starts_with(PLANNER_DECISION_PREFIX)
+        || question.id.starts_with("scope-confirmation-")
+    {
+        return Ok(None);
+    }
+    let prefix = format!("Interview answer ({})\n", question.id);
+    let response = core
+        .store
+        .messages_by(conversation, "user", 0)?
+        .into_iter()
+        .rev()
+        .find(|message| message.seq <= upto && message.text.starts_with(&prefix));
+    Ok(match response {
+        Some(message) if message.seq <= answered => Some(ExecutionDecision::Answered(message.text)),
+        Some(_) => None,
+        None => Some(ExecutionDecision::Open(question)),
     })
 }
 
@@ -136,7 +181,6 @@ struct RequestContext {
     asked: Vec<store::Message>,
     is_comment: bool,
     open: Vec<Comment>,
-    comments: CommentContext,
 }
 
 fn request_context(core: &Core, conversation: &str, upto: u64) -> Result<RequestContext> {
@@ -144,13 +188,11 @@ fn request_context(core: &Core, conversation: &str, upto: u64) -> Result<Request
     let asked = core.asked_since(conversation, answered, upto)?;
     let is_comment = includes_comment(&asked);
     let open = open_comments(core, conversation, answered)?;
-    let comments = comment_context(core, conversation, upto, is_comment)?;
     Ok(RequestContext {
         answered,
         asked,
         is_comment,
         open,
-        comments,
     })
 }
 
@@ -159,7 +201,10 @@ fn open_comments(core: &Core, conversation: &str, answered: u64) -> Result<Vec<C
         .store
         .comments(conversation, "open")?
         .into_iter()
-        .filter(|comment| comment.message <= answered)
+        .filter(|comment| {
+            comment.message <= answered
+                && !super::super::comment_helpers::is_plan_target(&comment.target)
+        })
         .collect())
 }
 
@@ -194,15 +239,14 @@ fn render_prompt(
             answered: context.answered,
             asked: &context.asked,
             open: &context.open,
-            history: &context.history,
             comment_context: &context.comments,
-            editable_graph: context.editable_graph,
             graph: &context.graph,
             graph_json: &context.graph_json,
             interviewing: context.interviewing,
             workflow: &context.workflow,
             scope_context: context.scope_context.as_deref(),
             decision: context.decision.as_ref(),
+            pending_questions: &context.pending_questions,
             audit_response: context.audit_response.as_ref(),
         },
         inputs,

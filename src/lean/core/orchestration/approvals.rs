@@ -146,10 +146,15 @@ impl Core {
                 json!({"id":choice.id,"label":choice.label,"decision":decision_name(choice.decision)})
             })
             .collect();
-        // A CLI awaiting an answer to its live dialog still occupies the only slot.
+        // Planning may wait for a specialist or draft review inside its turn.
+        // The shared orchestration loop cannot decide these dialogs in time.
+        let planning_dependency = seat.role.starts_with("planning-")
+            || seat.role == crate::lean::PLAN_REVIEWER
+                && self.store.workflow(conversation)?.planning();
         let decider = if !self.config_snapshot().policy.single_agent
             && self.store.approval_mode(conversation)? == store::AUTONOMOUS
             && !crate::lean::ORCHESTRATION_ROLES.contains(&seat.role.as_str())
+            && !planning_dependency
         {
             "orchestrator"
         } else {
@@ -218,12 +223,12 @@ impl Core {
             seat.role,
             seat.turn,
             seat.provider,
-            approval.summary,
+            crate::lean::prompt_context::untrusted("CLI dialog", &approval.summary),
             request = request,
             choices = choices
         );
         self.store
-            .add_message(&seat.conversation, crate::lean::RUNTIME, &text)?;
+            .add_message(&seat.conversation, crate::lean::ORCHESTRATOR_EVENT, &text)?;
         self.wake(&seat.conversation);
         Ok(())
     }

@@ -81,7 +81,7 @@ impl Core {
                     self.store.select_team(conversation, team, reason)?;
                     self.store.add_message(
                         conversation,
-                        RUNTIME,
+                        REPLAN,
                         &format!(
                             prompts::template!(FEATURE_UPGRADE_REVISION),
                             plan.plan_id,
@@ -147,6 +147,7 @@ impl Core {
         conversation: &str,
         request_key: &str,
         mut revision: PlanRevision,
+        reply_to_planner: bool,
     ) -> Result<serde_json::Value> {
         self.include_scope_sources(conversation, &mut revision)?;
         self.supersede_scope_revision(conversation, &revision.plan, request_key)?;
@@ -154,7 +155,7 @@ impl Core {
         if !registration.fresh {
             return self.store.revision_job(&registration.request);
         }
-        self.process_fresh_revision(conversation, revision, registration)
+        self.process_fresh_revision(conversation, revision, registration, reply_to_planner)
     }
 
     pub(in crate::lean) fn apply_user_revision(
@@ -170,7 +171,7 @@ impl Core {
         require(!baseline.is_empty(), "plan has no tasks")?;
         self.normalize_user_revision_tasks(conversation, &mut revision, &baseline)?;
         if request_ai_review || revision.scope.is_some() || !revision.finding_actions.is_empty() {
-            return self.submit_revision(conversation, request_key, revision);
+            return self.submit_revision(conversation, request_key, revision, false);
         }
         require(
             self.store.plan_revision(&revision.plan)? == revision.base_revision,
@@ -291,6 +292,7 @@ impl Core {
         conversation: &str,
         revision: PlanRevision,
         registration: RevisionRegistration<'_>,
+        reply_to_planner: bool,
     ) -> Result<serde_json::Value> {
         let request = registration.request.clone();
         let prepared = self.prepare_revision(conversation, &request, &revision);
@@ -304,13 +306,37 @@ impl Core {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let receipt = prepared.receipt.clone();
-        let worker =
-            self.spawn_revision_worker(conversation, request.clone(), revision, prepared, cancel);
+        let worker = self.spawn_revision_worker(
+            conversation,
+            request.clone(),
+            revision,
+            prepared,
+            cancel,
+            reply_to_planner,
+        );
+        if worker.is_ok() && reply_to_planner && receipt["state"] == "reviewing" {
+            let text = format!(
+                prompts::template!(REVISION_SUBMITTED_TO_ORCHESTRATOR),
+                request
+            );
+            if let Err(error) = self
+                .store
+                .add_message(conversation, ORCHESTRATOR_EVENT, &text)
+            {
+                self.notice(
+                    conversation,
+                    &format!("could not report submitted revision {request}: {error}"),
+                );
+            }
+        }
         drop(registration);
         if let Err(error) = worker {
             self.store
                 .finish_revision_job(&request, &Err(Error::Invalid(error.to_string())))?;
             return Err(error);
+        }
+        if reply_to_planner {
+            self.wake(conversation);
         }
         Ok(receipt)
     }
@@ -363,6 +389,7 @@ impl Core {
         revision: PlanRevision,
         prepared: PreparedRevision,
         cancel: Arc<AtomicBool>,
+        reply_to_planner: bool,
     ) -> Result<()> {
         self.revisions
             .jobs
@@ -375,7 +402,15 @@ impl Core {
         std::thread::Builder::new()
             .name("plan-revision".into())
             .spawn(move || {
-                run_revision_worker(core, owner, revision, prepared, cancel, worker_request)
+                run_revision_worker(
+                    core,
+                    owner,
+                    revision,
+                    prepared,
+                    cancel,
+                    worker_request,
+                    reply_to_planner,
+                )
             })
             .map(|_| ())
             .map_err(|error| {
@@ -394,6 +429,7 @@ impl Core {
         revision: &PlanRevision,
         request: &str,
         outcome: Result<()>,
+        reply_to_planner: bool,
     ) {
         if let Err(error) = self.store.finish_revision_job(request, &outcome) {
             self.notice(
@@ -425,7 +461,14 @@ impl Core {
         {
             text.push_str(&format!(" Execution was not resumed: {error}"));
         }
-        let _ = self.store.add_message(owner, RUNTIME, &text);
+        let author = if reply_to_planner
+            && matches!(&outcome, Err(Error::Invalid(reason)) if reason.starts_with("revision review rejected:"))
+        {
+            REVISION_REVIEWER
+        } else {
+            RUNTIME
+        };
+        let _ = self.store.add_message(owner, author, &text);
         self.wake(owner);
     }
 
@@ -528,6 +571,7 @@ fn run_revision_worker(
     prepared: PreparedRevision,
     cancel: Arc<AtomicBool>,
     request: String,
+    reply_to_planner: bool,
 ) {
     let outcome = core.store.conversation(&owner).and_then(|conversation| {
         let context = review::ReviewContext {
@@ -546,7 +590,7 @@ fn run_revision_worker(
             },
         )
     });
-    core.finish_revision_worker(&owner, &revision, &request, outcome);
+    core.finish_revision_worker(&owner, &revision, &request, outcome, reply_to_planner);
 }
 
 #[cfg(test)]
@@ -589,7 +633,7 @@ mod tests {
         let conversation = session.id.clone();
         let submit = std::thread::spawn(move || {
             started_tx.send(()).unwrap();
-            submit_core.submit_revision(&conversation, "delayed", revision)
+            submit_core.submit_revision(&conversation, "delayed", revision, false)
         });
         started_rx.recv().unwrap();
 
@@ -1707,12 +1751,6 @@ mod tests {
             core.store
                 .messages_by(&conversation, REPLAN, 0)
                 .unwrap()
-                .is_empty()
-        );
-        assert!(
-            core.store
-                .messages_by(&conversation, RUNTIME, 0)
-                .unwrap()
                 .iter()
                 .any(|message| message.text.contains("Upgrade the accepted plan")
                     && message.text.contains("revise_plan"))
@@ -1764,7 +1802,7 @@ mod tests {
         };
         for key in ["first", "second"] {
             let error = core
-                .submit_revision(&conversation, key, revision.clone())
+                .submit_revision(&conversation, key, revision.clone(), false)
                 .unwrap_err();
             assert!(error.to_string().contains("plan has no scope"), "{error}");
             let (state,reason):(String,String)=core.store.db().query_row("SELECT status,error FROM plan_revision_jobs WHERE conversation_id=?1 AND request_key=?2",rusqlite::params![conversation,key],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();

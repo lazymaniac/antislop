@@ -155,11 +155,15 @@ pub const COMMENT_ORCHESTRATOR: &str = "comment-orchestrator";
 pub const PLANNER: &str = "planner";
 /// Author of the orchestrator's request that the planner redraft the plan.
 pub const REPLAN: &str = "replan-request";
+const REVISION_REVIEWER: &str = "revision-reviewer";
+const PLANNER_DECISION_PREFIX: &str = "planner-decision-";
 /// A planner blocker that requires orchestration or a user decision.
 const PLANNER_BLOCKER: &str = "planner-blocker";
+const PLANNER_DRAFT: &str = "planner-draft";
 /// The sessions that answer the user's messages, in the order they are asked.
 pub const ORCHESTRATION_ROLES: [&str; 3] = [ORCHESTRATOR, COMMENT_ORCHESTRATOR, PLANNER];
 const RUNTIME: &str = "runtime";
+const ORCHESTRATOR_EVENT: &str = "orchestrator-event";
 /// Author of a code review's findings, and how its message starts.
 const CODE_REVIEW: &str = "code-review";
 const CODE_REVIEW_PREFIX: &str = "[code review";

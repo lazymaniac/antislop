@@ -109,7 +109,7 @@ impl Core {
             require(
                 args["base_revision"].as_i64() == Some(revision)
                     && self.store.plan_revision(plan)? == revision,
-                "base_revision: use the current plan revision shown in task_states",
+                "base_revision: use the current revision shown in the accepted plan snapshot",
             )?;
         }
         let baseline = self.store.plan(plan)?;

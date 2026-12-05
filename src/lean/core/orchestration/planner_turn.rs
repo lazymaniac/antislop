@@ -1,10 +1,13 @@
-use crate::lean::core::orchestration::planning_context::planning_scope_context;
+use crate::lean::agent_tools::turn_inputs::ReadFor;
+use crate::lean::core::orchestration::planning_context::{plan_snapshot, planning_scope_context};
+use crate::lean::core::orchestration::prompt_helpers::format_messages;
 use crate::lean::core::plan::answer::PlanAnswer;
 use crate::lean::*;
 use prompt::{PlannerPrompt, planner_prompt_text};
 
 #[path = "planner_turn/prompt.rs"]
 mod prompt;
+use super::comment_helpers::{CommentContext, comment_context};
 
 struct PlannerTurnContext<'a> {
     conversation: &'a str,
@@ -18,6 +21,10 @@ struct PlannerTurnContext<'a> {
     scope_context: Option<String>,
     keepable: Option<String>,
     replaced: Option<String>,
+    plan_id: Option<String>,
+    revision: Option<String>,
+    reviewed_draft: bool,
+    comments: CommentContext,
 }
 
 impl Core {
@@ -43,11 +50,59 @@ impl Core {
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
         let answered = self.store.last_orchestration_answered(conversation)?;
         let asked = self.asked_since(conversation, answered, upto)?;
-        let requirements = self.store.workflow(conversation)?.summary;
+        let workflow = self.store.workflow(conversation)?;
+        let requirements = workflow.summary.clone();
         let team_guidance = self.store.team_guidance(conversation)?;
-        let scope_context = planning_scope_context(self, conversation, None, &requirements)?;
-        let keepable = self.keepable_tasks_note(conversation)?;
-        let replaced = self.replaced_graph(conversation, &asked)?;
+        let (plan_id, revision) = {
+            let _graph = self.locks.graph();
+            let latest = self.store.latest_plan(conversation)?;
+            let latest_id = latest.first().map(|task| task.plan_id.as_str());
+            let accepted = self.store.accepted_plan(conversation)?.filter(|plan| {
+                !workflow.planning()
+                    && (Some(plan.as_str()) == latest_id
+                        || self.activity.plan_running(conversation))
+            });
+            if let Some(plan) = accepted {
+                let base = self.store.plan_revision(&plan)?;
+                let graph = self.store.plan(&plan)?;
+                let snapshot = plan_snapshot(self, &graph, Some(base))?;
+                self.revisions
+                    .views
+                    .lock()
+                    .expect("revision views mutex")
+                    .insert(conversation.into(), Some((plan.clone(), base)));
+                (Some(plan), Some(snapshot))
+            } else {
+                self.revisions
+                    .views
+                    .lock()
+                    .expect("revision views mutex")
+                    .insert(conversation.into(), None);
+                (latest_id.map(str::to_owned), None)
+            }
+        };
+        let scope_context =
+            planning_scope_context(self, conversation, plan_id.as_deref(), &requirements)?;
+        let reviewed_draft = revision.is_none()
+            && match &plan_id {
+                Some(plan) => self.store.plan_review_approved(conversation, plan)?,
+                None => false,
+            };
+        let (keepable, replaced) = if revision.is_some() {
+            (None, None)
+        } else {
+            (
+                self.keepable_tasks_note(conversation)?,
+                self.replaced_graph(conversation, &asked)?,
+            )
+        };
+        let comments = comment_context(
+            self,
+            conversation,
+            upto,
+            self.has_plan_feedback(conversation, &asked)?
+                .then_some(prompts::PLANNER_COMMENT_INSTRUCTIONS),
+        )?;
         Ok(PlannerTurnContext {
             conversation,
             upto,
@@ -60,6 +115,10 @@ impl Core {
             scope_context,
             keepable,
             replaced,
+            plan_id,
+            revision,
+            reviewed_draft,
+            comments,
         })
     }
 
@@ -71,6 +130,7 @@ impl Core {
         if !asked
             .iter()
             .any(|message| matches!(message.author.as_str(), REPLAN | PLAN_REVIEWER))
+            && !self.has_plan_feedback(conversation, asked)?
         {
             return Ok(None);
         }
@@ -83,12 +143,26 @@ impl Core {
         context: &PlannerTurnContext<'_>,
         cancel: &AtomicBool,
     ) -> Result<Option<String>> {
-        let reports = if context.config.policy.single_agent {
+        let setup = planner_setup(context);
+        let reports = if context.revision.is_none() && context.config.policy.single_agent {
             match self.collect_serial_planning_reports(context.conversation, context.upto, cancel) {
                 Ok(reports) => reports,
                 Err(_) if cancel.load(Ordering::SeqCst) => return Ok(None),
                 Err(error) => {
                     let text = format!("Planning preparation failed: {error}");
+                    let provider = setup
+                        .profile
+                        .as_ref()
+                        .map_or("unconfigured", |profile| agent::name(profile.provider));
+                    let turn = self.store.start_turn(
+                        context.conversation,
+                        PLANNER,
+                        provider,
+                        context.upto,
+                        context.plan_id.as_deref(),
+                    )?;
+                    self.store
+                        .finish_turn(&turn.id, TurnStatus::Failed, Some(&text))?;
                     record_planner_result(&self.store, context.conversation, false)?;
                     self.store
                         .add_message(context.conversation, PLANNER_BLOCKER, &text)?;
@@ -98,13 +172,9 @@ impl Core {
         } else {
             String::new()
         };
-        announce_planner_draft(&self.store, context.conversation)?;
-        let mut setup = planner_setup(context);
-        setup.plan_id = self
-            .store
-            .latest_plan(context.conversation)?
-            .first()
-            .map(|task| task.plan_id.clone());
+        if context.revision.is_none() && !context.reviewed_draft {
+            announce_planner_draft(&self.store, context.conversation)?;
+        }
         self.turn(setup, cancel, |session, inputs| {
             let mut prompt = planner_prompt(context, session.introduce(), inputs);
             if !reports.is_empty() {
@@ -125,52 +195,44 @@ impl Core {
         answer: &str,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let (text, plan) = crate::lean::turn_result::TurnResult::plan_answer(answer);
-        if plan.is_none() {
-            record_planner_result(&self.store, context.conversation, false)?;
-            self.store
-                .add_message(context.conversation, PLANNER_BLOCKER, &text)?;
-            return Ok(());
-        }
-        let keep = plan
-            .as_ref()
-            .map(|(_, keep)| keep.clone())
-            .unwrap_or_default();
-        let plan = self.planner_submitted_plan(context.conversation, plan);
-        record_planner_result(&self.store, context.conversation, plan.is_ok())?;
-        self.store
-            .add_message(context.conversation, ORCHESTRATOR, &text)?;
-        self.handle_plan_answer(
-            PlanAnswer {
-                keep: &keep,
-                scope: match crate::lean::turn_result::TurnResult::decode(answer) {
-                    crate::lean::turn_result::TurnResult::Plan { scope, .. } => scope,
-                    _ => None,
-                },
-                conversation: context.conversation,
-                project: &context.project,
-                config: &context.config,
-                text: &text,
-                plan: Some(plan),
-                addressed: None,
-                is_comment: false,
-                answered: context.answered,
-                upto: context.upto,
-            },
-            cancel,
-        )
-    }
-
-    fn planner_submitted_plan(
-        &self,
-        conversation: &str,
-        plan: Option<crate::lean::turn_result::SubmittedPlan>,
-    ) -> Result<Vec<TaskContract>> {
-        match plan {
-            Some((tasks, keep)) => self.submitted_graph(conversation, tasks, &keep),
-            None => Err(Error::Invalid(
-                "the planner could not draft a plan; its message names what blocks it".into(),
-            )),
+        let result = turn_result::TurnResult::decode(answer);
+        match result {
+            turn_result::TurnResult::Question { question } => self
+                .store
+                .ask_user_decision(context.conversation, &question),
+            turn_result::TurnResult::Plan {
+                document,
+                tasks,
+                keep,
+                scope,
+                addressed,
+            } => {
+                let plan = self.submitted_graph(context.conversation, tasks, &keep);
+                record_planner_result(&self.store, context.conversation, plan.is_ok())?;
+                self.store
+                    .add_message(context.conversation, PLANNER_DRAFT, &document)?;
+                self.handle_plan_answer(
+                    PlanAnswer {
+                        keep: &keep,
+                        scope,
+                        conversation: context.conversation,
+                        project: &context.project,
+                        config: &context.config,
+                        text: &document,
+                        plan,
+                        addressed: addressed.as_deref(),
+                    },
+                    cancel,
+                )
+            }
+            other => {
+                self.store
+                    .add_message(context.conversation, PLANNER, &other.text())?;
+                if self.has_plan_feedback(context.conversation, &context.asked)? {
+                    self.emit_comment_reply(context.conversation, context.answered, context.upto)?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -225,7 +287,7 @@ fn planner_setup<'a>(context: &PlannerTurnContext<'a>) -> TurnSetup<'a> {
     TurnSetup {
         session_policy: SessionPolicy::Role,
         conversation: context.conversation,
-        plan_id: None,
+        plan_id: context.plan_id.clone(),
         role: PLANNER.into(),
         profile: context
             .config
@@ -242,7 +304,40 @@ fn planner_prompt(
     first: bool,
     inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
 ) -> String {
-    planner_prompt_text(
+    let mut prompt = planner_assignment(context, first, inputs);
+    prompt.push_str(&context.comments.guidance);
+    if let Some(request) = &context.comments.original_request {
+        prompt.push('\n');
+        prompt.push_str(&inputs.block("Original user request", request, ReadFor::Plan));
+    }
+    prompt
+}
+
+fn planner_assignment(
+    context: &PlannerTurnContext<'_>,
+    first: bool,
+    inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
+) -> String {
+    if let Some(revision) = &context.revision {
+        let scope = context
+            .scope_context
+            .as_deref()
+            .unwrap_or(&context.requirements);
+        let scope = inputs.block("Accepted scope and sources", scope, ReadFor::ScopeChange);
+        let plan = inputs.block("Accepted plan snapshot", revision, ReadFor::Plan);
+        return format!(
+            prompts::template!(PLANNER_REVISION_ASSIGNMENT),
+            messages = format_messages(&context.asked, inputs),
+            rigor = context
+                .team_guidance
+                .as_ref()
+                .map_or("not selected", |guidance| guidance.team.name()),
+            rules = prompts::PLANNER_REVISION_RULES,
+            plan = plan,
+            scope = scope,
+        );
+    }
+    let mut prompt = planner_prompt_text(
         PlannerPrompt {
             project: &context.project,
             first,
@@ -254,7 +349,11 @@ fn planner_prompt(
             scope_context: context.scope_context.as_deref(),
         },
         inputs,
-    )
+    );
+    if context.reviewed_draft {
+        prompt.push_str(prompts::PLANNER_REVIEWED_DRAFT);
+    }
+    prompt
 }
 
 fn announce_planner_draft(store: &Store, conversation: &str) -> Result<()> {
@@ -293,8 +392,11 @@ impl Core {
         conversation: &str,
         turn: &str,
     ) -> Result<()> {
+        if !self.store.latest_plan(conversation)?.is_empty() {
+            return Ok(());
+        }
         let refused: i64 = self.store.db().query_row(
-            "SELECT count(*) FROM events WHERE conversation_id=?1 AND turn_id=?2 AND kind='agent_tool_rejected' AND json_extract(payload,'$.tool')='submit_plan'",
+            "SELECT count(*) FROM events WHERE conversation_id=?1 AND turn_id=?2 AND kind='agent_tool_rejected' AND json_extract(payload,'$.tool') IN ('submit_plan','revise_plan')",
             rusqlite::params![conversation, turn],
             |row| row.get(0),
         )?;
@@ -317,21 +419,20 @@ impl Core {
             .any(|message| message.seq <= upto as u64);
         require(
             refused > 0 || reviewed || replanning,
-            "submit the plan with submit_plan; finish_turn reports a concrete blocker after a refusal or during a requested replan; only the orchestrator can call revise_plan",
+            "submit the first draft with submit_plan, use ask_user for a decision, or report a concrete blocker with finish_turn after a rejected submission",
         )
     }
 
-    /// Records that the planner must redraft the plan; the next turn is its.
-    /// One request stays open until a turn answers it.
+    /// Queues a planning request for the Planner and deduplicates pending handoffs.
     pub(in crate::lean) fn request_replan(
         &self,
         conversation: &str,
         reason: &str,
     ) -> Result<serde_json::Value> {
         let _graph = self.locks.graph();
-        self.ensure_replacement_plan_allowed(conversation)?;
+        let latest = self.store.latest_plan(conversation)?;
         require(
-            !self.store.latest_plan(conversation)?.is_empty(),
+            !latest.is_empty(),
             "there is no plan to replace; the planner drafts the first one itself",
         )?;
         let answered = self.store.last_orchestration_answered(conversation)?;
@@ -347,19 +448,25 @@ impl Core {
             [conversation],
             |r| r.get(0),
         )?;
-        let run = self
+        let target = self
             .store
-            .latest_plan(conversation)?
-            .first()
-            .map(|task| self.store.plan_scope_id(&task.plan_id))
-            .transpose()?
-            .flatten();
+            .accepted_plan(conversation)?
+            .or_else(|| latest.first().map(|task| task.plan_id.clone()));
+        let version = target
+            .as_deref()
+            .map(|plan| self.store.plan_revision(plan))
+            .transpose()?;
         let reason_key = reason
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
-        let basis = crate::hash(serde_json::to_vec(&(user_message, run, reason_key))?);
+        let basis = crate::hash(serde_json::to_vec(&(
+            user_message,
+            target,
+            version,
+            reason_key,
+        ))?);
         let condition =
             "new user input, changed requirements, or concrete new evidence resolving this blocker";
         let fresh = self.store.db().execute("INSERT OR IGNORE INTO replan_blockers(conversation_id,basis,resume_condition) VALUES(?1,?2,?3)",rusqlite::params![conversation,basis,condition])?;
@@ -435,7 +542,14 @@ mod tests {
             .store
             .start_turn(&conversation, PLANNER, "fixture", request.seq, None)
             .unwrap();
-        core.agent_tool(&conversation, PLANNER, &turn.id, "finish_turn", &json!({"text":"revise_plan belongs to the orchestrator; it must submit this incremental revision itself"})).unwrap();
+        core.agent_tool(
+            &conversation,
+            PLANNER,
+            &turn.id,
+            "finish_turn",
+            &json!({"text":"I need the exact target before I can write the correction."}),
+        )
+        .unwrap();
         assert_eq!(
             core.store.latest_plan(&conversation).unwrap()[0].id,
             tasks[0].id
@@ -449,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn reviewer_findings_return_the_draft_to_the_planner_and_blockers_go_to_orchestration() {
+    fn reviewer_findings_and_user_decisions_return_to_the_planner() {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
         let core = Core::open(&dir.path().join("state"), config).unwrap();
@@ -492,7 +606,7 @@ mod tests {
             Some(findings.seq),
             "a queued comment must not consume reviewer findings"
         );
-        assert!(!core.planner_owns_turn(&id, comment.seq).unwrap());
+        assert!(core.planner_owns_turn(&id, comment.seq).unwrap());
         let context = core.planner_turn_context(&id, upto).unwrap();
         let prompt = planner_prompt(&context, true, &mut Default::default());
         assert!(prompt.contains("The correction needs a user decision"));
@@ -502,36 +616,49 @@ mod tests {
             .store
             .start_turn(&id, PLANNER, "codex", upto, None)
             .unwrap();
-        core.agent_tool(
-            &id,
-            PLANNER,
-            &turn.id,
-            "finish_turn",
-            &json!({"text": "A user decision is needed"}),
-        )
-        .unwrap();
+        let result = core
+            .agent_tool(
+                &id,
+                PLANNER,
+                &turn.id,
+                "ask_user",
+                &json!({
+                    "context": "The target determines the required tests.",
+                    "question": "Which target should the plan cover?",
+                    "options": ["Production", "Development"],
+                }),
+            )
+            .unwrap();
         core.store
             .finish_turn(&turn.id, TurnStatus::Done, None)
             .unwrap();
-        let answer = "A user decision is needed";
-        core.handle_planner_answer(&context, answer, &AtomicBool::new(false))
+        let answer = serde_json::to_string(&result["result"]).unwrap();
+        core.handle_planner_answer(&context, &answer, &AtomicBool::new(false))
             .unwrap();
-        let comment_turn = core
+        let question = core
             .store
-            .start_turn(&id, COMMENT_ORCHESTRATOR, "codex", comment.seq, None)
+            .open_user_decision(&id)
+            .unwrap()
+            .flatten()
             .unwrap();
+        assert!(question.id.starts_with(PLANNER_DECISION_PREFIX));
+        let reply = core
+            .store
+            .add_message(
+                &id,
+                "user",
+                &format!("Interview answer ({})\nAnswer: Production", question.id),
+            )
+            .unwrap();
+        // Exercise the same question handoff while implementation is active.
         core.store
-            .finish_turn(&comment_turn.id, TurnStatus::Done, None)
+            .db()
+            .execute(
+                "UPDATE session_workflow SET phase='implementation' WHERE conversation_id=?1",
+                [&id],
+            )
             .unwrap();
-        let next = core.unanswered(&id).unwrap().expect("blocker is queued");
-        assert!(!core.planner_owns_turn(&id, next).unwrap());
-        assert_eq!(
-            core.store
-                .messages_by(&id, PLANNER_BLOCKER, 0)
-                .unwrap()
-                .len(),
-            1
-        );
+        assert!(core.planner_owns_turn(&id, reply.seq).unwrap());
     }
 
     #[test]
@@ -563,7 +690,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(3));
         core.store.add_plan(&id, &[task()]).unwrap();
         let tweak = core.store.add_message(&id, "user", "tweak it").unwrap();
-        assert!(!core.planner_owns_turn(&id, tweak.seq).unwrap());
+        assert!(core.planner_owns_turn(&id, tweak.seq).unwrap());
 
         // Only the orchestrator asks, and one request stays open.
         let auditor = core

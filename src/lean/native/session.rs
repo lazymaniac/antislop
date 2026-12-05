@@ -400,7 +400,16 @@ impl Session {
 
     fn turn_prompt(&self, turn: &str, prompt: &str) -> Result<String> {
         let pi_alias = self.pi.as_ref().map(|pi| pi.alias());
-        let footer = self.gateway.completion_footer(pi_alias)?;
+        let footer = self.gateway.completion_footer(pi_alias, || {
+            let core = self
+                .core
+                .upgrade()
+                .ok_or_else(|| invalid("agent session lost its core"))?;
+            Ok(core
+                .store
+                .find_workflow(&self.conversation)?
+                .is_some_and(|workflow| workflow.interviewing()))
+        })?;
         Ok(turn_text(
             turn,
             prompt,

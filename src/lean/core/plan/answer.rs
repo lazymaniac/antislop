@@ -9,11 +9,8 @@ pub(in crate::lean) struct PlanAnswer<'a> {
     pub(in crate::lean) config: &'a Config,
     pub(in crate::lean) text: &'a str,
     pub(in crate::lean) scope: Option<String>,
-    pub(in crate::lean) plan: Option<Result<Vec<TaskContract>>>,
+    pub(in crate::lean) plan: Result<Vec<TaskContract>>,
     pub(in crate::lean) addressed: Option<&'a [u64]>,
-    pub(in crate::lean) is_comment: bool,
-    pub(in crate::lean) answered: u64,
-    pub(in crate::lean) upto: u64,
 }
 
 impl Core {
@@ -25,7 +22,7 @@ impl Core {
         cancel: &AtomicBool,
     ) -> Result<()> {
         match answer.plan {
-            Some(Ok(specs)) => self.propose(
+            Ok(specs) => self.propose(
                 answer.conversation,
                 answer.project,
                 answer.text,
@@ -38,27 +35,8 @@ impl Core {
                 answer.addressed,
                 cancel,
             ),
-            Some(Err(error)) => self.record_invalid_plan(answer.conversation, &error),
-            None => self.handle_plan_words(
-                answer.conversation,
-                answer.is_comment,
-                answer.answered,
-                answer.upto,
-            ),
+            Err(error) => self.record_invalid_plan(answer.conversation, &error),
         }
-    }
-
-    fn handle_plan_words(
-        &self,
-        conversation: &str,
-        is_comment: bool,
-        answered: u64,
-        upto: u64,
-    ) -> Result<()> {
-        if is_comment {
-            self.record_comment_reply(conversation, answered, upto)?;
-        }
-        Ok(())
     }
 
     /// `submit_plan` refuses a malformed plan within the turn, so this is only
@@ -74,7 +52,12 @@ impl Core {
         Ok(())
     }
 
-    fn record_comment_reply(&self, conversation: &str, answered: u64, upto: u64) -> Result<()> {
+    pub(in crate::lean) fn emit_comment_reply(
+        &self,
+        conversation: &str,
+        answered: u64,
+        upto: u64,
+    ) -> Result<()> {
         let replied: Vec<u64> = self
             .store
             .comments(conversation, "open")?

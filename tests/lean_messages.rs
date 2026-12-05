@@ -297,7 +297,16 @@ answer = "First sentence.\nSecond line of the answer that is kept whole."
     assert_eq!(inspection[0]["type"], "prompt");
     let prompt = inspection[0]["text"].as_str().unwrap();
     assert!(prompt.contains("hello there"));
-    assert!(!prompt.contains("First sentence."));
+    assert!(prompt.contains("SESSION PHASE: INTERVIEW"));
+    assert!(prompt.contains("answer with finish_turn"));
+    for excluded in [
+        "First sentence.",
+        "## Current turn",
+        "## Role policy",
+        "Previous conversation context",
+    ] {
+        assert!(!prompt.contains(excluded), "{excluded}: {prompt}");
+    }
 }
 
 fn plan_with_two_draft_comments(core: &Arc<Core>, dir: &Path) -> (String, String, Vec<u64>) {
@@ -333,7 +342,7 @@ fn only_the_comments_the_agent_lists_as_addressed_are_resolved() {
         dir.path(),
         r#"
 import re
-if "Address each new user comment" in prompt:
+if "Role: planner" in prompt and "[user comment #" in prompt:
     ids = re.findall(r"user comment #(\d+) on", prompt)
     answer = "Revised.\n```comments\n" + json.dumps({"addressed": [{"id": int(ids[0]), "how": "changed"}]}) + "\n```\n" + plan(task("t1", "Parser v2"))
 elif "You are the planner" in prompt:
@@ -382,7 +391,7 @@ fn comments_answered_in_words_stay_open_and_are_reported_as_replied() {
     let core = open(
         dir.path(),
         r#"
-if "Address each new user comment" in prompt:
+if "Role: planner" in prompt and "[user comment #" in prompt:
     answer = "Because the plan is split by module."
 elif "You are the planner" in prompt:
     answer = plan(task("t1", "Parser"))
@@ -1106,67 +1115,169 @@ fn direct_reviewers_receive_review_context_instead_of_receipt_only_instructions(
 }
 
 #[test]
-fn the_orchestrator_hands_the_whole_plan_back_to_the_planner() {
+fn the_planner_asks_the_user_and_revises_draft_comments_directly() {
     let dir = tempfile::tempdir().unwrap();
-    // Planner and orchestrator share the fake codex; the planner's prompt says so.
     let core = open(
         dir.path(),
         r#"
-import os,urllib.request
-if 'Draft the complete plan for review' in prompt:
-    answer = plan(task('t2', 'Seam two')) if '[replan request]' in prompt else plan(task('t1', 'Seam one'))
-elif 'please replan' in prompt:
-    body={'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'request_replan','arguments':{'turn':os.environ['FIXTURE_TURN'],'reason':'split the work along another seam'}}}
-    req=urllib.request.Request(os.environ['ANTISLOP_MCP_URL'],json.dumps(body).encode(),{'Authorization':'Bearer '+os.environ['ANTISLOP_MCP_TOKEN'],'Content-Type':'application/json'})
-    reply=json.load(urllib.request.urlopen(req,timeout=10))
-    assert not reply['result'].get('isError'),reply
-    answer='Asked the planner to redraft the plan.'
+assert 'Role: planner' in prompt
+if '[user comment #' in prompt:
+    assert 'Seam one' in prompt
+    answer = plan(task('t2', 'Seam two'))
+elif 'Answer: Internal' in prompt:
+    answer = plan(task('t1', 'Seam one'))
 else:
-    answer='done'
+    answer = chr(96)*3 + 'question\n' + json.dumps({'context':'The target determines coverage.','question':'Which target?','options':['Internal','External']}) + '\n' + chr(96)*3
 "#,
         "    answer = 'unused'",
     );
     let conversation = support::fixture_conversation(&core, &dir.path().join("project"))
         .unwrap()
         .id;
-    core.send(&conversation, "plan it").unwrap();
-    wait_until("first plan", || core.is_idle(&conversation));
+    core.send(&conversation, "Plan the inspection").unwrap();
+    let mut question = None;
+    wait_until("planner asks the user", || {
+        question = core
+            .store
+            .open_user_decision(&conversation)
+            .unwrap()
+            .flatten();
+        question.is_some() && core.is_idle(&conversation)
+    });
+    let question = question.unwrap();
+    assert!(question.id.starts_with("planner-decision-"));
+    core.send(
+        &conversation,
+        &format!("Interview answer ({})\nAnswer: Internal", question.id),
+    )
+    .unwrap();
+    wait_until("first reviewed plan", || {
+        core.is_idle(&conversation) && !core.store.latest_plan(&conversation).unwrap().is_empty()
+    });
     let first = core.store.latest_plan(&conversation).unwrap();
     assert_eq!(first[0].spec["id"], "t1");
+    assert!(
+        core.store
+            .plan_review_approved(&conversation, &first[0].plan_id)
+            .unwrap()
+    );
 
-    core.send(&conversation, "please replan").unwrap();
-    wait_until("replacement plan", || {
+    let comment = core
+        .comment(
+            &conversation,
+            "plan",
+            "Split the inspection along another seam",
+        )
+        .unwrap();
+    core.review_comments(&conversation, &first[0].plan_id)
+        .unwrap();
+    wait_until("replacement reviewed plan", || {
         core.is_idle(&conversation)
-            && core
-                .store
-                .latest_plan(&conversation)
-                .unwrap()
-                .first()
-                .is_some_and(|task| task.spec["id"] == "t2")
+            && core.store.latest_plan(&conversation).unwrap()[0].spec["id"] == "t2"
     });
     let second = core.store.latest_plan(&conversation).unwrap();
     assert_ne!(second[0].plan_id, first[0].plan_id);
-    let reasons = core
-        .store
-        .messages_by(&conversation, antislop::lean::REPLAN, 0)
+    assert!(
+        core.store
+            .plan_review_approved(&conversation, &second[0].plan_id)
+            .unwrap()
+    );
+    assert!(
+        core.store
+            .comments(&conversation, "resolved")
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == comment.id)
+    );
+    assert!(
+        core.store
+            .last_turn(&conversation, "orchestrator")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        core.store
+            .messages_by(&conversation, antislop::lean::REPLAN, 0)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_planner_revises_a_running_plan_after_an_orchestration_handoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let worker_started = dir.path().join("running");
+    let release = dir.path().join("release");
+    let core = open(
+        dir.path(),
+        r#"
+call = _fixture_tool
+active = call('current_turn')
+if 'Accepted plan snapshot' in prompt:
+    assert active['role'] == 'planner' and 'revise_plan' in active['tools']
+    assert 'request_replan' not in active['tools']
+    assert 'Add diagnostics while the first inspection runs.' in prompt
+    diagnostics = task('t2','Diagnostics')
+    del diagnostics['reviewer']
+    patch = dict(base_revision=0, reason='Add diagnostics', tasks=[diagnostics], retire=[])
+    call('preview_plan_revision',**patch)
+    receipt = call('revise_plan',**patch)
+    assert receipt['state'] == 'reviewing', receipt
+    answer = 'Submitted a focused revision.'
+elif active['role'] == 'planner':
+    answer = plan(task('t1','Inspection'))
+elif 'The plan finished.' in prompt:
+    answer = 'Done.'
+elif 'Please add a diagnostics task' in prompt:
+    assert active['role'] == 'orchestrator'
+    assert all(t not in active['tools'] for t in ('submit_plan','revise_plan','preview_plan_revision'))
+    receipt = call('request_replan', reason='Add diagnostics while the first inspection runs.')
+    assert receipt['state'] == 'requested', receipt
+    answer = 'Handed the change to the Planner.'
+else:
+    answer = 'Recorded current status.'
+"#,
+        &format!(
+            r#"    from pathlib import Path
+    if 'Task id: t1' in prompt:
+        Path({worker_started:?}).touch()
+        while not Path({release:?}).exists():
+            time.sleep(0.03)
+    answer = 'Inspected the project.'"#,
+            worker_started = worker_started.to_string_lossy(),
+            release = release.to_string_lossy(),
+        ),
+    );
+    let release_on_drop = common::ReleaseOnDrop(release);
+    let conversation = run(&core, dir.path());
+    wait_until("the first worker is running", || worker_started.exists());
+    let plan = core.store.accepted_plan(&conversation).unwrap().unwrap();
+    let first = core.store.plan(&plan).unwrap()[0].clone();
+    core.send(&conversation, "Please add a diagnostics task")
         .unwrap();
-    assert_eq!(reasons.len(), 1);
-    assert!(reasons[0].text.contains("another seam"));
-    let drafts = core
-        .store
-        .sessions(&conversation)
-        .unwrap()
-        .iter()
-        .filter(|turn| turn.role == antislop::lean::PLANNER)
-        .count();
-    assert_eq!(drafts, 2, "the planner drafted both plans");
-    // The planner saw the plan it replaces and the reason.
-    let redraft = prompts(dir.path())
-        .into_iter()
-        .map(|(_, prompt)| prompt)
-        .find(|prompt| prompt.contains("[replan request]"))
-        .expect("the planner was asked to redraft");
-    assert!(redraft.contains("another seam") && redraft.contains("Seam one"));
+    wait_until("independent review applies the revision", || {
+        core.store
+            .plan(&plan)
+            .unwrap()
+            .iter()
+            .any(|task| task.spec["id"] == "t2")
+    });
+    let retained = core.store.task_by_id(&first.id).unwrap().unwrap();
+    assert_eq!(retained.spec, first.spec);
+    assert_eq!(retained.round, first.round);
+    assert_eq!(
+        core.store.accepted_plan(&conversation).unwrap().as_deref(),
+        Some(plan.as_str())
+    );
+    drop(release_on_drop);
+    wait_until("the revised plan finishes", || core.is_idle(&conversation));
+    assert!(
+        core.store
+            .plan(&plan)
+            .unwrap()
+            .iter()
+            .all(|task| task.status == "approved")
+    );
 }
 
 #[test]

@@ -56,28 +56,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// A bounded context window for a fresh orchestration session.
-    pub fn recent_messages_through(
-        &self,
-        conversation: &str,
-        through: u64,
-    ) -> Result<Vec<Message>> {
-        let db = self.db();
-        let mut statement = db.prepare(
-            "SELECT seq,author,text FROM messages WHERE conversation_id=?1 AND seq<=?2 AND seq NOT IN (SELECT message FROM message_classifications) ORDER BY seq DESC LIMIT 32",
-        )?;
-        let rows = statement.query_map(params![conversation, through as i64], |row| {
-            Ok(Message {
-                seq: row.get::<_, i64>(0)? as u64,
-                author: row.get(1)?,
-                text: self.content.sql_text(row, 2)?,
-            })
-        })?;
-        let mut messages = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-        messages.reverse();
-        Ok(messages)
-    }
-
     /// One author's messages after `after`.
     pub fn messages_by(
         &self,
