@@ -589,6 +589,7 @@ fn daemon_rejects_foreign_scope_requests() {
             text: "comment".into(),
             round: None,
             run: None,
+            diff_revision: None,
         },
     ));
     assert!(

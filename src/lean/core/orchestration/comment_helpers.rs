@@ -109,70 +109,118 @@ pub(in crate::lean) fn is_plan_target(target: &str) -> bool {
 
 #[derive(Default)]
 pub(in crate::lean::core::orchestration) struct CommentContext {
-    pub guidance: String,
-    pub original_request: Option<String>,
+    pub comments: Vec<Comment>,
+    pub guidance: &'static str,
+    pub(super) documents: Vec<(String, Vec<u64>, String)>,
+}
+
+impl CommentContext {
+    pub(super) fn render(
+        &self,
+        inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
+    ) -> String {
+        use crate::lean::agent_tools::turn_inputs::ReadFor;
+        let mut text = String::new();
+        for comment in &self.comments {
+            let label = format!("{COMMENT_PREFIX}{} on {}]", comment.id, comment.label);
+            text.push('\n');
+            text.push_str(&inputs.block(&label, &comment.text, ReadFor::Plan));
+        }
+        for (plan, ids, document) in &self.documents {
+            let ids = ids
+                .iter()
+                .map(|id| format!("#{id}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            text.push('\n');
+            text.push_str(&inputs.reference(
+                &format!("Referenced plan {plan} for comments {ids}"),
+                document,
+                ReadFor::Reference,
+            ));
+        }
+        text.push_str(self.guidance);
+        text
+    }
+
+    pub(super) fn other_messages<'a>(
+        &self,
+        asked: &'a [Message],
+    ) -> std::borrow::Cow<'a, [Message]> {
+        let is_comment = |message: &Message| {
+            message.author == "user" && message.text.starts_with(COMMENT_PREFIX)
+        };
+        if !asked.iter().any(is_comment) {
+            return std::borrow::Cow::Borrowed(asked);
+        }
+        std::borrow::Cow::Owned(
+            asked
+                .iter()
+                .filter(|message| !is_comment(message))
+                .cloned()
+                .collect(),
+        )
+    }
 }
 
 pub(in crate::lean::core::orchestration) fn comment_context(
     core: &Core,
     conversation: &str,
-    upto: u64,
-    instructions: Option<&str>,
+    asked: &[Message],
+    current_plan: Option<&str>,
+    planner: bool,
 ) -> Result<CommentContext> {
-    let Some(instructions) = instructions else {
-        return Ok(CommentContext::default());
-    };
-    let mut guidance = instructions.to_owned();
-    append_comment_plans(core, conversation, upto, &mut guidance)?;
-    let original_request = core
+    let handed_off = planner && asked.iter().any(|message| message.author == REPLAN);
+    let comments: Vec<_> = core
         .store
-        .messages_by(conversation, "user", 0)?
+        .comments_for_turn(conversation, asked)?
         .into_iter()
-        .find(|message| !message.text.starts_with(COMMENT_PREFIX))
-        .map(|message| message.text);
-    Ok(CommentContext {
-        guidance,
-        original_request,
-    })
-}
-
-fn append_comment_plans(
-    core: &Core,
-    conversation: &str,
-    upto: u64,
-    context: &mut String,
-) -> Result<()> {
-    let comments = core.store.comments(conversation, "open")?;
-    let mut plans: std::collections::BTreeSet<_> = comments
-        .iter()
-        .filter(|comment| comment.message <= upto)
-        .filter_map(|comment| comment.plan_id.as_deref())
+        .filter(|comment| {
+            handed_off
+                || is_plan_target(&comment.target) == planner
+                || !planner && current_plan.is_none() && comment.plan_id.is_none()
+        })
         .collect();
-    let latest = core.store.latest_plan(conversation)?;
-    if let Some(task) = latest.first() {
-        plans.insert(task.plan_id.as_str());
-        context.push_str(&format!(
-            prompts::template!(APPEND_COMMENT_PLANS),
-            task.plan_id
-        ));
-    }
-    append_referenced_plans(core, conversation, plans, context)
-}
-
-fn append_referenced_plans<'a>(
-    core: &Core,
-    conversation: &str,
-    plans: impl IntoIterator<Item = &'a str>,
-    context: &mut String,
-) -> Result<()> {
-    for plan in plans {
-        if let Some(document) = core.store.plan_document(conversation, plan)? {
-            context.push_str(&format!(
-                prompts::template!(APPEND_REFERENCED_PLANS),
-                document.len(),
-                plan = plan
-            ));
+    let guidance = if comments.is_empty() && !super::unanswered::includes_comment(asked) {
+        ""
+    } else if planner {
+        prompts::PLANNER_COMMENT_INSTRUCTIONS
+    } else {
+        prompts::APPEND_COMMENT_INSTRUCTIONS
+    };
+    let mut documents = std::collections::BTreeMap::<_, (String, Vec<u64>, String)>::new();
+    for comment in &comments {
+        let plan = comment.plan_id.as_deref().or_else(|| {
+            comment
+                .target
+                .strip_prefix("plan:")
+                .map(|rest| rest.split(':').next().unwrap_or(rest))
+        });
+        let Some(plan) = plan else { continue };
+        if !is_plan_target(&comment.target) && Some(plan) == current_plan {
+            continue;
+        }
+        let source = core
+            .store
+            .commented_plan_document(conversation, plan, comment.id)?;
+        if let Some((version, document)) = source {
+            documents
+                .entry((plan, version))
+                .or_insert_with(|| (plan.to_owned(), Vec::new(), document))
+                .1
+                .push(comment.id);
+        } else if let Some(document) = core.store.plan_document(conversation, plan)? {
+            documents
+                .entry((plan, 0))
+                .or_insert_with(|| (plan.to_owned(), Vec::new(), document))
+                .1
+                .push(comment.id);
         }
     }
-    Ok(())
+    let documents = documents.into_values().collect();
+    Ok(CommentContext {
+        comments,
+        guidance,
+        documents,
+    })
 }

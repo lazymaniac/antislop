@@ -113,32 +113,22 @@ impl CommentSend {
     }
 
     fn execute_comment(&self) -> Result<Value> {
-        let target = self.editor.target.clone();
-        if self.round.is_none() && self.run.is_none() {
-            self.client.call(&Request::Conversation(
-                crate::lean::daemon::ConversationRequest::Comment {
-                    conversation: self.conversation.clone(),
-                    operation_id: Some(self.operation_id.clone()),
-                    plan: self.plan.clone(),
-                    target,
-                    text: self.text.clone(),
-                    round: None,
-                    run: None,
-                },
-            ))
-        } else {
-            self.client.call(&Request::Conversation(
-                crate::lean::daemon::ConversationRequest::Comment {
-                    conversation: self.conversation.clone(),
-                    operation_id: Some(self.operation_id.clone()),
-                    plan: self.plan.clone(),
-                    target,
-                    text: self.text.clone(),
-                    round: self.round,
-                    run: self.run.clone(),
-                },
-            ))
-        }
+        self.client.call(&Request::Conversation(
+            crate::lean::daemon::ConversationRequest::Comment {
+                conversation: self.conversation.clone(),
+                operation_id: Some(self.operation_id.clone()),
+                plan: self.plan.clone(),
+                target: self.editor.target.clone(),
+                text: self.text.clone(),
+                round: self.round,
+                run: self.run.clone(),
+                diff_revision: self
+                    .editor
+                    .diff_anchor
+                    .as_ref()
+                    .map(|anchor| anchor.revision.clone()),
+            },
+        ))
     }
 }
 
@@ -328,6 +318,7 @@ mod tests {
                 let mut view = View::default();
                 view.plan_doc = format!("first line\n  {quote}{suffix}  ");
                 let mut editor = Editor {
+                    diff_anchor: None,
                     target: "plan:line:2".into(),
                     input: InputBuffer::default(),
                 };
@@ -354,6 +345,7 @@ mod tests {
             ("plan", None),
         ] {
             let mut editor = Editor {
+                diff_anchor: None,
                 target: target.into(),
                 input: InputBuffer::default(),
             };

@@ -1,7 +1,11 @@
 use super::super::*;
 
 impl Store {
-    pub(super) fn encode_event_payload(&self, kind: &str, payload: &Value) -> Result<Value> {
+    pub(in crate::lean::store) fn encode_event_payload(
+        &self,
+        kind: &str,
+        payload: &Value,
+    ) -> Result<Value> {
         let mut payload = payload.clone();
         if kind == "audit"
             && let Some(report) = payload["report"].as_str()

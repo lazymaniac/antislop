@@ -13,6 +13,8 @@ pub enum TurnResult {
         /// The open comments the orchestrator says this answer settles.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         addressed: Option<Vec<u64>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audit_response: Option<AuditReply>,
     },
     /// A task graph from `submit_plan`, already checked in the turn.
     Plan {
@@ -56,6 +58,30 @@ pub enum TurnResult {
         request: String,
         checkpoint: String,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditReply {
+    pub audit_ref: String,
+    pub findings: Vec<AuditFindingReply>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditFindingReply {
+    pub id: u64,
+    pub status: AuditDisposition,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditDisposition {
+    Forwarded,
+    Blocked,
+    Resolved,
+    Reported,
 }
 
 /// The approach an options task chose and what it was weighed against.

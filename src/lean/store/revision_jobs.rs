@@ -8,6 +8,16 @@ impl Store {
         key: &str,
         revision: &PlanRevision,
     ) -> Result<(String, bool)> {
+        self.reserve_revision_job_with_comments(conversation, key, revision, &[])
+    }
+
+    pub(in crate::lean) fn reserve_revision_job_with_comments(
+        &self,
+        conversation: &str,
+        key: &str,
+        revision: &PlanRevision,
+        claims: &[(u64, u64)],
+    ) -> Result<(String, bool)> {
         crate::require(
             !key.is_empty() && key.len() <= 128,
             "request_key must contain 1–128 bytes",
@@ -21,6 +31,12 @@ impl Store {
         }
         require_no_review(&tx, conversation)?;
         let id = insert_revision_job(&tx, conversation, key, revision, &payload)?;
+        if !claims.is_empty() {
+            tx.execute(
+                "INSERT INTO events(conversation_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,'revision_comments_addressed',?3,?4)",
+                params![conversation,revision.plan,serde_json::json!({"request":id,"claims":claims}).to_string(),now_ms()],
+            )?;
+        }
         tx.commit()?;
         Ok((id, true))
     }

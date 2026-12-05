@@ -580,6 +580,7 @@ fn separator_owner_states(theme: &Theme) {
     ] {
         let mut owner = app();
         owner.editor = Some(Editor {
+            diff_anchor: None,
             target: target.into(),
             input: InputBuffer::default(),
         });

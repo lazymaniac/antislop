@@ -62,6 +62,7 @@ impl Store {
         )?;
         apply.save_graph(&tx)?;
         apply.finish(&tx, lease)?;
+        self.resolve_revision_comments(&tx, conversation, lease.request)?;
         tx.commit()?;
         Ok(())
     }

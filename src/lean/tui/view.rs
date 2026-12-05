@@ -1550,9 +1550,30 @@ mod tests {
             "turn_finished",
             json!({"role": "comment-orchestrator", "status": "done"}),
         ));
-        assert_eq!(view.comment_state(4), "addressed");
+        assert_eq!(view.comment_state(4), "open");
         view.apply(&event(4, None, "comment_replied", json!({"comments": [4]})));
         assert_eq!(view.comment_state(4), "answered");
+
+        view.apply(&event(
+            5,
+            Some("c2"),
+            "comment_forwarded",
+            json!({"comments": [4]}),
+        ));
+        view.apply(&event(
+            6,
+            Some("p"),
+            "turn_started",
+            json!({"role": "planner", "provider": "codex", "comments": [4]}),
+        ));
+        view.apply(&event(
+            7,
+            Some("p"),
+            "turn_finished",
+            json!({"role": "planner", "status": "done"}),
+        ));
+        assert_eq!(view.comment_state(4), "forwarded");
+        assert_eq!(view.comments[&4].status, "open");
     }
 
     #[test]

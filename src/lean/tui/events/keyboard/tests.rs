@@ -405,6 +405,7 @@ fn a_queued_head_holds_the_chat_keys_and_leaves_every_other_surface() {
     // The agent composer keeps the Enter that sends its comment.
     let mut app = chat_app_with_a_queued_approval();
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "task:t1".into(),
         input: InputBuffer::with_text("a comment for the writer"),
     });

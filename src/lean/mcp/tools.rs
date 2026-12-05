@@ -320,12 +320,12 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
         ),
         "finish_turn" if orchestrator => (
             format!(prompts::template!(ORCHESTRATOR_FINISH_TURN), RETRY = RETRY),
-            json!({"text":{"type":"string","description":prompts::TOOL_FINISH_TURN_TEXT},"addressed":schema::addressed()}),
+            json!({"text":{"type":"string","description":prompts::TOOL_FINISH_TURN_TEXT},"addressed":schema::addressed(),"audit_response":schema::audit_response()}),
             vec!["turn", "text"],
         ),
         "finish_turn" if role == "planner" => (
             format!(prompts::template!(PLANNER_FINISH_TURN), RETRY = RETRY),
-            json!({"text":{"type":"string","description":prompts::PLANNER_BLOCKER_DESCRIPTION}}),
+            json!({"text":{"type":"string","description":prompts::PLANNER_BLOCKER_DESCRIPTION},"addressed":schema::addressed()}),
             vec!["turn", "text"],
         ),
         "finish_turn" => (
@@ -403,13 +403,17 @@ fn plan_contract(name: &str) -> ToolSpec {
             vec!["turn", "document", "tasks"],
         );
     }
+    let mut fields = schema::revision();
+    if name == "revise_plan" {
+        fields["addressed"] = schema::addressed();
+    }
     (
         if name == "preview_plan_revision" {
             "Check a revision without submitting it. Inspect dependency changes, removed Options, criterion IDs, and witness failures.".into()
         } else {
             prompts::REVISE_PLAN_TOOL.into()
         },
-        schema::revision(),
+        fields,
         vec!["turn", "reason", "retire"],
     )
 }
@@ -453,7 +457,7 @@ fn control_contract(name: &str) -> ToolSpec {
         ),
         "request_replan" => (
             prompts::TOOL_REQUEST_REPLAN.into(),
-            json!({"reason":{"type":"string","description":prompts::TOOL_REQUEST_REPLAN_REASON}}),
+            json!({"reason":{"type":"string","description":prompts::TOOL_REQUEST_REPLAN_REASON},"comment_ids":{"type":"array","items":{"type":"integer"},"description":"IDs of the open execution comments being forwarded."},"audit_ref":{"type":"string","description":"Reference to the rejected audit when forwarding its findings"},"finding_ids":{"type":"array","items":{"type":"integer","minimum":1},"uniqueItems":true,"description":"Finding numbers covered by this request in the referenced audit"}}),
             vec!["turn", "reason"],
         ),
         _ => (

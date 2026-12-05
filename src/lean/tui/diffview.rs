@@ -1,4 +1,5 @@
 use super::super::diff::{DiffLine, FileDiff, ReviewerProfile};
+use super::contracts::DiffCommentAnchor;
 mod header;
 mod render;
 use super::view::{Comment, View, clean, truncate};
@@ -17,6 +18,7 @@ use serde_json::Value;
 pub struct DiffView {
     /// The task's id in its plan (`t2`).
     pub task: String,
+    pub(in crate::lean::tui) comment_anchor: Option<DiffCommentAnchor>,
     files: Option<Result<Vec<FileDiff>, String>>,
     range: String,
     truncated: bool,
@@ -43,6 +45,7 @@ impl DiffView {
     pub fn new(task: String) -> Self {
         DiffView {
             task,
+            comment_anchor: None,
             files: None,
             range: String::new(),
             truncated: false,
@@ -58,7 +61,17 @@ impl DiffView {
 
     pub fn load(&mut self, reply: Result<Value, String>) {
         self.clear_file_picker();
+        self.comment_anchor = None;
         self.files = Some(reply.and_then(|value| {
+            self.comment_anchor = value["plan"]
+                .as_str()
+                .zip(value["round"].as_u64())
+                .zip(value["comment_revision"].as_str())
+                .map(|((plan, round), revision)| DiffCommentAnchor {
+                    plan: plan.to_owned(),
+                    round: round as u32,
+                    revision: revision.to_owned(),
+                });
             let short = |key: &str| {
                 value[key]
                     .as_str()

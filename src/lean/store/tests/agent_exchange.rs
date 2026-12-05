@@ -190,6 +190,7 @@ fn a_submission_is_recorded_once_before_acknowledgement() {
                 &TurnResult::Report {
                     text: "changed".into(),
                     addressed: None,
+                    audit_response: None,
                 }
             )
             .is_err()

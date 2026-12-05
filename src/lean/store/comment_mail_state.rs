@@ -42,6 +42,215 @@ impl Store {
             .transpose()
     }
 
+    pub(in crate::lean) fn comments_for_turn(
+        &self,
+        conversation: &str,
+        asked: &[Message],
+    ) -> Result<Vec<Comment>> {
+        let messages: Vec<_> = asked
+            .iter()
+            .filter(|message| message.author == "user")
+            .map(|message| message.seq)
+            .collect();
+        let replan_messages: Vec<_> = asked
+            .iter()
+            .filter(|message| message.author == crate::lean::REPLAN)
+            .map(|message| message.seq)
+            .collect();
+        if messages.is_empty() && replan_messages.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.comment_rows(
+            &self.db(),
+            "conversation_id=?1 AND status='open' AND (
+                message IN (SELECT value FROM json_each(?2)) OR EXISTS (
+                  SELECT 1 FROM events e, json_each(e.payload,'$.claims') c
+                   WHERE e.conversation_id=?1 AND e.kind='comment_forwarded'
+                     AND json_extract(e.payload,'$.message') IN (SELECT value FROM json_each(?3))
+                     AND json_extract(c.value,'$[0]')=comments.id
+                     AND json_extract(c.value,'$[1]')=comments.message
+                )
+             ) AND target NOT LIKE 'diff:%'",
+            params![
+                conversation,
+                serde_json::to_string(&messages)?,
+                serde_json::to_string(&replan_messages)?
+            ],
+        )
+    }
+
+    /// The plan document as published when this comment was first saved.
+    pub(in crate::lean) fn commented_plan_document(
+        &self,
+        conversation: &str,
+        plan: &str,
+        comment: u64,
+    ) -> Result<Option<(i64, String)>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT seq,json_extract(payload,'$.document') FROM events
+             WHERE conversation_id=?1 AND plan_id=?2
+               AND kind IN ('plan_proposed','scope_revision_resolved')
+               AND json_extract(payload,'$.document') IS NOT NULL AND seq<(
+                 SELECT min(seq) FROM events WHERE conversation_id=?1 AND kind='comment'
+                   AND json_extract(payload,'$.id')=?3)
+             ORDER BY seq DESC LIMIT 1",
+                params![conversation, plan, comment as i64],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub(in crate::lean) fn comment_claims(
+        &self,
+        conversation: &str,
+        turn: &str,
+        ids: &[u64],
+        planning: bool,
+    ) -> Result<Vec<(u64, u64)>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let db = self.db();
+        let mut query = db.prepare(
+            "SELECT c.id,c.message FROM comments c JOIN turns t ON t.id=?2 AND t.conversation_id=c.conversation_id
+             WHERE c.conversation_id=?1 AND c.status='open' AND c.message>0 AND c.message<=t.upto_message
+               AND c.id IN (SELECT value FROM json_each(?3))
+               AND c.target NOT LIKE 'diff:%'
+               AND (CASE WHEN ?4 THEN c.target='plan' OR c.target LIKE 'plan:%' OR EXISTS (
+                 SELECT 1 FROM events e, json_each(e.payload,'$.claims') a
+                 WHERE e.conversation_id=?1 AND e.kind='comment_forwarded'
+                   AND json_extract(e.payload,'$.message')<=t.upto_message
+                   AND json_extract(a.value,'$[0]')=c.id AND json_extract(a.value,'$[1]')=c.message
+               ) ELSE c.target!='plan' AND c.target NOT LIKE 'plan:%' AND EXISTS (
+                 SELECT 1 FROM events e, json_each(e.payload,'$.comments') a
+                 WHERE e.conversation_id=?1 AND e.turn_id=t.id AND e.kind='turn_started'
+                   AND a.value=c.id
+               ) END)
+             ORDER BY c.id",
+        )?;
+        let claims = query
+            .query_map(
+                params![conversation, turn, serde_json::to_string(ids)?, planning],
+                |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        crate::require(
+            claims.len() == ids.len(),
+            "use distinct IDs of open comments assigned to this role",
+        )?;
+        Ok(claims)
+    }
+
+    pub(in crate::lean) fn record_replan(
+        &self,
+        conversation: &str,
+        reason: &str,
+        basis: &str,
+        turn: Option<&str>,
+        references: ReplanReferences<'_>,
+        answered: u64,
+    ) -> Result<bool> {
+        let _content_write = self.content_write.lock().expect("content write mutex");
+        let text = self.content.encode(reason)?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let claims = references.comments;
+        if references.audit.is_some() && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='audit_findings_forwarded'
+                 AND json_extract(payload,'$.basis')=?2)",
+            params![conversation, basis], |row| row.get::<_,bool>(0),
+        )? {
+            return Ok(true);
+        }
+        if !claims.is_empty() && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='comment_forwarded'
+                  AND json_extract(payload,'$.basis')=?2 AND json_extract(payload,'$.message')>?3)",
+            params![conversation, basis, answered as i64],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Ok(true);
+        }
+        let fresh = tx.execute(
+            "INSERT OR IGNORE INTO replan_blockers(conversation_id,basis,resume_condition) VALUES(?1,?2,?3)",
+            params![conversation,basis,crate::lean::REPLAN_RESUME_CONDITION],
+        )?;
+        if fresh == 0 {
+            return Ok(false);
+        }
+        let message = super::setup_and_conversations::insert_message(
+            &tx,
+            conversation,
+            crate::lean::REPLAN,
+            &text,
+        )?;
+        if !claims.is_empty() {
+            let ids: Vec<_> = claims.iter().map(|(id, _)| id).collect();
+            tx.execute(
+                "INSERT INTO events(conversation_id,turn_id,kind,payload,created_ms) VALUES(?1,?2,'comment_forwarded',?3,?4)",
+                params![conversation,turn,serde_json::json!({"message":message,"basis":basis,"claims":claims,"comments":ids}).to_string(),now_ms()],
+            )?;
+        }
+        if let Some((audit_ref, finding_ids)) = references.audit {
+            tx.execute(
+                "INSERT INTO events(conversation_id,turn_id,kind,payload,created_ms) VALUES(?1,?2,'audit_findings_forwarded',?3,?4)",
+                params![conversation,turn,serde_json::json!({"message":message,"basis":basis,"audit_ref":audit_ref,"finding_ids":finding_ids}).to_string(),now_ms()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub(in crate::lean) fn publish_reviewed_plan(
+        &self,
+        conversation: &str,
+        plan: &str,
+        payload: &Value,
+        upto: u64,
+        ids: &[u64],
+    ) -> Result<()> {
+        let _content_write = self.content_write.lock().expect("content write mutex");
+        let payload = self.encode_event_payload("plan_proposed", payload)?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        if !ids.is_empty() {
+            let comments = self.comment_rows(
+                &tx,
+                "conversation_id=?1 AND status='open' AND message>0 AND message<=?2
+                 AND id IN (SELECT value FROM json_each(?3)) AND target NOT LIKE 'diff:%'",
+                params![conversation, upto as i64, serde_json::to_string(ids)?],
+            )?;
+            resolve_comments(&tx, conversation, comments, None)?;
+        }
+        tx.execute(
+            "INSERT INTO events(conversation_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,'plan_proposed',?3,?4)",
+            params![conversation,plan,payload.to_string(),now_ms()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn resolve_revision_comments(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        conversation: &str,
+        request: &str,
+    ) -> Result<()> {
+        let comments = self.comment_rows(
+            tx,
+            "conversation_id=?1 AND status='open' AND EXISTS (
+               SELECT 1 FROM events e, json_each(e.payload,'$.claims') a
+                WHERE e.conversation_id=?1 AND e.kind='revision_comments_addressed'
+                  AND json_extract(e.payload,'$.request')=?2
+                  AND json_extract(a.value,'$[0]')=comments.id
+                  AND json_extract(a.value,'$[1]')=comments.message
+             )",
+            params![conversation, request],
+        )?;
+        resolve_comments(tx, conversation, comments, None)
+    }
+
     /// The rendered plan document is runtime context, never repository contents.
     pub fn plan_document(&self, conversation: &str, plan: &str) -> Result<Option<String>> {
         let document = self.db().query_row(

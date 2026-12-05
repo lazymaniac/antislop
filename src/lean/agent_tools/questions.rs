@@ -159,7 +159,19 @@ impl Core {
         if tool == "finish_turn" && role == PLANNER {
             self.require_refused_plan(conversation, turn)?;
         }
-        self.record_result(turn, turn_result::tool_result(tool, args)?)
+        let result = turn_result::tool_result(tool, args)?;
+        if let TurnResult::Report { audit_response, .. } = &result {
+            if matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
+                let report = self.plan_report_for_turn(conversation, turn)?;
+                self.validate_audit_reply(conversation, report.as_ref(), audit_response.as_ref())?;
+            } else {
+                require(
+                    audit_response.is_none(),
+                    "audit_response is only for the orchestrator",
+                )?;
+            }
+        }
+        self.record_result(turn, result)
     }
 
     pub(super) fn interview_tool(

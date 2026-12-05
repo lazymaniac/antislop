@@ -102,7 +102,6 @@ impl Core {
             answered: plan.answered,
         };
         let checked = review.as_ref().is_ok_and(|verdict| verdict.approved);
-        self.resolve_plan_comments(conversation, addressed, plan, checked)?;
         let waiting = (!checked).then_some("the plan reviewer did not approve this plan");
         let revision_token = self.plan_revision_token(conversation, &plan.id)?;
         let scope_id = self
@@ -135,33 +134,13 @@ impl Core {
         payload["base_revision"] = json!(self.store.plan_revision(&plan.id)?);
         payload["scope"] = json!(scope);
         payload["previous_scope"] = json!(previous);
-        self.store.append_event(
-            conversation,
-            None,
-            Some(&plan.id),
-            "plan_proposed",
-            &payload,
-        )?;
-        Ok(())
-    }
-
-    fn resolve_plan_comments(
-        &self,
-        conversation: &str,
-        addressed: Option<&[u64]>,
-        plan: &PreparedPlan,
-        checked: bool,
-    ) -> Result<()> {
-        if !checked {
-            return Ok(());
-        }
-        let pending = self.store.pending_plan_comment_ids(conversation)?;
-        self.store.resolve_listed_plan_comments(
-            conversation,
-            plan.answered,
-            addressed.or(pending.as_deref()),
-        )?;
-        Ok(())
+        let ids = if checked {
+            addressed.unwrap_or_default()
+        } else {
+            &[]
+        };
+        self.store
+            .publish_reviewed_plan(conversation, &plan.id, &payload, plan.answered, ids)
     }
 }
 pub(super) struct PreparedPlan {

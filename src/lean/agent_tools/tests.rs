@@ -698,7 +698,7 @@ fn foreign_conversations_cannot_submit_bind_resume_or_revise_a_plan() {
         finding_actions: Vec::new(),
     };
     assert!(
-        core.submit_revision(&foreign, "foreign-key", revision, false)
+        core.submit_revision(&foreign, "foreign-key", revision, &[], false)
             .is_err()
     );
     assert_eq!(core.store.plan_conversation(&task.plan_id).unwrap(), owner);

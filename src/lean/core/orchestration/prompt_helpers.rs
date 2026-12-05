@@ -114,23 +114,6 @@ fn format_message(message: &Message) -> String {
     }
 }
 
-pub(super) fn append_open_comments(prompt: &mut String, open: &[Comment], inputs: &mut TurnInputs) {
-    if open.is_empty() {
-        return;
-    }
-    prompt.push_str(OPEN_COMMENT_HEADER);
-    for comment in open {
-        prompt.push_str(&format!(
-            prompts::template!(OPEN_COMMENT),
-            comment.id,
-            comment.label,
-            inputs.block("Comment text", &comment.text, ReadFor::Plan)
-        ));
-    }
-}
-
-const OPEN_COMMENT_HEADER: &str = prompts::OPEN_COMMENT_HEADER;
-
 #[cfg(test)]
 mod stopped_report_tests {
     use super::*;

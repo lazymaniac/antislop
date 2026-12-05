@@ -1,12 +1,13 @@
 use super::prompt::{PromptContext, orchestrator_prompt_text};
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::core::orchestration::planning_context::planning_scope_context;
-use crate::lean::core::orchestration::unanswered::includes_comment;
-use crate::lean::prompts;
 use crate::lean::*;
 
+#[path = "context/audit.rs"]
+mod audit;
 #[path = "context/plan_view.rs"]
 mod plan_view;
+pub(super) use audit::PlanReportContext;
 
 use super::super::comment_helpers::{CommentContext, comment_context};
 
@@ -15,10 +16,8 @@ pub(super) struct OrchestrationContext<'a> {
     upto: u64,
     answered: u64,
     asked: Vec<store::Message>,
-    is_comment: bool,
     config: Arc<Config>,
     project: PathBuf,
-    open: Vec<Comment>,
     comments: CommentContext,
     workflow: store::Workflow,
     interviewing: bool,
@@ -27,25 +26,13 @@ pub(super) struct OrchestrationContext<'a> {
     scope_context: Option<String>,
     decision: Option<ExecutionDecision>,
     pending_questions: Vec<serde_json::Value>,
-    audit_response: Option<AuditResponse>,
+    plan_report: Option<PlanReportContext>,
 }
 
 pub(super) enum ExecutionDecision {
     Open(crate::lean::interview::Question),
     Answered(String),
 }
-
-pub(super) struct AuditResponse {
-    pub(super) approved: bool,
-    pub(super) findings: Vec<serde_json::Value>,
-    pub(super) error: Option<String>,
-    pub(super) audit_ref: Option<String>,
-    /// Runtime reminders already sent for this report.
-    pub(super) reminders: usize,
-}
-
-/// Starts every reminder the runtime sends for an unanswered audit report.
-pub(super) const AUDIT_REMINDER: &str = prompts::AUDIT_REMINDER;
 
 pub(super) fn prepare<'a>(
     core: &Core,
@@ -60,10 +47,9 @@ pub(super) fn prepare<'a>(
     let comments = comment_context(
         core,
         conversation,
-        upto,
-        request
-            .is_comment
-            .then_some(prompts::APPEND_COMMENT_INSTRUCTIONS),
+        &request.asked,
+        view.graph.first().map(|task| task.plan_id.as_str()),
+        false,
     )?;
     let decision = if interviewing {
         None
@@ -82,16 +68,33 @@ pub(super) fn prepare<'a>(
         view.graph.first().map(|task| task.plan_id.as_str()),
         &view.workflow.summary,
     )?;
-    let audit_response = audit_response(core, conversation)?;
+    let mut plan_report = if interviewing {
+        None
+    } else {
+        core.pending_plan_report(
+            conversation,
+            upto,
+            view.graph.first().map(|task| task.plan_id.as_str()),
+        )?
+    };
+    if let Some(report) = &mut plan_report
+        && !request
+            .asked
+            .iter()
+            .any(|message| message.seq == report.handoff.message)
+    {
+        report.retained_results = Some(
+            core.store
+                .retained_plan_report(conversation, report.handoff.message)?,
+        );
+    }
     Ok(OrchestrationContext {
         conversation,
         upto,
         answered: request.answered,
         asked: request.asked,
-        is_comment: request.is_comment,
         config,
         project,
-        open: request.open,
         comments,
         interviewing,
         workflow: view.workflow,
@@ -100,7 +103,7 @@ pub(super) fn prepare<'a>(
         scope_context,
         decision,
         pending_questions,
-        audit_response,
+        plan_report,
     })
 }
 
@@ -132,80 +135,15 @@ fn execution_decision(
     })
 }
 
-fn audit_response(core: &Core, conversation: &str) -> Result<Option<AuditResponse>> {
-    let reports = core.store.messages_by(conversation, RUNTIME, 0)?;
-    let Some(report) = reports
-        .iter()
-        .rev()
-        .find(|message| message.text.contains("## Independent audit"))
-    else {
-        return Ok(None);
-    };
-    if core
-        .store
-        .messages_by(conversation, ORCHESTRATOR, report.seq)?
-        .last()
-        .is_some()
-    {
-        return Ok(None);
-    }
-    let reminders = core
-        .store
-        .messages_by(conversation, RUNTIME, report.seq)?
-        .iter()
-        .filter(|message| message.text.starts_with(AUDIT_REMINDER))
-        .count();
-    let Some(event) = core.store.latest_audit_event(conversation)? else {
-        return Ok(Some(AuditResponse {
-            approved: false,
-            findings: Vec::new(),
-            error: Some("the auditor report has no persisted audit verdict".into()),
-            audit_ref: None,
-            reminders,
-        }));
-    };
-    Ok(Some(AuditResponse {
-        approved: event.payload["approved"].as_bool().unwrap_or(false),
-        findings: event.payload["findings"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default(),
-        error: event.payload["error"].as_str().map(str::to_owned),
-        audit_ref: Some(format!("audit:{}", event.seq)),
-        reminders,
-    }))
-}
-
 struct RequestContext {
     answered: u64,
     asked: Vec<store::Message>,
-    is_comment: bool,
-    open: Vec<Comment>,
 }
 
 fn request_context(core: &Core, conversation: &str, upto: u64) -> Result<RequestContext> {
     let answered = core.store.last_orchestration_answered(conversation)?;
     let asked = core.asked_since(conversation, answered, upto)?;
-    let is_comment = includes_comment(&asked);
-    let open = open_comments(core, conversation, answered)?;
-    Ok(RequestContext {
-        answered,
-        asked,
-        is_comment,
-        open,
-    })
-}
-
-fn open_comments(core: &Core, conversation: &str, answered: u64) -> Result<Vec<Comment>> {
-    Ok(core
-        .store
-        .comments(conversation, "open")?
-        .into_iter()
-        .filter(|comment| {
-            comment.message <= answered
-                && !super::super::comment_helpers::is_plan_target(&comment.target)
-        })
-        .collect())
+    Ok(RequestContext { answered, asked })
 }
 
 fn turn_setup<'a>(
@@ -238,7 +176,6 @@ fn render_prompt(
             session,
             answered: context.answered,
             asked: &context.asked,
-            open: &context.open,
             comment_context: &context.comments,
             graph: &context.graph,
             graph_json: &context.graph_json,
@@ -247,7 +184,7 @@ fn render_prompt(
             scope_context: context.scope_context.as_deref(),
             decision: context.decision.as_ref(),
             pending_questions: &context.pending_questions,
-            audit_response: context.audit_response.as_ref(),
+            plan_report: context.plan_report.as_ref(),
         },
         inputs,
     )

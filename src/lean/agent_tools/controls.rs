@@ -154,6 +154,9 @@ impl Core {
             TurnResult::Plan { keep, .. } => keep.clone(),
             _ => Vec::new(),
         };
+        if let Some(ids) = result.addressed() {
+            self.store.comment_claims(conversation, turn, ids, true)?;
+        }
         let _graph = self.locks.graph();
         self.ensure_replacement_plan_allowed(conversation)?;
         let selected_by_user = self.store.user_selected_team(conversation)?;
@@ -217,10 +220,54 @@ impl Core {
                 &revision, &baseline, &candidate,
             ));
         }
+        let audit_ref = args
+            .get("audit_ref")
+            .filter(|value| !value.is_null())
+            .map(|_| required_text(args, "audit_ref"))
+            .transpose()?;
+        let mut finding_ids = args
+            .get("finding_ids")
+            .map(|value| {
+                serde_json::from_value::<Vec<u64>>(value.clone())
+                    .map_err(|error| crate::invalid(format!("finding_ids: {error}")))
+            })
+            .transpose()?
+            .unwrap_or_default();
+        finding_ids.sort_unstable();
         let receipt = if tool == "request_replan" {
-            self.request_replan(conversation, &required_text(args, "reason")?)?
+            self.validate_audit_handoff(conversation, turn, audit_ref.as_deref(), &finding_ids)?;
+            let ids = args
+                .get("comment_ids")
+                .map(|value| serde_json::from_value::<Vec<u64>>(value.clone()))
+                .transpose()?
+                .unwrap_or_default();
+            let claims = self.store.comment_claims(conversation, turn, &ids, false)?;
+            let reason = required_text(args, "reason")?;
+            let reason = if let Some(reference) = &audit_ref {
+                let numbers = finding_ids
+                    .iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "Audit {reference}, findings [{numbers}]. Read the audit with read_audit.\n{reason}"
+                )
+            } else {
+                reason
+            };
+            self.queue_replan(
+                conversation,
+                &reason,
+                Some(turn),
+                store::ReplanReferences {
+                    comments: &claims,
+                    audit: audit_ref
+                        .as_deref()
+                        .map(|reference| (reference, finding_ids.as_slice())),
+                },
+            )?
         } else {
-            self.revise_plan_tool(conversation, args)?
+            self.revise_plan_tool(conversation, turn, args)?
         };
         if matches!(
             receipt["state"].as_str().or(receipt["status"].as_str()),
@@ -231,7 +278,7 @@ impl Core {
                 Some(turn),
                 None,
                 "plan_remediation_requested",
-                &json!({"operation":tool,"receipt":receipt}),
+                &json!({"operation":tool,"receipt":receipt,"audit_ref":audit_ref,"finding_ids":finding_ids}),
             )?;
         }
         Ok(receipt)
@@ -240,10 +287,13 @@ impl Core {
     pub(super) fn revise_plan_tool(
         self: &Arc<Self>,
         conversation: &str,
+        turn: &str,
         args: &Value,
     ) -> Result<Value> {
         let (request_key, revision) = self.prepare_plan_revision(conversation, args)?;
-        self.submit_revision(conversation, &request_key, revision, true)
+        let ids = turn_result::addressed(args)?.unwrap_or_default();
+        let claims = self.store.comment_claims(conversation, turn, &ids, true)?;
+        self.submit_revision(conversation, &request_key, revision, &claims, true)
     }
 
     fn prepare_plan_revision(

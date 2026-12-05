@@ -472,6 +472,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     // Start a real TUI comment request, retain its authentic daemon response,
     // then deliver it only after opening a different real conversation.
     app.editor = Some(antislop::lean::tui::Editor {
+        diff_anchor: None,
         target: format!("plan:{revised_plan}"),
         input: antislop::lean::tui::InputBuffer::with_text(
             "Late response must stay with the originating conversation",
@@ -489,6 +490,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     assert_eq!(app.conversation, rejection_id);
     assert!(app.generation > generation_before_switch);
     app.editor = Some(antislop::lean::tui::Editor {
+        diff_anchor: None,
         target: "session".into(),
         input: antislop::lean::tui::InputBuffer::with_text(
             "Current conversation note remains pending",
@@ -1121,7 +1123,7 @@ import json, sys
 prompt = sys.argv[-1]
 if "Role: planner" not in prompt:
     answer = "Assessment complete."
-elif "Address each new user comment about the plan" in prompt:
+elif "Address the comments supplied for this turn" in prompt:
     answer = "revision checked\n```plan\n{\"tasks\":[{\"id\":\"storage\",\"title\":\"Storage\",\"goal\":\"Assess storage\",\"change_kind\":\"none\",\"kind\":\"analysis\",\"acceptance_criteria\":[{\"id\":\"C1\",\"text\":\"Evidence is recorded\"}]}]}\n```"
 else:
     answer = "draft\n```plan\n{\"tasks\":[{\"id\":\"storage\",\"title\":\"Storage\",\"goal\":\"Assess storage\",\"change_kind\":\"none\",\"kind\":\"analysis\",\"acceptance_criteria\":[{\"id\":\"C1\",\"text\":\"Evidence is recorded\"}]}]}\n```"

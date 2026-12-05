@@ -115,12 +115,12 @@ impl Core {
         cancel: &AtomicBool,
     ) -> Result<bool> {
         let snapshot = self.audited_plan_snapshot(plan_id)?;
-        let report = self.plan_report(conversation, plan_id, cancel);
+        let report = self.finished_plan_report(conversation, plan_id, cancel);
         let _graph = self.locks.graph();
         if self.audited_plan_changed(conversation, plan_id, cancel, &snapshot)? {
             return Ok(false);
         }
-        self.publish_plan_report(conversation, report, cancel);
+        self.publish_plan_report(conversation, plan_id, report, cancel);
         Ok(true)
     }
 
@@ -152,7 +152,8 @@ impl Core {
     fn publish_plan_report(
         self: &Arc<Self>,
         conversation: &str,
-        report: Result<String>,
+        plan: &str,
+        report: Result<(String, Option<u64>)>,
         cancel: &AtomicBool,
     ) {
         let mut plans = self.activity.plans.lock().expect("plans mutex");
@@ -162,7 +163,10 @@ impl Core {
             plans.remove(conversation);
             return;
         }
-        match report.and_then(|report| self.store.add_message(conversation, RUNTIME, &report)) {
+        match report.and_then(|(text, audit)| {
+            self.store
+                .publish_plan_report(conversation, plan, &text, audit)
+        }) {
             Ok(_) => self.wake(conversation),
             Err(error) => self.notice(
                 conversation,
@@ -441,7 +445,8 @@ mod cancellation_tests {
             } else {
                 core.publish_plan_report(
                     &conversation,
-                    Ok("must not restart cancelled work".into()),
+                    "cancelled-plan",
+                    Ok(("must not restart cancelled work".into(), None)),
                     &cancel,
                 );
             }

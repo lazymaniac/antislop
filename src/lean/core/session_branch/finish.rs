@@ -194,10 +194,12 @@ impl Core {
         {
             return Ok(None);
         }
-        // Content lives outside SQLite: only message sequence metadata establishes the handoff.
-        let answered: bool = self.store.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=?1 AND author='orchestrator' AND seq>coalesce((SELECT max(seq) FROM messages WHERE conversation_id=?1 AND author='runtime'),9223372036854775807))",
-            [&conversation.id], |row| row.get(0))?;
+        let answered = match self.store.audit_reply_received(&conversation.id, &plan, audit.seq)? {
+            Some(answered) => answered,
+            None => self.store.db().query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=?1 AND author='orchestrator' AND seq>coalesce((SELECT max(seq) FROM messages WHERE conversation_id=?1 AND author='runtime'),9223372036854775807))",
+                [&conversation.id], |row| row.get(0))?,
+        };
         if !answered {
             return Ok(None);
         }

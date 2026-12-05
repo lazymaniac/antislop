@@ -231,9 +231,9 @@ impl App {
     fn restore_active_comment(&mut self, editor: Editor) {
         if let Some(active) = &mut self.editor {
             if active.target == editor.target && active.input.is_empty() {
-                active.input = editor.input;
+                *active = editor;
             } else {
-                self.save_comment_draft(&editor.target, editor.input.clone());
+                self.save_comment_editor(editor.clone());
                 self.failed_comment = Some(editor);
             }
         } else {
@@ -307,6 +307,7 @@ fn clear_comment_failure(
     let key = App::comment_key(conversation, plan, target);
     state.comment_drafts.remove(&key);
     state.comment_draft_cursors.remove(&key);
+    state.comment_draft_anchors.remove(&key);
 }
 
 fn preserve_background_comment(
@@ -323,9 +324,15 @@ fn preserve_background_comment(
     state
         .comment_drafts
         .insert(key.clone(), editor.input.text.clone());
-    state
-        .comment_draft_cursors
-        .insert(key, (editor.input.cursor, editor.input.preferred_col));
+    state.comment_draft_cursors.insert(
+        key.clone(),
+        (editor.input.cursor, editor.input.preferred_col),
+    );
+    if let Some(anchor) = &editor.diff_anchor {
+        state.comment_draft_anchors.insert(key, anchor.clone());
+    } else {
+        state.comment_draft_anchors.remove(&key);
+    }
     state.failed_comment = Some(editor);
 }
 

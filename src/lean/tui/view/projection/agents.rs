@@ -193,7 +193,10 @@ fn start_role_activity(view: &mut View, key: &str, provider: &str, payload: &Val
     if key == AUDITOR {
         view.audit_error = None;
     }
-    if matches!(key, ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR) {
+    if matches!(
+        key,
+        ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR | crate::lean::PLANNER
+    ) {
         let comments: Vec<_> = payload["comments"]
             .as_array()
             .into_iter()
@@ -201,6 +204,14 @@ fn start_role_activity(view: &mut View, key: &str, provider: &str, payload: &Val
             .filter_map(Value::as_u64)
             .collect();
         for id in &comments {
+            if key == crate::lean::PLANNER
+                && view
+                    .comment_progress
+                    .get(id)
+                    .is_some_and(|progress| progress.state == "forwarded")
+            {
+                continue;
+            }
             view.comment_progress.insert(
                 *id,
                 CommentProgress {
@@ -210,6 +221,8 @@ fn start_role_activity(view: &mut View, key: &str, provider: &str, payload: &Val
             );
         }
         view.comment_turns.insert(turn.to_owned(), comments);
+    }
+    if matches!(key, ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR) {
         view.activity = Some(format!("orchestrator ({provider}) is working…"));
         view.advance_messages("sent", "delivered");
     } else if let Some(row) = view.row_of(key) {
@@ -261,7 +274,7 @@ pub(super) fn on_turn_finished(
         key.as_str(),
         ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
     ) {
-        finish_orchestrator(view, payload, turn, failed);
+        finish_orchestrator(view, payload, failed);
     } else if key == crate::lean::PLANNER && failed {
         report_planner_failure(view, payload);
     } else if let Some(row) = view.row_of(&key) {
@@ -270,6 +283,9 @@ pub(super) fn on_turn_finished(
         } else {
             String::new()
         };
+    }
+    if let Some(comments) = view.comment_turns.remove(turn) {
+        finish_comment_turn(view, comments, payload, failed);
     }
     finish_agent_turn(view, &key, event, payload, failed);
 }
@@ -353,13 +369,10 @@ pub(super) fn on_provider_activity(
     view.system_card("Pi", text, crate::lean::tui::theme::Tone::Waiting);
 }
 
-fn finish_orchestrator(view: &mut View, payload: &Value, turn: &str, failed: bool) {
+fn finish_orchestrator(view: &mut View, payload: &Value, failed: bool) {
     view.activity = None;
     if !failed {
         view.advance_messages("delivered", "answered");
-    }
-    if let Some(comments) = view.comment_turns.remove(turn) {
-        finish_comment_turn(view, comments, payload, failed);
     }
     if failed {
         report_orchestrator_failure(view, payload);
@@ -371,7 +384,7 @@ fn finish_comment_turn(view: &mut View, comments: Vec<u64>, payload: &Value, fai
         if view
             .comment_progress
             .get(&id)
-            .is_some_and(|progress| progress.state == "queued")
+            .is_none_or(|progress| progress.state != "addressing")
         {
             continue;
         }
@@ -381,7 +394,7 @@ fn finish_comment_turn(view: &mut View, comments: Vec<u64>, payload: &Value, fai
                 state: if failed {
                     payload["status"].as_str().unwrap_or_default().to_owned()
                 } else {
-                    "addressed".into()
+                    "open".into()
                 },
                 error: payload["error"].as_str().map(str::to_owned),
             },

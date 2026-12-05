@@ -95,6 +95,7 @@ const HANDLERS: &[(&str, Handler)] = &[
     ("plan_invalid", plan::on_plan_invalid),
     ("task", task),
     ("comment_replied", mail::on_comment_replied),
+    ("comment_forwarded", mail::on_comment_forwarded),
     ("paused", reviews::on_paused),
     ("approval_requested", approvals::on_approval_requested),
     ("approval_resolved", approvals::on_approval_resolved),

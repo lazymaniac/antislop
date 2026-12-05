@@ -42,7 +42,11 @@ impl App {
 
     fn open_comment_editor(&mut self, target: String) {
         let input = self.get_comment_draft(&target);
-        self.editor = Some(Editor { target, input });
+        self.editor = Some(Editor {
+            target,
+            input,
+            diff_anchor: None,
+        });
     }
 
     fn submit_plan_review(&self) {

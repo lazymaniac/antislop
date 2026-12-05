@@ -107,7 +107,11 @@ impl App {
             .unwrap_or_default();
         let target = format!("unblock:{action}:{}:{}", state.plan, state.task);
         let input = self.get_comment_draft(&target);
-        self.editor = Some(Editor { target, input });
+        self.editor = Some(Editor {
+            target,
+            input,
+            diff_anchor: None,
+        });
     }
 
     fn start_unblock_recovery(&self, state: unblock::Unblock, choice: unblock::Choice) {

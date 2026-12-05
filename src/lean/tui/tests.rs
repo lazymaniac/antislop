@@ -1511,6 +1511,7 @@ fn global_navigation_shortcuts_route_before_screens_and_keep_editor_ctrl_k() {
     app.details = None;
     app.navigation.screen = Screen::Graph;
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "comment:test".into(),
         input: InputBuffer {
             text: "hello world".into(),
@@ -2115,6 +2116,7 @@ fn escape_closes_comment_editor_before_restoring_zoomed_split() {
     app.navigation.update_presentation(|p| p.split = true);
     app.navigation.zoom(true);
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t1".into(),
         input: InputBuffer::with_text("unsent comment"),
     });
@@ -2530,6 +2532,7 @@ fn ac_modal_02_comment_editor_dismissal_preserves_graph_selection() {
     app.set_focus(Focus::Graph);
     app.selected = "reviewer:t1".into();
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: app.selected.clone(),
         input: InputBuffer::with_text("draft comment"),
     });
@@ -2570,6 +2573,7 @@ fn ac_modal_05_modal_isolated_plan_shortcuts() {
     }));
     assert!(app.view.plan_proposed());
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "orchestrator".into(),
         input: InputBuffer::with_text("draft comment"),
     });
@@ -2730,6 +2734,7 @@ fn paste_routing_respects_help_modal_and_active_overlays() {
 
     // When comment editor is open, paste routes to comment editor, not chat
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "t1".into(),
         input: InputBuffer::with_text("ab"),
     });
@@ -2753,12 +2758,24 @@ fn comment_drafts_restore_grapheme_cursor_per_conversation() {
     let mut input = InputBuffer::with_text("e\u{301}👩‍💻");
     input.cursor = 1;
     input.preferred_col = Some(4);
-    app.save_comment_draft("task", input);
+    app.view.plan = Some("original-plan".into());
+    let anchor = DiffCommentAnchor {
+        plan: "original-plan".into(),
+        round: 3,
+        revision: "original-diff".into(),
+    };
+    let target = "diff:t1:example.txt:1";
+    app.save_comment_editor(Editor {
+        target: target.into(),
+        input,
+        diff_anchor: Some(anchor.clone()),
+    });
 
     app.conversation = "conversation-two".into();
-    assert!(app.get_comment_draft("task").is_empty());
+    assert!(app.get_comment_draft(target).is_empty());
     app.conversation = "conversation-one".into();
-    let restored = app.get_comment_draft("task");
+    let (restored, restored_anchor) = app.restore_comment_draft(target);
+    assert_eq!(restored_anchor, Some(anchor));
     assert_eq!(restored.text, "e\u{301}👩‍💻");
     assert_eq!(restored.cursor, "e\u{301}".len());
     assert_eq!(restored.preferred_col, Some(4));
@@ -2771,6 +2788,7 @@ fn failed_background_comment_keeps_its_grapheme_cursor() {
     app.sending_comment = true;
     app.comment_request_id = 17;
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t1".into(),
         input: InputBuffer::with_text("active draft"),
     });
@@ -2786,6 +2804,7 @@ fn failed_background_comment_keeps_its_grapheme_cursor() {
         generation: 1,
         request_id: 17,
         editor: Editor {
+            diff_anchor: None,
             target: "worker:t3".into(),
             input: failed_input,
         },
@@ -3045,6 +3064,7 @@ fn ac_edit_exact_width_chat_and_comment_cursor_stays_inside_inner_viewport() {
             }
             app.input = InputBuffer::default();
             app.editor = comment.then(|| Editor {
+                diff_anchor: None,
                 target: "worker:t1".into(),
                 input: InputBuffer::default(),
             });
@@ -5198,6 +5218,7 @@ fn modal_input_flow_blocks_paste_and_background_pointer_navigation() {
 fn modal_input_help_picker_and_comment_editor_have_one_owner() {
     let mut app = test_app();
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "comment:test".into(),
         input: InputBuffer::with_text("comment"),
     });
@@ -5419,6 +5440,7 @@ fn modal_input_image_drop_belongs_to_picker_or_comment_editor() {
         app.set_focus(Focus::Chat);
         app.input = InputBuffer::with_text("chat draft");
         app.editor = Some(Editor {
+            diff_anchor: None,
             target: "comment:test".into(),
             input: InputBuffer::with_text("comment"),
         });
@@ -5461,6 +5483,7 @@ fn modal_input_preserves_event_specific_form_and_composer_exceptions() {
         .unwrap()
         .visible = true;
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "comment:test".into(),
         input: InputBuffer::with_text("comment"),
     });

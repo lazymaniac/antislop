@@ -436,7 +436,7 @@ impl Store {
     }
 }
 
-fn insert_message(
+pub(super) fn insert_message(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
     author: &str,

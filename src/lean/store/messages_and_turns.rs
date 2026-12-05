@@ -42,17 +42,40 @@ impl Store {
     }
 
     pub fn messages_after(&self, conversation: &str, after: u64) -> Result<Vec<Message>> {
+        self.read_messages_after(conversation, after, false)
+    }
+
+    pub(in crate::lean) fn orchestration_messages_after(
+        &self,
+        conversation: &str,
+        after: u64,
+    ) -> Result<Vec<Message>> {
+        self.read_messages_after(conversation, after, true)
+    }
+
+    fn read_messages_after(
+        &self,
+        conversation: &str,
+        after: u64,
+        orchestration: bool,
+    ) -> Result<Vec<Message>> {
         let db = self.db();
         let mut statement = db.prepare(
-            "SELECT seq,author,text FROM messages WHERE conversation_id=?1 AND seq>?2 AND seq NOT IN (SELECT message FROM message_classifications) ORDER BY seq",
+            "SELECT seq,author,text FROM messages WHERE conversation_id=?1 AND seq>?2
+               AND seq NOT IN (SELECT message FROM message_classifications)
+               AND (NOT ?3 OR seq NOT IN (
+                 SELECT message FROM comments
+                 WHERE conversation_id=?1 AND message>?2 AND target LIKE 'diff:%'))
+             ORDER BY seq",
         )?;
-        let rows = statement.query_map(params![conversation, after as i64], |row| {
-            Ok(Message {
-                seq: row.get::<_, i64>(0)? as u64,
-                author: row.get(1)?,
-                text: self.content.sql_text(row, 2)?,
-            })
-        })?;
+        let rows =
+            statement.query_map(params![conversation, after as i64, orchestration], |row| {
+                Ok(Message {
+                    seq: row.get::<_, i64>(0)? as u64,
+                    author: row.get(1)?,
+                    text: self.content.sql_text(row, 2)?,
+                })
+            })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 

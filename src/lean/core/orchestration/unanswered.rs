@@ -14,7 +14,7 @@ impl Core {
         };
         let pending: Vec<_> = self
             .store
-            .messages_after(conversation, after)?
+            .orchestration_messages_after(conversation, after)?
             .into_iter()
             .filter(orchestration_input)
             .collect();
@@ -47,7 +47,7 @@ impl Core {
     ) -> Result<Vec<Message>> {
         Ok(self
             .store
-            .messages_after(conversation, answered)?
+            .orchestration_messages_after(conversation, answered)?
             .into_iter()
             .filter(|message| orchestration_input(message) && message.seq <= upto)
             .collect())
@@ -89,12 +89,9 @@ impl Core {
         }
         Ok(self
             .store
-            .comments(conversation, "open")?
+            .comments_for_turn(conversation, asked)?
             .iter()
-            .any(|comment| {
-                super::comment_helpers::is_plan_target(&comment.target)
-                    && asked.iter().any(|message| message.seq == comment.message)
-            }))
+            .any(|comment| super::comment_helpers::is_plan_target(&comment.target)))
     }
 
     fn planner_decision_answer(&self, conversation: &str, asked: &[Message]) -> Result<bool> {

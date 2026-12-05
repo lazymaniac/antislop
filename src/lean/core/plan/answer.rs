@@ -55,23 +55,60 @@ impl Core {
     pub(in crate::lean) fn emit_comment_reply(
         &self,
         conversation: &str,
-        answered: u64,
-        upto: u64,
+        comments: &[Comment],
+        result: &turn_result::TurnResult,
     ) -> Result<()> {
-        let replied: Vec<u64> = self
-            .store
-            .comments(conversation, "open")?
-            .into_iter()
-            .filter(|c| c.message > answered && c.message <= upto)
-            .map(|c| c.id)
+        let turn_result::TurnResult::Report { .. } = result else {
+            return Ok(());
+        };
+        if comments.is_empty() {
+            return Ok(());
+        }
+        let Some(turn) = self.store.last_orchestration_turn(conversation)? else {
+            return Ok(());
+        };
+        let text = result.text();
+        let mentioned: Vec<u64> = text
+            .split('#')
+            .skip(1)
+            .filter_map(|part| {
+                let end = part
+                    .find(|ch: char| !ch.is_ascii_digit())
+                    .unwrap_or(part.len());
+                part[..end].parse().ok()
+            })
             .collect();
-        self.store.append_event(
-            conversation,
-            None,
-            None,
-            "comment_replied",
-            &json!({"comments": replied}),
+        let ids = result.addressed().unwrap_or(&mentioned);
+        let mut replied: Vec<_> = comments
+            .iter()
+            .filter(|comment| ids.contains(&comment.id))
+            .map(|comment| comment.id)
+            .collect();
+        if replied.is_empty() {
+            return Ok(());
+        }
+        let db = self.store.db();
+        let mut query = db.prepare(
+            "SELECT value FROM events e, json_each(e.payload,'$.comments')
+             WHERE e.conversation_id=?1 AND e.turn_id=?2 AND e.kind='comment_forwarded'",
         )?;
+        let forwarded = query
+            .query_map(rusqlite::params![conversation, turn.id], |row| {
+                row.get::<_, i64>(0)
+            })?
+            .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
+        drop(query);
+        drop(db);
+        replied.retain(|id| !forwarded.contains(&(*id as i64)));
+        if !replied.is_empty() {
+            self.store.append_event(
+                conversation,
+                Some(&turn.id),
+                None,
+                "comment_replied",
+                &json!({"comments":replied}),
+            )?;
+        }
         Ok(())
     }
 }

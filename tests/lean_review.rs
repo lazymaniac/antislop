@@ -289,8 +289,8 @@ fn checked_plan_runs_after_acceptance_and_reports_audit_gaps() {
     let core = open(
         dir.path(),
         r#"
-if "The plan finished. Results of each task follow." in prompt or "AUTHORITATIVE AUDIT RESPONSE INSTRUCTIONS:" in prompt:
-    answer = "gap noted\n\nAudit response:\nfinding 1: open - README still needs work." if "README not covered" in prompt else "all done"
+if "The plan finished. Results of each task follow." in prompt or "The audit rejected delivery." in prompt:
+    answer = "gap noted: README still needs work." if "README not covered" in prompt else "all done"
 else:
     answer = plan(task("t1", "Analyse"))
 "#,
@@ -327,9 +327,12 @@ else:
         report.text
     );
     let reply = &messages.last().unwrap().text;
-    assert!(
-        reply.starts_with("gap noted\n") && reply.contains("\nAudit response:\n"),
-        "{reply}"
+    assert_eq!(reply, "gap noted: README still needs work.");
+    let replies = events(&core, &conversation, "plan_report_replied");
+    assert_eq!(replies.len(), 1);
+    assert_eq!(
+        replies[0]["audit_response"]["findings"][0]["status"],
+        "blocked"
     );
 }
 

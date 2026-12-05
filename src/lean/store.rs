@@ -300,10 +300,14 @@ pub(in crate::lean) use approvals::{AUTONOMOUS, ApprovalRequest, TeamGuidance, T
 mod comment_mail_state;
 #[path = "store/comments_and_mail.rs"]
 mod comments_and_mail;
+pub(in crate::lean) use comments_and_mail::CommentAnchor;
 #[path = "store/history_queries.rs"]
 mod history_queries;
 #[path = "store/mail_and_events.rs"]
 mod mail_and_events;
+#[path = "store/plan_report_handoff.rs"]
+mod plan_report_handoff;
+pub(in crate::lean) use plan_report_handoff::{PlanReportHandoff, ReplanReferences};
 #[path = "store/messages_and_turns.rs"]
 mod messages_and_turns;
 #[path = "store/plan_history.rs"]

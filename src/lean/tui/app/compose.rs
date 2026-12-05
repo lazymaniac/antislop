@@ -291,7 +291,10 @@ impl App {
                 self.view.plan.as_deref(),
                 &editor.target,
             ),
-            editor.input.text.clone(),
+            match &editor.diff_anchor {
+                Some(anchor) => format!("{}\0{}", anchor.revision, editor.input.text),
+                None => editor.input.text.clone(),
+            },
         );
         self.comment_operations
             .entry(key)
@@ -300,7 +303,10 @@ impl App {
     }
 
     fn prepare_comment_send(&self, request_id: u64, editor: Editor, operation_id: String) {
-        let (plan, round, run) = self.comment_context(&editor.target);
+        let (plan, round, run) = match &editor.diff_anchor {
+            Some(anchor) => (Some(anchor.plan.clone()), Some(anchor.round), None),
+            None => self.comment_context(&editor.target),
+        };
         let text = comment_text(&editor, &self.view);
         CommentSend {
             client: self.client.clone(),

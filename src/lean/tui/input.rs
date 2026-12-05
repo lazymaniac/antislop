@@ -11,26 +11,57 @@ impl App {
     }
 
     pub fn get_comment_draft(&mut self, target: &str) -> InputBuffer {
+        self.restore_comment_draft(target).0
+    }
+
+    pub(super) fn restore_comment_draft(
+        &mut self,
+        target: &str,
+    ) -> (InputBuffer, Option<DiffCommentAnchor>) {
         let key = Self::comment_key(&self.conversation, self.view.plan.as_deref(), target);
         self.take_comment_draft(&key)
             .or_else(|| self.take_comment_draft(&format!("{}::{target}", self.conversation)))
             .unwrap_or_default()
     }
 
-    fn take_comment_draft(&mut self, key: &str) -> Option<InputBuffer> {
+    fn take_comment_draft(
+        &mut self,
+        key: &str,
+    ) -> Option<(InputBuffer, Option<DiffCommentAnchor>)> {
         let text = self.comment_drafts.remove(key)?;
         let (cursor, preferred_col) = self
             .comment_draft_cursors
             .remove(key)
             .unwrap_or((text.len(), None));
-        Some(restored_buffer(text, cursor, preferred_col))
+        let anchor = self.comment_draft_anchors.remove(key);
+        Some((restored_buffer(text, cursor, preferred_col), anchor))
     }
 
     pub fn save_comment_draft(&mut self, target: &str, input: InputBuffer) {
-        let key = Self::comment_key(&self.conversation, self.view.plan.as_deref(), target);
-        self.comment_draft_cursors
-            .insert(key.clone(), (input.cursor, input.preferred_col));
-        self.comment_drafts.insert(key, input.text);
+        self.save_comment_editor(Editor {
+            target: target.to_owned(),
+            input,
+            diff_anchor: None,
+        });
+    }
+
+    pub(super) fn save_comment_editor(&mut self, editor: Editor) {
+        let plan = editor
+            .diff_anchor
+            .as_ref()
+            .map(|anchor| anchor.plan.as_str())
+            .or(self.view.plan.as_deref());
+        let key = Self::comment_key(&self.conversation, plan, &editor.target);
+        self.comment_draft_cursors.insert(
+            key.clone(),
+            (editor.input.cursor, editor.input.preferred_col),
+        );
+        if let Some(anchor) = editor.diff_anchor {
+            self.comment_draft_anchors.insert(key.clone(), anchor);
+        } else {
+            self.comment_draft_anchors.remove(&key);
+        }
+        self.comment_drafts.insert(key, editor.input.text);
     }
 
     pub fn remove_comment_draft(&mut self, target: &str) {
@@ -43,6 +74,7 @@ impl App {
     fn remove_draft(&mut self, key: &str) {
         self.comment_drafts.remove(key);
         self.comment_draft_cursors.remove(key);
+        self.comment_draft_anchors.remove(key);
     }
 
     pub fn recall_history(&mut self, older: bool) {
@@ -294,7 +326,7 @@ impl App {
         match key.code {
             KeyCode::Esc => {
                 if let Some(editor) = self.editor.take().filter(|e| !e.input.is_empty()) {
-                    self.save_comment_draft(&editor.target, editor.input);
+                    self.save_comment_editor(editor);
                 }
             }
             KeyCode::Char('s') if control => self.submit_comment(),

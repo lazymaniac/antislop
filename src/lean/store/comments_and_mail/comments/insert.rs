@@ -40,8 +40,7 @@ pub(in crate::lean::store::comments_and_mail) fn persist_comment(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
     comment: &Comment,
-    round: Option<u32>,
-    run: Option<&str>,
+    anchor: CommentAnchor<'_>,
     text: impl Fn(u64) -> String,
 ) -> Result<Comment> {
     let stored = store.content.encode(&comment.text)?;
@@ -56,7 +55,7 @@ pub(in crate::lean::store::comments_and_mail) fn persist_comment(
         comment.plan_id.as_deref(),
     )?;
     let saved = link_comment_message(tx, id, message, comment)?;
-    save_comment_metadata(store, tx, conversation, &saved, round, run)?;
+    save_comment_metadata(store, tx, conversation, &saved, anchor)?;
     Ok(saved)
 }
 
@@ -113,12 +112,14 @@ pub(in crate::lean::store::comments_and_mail) fn append_scoped_comment_event(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
     comment: &Comment,
-    round: Option<u32>,
-    run: Option<&str>,
+    anchor: CommentAnchor<'_>,
 ) -> Result<()> {
     let mut payload = store.comment_payload(comment)?;
-    payload["round"] = serde_json::to_value(round)?;
-    payload["run"] = serde_json::to_value(run)?;
+    payload["round"] = serde_json::to_value(anchor.round)?;
+    payload["run"] = serde_json::to_value(anchor.run)?;
+    if let Some(revision) = anchor.diff_revision {
+        payload["diff_revision"] = serde_json::to_value(revision)?;
+    }
     tx.execute(
         "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,NULL,?3,'comment',?2,CAST(unixepoch('subsec')*1000 AS INTEGER))",
         params![conversation, payload.to_string(), comment.plan_id],
@@ -143,12 +144,11 @@ fn save_comment_metadata(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
     comment: &Comment,
-    round: Option<u32>,
-    run: Option<&str>,
+    anchor: CommentAnchor<'_>,
 ) -> Result<()> {
     tx.execute(
         "INSERT INTO comment_scopes(comment_id,round,run) VALUES(?1,?2,?3)",
-        params![comment.id as i64, round, run],
+        params![comment.id as i64, anchor.round, anchor.run],
     )?;
-    append_scoped_comment_event(store, tx, conversation, comment, round, run)
+    append_scoped_comment_event(store, tx, conversation, comment, anchor)
 }

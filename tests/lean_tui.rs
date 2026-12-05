@@ -316,6 +316,7 @@ fn escape_never_quits_and_q_quits_views_while_editors_keep_text() {
     assert!(!app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
     app.details = None;
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "plan:p1".into(),
         input: InputBuffer::new(),
     });
@@ -351,6 +352,7 @@ fn large_multiline_paste_keeps_the_cursor_and_last_line_visible() {
     assert_eq!(terminal.backend().buffer()[(3, cursor.y)].symbol(), "f");
 
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t1".into(),
         input: app.input.clone(),
     });
@@ -377,6 +379,7 @@ fn full_width_drafts_show_the_cursor_after_the_last_character() {
         );
 
         app.editor = Some(Editor {
+            diff_anchor: None,
             target: "worker:t1".into(),
             input: InputBuffer::with_text(text),
         });
@@ -695,6 +698,7 @@ fn f1_help_follows_the_active_view_and_preserves_navigation() {
         }
         if matches!(help, Help::Comment | Help::Picker) {
             app.editor = Some(Editor {
+                diff_anchor: None,
                 target: "diff:t1:src/main.rs:3".into(),
                 input: InputBuffer::with_text("comment draft?"),
             });
@@ -779,6 +783,7 @@ fn question_marks_remain_text_in_chat_comments_and_search() {
     assert!(app.help.is_none());
 
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t1".into(),
         input: InputBuffer::new(),
     });
@@ -878,6 +883,7 @@ fn app_modal_ownership_and_isolation() {
 
     // 3. Comment editor modal ownership
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t1".into(),
         input: InputBuffer::new(),
     });
@@ -1999,6 +2005,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
 
     // Comment editor cursor bounds
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t1".into(),
         input: InputBuffer::with_text("y".repeat(120)),
     });
@@ -2149,6 +2156,7 @@ fn tui_isolated_fake_request_capture() {
             plan: None,
             round: None,
             run: None,
+            diff_revision: None,
         },
     ));
     assert!(res.is_ok());
@@ -2438,6 +2446,7 @@ fn tui_comment_send_retention_and_protection_on_error() {
 
     // Open comment editor for task t1
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t1".into(),
         input: InputBuffer::with_text("important comment draft"),
     });
@@ -2481,6 +2490,7 @@ fn tui_comment_send_retention_and_protection_on_error() {
     let req_id_2 = app.comment_request_id;
     let editor_2 = app.pending_comment.clone().unwrap();
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t2".into(),
         input: InputBuffer::with_text("inny edytor otwarty"),
     });
@@ -2538,6 +2548,7 @@ fn tui_duplicate_send_blocking_for_chat_and_comments() {
     // 2. Comment duplicate send
     app.sending = false;
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "task:t1".into(),
         input: InputBuffer::with_text("comment one"),
     });
@@ -2546,6 +2557,7 @@ fn tui_duplicate_send_blocking_for_chat_and_comments() {
 
     // Reopen editor and attempt duplicate submit
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "task:t1".into(),
         input: InputBuffer::with_text("comment two"),
     });
@@ -2615,6 +2627,7 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     // 3. Comment: Alt+Enter and Ctrl+J insert newlines
     app.sending = false;
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t1".into(),
         input: InputBuffer::with_text("comment line1"),
     });
@@ -2730,6 +2743,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
     assert!(app.sending);
 
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t1".into(),
         input: InputBuffer::with_text("comment from A"),
     });
@@ -2751,6 +2765,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
     // Active state in Conv-B
     app.input = InputBuffer::with_text("active draft in B");
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t9".into(),
         input: InputBuffer::with_text("active comment in B"),
     });
@@ -2786,6 +2801,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
         generation: 1,
         request_id: conv_a_comment_id,
         editor: Editor {
+            diff_anchor: None,
             target: "worker:t1".into(),
             input: InputBuffer::with_text("comment from A"),
         },
@@ -2950,6 +2966,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
     app.input.preferred_col = Some(15);
 
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "worker:t1".into(),
         input: InputBuffer::with_text("working comment"),
     });
@@ -2964,6 +2981,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
 
     app.sending_comment = true;
     app.pending_comment = Some(Editor {
+        diff_anchor: None,
         target: "worker:t3".into(),
         input: InputBuffer::with_text("comment t3 being sent"),
     });
@@ -3052,6 +3070,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
         generation: 1,
         request_id: 102,
         editor: Editor {
+            diff_anchor: None,
             target: "worker:t3".into(),
             input: InputBuffer::with_text("comment t3 being sent"),
         },
@@ -3147,6 +3166,7 @@ fn tui_in_flight_operations_complete_and_restore_drafts_after_a_b_a_switch() {
 
     // 4. Send comment: editor is cleared and comment is in flight
     app.editor = Some(Editor {
+        diff_anchor: None,
         target: "task:t5".into(),
         input: InputBuffer::with_text("important task feedback"),
     });

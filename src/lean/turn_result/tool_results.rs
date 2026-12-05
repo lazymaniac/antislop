@@ -117,6 +117,14 @@ fn report_tool(args: &serde_json::Value) -> Result<TurnResult> {
     Ok(TurnResult::Report {
         text: required_text(args, "text")?,
         addressed: addressed(args)?,
+        audit_response: args
+            .get("audit_response")
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                serde_json::from_value(value.clone())
+                    .map_err(|error| crate::invalid(format!("audit_response: {error}")))
+            })
+            .transpose()?,
     })
 }
 
@@ -151,7 +159,7 @@ fn question_tool(args: &serde_json::Value) -> Result<TurnResult> {
 }
 
 /// The comment ids an `addressed` argument lists.
-fn addressed(args: &serde_json::Value) -> Result<Option<Vec<u64>>> {
+pub(crate) fn addressed(args: &serde_json::Value) -> Result<Option<Vec<u64>>> {
     #[derive(Deserialize)]
     struct Addressed {
         id: u64,

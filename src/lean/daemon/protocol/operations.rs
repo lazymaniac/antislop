@@ -223,6 +223,8 @@ operations! {
         text: String,
         round: Option<u32>,
         run: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff_revision: Option<String>,
     },
     regular Conversation(ConversationRequest) SendToAgent {
         message: crate::lean::store::AgentMessage,

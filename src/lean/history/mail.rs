@@ -109,6 +109,9 @@ impl Store {
             params![run, conversation],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        let diff_worker =
+            crate::lean::diff::target(target).map(|location| format!("worker:{}", location.task));
+        let target = diff_worker.as_deref().unwrap_or(target);
         let canonical = if let Some((kind, id)) = target.split_once(':') {
             let task:Option<String>=db.query_row("SELECT id FROM tasks WHERE conversation_id=?1 AND plan_id=?2 AND (id=?3 OR json_extract(spec,'$.id')=?3)",params![conversation,plan,id],|r|r.get(0)).optional()?;
             task.map_or_else(|| target.to_owned(), |task| format!("{kind}:{task}"))

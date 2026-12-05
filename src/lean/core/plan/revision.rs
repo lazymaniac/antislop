@@ -147,11 +147,12 @@ impl Core {
         conversation: &str,
         request_key: &str,
         mut revision: PlanRevision,
+        claims: &[(u64, u64)],
         reply_to_planner: bool,
     ) -> Result<serde_json::Value> {
         self.include_scope_sources(conversation, &mut revision)?;
         self.supersede_scope_revision(conversation, &revision.plan, request_key)?;
-        let registration = self.reserve_revision(conversation, request_key, &revision)?;
+        let registration = self.reserve_revision(conversation, request_key, &revision, claims)?;
         if !registration.fresh {
             return self.store.revision_job(&registration.request);
         }
@@ -171,7 +172,7 @@ impl Core {
         require(!baseline.is_empty(), "plan has no tasks")?;
         self.normalize_user_revision_tasks(conversation, &mut revision, &baseline)?;
         if request_ai_review || revision.scope.is_some() || !revision.finding_actions.is_empty() {
-            return self.submit_revision(conversation, request_key, revision, false);
+            return self.submit_revision(conversation, request_key, revision, &[], false);
         }
         require(
             self.store.plan_revision(&revision.plan)? == revision.base_revision,
@@ -192,7 +193,7 @@ impl Core {
         }
         let specs = self.revised_specs(&revision, &baseline)?;
         self.store.revision_checkpoints(conversation, &revision)?;
-        let registration = self.reserve_revision(conversation, request_key, &revision)?;
+        let registration = self.reserve_revision(conversation, request_key, &revision, &[])?;
         if !registration.fresh {
             return self.store.revision_job(&registration.request);
         }
@@ -346,6 +347,7 @@ impl Core {
         conversation: &str,
         request_key: &str,
         revision: &PlanRevision,
+        claims: &[(u64, u64)],
     ) -> Result<RevisionRegistration<'_>> {
         // Keep the graph lock order used by plan execution, then serialize
         // durable reservation and worker registration against session deletion.
@@ -365,9 +367,17 @@ impl Core {
                 revision.plan.chars().take(40).collect::<String>()
             ),
         )?;
-        let (request, fresh) =
+        let (request, fresh) = if claims.is_empty() {
             self.store
-                .reserve_revision_job(conversation, request_key, revision)?;
+                .reserve_revision_job(conversation, request_key, revision)?
+        } else {
+            self.store.reserve_revision_job_with_comments(
+                conversation,
+                request_key,
+                revision,
+                claims,
+            )?
+        };
         if !fresh {
             return Ok(RevisionRegistration::existing(
                 graph_guard,
@@ -633,7 +643,7 @@ mod tests {
         let conversation = session.id.clone();
         let submit = std::thread::spawn(move || {
             started_tx.send(()).unwrap();
-            submit_core.submit_revision(&conversation, "delayed", revision, false)
+            submit_core.submit_revision(&conversation, "delayed", revision, &[], false)
         });
         started_rx.recv().unwrap();
 
@@ -1802,7 +1812,7 @@ mod tests {
         };
         for key in ["first", "second"] {
             let error = core
-                .submit_revision(&conversation, key, revision.clone(), false)
+                .submit_revision(&conversation, key, revision.clone(), &[], false)
                 .unwrap_err();
             assert!(error.to_string().contains("plan has no scope"), "{error}");
             let (state,reason):(String,String)=core.store.db().query_row("SELECT status,error FROM plan_revision_jobs WHERE conversation_id=?1 AND request_key=?2",rusqlite::params![conversation,key],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();

@@ -3,20 +3,39 @@ use serde_json::Value;
 
 pub(super) fn on_comment_replied(
     view: &mut View,
-    event: &Value,
+    _event: &Value,
     payload: &Value,
-    key: String,
-    turn: &str,
+    _key: String,
+    _turn: &str,
 ) {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let _ = (event, &key, turn, &text);
-    // Answered in words: the comment stays open for the user.
     for id in payload["comments"].as_array().into_iter().flatten() {
         if let Some(id) = id.as_u64()
             && let Some(progress) = view.comment_progress.get_mut(&id)
-            && progress.state == "addressed"
+            && matches!(
+                progress.state.as_str(),
+                "addressing" | "addressed" | "open" | "forwarded"
+            )
         {
             progress.state = "answered".into();
+        }
+    }
+}
+
+pub(super) fn on_comment_forwarded(
+    view: &mut View,
+    _event: &Value,
+    payload: &Value,
+    _key: String,
+    _turn: &str,
+) {
+    for id in payload["comments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+    {
+        if let Some(progress) = view.comment_progress.get_mut(&id) {
+            progress.state = "forwarded".into();
         }
     }
 }

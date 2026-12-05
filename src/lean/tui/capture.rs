@@ -1432,6 +1432,7 @@ fn apply_fixture(app: &mut App, id: &str) {
         }
         "comment-editor-empty" => {
             app.editor = Some(Editor {
+                diff_anchor: None,
                 target: "task:t1".into(),
                 input: InputBuffer::with_text(""),
             })
@@ -1447,12 +1448,14 @@ fn apply_fixture(app: &mut App, id: &str) {
         "palette" => app.picker = Some(Picker::new(Kind::Rigor)),
         "comment-editor" => {
             app.editor = Some(Editor {
+                diff_anchor: None,
                 target: "task:t1".into(),
                 input: InputBuffer::with_text("Review this exact task range 👩‍💻"),
             })
         }
         "reject-reason-editor" => {
             app.editor = Some(Editor {
+                diff_anchor: None,
                 target: "reject:task:t1".into(),
                 input: InputBuffer::with_text(
                     "The acceptance evidence does not cover the required behavior.",
@@ -1461,6 +1464,7 @@ fn apply_fixture(app: &mut App, id: &str) {
         }
         "recovery-guidance-editor" => {
             app.editor = Some(Editor {
+                diff_anchor: None,
                 target: "recovery:task:t4".into(),
                 input: InputBuffer::with_text(
                     "Keep the existing branch and rerun the focused checks.",

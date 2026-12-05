@@ -163,8 +163,16 @@ pub enum Update {
 /// A comment being written on one element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Editor {
+    pub diff_anchor: Option<DiffCommentAnchor>,
     pub target: String,
     pub input: InputBuffer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffCommentAnchor {
+    pub plan: String,
+    pub round: u32,
+    pub revision: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -327,6 +335,7 @@ pub struct ConversationState {
     pub failed_comment: Option<Editor>,
     pub comment_drafts: std::collections::HashMap<String, String>,
     pub comment_draft_cursors: std::collections::HashMap<String, (usize, Option<u16>)>,
+    pub comment_draft_anchors: std::collections::HashMap<String, DiffCommentAnchor>,
     pub selected: String,
     pub relations: Relations,
     pub offset: (u16, u16),
@@ -375,6 +384,7 @@ impl ConversationState {
         self.failed_comment = app.failed_comment.clone();
         self.comment_drafts = app.comment_drafts.clone();
         self.comment_draft_cursors = app.comment_draft_cursors.clone();
+        self.comment_draft_anchors = app.comment_draft_anchors.clone();
     }
 
     fn capture_navigation(&mut self, app: &App) {
@@ -428,6 +438,7 @@ impl ConversationState {
         app.failed_comment = self.failed_comment.clone();
         app.comment_drafts = self.comment_drafts.clone();
         app.comment_draft_cursors = self.comment_draft_cursors.clone();
+        app.comment_draft_anchors = self.comment_draft_anchors.clone();
     }
 
     fn restore_navigation(&self, app: &mut App) {

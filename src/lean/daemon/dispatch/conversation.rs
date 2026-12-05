@@ -105,6 +105,7 @@ fn comment_route(context: &Context<'_>, request: Request) -> Result<Route> {
             text,
             round,
             run,
+            diff_revision,
         }) => Ok(Route::Handled(comment_at(
             context,
             conversation,
@@ -114,6 +115,7 @@ fn comment_route(context: &Context<'_>, request: Request) -> Result<Route> {
             text,
             round,
             run,
+            diff_revision,
         )?)),
         request => Ok(Route::Unmatched(request)),
     }
@@ -129,6 +131,7 @@ fn comment_at(
     text: String,
     round: Option<u32>,
     run: Option<String>,
+    diff_revision: Option<String>,
 ) -> Result<Value> {
     validate_project_conversation(context.core, context.project, &conversation)?;
     if let Some(plan) = &plan {
@@ -140,15 +143,23 @@ fn comment_at(
             .store
             .assert_comment_run(&conversation, plan.as_deref(), &target, run)?;
     }
-    validate_round_comment(context.core, plan.as_deref(), &target, round)?;
-    Ok(json!(context.core.comment_at_with_operation(
+    if diff_revision.is_none() {
+        validate_round_comment(context.core, plan.as_deref(), &target, round)?;
+    } else {
+        require(
+            target.starts_with("diff:") && plan.is_some() && round.is_some(),
+            "a diff revision requires a diff target, plan, and round",
+        )?;
+    }
+    Ok(json!(context.core.comment_at_with_diff_revision(
         &conversation,
         operation_id.as_deref(),
         plan.as_deref(),
         &target,
         &text,
         round,
-        run.as_deref()
+        run.as_deref(),
+        diff_revision.as_deref()
     )?))
 }
 

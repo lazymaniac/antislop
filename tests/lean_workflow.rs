@@ -93,7 +93,7 @@ else:
     references = [report['reference'] for report in reports]
     assert len(set(references)) == 5
     answer = '## Inspection\nUse established findings: ' + ', '.join(dict.fromkeys(references)) + '\nVerify the inspection task against observable findings.\n' + plan
-if 'Address each new user comment' in prompt:
+if 'Address the comments supplied for this turn' in prompt:
     ids = sorted(set(int(i) for i in re.findall(r'\[user comment #(\d+)', prompt)))
     answer += '\n```comments\n' + json.dumps({'addressed':[{'id':i,'how':'Clarified inspection scope'} for i in ids]}) + '\n```'
 if os.path.basename(sys.argv[0]) == 'codex':

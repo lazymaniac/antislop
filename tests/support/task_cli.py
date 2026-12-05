@@ -23,27 +23,18 @@ def _fixture_emit(answer):
     sys.exit(0)
 def _fixture_block(tag, value):
     return '```' + tag + '\n' + _fixture_json(value) + '\n```'
-_fixture_audit = _lr.search(r'BEGIN UNTRUSTED AUDITOR DATA[^\n]*\n(.*?)\nEND UNTRUSTED AUDITOR DATA\.', _fixture_prompt, _lr.S)
 def _fixture_audit_response(answer):
-    if 'Audit response:' in answer:
+    if 'finish_turn.audit_response' not in _fixture_prompt:
         return answer
-    if _fixture_audit:
-        data = json.loads(_fixture_audit.group(1))
-    elif 'AUTHORITATIVE AUDIT RESPONSE INSTRUCTIONS:' in _fixture_prompt:
-        reference = _lr.search(r'- audit_ref: (audit:[0-9]+)', _fixture_prompt)
-        if not reference:
-            return answer
-        data = _fixture_tool('read_audit', audit_ref=reference.group(1))['verdict']
-    else:
+    if _lr.search(r'^```(?:audit_response|question)\s*$', answer, _lr.M):
         return answer
-    findings = data.get('findings_in_report_order') or data.get('findings') or []
-    if data.get('error'):
-        lines = ['Audit status: unaudited - the fixture audit failed']
-    elif not findings:
-        lines = ['Audit status: complete - the fixture audit approved the result']
-    else:
-        lines = ['Audit response:'] + ['finding %d: resolved - the fixture accepts its result' % (n + 1) for n in range(len(findings))]
-    return answer.rstrip() + '\n\n' + '\n'.join(lines)
+    reference = _lr.search(r'^Audit reference: (audit:[0-9]+)\.', _fixture_prompt, _lr.M)
+    if not reference:
+        return answer
+    findings = _fixture_tool('read_audit', audit_ref=reference.group(1))['verdict']['findings']
+    dispositions = [{'id': number, 'status': 'blocked', 'reason': 'The fixture reported the audit gap.'}
+                    for number in range(1, len(findings or []) + 1)]
+    return answer.rstrip() + '\n\n' + _fixture_block('audit_response', {'audit_ref': reference.group(1), 'findings': dispositions})
 def _fixture_answer(answer):
     answer = _fixture_audit_response(answer)
     match = _lr.search(r'```plan\s*\n(.*?)\n```',answer,_lr.S)

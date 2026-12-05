@@ -122,15 +122,23 @@ fn pending_comments(
     role: &str,
     upto_message: u64,
 ) -> Result<Vec<u64>> {
-    if role != ORCHESTRATOR && role != COMMENT_ORCHESTRATOR {
+    if !matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR | PLANNER) {
         return Ok(Vec::new());
     }
     let answered = core.store.last_orchestration_answered(conversation)?;
+    let asked = core.asked_since(conversation, answered, upto_message)?;
+    let handed_off = role == PLANNER && asked.iter().any(|message| message.author == REPLAN);
     Ok(core
         .store
-        .comments(conversation, "open")?
+        .comments_for_turn(conversation, &asked)?
         .into_iter()
-        .filter(|comment| comment.message > answered && comment.message <= upto_message)
+        .filter(|comment| {
+            handed_off
+                || crate::lean::core::orchestration::comment_helpers::is_plan_target(
+                    &comment.target,
+                ) == (role == PLANNER)
+                || role != PLANNER && comment.plan_id.is_none()
+        })
         .map(|comment| comment.id)
         .collect())
 }

@@ -14,6 +14,28 @@ pub(super) fn addressed() -> Value {
     ),"description":prompts::ADDRESSED_COMMENTS_DESCRIPTION})
 }
 
+pub(super) fn audit_response() -> Value {
+    let finding = object(
+        json!({
+            "id":{"type":"integer","minimum":1,"description":"Finding number in this audit"},
+            "status":{"enum":["forwarded","blocked","resolved","reported"]},
+            "reason":{"type":"string","description":"The next step, blocker, or evidence that resolves the finding"}
+        }),
+        &["id", "status", "reason"],
+    );
+    let mut schema = object(
+        json!({
+            "audit_ref":{"type":"string"},
+            "findings":{"type":"array","items":finding}
+        }),
+        &["audit_ref", "findings"],
+    );
+    schema["description"] =
+        "Required after a rejected audit. List one disposition per finding in the bound audit."
+            .into();
+    schema
+}
+
 /// `ask_user`: a question with the choices the user picks from.
 pub(super) fn question() -> Value {
     let choice = object(

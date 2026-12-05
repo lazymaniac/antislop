@@ -6,6 +6,12 @@ mod mail;
 use comments::*;
 pub(super) use mail::{append_mail_event, insert_mail_row};
 
+pub(in crate::lean) struct CommentAnchor<'a> {
+    pub round: Option<u32>,
+    pub run: Option<&'a str>,
+    pub diff_revision: Option<&'a str>,
+}
+
 impl Store {
     /// Approved writers for this project, most recently approved first.
     /// Task events give completion order, including writers from older plans
@@ -80,6 +86,27 @@ impl Store {
         run: Option<&str>,
         text: impl Fn(u64) -> String,
     ) -> Result<Comment> {
+        self.add_anchored_comment(
+            conversation,
+            operation_id,
+            comment,
+            CommentAnchor {
+                round,
+                run,
+                diff_revision: None,
+            },
+            text,
+        )
+    }
+
+    pub(in crate::lean) fn add_anchored_comment(
+        &self,
+        conversation: &str,
+        operation_id: &str,
+        comment: &Comment,
+        anchor: CommentAnchor<'_>,
+        text: impl Fn(u64) -> String,
+    ) -> Result<Comment> {
         crate::require(
             uuid::Uuid::parse_str(operation_id).is_ok(),
             "operation_id must be a UUID",
@@ -99,7 +126,7 @@ impl Store {
             tx.commit()?;
             return Ok(comment);
         }
-        let saved = persist_comment(self, &tx, conversation, comment, round, run, text)?;
+        let saved = persist_comment(self, &tx, conversation, comment, anchor, text)?;
         tx.execute(
             "INSERT INTO comment_operations(conversation_id,operation_id,comment_id) VALUES(?1,?2,?3)",
             params![conversation, operation_id, saved.id as i64],

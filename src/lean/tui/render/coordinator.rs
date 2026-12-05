@@ -204,6 +204,7 @@ mod tests {
 
         app.details.as_mut().unwrap().editing = false;
         app.editor = Some(Editor {
+            diff_anchor: None,
             target: "worker:t1".into(),
             input: InputBuffer::with_text(""),
         });
@@ -421,6 +422,7 @@ mod tests {
     fn short_multiline_editor_preserves_overlay_precedence() {
         let mut app = App::test_app();
         app.editor = Some(Editor {
+            diff_anchor: None,
             target: "plan:p1".into(),
             input: InputBuffer::with_text("\n\n\n\n"),
         });

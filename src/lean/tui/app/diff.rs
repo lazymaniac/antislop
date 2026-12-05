@@ -128,8 +128,13 @@ impl App {
                     return;
                 }
                 if let Some(target) = diff.target() {
-                    let input = self.get_comment_draft(&target);
-                    self.editor = Some(Editor { target, input });
+                    let visible_anchor = diff.comment_anchor.clone();
+                    let (input, draft_anchor) = self.restore_comment_draft(&target);
+                    self.editor = Some(Editor {
+                        target,
+                        input,
+                        diff_anchor: draft_anchor.or(visible_anchor),
+                    });
                 }
             }
             KeyCode::Char('r') if historical_diff => {

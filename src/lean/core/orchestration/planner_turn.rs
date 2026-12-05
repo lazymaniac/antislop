@@ -14,7 +14,6 @@ struct PlannerTurnContext<'a> {
     upto: u64,
     config: Arc<Config>,
     project: PathBuf,
-    answered: u64,
     asked: Vec<store::Message>,
     requirements: String,
     team_guidance: Option<store::TeamGuidance>,
@@ -96,19 +95,12 @@ impl Core {
                 self.replaced_graph(conversation, &asked)?,
             )
         };
-        let comments = comment_context(
-            self,
-            conversation,
-            upto,
-            self.has_plan_feedback(conversation, &asked)?
-                .then_some(prompts::PLANNER_COMMENT_INSTRUCTIONS),
-        )?;
+        let comments = comment_context(self, conversation, &asked, plan_id.as_deref(), true)?;
         Ok(PlannerTurnContext {
             conversation,
             upto,
             config,
             project,
-            answered,
             asked,
             requirements,
             team_guidance,
@@ -228,9 +220,7 @@ impl Core {
             other => {
                 self.store
                     .add_message(context.conversation, PLANNER, &other.text())?;
-                if self.has_plan_feedback(context.conversation, &context.asked)? {
-                    self.emit_comment_reply(context.conversation, context.answered, context.upto)?;
-                }
+                self.emit_comment_reply(context.conversation, &context.comments.comments, &other)?;
                 Ok(())
             }
         }
@@ -305,11 +295,7 @@ fn planner_prompt(
     inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
 ) -> String {
     let mut prompt = planner_assignment(context, first, inputs);
-    prompt.push_str(&context.comments.guidance);
-    if let Some(request) = &context.comments.original_request {
-        prompt.push('\n');
-        prompt.push_str(&inputs.block("Original user request", request, ReadFor::Plan));
-    }
+    prompt.push_str(&context.comments.render(inputs));
     prompt
 }
 
@@ -327,7 +313,7 @@ fn planner_assignment(
         let plan = inputs.block("Accepted plan snapshot", revision, ReadFor::Plan);
         return format!(
             prompts::template!(PLANNER_REVISION_ASSIGNMENT),
-            messages = format_messages(&context.asked, inputs),
+            messages = format_messages(&context.comments.other_messages(&context.asked), inputs),
             rigor = context
                 .team_guidance
                 .as_ref()
@@ -343,7 +329,7 @@ fn planner_assignment(
             first,
             requirements: &context.requirements,
             team_guidance: context.team_guidance.as_ref(),
-            asked: &context.asked,
+            asked: &context.comments.other_messages(&context.asked),
             replaced: context.replaced.as_deref(),
             keepable: context.keepable.as_deref(),
             scope_context: context.scope_context.as_deref(),
@@ -429,6 +415,24 @@ impl Core {
         conversation: &str,
         reason: &str,
     ) -> Result<serde_json::Value> {
+        self.queue_replan(
+            conversation,
+            reason,
+            None,
+            store::ReplanReferences {
+                comments: &[],
+                audit: None,
+            },
+        )
+    }
+
+    pub(in crate::lean) fn queue_replan(
+        &self,
+        conversation: &str,
+        reason: &str,
+        turn: Option<&str>,
+        references: store::ReplanReferences<'_>,
+    ) -> Result<serde_json::Value> {
         let _graph = self.locks.graph();
         let latest = self.store.latest_plan(conversation)?;
         require(
@@ -436,10 +440,12 @@ impl Core {
             "there is no plan to replace; the planner drafts the first one itself",
         )?;
         let answered = self.store.last_orchestration_answered(conversation)?;
-        if !self
-            .store
-            .messages_by(conversation, REPLAN, answered)?
-            .is_empty()
+        if references.comments.is_empty()
+            && references.audit.is_none()
+            && !self
+                .store
+                .messages_by(conversation, REPLAN, answered)?
+                .is_empty()
         {
             return Ok(json!({"state":"requested"}));
         }
@@ -461,19 +467,18 @@ impl Core {
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
-        let basis = crate::hash(serde_json::to_vec(&(
-            user_message,
-            target,
-            version,
-            reason_key,
-        ))?);
-        let condition =
-            "new user input, changed requirements, or concrete new evidence resolving this blocker";
-        let fresh = self.store.db().execute("INSERT OR IGNORE INTO replan_blockers(conversation_id,basis,resume_condition) VALUES(?1,?2,?3)",rusqlite::params![conversation,basis,condition])?;
-        if fresh == 0 {
-            return Ok(json!({"state":"blocked","resume_condition":condition}));
+        let request = (user_message, target, version, reason_key);
+        let basis = crate::hash(if references.comments.is_empty() {
+            serde_json::to_vec(&request)?
+        } else {
+            serde_json::to_vec(&(request, references.comments))?
+        });
+        if !self
+            .store
+            .record_replan(conversation, reason, &basis, turn, references, answered)?
+        {
+            return Ok(json!({"state":"blocked","resume_condition":REPLAN_RESUME_CONDITION}));
         }
-        self.store.add_message(conversation, REPLAN, reason)?;
         Ok(json!({"state": "requested"}))
     }
 }

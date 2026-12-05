@@ -11,20 +11,31 @@ impl Core {
         plan_id: &str,
         cancel: &AtomicBool,
     ) -> Result<String> {
+        Ok(self.finished_plan_report(conversation, plan_id, cancel)?.0)
+    }
+
+    pub(super) fn finished_plan_report(
+        self: &Arc<Self>,
+        conversation: &str,
+        plan_id: &str,
+        cancel: &AtomicBool,
+    ) -> Result<(String, Option<u64>)> {
         let tasks = self.store.plan(plan_id)?;
         let team = self.store.team(conversation)?;
         let code_review = team == tasks::Team::CodeReview;
         let results = task_results(&self.store, &tasks)?;
         if team == tasks::Team::NoQualityGates {
-            return Ok(report_intro(&results));
+            return Ok((report_intro(&results), None));
         }
         let mut text = if code_review {
             format!(prompts::template!(PLAN_REPORT), results = results)
         } else {
             report_intro(&results)
         };
-        if !cancel.load(Ordering::SeqCst) {
-            self.append_plan_audit(
+        let audit = if cancel.load(Ordering::SeqCst) {
+            None
+        } else {
+            Some(self.append_plan_audit(
                 PlanAuditInput {
                     conversation,
                     plan_id,
@@ -33,16 +44,16 @@ impl Core {
                     results: &results,
                 },
                 &mut text,
-            )?;
-        }
-        Ok(text)
+            )?)
+        };
+        Ok((text, audit))
     }
 
     fn append_plan_audit(
         self: &Arc<Self>,
         input: PlanAuditInput<'_>,
         text: &mut String,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         let code_review = self.store.team(input.conversation)? == tasks::Team::CodeReview;
         let binding = self.final_audit_binding(input.conversation, input.plan_id)?;
         let mut audit = self.run_report_audit(
@@ -87,7 +98,7 @@ impl Core {
             },
             audit_ref = audit_ref
         ));
-        Ok(())
+        Ok(audit_ref)
     }
 
     fn persist_plan_audit(

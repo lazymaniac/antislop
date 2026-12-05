@@ -195,6 +195,7 @@ pub(super) fn fixtures() -> Vec<Fixture> {
                 text: "text".into(),
                 round: Some(7),
                 run: Some("optional".into()),
+                diff_revision: None,
             }),
             expected: json!({"op":"comment","conversation":"c","operation_id":"optional","plan":"optional","target":"target","text":"text","round":7,"run":"optional"}),
             defaults: json!({"operation_id":null,"plan":null,"round":null,"run":null}),

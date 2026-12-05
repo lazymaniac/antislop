@@ -108,6 +108,7 @@ pub struct App {
     /// the user takes control.
     pub observer: bool,
     pub comment_draft_cursors: std::collections::HashMap<String, (usize, Option<u16>)>,
+    pub comment_draft_anchors: std::collections::HashMap<String, DiffCommentAnchor>,
     pub conversation_states: std::collections::HashMap<String, ConversationState>,
     /// Exact owning project for frontend-preserved conversation state.
     pub conversation_projects: std::collections::HashMap<String, std::path::PathBuf>,
@@ -288,6 +289,7 @@ macro_rules! initial_app {
             send_operations: std::collections::HashMap::new(),
             observer: false,
             comment_draft_cursors: std::collections::HashMap::new(),
+            comment_draft_anchors: std::collections::HashMap::new(),
             conversation_states: std::collections::HashMap::new(),
             conversation_projects: std::collections::HashMap::new(),
             graph_scope: graph::Scope::default(),

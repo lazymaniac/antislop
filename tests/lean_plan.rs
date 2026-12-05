@@ -165,9 +165,9 @@ plan = {"tasks": [
    "change_kind": "none", "kind": "architecture", "reviewer": {"summary": "Review the storage findings."}},
   {"id": "t2", "title": "TUI", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Assess TUI", "depends_on": ["t1"],
    "change_kind": "none", "kind": "analysis", "reviewer": {"summary": "claims"}}]}
-if "The plan finished. Results of each task follow." in prompt and "Address each new user comment" not in prompt:
+if "The plan finished. Results of each task follow." in prompt and "Address the comments supplied for this turn" not in prompt:
     answer = "summary: " + ("fixed report" if "fixed report" in prompt else "missing")
-elif "Address each new user comment" in prompt:
+elif "Address the comments supplied for this turn" in prompt:
     import re
     ids = re.findall(r"user comment #(\d+) on", prompt)
     answer = "Storage review explained.\n```comments\n" + json.dumps({"addressed":[{"id":int(i),"how":"Explained storage review"} for i in ids]}) + "\n```\n```plan\n" + json.dumps(plan) + "\n```"
@@ -399,11 +399,12 @@ fn a_plan_comment_gets_an_independent_revision_and_review() {
     let revision = calls
         .iter()
         .find(|(binary, prompt)| {
-            binary == "codex" && prompt.contains("Address each new user comment about the plan")
+            binary == "codex" && prompt.contains("Address the comments supplied for this turn")
         })
         .unwrap();
     assert!(revision.1.contains(&format!("Referenced plan {initial}")));
-    assert!(revision.1.contains("Assess storage and TUI"));
+    assert!(revision.1.contains("Current scope and sources"));
+    assert!(!revision.1.contains("Original user request"));
     assert!(revision.1.contains("Explain storage review in more detail"));
     let review = core.store.plan_history(&conversation.id, &revised).unwrap();
     assert!(
@@ -421,13 +422,16 @@ fn a_plan_comment_can_request_a_full_replacement_from_the_planner() {
     let source = std::fs::read_to_string(&codex).unwrap();
     let branch = r#"
 elif "Please submit a complete replacement of the plan" in prompt:
-    assert "Address each new user comment about the plan" in prompt
+    assert "Address the comments supplied for this turn" in prompt
     assert "t1" in prompt and "t2" in prompt
     replacement = plan["tasks"][0].copy()
     replacement.update(id="replacement", title="Replacement storage assessment")
-    answer = "Replacement plan.\n```plan\n" + json.dumps({"tasks":[replacement]}) + "\n```"
+    import re
+    ids = re.findall(r"user comment #(\d+) on", prompt)
+    addressed = [{"id":int(i),"how":"Replaced the draft"} for i in ids]
+    answer = "Replacement plan.\n" + _fixture_block('comments', {"addressed":addressed}) + "\n" + _fixture_block('plan', {"tasks":[replacement]})
 "#;
-    let marker = "elif \"Address each new user comment\" in prompt:";
+    let marker = "elif \"Address the comments supplied for this turn\" in prompt:";
     assert!(source.contains(marker));
     std::fs::write(&codex, source.replace(marker, &format!("{branch}{marker}"))).unwrap();
 
@@ -545,12 +549,13 @@ fn a_plan_runs_worker_reviewer_pairs_and_reports_back() {
         .rev()
         .find(|message| message.author == "orchestrator")
         .unwrap();
-    assert!(
-        reply.text.starts_with("summary: fixed report\n")
-            && reply.text.contains("\nAudit status: complete"),
-        "{}",
-        reply.text
-    );
+    assert_eq!(reply.text, "summary: fixed report");
+    let events = core.store.events_since(&conversation.id, 0, 1000).unwrap();
+    let audit = events.iter().find(|event| event.kind == "audit").unwrap();
+    assert_eq!(audit.payload["approved"], true);
+    assert!(events.iter().any(|event| {
+        event.kind == "plan_report_replied" && event.payload["audit"] == audit.seq
+    }));
 
     let calls = calls(dir.path());
     let workers: Vec<_> = calls
@@ -646,7 +651,7 @@ fn one_review_sends_all_draft_comments_to_a_single_turn() {
     wait_idle(&core, &conversation.id);
     let prompts: Vec<_> = calls(dir.path())
         .into_iter()
-        .filter(|(_, prompt)| prompt.contains("Address each new user comment about the plan"))
+        .filter(|(_, prompt)| prompt.contains("Address the comments supplied for this turn"))
         .collect();
     assert_eq!(prompts.len(), 1, "both comments are answered in one turn");
     let prompt = &prompts[0].1;
@@ -861,8 +866,8 @@ fn submit_plan_accepts_generated_gates_before_the_final_report() {
         {"id":"t13", "title":"Report", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report checked results", "change_kind": "none", "kind":"delivery", "depends_on":["t12","quality-refactoring","static-analyzer","integration-gate"]}
     ]});
     let source = std::fs::read_to_string(&codex).unwrap().replace(
-        "if \"The plan finished. Results of each task follow.\" in prompt and \"Address each new user comment\" not in prompt:",
-        &format!("plan = json.loads({:?})\nif \"The plan finished. Results of each task follow.\" in prompt and \"Address each new user comment\" not in prompt:",plan.to_string())
+        "if \"The plan finished. Results of each task follow.\" in prompt and \"Address the comments supplied for this turn\" not in prompt:",
+        &format!("plan = json.loads({:?})\nif \"The plan finished. Results of each task follow.\" in prompt and \"Address the comments supplied for this turn\" not in prompt:",plan.to_string())
     );
     std::fs::write(&codex, source).unwrap();
     let config = config(&codex, &agy);
@@ -941,14 +946,18 @@ fn a_task_a_revision_changes_waits_for_its_review_instead_of_starting_on_the_old
     std::fs::write(&agy, reviewer).unwrap();
     let hook = r#"
 if 'revise-t2' in prompt and 'Current task index for plan' in prompt:
-    _fixture_tool('request_replan', reason='Sharpen the TUI assessment (revise-t2)')
+    import re
+    comment = int(re.search(r'user comment #(\d+) on', prompt, re.I)[1])
+    _fixture_tool('request_replan', reason='Sharpen the TUI assessment (revise-t2)', comment_ids=[comment])
     _fixture_emit('Forwarded the change to the Planner.')
 if 'revise-t2' in prompt and 'Accepted plan snapshot' in prompt:
+    import re
+    comment = int(re.search(r'user comment #(\d+) on', prompt, re.I)[1])
     snapshot = [_fixture_contract('t1'), _fixture_contract('t2')]
     planned = ('id', 'title', 'goal', 'kind', 'change_kind', 'depends_on', 'deferred', 'outputs', 'delivery', 'acceptance_criteria', 'section', 'summary')
     t2 = {key: value for key, value in next(t for t in snapshot if t['id'] == 't2').items() if key in planned and value is not None}
     t2['goal'] = 'Assess TUI again'
-    _fixture_tool('revise_plan', base_revision=0, reason='Sharpen the TUI assessment', tasks=[t2], retire=[])
+    _fixture_tool('revise_plan', base_revision=0, reason='Sharpen the TUI assessment', tasks=[t2], retire=[], addressed=[dict(id=comment, how="Sharpened the TUI assessment")])
     _fixture_emit('Revision submitted.')
 "#;
     // Keep t2 dependent on t1, so its contract can be reviewed before t1 releases it.
@@ -986,13 +995,22 @@ if 'revise-t2' in prompt and 'Accepted plan snapshot' in prompt:
         }
     };
     wait_for(&|| started.exists(), "t1 did not start");
-    core.send(&conversation.id, "revise-t2").unwrap();
+    let comment = core
+        .comment_scoped(&conversation.id, Some(&plan), "task:t2", "revise-t2")
+        .unwrap();
     wait_for(&|| reviewing.exists(), "the revision was not reviewed");
     wait_for(
         &|| std::fs::read_to_string(&receipt_seen).is_ok_and(|id| !id.is_empty()),
         "the Orchestrator did not get the revision ID while review was pending",
     );
     let request = std::fs::read_to_string(receipt_seen).unwrap();
+    assert!(
+        core.store
+            .comments(&conversation.id, "open")
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == comment.id)
+    );
     assert!(
         core.store
             .events_since(&conversation.id, 0, 10000)
@@ -1019,6 +1037,13 @@ if 'revise-t2' in prompt and 'Accepted plan snapshot' in prompt:
     assert_eq!(status("t2").status, "queued");
     std::fs::write(&release_review, "go").unwrap();
     wait_idle(&core, &conversation.id);
+    assert!(
+        core.store
+            .comments(&conversation.id, "resolved")
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == comment.id)
+    );
     let t2 = status("t2");
     assert_eq!(t2.status, "approved", "{t2:?}");
     assert_eq!(t2.spec["goal"], "Assess TUI again");

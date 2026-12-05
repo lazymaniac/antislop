@@ -75,6 +75,9 @@ fn validate_task_recipient(
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     validate_task_scope(request, &conversation, &plan, round, &status)?;
+    if request.expected_run.is_some() {
+        validate_current_run(tx, request)?;
+    }
     Ok(id.to_owned())
 }
 
@@ -111,6 +114,10 @@ fn validate_role_recipient(tx: &rusqlite::Transaction<'_>, request: &AgentMessag
         ),
         "unknown agent role",
     )?;
+    validate_current_run(tx, request)
+}
+
+fn validate_current_run(tx: &rusqlite::Transaction<'_>, request: &AgentMessage) -> Result<()> {
     let current: Option<String> = tx.query_row(
         "SELECT id FROM turns WHERE conversation_id=?1 AND role=?2 ORDER BY started_ms DESC,rowid DESC LIMIT 1",
         params![request.conversation, request.recipient], |row| row.get(0),

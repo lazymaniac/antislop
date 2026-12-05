@@ -26,13 +26,80 @@ impl Core {
         round: Option<u32>,
         run: Option<&str>,
     ) -> Result<Comment> {
+        self.comment_at_with_diff_revision(
+            conversation,
+            operation_id,
+            plan_id,
+            target,
+            text,
+            round,
+            run,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::lean) fn comment_at_with_diff_revision(
+        self: &Arc<Self>,
+        conversation: &str,
+        operation_id: Option<&str>,
+        plan_id: Option<&str>,
+        target: &str,
+        text: &str,
+        round: Option<u32>,
+        run: Option<&str>,
+        diff_revision: Option<&str>,
+    ) -> Result<Comment> {
         self.store.conversation(conversation)?;
         let text = text.trim();
         require(!text.is_empty(), "the comment is empty")?;
         require(!target.trim().is_empty(), "the comment has no element")?;
+        if let Some(plan) = plan_id {
+            require(
+                self.store
+                    .plan_belongs_to_conversation(conversation, plan)?,
+                "comment plan is outside the conversation",
+            )?;
+        }
         let (plan, resolved_plan_id) = self.comment_plan(conversation, plan_id)?;
         let diff_author = diff_author(&plan, target)?;
-        let label = contextual_comment_label(target, &plan, round, run);
+        require(
+            diff_revision.is_none_or(|revision| {
+                diff_author.is_some()
+                    && revision.len() == 64
+                    && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }),
+            "invalid diff comment revision",
+        )?;
+        let round = round.or_else(|| diff_author.map(|task| task.round));
+        let historical = if let Some(task) = diff_author {
+            let inactive_plan = self
+                .store
+                .accepted_plan(conversation)?
+                .is_some_and(|active| active != task.plan_id);
+            if round != Some(task.round)
+                || matches!(task.status.as_str(), "superseded" | "stale")
+                || inactive_plan
+            {
+                true
+            } else if let Some(revision) = diff_revision {
+                !self
+                    .current_diff_comment_revision(conversation, task)
+                    .is_ok_and(|current| current == revision)
+            } else if let Some(run) = run {
+                self.store
+                    .last_turn(conversation, &format!("worker:{}", task.id))?
+                    .is_none_or(|current| current.id != run)
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let mut label = contextual_comment_label(target, &plan, round, run);
+        if historical {
+            label.push_str(" · historical diff");
+        }
         let operation_id = operation_id.map(str::to_owned).unwrap_or_else(crate::id);
         let comment = self.persist_comment(
             conversation,
@@ -42,24 +109,32 @@ impl Core {
                 text,
                 label,
                 plan_id: resolved_plan_id,
-                round,
-                run,
+                anchor: store::CommentAnchor {
+                    round,
+                    run,
+                    diff_revision,
+                },
             },
             diff_author.is_none(),
         )?;
-        if let Some(task) = diff_author {
+        if let Some(task) =
+            diff_author.filter(|_| !historical && !comment.label.ends_with(" · historical diff"))
+        {
             let recipient = format!("worker:{}", task.id);
             let message = store::AgentMessage {
                 conversation: conversation.into(),
                 plan: Some(task.plan_id.clone()),
                 recipient,
                 operation_id,
-                expected_round: Some(task.round),
-                expected_run: None,
+                expected_round: round,
+                expected_run: run.map(str::to_owned),
                 delivery: Default::default(),
                 text: format!(
                     prompts::template!(COMMENT_AT_WITH_OPERATION),
-                    comment.id, target, task.round, text
+                    comment.id,
+                    target,
+                    task.round,
+                    crate::lean::prompt_context::untrusted("User comment", &comment.text)
                 ),
             };
             self.send_to_agent(&message)?;
@@ -101,12 +176,11 @@ impl Core {
         if is_plan_target(draft.target) {
             return self.store.add_draft_comment(conversation, &new);
         }
-        let comment = self.store.add_comment_at_with_operation(
+        let comment = self.store.add_anchored_comment(
             conversation,
             operation_id,
             &new,
-            draft.round,
-            draft.run,
+            draft.anchor,
             |id| format!("{COMMENT_PREFIX}{id} on {}] {}", draft.label, draft.text),
         )?;
         if notify_orchestrator {
@@ -115,8 +189,7 @@ impl Core {
         Ok(comment)
     }
 
-    /// The user finished commenting on the plan: the orchestrator now
-    /// addresses all the draft comments together.
+    /// Sends the draft comments together to the role responsible for the plan.
     pub fn review_comments(self: &Arc<Self>, conversation: &str, plan_id: &str) -> Result<usize> {
         self.store.conversation(conversation)?;
         let sent = self.store.send_draft_comments(conversation, plan_id)?;
@@ -383,6 +456,107 @@ struct CommentDraft<'a> {
     text: &'a str,
     label: String,
     plan_id: Option<String>,
-    round: Option<u32>,
-    run: Option<&'a str>,
+    anchor: store::CommentAnchor<'a>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lean::core::worktree::paths::worktree_path;
+
+    #[test]
+    fn changing_the_patch_in_the_same_round_preserves_the_original_diff_comment_in_history() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = directory.path();
+        let git = |args: &[&str]| {
+            let output = git::git(project, args).unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(project.join("example.txt"), "base\n").unwrap();
+        git(&["add", "example.txt"]);
+        git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@localhost",
+            "commit",
+            "-qm",
+            "base",
+        ]);
+        let state = project.join("state");
+        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&state, config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(project.to_str().unwrap())
+            .unwrap()
+            .id;
+        let mut task = core
+            .store
+            .add_plan(
+                &conversation,
+                &[json!({
+                    "id": "change", "title": "Change file", "goal": "Change the example",
+                    "kind": "implementation", "change_kind": "code",
+                    "acceptance_criteria": [{"id":"C1","text":"Example is updated"}],
+                })],
+            )
+            .unwrap()
+            .remove(0);
+        task.base = Some(git::head(project).unwrap());
+        core.store.update_task(&task).unwrap();
+        let checkout = worktree_path(&state, &task).unwrap();
+        git(&[
+            "worktree",
+            "add",
+            "--detach",
+            checkout.to_str().unwrap(),
+            "HEAD",
+        ]);
+        std::fs::write(checkout.join("example.txt"), "first version\n").unwrap();
+        let diff = core.diff(&conversation, &task.plan_id, "change").unwrap();
+        let revision = diff["comment_revision"].as_str().unwrap();
+        std::fs::write(checkout.join("example.txt"), "second version\n").unwrap();
+        let latest = core.diff(&conversation, &task.plan_id, "change").unwrap();
+        assert_eq!(diff["round"], latest["round"]);
+        assert_ne!(diff["comment_revision"], latest["comment_revision"]);
+
+        let comment = core
+            .comment_at_with_diff_revision(
+                &conversation,
+                None,
+                Some(&task.plan_id),
+                "diff:change:example.txt:1",
+                "Keep the original wording",
+                Some(task.round),
+                None,
+                Some(revision),
+            )
+            .unwrap();
+        assert!(comment.label.ends_with(" · historical diff"));
+        assert_eq!(core.unanswered(&conversation).unwrap(), None);
+        assert!(
+            core.store
+                .pending_mail(&conversation, &format!("worker:{}", task.id))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            core.store
+                .events_since(&conversation, 0, 1000)
+                .unwrap()
+                .iter()
+                .any(|event| {
+                    event.kind == "comment"
+                        && event.payload["id"] == comment.id
+                        && event.payload["round"] == task.round
+                        && event.payload["diff_revision"] == revision
+                })
+        );
+    }
 }

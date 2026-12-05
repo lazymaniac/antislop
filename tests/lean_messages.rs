@@ -234,21 +234,22 @@ answer = "noted" if "The plan finished. Results of each task follow." in prompt 
             .collect::<Vec<_>>()
     };
     let prompts_now = orchestrator(prompts(dir.path()));
+    let current = prompts_now.last().unwrap();
     assert!(
-        prompts_now.last().unwrap().contains(&format!(
-            "[user comment #{} on the worker of task t1 \"Parser\"] brakuje przypadku UTF-8",
+        current.contains(&format!(
+            "[user comment #{} on the worker of task t1 \"Parser\"]",
             comment.id
         )),
-        "{prompts_now:?}"
+        "{current}"
     );
-
-    // Unresolved, it is in the next turn's prompt too.
+    assert_eq!(current.matches("brakuje przypadku UTF-8").count(), 1);
     core.send(&conversation, "continue").unwrap();
     wait_until("answered", || core.is_idle(&conversation));
     let next = orchestrator(prompts(dir.path())).pop().unwrap();
-    assert!(
-        next.contains("not resolved yet") && next.contains("brakuje przypadku UTF-8"),
-        "{next}"
+    assert!(!next.contains("brakuje przypadku UTF-8"), "{next}");
+    assert_eq!(
+        core.store.comments(&conversation, "open").unwrap()[0].id,
+        comment.id
     );
 
     let resolved = core
@@ -392,7 +393,9 @@ fn comments_answered_in_words_stay_open_and_are_reported_as_replied() {
         dir.path(),
         r#"
 if "Role: planner" in prompt and "[user comment #" in prompt:
-    answer = "Because the plan is split by module."
+    import re
+    ids = re.findall(r"user comment #(\d+) on", prompt)
+    answer = "Because the plan is split by module. " + ", ".join(chr(35) + id for id in ids)
 elif "You are the planner" in prompt:
     answer = plan(task("t1", "Parser"))
 else:
@@ -1121,9 +1124,11 @@ fn the_planner_asks_the_user_and_revises_draft_comments_directly() {
         dir.path(),
         r#"
 assert 'Role: planner' in prompt
-if '[user comment #' in prompt:
+if 'Address the comments supplied for this turn' in prompt:
+    import re
     assert 'Seam one' in prompt
-    answer = plan(task('t2', 'Seam two'))
+    comment = int(re.search(r'user comment #(\d+) on', prompt, re.I)[1])
+    answer = plan(task('t2', 'Seam two')) + _fixture_block('comments', {'addressed':[{'id':comment, 'how':'Split along seam two'}]})
 elif 'Answer: Internal' in prompt:
     answer = plan(task('t1', 'Seam one'))
 else:

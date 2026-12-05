@@ -232,7 +232,12 @@ def words_result(text, prompt=""):
         if block is not None and block.group(1).strip():
             return "submit_requirements", {"markdown": block.group(1).strip()}
         addressed, text = addressed_of(text)
+        audit_response = fenced(text, "audit_response")
+        if audit_response is not None:
+            text = without(text, audit_response)
         arguments = {"text": text or "Done"}
+        if audit_response is not None:
+            arguments["audit_response"] = json.loads(audit_response.group(1))
         if addressed is not None:
             arguments["addressed"] = addressed
         return "finish_turn", arguments

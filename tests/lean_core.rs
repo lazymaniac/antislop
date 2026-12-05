@@ -133,7 +133,8 @@ case "$last" in
     fi ;;
 esac
 case "$last" in *slow-comment*) sleep 1 ;; esac
-echo '{{"type":"item.completed","item":{{"type":"agent_message","text":"Feedback addressed."}}}}'
+comment=$(printf '%s' "$last" | sed -n 's/^.*[Uu]ser comment #\([0-9][0-9]*\) on .*/ #\1./p' | head -1)
+printf '{{"type":"item.completed","item":{{"type":"agent_message","text":"Feedback addressed%s"}}}}\n' "$comment"
 echo '{{"type":"turn.completed"}}'
 "#,
             dir = dir.display()
@@ -331,11 +332,22 @@ fn diff_comments_are_delivered_to_the_validated_worker_once_with_location() {
         core.store.comments(&conversation.id, "open").unwrap().len(),
         1
     );
+    let historical = core
+        .comment_at(
+            &conversation.id,
+            Some(&task.plan_id),
+            target,
+            "note on a different round",
+            Some(task.round + 1),
+            None,
+        )
+        .unwrap();
+    assert!(historical.label.ends_with(" · historical diff"));
     drop(core);
     let reopened = Store::open(&dir.path().join("state/core.db")).unwrap();
     assert_eq!(
         reopened.comments(&conversation.id, "open").unwrap().len(),
-        1
+        2
     );
     assert_eq!(
         reopened

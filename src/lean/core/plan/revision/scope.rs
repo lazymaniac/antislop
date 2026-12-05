@@ -250,9 +250,30 @@ mod tests {
         };
         let specs = revision.merge(&baseline).unwrap();
         let affected = BTreeSet::from([baseline[0].id.clone()]);
+        let comment = core
+            .store
+            .add_comment(
+                &conversation,
+                &Comment {
+                    id: 0,
+                    plan_id: Some(plan.clone()),
+                    target: "task:export".into(),
+                    label: "Export".into(),
+                    text: "Add JSON export".into(),
+                    status: "open".into(),
+                    message: 0,
+                },
+                |id| format!("[user comment #{id}] Add JSON export"),
+            )
+            .unwrap();
         let (request, _) = core
             .store
-            .reserve_revision_job(&conversation, "scope-amendment", &revision)
+            .reserve_revision_job_with_comments(
+                &conversation,
+                "scope-amendment",
+                &revision,
+                &[(comment.id, comment.message)],
+            )
             .unwrap();
         core.stage_scope_revision(
             &conversation,
@@ -306,7 +327,15 @@ mod tests {
                 .contains("requires acceptance")
         );
         assert_eq!(core.store.plan_revision(&plan).unwrap(), 0);
+        assert_eq!(
+            core.store.comments(&conversation, "open").unwrap()[0].id,
+            comment.id
+        );
         apply(true).unwrap();
+        assert_eq!(
+            core.store.comments(&conversation, "resolved").unwrap()[0].id,
+            comment.id
+        );
         assert_eq!(core.store.plan_revision(&plan).unwrap(), 1);
         assert_ne!(
             core.store.plan_scope_id(&plan).unwrap().as_deref(),

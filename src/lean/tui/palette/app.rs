@@ -434,6 +434,10 @@ impl App {
 
     fn open_comment(&mut self, target: String) {
         let input = self.get_comment_draft(&target);
-        self.editor = Some(super::super::Editor { target, input });
+        self.editor = Some(super::super::Editor {
+            target,
+            input,
+            diff_anchor: None,
+        });
     }
 }

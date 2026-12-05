@@ -75,8 +75,8 @@ pub mod workbench_summary;
 pub mod workspace;
 
 pub use contracts::{
-    ConversationState, Editor, Focus, NavigationFocus, NavigationState, Screen, Update,
-    WorkbenchPresentation, WorkbenchTab, WorkbenchTarget,
+    ConversationState, DiffCommentAnchor, Editor, Focus, NavigationFocus, NavigationState, Screen,
+    Update, WorkbenchPresentation, WorkbenchTab, WorkbenchTarget,
 };
 pub use details::Details;
 pub use diffview::DiffView;

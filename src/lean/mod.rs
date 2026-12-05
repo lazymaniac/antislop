@@ -155,6 +155,8 @@ pub const COMMENT_ORCHESTRATOR: &str = "comment-orchestrator";
 pub const PLANNER: &str = "planner";
 /// Author of the orchestrator's request that the planner redraft the plan.
 pub const REPLAN: &str = "replan-request";
+const REPLAN_RESUME_CONDITION: &str =
+    "new user input, changed requirements, or concrete new evidence resolving this blocker";
 const REVISION_REVIEWER: &str = "revision-reviewer";
 const PLANNER_DECISION_PREFIX: &str = "planner-decision-";
 /// A planner blocker that requires orchestration or a user decision.

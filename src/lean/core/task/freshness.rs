@@ -108,11 +108,15 @@ impl Core {
             .map(|result| git::changed_files(&dir, &base, result))
             .transpose()?
             .unwrap_or_default();
+        let comment_revision = comment_revision(plan, &task, &base, result.as_deref(), &patch)?;
         let (patch, truncated) = truncate_patch(patch);
         let revision_token = diff_revision_token(conversation, plan, id, &base, result.as_deref());
         let reviewer = reviewer_profile(&config, &task.spec);
         Ok(json!({
             "task": id,
+            "plan": plan,
+            "round": task.round,
+            "comment_revision": comment_revision,
             "base": base,
             "head": result,
             "files": diff::parse(&patch),
@@ -122,6 +126,32 @@ impl Core {
             "reviewer": reviewer,
         }))
     }
+    pub(in crate::lean) fn current_diff_comment_revision(
+        &self,
+        conversation: &str,
+        task: &Task,
+    ) -> Result<String> {
+        let (directory, base, result) = self.change(conversation, task)?;
+        let patch = git::patch(&directory, &base, result.as_deref())?;
+        comment_revision(&task.plan_id, task, &base, result.as_deref(), &patch)
+    }
+}
+
+fn comment_revision(
+    plan: &str,
+    task: &Task,
+    base: &str,
+    head: Option<&str>,
+    patch: &str,
+) -> Result<String> {
+    Ok(crate::hash(serde_json::to_vec(&(
+        plan,
+        &task.id,
+        task.round,
+        base,
+        head,
+        crate::hash(patch.as_bytes()),
+    ))?))
 }
 
 fn freshness_seed(

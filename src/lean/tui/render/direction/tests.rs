@@ -615,6 +615,7 @@ fn the_queue_is_still_indicated_while_an_editor_owns_the_dock() {
         let theme = Theme::new(color, ascii);
         let mut app = app_with(&[approval(3, "run", "Run the capture check")]);
         app.editor = Some(Editor {
+            diff_anchor: None,
             target: "task:t1".into(),
             input: InputBuffer::with_text("a comment for the writer"),
         });
