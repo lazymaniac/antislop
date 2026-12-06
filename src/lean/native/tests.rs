@@ -783,32 +783,65 @@ fn a_silent_live_cli_is_not_failed_by_an_idle_budget() {
     core.native.shutdown().unwrap();
 }
 
-#[test]
-fn provider_limit_fails_immediately_with_raw_reset_message() {
-    let dir = test_tempdir();
-    let core = core(dir.path());
-    let binary = dir.path().join("limit-cli");
+/// An interactive Claude double that answers each prompt, optionally showing
+/// replayed history at startup and refusing every prompt with `after_prompt`.
+fn claude_double(
+    dir: &Path,
+    history: Option<&str>,
+    after_prompt: Option<&str>,
+) -> std::path::PathBuf {
+    let binary = dir.join("claude-double");
     std::fs::write(
         &binary,
-        "#!/bin/sh\nprintf \"You've hit your 5-hour limit · resets 4pm\\n\"\nsleep 30\n",
+        "#!/usr/bin/env python3\nimport json\nprint(json.dumps({'type':'text','part':{'text':'claude answer'}}))\n",
     )
     .unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let spec = agent::Spec {
+    fixture::interactive(&binary);
+    for (suffix, text) in [(".history", history), (".after_prompt", after_prompt)] {
+        if let Some(text) = text {
+            let mut path = binary.as_os_str().to_owned();
+            path.push(suffix);
+            std::fs::write(path, format!("{text}\n")).unwrap();
+        }
+    }
+    binary.canonicalize().unwrap()
+}
+
+fn claude_spec(core: &Core, dir: &Path, binary: std::path::PathBuf) -> agent::Spec {
+    agent::Spec {
         provider: crate::config::ProviderKind::Claude,
         binary,
         args: vec![],
         model: None,
         effort: None,
-        cwd: dir.path().into(),
+        cwd: dir.into(),
         runtime: core.state.clone(),
         add_dirs: vec![],
-
         resume: None,
-    };
+    }
+}
+
+const OLD_LIMIT: &str = "  ⎿  You've hit your 5-hour limit · resets 1:10pm (Europe/Warsaw)";
+
+#[test]
+fn provider_limit_fails_immediately_with_raw_reset_message() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let binary = claude_double(
+        dir.path(),
+        None,
+        Some("⎿  You've hit your 5-hour limit · resets 4pm"),
+    );
     let session = core
         .native
-        .prepare_scoped(&core, "synthetic", "orchestrator", &spec, "")
+        .prepare_scoped(
+            &core,
+            "synthetic",
+            "orchestrator",
+            &claude_spec(&core, dir.path(), binary),
+            "",
+        )
         .unwrap();
     let started = Instant::now();
     let error = session
@@ -820,9 +853,66 @@ fn provider_limit_fails_immediately_with_raw_reset_message() {
         )
         .unwrap_err()
         .to_string();
-    assert!(started.elapsed() < Duration::from_secs(5), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(10), "{error}");
     assert!(error.contains("[provider_limit]"), "{error}");
     assert!(error.contains("resets 4pm"), "{error}");
+}
+
+#[test]
+fn a_limit_replayed_from_resumed_history_does_not_fail_the_new_turn() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let history = format!("> earlier prompt\n{OLD_LIMIT}");
+    let binary = claude_double(dir.path(), Some(&history), None);
+    let session = core
+        .native
+        .prepare_scoped(
+            &core,
+            "resumed",
+            "orchestrator",
+            &claude_spec(&core, dir.path(), binary),
+            "",
+        )
+        .unwrap();
+    let outcome = session
+        .run(
+            &core.native,
+            "after-reset",
+            "Report",
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    assert_eq!(outcome.text, "claude answer");
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn the_same_limit_printed_again_after_the_prompt_still_fails_the_turn() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let history = format!("> earlier prompt\n{OLD_LIMIT}");
+    let binary = claude_double(dir.path(), Some(&history), Some(OLD_LIMIT));
+    let session = core
+        .native
+        .prepare_scoped(
+            &core,
+            "still-limited",
+            "orchestrator",
+            &claude_spec(&core, dir.path(), binary),
+            "",
+        )
+        .unwrap();
+    let error = session
+        .run(
+            &core.native,
+            "same-window",
+            "Report",
+            &AtomicBool::new(false),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("[provider_limit]"), "{error}");
+    assert!(error.contains("resets 1:10pm"), "{error}");
 }
 
 /// Opt-in live-provider acceptance probe. Uses only a synthetic directory.
@@ -909,10 +999,13 @@ fn real_cli_permission_policy_smoke() {
 fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
     use crate::config::{ProviderConfig, ProviderKind, RoleKind, WorkKind};
     let directory = test_tempdir();
-    let binary = directory.path().join("limited-provider");
-    let count = directory.path().join("launch-count");
-    std::fs::write(&binary,format!("#!/bin/sh\nprintf 'started\\n' >> '{}'\nprintf \"You've hit your 5-hour limit · resets 4pm\\n\"\nsleep 30\n",count.display())).unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let binary = claude_double(
+        directory.path(),
+        None,
+        Some("You've hit your 5-hour limit · resets 4pm"),
+    );
+    let mut prompts = binary.as_os_str().to_owned();
+    prompts.push(".prompts");
     let mut config =
         crate::config::Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
     config.providers.insert(
@@ -972,7 +1065,7 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
     let reopened = Core::open(&state, config.clone()).unwrap();
     probe(&reopened, "after-restart-limit-probe");
     assert_eq!(
-        std::fs::read_to_string(count).unwrap().lines().count(),
+        std::fs::read_to_string(prompts).unwrap().lines().count(),
         3,
         "each explicit turn reaches the CLI; no persistent profile ban or automatic quota retry"
     );

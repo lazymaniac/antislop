@@ -1,4 +1,5 @@
-//! Reproduced findings stay open until there is a matching passing observation.
+//! Reproduced findings stay open until there is a matching passing observation,
+//! or, for a task without delivery, until the reviewer resolves them.
 use super::*;
 use crate::lean::tasks::ScenarioEvidence;
 use std::collections::BTreeMap;
@@ -75,6 +76,7 @@ impl Core {
         conversation: &str,
         turn: &str,
         task: &Task,
+        spec: &TaskContract,
         verdict: &tasks::Verdict,
     ) -> Result<()> {
         // Preserve open findings across coordination and cancelled rounds.
@@ -130,6 +132,18 @@ impl Core {
         }
         for (id, reproduction) in previous {
             if current.get(id) == Some(&reproduction) {
+                continue;
+            }
+            // Without delivery the reviewed tree cannot change, so the same
+            // reproduction can never pass; the corrected report closes it.
+            if !spec.change_kind().has_delivery() && !verdict.resolution_evidence.contains_key(id) {
+                require(
+                    verdict.resolved.iter().any(|fixed| fixed == id),
+                    &format!(
+                        "finding {id} ({}): list it in resolved once the updated report corrects it, or keep it open with carry_findings using its exact ID",
+                        reproduction.scenario
+                    ),
+                )?;
                 continue;
             }
             let fixed = verdict.resolution_evidence.get(id).ok_or_else(|| crate::invalid(format!(

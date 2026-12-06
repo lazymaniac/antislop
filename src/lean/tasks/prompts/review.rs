@@ -28,7 +28,7 @@ fn render_reviewer_prompt(
         prompts::template!(REVIEWER_PROMPT),
         change_note(changes),
         project = project,
-        REVIEW_RULES = REVIEW_RULES,
+        REVIEW_RULES = task_review_rules(task),
         task_context = task_context,
         binding = binding,
         code_review_rules = code_review_rules,
@@ -53,6 +53,16 @@ fn reviewer_binding(task: &TaskContract) -> &'static str {
         SELECTION_REVIEW
     } else {
         REPORT_REVIEW
+    }
+}
+
+/// A task without delivery cannot change the reviewed tree, so its
+/// reproduced findings close by `resolved` instead of a passing rerun.
+fn task_review_rules(task: &TaskContract) -> &'static str {
+    if task.change_kind().has_delivery() {
+        REVIEW_RULES
+    } else {
+        prompts::REPORT_REVIEW_RULES
     }
 }
 
@@ -245,7 +255,7 @@ fn render_reviewer_followup(task: &TaskContract, report: &str, changes: Option<&
         report = report,
         binding = binding,
         code_review_rules = code_review_rules,
-        REVIEW_RULES = REVIEW_RULES,
+        REVIEW_RULES = task_review_rules(task),
         COVERAGE_FORMAT = COVERAGE_FORMAT,
         blocker = blocker
     )

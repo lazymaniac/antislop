@@ -1,6 +1,12 @@
 use super::*;
 
 fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Task) {
+    fixture_with(
+        json!({"id":"check","title":"Check","goal":"Verify results","kind":"testing","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"The checks passed"}]}),
+    )
+}
+
+fn fixture_with(spec: Value) -> (tempfile::TempDir, Arc<Core>, String, Task) {
     let (directory, core, conversation) = core();
     git::ok(
         directory.path(),
@@ -15,7 +21,11 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Task) {
     )
     .unwrap();
     git::commit_all(directory.path(), git::CommitPurpose::TestFixture).unwrap();
-    let task = core.store.add_plan(&conversation,&[json!({"id":"check","title":"Check","goal":"Verify results","kind":"testing","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"The checks passed"}]})]).unwrap().remove(0);
+    let task = core
+        .store
+        .add_plan(&conversation, &[spec])
+        .unwrap()
+        .remove(0);
     (directory, core, conversation, task)
 }
 
@@ -735,7 +745,7 @@ fn approved_transfer_requires_passing_evidence_at_its_destination() {
     .unwrap();
     let source_checks = checks_for(&source);
     let review = core.agent_tool(&conversation, &role, &first.id, "review",
-        &json!({"report":"Missing configuration","checks":source_checks,"findings":[{
+        &json!({"report":"Missing configuration","checks":with_issue(&source_checks, "goal"),"findings":[{
             "check":"goal","severity":"medium","issue":"Configuration absent",
             "where":"source.txt","reproduction":{"scenario":"find configuration","validation":failed_id}
         }]})).unwrap();
@@ -820,10 +830,28 @@ fn checks_for(task: &Task) -> serde_json::Map<String, Value> {
         .collect()
 }
 
+/// The checks with `check` unsettled, as a blocking finding requires.
+fn with_issue(
+    checks: &serde_json::Map<String, Value>,
+    check: &str,
+) -> serde_json::Map<String, Value> {
+    let mut checks = checks.clone();
+    checks.insert(
+        check.into(),
+        json!({"status":"issue","note":"A blocking finding is open"}),
+    );
+    checks
+}
+
+fn code_task() -> Value {
+    json!({"id":"check","title":"Check","goal":"Repair resume","kind":"implementation","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"Resume works"}]})
+}
+
 #[test]
 fn a_reproduced_finding_requires_a_new_matching_validation_on_the_reviewed_tree() {
-    let (directory, core, conversation, task) = fixture();
+    let (directory, core, conversation, task) = fixture_with(code_task());
     let checks = checks_for(&task);
+    let open = with_issue(&checks, "goal");
     let (reviewer, first) = start(&core, &conversation, &task, directory.path(), true);
     let observe = |turn: &store::Turn, exit, command: Value| {
         let receipt = core
@@ -841,7 +869,7 @@ fn a_reproduced_finding_requires_a_new_matching_validation_on_the_reviewed_tree(
     };
     let failing = observe(&first, 101, json!(["sh", "check.sh"]));
     let review = core.agent_tool(&conversation, &reviewer, &first.id, "review",
-        &json!({"report":"Reproduced","checks":checks,"findings":[{
+        &json!({"report":"Reproduced","checks":open,"findings":[{
           "check":"goal","severity":"medium","issue":"Cannot resume",
           "where":"source.txt","reproduction":{"scenario":"resume-after-error","validation":failing}
         }]})).unwrap();
@@ -880,8 +908,23 @@ fn a_reproduced_finding_requires_a_new_matching_validation_on_the_reviewed_tree(
     core.store
         .finish_turn(&worker_turn.id, store::TurnStatus::Done, None)
         .unwrap();
+    let contradictory = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &second.id,
+            "review",
+            &json!({"report":"Still open","checks":checks,"carry_findings":[{"id":finding}]}),
+        )
+        .unwrap_err();
+    assert!(
+        contradictory
+            .to_string()
+            .contains("mark the check issue while the finding blocks"),
+        "{contradictory}"
+    );
     let carried = core.agent_tool(&conversation,&reviewer,&second.id,"review",
-        &json!({"report":"Still open","checks":checks,"carry_findings":[{"id":finding,"where":"source.txt line 2"}]})).unwrap();
+        &json!({"report":"Still open","checks":open,"carry_findings":[{"id":finding,"where":"source.txt line 2"}]})).unwrap();
     assert_eq!(carried["result"]["verdict"]["findings"][0]["id"], finding);
     assert_eq!(
         carried["result"]["verdict"]["findings"][0]["where"],
@@ -917,4 +960,66 @@ fn a_reproduced_finding_requires_a_new_matching_validation_on_the_reviewed_tree(
         .agent_tool(&conversation, &reviewer, &second.id, "review", &verdict)
         .unwrap();
     assert_eq!(result["result"]["verdict"]["approved"], true);
+}
+
+/// A task without delivery never changes the reviewed tree, so the same
+/// reproduction always fails again; the corrected report closes it.
+#[test]
+fn a_report_task_closes_a_reproduced_finding_through_resolved() {
+    let (directory, core, conversation, task) = fixture();
+    let checks = checks_for(&task);
+    let (reviewer, first) = start(&core, &conversation, &task, directory.path(), true);
+    let receipt = core
+        .agent_tool(&conversation, &reviewer, &first.id, "prepare_validation",
+            &json!({"command":["git","grep","missing"],"scope":"Report claim","environment":"fixture"}))
+        .unwrap();
+    let failing = &receipt["validation"]["id"];
+    core.agent_tool(
+        &conversation,
+        &reviewer,
+        &first.id,
+        "complete_validation",
+        &json!({"validation":failing,"exit_code":1,"problems":[],"output":"No matches"}),
+    )
+    .unwrap();
+    let review = core.agent_tool(&conversation, &reviewer, &first.id, "review",
+        &json!({"report":"The report misstates the source","checks":with_issue(&checks, "goal"),"findings":[{
+          "check":"goal","severity":"medium","issue":"The report claims source.txt names the setting",
+          "where":"report section 2","reproduction":{"scenario":"find-setting","validation":failing}
+        }]})).unwrap();
+    assert_eq!(review["result"]["verdict"]["approved"], false);
+    let finding = review["result"]["verdict"]["findings"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    core.store
+        .finish_turn(&first.id, store::TurnStatus::Done, None)
+        .unwrap();
+
+    let (_, second) = start(&core, &conversation, &task, directory.path(), true);
+    let silent = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &second.id,
+            "review",
+            &json!({"report":"Report corrected","checks":checks}),
+        )
+        .unwrap_err();
+    assert!(
+        silent
+            .to_string()
+            .contains("list it in resolved once the updated report corrects it"),
+        "{silent}"
+    );
+    let resolved = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &second.id,
+            "review",
+            &json!({"report":"Report corrected","checks":checks,"resolved":[finding]}),
+        )
+        .unwrap();
+    assert_eq!(resolved["result"]["verdict"]["approved"], true);
 }

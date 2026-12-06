@@ -58,7 +58,13 @@ fn warn_on_config_cleanup(config_path: &Path) {
 }
 
 fn open_core(state: &Path, config: &Path, loaded: u64) -> Result<Arc<Core>> {
-    let core = Core::open(state, Config::load(config)?)?;
+    // Work the previous daemon left in flight waits for the user, who may
+    // change the configuration before continuing it.
+    let core = Core::open_with(
+        state,
+        Config::load(config)?,
+        crate::lean::core::Startup::Hold,
+    )?;
     core.config.set_modified(loaded);
     Ok(core)
 }

@@ -88,9 +88,20 @@ impl Core {
             .collect::<std::result::Result<Vec<_>, _>>()?
         };
         for conversation in conversations {
-            self.resume_delivered_answer(&conversation);
+            // A paused conversation replays them when the user continues it.
+            if !self.store.paused(&conversation)? {
+                self.resume_delivered_answer(&conversation);
+            }
         }
         Ok(())
+    }
+
+    pub(in crate::lean) fn delivered_answers_pending(&self, conversation: &str) -> Result<bool> {
+        Ok(self.store.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_answer_receipts WHERE conversation=?1 AND resume_pending=1)",
+            [conversation],
+            |r| r.get(0),
+        )?)
     }
 
     pub(in crate::lean) fn resume_delivered_answer(self: &Arc<Self>, conversation: &str) {

@@ -7,6 +7,7 @@ pub mod agent;
 pub mod cli;
 pub mod content;
 mod core;
+pub use crate::lean::core::Startup;
 pub use crate::lean::core::orchestration::comment_helpers::comment_label;
 mod agent_tools;
 pub mod daemon;

@@ -637,3 +637,29 @@ fn bridge_preserves_json_io_and_gateway_error_causes() {
     assert!(matches!(error, crate::Error::Invalid(_)));
     assert_eq!(error.to_string(), format!("gateway unreachable: {cause}"));
 }
+
+/// A task without delivery closes reproduced findings through `resolved`, so
+/// its review schema offers no `resolution_evidence`.
+#[test]
+fn review_schema_offers_resolution_evidence_only_to_delivering_tasks() {
+    let gateway = Gateway::start().unwrap();
+    gateway.set_role("reviewer:t").unwrap();
+    for (change_kind, kind, expected) in [
+        ("none", "analysis", false),
+        ("code", "implementation", true),
+    ] {
+        let task: crate::lean::tasks::TaskContract = serde_json::from_value(json!({"id":"t","title":"Task","goal":"Work","kind":kind,"change_kind":change_kind,"acceptance_criteria":[{"id":"C1","text":"Verified"}]})).unwrap();
+        gateway.set_task_contract(task).unwrap();
+        let state = gateway.shared.state.lock().unwrap();
+        let tools = crate::lean::mcp::tools::scoped_tool_list(&state);
+        let review = tools.iter().find(|tool| tool["name"] == "review").unwrap();
+        let properties = &review["inputSchema"]["properties"];
+        assert_eq!(properties.get("resolution_evidence").is_some(), expected, "{change_kind}");
+        assert_eq!(
+            properties["resolved"]["description"]
+                == crate::lean::prompts::REPORT_REVIEW_RESOLVED_DESCRIPTION,
+            !expected,
+            "{change_kind}"
+        );
+    }
+}

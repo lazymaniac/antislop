@@ -202,6 +202,8 @@ pub(crate) const REVIEW_CHECKS: &str = "Every check id the prompt lists, each wi
 
 pub(crate) const REVIEW_RESOLVED_DESCRIPTION: &str = "Ids of your earlier findings that the updated work fixes. For each reproduced finding also supply resolution_evidence with the original scenario and a new passing validation; what remains of a partly fixed one is a new, narrower finding";
 
+pub(crate) const REPORT_REVIEW_RESOLVED_DESCRIPTION: &str = "Ids of your earlier findings, reproduced or not, that the updated report corrects; what remains of a partly fixed one is a new, narrower finding";
+
 pub(crate) const PLAIN_REVIEW_SEVERITY: &str = "critical, high and medium reject";
 
 pub(crate) const PLAIN_REVIEW_WHERE: &str = "File and line, task id, or the part of the request";
@@ -576,7 +578,25 @@ pub(crate) const PROJECT_RULES: &str = "Follow applicable repository instruction
 
 pub(crate) const OUTSIDE: &str = "Inspect the project and any supporting files needed to verify the task. Preserve user files and the independence of the review.";
 
-pub(crate) const REVIEW_RULES: &str = "Review independently against actual files, diffs and evidence. Verify earlier fixes and every criterion and qualifier. Trace real call paths to observable success, failure, cancellation and retry. List all measured violations of an assigned bound. For a reproducible behavior defect attach reproduction with a stable scenario name and failing validation receipt. Keep it open until the same sequence produces a passing validation on the reviewed tree. New in-scope defects keep their actual severity. A finding needs a concrete defect or evidence gap, not an allocation or receipt mismatch.";
+macro_rules! review_rules {
+    ($closure:literal) => {
+        concat!(
+            "Review independently against actual files, diffs and evidence. Verify earlier fixes and every criterion and qualifier. Trace real call paths to observable success, failure, cancellation and retry. List all measured violations of an assigned bound. For a reproducible behavior defect attach reproduction with a stable scenario name and failing validation receipt. ",
+            $closure,
+            " New in-scope defects keep their actual severity. A finding needs a concrete defect or evidence gap, not an allocation or receipt mismatch."
+        )
+    };
+}
+
+pub(crate) const REVIEW_RULES: &str = review_rules!(
+    "Keep it open until the same sequence produces a passing validation on the reviewed tree."
+);
+
+/// A task without delivery leaves the reviewed tree unchanged, so its
+/// reproductions prove a finding but cannot close it.
+pub(crate) const REPORT_REVIEW_RULES: &str = review_rules!(
+    "This task leaves the reviewed tree unchanged, so a reproduction proves the finding but cannot close it: once the updated report corrects the finding, list its id in resolved."
+);
 
 pub(crate) const COVERAGE_FORMAT: &str = "Give a status and note for every listed check. Keep low findings separate from failed checks. Use blocked for missing evidence or denied commands, and n/a only with a task-specific reason. Cite fixes by finding id in resolved.";
 

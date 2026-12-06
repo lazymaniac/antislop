@@ -15,7 +15,7 @@ mod emulator;
 mod session;
 use controls::Filter;
 use emulator::GraphemeStream;
-pub(crate) use session::handles::{quiet_for, tail};
+pub(crate) use session::handles::{buffer, quiet_for, tail};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

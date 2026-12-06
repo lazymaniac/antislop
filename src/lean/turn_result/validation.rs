@@ -229,7 +229,37 @@ fn validate_review(report: &str, verdict: &Verdict, spec: &TaskContract) -> Resu
         }
     }
     validate_complete_coverage(verdict, &obligations)?;
+    validate_blocking_checks(verdict)?;
     validate_verdict_consistency(verdict)
+}
+
+/// A blocking finding, including one carried from an earlier round, keeps its
+/// check unsettled, so the checks never read as accepted while the verdict
+/// sends the task back.
+fn validate_blocking_checks(verdict: &Verdict) -> Result<()> {
+    for finding in verdict
+        .findings
+        .iter()
+        .filter(|finding| crate::lean::progress::blocks(finding))
+    {
+        let Some(check) = finding["check"].as_str() else {
+            continue;
+        };
+        let status = verdict
+            .coverage
+            .get(check)
+            .and_then(|entry| entry["status"].as_str());
+        require(
+            !matches!(status, Some("ok" | "n/a")),
+            &format!(
+                "checks.{check}: finding {} is {} but its check is {}; mark the check issue while the finding blocks, or list the finding in resolved once it is fixed",
+                finding["id"].as_str().unwrap_or("?"),
+                finding["severity"].as_str().unwrap_or("?"),
+                status.unwrap_or("?")
+            ),
+        )?;
+    }
+    Ok(())
 }
 
 fn validate_coverage(verdict: &Verdict, obligations: &[(String, String)]) -> Result<()> {

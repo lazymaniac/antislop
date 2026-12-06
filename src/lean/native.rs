@@ -66,6 +66,9 @@ pub struct Session {
     /// The CLI died or never connected before any prompt was typed into it,
     /// so the turn did nothing and can be started again without loss.
     startup_failed: AtomicBool,
+    /// Stop lines the terminal held when the current prompt was typed; `None`
+    /// until one was. Only output beyond them stops the turn.
+    stop_baseline: Mutex<Option<stops::StopLines>>,
     touched: Mutex<Instant>,
     approver: Mutex<Option<Arc<approvals::Approver>>>,
 }

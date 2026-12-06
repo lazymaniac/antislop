@@ -1625,9 +1625,10 @@ fn apply_workbench_fixture(app: &mut App, id: &str) {
             _ => diff.load(Ok(json!({
                 "base":"0123456789abcdef", "head":"fedcba9876543210",
                 "files":[{"path":"capture.rs","old_path":null,"status":"modified","added":1,"removed":1,"binary":false,
-                    "lines":[{"kind":"hunk","old":1,"new":1,"text":"@@ -1 +1 @@"},
+                    "lines":[{"kind":"hunk","old":1,"new":1,"text":"@@ -1,2 +1,2 @@"},
                     {"kind":"del","old":1,"new":null,"text":"old capture state"},
-                    {"kind":"add","old":null,"new":1,"text":"verified capture state"}]}]
+                    {"kind":"add","old":null,"new":1,"text":"verified capture state"},
+                    {"kind":"context","old":2,"new":2,"text":"unchanged context"}]}]
             }))),
         }
         app.diff = Some(diff);
@@ -2713,7 +2714,13 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
                 );
             }
         }
-        let expected_fg = expected.fg.map(|color| format!("{color:?}"));
+        // A card surface is identified by its fill: states that show only dim,
+        // accent or diff-coloured text on it have no plain-foreground cell.
+        let card_surface = expected == theme.card();
+        let expected_fg = expected
+            .fg
+            .filter(|_| !card_surface)
+            .map(|color| format!("{color:?}"));
         let expected_bg = expected.bg.map(|color| format!("{color:?}"));
         let expected_modifiers = format!("{:?}", expected.add_modifier);
         let style_matches = |cell: &&Value| {

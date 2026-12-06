@@ -98,7 +98,7 @@ impl Core {
             let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
             result.validate_task(&spec, reviewer)?;
             if reviewer && let TurnResult::Review { verdict, .. } = result {
-                self.check_review_evidence(conversation, turn, &task, verdict)?;
+                self.check_review_evidence(conversation, turn, &task, &spec, verdict)?;
             }
         }
         if let TurnResult::NeedsInput { request, .. } = result {

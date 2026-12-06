@@ -54,6 +54,7 @@ impl Session {
             primed: AtomicBool::new(false),
             finished_pi_turn: Mutex::new(None),
             startup_failed: AtomicBool::new(false),
+            stop_baseline: Mutex::new(None),
             approver: Mutex::new(None),
             touched: Mutex::new(Instant::now()),
         })
@@ -80,7 +81,12 @@ impl Session {
             pi.poll()?;
             pi.check_transport(&screen)?;
         }
-        if let Some(cause) = stops::screen_stop(self.spec.provider, &screen)
+        let baseline = self.stop_baseline.lock().map_err(invalid)?;
+        let stop = stops::fresh_stop(self.spec.provider, &screen, baseline.as_ref(), || {
+            terminal::buffer(&self.screen)
+        });
+        drop(baseline);
+        if let Some(cause) = stop
             && !(cause == StopCause::UnexpectedDialog && self.approval().is_some())
         {
             return Err(cause.diagnostic(screen));
@@ -393,6 +399,11 @@ impl Session {
         if let Some(pi) = &self.pi {
             pi.track_submission(turn)?;
         }
+        // A resumed CLI replays its history, including any limit it hit then.
+        *self.stop_baseline.lock().map_err(invalid)? = Some(stops::stop_lines(
+            self.spec.provider,
+            &terminal::buffer(&self.screen),
+        ));
         terminal::Session::submit(&self.screen, &transmitted)?;
         self.primed.store(true, Ordering::SeqCst);
         Ok(recorded)
@@ -575,6 +586,7 @@ impl Session {
             .args(&self.spec.args)
             .args(["session", "list", "--format", "json", "-n", "40"])
             .current_dir(&self.spec.cwd)
+            .stdin(std::process::Stdio::null())
             .stdout(capture.try_clone().ok()?)
             .stderr(std::process::Stdio::null())
             .spawn()

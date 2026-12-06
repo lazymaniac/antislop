@@ -1157,6 +1157,68 @@ fn a_question_cut_off_by_a_restart_is_answered_after_it() {
     );
 }
 
+/// A daemon start holds interrupted work paused, so the user can change the
+/// configuration before any agent starts; continuing resumes it.
+#[test]
+fn a_held_start_pauses_cut_off_work_until_the_user_continues() {
+    let dir = common::tempdir();
+    let project = dir.path().join("project");
+    init_project(&project);
+    let state = dir.path().join("state");
+    let codex = fake_codex(dir.path());
+    let core = Core::open(&state, config(&codex)).unwrap();
+    let conversation = core.start(&project).unwrap();
+    let message = core
+        .store
+        .add_message(&conversation.id, "user", "what next?")
+        .unwrap();
+    let cut_off = core
+        .store
+        .start_turn(&conversation.id, "orchestrator", "codex", message.seq, None)
+        .unwrap();
+    drop(core);
+
+    let core = Core::open_with(&state, config(&codex), antislop::lean::Startup::Hold).unwrap();
+    assert!(core.store.paused(&conversation.id).unwrap());
+    let notices = core
+        .store
+        .events_since(&conversation.id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "notice")
+        .filter_map(|event| event.payload["text"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    assert!(
+        notices
+            .iter()
+            .any(|text| text.contains("paused so you can change the configuration")),
+        "{notices:?}"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        core.store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .unwrap()
+            .id,
+        cut_off.id,
+        "no agent starts while the restart holds the session"
+    );
+
+    core.pause(&conversation.id, false).unwrap();
+    wait_idle(&core, &conversation.id);
+    let last = core
+        .store
+        .messages_after(&conversation.id, 0)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(
+        (last.author.as_str(), last.text.as_str()),
+        ("orchestrator", "answer: what next?")
+    );
+}
+
 #[test]
 fn a_changed_configuration_waits_for_running_work_and_says_so() {
     reconnect_to_busy_daemon(false, true);
@@ -1483,12 +1545,42 @@ fn a_frontend_outlives_a_daemon_killed_mid_turn() {
     // SAFETY: kills the test's own daemon, as a crash would.
     unsafe { libc::kill(daemon, libc::SIGKILL) };
 
+    // The daemon the frontend restarts holds the interrupted turn paused, so
+    // the configuration can change first; the frontend reports that and ends.
     let output = frontend.wait_with_output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{output:?}");
-    assert!(stdout.contains("answer: sleepy question"), "{stdout}");
+    assert!(
+        stdout.contains("paused so you can change the configuration"),
+        "{stdout}"
+    );
     let calls = std::fs::read_to_string(dir.join("calls.log")).unwrap();
-    assert_eq!(calls.matches("sleepy question").count(), 2, "{calls}");
+    assert_eq!(calls.matches("sleepy question").count(), 1, "{calls}");
+
+    let client = antislop::lean::daemon::Client::at(&dir.join("state"));
+    let conversation = client
+        .call(&antislop::lean::daemon::Request::Control(
+            antislop::lean::daemon::ControlRequest::Conversations,
+        ))
+        .unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    client
+        .call(&antislop::lean::daemon::Request::Conversation(
+            antislop::lean::daemon::ConversationRequest::Pause {
+                conversation,
+                paused: false,
+            },
+        ))
+        .unwrap();
+    common::wait_until("the continued turn never ran again", || {
+        std::fs::read_to_string(dir.join("calls.log"))
+            .unwrap_or_default()
+            .matches("sleepy question")
+            .count()
+            == 2
+    });
 }
 
 /// The runtime's new card-feedback shape — bounded effect text plus the

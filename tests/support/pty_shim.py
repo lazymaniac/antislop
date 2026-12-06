@@ -149,6 +149,11 @@ def review_args(text, verdict, prompt):
                 coverage["goal"] = {"status": "issue", "note": "The fixture rejected the work"}
             else:
                 findings.append({"check": "goal", "severity": "high", "issue": "The fixture rejected the work", "where": "fixture verdict"})
+        # A blocking finding keeps its check unsettled.
+        for finding in findings:
+            check = coverage.get(finding["check"])
+            if finding["severity"] in blocking and (check is None or check.get("status") in ("ok", "n/a")):
+                coverage[finding["check"]] = {"status": "issue", "note": finding["issue"]}
     return {"report": text, "checks": coverage, "findings": findings}
 
 
@@ -494,6 +499,17 @@ def dialog(kind, fd):
     sys.stdout.flush()
 
 
+def show(suffix):
+    """Prints the text a test left next to the fixture (`<fixture><suffix>`)."""
+    path = here + suffix
+    if not os.path.exists(path):
+        return False
+    with open(path) as shown:
+        sys.stdout.write(shown.read().replace("\n", "\r\n"))
+    sys.stdout.flush()
+    return True
+
+
 def main():
     # The terminal is set up before connecting, as the real CLIs draw their
     # UI first: the runtime may type the prompt as soon as the gateway sees
@@ -504,6 +520,8 @@ def main():
     sys.stdout.write("\x1b[?2004h")
     sys.stdout.flush()
     dialog("startup", fd)
+    # A resumed CLI first replays its earlier conversation (`.history`).
+    show(".history")
     # Like the real CLIs, connect to the gateway while starting.
     rpc("initialize", {"protocolVersion": "2025-06-18"}, 1)
     rpc("notifications/initialized")
@@ -526,6 +544,9 @@ def main():
         prompt = pasted.split("\n\n---\nWhen this turn is complete", 1)[0]
         with open(here + ".prompts", "a") as record:
             record.write(json.dumps({"turn": turn, "prompt": prompt}) + "\n")
+        if show(".after_prompt"):
+            # The provider refuses the prompt (a limit) and the CLI idles.
+            continue
         if turn is None:
             # Typed into a running turn (steering): the CLI takes it in as
             # more input for the work in progress.

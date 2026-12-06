@@ -226,9 +226,15 @@ impl Core {
     }
 
     /// Pauses starting new work; running turns can finish and drafts remain intact.
-    pub fn pause(&self, conversation: &str, paused: bool) -> Result<()> {
+    /// Continuing starts the work the pause held back, such as the work a
+    /// daemon restart left paused, with the current configuration.
+    pub fn pause(self: &Arc<Self>, conversation: &str, paused: bool) -> Result<()> {
         self.store.conversation(conversation)?;
-        self.store.set_paused(conversation, paused)
+        self.store.set_paused(conversation, paused)?;
+        if !paused {
+            self.resume_held_work(conversation)?;
+        }
+        Ok(())
     }
 
     /// Cancels only orchestration; task workers keep their own cancellation flags.

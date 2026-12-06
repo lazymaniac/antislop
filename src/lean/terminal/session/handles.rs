@@ -262,6 +262,29 @@ pub(crate) fn tail(state: &Arc<Mutex<State>>, count: usize) -> String {
     screen_text(&state, count)
 }
 
+/// Every non-empty line the terminal still holds, scrollback included.
+pub(crate) fn buffer(state: &Arc<Mutex<State>>) -> String {
+    let Ok(state) = state.lock() else {
+        return String::new();
+    };
+    let screen = state.term.screen();
+    screen
+        .lines_in_phys_range(0..screen.scrollback_rows())
+        .iter()
+        .map(line_text)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn line_text(line: &wezterm_term::Line) -> String {
+    line.visible_cells()
+        .map(|cell| cell.str().to_owned())
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
 fn screen_text(state: &State, count: usize) -> String {
     let dimensions = state.term.get_size();
     let top = state.term.screen().scrollback_or_visible_row(0);
@@ -270,13 +293,7 @@ fn screen_text(state: &State, count: usize) -> String {
         .screen()
         .lines_in_phys_range(top..top + dimensions.rows)
         .iter()
-        .map(|line| {
-            line.visible_cells()
-                .map(|cell| cell.str().to_owned())
-                .collect::<String>()
-                .trim_end()
-                .to_owned()
-        })
+        .map(line_text)
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>();
     let keep = lines.len().saturating_sub(count);

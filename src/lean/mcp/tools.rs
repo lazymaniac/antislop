@@ -127,6 +127,16 @@ pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
         checks["additionalProperties"] = false.into();
         review["inputSchema"]["properties"]["findings"]["items"]["properties"]["check"] =
             json!({"enum":obligations.iter().map(|(id, _)| id).collect::<Vec<_>>()});
+        if !task.change_kind().has_delivery() {
+            // The reviewed tree never changes, so no rerun can pass: findings
+            // close through `resolved` alone.
+            let properties = &mut review["inputSchema"]["properties"];
+            if let Some(properties) = properties.as_object_mut() {
+                properties.remove("resolution_evidence");
+            }
+            properties["resolved"]["description"] =
+                json!(prompts::REPORT_REVIEW_RESOLVED_DESCRIPTION);
+        }
     }
     list
 }

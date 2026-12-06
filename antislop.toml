@@ -3,89 +3,95 @@ schema_version = 5
 
 [policy]
 local_commits = true
-single_agent = false
+single_agent = true
 
-# [providers.pi]
-# command = ["omlx", "launch", "pi", "--model", "Qwen3.8-Flash-Next-oQ6e-mtp"]
+[providers.pi]
+command = ["omlx", "launch", "pi", "--model", "Qwen3.8-Flash-Next-oQ6e-mtp"]
+
+[providers.agy]
+binary = "agy"
+
+[providers.claude]
+binary = "claude"
 
 [providers.codex]
 binary = "codex"
 
-[profiles.pi]
-provider = "codex"
+[profiles.agent]
+provider = "agy"
 effort = "high"
 
 [orchestrator]
-profile = "pi"
+profile = "agent"
 
 [routing.requirements]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.options]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.planning]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.architecture]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.dependencies]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.implementation]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.refactoring]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.static_analysis]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.test_design]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.testing]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.security]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.performance]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.integration]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.research]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.writing]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.analysis]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.delivery]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
 
 [routing.orchestration]
-executor = "pi"
-reviewer = "pi"
+executor = "agent"
+reviewer = "agent"
