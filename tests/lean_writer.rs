@@ -44,7 +44,7 @@ print(json.dumps({"type": "turn.completed", "usage": {}}))
 def cover(answer):
     import re
     ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
-    if "Task role: reviewer" not in prompt or not ids or "```verdict" not in answer:
+    if "Submit review." not in prompt or not ids or "```verdict" not in answer:
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
@@ -147,7 +147,7 @@ print(json.dumps({"type": "turn.completed", "usage": {}}))
 def cover(answer):
     import re
     ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
-    if "Task role: reviewer" not in prompt or not ids or "```verdict" not in answer:
+    if "Submit review." not in prompt or not ids or "```verdict" not in answer:
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])

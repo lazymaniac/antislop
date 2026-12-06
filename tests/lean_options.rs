@@ -938,11 +938,11 @@ fn assert_core_delivery(scenario: &str) {
     let prompt = second["prompt"].as_str().unwrap();
     assert_selected_input(prompt);
     assert!(prompt.find("Task:").unwrap() < prompt.find("Current runtime allocation").unwrap());
-    assert_eq!(
-        prompt
-            .matches("Follow repository instructions and the CLI's permissions.")
-            .count(),
-        1
+    // The generic CLI-permissions boilerplate no longer ships in any prompt;
+    // the only preserved rule moved into the worker role rules.
+    assert!(
+        !prompt.contains("Follow repository instructions and the CLI's permissions."),
+        "{scenario}: {prompt}"
     );
     if scenario == "reject-once" {
         assert!(

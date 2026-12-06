@@ -348,7 +348,7 @@ mod tests {
                         } else {
                             crate::lean::prompt_context::SessionStart::Resumed
                         },
-                        continuation: crate::lean::prompt_context::Continuation::Role,
+                        restarted: false,
                     },
                     answered: 1,
                     asked: &asked,
@@ -395,6 +395,57 @@ mod tests {
     }
 
     #[test]
+    fn resumed_sessions_do_not_get_their_delivered_messages_pasted_again() {
+        let (_directory, core, conversation) = crate::lean::agent_tools::tests::core();
+        // Without any CLI session a fresh turn pastes the full history.
+        core.store
+            .add_message(&conversation, "user", "first request")
+            .unwrap();
+        assert_eq!(core.session_delivered_floor(&conversation).unwrap(), 0);
+        let first = core.store.messages_by(&conversation, "user", 0).unwrap()[0].seq;
+        let turn = core
+            .store
+            .start_turn(&conversation, ORCHESTRATOR, "fixture", first, None)
+            .unwrap();
+        core.store
+            .set_session(&turn.id, "orchestrator-session")
+            .unwrap();
+        core.store
+            .finish_turn(&turn.id, store::TurnStatus::Done, None)
+            .unwrap();
+        // The session saw everything up to its turn's boundary, so a resumed
+        // turn asks only after it.
+        assert_eq!(core.session_delivered_floor(&conversation).unwrap(), first);
+        core.store
+            .add_message(&conversation, "user", "second request")
+            .unwrap();
+        let second = core.store.messages_by(&conversation, "user", 0).unwrap()[1].seq;
+        let asked = core
+            .asked_since(
+                &conversation,
+                core.session_delivered_floor(&conversation).unwrap(),
+                second,
+            )
+            .unwrap();
+        assert_eq!(
+            asked.iter().map(|message| message.seq).collect::<Vec<_>>(),
+            [second]
+        );
+        // An interrupted turn still delivered its prompt to the same session.
+        let interrupted = core
+            .store
+            .start_turn(&conversation, ORCHESTRATOR, "fixture", second, None)
+            .unwrap();
+        core.store
+            .set_session(&interrupted.id, "orchestrator-session")
+            .unwrap();
+        core.store
+            .finish_turn(&interrupted.id, store::TurnStatus::Interrupted, None)
+            .unwrap();
+        assert_eq!(core.session_delivered_floor(&conversation).unwrap(), second);
+    }
+
+    #[test]
     fn comment_turn_keeps_its_target_and_pages_the_exact_comment() {
         let original = "COMMENT TEXT é👩‍💻".repeat(600);
         let comment = CommentContext {
@@ -421,7 +472,7 @@ mod tests {
                 project: Path::new("project"),
                 session: SessionContext {
                     start: crate::lean::prompt_context::SessionStart::Resumed,
-                    continuation: crate::lean::prompt_context::Continuation::Role,
+                    restarted: false,
                 },
                 answered: 1,
                 asked: &[],
@@ -465,14 +516,13 @@ mod tests {
                 for start in [
                     crate::lean::prompt_context::SessionStart::Initial,
                     crate::lean::prompt_context::SessionStart::Resumed,
-                    crate::lean::prompt_context::SessionStart::Reintroduced,
                 ] {
                     let prompt = orchestrator_prompt_text(
                         PromptContext {
                             project: Path::new("project"),
                             session: SessionContext {
                                 start,
-                                continuation: crate::lean::prompt_context::Continuation::Role,
+                                restarted: false,
                             },
                             answered: 1,
                             asked: &[],

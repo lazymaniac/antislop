@@ -26,6 +26,30 @@ impl Store {
         Ok(answered)
     }
 
+    /// The newest message boundary a CLI session of `role` already received:
+    /// everything the latest line of that session's turns delivered. Zero when
+    /// the role never got a session, so a fresh session pastes everything.
+    pub fn last_session_delivered_upto(&self, conversation: &str, role: &str) -> Result<u64> {
+        let db = self.db();
+        let session: Option<String> = db
+            .query_row(
+                "SELECT session_id FROM turns
+                 WHERE conversation_id=?1 AND role=?2 AND session_id IS NOT NULL
+                 ORDER BY started_ms DESC, id DESC LIMIT 1",
+                params![conversation, role],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(session) = session else {
+            return Ok(0);
+        };
+        Ok(db.query_row(
+            "SELECT COALESCE(MAX(upto_message),0) FROM turns WHERE conversation_id=?1 AND session_id=?2",
+            params![conversation, session],
+            |row| row.get::<_, i64>(0),
+        )? as u64)
+    }
+
     /// Forgets the CLI sessions of a task’s worker and reviewer turns.
     pub fn forget_task_sessions(&self, task: &str) -> Result<()> {
         self.db().execute(

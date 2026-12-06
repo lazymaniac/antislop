@@ -1121,7 +1121,7 @@ fn fake_cli(root: &Path, name: &str) -> PathBuf {
         r####"#!/usr/bin/env python3
 import json, sys
 prompt = sys.argv[-1]
-if "Role: planner" not in prompt:
+if "You are the planner" not in prompt:
     answer = "Assessment complete."
 elif "Address the comments supplied for this turn" in prompt:
     answer = "revision checked\n```plan\n{\"tasks\":[{\"id\":\"storage\",\"title\":\"Storage\",\"goal\":\"Assess storage\",\"change_kind\":\"none\",\"kind\":\"analysis\",\"acceptance_criteria\":[{\"id\":\"C1\",\"text\":\"Evidence is recorded\"}]}]}\n```"

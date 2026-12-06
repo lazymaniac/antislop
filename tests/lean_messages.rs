@@ -170,7 +170,7 @@ fn the_user_writes_to_a_working_agent_and_the_orchestrator_learns_of_it() {
         r#"
 answer = "done" if "The plan finished. Results of each task follow." in prompt else plan(task("t1", "Parser"))
 "#,
-        r#"    if "Messages for you" in prompt:
+        r#"    if '## Inbox' in prompt:
         answer = "report with UTF-8 case"
     else:
         time.sleep(1)
@@ -191,7 +191,7 @@ answer = "done" if "The plan finished. Results of each task follow." in prompt e
     let extra = all
         .iter()
         .find(|(_, prompt)| {
-            prompt.contains("add a UTF-8 case") && prompt.contains("Task role: worker")
+            prompt.contains("add a UTF-8 case") && prompt.contains("You are a worker on a team.")
         })
         .expect("the worker got a turn for the message");
     assert!(
@@ -343,7 +343,7 @@ fn only_the_comments_the_agent_lists_as_addressed_are_resolved() {
         dir.path(),
         r#"
 import re
-if "Role: planner" in prompt and "[user comment #" in prompt:
+if "You are the planner" in prompt and "[user comment #" in prompt:
     ids = re.findall(r"user comment #(\d+) on", prompt)
     answer = "Revised.\n```comments\n" + json.dumps({"addressed": [{"id": int(ids[0]), "how": "changed"}]}) + "\n```\n" + plan(task("t1", "Parser v2"))
 elif "You are the planner" in prompt:
@@ -392,7 +392,7 @@ fn comments_answered_in_words_stay_open_and_are_reported_as_replied() {
     let core = open(
         dir.path(),
         r#"
-if "Role: planner" in prompt and "[user comment #" in prompt:
+if "You are the planner" in prompt and "[user comment #" in prompt:
     import re
     ids = re.findall(r"user comment #(\d+) on", prompt)
     answer = "Because the plan is split by module. " + ", ".join(chr(35) + id for id in ids)
@@ -1123,7 +1123,7 @@ fn the_planner_asks_the_user_and_revises_draft_comments_directly() {
     let core = open(
         dir.path(),
         r#"
-assert 'Role: planner' in prompt
+assert 'You are the planner' in prompt
 if 'Address the comments supplied for this turn' in prompt:
     import re
     assert 'Seam one' in prompt
@@ -1336,13 +1336,13 @@ else:
     assert_eq!(
         prompts(dir.path())
             .iter()
-            .filter(|(bin, p)| bin == "agy" && p.contains("Task role: worker"))
+            .filter(|(bin, p)| bin == "agy" && p.contains("You are a worker on a team."))
             .count(),
         1
     );
     let worker = prompts(dir.path())
         .into_iter()
-        .find(|(bin, p)| bin == "agy" && p.contains("Task role: worker"))
+        .find(|(bin, p)| bin == "agy" && p.contains("You are a worker on a team."))
         .unwrap()
         .1;
     assert!(!worker.contains("Team:"));
@@ -1355,7 +1355,7 @@ fn the_orchestrator_retries_a_failed_task_and_it_finishes() {
     let crashed = dir.path().join("worker-crashed");
     let agent = format!(
         r#"    import os
-    if 'Task role: worker' in prompt and not os.path.exists({crashed:?}):
+    if 'You are a worker on a team.' in prompt and not os.path.exists({crashed:?}):
         open({crashed:?},'w').close()
         sys.exit(3)
     answer='inspected after retry'"#,
@@ -1392,7 +1392,7 @@ else:
     assert_eq!(recoveries[0]["message"], "check the worktree first");
     let retried = prompts(dir.path())
         .into_iter()
-        .rfind(|(_, p)| p.contains("Task role: worker"))
+        .rfind(|(_, p)| p.contains("You are a worker on a team."))
         .unwrap()
         .1;
     assert!(retried.contains("check the worktree first"), "{retried}");

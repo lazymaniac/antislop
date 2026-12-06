@@ -48,7 +48,11 @@ impl Core {
         let config = self.config_snapshot();
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
         let answered = self.store.last_orchestration_answered(conversation)?;
-        let asked = self.asked_since(conversation, answered, upto)?;
+        let asked = self.asked_since(
+            conversation,
+            answered.max(self.session_delivered_floor(conversation)?),
+            upto,
+        )?;
         let workflow = self.store.workflow(conversation)?;
         let requirements = workflow.summary.clone();
         let team_guidance = self.store.team_guidance(conversation)?;

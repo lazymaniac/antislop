@@ -14,48 +14,29 @@ pub(super) fn prepare_prompt(
     ) -> String,
     inputs: &mut TurnInputs,
 ) -> Result<String> {
-    use crate::lean::prompt_context::{Continuation, PromptContext, SessionContext, SessionStart};
-    let introduce = role_introduction(core, state)?;
+    use crate::lean::prompt_context::{PromptContext, SessionContext, SessionStart};
+    // A resumed session that predates this daemon start gets the one-line
+    // restart notice in its Assignment instead of a full re-paste.
+    let restarted = state.resume.is_some() && role_introduction(core, state)?;
     let session = SessionContext {
         start: if state.resume.is_none() {
             SessionStart::Initial
-        } else if introduce {
-            SessionStart::Reintroduced
         } else {
             SessionStart::Resumed
         },
-        continuation: match &state.session_policy {
-            SessionPolicy::TaskRound { round, .. } => Continuation::TaskRound(*round),
-            SessionPolicy::Independent => Continuation::IndependentReview,
-            SessionPolicy::Role => Continuation::Role,
-        },
+        restarted,
     };
     let mut context = PromptContext::default();
     let orchestrator = matches!(state.role.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR);
     if orchestrator {
         if !core.store.workflow(state.conversation)?.interviewing() {
             context.section(
-                prompts::ROLE_POLICY_LABEL,
+                prompts::READ_ONLY_COORDINATION_LABEL,
                 prompts::ORCHESTRATOR_EXECUTION_RULES,
             );
         }
-    } else {
-        context.section(
-            prompts::CURRENT_TURN_LABEL,
-            format!(
-                prompts::template!(CURRENT_TURN),
-                task_role(&state.role).map_or_else(
-                    || format!(prompts::template!(ROLE), state.role),
-                    |(_, reviewer)| format!(
-                        prompts::template!(TASK_ROLE),
-                        if reviewer { "reviewer" } else { "worker" }
-                    )
-                ),
-                session.start,
-                session.continuation
-            ),
-        );
-        context.section(prompts::ROLE_POLICY_LABEL, execution_policy(&state.role));
+    } else if review_only_role(&state.role) {
+        context.section(prompts::REVIEW_ONLY_LABEL, tasks::READ_ONLY_REVIEW);
     }
     if task_role(&state.role).is_some() && core.config_snapshot().policy.single_agent {
         context.section(prompts::EXECUTION_MODE_LABEL, prompts::SINGLE_AGENT_POLICY);
@@ -86,7 +67,11 @@ pub(super) fn prepare_prompt(
         }
     }
     context.section(prompts::INBOX_LABEL, inbox_text(state));
-    let assignment = prompt(session, inputs);
+    let mut assignment = prompt(session, inputs);
+    if session.restarted {
+        assignment.insert_str(0, prompts::ORCHESTRATOR_RESTART_GUIDANCE);
+        assignment.push_str("\n\n");
+    }
     let findings_in_assignment = assignment.contains(prompts::EARLIER_FINDINGS_HEADING);
     context.section(prompts::ASSIGNMENT_LABEL, assignment);
     if task_role(&state.role).is_some() {
@@ -107,28 +92,46 @@ pub(super) fn prepare_prompt(
         inputs,
     )?;
     context.section(prompts::CONTINUATION_LABEL, handoff);
-    context.prepend_required_inputs(inputs.required_read_instructions());
+    let required = inputs.required_read_instructions();
+    // Required reads gate completion, so a turn with unread inputs always
+    // shows its full prompt; only settled turns may skip repeated sections.
+    if required.is_empty()
+        && let Some(session) = state.resume.as_deref()
+        && let Some(seen) = core
+            .store
+            .prompt_section_hashes(state.conversation, session)?
+    {
+        context.retain_undelivered(&seen, &REPEATED_IDENTITY_SECTIONS);
+    }
+    context.prepend_required_inputs(required);
     let text = context.render();
-    core.store.append_event(state.conversation, Some(&state.turn.id), state.turn.plan_id.as_deref(), "prompt_sections", &json!({"body_bytes":text.len(),"sections":context.bytes(),"measurement":"UTF-8 prompt body bytes; excludes footer, provider context and tokens"}))?;
+    core.store.append_event(state.conversation, Some(&state.turn.id), state.turn.plan_id.as_deref(), "prompt_sections", &json!({"body_bytes":text.len(),"sections":context.bytes(),"section_hashes":context.section_hashes(),"measurement":"UTF-8 prompt body bytes; excludes footer, provider context and tokens"}))?;
     Ok(text)
 }
 
-fn execution_policy(role: &str) -> String {
-    let role_rules = if task_role(role).is_some_and(|(_, reviewer)| reviewer)
-        || matches!(role, PLAN_REVIEWER | AUDITOR)
-        || role.starts_with("code-review:")
-    {
-        tasks::READ_ONLY_REVIEW
-    } else if role.starts_with("planning-") || role == PLANNER {
-        prompts::COORDINATOR_EXECUTION_RULES
-    } else {
-        prompts::WORKER_EXECUTION_RULES
-    };
-    format!(
-        prompts::template!(EXECUTION_POLICY),
-        tasks::FILESYSTEM_GUIDANCE,
-        role_rules = role_rules
-    )
+/// Sections whose body is stable per conversation or task; a resumed session
+/// may skip them when it already received the identical rendering. Dynamic
+/// sections are excluded because identical bodies can encode different input.
+const REPEATED_IDENTITY_SECTIONS: [&str; 5] = [
+    prompts::REVIEW_ONLY_LABEL,
+    prompts::READ_ONLY_COORDINATION_LABEL,
+    prompts::EXECUTION_MODE_LABEL,
+    prompts::VALIDATION_REUSE_LABEL,
+    prompts::ALLOCATION_LABEL,
+];
+
+/// The roles whose prompt carries a dedicated `Review only` section. Their
+/// Assignment templates carry no boundary, so the section is the only carrier.
+fn review_only_role(role: &str) -> bool {
+    !assignment_states_read_only(role)
+        && (role == PLAN_REVIEWER || task_role(role).is_some_and(|(_, reviewer)| reviewer))
+}
+
+/// Roles whose Assignment already states the read-only boundary exactly once;
+/// they never receive the `Review only` section. Never covers `plan-reviewer`
+/// or `reviewer:<task>`: their only boundary carrier is the section above.
+fn assignment_states_read_only(role: &str) -> bool {
+    matches!(role, AUDITOR) || role.starts_with("code-review:")
 }
 
 fn inbox_text(state: &TurnState<'_>) -> String {
@@ -371,11 +374,7 @@ mod tests {
                         if reviewer { "reviewer" } else { "worker" },
                         task.id
                     );
-                    for start in [
-                        SessionStart::Initial,
-                        SessionStart::Resumed,
-                        SessionStart::Reintroduced,
-                    ] {
+                    for start in [SessionStart::Initial, SessionStart::Resumed] {
                         let session = format!("{role}-{start:?}");
                         if start != SessionStart::Initial {
                             let previous = core
@@ -386,15 +385,6 @@ mod tests {
                             core.store
                                 .finish_turn(&previous.id, store::TurnStatus::Done, None)
                                 .unwrap();
-                            if start == SessionStart::Reintroduced {
-                                core.store
-                                    .db()
-                                    .execute(
-                                        "UPDATE turns SET started_ms=?1 WHERE id=?2",
-                                        rusqlite::params![core.opened_ms - 1, previous.id],
-                                    )
-                                    .unwrap();
-                            }
                         }
                         let turn = core
                             .store
@@ -533,5 +523,220 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn boundary_fixture() -> (
+        tempfile::TempDir,
+        std::sync::Arc<Core>,
+        String,
+        store::Task,
+        PathBuf,
+    ) {
+        let (directory, core, conversation) = crate::lean::agent_tools::tests::core();
+        git::ok(
+            directory.path(),
+            &["init", "--quiet", "--initial-branch=main"],
+        )
+        .unwrap();
+        std::fs::write(directory.path().join(".gitignore"), "state/\n").unwrap();
+        git::commit_all(directory.path(), git::CommitPurpose::TestFixture).unwrap();
+        let contract: TaskContract = serde_json::from_value(json!({
+            "id":"boundary","title":"Boundary","goal":"Verify the read-only boundary",
+            "kind":"analysis","change_kind":"none",
+            "acceptance_criteria":[{"id":"C1","text":"The boundary holds"}],
+        }))
+        .unwrap();
+        let specs = crate::lean::core::plan::helpers::finalize_team_plan(
+            vec![contract],
+            tasks::Team::SmallChange,
+        );
+        let tasks = core
+            .store
+            .add_plan(
+                &conversation,
+                &specs
+                    .iter()
+                    .map(|s| serde_json::to_value(s).unwrap())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        let task = tasks
+            .iter()
+            .find(|task| task.spec["id"] == "boundary")
+            .unwrap()
+            .clone();
+        let project = PathBuf::from(core.store.conversation(&conversation).unwrap().project);
+        (directory, core, conversation, task, project)
+    }
+
+    fn spec_at(project: &Path) -> agent::Spec {
+        agent::Spec {
+            provider: crate::config::ProviderKind::Codex,
+            binary: "unused-preview".into(),
+            args: vec![],
+            model: None,
+            effort: None,
+            cwd: project.to_path_buf(),
+            runtime: PathBuf::from("unused-runtime"),
+            add_dirs: vec![],
+            resume: None,
+        }
+    }
+
+    #[test]
+    fn plain_review_roles_receive_the_read_only_boundary_exactly_once() {
+        let (_directory, core, conversation, task, project) = boundary_fixture();
+        let spec = spec_at(&project);
+        for role in [
+            PLAN_REVIEWER.to_string(),
+            AUDITOR.to_string(),
+            "code-review:change".to_string(),
+            format!("reviewer:{}", task.id),
+        ] {
+            for start in [SessionStart::Initial, SessionStart::Resumed] {
+                let turn = core
+                    .store
+                    .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
+                    .unwrap();
+                let state = TurnState {
+                    session_policy: SessionPolicy::Role,
+                    conversation: &conversation,
+                    role: role.clone(),
+                    profile: core
+                        .config_snapshot()
+                        .resolve(WorkKind::Analysis, RoleKind::Reviewer),
+                    cwd: project.clone(),
+                    add_dirs: vec![],
+                    provider: "fixture".into(),
+                    resume: (start != SessionStart::Initial).then(|| format!("{role}-{start:?}")),
+                    inbox: vec![],
+                    history_mail: Default::default(),
+                    comments: vec![],
+                    turn,
+                };
+                // The reviewing roles carry their boundary the way production
+                // renders it: auditor and code-review inside their Assignment
+                // templates, the section carriers in the `Review only` section.
+                let contract: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
+                let prompt = prepare_prompt(
+                    &core,
+                    &state,
+                    &spec,
+                    |_, _| match role.as_str() {
+                        AUDITOR => tasks::audit_prompt("project", "request", "results"),
+                        _ if role.starts_with("code-review:") => {
+                            tasks::code_review_prompt("project", &contract, "base", None, &[])
+                        }
+                        _ => "ASSIGNMENT".into(),
+                    },
+                    &mut TurnInputs::default(),
+                )
+                .unwrap();
+                assert_eq!(
+                    prompt.matches(tasks::READ_ONLY_REVIEW).count(),
+                    1,
+                    "{role} {start:?}: {prompt}"
+                );
+                if matches!(role.as_str(), PLAN_REVIEWER) || role.starts_with("reviewer:") {
+                    assert!(
+                        prompt.contains(&format!(
+                            "## {}\n\n{}",
+                            prompts::REVIEW_ONLY_LABEL,
+                            tasks::READ_ONLY_REVIEW
+                        )),
+                        "{role}: {prompt}"
+                    );
+                } else {
+                    assert!(assignment_states_read_only(&role), "{role}");
+                    assert!(!prompt.contains("## Review only"), "{role}");
+                }
+                for excluded in ["Task role:", "Session: ", "Continuation: "] {
+                    assert!(!prompt.contains(excluded), "{role}: {excluded}");
+                }
+                let event = core
+                    .store
+                    .events_since(&conversation, 0, usize::MAX)
+                    .unwrap()
+                    .into_iter()
+                    .rev()
+                    .find(|event| event.kind == "prompt_sections")
+                    .unwrap();
+                assert_eq!(event.payload["body_bytes"], prompt.len());
+                let total: u64 = event.payload["sections"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|part| part[1].as_u64().unwrap())
+                    .sum();
+                assert_eq!(total, prompt.len() as u64);
+                core.store
+                    .finish_turn(&state.turn.id, store::TurnStatus::Done, None)
+                    .unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn restarted_session_receives_the_restart_notice_instead_of_a_full_repaste() {
+        let (_directory, core, conversation, task, project) = boundary_fixture();
+        let role = format!("worker:{}", task.id);
+        let previous = core
+            .store
+            .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
+            .unwrap();
+        core.store.set_session(&previous.id, "old-session").unwrap();
+        core.store
+            .finish_turn(&previous.id, store::TurnStatus::Done, None)
+            .unwrap();
+        core.store
+            .db()
+            .execute(
+                "UPDATE turns SET started_ms=?1 WHERE id=?2",
+                rusqlite::params![core.opened_ms - 1, previous.id],
+            )
+            .unwrap();
+        let turn = core
+            .store
+            .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
+            .unwrap();
+        let state = TurnState {
+            session_policy: SessionPolicy::Role,
+            conversation: &conversation,
+            role: role.clone(),
+            profile: core
+                .config_snapshot()
+                .resolve(WorkKind::Analysis, RoleKind::Executor),
+            cwd: project.clone(),
+            add_dirs: vec![],
+            provider: "fixture".into(),
+            resume: Some("old-session".into()),
+            inbox: vec![],
+            history_mail: Default::default(),
+            comments: vec![],
+            turn,
+        };
+        let mut spec = spec_at(&project);
+        spec.runtime = core.state.clone();
+        spec.resume = Some("old-session".into());
+        let prompt = prepare_prompt(
+            &core,
+            &state,
+            &spec,
+            |session, _| {
+                assert!(session.restarted);
+                assert!(!session.introduce());
+                "ASSIGNMENT".into()
+            },
+            &mut TurnInputs::default(),
+        )
+        .unwrap();
+        assert!(
+            prompt.contains(prompts::ORCHESTRATOR_RESTART_GUIDANCE),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("Task role:"), "{prompt}");
+        core.store
+            .finish_turn(&state.turn.id, store::TurnStatus::Done, None)
+            .unwrap();
     }
 }

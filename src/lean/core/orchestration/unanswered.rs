@@ -4,11 +4,13 @@ impl Core {
     /// The next message boundary for the orchestrator or planner.
     pub(in crate::lean) fn unanswered(&self, conversation: &str) -> Result<Option<u64>> {
         // A failed turn counts as handled (the next message asks again); one
-        // cut off by a restart does not.
+        // cut off by a restart does not. A resumed CLI session already saw
+        // everything its line of turns delivered, so it is not pasted again.
         let after = match self.store.last_orchestration_turn(conversation)? {
-            Some(turn) if turn.status == TurnStatus::Interrupted => {
-                self.store.last_orchestration_answered(conversation)?
-            }
+            Some(turn) if turn.status == TurnStatus::Interrupted => self
+                .store
+                .last_orchestration_answered(conversation)?
+                .max(self.session_delivered_floor(conversation)?),
             Some(turn) => turn.upto_message,
             None => 0,
         };
@@ -51,6 +53,18 @@ impl Core {
             .into_iter()
             .filter(|message| orchestration_input(message) && message.seq <= upto)
             .collect())
+    }
+
+    /// The lower bound for pasted orchestration messages: everything the
+    /// resumable CLI sessions of the orchestration roles already delivered.
+    /// Zero while no orchestration session exists, so a fresh session pastes
+    /// the full history.
+    pub(in crate::lean) fn session_delivered_floor(&self, conversation: &str) -> Result<u64> {
+        let mut floor = 0;
+        for role in ORCHESTRATION_ROLES {
+            floor = floor.max(self.store.last_session_delivered_upto(conversation, role)?);
+        }
+        Ok(floor)
     }
 
     /// Drafts, planning replies and plan feedback go to the Planner. Execution

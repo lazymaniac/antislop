@@ -260,7 +260,11 @@ def task_result(text, prompt):
                             "commit_message": result.get("commit_message") or COMMIT_MESSAGE}
     if isinstance(result, dict) and result.get("type") == "review":
         return "review", review_args(result["report"], result["verdict"], prompt)
-    if "Task role:" not in prompt:
+    # Task roles end through complete/select or the task review; the tool set
+    # identifies them now that prompts name no role. Plain reviewers (plan
+    # review, audit, code review) carry review without ask and end in words.
+    task_reviewer = "review" in tools and "ask" in tools
+    if "complete" not in tools and not task_reviewer:
         return words_result(text, prompt)
     pending = re.search(r"```integration_question\s*(.*?)```", text, re.S)
     if pending:
@@ -268,7 +272,7 @@ def task_result(text, prompt):
         if reply.get("state") != "answered":
             return "wait_for_answer", {"note": pending.group(1).strip()}
         text = text[: pending.start()] + "Answer: " + (reply.get("answer") or "") + text[pending.end() :]
-    if "Task role: reviewer" in prompt:
+    if task_reviewer:
         found = re.search(r"```verdict\s*(?:JSON\s*)?(.*?)```", text, re.S)
         verdict = json.loads(found.group(1)) if found else {"approved": True, "findings": []}
         return "review", review_args(text, verdict, prompt)
@@ -300,7 +304,7 @@ def planned_task(task):
 
 def plan_call(text, prompt):
     """`submit_plan` arguments for an answer ending in a ```plan block."""
-    if "Task role:" in prompt:
+    if tools & {"complete", "review"}:
         return None
     blocks = list(re.finditer(r"```plan[ \t]*\n(.*?)```", text, re.S))
     if not blocks:

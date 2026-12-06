@@ -58,7 +58,7 @@ fn plan_review_is_compact_and_lists_runtime_tasks_without_their_goals() {
         "plan JSON is not pretty-printed"
     );
     // Review independence does not restrict CLI access.
-    assert!(!prompt.contains(FILESYSTEM_GUIDANCE));
+    assert!(!prompt.contains("Follow repository instructions and the CLI's permissions."));
     assert!(!prompt.contains("never by execution or edits"));
     assert!(prompt.contains("coverage of the confirmed scope"));
     assert!(prompt.contains("distinct outcomes need independently checkable owners"));
@@ -308,8 +308,14 @@ fn revision_review_keeps_artifact_and_toolchain_rules_consistent_on_resume() {
             .iter()
             .all(|finding| finding.rule != "writer-scope-outside-project")
     );
-    assert!(!worker_prompt("/project", &report).contains(FILESYSTEM_GUIDANCE));
-    assert!(!planner_instructions().contains(FILESYSTEM_GUIDANCE));
+    assert!(
+        !worker_prompt("/project", &report)
+            .contains("Follow repository instructions and the CLI's permissions.")
+    );
+    assert!(
+        !planner_instructions()
+            .contains("Follow repository instructions and the CLI's permissions.")
+    );
 }
 
 #[test]

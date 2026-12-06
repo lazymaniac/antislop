@@ -7,7 +7,7 @@ pub fn inbox_text(mail: &[crate::lean::store::Mail]) -> String {
 pub(crate) fn inbox_text_from<'a>(
     mail: impl IntoIterator<Item = &'a crate::lean::store::Mail>,
 ) -> String {
-    let mut text = String::from(prompts::INBOX_HEADING);
+    let mut text = String::new();
     for message in mail {
         use std::fmt::Write as _;
         let _ = writeln!(

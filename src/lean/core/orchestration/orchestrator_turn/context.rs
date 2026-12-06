@@ -142,7 +142,13 @@ struct RequestContext {
 
 fn request_context(core: &Core, conversation: &str, upto: u64) -> Result<RequestContext> {
     let answered = core.store.last_orchestration_answered(conversation)?;
-    let asked = core.asked_since(conversation, answered, upto)?;
+    // A resumed orchestration session already saw everything its line of
+    // turns delivered; pasting those messages again would duplicate history.
+    let asked = core.asked_since(
+        conversation,
+        answered.max(core.session_delivered_floor(conversation)?),
+        upto,
+    )?;
     Ok(RequestContext { answered, asked })
 }
 

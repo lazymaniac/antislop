@@ -599,7 +599,16 @@ fn execute(
             upto_message: 0,
         },
         &AtomicBool::new(false),
-        |_, _| "Perform the task using the round handoff.".into(),
+        // Production identity markers live in the Assignment opening; the
+        // fixture prompt must carry them too now that prompts name no role.
+        |_, _| {
+            if reviewer {
+                "You review the result in the project. Submit review."
+            } else {
+                "You are a worker on a team."
+            }
+            .into()
+        },
     )
     .unwrap()
     .map(|s| {
@@ -920,6 +929,7 @@ fn same_round_cli_turns_keep_known_identity_when_resumed_output_omits_it() {
     core.store.update_task(&task).unwrap();
     let mut profile = fake_profile(&core, &fake_cli(dir.path()));
     profile.args.push("--omit-resumed-session-id".into());
+    let mut turns = 0;
     for reviewer in [false, true] {
         let role = format!(
             "{}:{}",
@@ -929,42 +939,65 @@ fn same_round_cli_turns_keep_known_identity_when_resumed_output_omits_it() {
         execute(&core, &conversation, &task, profile.clone(), reviewer).unwrap();
         let first = core.store.last_turn(&conversation, &role).unwrap().unwrap();
         assert!(first.session_id.is_some());
+        let marker = if reviewer {
+            "Submit review."
+        } else {
+            "You are a worker on a team."
+        };
+        let opening = turn_prompt(dir.path(), &first.id);
+        assert!(opening.contains(marker), "{opening}");
+        assert!(!opening.contains("Task role:"), "{opening}");
+        assert_eq!(
+            opening
+                .matches("Current runtime allocation (for this turn only):")
+                .count(),
+            1
+        );
+        assert!(opening.contains(&format!("task: {}", task.id)));
+        let recorded = core
+            .store
+            .run_context(&conversation, &first.id)
+            .unwrap()
+            .unwrap();
+        assert!(opening.contains(recorded.cwd.to_string_lossy().as_ref()));
+        let durable = opening
+            .lines()
+            .find_map(|line| line.strip_prefix("Durable task runtime allocation: "))
+            .unwrap();
+        let expected = core
+            .state
+            .join("task-state")
+            .join(&task.id)
+            .join(format!("g{}", task.input_generation));
+        assert_eq!(PathBuf::from(durable), expected);
+        assert!(expected.is_dir());
+        assert!(!expected.starts_with(core.state.join("worktrees")));
         for _ in 0..2 {
+            // A real next turn changes its handoff; the resumed session keeps
+            // its identity and receives only what it has not seen yet.
+            turns += 1;
+            task.result = Some(format!("result commit {turns}"));
+            core.store.update_task(&task).unwrap();
             execute(&core, &conversation, &task, profile.clone(), reviewer).unwrap();
             let next = core.store.last_turn(&conversation, &role).unwrap().unwrap();
             assert_eq!(next.session_id, first.session_id);
-            assert!(turn_prompt(dir.path(), &next.id).contains("Round handoff"));
             let prompt = turn_prompt(dir.path(), &next.id);
+            assert!(prompt.contains("Round handoff"), "{prompt}");
+            assert!(
+                prompt.contains(&format!(
+                    "Latest result commit: Some(\"result commit {turns}\")"
+                )),
+                "{prompt}"
+            );
+            // R2: identical sections of the resumed session are not pasted again.
             assert_eq!(
                 prompt
                     .matches("Current runtime allocation (for this turn only):")
                     .count(),
-                1
+                0,
+                "the resumed session already received the identical allocation"
             );
-            assert!(prompt.contains(if reviewer {
-                "Task role: reviewer"
-            } else {
-                "Task role: worker"
-            }));
-            assert!(prompt.contains(&format!("task: {}", task.id)));
-            let recorded = core
-                .store
-                .run_context(&conversation, &next.id)
-                .unwrap()
-                .unwrap();
-            assert!(prompt.contains(recorded.cwd.to_string_lossy().as_ref()));
-            let durable = prompt
-                .lines()
-                .find_map(|line| line.strip_prefix("Durable task runtime allocation: "))
-                .unwrap();
-            let expected = core
-                .state
-                .join("task-state")
-                .join(&task.id)
-                .join(format!("g{}", task.input_generation));
-            assert_eq!(PathBuf::from(durable), expected);
-            assert!(expected.is_dir());
-            assert!(!expected.starts_with(core.state.join("worktrees")));
+            assert!(!prompt.contains("Task role:"), "{prompt}");
         }
     }
 }
