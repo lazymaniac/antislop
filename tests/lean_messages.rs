@@ -967,9 +967,9 @@ fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_t
     assert_eq!(rejected_round["verdict"]["approved"], false);
     assert!(prompts(dir.path()).iter().any(|(_, prompt)| {
         prompt.contains("Task id: t1")
-            && prompt.contains(&format!("Round: {}", rechecked[0].round + 2))
+            && prompt.contains(&format!("(round {})", rechecked[0].round + 2))
             && prompt.contains("read_dependency_result")
-            && prompt.contains("Your reviewer found problems:")
+            && prompt.contains("Address the open reviewer findings in Continuation below")
             && prompt.contains("The fixture rejected the work")
     }));
 }

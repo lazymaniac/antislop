@@ -1200,11 +1200,10 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
         "Create hello.txt",
         "read_dependency_result",
         "C1: The task goal is verified",
-        "Current open comments",
         "hello.txt",
         "README",
-        "Changes already present in the primary working tree",
-        "never edit the primary tree during repair",
+        "Protected uncommitted paths in the primary working tree",
+        "never edit the primary working tree",
     ] {
         assert!(
             repair.contains(required),
@@ -1216,7 +1215,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
         .filter_map(|call| call["args"].as_array()?.last()?.as_str())
         .find(|prompt| prompt.contains("Review the conflict resolution independently"))
         .unwrap();
-    assert!(review.contains("Round: 2"));
+    assert!(review.contains("(round 2)"));
     assert!(review.contains("Your obligations"));
     assert!(review.contains("Preserved the user draft and added the worker greeting."));
 }
@@ -1311,7 +1310,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
         .filter_map(|call| call["args"].as_array()?.last()?.as_str())
         .find(|prompt| prompt.contains("Review the conflict resolution independently"))
         .unwrap();
-    assert!(independent_review.contains("Round: 2"));
+    assert!(independent_review.contains("(round 2)"));
 }
 
 #[test]

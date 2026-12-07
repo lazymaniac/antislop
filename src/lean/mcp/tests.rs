@@ -550,6 +550,8 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     let list = scoped_tool_list(&State { role: "worker:t".into(), contract: Some(task.clone()), ..State::default() });
     let complete = list.iter().find(|entry|entry["name"]=="complete").unwrap();
     assert_eq!(complete["inputSchema"]["required"], json!(["turn","summary","report"]));
+    // A task without delivery never commits; its schema offers no commit_message at all.
+    assert!(!complete["inputSchema"]["properties"].as_object().unwrap().contains_key("commit_message"));
     // 4.1: read-only inspection tools never require the turn; the result tools do.
     let contract_tool = list.iter().find(|entry|entry["name"]=="read_task_contract").unwrap();
     assert_eq!(contract_tool["inputSchema"]["required"], json!([]));

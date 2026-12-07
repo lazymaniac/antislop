@@ -808,7 +808,7 @@ fn restart_before_report_or_verdict_keeps_handoff_and_next_round_sessions_fresh(
                 Some("interrupted-round-two-session")
             );
             let prompt = turn_prompt(dir.path(), &latest.id);
-            assert!(prompt.contains("Round: 3"));
+            assert!(prompt.contains("(round 3)"));
             if prefix == "worker" {
                 assert!(!prompt.contains(expected));
                 assert!(prompt.contains("read_dependency_result"));
@@ -859,7 +859,7 @@ fn protection_data_is_formatted_for_the_actual_workspace_mode() {
     let handoff = core.round_handoff(&task.id, 2, dir.path()).unwrap();
     assert_eq!(handoff.protected_paths, ["user.txt"]);
     let prompt = tasks::round_handoff_prompt(&handoff, false, &mut Default::default());
-    assert!(prompt.contains("Changes already present in the primary working tree"));
+    assert!(prompt.contains("Protected uncommitted paths in the primary working tree"));
     assert!(!prompt.contains("You work directly in the user's directory"));
 }
 #[test]
@@ -984,9 +984,7 @@ fn same_round_cli_turns_keep_known_identity_when_resumed_output_omits_it() {
             let prompt = turn_prompt(dir.path(), &next.id);
             assert!(prompt.contains("Round handoff"), "{prompt}");
             assert!(
-                prompt.contains(&format!(
-                    "Latest result commit: Some(\"result commit {turns}\")"
-                )),
+                prompt.contains(&format!("latest result result commit {turns}")),
                 "{prompt}"
             );
             // R2: identical sections of the resumed session are not pasted again.

@@ -1112,13 +1112,13 @@ The scheduler holds `coordinating` tasks automatically even when `deferred=false
 
 `worker:<task>`
 
-Wspólny prompt dla zadań z change_kind=code. Runtime wkłada kontrakt i kryteria, dokłada rolę, katalog roboczy, wejścia i dowody. Gdy kontrakt zależy od Options, dochodzi wybrana opcja. Pole reviewer.summary służy prezentacji zadania.
+Wspólny prompt dla zadań z `change_kind=code` (w tym `/direct`). `WRITER_CHANGE_RULES` wymaga edycji wyłącznie plików potrzebnych do realizacji kontraktu w przydzielonym worktree, bez własnego commitu, z autonomicznym rozwiązywaniem problemów w granicach kontraktu; brakujące wejście, negatywne przesłanki lub potrzeba zmiany celu/zależności idą przez `ask`, a twarda blokada przez `report_blocker` z warunkiem wznowienia (nie ma już sugestii „plan revision” — worker nie ma narzędzia rewizji planu). `OPTIONS_BINDING` jest dokładane tylko wtedy, gdy istnieje prerequisite Options. Zdanie `dependency=self` / `complete.evidence` dopisywane jest do zamknięcia tylko po round 1 (`WORKER_CONTINUED_EVIDENCE`); dla zadań bez dostawy i dla Options obowiązują osobne zamknięcia (`WORKER_READ_ONLY_CLOSING`, `OPTIONS_PROMPT_CLOSING`). `WORKER_BLOCKER_RULES` zniknęło jako osobny blok — jego treść weszła do reguł roli. Dla `ChangeKind::None` schemat narzędzia `complete` nie oferuje ani nie wymaga `commit_message` (`mcp/tools.rs::scoped_tool_list`), więc `REPORT_COMMIT_MESSAGE_RULES` zostało usunięte.
 
-[worker.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/worker.rs:146) · [worker.rs](/Users/sebastian/workspace/antislop/src/lean/core/task/execution/task_execution/worker.rs:470)
+[worker.rs](src/lean/tasks/prompts/worker.rs:165) · [tools.rs](src/lean/mcp/tools.rs:160) · [messages.rs](src/lean/core/messages.rs:32)
 
-Polecenie [/direct](/Users/sebastian/workspace/antislop/src/lean/core/messages.rs:32) idzie tą samą ścieżką workera i reviewera. Tekst użytkownika jest celem i kryterium C1. Runtime omija wywiad i ocenę planu.
+Polecenie [/direct](src/lean/core/messages.rs:32) idzie tą samą ścieżką workera i reviewera. Tekst użytkownika jest celem i kryterium C1. Runtime omija wywiad i ocenę planu.
 
-[WORKER_PROMPT_OPENING](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:856)
+[WORKER_PROMPT_OPENING](src/lean/prompts.rs:936)
 
 ````text
 You are a worker on a team.
@@ -1133,42 +1133,47 @@ Goal: {}
 {}
 ````
 
-[WORKER_ACCEPTANCE_CRITERIA](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:858)
+[WORKER_ACCEPTANCE_CRITERIA](src/lean/prompts.rs:937)
 
 ````text
 Task acceptance criteria:
 {}
 ````
 
-[WRITER_CHANGE_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:609)
+[WRITER_CHANGE_RULES](src/lean/prompts.rs:663)
 
 ````text
-Work only in this allocated worktree, within the task goal and user constraints. Do not commit; the runtime records changes. Resolve technical blockers autonomously; use plan revision when the task goal or dependencies need to change.
+Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Resolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.
 ````
 
-[OPTIONS_BINDING](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:1197)
+[OPTIONS_BINDING](src/lean/prompts.rs:1270) · emitowane tylko gdy `changes_code() && has_options_prerequisite(task)`.
 
 ````text
-Implement the selected_approach input for this task. It is a reviewed design decision, never permission to expand scope. Ask the orchestrator if a premise fails or a different approach is necessary; a changed selection requires fresh options and review. Never silently switch variants.
+Implement the approved selected_approach from your Options dependency within this contract. Never silently switch variants; if a premise fails or another approach is needed, ask the orchestrator with ask so options can be re-evaluated.
 ````
 
-[DELIVERY_COMMIT_MESSAGE_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:617)
+[DELIVERY_COMMIT_MESSAGE_RULES](src/lean/prompts.rs:671) · emitowane tylko dla `change_kind.has_delivery()` (Code i Artifact).
 
 ````text
-For complete, include commit_message as one specific Conventional Commits subject on one line (type: summary or type(scope): summary). Choose the type that matches your actual changes and describe the concrete result. Keep summary as the user-facing effect; commit_message is separate.
+In complete, set commit_message to one specific Conventional Commits line (`type: summary` or `type(scope): summary`) matching your actual changes, separate from summary (which describes the downstream result for dependent tasks).
 ````
 
-[WORKER_BLOCKER_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:631)
+[WORKER_PROMPT_CLOSING](src/lean/prompts.rs:685) · wariant Code i Artifact.
 
 ````text
-Use report_blocker if a concrete missing prerequisite prevents further work. Preserve progress and name the resume condition.
+Complete the goal and verify each acceptance criterion. Record decisive command output with record_evidence (or validation receipts) and cite their IDs in complete.report; do not paste source files or full logs.
 ````
 
-[WORKER_PROMPT_CLOSING](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:857)
+[WORKER_READ_ONLY_CLOSING](src/lean/prompts.rs:673) · wariant `ChangeKind::None` (Context, analiza, Code Review).
 
 ````text
-{blocker}
-Complete the assigned goal and report results and evidence with a short downstream summary. Use record_evidence for the command, exit code and decisive output; cite its ids and retain earlier ids in complete.evidence when amending a report. Use read_dependency_result with dependency=self for previous reports. Declared artifact outputs reach the reviewer; other ignored files do not. Do not paste source or full logs.
+Complete the goal and deliver results and cited evidence IDs in complete.report with a concise downstream summary. Do not paste source files or full logs.
+````
+
+[WORKER_CONTINUED_EVIDENCE](src/lean/prompts.rs:679) · dopisywane do zamknięcia tylko po round 1.
+
+````text
+Read your earlier report with read_dependency_result(dependency="self") if needed, and retain still-valid evidence IDs in complete.evidence.
 ````
 
 
@@ -1178,38 +1183,32 @@ Complete the assigned goal and report results and evidence with a short downstre
 
 `worker:<task>`
 
-Pozostałe gałęzie wspólnego promptu. Context i analiza bez zmian mają odrębne reguły. Artefakt dostaje listę dozwolonych plików. Raportowe zadanie ze ścieżki Code Review dostaje reguły przeglądu tylko do odczytu. Rodzaje research, analysis, dependencies, architecture i test_design uruchomione jako zadania planu korzystają z tych gałęzi.
+Pozostałe gałęzie wspólnego promptu. Fałszywa claim „throwaway checkout” zniknęła: zadania `ChangeKind::None` nie dostają worktree i działają na drzewie sesji albo głównym drzewie użytkownika, więc reguły Context/analizy/Code Review stawiają twardą granicę read-only (pliki tymczasowe wyłącznie w scratch dir). Artefakt prowadzi wyłącznie zadeklarowane pliki `outputs` — zdanie o dostarczaniu tylko zadeklarowanych artefaktów przeniosło się z globalnego zamknięcia do `ARTIFACT_DELIVERY_RULES`. Code Review dostaje pełny kontrakt raportu (werdykt, priorytetyzowane potwierdzone findings z severity/file:line/wyzwalaczem/wpływem/dowodem/naprawą, luki pokrycia, brak uwag to poprawny wynik). `REPORT_COMMIT_MESSAGE_RULES` zniknęło: schemat `complete` dla `ChangeKind::None` nie ma pola `commit_message` (naprawa schematu w `mcp/tools.rs::scoped_tool_list`), a zamknięcie read-only to `WORKER_READ_ONLY_CLOSING`. Rodzaje research, analysis, dependencies, architecture i test_design uruchomione jako zadania planu korzystają z tych gałęzi.
 
-[worker.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/worker.rs:128) · [templates.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/templates.rs:150)
+[worker.rs](src/lean/tasks/prompts/worker.rs:140) · [templates.rs](src/lean/tasks/templates.rs:150) · [tools.rs](src/lean/mcp/tools.rs:160)
 
-[CONTEXT_WORKER_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:613)
+[CONTEXT_WORKER_RULES](src/lean/prompts.rs:667)
 
 ````text
-You work in a throwaway checkout that is discarded and never merged. Map what the tasks that depend on it need; name what was not inspected rather than enumerating every path or claim in the project. Do not edit tracked files. You may run commands there that measure or inspect the project, such as the repository's own checkers and diagnostics, a build of them, or scripts that count lines; read a script before you run it. Record each command and the part of its output you rely on in the report, so the reviewer can verify it.
+Read-only context task: do not modify, create, delete, or commit project files (put any temporary files in your scratch dir). Map what dependent tasks need and explicitly name what was not inspected instead of enumerating the whole repository. You may run read-only inspection or diagnostic commands (read any repository script before running it) and record decisive command outputs with record_evidence. If required scope or inputs are missing, ask the orchestrator with ask or call report_blocker with the resume condition.
 ````
 
-[ANALYSIS_WORKER_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:615)
+[ANALYSIS_WORKER_RULES](src/lean/prompts.rs:669)
 
 ````text
-Deliver the analysis in your report; inspect files and run checks as needed. Incidental checkout changes are not delivered by this task.
+Read-only analysis task: do not modify, create, delete, or commit project files. Inspect relevant files and run read-only checks as needed; deliver findings, cited locations, and evidence IDs in complete.report. If required inputs or decisions are missing, ask the orchestrator with ask or call report_blocker with the resume condition.
 ````
 
-[ARTIFACT_DELIVERY_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:859)
+[ARTIFACT_DELIVERY_RULES](src/lean/prompts.rs:938)
 
 ````text
-Deliver only these artifact files: {}. Do not modify code, tests or configuration. Failing checks in the inspected project are evidence to report, not an instruction to repair it.
+Deliver only these declared artifact files: {}. Do not modify code, tests, or configuration. Only declared artifact outputs reach the reviewer; other ignored files do not. Failing checks in the inspected project are evidence to report, not an instruction to repair it. If required inputs or decisions are missing, ask the orchestrator with ask or call report_blocker with the resume condition.
 ````
 
-[READ_ONLY_CODE_REVIEW_WORKER_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:607)
+[READ_ONLY_CODE_REVIEW_WORKER_RULES](src/lean/prompts.rs:661)
 
 ````text
-This is a read-only code-review task. Inspect the declared target and surrounding call paths; do not modify, create, delete or commit project files, and do not repair findings. Review correctness, regressions, architecture, maintainability, tests, security and performance where relevant. Independently challenge candidate findings against source and suitable checks; consolidate duplicates and exclude unsupported allegations. Report only checks actually run.
-````
-
-[REPORT_COMMIT_MESSAGE_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:619)
-
-````text
-For non-delivery work, commit_message may be empty.
+Read-only code-review task: inspect the declared target and surrounding call paths; do not modify, create, delete, or commit project files, and do not repair findings. Review correctness, regressions, architecture, maintainability, tests, security, and performance where relevant. Independently verify each candidate finding against source and read-only checks; merge duplicates and drop unsupported claims. In complete.report state: reviewed scope, overall verdict, prioritized confirmed findings (severity, file:line, trigger, impact, evidence, remediation), unresolved questions, checks actually run with outcomes, and coverage gaps (no confirmed findings is valid). If the target is unavailable or ambiguous, ask the orchestrator with ask or call report_blocker with the resume condition.
 ````
 
 
@@ -1219,17 +1218,23 @@ For non-delivery work, commit_message may be empty.
 
 `worker:<options-task>`
 
-Runtime generuje kontrakt Options i przekazuje kontrakt właściciela. Wynikiem jest select, który później zasila zmianę kodu. Reviewer używa osobnego wariantu SELECTION_REVIEW z P23.
+Runtime generuje kontrakt Options i przekazuje kontrakt właściciela w `Inputs and evidence` (inline lub przez `read_turn_input`, jeśli offloadowany). Wynikiem jest `select` — zadania Options nie mają narzędzia `complete`, pól `commit_message`, artefaktów ani komend walidacyjnych (spójność z P30: `scoped_tools` wystawia im wyłącznie `select`, `report_blocker`, `ask`, `wait_for_answer`). `OPTIONS_GOAL` opisuje właściciela jako „owner task {subject}" i nie każe już scrapować kontraktu przez `read_task_contract`. Poprzednie brzmienie celu (`PRIOR_OPTIONS_GOAL`, obok `LEGACY_OPTIONS_GOAL`) zostało dodane do dopasowania kompatybilności w `normalize_options_presentation`, więc zatwierdzone zadania Options nie są unieważniane samą zmianą tekstu. Reviewer używa osobnego wariantu SELECTION_REVIEW z P23.
 
-[agents.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/agents.rs:320) · [worker.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/worker.rs:128)
+[agents.rs](src/lean/tasks/agents.rs:320) · [agents.rs](src/lean/tasks/agents.rs:361) · [worker.rs](src/lean/tasks/prompts/worker.rs:165)
 
-[OPTIONS_TASK_TITLE](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:794)
+[OPTIONS_TASK_TITLE](src/lean/prompts.rs:855)
 
 ````text
 Options for {}
 ````
 
-[OPTIONS_GOAL](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:796)
+[OPTIONS_GOAL](src/lean/prompts.rs:857)
+
+````text
+Choose the best feasible approach for unresolved choices in owner task {subject}. Use the supplied owner contract (read it via read_turn_input if offloaded; its action verbs describe the writer, not this task). Compare 1–4 genuinely distinct feasible variants (limited to open_decisions when declared), exclude variants that violate requirements, and ground trade-offs in source and retained evidence. Explain if only one variant is feasible.
+````
+
+[PRIOR_OPTIONS_GOAL](src/lean/prompts.rs:858) · wyłącznie dopasowanie kompatybilności dla zapisanych planów.
 
 ````text
 Choose the best available approach. Compare up to four feasible variants for unresolved choices in the dependent writer’s contract. Keep established decisions and exclude variants that violate requirements. Support trade-offs and the selection with source and retained evidence; explain if only one is feasible. Work read-only without running validation commands. Submit select with the choice, rationale and a brief user-language summary.
@@ -1237,16 +1242,28 @@ Choose the best available approach. Compare up to four feasible variants for unr
 Dependent writer contract: {subject}. Read the owner’s objective and criteria with read_task_contract; these describe the writer’s work.
 ````
 
-[OPTIONS_WORKER_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:611)
+[OPTIONS_WORKER_RULES](src/lean/prompts.rs:665)
 
 ````text
-This options task shares its owner's writer worktree. Treat the checkout as read-only: inspect files and diffs, but do not modify, create, delete or commit project files. When the owner's contract declares open_decisions, limit the comparison to those choices. Follow the decisions and constraints stated in the task and owner's contract unless new evidence changes them. Deliver the selection in your report.
+Read-only options task in the owner's shared worktree: inspect files and diffs, but do not modify, create, delete, or commit project files, and do not run builds, tests, or other validation commands. If a missing constraint or contradiction prevents a supported selection, ask the orchestrator with ask or call report_blocker with the resume condition.
 ````
 
-[TOOL_SELECT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:774)
+[OPTIONS_PROMPT_CLOSING](src/lean/prompts.rs:675) · zastępuje przeciekające zamknięcia `commit_message`/artefaktów dla zadań Options.
 
 ````text
-Options tasks only: rank 1–4 feasible alternatives and name the decisive criterion. Justify a single feasible option or a selection below first place. Keep the rationale consistent with the recorded ranking. This ends your turn. {RETRY}
+End with select: alternatives (1–4), selected, ranking, decisive_criterion (and ranking_override if selected is not first), technical rationale, and a brief user_summary in the user's language without internal IDs. Do not paste source files or full logs.
+````
+
+[OPTIONS_CONTINUED_EVIDENCE](src/lean/prompts.rs:681) · dopisywane po round 1.
+
+````text
+Read your earlier report with read_dependency_result(dependency="self") if needed, and retain still-valid evidence IDs in the select result's evidence.
+````
+
+[TOOL_SELECT](src/lean/prompts.rs:837) · skrócone; prefiks „Options tasks only:" zniknął, bo `scoped_tools` wystawia `select` wyłącznie zadaniom Options.
+
+````text
+Rank 1–4 feasible alternatives, name the decisive criterion, and submit the selected approach with rationale and user_summary. Justify a single feasible option or a selection below first place. This ends your turn. {RETRY}
 ````
 
 
@@ -1256,58 +1273,58 @@ Options tasks only: rank 1–4 feasible alternatives and name the decisive crite
 
 `worker:<gate>`
 
-Runtime układa kontrakty sześciu bramek według wybranego zespołu. Cztery bramki naprawcze korzystają ze ścieżki zmian kodu, a Security Audit i Performance Audit z raportowej ścieżki workerów. Poniżej są dokładne cele generowane dla każdej bramki. Reviewer nakłada reguły odpowiednie dla jej rodzaju i ścieżki dostawy.
+Runtime układa kontrakty sześciu bramek według wybranego zespołu. Cztery bramki naprawcze korzystają ze ścieżki zmian kodu (odziedziczają reguły P15), a Security Audit i Performance Audit z raportowej, read-only ścieżki workerów (odziedziczają P16). Cele bramek opisują teraz zakres jako „combined upstream changes" z minimalną naprawą w granicach bramki (bramki naprawcze) albo audyt bez zmian, w którym brak uwag jest poprawnym wynikiem (bramki audytowe); obie ścieżki dostają jawną akcję `ask`/`report_blocker`. Sześć tekstów `{focus}` pozostaje bez zmian.
 
-[gates.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/agents/gates.rs:199) · [agents.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/agents.rs:87)
+[gates.rs](src/lean/tasks/agents/gates.rs:199) · [agents.rs](src/lean/tasks/agents.rs:87)
 
 **Code Quality & Structure Guardian** (`quality-refactoring`)
 
 ````text
-Required quality gate for the whole change: Behavior preserved with evidence while simplifying touched modules and removing technical debt. Report every problem found with evidence; fix only what is needed to pass the gate.
+Quality gate for the combined upstream changes: Behavior preserved with evidence while simplifying touched modules and removing technical debt. Inspect the changed files and reuse or run the required checks. Report every defect found with location and evidence; fix only what is needed within this gate's scope to pass, without expanding requirements or altering unrelated modules. If a fix requires a scope or behavior decision, ask the orchestrator with ask; if a required check environment is unavailable, call report_blocker.
 ````
 
 **Static Analysis & Linter Gate** (`static-analyzer`)
 
 ````text
-Required quality gate for the whole change: Zero compiler or linter warnings and strict adherence to project formatting and rules. Report every problem found with evidence; fix only what is needed to pass the gate.
+Quality gate for the combined upstream changes: Zero compiler or linter warnings and strict adherence to project formatting and rules. Inspect the changed files and reuse or run the required checks. Report every defect found with location and evidence; fix only what is needed within this gate's scope to pass, without expanding requirements or altering unrelated modules. If a fix requires a scope or behavior decision, ask the orchestrator with ask; if a required check environment is unavailable, call report_blocker.
 ````
 
 **Regression & Edge-Case Review** (`review-testing`)
 
 ````text
-Required quality gate for the whole change: Real code paths and edge cases exercised by automated tests with green runs observed. Report every problem found with evidence; fix only what is needed to pass the gate.
+Quality gate for the combined upstream changes: Real code paths and edge cases exercised by automated tests with green runs observed. Inspect the changed files and reuse or run the required checks. Report every defect found with location and evidence; fix only what is needed within this gate's scope to pass, without expanding requirements or altering unrelated modules. If a fix requires a scope or behavior decision, ask the orchestrator with ask; if a required check environment is unavailable, call report_blocker.
 ````
 
 **Security Audit** (`security-auditor`)
 
 ````text
-Required audit of the whole change: Changed code paths examined for injection, unsafe input handling, secrets, privilege and trust-boundary problems. Read the changed code and report every problem found with file, line and evidence, ranked by severity; change nothing.
+Read-only audit of the combined upstream changes: Changed code paths examined for injection, unsafe input handling, secrets, privilege and trust-boundary problems. Inspect the changed code paths and surrounding call sites; do not modify, create, delete, or commit files. Report every confirmed issue ranked by severity with file:line, trigger, impact, and evidence, plus inspected scope and any coverage gaps (no findings is valid). If required context or access is missing, ask the orchestrator with ask or call report_blocker.
 ````
 
 **Performance Audit** (`performance-auditor`)
 
 ````text
-Required audit of the whole change: Changed code paths examined for needless work, quadratic behavior, blocking calls and memory growth. Read the changed code and report every problem found with file, line and evidence, ranked by severity; change nothing.
+Read-only audit of the combined upstream changes: Changed code paths examined for needless work, quadratic behavior, blocking calls and memory growth. Inspect the changed code paths and surrounding call sites; do not modify, create, delete, or commit files. Report every confirmed issue ranked by severity with file:line, trigger, impact, and evidence, plus inspected scope and any coverage gaps (no findings is valid). If required context or access is missing, ask the orchestrator with ask or call report_blocker.
 ````
 
 **End-to-End Integration & Requirements Gate** (`integration-gate`)
 
 ````text
-Required quality gate for the whole change: Combined changes build cleanly, pass all checks, and satisfy every user requirement. Report every problem found with evidence; fix only what is needed to pass the gate.
+Quality gate for the combined upstream changes: Combined changes build cleanly, pass all checks, and satisfy every user requirement. Inspect the changed files and reuse or run the required checks. Report every defect found with location and evidence; fix only what is needed within this gate's scope to pass, without expanding requirements or altering unrelated modules. If a fix requires a scope or behavior decision, ask the orchestrator with ask; if a required check environment is unavailable, call report_blocker.
 ````
 
 Składniki szablonu
 
-[QUALITY_GATE_GOAL](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:801)
+[QUALITY_GATE_GOAL](src/lean/prompts.rs:865)
 
 ````text
-Required quality gate for the whole change: {focus}. Report every problem found with evidence; fix only what is needed to pass the gate.
+Quality gate for the combined upstream changes: {focus}. Inspect the changed files and reuse or run the required checks. Report every defect found with location and evidence; fix only what is needed within this gate's scope to pass, without expanding requirements or altering unrelated modules. If a fix requires a scope or behavior decision, ask the orchestrator with ask; if a required check environment is unavailable, call report_blocker.
 ````
 
-[AUDIT_GATE_GOAL](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:798)
+[AUDIT_GATE_GOAL](src/lean/prompts.rs:860)
 
 ````text
-Required audit of the whole change: {focus}. Read the changed code and report every problem found with file, line and evidence, ranked by severity; change nothing.
+Read-only audit of the combined upstream changes: {focus}. Inspect the changed code paths and surrounding call sites; do not modify, create, delete, or commit files. Report every confirmed issue ranked by severity with file:line, trigger, impact, and evidence, plus inspected scope and any coverage gaps (no findings is valid). If required context or access is missing, ask the orchestrator with ask or call report_blocker.
 ````
 
 
@@ -1317,23 +1334,25 @@ Required audit of the whole change: {focus}. Read the changed code and report ev
 
 `worker:<task>`
 
-Zadanie kind=delivery dostaje dodatkową instrukcję podsumowania dostawy, kontroli i pozostałych problemów. Korzysta z kontraktu zadania i z raportów poprzedników. Przy No Quality Gates istnieje też generowany węzeł konsolidujący dostawę, realizowany standardowym workerem integracyjnym.
+Zadanie `kind=delivery` dostaje dodatkową instrukcję podsumowania dostawy, kontroli i pozostałych problemów. Korzysta z kontraktu zadania i z raportów poprzedników; bloki reguł składają się teraz z jawnymi separatorami akapitów (`push_paragraph` w `tasks/prompts/worker.rs`). `DELIVERY_WORKER_RULES` ma opis neutralny językowo („avoid verbose test output flags" zamiast flagi `--nocapture` z jednego ekosystemu) i jawnie zabrania cichej naprawy kodu: nieudane lub niewykonalne finalne sprawdzenie raportowane jest jako otwarte zobowiązanie albo przez `ask`/`report_blocker`.
 
-[worker.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/worker.rs:177) · [templates.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/templates.rs:156)
+**Uwaga o węźle `no-quality-gates`:** generowany węzeł `final-integration` (`integration_batch: true`) nie uruchamia zwykłej tury workera — wykonuje się deterministycznie w runtime przez `run_batch_integration()` (`core/task/execution/task_execution.rs:156`), a agent naprawczy (P21) startuje dopiero przy realnym konflikcie Git. Jego `INTEGRATION_TASK_GOAL` i `INTEGRATION_ACCEPTANCE_CRITERION` pełnią w grafie rolę kontraktu dla Plan Reviewera i Audytora.
 
-[DELIVERY_WORKER_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:628)
+[worker.rs](src/lean/tasks/prompts/worker.rs:177) · [templates.rs](src/lean/tasks/templates.rs:156) · [task_execution.rs](src/lean/core/task/execution/task_execution.rs:156)
+
+[DELIVERY_WORKER_RULES](src/lean/prompts.rs:683)
 
 ````text
-After integration, map each required check to its validation receipt for the final tree and the observed target or total. Reuse a compatible same-tree receipt. A full run covers a narrower check when its retained output proves the target ran and passed under the same conditions. Run distinct scopes separately, including required ignored tests. Use --nocapture only when diagnosing a failure. Identify usage, limitations and open obligations.
+After integration, map each required check to its validation receipt for the final tree and state the observed target or test total. Reuse compatible same-tree receipts (a broader run covers a narrower check only when its retained output proves that target ran and passed under the same conditions). Run distinct scopes separately, including required ignored tests; avoid verbose test output flags unless diagnosing a failure. Report usage, limitations, and open obligations. Do not repair code silently: if a required check fails or cannot run on the final tree, report it as an open obligation or use ask / report_blocker.
 ````
 
-[INTEGRATION_TASK_GOAL](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:667)
+[INTEGRATION_TASK_GOAL](src/lean/prompts.rs:727) · bez zmian; tekst kontraktu węzła `integration_batch`.
 
 ````text
 Integrate every accepted code change from this plan on the branch, resolving actual conflicts through the existing repair flow and reporting failures.
 ````
 
-[INTEGRATION_ACCEPTANCE_CRITERION](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:662)
+[INTEGRATION_ACCEPTANCE_CRITERION](src/lean/prompts.rs:722) · bez zmian.
 
 ````text
 All accepted code changes from this plan are integrated on the branch
@@ -1346,84 +1365,52 @@ All accepted code changes from this plan are integrated on the branch
 
 `worker:<task>`
 
-Pierwsza runda używa promptu bez kontynuacji. Pierwsza runda po wznowieniu wskazuje przerwę lub otwarte findings. Następne rundy dostają treść po odrzuceniu. Handoff dokłada położenie worktree, wcześniejsze raporty, chronione zmiany, wyniki i stan po przerwie. Handoff trafia także do reviewera zadania.
+Pierwsza runda używa promptu bez kontynuacji: `round_handoff_prompt` komponuje się warunkowo — puste pola są pomijane, nie ma już formatowania Debug (`{:?}`) ani duplikacji ścieżki `Worktree:`/`Checkout:`, a przy czystej rundzie 1 cała sekcja `## Continuation` znika. Po wznowieniu worker dostaje `INTERRUPTED_WORKER_CONTINUATION` albo `REVIEWED_WORKER_CONTINUATION`; po odrzuceniu `WORKER_FOLLOWUP` (wariant `complete`) albo `OPTIONS_WORKER_FOLLOWUP` (wariant `select`, dobierany po `kind` zadania). `UNRESOLVED_FINDINGS_REFERENCE` i `WORKER_RESULT_TOOL_RULES` zniknęły (stopka narzędzi kończących żyje w P30). `HANDOFF_PROTECTION` nie sugeruje już, że worker integruje ani naprawia. Handoff trafia także do reviewera zadania.
 
-[worker.rs](/Users/sebastian/workspace/antislop/src/lean/core/task/execution/task_execution/worker.rs:512) · [requirements.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/requirements.rs:87)
+[worker.rs](src/lean/core/task/execution/task_execution/worker.rs:512) · [requirements.rs](src/lean/tasks/prompts/requirements.rs:86)
 
-[INTERRUPTED_WORKER_CONTINUATION](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:622)
-
-````text
-Your work on this task was interrupted. Check the current state of the files, finish the task and give your complete report.
-````
-
-[REVIEWED_WORKER_CONTINUATION](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:860)
+[INTERRUPTED_WORKER_CONTINUATION](src/lean/prompts.rs:677)
 
 ````text
-The task was resumed. Your reviewer's open findings:
-{}
-
-Check the current state of the files, address them and give your complete updated report.
+Your previous turn on this task was interrupted. Inspect the current state of the checkout and handoff below, finish the remaining work within the contract, and submit your final result.
 ````
 
-[WORKER_FOLLOWUP](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:863)
+[REVIEWED_WORKER_CONTINUATION](src/lean/prompts.rs:687)
 
 ````text
-Your reviewer found problems:
-{}
-
-Address them and give your complete updated report: for each finding what you changed and the evidence, without restating the task or pasting file contents. {}
+Task resumed with open reviewer findings (see Continuation below). Inspect the current files, resolve each finding within the contract, and submit your updated result. If a finding requires a scope or contract change, ask the orchestrator with ask.
 ````
 
-[UNRESOLVED_FINDINGS_REFERENCE](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:625)
+[WORKER_FOLLOWUP](src/lean/prompts.rs:689) · wariant `complete`.
 
 ````text
-See unresolved findings in the current round handoff.
+Address the open reviewer findings in Continuation below and submit an updated complete result: for each finding, state the fix or resolution and its evidence ID, without restating the task or pasting file contents. If a finding conflicts with the contract or requires a scope change, ask the orchestrator with ask.
 ````
 
-[WORKER_RESULT_TOOL_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:629)
+[OPTIONS_WORKER_FOLLOWUP](src/lean/prompts.rs:691) · wariant `select` dla zadań `WorkKind::Options`.
 
 ````text
-End with complete (select for viable options), or report_blocker when a concrete prerequisite prevents completion.
+Address the open reviewer findings in Continuation below and submit an updated select result consistent with the actual files and constraints. If a finding conflicts with the owner contract, ask the orchestrator with ask.
 ````
 
-[ROUND_HANDOFF_PROMPT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:828)
+[ROUND_HANDOFF_HEADER](src/lean/prompts.rs:902) · nagłówek bloku; pozostałe części (interrupted, report, findings, commits, files, inspect, interruptions, comments, protection) są emitowane tylko przy niepustych polach, a czysta runda 1 nie produkuje bloku w ogóle.
 
 ````text
-Round handoff
-Worktree: {}
-Round: {}
-Delivery: {:?}
-Interrupted before a report: {}
-{}
-Previous reviewer findings: {}
-Base commit: {:?}
-Latest result commit: {:?}
-Files changed in earlier rounds: {}
-Inspect current files and the delivery diff. Reassess earlier results after input changes.
-{}
+Round handoff (round {})
 ````
 
-[PREVIOUS_WORKER_REPORT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:829)
+[PREVIOUS_WORKER_REPORT](src/lean/prompts.rs:910) · emitowane tylko gdy istnieje zakończony raport.
 
 ````text
 Previous worker report: read_dependency_result dependency=self, round={round}; use report_history.result_ref for historical inputs.
 ````
 
-[HANDOFF_PROTECTION](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:830)
+[HANDOFF_PROTECTION](src/lean/prompts.rs:911) · emitowane tylko przy chronionych ścieżkach.
 
 ````text
-Changes already present in the primary working tree at {}:
+Protected uncommitted paths in the primary working tree ({}):
 {}
-Preserve these changes when integrating. Work only in the allocated worktree; never edit the primary tree during repair. These paths do not prohibit task changes inside your own worktree.
-````
-
-[HANDOFF_TAIL](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:831)
-
-````text
-Previous round interruptions (fresh session continues from files and the report):
-{}
-Current open comments:
-{}{}
+Work only in your allocated worktree; never edit the primary working tree. You may still edit matching paths inside your own worktree if required by your contract.
 ````
 
 

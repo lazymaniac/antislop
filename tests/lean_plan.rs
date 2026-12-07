@@ -205,7 +205,7 @@ elif "You review" in prompt:
     session = "reviewer"
     approved = "Task: Storage" not in prompt or "fixed report" in prompt
     answer = verdict(approved, [] if approved else [{"severity": "high", "issue": "wrong claim", "where": "src/a.rs:1"}])
-elif "Your reviewer found problems" in prompt:
+elif "Address the open reviewer findings" in prompt:
     session, answer = "worker", "fixed report"
 elif "updated report" in prompt:
     session, answer = "reviewer", verdict(True, [])

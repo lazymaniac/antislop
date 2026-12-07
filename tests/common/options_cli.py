@@ -37,7 +37,7 @@ else:
     if worker:
         if task.endswith('-options') or task == 'shared':
             answer = settings['report']
-        elif ('Deliver the analysis in your report;' in prompt or 'Do not edit tracked files.' in prompt
+        elif ('Read-only analysis task:' in prompt or 'Read-only context task:' in prompt
               or any(t['id'] == task and t['change_kind'] == 'none' for t in settings['plan']['tasks'])):
             answer = 'Inspected files read-only.'
         else:

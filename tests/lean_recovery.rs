@@ -304,15 +304,13 @@ fn after_a_login_resuming_finishes_the_plan_in_fresh_round_sessions() {
     );
     let resumed = arguments.last().unwrap();
     assert!(resumed.contains("Task: Fail"), "{resumed}");
-    assert!(resumed.contains("Round: 2"), "{resumed}");
+    assert!(resumed.contains("(round 2)"), "{resumed}");
     assert!(
-        resumed.contains("Interrupted before a report: true"),
+        resumed.contains("Interrupted before a report: yes"),
         "{resumed}"
     );
-    assert!(
-        resumed.contains("No completed worker report is available"),
-        "{resumed}"
-    );
+    // An interrupted turn without a completed report has no report line at all.
+    assert!(!resumed.contains("Previous worker report:"), "{resumed}");
 }
 
 #[test]

@@ -25,8 +25,12 @@ fn historical_result_inputs_page_exact_unapproved_reports_for_workers_reviewers_
     writer.result_inputs = serde_json::from_value(json!([input])).unwrap();
     let mut specs = tasks::with_options(vec![writer]);
     assert_eq!(specs[0].result_inputs, specs[1].result_inputs);
-    let prefix = specs[0]
-        .goal
+    // The legacy embedded presentation predates the current goal wording.
+    let prior = format!(
+        crate::lean::prompts::template!(PRIOR_OPTIONS_GOAL),
+        subject = specs[1].id
+    );
+    let prefix = prior
         .split_once("\n\nDependent writer contract:")
         .unwrap()
         .0;
@@ -98,7 +102,7 @@ fn historical_result_inputs_page_exact_unapproved_reports_for_workers_reviewers_
                     )
                     .unwrap();
                 let text = own["text"].as_str().unwrap();
-                assert!(text.contains("read_task_contract"));
+                assert!(text.contains("read_turn_input"));
                 assert!(!text.contains("owner_contract"));
                 let owner = core
                     .agent_tool(

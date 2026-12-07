@@ -179,11 +179,15 @@ pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
     if let Some(task) = &state.contract
         && !task.change_kind.has_delivery()
         && let Some(complete) = list.iter_mut().find(|tool| tool["name"] == "complete")
-        && let Some(required) = complete["inputSchema"]["required"].as_array_mut()
     {
-        // A task without delivery never commits; its schema must not force
-        // the agent to pass an empty commit message.
-        required.retain(|entry| entry != "commit_message");
+        // A task without delivery never commits; its schema must neither
+        // offer nor force a commit message.
+        if let Some(required) = complete["inputSchema"]["required"].as_array_mut() {
+            required.retain(|entry| entry != "commit_message");
+        }
+        if let Some(properties) = complete["inputSchema"]["properties"].as_object_mut() {
+            properties.remove("commit_message");
+        }
     }
     if let Some(task) = &state.contract
         && let Some(review) = list.iter_mut().find(|tool| tool["name"] == "review")

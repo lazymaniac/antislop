@@ -5,7 +5,6 @@ fn handoff_with_findings_repeats_neither_report_nor_task() {
     let mut handoff = crate::lean::rounds::RoundHandoff {
         round: 2,
         change_kind: crate::lean::tasks::ChangeKind::Code,
-        worktree: "/wt".into(),
         report: Some((1, "PREVIOUS REPORT BODY".into())),
         verdict: Some(serde_json::json!({"approved":false,"findings":[{"id":"f1"}]})),
         files: vec!["src/a.rs".into()],
@@ -368,7 +367,7 @@ fn worker_continuations_keep_current_findings_first_and_the_full_goal_once() {
         if let Some(finding) = continuation {
             assert!(prompt.find(finding).unwrap() < goal_pos);
         }
-        assert!(prompt.find("DEPENDENCY HISTORY").unwrap() < prompt.find("For complete,").unwrap());
+        assert!(prompt.find("DEPENDENCY HISTORY").unwrap() < prompt.find("In complete,").unwrap());
         assert_eq!(obligations(&task)[0].1, format!("The goal is met: {goal}"));
     }
 }
