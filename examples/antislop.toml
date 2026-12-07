@@ -66,7 +66,7 @@ effort = "high"
 
 # Pi alternatives: uncomment these tables and route existing executor/reviewer
 # entries to pi_direct or pi_unsloth. Keep all required routing tables below.
-# See README.md, "Pi and Unsloth", for setup and the current preflight refusal.
+# See docs/pi-and-local-models.md for setup and the current preflight refusal.
 # [providers.pi]
 # binary = "pi"
 #
