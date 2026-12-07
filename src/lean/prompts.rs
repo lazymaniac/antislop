@@ -11,15 +11,25 @@ pub(crate) const PLANNER_QUESTION_LABEL: &str = "Planner question";
 
 pub(crate) const PLANNING_PREREQUISITES_LABEL: &str = "Prerequisite report references";
 
-pub(crate) const PLANNING_RESEARCH_REPORT: &str = "Map the current behavior to the affected entry points, paths, symbols, tests and fixtures. For each material finding, name the proposed change that touches it and the observable effect. Cite verified locations and flag unknowns that block a planning decision.";
+pub(crate) const SCOPE_AND_SOURCES_LABEL: &str = "Scope and sources";
 
-pub(crate) const PLANNING_ANALYSIS_REPORT: &str = "Trace each affected requirement through relevant states and transitions. Prioritize failure modes and say what triggers them, what behavior must be preserved, and how a test could distinguish success from failure. For each unresolved behavior, recommend an explicit choice and state its consequences and trade-offs.";
+pub(crate) const PLANNING_RESEARCH_REPORT: &str = "Goal: establish verified current behavior for the confirmed scope.\nOutput: map relevant entry points, file paths, symbols, tests, and fixtures with exact cited locations; state what each finding constrains for the plan and list unknowns that block planning decisions.";
 
-pub(crate) const PLANNING_DEPENDENCIES_REPORT: &str = "Build on the Research findings by reference. For each affected dependency, identify the producer or interface, its consumers (including tests and fixtures), the change that affects them, and the compile-time or behavioral consequence. Identify migrations that must land together and any gaps that cannot be resolved within the confirmed scope.";
+pub(crate) const PLANNING_ANALYSIS_REPORT: &str = "Goal: analyze requirement impact across states, invariants, and failure modes.\nOutput: for each affected requirement, trace relevant states and transitions; prioritize failure modes (trigger, behavior to preserve, observable pass/fail check); for unresolved behavior, recommend one choice with trade-offs and state whether the Planner or user must decide.";
 
-pub(crate) const PLANNING_ARCHITECTURE_REPORT: &str = "Use the Analysis and Dependencies findings to recommend interfaces, ownership, and decisions with trade-offs. For each proposed transition, state what compiles or behaves differently, what callers, tests or fixtures must move with it, and any compatibility bridge required until the next transition. Flag any interim failure explicitly and reconcile it with the proposed verification claims.";
+pub(crate) const PLANNING_DEPENDENCIES_REPORT: &str = "Goal: map affected producers, interfaces, consumers, and coupling constraints from Research.\nInputs: read the prerequisite Research report completely with read_planning_result (follow cursor until complete=true).\nOutput: for each affected dependency, cite the producer/interface, its consumers (including tests and fixtures), the affecting change, and compile-time or behavioral impact; list coupled updates that must land together and gaps outside the confirmed scope.";
 
-pub(crate) const PLANNING_TEST_DESIGN_REPORT: &str = "Map each acceptance criterion to an observable scenario, a named test or fixture (existing or proposed), the first proposed transition that changes or breaks it, and the exact verification command. Include applicable failure cases and test-only callers that must compile during intermediate transitions. Where no transition can be identified, state what sequencing decision is needed.";
+pub(crate) const PLANNING_ARCHITECTURE_REPORT: &str = "Goal: define interfaces, ownership, and transition order from Analysis and Dependencies.\nInputs: read the prerequisite Analysis and Dependencies reports completely with read_planning_result (follow cursor until complete=true).\nOutput: recommend interfaces, ownership, and design decisions with trade-offs; for each transition, state compile/behavior changes, callers/tests/fixtures that must move with it, any interim compatibility bridge, and any temporary failure reconciled with verification claims.";
+
+pub(crate) const PLANNING_TEST_DESIGN_REPORT: &str = "Goal: map every acceptance criterion to concrete verification scenarios and commands from Analysis and Architecture.\nInputs: read the prerequisite Analysis and Architecture reports completely with read_planning_result (follow cursor until complete=true).\nOutput: for each acceptance criterion, map criterion -> observable scenario (including failure cases) -> named existing or proposed test/fixture -> first affected transition -> exact verification command; list test-only callers that must stay compilable across intermediate transitions.";
+
+/// Exactly one of these regime lenses is injected per consultation, matching
+/// the active rigor team; the catalogue is never emitted.
+pub(crate) const REGIME_LENS_CODE_CHANGE: &str = "Regime focus: code-changing delivery; identify affected code paths, transitions, and verification commands.";
+
+pub(crate) const REGIME_LENS_CODE_REVIEW: &str = "Regime focus: read-only code review; no code changes, migrations, or compatibility bridges—focus on exact review target, risk surfaces, and read-only checks.";
+
+pub(crate) const REGIME_LENS_REPORT_DELIVERY: &str = "Regime focus: report or artifact delivery without project code edits; focus on sources, evidence, structure, and verification of claims.";
 
 // agent_tools/validations.rs
 pub(crate) const VALIDATION_HISTORY_GUIDANCE: &str = "Historical index only. Call prepare_validation with the same spec to establish whether it applies to your current files. Read raw output with read_evidence.";
@@ -512,8 +522,7 @@ pub(crate) const FEATURE_ARCHITECTURE_FOCUS: &str =
 
 pub(crate) const FEATURE_TEST_DESIGN_TITLE: &str = "Feature Test Design";
 
-pub(crate) const FEATURE_TEST_DESIGN_FOCUS: &str =
-    "Define observable acceptance scenarios, edge cases and failure checks from impact analysis";
+pub(crate) const FEATURE_TEST_DESIGN_FOCUS: &str = "Define observable acceptance scenarios, edge cases and failure checks from impact analysis and architecture";
 
 pub(crate) const FEATURE_DELIVERY_TITLE: &str = "Feature Delivery";
 
@@ -709,8 +718,8 @@ macro_rules! template {
     (TEAM_CATALOG_ENTRY) => { "- {}" };
     (RISK_CHECK) => { "{problem} How to check: {detect}" };
     // agent_tools/planning.rs
-    (PLANNING_PREREQUISITE_REPORTS) => { "Read prerequisite reports with read_planning_result, continuing pages until complete.\n{references}" };
-    (RUN_PLANNING_CONSULTATION) => { "PLANNING CONSULTATION: {}. Inspect the project read-only, read the listed scope sources and cite locations. Return observations, proposals, constraints and unresolved questions with implications for the plan. Report checks you actually ran. Name each unknown that blocks a planning decision and the decision the planner must make. Finish with finish_turn.\n{}\n{}\n{}\n{}\n{}" };
+    (PLANNING_PREREQUISITE_REPORTS) => { "Prerequisite reports (read every page with read_planning_result until complete=true):\n{references}" };
+    (RUN_PLANNING_CONSULTATION) => { "PLANNING CONSULTATION: {}. Active rigor: {}.\nInspect the project read-only; do not modify files. Decisions belong to the Planner (or the user for scope changes).\n{}\n{}\nMissing input or ambiguity: do not guess silently; finish with finish_turn listing the missing item (exact path, reference, or error), what you verified, and the decision or input the Planner needs.\nFinish with finish_turn. Report only read-only checks you actually ran, if any.\n{}" };
     // agent_tools/validations.rs
     (VALIDATION_EVIDENCE) => { "Command: {}\nDirectory: {}\nScope: {}\nEnvironment: {}\nSource tree: {:?}\nExit code: {exit_code}\nReported problems: {problem}\n\n{output}" };
     // core/integration/conflicts/repair.rs

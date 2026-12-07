@@ -29,6 +29,85 @@ fn prerequisites(kind: WorkKind) -> &'static [WorkKind] {
     }
 }
 
+fn report_requirements(kind: WorkKind) -> Result<&'static str> {
+    Ok(match kind {
+        WorkKind::Research => prompts::PLANNING_RESEARCH_REPORT,
+        WorkKind::Analysis => prompts::PLANNING_ANALYSIS_REPORT,
+        WorkKind::Dependencies => prompts::PLANNING_DEPENDENCIES_REPORT,
+        WorkKind::Architecture => prompts::PLANNING_ARCHITECTURE_REPORT,
+        WorkKind::TestDesign => prompts::PLANNING_TEST_DESIGN_REPORT,
+        _ => {
+            return Err(Error::Invalid(
+                "unsupported planning consultation kind".into(),
+            ));
+        }
+    })
+}
+
+/// Exactly one lens for the active rigor team; the catalogue is never emitted.
+fn regime_lens(team: tasks::Team) -> &'static str {
+    match team {
+        tasks::Team::CodeReview => prompts::REGIME_LENS_CODE_REVIEW,
+        tasks::Team::Research | tasks::Team::Document => prompts::REGIME_LENS_REPORT_DELIVERY,
+        _ => prompts::REGIME_LENS_CODE_CHANGE,
+    }
+}
+
+/// Assembles one consultation prompt: the shared skeleton, the per-kind
+/// goal/output, the single active regime lens, and only non-empty input
+/// blocks in the fixed order (requirements, scope, question, prerequisites).
+fn consultation_prompt(
+    inputs: &mut turn_inputs::TurnInputs,
+    kind: WorkKind,
+    team: tasks::Team,
+    requirements: &str,
+    scope: &str,
+    question: Option<&str>,
+    prerequisite_inputs: &[Value],
+) -> Result<String> {
+    let blocks: Vec<String> = [
+        (!requirements.trim().is_empty()).then(|| {
+            inputs.block(
+                prompts::CONFIRMED_REQUIREMENTS_LABEL,
+                requirements,
+                ReadFor::Reference,
+            )
+        }),
+        (!scope.trim().is_empty())
+            .then(|| inputs.block(prompts::SCOPE_AND_SOURCES_LABEL, scope, ReadFor::Reference)),
+        question
+            .filter(|question| !question.trim().is_empty())
+            .map(|question| {
+                inputs.block(
+                    prompts::PLANNER_QUESTION_LABEL,
+                    question,
+                    ReadFor::Reference,
+                )
+            }),
+        (!prerequisite_inputs.is_empty()).then(|| {
+            format!(
+                prompts::template!(PLANNING_PREREQUISITE_REPORTS),
+                references = crate::lean::prompt_context::untrusted(
+                    prompts::PLANNING_PREREQUISITES_LABEL,
+                    &crate::lean::prompt_context::markdown(&prerequisite_inputs)
+                )
+            )
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|block| !block.is_empty())
+    .collect();
+    Ok(format!(
+        prompts::template!(RUN_PLANNING_CONSULTATION),
+        tasks::work_kind_name(kind),
+        team.name(),
+        report_requirements(kind)?,
+        regime_lens(team),
+        blocks.join("\n\n")
+    ))
+}
+
 /// The runtime runs the consultation DAG in waves; every wave's members may
 /// run in parallel because their prerequisites finished in earlier waves.
 fn planning_waves() -> [&'static [WorkKind]; 4] {
@@ -434,46 +513,23 @@ impl Core {
             add_dirs: vec![],
             upto_message,
         };
-        let report_requirements = match kind {
-            WorkKind::Research => prompts::PLANNING_RESEARCH_REPORT,
-            WorkKind::Analysis => prompts::PLANNING_ANALYSIS_REPORT,
-            WorkKind::Dependencies => prompts::PLANNING_DEPENDENCIES_REPORT,
-            WorkKind::Architecture => prompts::PLANNING_ARCHITECTURE_REPORT,
-            WorkKind::TestDesign => prompts::PLANNING_TEST_DESIGN_REPORT,
-            _ => {
-                return Err(Error::Invalid(
-                    "unsupported planning consultation kind".into(),
-                ));
-            }
-        };
-        let prerequisite_reports = if inputs.is_empty() {
-            String::new()
-        } else {
-            format!(
-                prompts::template!(PLANNING_PREREQUISITE_REPORTS),
-                references = crate::lean::prompt_context::untrusted(
-                    prompts::PLANNING_PREREQUISITES_LABEL,
-                    &crate::lean::prompt_context::markdown(&inputs)
+        let team = self.store.team(conversation)?;
+        let answer = self.turn(setup, cancel, |_, turn_inputs| {
+            consultation_prompt(
+                turn_inputs,
+                kind,
+                team,
+                &requirements,
+                &scope,
+                question,
+                inputs,
+            )
+            .unwrap_or_else(|error| {
+                format!(
+                    "Planning consultation {} is not supported: {error}",
+                    tasks::work_kind_name(kind)
                 )
-            )
-        };
-        let answer = self.turn(setup, cancel, |_, inputs| {
-            format!(
-                prompts::template!(RUN_PLANNING_CONSULTATION),
-                tasks::work_kind_name(kind),
-                report_requirements,
-                inputs.block(
-                    prompts::CONFIRMED_REQUIREMENTS_LABEL,
-                    &requirements,
-                    ReadFor::Reference
-                ),
-                inputs.block("Scope and sources", &scope, ReadFor::Reference),
-                crate::lean::prompt_context::untrusted(
-                    prompts::PLANNER_QUESTION_LABEL,
-                    question.unwrap_or_default(),
-                ),
-                prerequisite_reports,
-            )
+            })
         })?;
         if answer.is_none() {
             let error = self
@@ -641,6 +697,165 @@ fn prepared_with_report(core: &Core, conversation: &str, report: &str) -> Vec<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn planning_consultation_prompts_match_role_inputs_and_active_regime() {
+        // Every consultation P08-P12 carries goal, output, the read-only
+        // boundary, the decision owner and the explicit missing-input action.
+        for kind in planning_kinds() {
+            let name = tasks::work_kind_name(kind);
+            let mut inputs = turn_inputs::TurnInputs::embedded();
+            let prompt = consultation_prompt(
+                &mut inputs,
+                kind,
+                tasks::Team::Feature,
+                "Preserve drafts",
+                "",
+                None,
+                &[],
+            )
+            .unwrap();
+            assert!(prompt.contains("Goal:"), "{name}: {prompt}");
+            assert!(prompt.contains("Output:"), "{name}: {prompt}");
+            assert!(prompt.contains("Active rigor: feature"), "{name}");
+            assert!(
+                prompt.contains("Inspect the project read-only; do not modify files."),
+                "{name}"
+            );
+            assert!(
+                prompt.contains("Decisions belong to the Planner (or the user for scope changes)."),
+                "{name}"
+            );
+            assert!(
+                prompt.contains(
+                    "Missing input or ambiguity: do not guess silently; finish with finish_turn"
+                ),
+                "{name}"
+            );
+            assert!(
+                prompt.contains("Report only read-only checks you actually ran, if any."),
+                "{name}"
+            );
+            // Empty scope and planner question blocks are skipped, and no
+            // coordinator execution rules leak into a consultant prompt.
+            assert!(!prompt.contains(prompts::SCOPE_AND_SOURCES_LABEL), "{name}");
+            assert!(!prompt.contains(prompts::PLANNER_QUESTION_LABEL), "{name}");
+            assert!(!prompt.contains("Route file changes"), "{name}");
+            // Exactly one regime lens, the active one, never a catalogue.
+            assert_eq!(prompt.matches("Regime focus:").count(), 1, "{name}");
+            assert!(prompt.contains(prompts::REGIME_LENS_CODE_CHANGE), "{name}");
+            assert!(
+                !prompt.contains(prompts::REGIME_LENS_CODE_REVIEW)
+                    && !prompt.contains(prompts::REGIME_LENS_REPORT_DELIVERY),
+                "{name}"
+            );
+        }
+        // P10-P12 require the prerequisite reports read to completion.
+        for (kind, expected) in [
+            (WorkKind::Dependencies, "Research"),
+            (WorkKind::Architecture, "Analysis and Dependencies"),
+            (WorkKind::TestDesign, "Analysis and Architecture"),
+        ] {
+            let name = tasks::work_kind_name(kind);
+            let mut inputs = turn_inputs::TurnInputs::embedded();
+            let prompt = consultation_prompt(
+                &mut inputs,
+                kind,
+                tasks::Team::Feature,
+                "Preserve drafts",
+                "",
+                None,
+                &[],
+            )
+            .unwrap();
+            assert!(
+                prompt.contains(&format!("prerequisite {expected} report"))
+                    || prompt.contains(&format!("prerequisite {expected} reports")),
+                "{name}: {prompt}"
+            );
+            assert!(
+                prompt.contains("read_planning_result (follow cursor until complete=true)"),
+                "{name}"
+            );
+        }
+        // Non-empty blocks appear in the fixed order.
+        let mut inputs = turn_inputs::TurnInputs::embedded();
+        let prompt = consultation_prompt(
+            &mut inputs,
+            WorkKind::Architecture,
+            tasks::Team::CodeReview,
+            "Preserve drafts",
+            "docs/architecture.md",
+            Some("Where do the gates land?"),
+            &[json!({"kind":"analysis","reference":"planning:a"})],
+        )
+        .unwrap();
+        let positions: Vec<usize> = [
+            prompts::CONFIRMED_REQUIREMENTS_LABEL,
+            prompts::SCOPE_AND_SOURCES_LABEL,
+            prompts::PLANNER_QUESTION_LABEL,
+            prompts::PLANNING_PREREQUISITES_LABEL,
+        ]
+        .into_iter()
+        .map(|label| {
+            prompt
+                .find(label)
+                .unwrap_or_else(|| panic!("{label} missing"))
+        })
+        .collect();
+        assert!(
+            positions.windows(2).all(|pair| pair[0] < pair[1]),
+            "{positions:?}"
+        );
+        // The active regime injects only its own lens for each team.
+        for (team, lens) in [
+            (tasks::Team::SmallChange, prompts::REGIME_LENS_CODE_CHANGE),
+            (tasks::Team::Feature, prompts::REGIME_LENS_CODE_CHANGE),
+            (tasks::Team::Refactoring, prompts::REGIME_LENS_CODE_CHANGE),
+            (tasks::Team::SecurityFix, prompts::REGIME_LENS_CODE_CHANGE),
+            (
+                tasks::Team::NoQualityGates,
+                prompts::REGIME_LENS_CODE_CHANGE,
+            ),
+            (tasks::Team::CodeReview, prompts::REGIME_LENS_CODE_REVIEW),
+            (tasks::Team::Research, prompts::REGIME_LENS_REPORT_DELIVERY),
+            (tasks::Team::Document, prompts::REGIME_LENS_REPORT_DELIVERY),
+        ] {
+            let mut inputs = turn_inputs::TurnInputs::embedded();
+            let prompt =
+                consultation_prompt(&mut inputs, WorkKind::Research, team, "Req", "", None, &[])
+                    .unwrap();
+            assert_eq!(prompt.matches("Regime focus:").count(), 1, "{team:?}");
+            assert!(prompt.contains(lens), "{team:?}: {prompt}");
+            for other in [
+                prompts::REGIME_LENS_CODE_CHANGE,
+                prompts::REGIME_LENS_CODE_REVIEW,
+                prompts::REGIME_LENS_REPORT_DELIVERY,
+            ] {
+                if other != lens {
+                    assert!(!prompt.contains(other), "{team:?}: {prompt}");
+                }
+            }
+            assert!(
+                prompt.contains(&format!("Active rigor: {}.", team.name())),
+                "{team:?}"
+            );
+        }
+        // An unsupported kind is rejected instead of guessing a prompt.
+        let mut inputs = turn_inputs::TurnInputs::embedded();
+        assert!(
+            consultation_prompt(
+                &mut inputs,
+                WorkKind::Delivery,
+                tasks::Team::Feature,
+                "",
+                "",
+                None,
+                &[]
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn serial_planning_indexes_five_large_reports_and_reuses_them_for_corrections() {
