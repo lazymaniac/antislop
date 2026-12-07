@@ -29,33 +29,81 @@ fn render_plan_review(
     plan: &[TaskContract],
     initial: bool,
 ) -> String {
-    let mut prompt = if initial {
+    // Section order is fixed: context -> checks -> conditional rules ->
+    // output format last.
+    if initial {
         format!(
             prompts::template!(PLAN_REVIEW_PROMPT),
-            request,
-            contracts,
-            PLAN_CHECKS,
-            REVIEW_FORMAT,
             project = project,
-            OUTSIDE = OUTSIDE,
-            GENERATED_NODES = GENERATED_NODES
+            request = request,
+            plan = contracts,
+            checks = plan_checks(plan),
+            generated_nodes = generated_nodes_section(plan),
+            extra_rules = extra_review_rules(plan),
+            review_format = prompts::PLAN_REVIEW_FORMAT,
         )
     } else {
         format!(
             prompts::template!(PLAN_REVIEW_FOLLOWUP),
-            if request.is_empty() {
+            new_messages = if request.is_empty() {
                 String::new()
             } else {
                 format!(prompts::template!(NEW_USER_MESSAGES), request)
             },
-            contracts,
-            PLAN_CHECKS,
-            REVIEW_FORMAT,
-            GENERATED_NODES = GENERATED_NODES
+            plan = contracts,
+            // Generated-node rules were explained on the first review; a
+            // re-review does not repeat them.
+            generated_nodes = String::new(),
+            extra_rules = extra_review_rules(plan),
+            review_format = prompts::PLAN_REVIEW_FORMAT,
         )
-    };
-    append_plan_review_rules(&mut prompt, plan);
-    prompt
+    }
+}
+
+/// The explicit checks list plus the code-transition rule, emitted only for
+/// plans that actually change code.
+fn plan_checks(plan: &[TaskContract]) -> String {
+    let mut checks = String::from(prompts::PLAN_CHECKS);
+    if plan
+        .iter()
+        .any(|task| task.change_kind() == ChangeKind::Code)
+    {
+        checks.push_str(prompts::CODE_TRANSITION_PLAN_CHECKS);
+    }
+    checks
+}
+
+/// Generated-node rules, shown only when the plan actually contains
+/// runtime-generated nodes; code-review plans have none, so the section is
+/// skipped for them.
+fn generated_nodes_section(plan: &[TaskContract]) -> String {
+    if !plan
+        .iter()
+        .any(|task| task.options_for.is_some() || task.quality_gate || task.integration_batch)
+    {
+        return String::new();
+    }
+    let mut section = String::from(prompts::GENERATED_NODES);
+    if plan.iter().any(|task| task.integration_batch) {
+        section.push_str(prompts::NO_QUALITY_GATES_NODE_NOTE);
+    }
+    section
+}
+
+/// Conditional rules active for this plan: reading rules only when the plan
+/// cites planning reports, review-graph safeguards only for code-review plans.
+fn extra_review_rules(plan: &[TaskContract]) -> String {
+    let mut rules = String::new();
+    if plan.iter().any(|task| !task.planning_inputs.is_empty()) {
+        rules.push_str(prompts::PREPARATION_REVIEW_RULES);
+    }
+    if plan
+        .iter()
+        .any(crate::lean::tasks::is_report_only_review_task)
+    {
+        rules.push_str(prompts::CODE_REVIEW_PLAN_RULES);
+    }
+    rules
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -98,16 +146,20 @@ pub(crate) fn render_revision_delta(
         &crate::lean::prompt_context::markdown(&current),
         ReadFor::Reference,
     );
-    let contracts = format!(
-        "{}\n{changes}\n{earlier}\n{candidate}\nRead the exact contracts and original sources for any requirement the change can affect. Inspect removed generated dependencies in the complete graph index.\nApproved tasks kept: {}. Approved tasks being reassessed: {}.\n{reason}",
-        crate::lean::prompt_context::untrusted(
+    let body = format!(
+        prompts::template!(PLAN_REVISION_DELTA_BODY),
+        graph = crate::lean::prompt_context::untrusted(
             "Complete candidate task graph",
             &crate::lean::prompt_context::markdown(&graph)
         ),
-        listed(approved.kept),
-        listed(approved.redone),
+        changes = changes,
+        earlier = earlier,
+        candidate = candidate,
+        kept = listed(approved.kept),
+        redone = listed(approved.redone),
+        revision_context = reason,
     );
-    render_plan_review(project, &request, &contracts, plan, initial)
+    render_revision_prompt(project, &request, &body, plan, initial)
 }
 
 fn contract_changes(baseline: &[Value], current: &[Value]) -> Vec<Value> {
@@ -171,19 +223,6 @@ fn criterion_delta_omits_unchanged_contract_material() {
     assert!(!serialized.contains("retain goal") && !serialized.contains("retained proof"));
 }
 
-fn append_plan_review_rules(prompt: &mut String, plan: &[TaskContract]) {
-    prompt.push_str("\n\n");
-    prompt.push_str(prompts::PREPARATION_REVIEW_RULES);
-    if plan
-        .iter()
-        .any(crate::lean::tasks::is_report_only_review_task)
-    {
-        prompt.push_str(prompts::CODE_REVIEW_PLAN_RULES);
-    }
-}
-
-const PLAN_CHECKS: &str = prompts::PLAN_CHECKS;
-
 /// The plan as the reviewer reads it: compact JSON. Tasks the runtime adds
 /// itself (options, quality gates) are listed without their standard goals;
 /// the reviewer checks that they exist, not their boilerplate.
@@ -244,9 +283,6 @@ fn plan_entry(task: &TaskContract) -> Value {
     })
 }
 
-/// Said wherever a reviewer reads a plan: generated nodes are the runtime's, not the planner's.
-const GENERATED_NODES: &str = prompts::GENERATED_NODES;
-
 /// Review of a plan revision. A resumed reviewer has the plan already; either
 /// way the earlier contracts are repeated only for tasks the revision changed
 /// or removed, not for the whole plan.
@@ -289,6 +325,8 @@ pub(crate) fn render_revision_review(
     initial: bool,
     inputs: &mut TurnInputs,
 ) -> String {
+    let request = inputs.block(prompts::REQUEST_LABEL, request, ReadFor::Review);
+    let contracts = plan_text(plan, inputs);
     let current: Vec<Value> = plan
         .iter()
         .filter_map(|task| serde_json::to_value(task).ok())
@@ -297,23 +335,24 @@ pub(crate) fn render_revision_review(
         .iter()
         .filter(|spec| !current.contains(spec))
         .collect();
-    let head = render_candidate_review(project, request, plan, initial, inputs);
-    format!(
-        prompts::template!(PLAN_REVISION_REVIEW_PROMPT),
-        plan.iter()
+    let body = format!(
+        prompts::template!(PLAN_REVISION_SCOPE_BODY),
+        ids = plan
+            .iter()
             .map(|task| task.id.as_str())
             .collect::<Vec<_>>()
             .join(", "),
-        inputs.block(
+        earlier = inputs.block(
             prompts::EARLIER_CONTRACTS_LABEL,
             &crate::lean::prompt_context::markdown(&previous),
             ReadFor::Review,
         ),
-        listed(approved.kept),
-        listed(approved.redone),
-        head = head,
-        reason = reason
-    )
+        kept = listed(approved.kept),
+        redone = listed(approved.redone),
+        revision_context = reason,
+    );
+    let plan_slot = format!("{contracts}\n\n{body}");
+    render_revision_prompt(project, &request, &plan_slot, plan, initial)
 }
 
 fn listed(ids: &[String]) -> String {
@@ -322,6 +361,48 @@ fn listed(ids: &[String]) -> String {
     } else {
         ids.join(", ")
     }
+}
+
+/// Unified layout for both revision variants (delta and scope): the variant
+/// body replaces the plan slot, checks and rules follow, and the output
+/// format is always last.
+fn render_revision_prompt(
+    project: &str,
+    request: &str,
+    plan_slot: &str,
+    plan: &[TaskContract],
+    initial: bool,
+) -> String {
+    let opening = if initial {
+        format!(
+            prompts::template!(PLAN_REVISION_OPENING),
+            project = project,
+            request = request,
+        )
+    } else {
+        format!(
+            prompts::template!(PLAN_REVISION_RESUMED_OPENING),
+            new_messages = if request.is_empty() {
+                String::new()
+            } else {
+                format!(prompts::template!(NEW_USER_MESSAGES), request)
+            },
+        )
+    };
+    format!(
+        prompts::template!(PLAN_REVISION_REVIEW_PROMPT),
+        opening = opening,
+        plan = plan_slot,
+        checks = plan_checks(plan),
+        generated_nodes = if initial {
+            generated_nodes_section(plan)
+        } else {
+            String::new()
+        },
+        extra_rules = extra_review_rules(plan),
+        revision_rules = prompts::PLAN_REVISION_REVIEW_RULES,
+        review_format = prompts::PLAN_REVIEW_FORMAT,
+    )
 }
 
 pub fn plan_rejected(findings: &[Value]) -> String {

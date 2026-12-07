@@ -1144,7 +1144,7 @@ def cover(answer):
     data = json.loads(body.split("```")[0])
     data["coverage"] = {task: {"status":"ok", "note":"checked"} for task in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
-if "You review a plan" in prompt or "new plan:" in prompt or "next plan:" in prompt:
+if "independent plan reviewer" in prompt or "Updated plan:" in prompt or "next plan:" in prompt:
     answer = "```verdict\n{\"approved\":true,\"findings\":[]}\n```"
 else:
     answer = "Assessment complete.\n```verdict\n{\"approved\":true,\"findings\":[]}\n```"

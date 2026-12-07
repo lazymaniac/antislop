@@ -50,7 +50,7 @@ def cover(answer):
     data = json.loads(body.split("```")[0])
     data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
-REVIEW = ("You review a plan", "new plan:", "You audit", "next plan:")
+REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "You audit", "next plan:")
 if any(marker in prompt for marker in REVIEW):
     session = "reviewer"
     answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```"
@@ -153,7 +153,7 @@ def cover(answer):
     data = json.loads(body.split("```")[0])
     data["coverage"] = {{i: {{"status": "ok", "note": "checked"}} for i in ids}}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
-REVIEW = ("You review a plan", "new plan:", "You audit", "next plan:")
+REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "You audit", "next plan:")
 if any(marker in prompt for marker in REVIEW):
     session = "reviewer"
     answer = "```verdict\n{{\"approved\": true, \"findings\": []}}\n```"
@@ -1077,7 +1077,7 @@ fn an_approved_writer_lands_in_the_project_without_a_commit() {
         )
         .replace(
             "session = \"reviewer\"",
-            "session = \"reviewer\"\n    if \"You review a plan\" not in prompt and \"You audit\" not in prompt:\n        assert open(\".antislop/worker-cache\").read() == \"prepared environment\"",
+            "session = \"reviewer\"\n    if \"independent plan reviewer\" not in prompt and \"You audit\" not in prompt:\n        assert open(\".antislop/worker-cache\").read() == \"prepared environment\"",
         );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
@@ -1105,7 +1105,7 @@ fn an_approved_writer_lands_in_the_project_without_a_commit() {
         .collect();
     let reviewer = |call: &&Value| {
         let args = call["args"].to_string();
-        args.contains("You review a plan") || args.contains("You audit")
+        args.contains("independent plan reviewer") || args.contains("You audit")
     };
     // Plan review reads the original project; final audit reads the integrated result.
     let reviews: Vec<_> = calls.iter().filter(reviewer).collect();
@@ -1156,7 +1156,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
         &format!("primary.write(\"user draft\\n\")\n        with open({:?}, \"w\") as unrelated:\n            unrelated.write(\"concurrent README\\n\")", project.join("README")),
     ).replace(
         "session = \"reviewer\"",
-        "session = \"reviewer\"\n    if \"You review a plan\" not in prompt and \"You audit\" not in prompt:\n        assert open(os.path.join(session_dir, \"hello.txt\")).read() == \"user draft\\n\", \"unreviewed repair touched session tree\"",
+        "session = \"reviewer\"\n    if \"independent plan reviewer\" not in prompt and \"You audit\" not in prompt:\n        assert open(os.path.join(session_dir, \"hello.txt\")).read() == \"user draft\\n\", \"unreviewed repair touched session tree\"",
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();

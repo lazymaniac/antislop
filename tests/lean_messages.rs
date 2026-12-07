@@ -61,7 +61,7 @@ def message(to, kind, text):
     let agy = write(
         "agy",
         format!(
-            "{header}\nreview = any(m in prompt for m in (\"You review a plan\", \"You audit\", \"You review\", \"The new plan:\"))\n\
+            "{header}\nreview = any(m in prompt for m in (\"independent plan reviewer\", \"You audit\", \"You review\", \"Updated plan:\", \"Updated candidate revision:\"))\n\
              session = \"reviewer\" if review else \"worker-\" + str(abs(hash(prompt.split(\"Task id: \")[-1][:3])))\n\
              if review:\n    answer = verdict(True)\nelse:\n{agent}\n\
              print(json.dumps({{\"event\": \"init\", \"conversation_id\": session}}))\n\
@@ -512,7 +512,7 @@ fn plan_review_does_not_require_a_context_scout_for_code_changes() {
     let core = open(
         dir.path(),
         WRITING_PLAN,
-        "    answer = verdict(True) if \"You review a plan\" in prompt else 'unused'",
+        "    answer = verdict(True) if \"independent plan reviewer\" in prompt else 'unused'",
     );
     let conversation = support::fixture_conversation(&core, &dir.path().join("project"))
         .unwrap()
@@ -525,13 +525,13 @@ fn plan_review_does_not_require_a_context_scout_for_code_changes() {
     core.send(&conversation, "change a.rs").unwrap();
     wait_until("plan reviewer started", || {
         std::fs::read_to_string(dir.path().join("prompts.jsonl"))
-            .is_ok_and(|log| log.contains("You review a plan"))
+            .is_ok_and(|log| log.contains("independent plan reviewer"))
     });
     core.cancel(&conversation);
     wait_until("graph inspection cancelled", || core.is_idle(&conversation));
     let review = prompts(dir.path())
         .into_iter()
-        .find(|(_, prompt)| prompt.contains("You review a plan"))
+        .find(|(_, prompt)| prompt.contains("independent plan reviewer"))
         .expect("the plan was reviewed")
         .1;
     assert!(!review.contains("context scout"), "{review}");
@@ -909,8 +909,8 @@ fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_t
     std::fs::write(
         &binary,
         script.replace(
-            "\"You review a plan\", \"You audit\", \"You review\"",
-            "\"You review a plan\", \"You audit\"",
+            "\"independent plan reviewer\", \"You audit\", \"You review\"",
+            "\"independent plan reviewer\", \"You audit\"",
         ),
     )
     .unwrap();

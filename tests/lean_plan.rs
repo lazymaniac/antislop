@@ -197,7 +197,7 @@ def cover(answer):
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 def verdict(approved, findings):
     return "ok\n```verdict\n" + json.dumps({"approved": approved, "findings": findings}) + "\n```"
-REVIEW = ("You review a plan", "new plan:", "You audit", "next plan:")
+REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "You audit", "next plan:")
 if any(marker in prompt for marker in REVIEW):
     session = "reviewer"
     answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```"
@@ -496,7 +496,7 @@ fn calls(dir: &Path) -> Vec<(String, String)> {
 }
 
 fn is_session_reviewer(args: &str) -> bool {
-    args.contains("You review a plan") || args.contains("You audit")
+    args.contains("independent plan reviewer") || args.contains("You audit")
 }
 
 fn is_task_reviewer(args: &str) -> bool {

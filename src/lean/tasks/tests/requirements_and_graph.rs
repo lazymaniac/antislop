@@ -60,9 +60,28 @@ fn plan_review_is_compact_and_lists_runtime_tasks_without_their_goals() {
     // Review independence does not restrict CLI access.
     assert!(!prompt.contains("Follow repository instructions and the CLI's permissions."));
     assert!(!prompt.contains("never by execution or edits"));
-    assert!(prompt.contains("coverage of the confirmed scope"));
-    assert!(prompt.contains("distinct outcomes need independently checkable owners"));
-    assert!(prompt.contains("needed to perform it without reading planning reports"));
+    // Independent-reviewer framing and the read-only boundary.
+    assert!(prompt.contains("You are the independent plan reviewer"));
+    assert!(prompt.contains("do not modify project files"));
+    // The payload arrives once, inside the reference-data wrapper.
+    assert!(!prompt.contains("<<<"));
+    // Explicit checks, including the code-transition rule for change_kind=code.
+    assert!(prompt.contains("Scope coverage: every requirement"));
+    assert!(prompt.contains("distinct outcomes have independently checkable owners"));
+    assert!(prompt.contains("reject with a high finding naming the missing input"));
+    assert!(prompt.contains("Intermediate code states"));
+    // The dedicated evidence contract closes the prompt.
+    assert!(prompt.contains("End with `review`"));
+    assert!(prompt.trim_end().ends_with("Return `[]` when approved."));
+    // Planning-report reading rules appear only when planning_inputs exist.
+    assert!(!prompt.contains("read_planning_result"));
+    let mut prepared = contract(serde_json::json!({
+        "id":"prepared","title":"Prepared","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"PREPARED GOAL","change_kind": "none", "kind":"implementation"
+    }));
+    prepared.planning_inputs = vec!["prerequisite-report".into()];
+    let with_reports = plan_review_prompt("/p", "request", std::slice::from_ref(&prepared));
+    assert!(with_reports.contains("read_planning_result"));
+    assert!(with_reports.contains("Cited planning reports"));
 }
 
 #[test]
@@ -74,19 +93,26 @@ fn plan_review_options_guidance_excludes_quality_gates() {
         "id":"static-analyzer","title":"Static analyzer","goal":"Run static analysis","change_kind":"code","kind":"static_analysis",
         "reviewer":{"summary":"Check analysis"}}));
     gate.quality_gate = true;
-    let plan = [writer, gate];
+    let plan = [writer.clone(), gate];
 
-    for prompt in [
-        plan_review_prompt("/p", "request", &plan),
-        plan_review_followup("", &plan),
+    let prompt = plan_review_prompt("/p", "request", &plan);
+    for expected in [
+        "Runtime-generated nodes",
+        "added_by_runtime: true",
+        "eligible non-gate code tasks",
+        "never for quality gates",
+        "Verify dependency order across generated and authored nodes",
+        "a `selected_approach` no task produces",
     ] {
-        assert!(prompt.contains("eligible non-gate code-changing tasks"));
-        assert!(prompt.contains("added_by_runtime: true"));
-        assert!(prompt.contains("Verify the resulting dependency order"));
-        assert!(prompt.contains("quality gates do not receive options"));
-        assert!(prompt.contains("do not require selected_approach"));
-        assert!(!prompt.contains("generates options for code-changing tasks"));
+        assert!(prompt.contains(expected), "{expected}");
     }
+    // The re-review keeps its own framing but does not repeat the rules.
+    let followup = plan_review_followup("", &plan);
+    assert!(followup.contains("Re-verify the updated plan independently"));
+    assert!(!followup.contains("Runtime-generated nodes"));
+    // Plans without generated nodes skip the section entirely.
+    let plain = plan_review_prompt("/p", "request", std::slice::from_ref(&writer));
+    assert!(!plain.contains("Runtime-generated nodes"));
 }
 
 #[test]
@@ -102,43 +128,28 @@ fn no_quality_gates_plan_checks_preserve_rigor_through_initial_and_revision_revi
         plan.iter()
             .all(|task| !task.quality_gate && task.options_for.is_none())
     );
+    let none = || ApprovedWork {
+        kept: &[],
+        redone: &[],
+    };
     for prompt in [
         plan_review_prompt("/p", "request", &plan),
-        plan_review_followup("", &plan),
-        plan_revision_review_prompt(
-            "/p",
-            "request",
-            &plan,
-            &[],
-            ApprovedWork {
-                kept: &[],
-                redone: &[],
-            },
-            "revision",
-            true,
-        ),
-        plan_revision_review_prompt(
-            "/p",
-            "request",
-            &plan,
-            &[],
-            ApprovedWork {
-                kept: &[],
-                redone: &[],
-            },
-            "revision",
-            false,
-        ),
+        plan_revision_review_prompt("/p", "request", &plan, &[], none(), "revision", true),
     ] {
-        assert!(
-            prompt
-                .contains("no-quality-gates final integration node depends on all code producers")
-        );
-        assert!(prompt.contains("it does not run quality checks"));
+        assert!(prompt.contains(
+            "The `integration_batch: true` node is the no-quality-gates final integration task"
+        ));
+        assert!(prompt.contains("depends on all code producers"));
+        assert!(prompt.contains("does not run quality checks"));
         assert!(prompt.contains("integration_batch: true"));
-        assert!(
-            prompt.contains("preserve approved work") || prompt.contains("Preserve approved work")
-        );
+        assert!(prompt.contains("approved work is preserved"));
+    }
+    // Re-review and resumed revision do not repeat the generated-node rules.
+    for prompt in [
+        plan_review_followup("", &plan),
+        plan_revision_review_prompt("/p", "request", &plan, &[], none(), "revision", false),
+    ] {
+        assert!(!prompt.contains("Runtime-generated nodes"));
     }
 }
 
@@ -154,11 +165,21 @@ fn selected_code_review_plan_review_reinforces_scope_and_no_write_graph() {
         plan_review_followup("", std::slice::from_ref(&task)),
     ] {
         assert!(prompt.contains("CODE-REVIEW PLAN SAFEGUARDS"));
-        assert!(prompt.contains("coverage of the confirmed scope"));
-        assert!(prompt.contains("same scope"));
-        assert!(prompt.contains("Reject implementation, refactoring, options"));
-        assert!(prompt.contains("A review with no findings is valid"));
+        assert!(
+            prompt.contains(
+                "reject with a high finding requiring scope clarification before planning"
+            )
+        );
+        assert!(prompt.contains("inspects that same target"));
+        assert!(prompt.contains("Reject any code-changing, refactoring, options"));
+        assert!(prompt.contains("No confirmed findings is valid"));
+        // The graph has no generated nodes, so their rules are skipped.
+        assert!(!prompt.contains("Runtime-generated nodes"));
     }
+    let initial = plan_review_prompt("/p", "Review current changes", std::slice::from_ref(&task));
+    assert!(initial.contains("Missing inputs: you cannot ask the user directly"));
+    // A read-only graph never triggers the code-transition check.
+    assert!(!initial.contains("Intermediate code states"));
     assert!(
         !plan_review_prompt(
             "/p",
@@ -188,7 +209,7 @@ fn plan_revision_review_repeats_earlier_contracts_only_for_changed_tasks() {
     let first = plan_revision_review_prompt("/p", "", &plan, &baseline, none(), "reason", true);
     assert!(first.contains("OLD GOAL") && first.contains("NEW GOAL"));
     assert_eq!(first.matches("UNCHANGED GOAL").count(), 1);
-    assert!(first.contains("You review a plan"));
+    assert!(first.contains("You are the independent plan reviewer"));
     let manifest = first
         .lines()
         .find_map(|line| line.strip_prefix("Complete candidate task IDs: "))
@@ -208,9 +229,14 @@ fn plan_revision_review_repeats_earlier_contracts_only_for_changed_tasks() {
         false,
     );
     assert!(resumed.contains("Approved tasks kept: a."));
-    assert!(resumed.contains("Approved tasks being reassessed") && resumed.ends_with(": b."));
-    assert!(!resumed.contains("You review a plan"));
-    assert!(resumed.contains("Reason: reason"));
+    assert!(resumed.contains("Approved tasks being reassessed: b."));
+    assert!(!resumed.contains("You are the independent plan reviewer"));
+    assert!(resumed.contains("REVISION REVIEW CHECKS"));
+    // Both variants share the unified layout and end with the evidence contract.
+    for prompt in [&first, &resumed] {
+        assert!(prompt.contains("End with `review`"));
+        assert!(prompt.trim_end().ends_with("Return `[]` when approved."));
+    }
 }
 
 #[test]
@@ -294,13 +320,10 @@ fn revision_review_keeps_artifact_and_toolchain_rules_consistent_on_resume() {
             initial,
         );
         assert!(!prompt.contains("dedicated options for every writer"));
-        assert!(prompt.contains("eligible non-gate code-changing tasks"));
-        assert!(
-            prompt.contains(
-                "quality gates do not receive options and do not require selected_approach"
-            )
-        );
-        assert!(prompt.contains("planner cannot author, edit or remove them"));
+        // The plan has no generated nodes, so their rules are skipped.
+        assert!(!prompt.contains("Runtime-generated nodes"));
+        assert!(prompt.contains("REVISION REVIEW CHECKS"));
+        assert!(prompt.contains("End with `review`"));
         assert!(prompt.contains("ASDF_RUST_VERSION"));
         assert!(prompt.contains("outputs:"));
         assert!(prompt.contains("results/validation.json"));

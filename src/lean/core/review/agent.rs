@@ -146,6 +146,13 @@ fn review_plan(
     cancel: &AtomicBool,
 ) -> Result<()> {
     let specs = task_contracts(tasks)?;
+    // A manual review receives the same scope and team context as the
+    // automatic review of a proposed plan.
+    let scope_context = match plan {
+        Some(plan) => Some(core.plan_scope_context(conversation, plan)?),
+        None => None,
+    };
+    let team_guidance = core.store.team_guidance(conversation)?;
     core.review(
         conversation,
         role,
@@ -153,13 +160,22 @@ fn review_plan(
         project,
         cancel,
         |initial, request, inputs| {
-            tasks::render_candidate_review(
+            let request = match &scope_context {
+                Some(scope) => format!("{scope}\nNew messages:\n{request}"),
+                None => request.to_owned(),
+            };
+            let mut prompt = tasks::render_candidate_review(
                 &project.to_string_lossy(),
-                request,
+                &request,
                 &specs,
                 initial,
                 inputs,
-            )
+            );
+            super::super::plan::proposal::helpers::review::append_team_guidance(
+                &mut prompt,
+                team_guidance.as_ref(),
+            );
+            prompt
         },
     )?
     .map_err(Error::Invalid)?;

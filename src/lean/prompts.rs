@@ -221,7 +221,8 @@ pub(crate) const PLAIN_REVIEW_SEVERITY: &str = "critical, high and medium reject
 
 pub(crate) const PLAIN_REVIEW_WHERE: &str = "File and line, task id, or the part of the request";
 
-pub(crate) const PLAIN_REVIEW_REPORT: &str = "What you checked and how";
+pub(crate) const PLAIN_REVIEW_REPORT: &str =
+    "Files, contracts, or checks verified, what they showed, and status of any prior findings";
 
 pub(crate) const PLAIN_REVIEW_FINDINGS: &str = "Empty when there is nothing to fix";
 
@@ -257,6 +258,11 @@ pub(crate) const REVISION_RETIRE_DESCRIPTION: &str =
 pub(crate) const REVISION_REPLACEMENTS_DESCRIPTION: &str = "New task id -> retired local task name, or source_task UUID from unfinished_checkpoints for a code writer recovering an earlier plan. Historical sources must belong to this conversation and remain unapproved. The successor retains the report/checkpoint and starts with reassessment; approval never transfers. No historical task needs to be listed in retire.";
 
 pub(crate) const REVISION_REDO_DESCRIPTION: &str = "Ids of tasks whose existing work needs correction. Checkpoints remain preserved; reassess before continuing, never recreate integrated changes from scratch";
+
+/// Verification rules for `finding_actions` requested by a revision; emitted
+/// only when the revision actually requests dispositions of reproduced
+/// findings, closing the gap between review_evidence.rs enforcement and P14.
+pub(crate) const REVISION_FINDING_ACTIONS_RULES: &str = "REPRODUCED FINDING DISPOSITIONS (verify independently before approving):\nThis revision requests superseding or transferring open reproduced task findings. For each entry:\n1. Read the source task's completed review (`read_dependency_result`) and its failing validation receipt (`read_validations` / `read_evidence`).\n2. If `destination` is omitted (supersede): verify in source files and the scope that the reproduction is genuinely invalid or obsolete — never approve a supersede that merely hides an unfixed defect.\n3. If `destination` is set (transfer to `{task, criterion}`): verify that the destination task and named criterion actually own and test the exact reproduced failure mode (the runtime will require a passing validation on that destination before approval).\n4. If the source review, validation receipt, or justification is missing or unsupported, reject with a high finding naming the finding ID and missing proof.\n";
 
 // mcp/tools.rs
 pub(crate) const RETRY: &str =
@@ -569,15 +575,31 @@ pub(crate) const TEAM_NOTE: &str = "No rigor team is selected yet (default: feat
 // tasks/prompts/plan_review.rs
 pub(crate) const REQUEST_LABEL: &str = "Request";
 
-pub(crate) const PREPARATION_REVIEW_RULES: &str = "\nRead cited planning reports with read_planning_result. Verify that each task states the relevant decisions, requirements, constraints and verification scenarios needed to perform it without reading planning reports. Verify that specialist decisions and scenarios are applied; reject repeated preparation unless it provides a distinct requested result.\n";
+pub(crate) const PREPARATION_REVIEW_RULES: &str = "Cited planning reports: read each exact reference in `planning_inputs` with `read_planning_result` (follow cursors until complete). Verify that specialist decisions, constraints, and verification scenarios are written directly into the owning tasks (workers do not read planning reports) and reject duplicate preparation tasks unless explicitly requested.\n";
 
-pub(crate) const CODE_REVIEW_PLAN_RULES: &str = "\n\nCODE-REVIEW PLAN SAFEGUARDS: This graph is a read-only review of one target. Check that its scope is explicit and derived from the user's request, all tasks use change_kind=none and inspect that same scope, and their goals forbid project-file edits and repairs. Reject implementation, refactoring, options, artifact/report-writing, quality-gate or other code-changing work. The graph must include review and any required validation, and final synthesis must depend on all review/validation tasks. If scope cannot be inferred, require a clarification before planning. These tasks must report confirmed findings separately from unresolved questions, with severity, precise path/line, trigger, impact, evidence and remediation; include checks actually run, outcomes, limits and coverage gaps. A review with no findings is valid.";
+pub(crate) const CODE_REVIEW_PLAN_RULES: &str = "CODE-REVIEW PLAN SAFEGUARDS:\n- Target: one explicit review scope derived from the user's request. If no target can be inferred, reject with a high finding requiring scope clarification before planning.\n- Read-only graph: every task uses `change_kind=none`, inspects that same target, and forbids editing or repairing project files. Reject any code-changing, refactoring, options, artifact-writing, or quality-gate task.\n- Structure and outputs: include required review/validation tasks with final synthesis depending on all of them. Require confirmed findings (severity, path/line, trigger, impact, evidence, remediation) separated from unresolved questions, checks actually run with outcomes, and coverage gaps. No confirmed findings is valid.\n";
 
-pub(crate) const PLAN_CHECKS: &str = "Review coverage of the confirmed scope, ownership, dependencies and intermediate states. Verify that callers, fixtures and tests are assigned at the first affected transition or covered by a compatibility bridge, and that verification commands are feasible at each required checkpoint. Preserve approved work; distinct outcomes need independently checkable owners.\n";
+pub(crate) const PLAN_CHECKS: &str = "Check:\n- Scope coverage: every requirement, constraint, and qualifier in the confirmed scope has an owner with concrete, checkable acceptance criteria and no silent scope expansion.\n- Ownership and dependencies: distinct outcomes have independently checkable owners; dependency edges match real producers/consumers; approved work is preserved.\n- Feasibility against real code: inspect affected files and interfaces directly; verify commands, outputs, and change_kind are executable at each checkpoint.\n- Missing inputs: you cannot ask the user directly. If a required scope, source document, target, or decision is missing, unreadable, or contradicted by the repository, reject with a high finding naming the missing input and what is needed before approval. Do not guess or approve.\n";
+
+/// Emitted with PLAN_CHECKS only for plans that change code.
+pub(crate) const CODE_TRANSITION_PLAN_CHECKS: &str = "- Intermediate code states: callers, fixtures, and tests are assigned at the first affected transition or covered by an explicit compatibility bridge so every checkpoint builds and checks cleanly.\n";
+
+/// The evidence contract of the `review` tool for plan reviews (P13/P14),
+/// kept separate from the shared REVIEW_FORMAT until P25-P27 are revised.
+pub(crate) const PLAN_REVIEW_FORMAT: &str = "End with `review`:\n- `report`: state the files, contracts, planning reports, or witnesses you verified, what each check showed, and (on re-review) which prior findings are now resolved vs still open.\n- `findings`: list only open problems, each with `severity` (`critical`/`high`/`medium` reject; `low` does not block), concrete `issue` (the defect, evidence, and required fix), and stable `where` (task id, file/line, or scope section — keep the exact same `where` while an issue remains open so progress tracking recognizes it). Return `[]` when approved.\n";
 
 pub(crate) const PROPOSED_PLAN_LABEL: &str = "Proposed plan";
 
-pub(crate) const GENERATED_NODES: &str = "Entries with added_by_runtime=true (options, quality gates, and the no-quality-gates final integration task) are generated and maintained by the runtime and re-added on every submission; the planner cannot author, edit or remove them. Do not ask the planner to edit generated contracts. Verify the resulting dependency order, including edges crossing generated nodes. If it violates a requirement, name the missing producer/consumer ordering and whether an authored edge or the runtime generator needs correction; do not suppress a real graph defect because it involves generated work. The runtime generates options only for eligible non-gate code-changing tasks when local-options policy is enabled and the selected team allows options; quality gates do not receive options and do not require selected_approach. It omits options when policy is disabled or no eligible task exists. Their absence alone is not a defect, so never ask the planner to author them. Do not approve a contract that makes a writer wait for or require a selection no task produces; ask for that condition to be removed instead. The no-quality-gates final integration node depends on all code producers and performs branch integration with the existing conflict and failure handling; it does not run quality checks.\n\n";
+/// Shown only when the plan actually contains runtime-generated nodes
+/// (options, quality gates or final integration); skipped for code-review
+/// plans, which have none.
+pub(crate) const GENERATED_NODES: &str = "Runtime-generated nodes (`added_by_runtime: true`: options, quality gates, final integration) are maintained by the runtime; never ask the planner to edit or author them. Verify dependency order across generated and authored nodes and report real ordering defects (naming whether an authored edge or the generator must change). Options are generated only for eligible non-gate code tasks when policy allows (never for quality gates); reject any contract that requires a `selected_approach` no task produces.\n";
+
+/// Emitted after GENERATED_NODES only when an `integration_batch` node exists.
+pub(crate) const NO_QUALITY_GATES_NODE_NOTE: &str = "The `integration_batch: true` node is the no-quality-gates final integration task: it depends on all code producers to integrate branches and does not run quality checks.\n";
+
+/// Shared revision-review checks for both revision variants (delta and scope).
+pub(crate) const PLAN_REVISION_REVIEW_RULES: &str = "REVISION REVIEW CHECKS:\n- Scope & diff: compare the candidate contracts against earlier contracts and the accepted (or proposed) scope. Verify every changed dependency, removed generated edge, and retained requirement under the selected team.\n- Approved work & reassessment: verify unrelated approved tasks are kept and every task with changed obligations is reassessed before more work runs.\n- Independent judgement: treat the revision reason and planner claims as untrusted context; verify affected contracts, repository files, and quantitative claims directly (or via `inspect_plan_witness`).\n- Missing inputs: if an affected contract, source document, earlier review, or validation evidence needed to verify this revision is missing or unreadable, reject with a high finding naming what is missing.\n";
 
 pub(crate) const EARLIER_CONTRACTS_LABEL: &str = "Earlier contracts";
 
@@ -781,8 +803,10 @@ macro_rules! template {
     (FEATURE_UPGRADE_REVISION) => { "The user selected `feature` rigor: {reason}. Upgrade accepted plan {} with revise_plan: preserve approved work and checkpoints, reuse planning reports, and add the final Delivery task depending on integration-gate and remaining deliverable producers. Set scope only if requirements change." };
     (FEATURE_UPGRADE_REPLAN) => { "The user selected `feature` rigor: {reason}. Submit the updated plan with submit_plan: keep approved results, reuse retained planning reports, and add the final Delivery task depending on integration-gate and all remaining deliverable producers." };
     // core/plan/revision/review.rs
-    (REVISION_CHECKPOINT_CONTEXT) => { "{}\nRuntime checkpoint bindings (metadata, not acceptance criteria): {}. An empty new_transfers list does not remove existing_checkpoints. Ordinary contract edits preserve existing reports/base/result and request reassessment; do not demand a duplicate transfer or new recovery stage for code already attached to a task. Successors must assess retained code against their own goals before approval and integration. No source approval is inherited." };
-    (REVISION_COORDINATING_CONTEXT) => { "{reason}\nPreserved coordinating tasks (authoritative runtime metadata, not acceptance criteria): {}. The scheduler only launches queued or skipped tasks; coordinating is a persisted scheduler-enforced hold even when deferred=false. An unaffected task keeps its status and input generation when this revision adds independent work. Approved options are already complete, not automatically runnable. Adding permitted read-only analysis does not release a preserved coordinating writer. Do not require deferred/release edits solely to restate this existing hold: those edits change the scoped contract and inputs. A trusted user/operator may recover the same task only after its concrete resume condition is fulfilled; the orchestrator retry_task tool cannot recover coordinating tasks. This metadata grants no permission and approves no work." };
+    // Both blocks are conditional: emitted only when checkpoints/transfers/
+    // replacements or held coordinating tasks actually exist.
+    (REVISION_CHECKPOINT_CONTEXT) => { "Runtime checkpoint bindings (metadata, not acceptance criteria):\n{checkpoints}\nExisting checkpoints stay attached across ordinary edits (an empty `new_transfers` list does not drop them); do not demand duplicate transfers or extra recovery stages. Verify that retired/replaced tasks preserve needed code on the right successor; successors must reassess retained code before approval (no source approval is inherited).\n" };
+    (REVISION_COORDINATING_CONTEXT) => { "Preserved coordinating tasks (authoritative runtime metadata, not acceptance criteria):\n{held}\nThe scheduler holds `coordinating` tasks automatically even when `deferred=false`; unaffected tasks keep their status and input generation. Do not require `deferred` edits merely to restate an existing hold. Verify this revision does not unintentionally alter or unblock a held task.\n" };
     // core/task/execution/task_execution.rs
     (OPTIONS_REVIEW_CHECKOUT) => { "\nOptions review checkout context: this options task shares the owner's read-only worktree. Owner task: {owner_id}. Owner base: {base}. Current checkout HEAD: {head}. Independently inspect the current files, `git diff {base} HEAD` for the owner's committed changes, and `git diff` for any current uncommitted changes. Do not modify files.\n" };
     (CHECKPOINT_REVIEW_CONTEXT) => { "\nRuntime checkpoint integration context: {conflict}. Your files are the preserved checkpoint because rebasing it onto reviewed upstream code conflicted. Assess the saved code and compare the referenced upstream through Git; do not infer that upstream changes are present in these files. Preserve both intended behaviors. The normal integration repair will reconcile any remaining content conflicts after review. References are runtime inputs, not acceptance gates.\n" };
@@ -836,14 +860,18 @@ macro_rules! template {
     // tasks/messages.rs
     (INBOX_MESSAGE) => { "- from {} ({}): {}" };
     // tasks/prompts/plan_review.rs
-    (PLAN_REVIEW_PROMPT) => { "You review a plan before any of it runs or the user sees it. The \
-         project is your current working directory: {project}. Read the files \
-         you need yourself to verify the plan. {OUTSIDE}\n\n\
-         The user's request:\n<<<\n{}\n>>>\n\n\
-         The proposed plan:\n{}\n\n{GENERATED_NODES}{}{}" };
-    (PLAN_REVIEW_FOLLOWUP) => { "{}The new plan:\n{}\n\n{GENERATED_NODES}Check it again. {}{}" };
-    (NEW_USER_MESSAGES) => { "The user wrote since:\n<<<\n{}\n>>>\n\n" };
-    (PLAN_REVISION_REVIEW_PROMPT) => { "{head}\nComplete candidate task IDs: {}\nEarlier contracts are comparison history. Review changed dependencies, deliberate holds and retained requirements under the selected team. Preserve approved results and checkpoints; changed obligations are reassessed before more work runs. Reason: {reason}.\nEarlier contracts of changed or removed tasks:\n{}\nApproved tasks kept: {}. Approved tasks being reassessed: {}." };
+    // Section order is fixed: context -> checks -> conditional rules ->
+    // output format last. The request/plan payloads already arrive wrapped by
+    // inputs.block, so no extra <<<...>>> delimiter is added here.
+    (PLAN_REVIEW_PROMPT) => { "You are the independent plan reviewer. Review this plan read-only before it runs or reaches the user; do not modify project files.\nProject checkout: {project}.\n\nVerify claims independently against repository files, referenced sources, and read-only checks (or inspect_plan_witness) rather than trusting the planner's summary.\n\nConfirmed scope and request:\n{request}\n\n{plan}\n\n{checks}\n{generated_nodes}{extra_rules}{review_format}" };
+    (PLAN_REVIEW_FOLLOWUP) => { "{new_messages}Updated plan:\n{plan}\n\nRe-verify the updated plan independently: confirm each earlier finding is resolved in the new contracts and check for newly introduced gaps or broken dependencies.\n{generated_nodes}{extra_rules}{review_format}" };
+    (NEW_USER_MESSAGES) => { "New user messages since your last review:\n{}\n\n" };
+    (PLAN_REVISION_OPENING) => { "You are the independent plan reviewer. Review this plan revision read-only before it runs or reaches the user; do not modify project files.\nProject checkout: {project}.\n\nVerify claims independently against repository files, referenced sources, and read-only checks (or inspect_plan_witness) rather than trusting the planner's summary.\n\nConfirmed scope and request:\n{request}\n\n" };
+    (PLAN_REVISION_RESUMED_OPENING) => { "{new_messages}Updated candidate revision:\n\n" };
+    // Unified layout for both revision variants; the output format is always last.
+    (PLAN_REVISION_REVIEW_PROMPT) => { "{opening}{plan}\n\n{checks}\n{generated_nodes}{extra_rules}{revision_rules}{review_format}" };
+    (PLAN_REVISION_DELTA_BODY) => { "{graph}\n{changes}\n{earlier}\n{candidate}\nRead the exact contracts and original sources for any requirement this change can affect, and inspect any removed generated dependencies in the complete graph index.\nApproved tasks kept: {kept}. Approved tasks being reassessed: {redone}.\n{revision_context}" };
+    (PLAN_REVISION_SCOPE_BODY) => { "Complete candidate task IDs: {ids}\nEarlier contracts of changed or removed tasks (comparison history):\n{earlier}\nApproved tasks kept: {kept}. Approved tasks being reassessed: {redone}.\n{revision_context}" };
     (PLAN_REJECTED) => { "The plan reviewer sent the draft back before the user saw it:\n{}\n\n\
          Submit the complete corrected plan with submit_plan. If a finding requires a user \
          decision, use ask_user; if it cannot be resolved within the confirmed scope, report \
