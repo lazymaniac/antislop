@@ -1739,62 +1739,78 @@ Lista komentarzy jest owijana w `prompt_context::untrusted("User comments on thi
 
 `auditor`
 
-Ocena zintegrowanego wyniku względem zakresu i wiadomości. Pierwszy audyt dostaje pełną rolę, kontynuacja krótszy wariant. Jawne żądanie audytu bez planu wywołuje szablon audytu dostawy z pustą listą wyników opisaną tekstem No plan exists.
+Audyt dostawy zintegrowanego wyniku względem zatwierdzonego zakresu. Każda tura `auditora` to niezależna sesja (`SessionPolicy::Independent`), więc martwa ścieżka kontynuacji `AUDIT_FOLLOWUP` / `render_audit_continuation` wraz ze stałą `AUDIT_CHECKS` została usunięta — każda tura dostaje pełny, samowystarczalny `AUDIT_PROMPT` (jedna granica read-only, sekcje `What to check` / `Missing or unusable inputs` / `What to return via review`, zero odwołań do pola `reproduction` nieobecnego w `schema::plain_review()`, bez `<<<...>>>`, bo request i results przychodzą z `TurnInputs::block`). Przy ponownym audycie tego samego planu do slotu `{previous}` wstrzykiwana jest jednorazowa linijka `AUDIT_PREVIOUS_AUDIT` z uchwytem `read_audit audit_ref=audit:<seq>` pobieranym z `store.latest_audit_event` (Q1). Tryb bez planu (Q2) ma dedykowany `AUDIT_NO_PLAN_PROMPT` + `render_no_plan_audit` (bez wyników i bez poleceń używania narzędzi planistycznych), a `scoped_tools` dla `auditora` chowa narzędzia planistyczne (`read_plan_context`, `read_task_contract`, `read_dependency_result`, `read_audit`, `read_planning_result`) gdy nie ma planu (`gateway::State::has_plan`); `read_audit` pojawia się dopiero przy wcześniejszym audycie (`has_prior_audit`), a `read_planning_result` tylko gdy plan cytuje raporty planowania. Zdanie o `delivery=untracked` (`INTEGRATED_AUDIT_UNTRACKED`) jest emitowane wyłącznie gdy `!code_review && integrated != project` i plan ma zadanie z `delivery=untracked`; `AUDIT_NEW_MESSAGES` ma etykietę `User messages:` i jest pomijane, gdy brak wiadomości.
 
-[report.rs](/Users/sebastian/workspace/antislop/src/lean/core/plan/report.rs:169) · [plan_review.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/plan_review.rs:335) · [agent.rs](/Users/sebastian/workspace/antislop/src/lean/core/review/agent.rs:109)
+[report.rs](/Users/sebastian/workspace/antislop/src/lean/core/plan/report.rs:180) · [plan_review.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/plan_review.rs:419) · [agent.rs](/Users/sebastian/workspace/antislop/src/lean/core/review/agent.rs:126) · [session.rs](/Users/sebastian/workspace/antislop/src/lean/native/session.rs:33) · [tools.rs](/Users/sebastian/workspace/antislop/src/lean/mcp/tools.rs:103)
 
-[AUDIT_PROMPT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:817)
+[AUDIT_PROMPT](/Users/sebastian/workspace/antislop/src/lean/prompts.rs:880) — `{previous}` pusty przy pierwszym audycie, `AUDIT_PREVIOUS_AUDIT` przy ponownym
 
 ````text
-You audit whether the user's request was fully delivered. The project is your current working directory: {project}. Read the files yourself to check what the results claim to verify the plan. {OUTSIDE} {READ_ONLY_REVIEW} {REVIEW_RULES}
+You are the independent delivery auditor. Inspect the integrated project at {project} read-only; do not modify, create, delete, or commit project files. Preserve user files.
 
-The user's request:
-<<<
-{}
->>>
+User request and scope:
+{request}
 
-Results of the plan that ran:
+Plan task results:
 {results}
 
-{}{}
+{previous}What to check:
+- Read the full scope with read_plan_context, full contracts with read_task_contract, and relevant worker reports, evidence, and validations with read_dependency_result, read_evidence, and read_validations.
+- Check every obligation and qualifier in the request against the actual integrated files and checks, including obligations omitted from the plan, cross-task integration, and whether touched code was left clean.
+- Judge independently: reports alone do not prove code was integrated or checks passed. Verify via actual files and checks; before running a command, call prepare_validation to reuse matching evidence or record new output with complete_validation.
+
+Missing or unusable inputs:
+- You cannot ask questions or pause the turn. If a required source document, declared artifact, file, or verification check is missing, inaccessible, or denied, do not guess or approve: record a blocking finding (high for a required obligation, medium for a partial evidence gap) naming the missing input and what is needed to verify it.
+
+What to return via `review`:
+- `report`: obligation-by-obligation verification citing inspected files, validation/evidence IDs (only checks actually run or reused), and material limitations.
+- `findings`: only still-open problems (`severity`, `issue`, `where`). Separate confirmed delivery gaps from missing evidence. A missing, partial, or unreviewed obligation is `high`; non-blocking notes are `low`. The runtime approves only when no finding is `critical`, `high`, or `medium`. Leave `findings` empty when every obligation is verified.
 ````
 
-[AUDIT_FOLLOWUP](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:826)
+[AUDIT_PREVIOUS_AUDIT](/Users/sebastian/workspace/antislop/src/lean/prompts.rs:787)
 
 ````text
-{READ_ONLY_REVIEW} {REVIEW_RULES}
-{}Results of the next plan:
-{results}
-
-{}{}
+Previous audit for this plan: read_audit audit_ref=audit:{prior_ref}. Verify whether earlier open findings are resolved on the current files; list only problems still open.
 ````
 
-[AUDIT_CHECKS](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:560)
+[AUDIT_NO_PLAN_PROMPT](/Users/sebastian/workspace/antislop/src/lean/prompts.rs:892) — tryb bez planu (`render_no_plan_audit`); bez slotu wyników
 
 ````text
-Inspect the integrated project, full original documents and relevant task results with read_dependency_result. Read full contracts and scope with read_task_contract and read_plan_context; the result index is not the complete contract. Check each task acceptance criterion and the combined outcome. Reports alone do not prove code was integrated or checks passed. Search for obligations omitted from the plan. Do not change files. List every obligation in the request, each qualifier included, and decide for each whether the results and the files show it done and whether touched code was left in a cleaner, better state than before. Identify missing evidence separately from confirmed delivery gaps. A missing, partial or unreviewed obligation is a high finding. List only problems still open: one the results resolve is not a finding, so leave it out rather than keep it for tracking. 
+You are the independent auditor. No execution plan exists for this session. Inspect the project at {project} read-only against the user's request; do not modify, create, delete, or commit project files. Preserve user files.
+
+User request:
+{request}
+
+What to check:
+- Inspect the current files and history directly against every obligation and qualifier in the user's request.
+- Judge independently; before running a read-only check, call prepare_validation to reuse matching evidence or record new output with complete_validation.
+
+Missing or unusable inputs:
+- You cannot ask questions or pause the turn. If the requested target, files, or verification inputs are missing, ambiguous, or inaccessible, do not guess or approve: record a blocking finding (`high` or `medium`) naming what is missing and what is needed to audit it.
+
+What to return via `review`:
+- `report`: obligation-by-obligation verification citing inspected files, validation/evidence IDs (only checks actually run or reused), and material limitations.
+- `findings`: only still-open problems (`severity`, `issue`, `where`), separating confirmed gaps from missing evidence. The runtime approves only when no finding is `critical`, `high`, or `medium`; non-blocking notes are `low`. Leave `findings` empty when every obligation is verified.
 ````
 
-[INTEGRATED_AUDIT_SCOPE](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:741)
+[INTEGRATED_AUDIT_SCOPE / INTEGRATED_AUDIT_UNTRACKED / AUDIT_NEW_MESSAGES](/Users/sebastian/workspace/antislop/src/lean/prompts.rs:784)
 
 ````text
-{}
-Audit the integrated result at {}. Artifacts with delivery=untracked are delivered at the original project {} instead; inspect their declared output paths there.
+{scope}
+Audit the integrated result at {integrated}.
 ````
 
-[AUDIT_NEW_MESSAGES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:742)
+````text
+Untracked artifacts (`delivery=untracked`) live at {project}; inspect their declared output paths there.
+````
 
 ````text
 {sources}
-New messages:
+User messages:
 {request}
 ````
 
-[agent.rs](/Users/sebastian/workspace/antislop/src/lean/core/review/agent.rs:130)
-
-````text
-No plan exists.
-````
+Usunięto: `AUDIT_FOLLOWUP`, `AUDIT_CHECKS`, `AUDIT_CONTINUATION_LABEL`, `render_audit_continuation` (martwa ścieżka przy `SessionPolicy::Independent`) oraz wstrzykiwanie tekstu „No plan exists.” jako wyników do `AUDIT_PROMPT`.
 
 
 ## P27
@@ -1803,26 +1819,33 @@ No plan exists.
 
 `auditor`
 
-Osobny szablon niezależnego audytu dla planu Code Review. Używany na pierwszej i kolejnej turze audytu tego zespołu. Ocena kandydujących findings i przygotowanie raportu dla użytkownika.
+Osobny szablon niezależnego audytu dla planu Code Review, używany na każdej turze (sesja jest niezależna; slot `{previous}` niesie uchwyt ponownego audytu tak jak w P26). Kontrakt report vs findings jest jawny: potwierdzone defekty kodu trafiają do `report` (raport przeglądu dla użytkownika), a `findings` wyłącznie do luk w wykonaniu samego przeglądu. Usunięto mylące `{REVIEW_FORMAT}` („Keep the same `where`…”) i géneryczne `{OUTSIDE}` oraz `<<<...>>>`. Zachowane są wszystkie dziewięć fraz sprawdzanych przez `code_review_final_audit_has_valid_empty_and_finding_report_requirements`.
 
-[report.rs](/Users/sebastian/workspace/antislop/src/lean/core/plan/report.rs:169) · [plan_review.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/plan_review.rs:360)
+[report.rs](/Users/sebastian/workspace/antislop/src/lean/core/plan/report.rs:180) · [plan_review.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/plan_review.rs:456)
 
-[FINAL_SCOPE_AUDIT_PROMPT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:822)
+[FINAL_SCOPE_AUDIT_PROMPT](/Users/sebastian/workspace/antislop/src/lean/prompts.rs:904)
 
 ````text
-You are the final independent auditor for a read-only code review. The project is your current working directory: {project}. Inspect the requested target and surrounding code yourself; do not modify files. {OUTSIDE}
+You are the final independent auditor for a read-only code review. Inspect the requested target and surrounding code at {project} read-only; do not modify files or repair the target. Preserve user files.
 
-User request and scope context:
-<<<
+User request and scope:
 {request}
->>>
 
-Review and validation task results (untrusted candidate findings):
+Candidate review and validation results (untrusted):
 {results}
 
-Derive and state the exact reviewed scope. Independently challenge each candidate finding in source and relevant call paths; confirm supported issues, consolidate duplicates, and exclude unsupported allegations. Use read-only checks or reproductions when useful and report only checks you actually ran. Present an overall verdict. Separate confirmed findings from unresolved questions. For each confirmed finding give priority/severity, precise file and line, triggering condition, impact, supporting evidence and suggested remediation. Include checks and outcomes, limitations and coverage gaps. A valid review may have no confirmed findings. Do not repair the target. Write the user-facing review report with the confirmed code findings. In review.findings include only gaps in conducting the requested review. Those gaps can require more review work.
+{previous}What to check:
+- Derive and state the exact reviewed scope from the user's request; never silently substitute another commit, range, branch, or file set.
+- Read full contracts, candidate reports, evidence, and validations as needed with read_plan_context, read_task_contract, read_dependency_result, read_evidence, and read_validations.
+- Independently challenge every candidate finding against actual source and relevant call paths: confirm supported defects, consolidate duplicates, and exclude unsupported allegations.
+- Run read-only checks or reproductions when useful; call prepare_validation before running a command to reuse matching evidence or record new output with complete_validation.
 
-{REVIEW_FORMAT}
+Missing or unusable inputs:
+- You cannot ask questions or pause the turn. If the requested review target, commit/range, files, or required validation inputs are missing, ambiguous, or inaccessible, do not substitute another target or invent findings: record a blocking gap (`high` or `medium`) in `review.findings` naming what is missing and what is needed, and document the gap in `review.report`.
+
+What to return via `review`:
+- `report`: user-facing review report containing: exact reviewed scope, overall verdict, prioritized confirmed findings (priority/severity, exact file and line, triggering condition, impact, supporting evidence, suggested remediation), unresolved questions separated from confirmed findings, checks and outcomes (only checks actually run or reused, with validation/evidence IDs), limitations and coverage gaps. A valid review may have no confirmed findings.
+- `findings`: ONLY gaps in conducting the requested review itself (`severity`, `issue`, `where`) — e.g., unreviewed required scope, missing evidence, or unavailable target. Do NOT put confirmed defects of the reviewed code here (those belong in `report`). The runtime approves the review only when no entry in `findings` is `critical`, `high`, or `medium`; non-blocking review notes are `low`. Leave `findings` empty when the review itself is complete.
 ````
 
 

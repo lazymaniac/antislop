@@ -79,35 +79,35 @@ with open(os.path.join(here, "cwd.log"), "a") as log:
     log.write(json.dumps({"cwd": os.getcwd(), "role": allocation.get("role", ""),
                           "review": "End with review: your report" in prompt}) + "\n")
 worker = "Task: Fail" in prompt or "was interrupted" in prompt
-if worker and "independent Task Reviewer" not in prompt and "You audit" not in prompt \
+if worker and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt \
         and not os.path.exists(os.path.join(here, "logged-in")):
     print("Error: not logged in, run `agy login`", file=sys.stderr)
     sys.exit(1)
-if "Task: Write file" in prompt and "independent Task Reviewer" not in prompt and "You audit" not in prompt:
+if "Task: Write file" in prompt and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     if os.path.exists(os.path.join(here, "concurrent-user-edit")):
         with open(os.path.join(here, "project", "hello.txt"), "w") as primary:
             primary.write("user edit\n")
     with open("hello.txt", "w") as f:
         f.write("from worker\n")
 # A slow worker that finishes once the orchestrator has heard of the stopped task.
-if "Task: Slow" in prompt and "independent Task Reviewer" not in prompt and "You audit" not in prompt:
+if "Task: Slow" in prompt and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     import time
     deadline = time.time() + 30
     while time.time() < deadline and not os.path.exists(os.path.join(here, "told-while-running")):
         time.sleep(0.05)
     if os.path.exists(os.path.join(here, "told-while-running")):
         open(os.path.join(here, "slow-saw-report"), "w").close()
-if worker and "independent Task Reviewer" not in prompt and "You audit" not in prompt:
+if worker and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     open(os.path.join(here, "fail-ran"), "w").close()
 # A worker that finishes once the failed task has run again.
-if "Task: Patient" in prompt and "independent Task Reviewer" not in prompt and "You audit" not in prompt:
+if "Task: Patient" in prompt and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     import time
     deadline = time.time() + 30
     while time.time() < deadline and not os.path.exists(os.path.join(here, "fail-ran")):
         time.sleep(0.05)
     if os.path.exists(os.path.join(here, "fail-ran")):
         open(os.path.join(here, "patient-saw-rerun"), "w").close()
-if "Task: Manual fix" in prompt and "independent Task Reviewer" not in prompt and "You audit" not in prompt:
+if "Task: Manual fix" in prompt and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     with open("hello.txt", "w") as f:
         f.write("from worker manual\n")
 def cover(answer):
@@ -119,7 +119,7 @@ def cover(answer):
     data = json.loads(body.split("```")[0])
     data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
-REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "You audit", "next plan:", "independent Task Reviewer", "account again for your obligations")
+REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:", "independent Task Reviewer", "account again for your obligations")
 answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```" if any(m in prompt for m in REVIEW) else "report"
 if "Integration conflict repair." in prompt:
     answer = "```integration_question\nKeep the concurrent user edit or apply the worker change?\n```"
@@ -128,7 +128,7 @@ if "Task: Write file" in prompt and os.path.exists(os.path.join(here, "stop-writ
     if "independent Task Reviewer" in prompt:
         print("fixture reviewer stopped after completed writer checkpoint", file=sys.stderr)
         sys.exit(18)
-    if "You audit" not in prompt:
+    if "independent delivery auditor" not in prompt:
         answer = json.dumps({"type":"completed", "summary":"Created hello.txt", "report":"Worker checkpoint contains hello.txt", "commit_message":"feat: add hello file"})
 # A reviewer that rejects the same obligation every round.
 if "Task: Stubborn" in prompt and "independent Task Reviewer" in prompt:

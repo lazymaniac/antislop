@@ -695,6 +695,88 @@ fn result_footer_matches_the_gateway_tool_scope() {
 }
 
 #[test]
+fn auditor_tools_follow_the_plan_and_prior_audit_state() {
+    use crate::lean::mcp::tools::scoped_tools;
+    // No plan: the runtime refuses every plan-bound tool, so the schema and
+    // dispatch scope withhold it too.
+    let no_plan = scoped_tools(&State {
+        role: "auditor".into(),
+        ..State::default()
+    });
+    for required in [
+        "review",
+        "read_evidence",
+        "current_turn",
+        "read_turn_input",
+        "prepare_validation",
+        "complete_validation",
+        "invalidate_validation",
+        "read_validations",
+    ] {
+        assert!(no_plan.contains(&required), "{no_plan:?}");
+    }
+    for hidden in [
+        "read_plan_context",
+        "read_task_contract",
+        "read_dependency_result",
+        "read_planning_result",
+        "read_audit",
+        "get_images",
+    ] {
+        assert!(!no_plan.contains(&hidden), "{no_plan:?}");
+    }
+    // First audit of a plan: plan tools appear, read_audit waits for a prior
+    // audit and read_planning_result for cited reports.
+    let first = scoped_tools(&State {
+        role: "auditor".into(),
+        has_plan: true,
+        ..State::default()
+    });
+    for present in [
+        "read_plan_context",
+        "read_task_contract",
+        "read_dependency_result",
+    ] {
+        assert!(first.contains(&present), "{first:?}");
+    }
+    for absent in ["read_audit", "read_planning_result", "get_images"] {
+        assert!(!first.contains(&absent), "{first:?}");
+    }
+    // Re-audit with a prior audit, cited reports and images: everything shows.
+    let reaudit = scoped_tools(&State {
+        role: "auditor".into(),
+        has_plan: true,
+        has_prior_audit: true,
+        planning_reports: true,
+        images: true,
+        ..State::default()
+    });
+    for present in [
+        "read_audit",
+        "read_planning_result",
+        "get_images",
+        "review",
+    ] {
+        assert!(reaudit.contains(&present), "{reaudit:?}");
+    }
+    // The gateway list and the single-tool footer match the same state.
+    use crate::lean::mcp::tools::scoped_tool_list;
+    let gateway = Gateway::start().unwrap();
+    gateway.begin("t1").unwrap();
+    gateway.set_role("auditor").unwrap();
+    gateway.set_audit_inputs(false, false).unwrap();
+    let listed: Vec<_> = scoped_tool_list(&gateway.shared.state.lock().unwrap())
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(!listed.contains(&"read_plan_context".to_owned()), "{listed:?}");
+    assert!(!listed.contains(&"read_audit".to_owned()), "{listed:?}");
+    assert!(listed.contains(&"review".to_owned()), "{listed:?}");
+    let footer = gateway.completion_footer(None, "t1").unwrap();
+    assert!(footer.contains(" MCP `antislop` tool `review` "), "{footer}");
+}
+
+#[test]
 fn every_allowed_tool_is_dispatchable_by_gateway() {
     let task: crate::lean::tasks::TaskContract = serde_json::from_value(json!({"id":"t","title":"Task","goal":"Report","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Verified"}]})).unwrap();
     let mut options = task.clone();

@@ -918,3 +918,21 @@ fn a_reproduced_finding_requires_a_new_matching_validation_on_the_reviewed_tree(
         .unwrap();
     assert_eq!(result["result"]["verdict"]["approved"], true);
 }
+
+#[test]
+fn the_prepare_validation_command_description_matches_the_inline_shell_rule() {
+    // The runtime rejects `sh -c`-style commands in prepare_validation; the
+    // schema description must direct a direct executable with argv instead.
+    let description = crate::lean::prompts::VALIDATION_COMMAND_DESCRIPTION;
+    assert!(
+        description.starts_with("Direct executable"),
+        "{description}"
+    );
+    assert!(
+        description.contains("Never wrap in an inline shell"),
+        "{description}"
+    );
+    for excluded in ["shell executable", "-c when", "use a shell"] {
+        assert!(!description.contains(excluded), "{description}");
+    }
+}

@@ -29,7 +29,35 @@ impl Session {
         };
         let images = agent::supports_mcp_images(agent::name(spec.provider))
             && !core.store.linked_images(&conversation)?.is_empty();
-        gateway.set_capability_inputs(reports, images)?;
+        let mut planning_reports = reports;
+        if role == crate::lean::AUDITOR {
+            // The auditor's plan tools exist only for a bound plan; its
+            // planning reports exist only when the plan cites them, and
+            // `read_audit` only once a prior audit of that plan was retained.
+            let plan = core
+                .store
+                .latest_plan(&conversation)?
+                .first()
+                .map(|task| task.plan_id.clone());
+            planning_reports = plan.as_deref().is_some_and(|plan| {
+                core.store
+                    .plan_specs(plan)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|spec| {
+                        spec.get("planning_inputs")
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(|inputs| !inputs.is_empty())
+                    })
+            });
+            let prior = core.store.latest_audit_event(&conversation)?;
+            let has_prior_audit = prior.as_ref().is_some_and(|event| {
+                plan.as_deref()
+                    .is_some_and(|plan| event.payload["plan"].as_str() == Some(plan))
+            });
+            gateway.set_audit_inputs(plan.is_some(), has_prior_audit)?;
+        }
+        gateway.set_capability_inputs(planning_reports, images)?;
         if let Some((id, _)) = super::super::task_role(role)
             && let Some(task) = core.store.task_by_id(id)?
         {

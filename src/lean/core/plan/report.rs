@@ -191,47 +191,73 @@ impl Core {
             project.clone()
         };
         let project_text = integrated.to_string_lossy().into_owned();
-        let sources = format!(
-            prompts::template!(INTEGRATED_AUDIT_SCOPE),
-            self.plan_scope_context(conversation, plan_id)?,
-            integrated.display(),
-            project.display()
-        );
         let code_review = self.store.team(conversation)? == tasks::Team::CodeReview;
+        let mut sources = format!(
+            prompts::template!(INTEGRATED_AUDIT_SCOPE),
+            scope = self.plan_scope_context(conversation, plan_id)?,
+            integrated = integrated.display()
+        );
+        // The untracked-artifacts sentence applies only to delivery audits
+        // integrated elsewhere with a plan task delivering untracked outputs.
+        if !code_review && integrated != project {
+            let has_untracked = self.store.plan_specs(plan_id)?.iter().any(|spec| {
+                matches!(
+                    serde_json::from_value::<tasks::DeliveryMode>(spec["delivery"].clone()),
+                    Ok(tasks::DeliveryMode::Untracked)
+                )
+            });
+            if has_untracked {
+                sources.push_str(&format!(
+                    prompts::template!(INTEGRATED_AUDIT_UNTRACKED),
+                    project = project.display()
+                ));
+            }
+        }
+        // A re-audit of the same plan gets the one-line prior-audit handle;
+        // every auditor turn is an independent session with the full prompt.
+        let previous = self
+            .store
+            .latest_audit_event(conversation)?
+            .filter(|event| event.plan_id.as_deref() == Some(plan_id))
+            .map(|event| {
+                format!(
+                    prompts::template!(AUDIT_PREVIOUS_AUDIT),
+                    prior_ref = event.seq
+                )
+            })
+            .unwrap_or_default();
         self.review_with_report(
             conversation,
             AUDITOR,
             Some(plan_id),
             &integrated,
             cancel,
-            |first, request, inputs| {
-                let audit_request = format!(
-                    prompts::template!(AUDIT_NEW_MESSAGES),
-                    sources = sources,
-                    request = request
-                );
-                if first {
-                    if code_review {
-                        tasks::final_scope_audit_prompt(
-                            &project_text,
-                            &audit_request,
-                            results,
-                            inputs,
-                        )
-                    } else {
-                        tasks::render_result_audit(&project_text, &audit_request, results, inputs)
-                    }
+            |_first, request, inputs| {
+                let audit_request = if request.is_empty() {
+                    sources
                 } else {
-                    if code_review {
-                        tasks::final_scope_audit_prompt(
-                            &project_text,
-                            &audit_request,
-                            results,
-                            inputs,
-                        )
-                    } else {
-                        tasks::render_audit_continuation(&audit_request, results, inputs)
-                    }
+                    format!(
+                        prompts::template!(AUDIT_NEW_MESSAGES),
+                        sources = sources,
+                        request = request
+                    )
+                };
+                if code_review {
+                    tasks::final_scope_audit_prompt(
+                        &project_text,
+                        &audit_request,
+                        results,
+                        &previous,
+                        inputs,
+                    )
+                } else {
+                    tasks::render_result_audit(
+                        &project_text,
+                        &audit_request,
+                        results,
+                        &previous,
+                        inputs,
+                    )
                 }
             },
         )

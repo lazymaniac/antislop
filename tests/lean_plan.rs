@@ -16,7 +16,7 @@ fn a_cancelled_final_audit_resumes_without_rerunning_approved_tasks() {
     let script = std::fs::read_to_string(&agy).unwrap();
     let needle = "if any(marker in prompt for marker in REVIEW):\n";
     assert!(script.contains(needle));
-    let script = script.replace(needle, &format!("{needle}    if 'You audit' in prompt:\n        import os, time\n        open({marker:?}, 'w').close()\n        while not os.path.exists({release:?}): time.sleep(0.01)\n"));
+    let script = script.replace(needle, &format!("{needle}    if 'independent delivery auditor' in prompt:\n        import os, time\n        open({marker:?}, 'w').close()\n        while not os.path.exists({release:?}): time.sleep(0.01)\n"));
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&dir.path().join("state"), config(&codex, &agy)).unwrap();
     let conversation = support::fixture_conversation(&core, dir.path()).unwrap();
@@ -197,7 +197,7 @@ def cover(answer):
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 def verdict(approved, findings):
     return "ok\n```verdict\n" + json.dumps({"approved": approved, "findings": findings}) + "\n```"
-REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "You audit", "next plan:")
+REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
 if any(marker in prompt for marker in REVIEW):
     session = "reviewer"
     answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```"
@@ -496,7 +496,7 @@ fn calls(dir: &Path) -> Vec<(String, String)> {
 }
 
 fn is_session_reviewer(args: &str) -> bool {
-    args.contains("independent plan reviewer") || args.contains("You audit")
+    args.contains("independent plan reviewer") || args.contains("independent delivery auditor")
 }
 
 fn is_task_reviewer(args: &str) -> bool {
@@ -607,7 +607,7 @@ fn a_plan_runs_worker_reviewer_pairs_and_reports_back() {
     let reviews: Vec<_> = calls
         .iter()
         .filter(|(_, args)| is_session_reviewer(args))
-        .map(|(_, args)| args.contains("You audit"))
+        .map(|(_, args)| args.contains("independent delivery auditor"))
         .collect();
     assert_eq!(reviews, [false, true], "one plan review, then one audit");
     let tui_reviewer = &reviewers.last().unwrap().1;

@@ -61,7 +61,7 @@ def message(to, kind, text):
     let agy = write(
         "agy",
         format!(
-            "{header}\nreview = any(m in prompt for m in (\"independent plan reviewer\", \"You audit\", \"independent Task Reviewer\", \"Updated plan:\", \"Updated candidate revision:\"))\n\
+            "{header}\nreview = any(m in prompt for m in (\"independent plan reviewer\", \"independent delivery auditor\", \"independent Task Reviewer\", \"Updated plan:\", \"Updated candidate revision:\"))\n\
              session = \"reviewer\" if review else \"worker-\" + str(abs(hash(prompt.split(\"Task id: \")[-1][:3])))\n\
              if review:\n    answer = verdict(True)\nelse:\n{agent}\n\
              print(json.dumps({{\"event\": \"init\", \"conversation_id\": session}}))\n\
@@ -909,8 +909,8 @@ fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_t
     std::fs::write(
         &binary,
         script.replace(
-            "\"independent plan reviewer\", \"You audit\", \"independent Task Reviewer\"",
-            "\"independent plan reviewer\", \"You audit\"",
+            "\"independent plan reviewer\", \"independent delivery auditor\", \"independent Task Reviewer\"",
+            "\"independent plan reviewer\", \"independent delivery auditor\"",
         ),
     )
     .unwrap();

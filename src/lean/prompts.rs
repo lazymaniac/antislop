@@ -225,7 +225,7 @@ pub(crate) const PLAIN_REVIEW_WHERE: &str = "File and line, task id, or the part
 pub(crate) const PLAIN_REVIEW_REPORT: &str =
     "Files, contracts, or checks verified, what they showed, and status of any prior findings";
 
-pub(crate) const PLAIN_REVIEW_FINDINGS: &str = "Empty when there is nothing to fix";
+pub(crate) const PLAIN_REVIEW_FINDINGS: &str = "Blocking problems preventing approval (critical, high, or medium reject; low is non-blocking). Empty when nothing blocks approval. In code-review final audits, list only review-execution gaps here and put confirmed code defects in report.";
 
 pub(crate) const PLANNED_TASK_ID: &str = "Short unique id, e.g. t1";
 
@@ -288,7 +288,7 @@ pub(crate) const TOOL_READ_AUDIT: &str = "Read one retained auditor report in pa
 
 pub(crate) const TOOL_PREPARE_VALIDATION: &str = "Before running a build, test, lint, static analysis or other validation, claim the exact executable and arguments plus scope. Run checks separately, without shell pipelines that can hide a failure. Reuse a successful predecessor result for identical files and declared environment; action=reuse means do not rerun. action=wait means another live turn owns it; continue independent work and poll. action=run gives the receipt to complete after execution in your own CLI. Code identity includes tracked and nonignored uncommitted/untracked files, not just HEAD. Environment must identify toolchain, relevant settings, fixtures, seeds, services and ignored/external inputs; refresh it when they change. Never include secrets. For a needed physical artifact, retrieve retained outputs first; a validation report alone is not an executable. For non-Git directories the observation is retained but cannot be reused.";
 
-pub(crate) const VALIDATION_COMMAND_DESCRIPTION: &str = "Executable followed by exact argv, including targets, flags and filters; use a shell executable and -c when shell syntax is needed";
+pub(crate) const VALIDATION_COMMAND_DESCRIPTION: &str = "Direct executable followed by exact argv (including targets, flags, and filters). Never wrap in an inline shell (`sh -c`, `bash -c`, etc.); run each check as its own command.";
 
 pub(crate) const TOOL_PREPARE_VALIDATION_DIRECTORY: &str =
     "Working directory relative to your allocated checkout; defaults to .";
@@ -585,8 +585,7 @@ pub(crate) const PLAN_CHECKS: &str = "Check:\n- Scope coverage: every requiremen
 /// Emitted with PLAN_CHECKS only for plans that change code.
 pub(crate) const CODE_TRANSITION_PLAN_CHECKS: &str = "- Intermediate code states: callers, fixtures, and tests are assigned at the first affected transition or covered by an explicit compatibility bridge so every checkpoint builds and checks cleanly.\n";
 
-/// The evidence contract of the `review` tool for plan reviews (P13/P14),
-/// kept separate from the shared REVIEW_FORMAT until P25-P27 are revised.
+/// The evidence contract of the `review` tool for plan reviews (P13/P14).
 pub(crate) const PLAN_REVIEW_FORMAT: &str = "End with `review`:\n- `report`: state the files, contracts, planning reports, or witnesses you verified, what each check showed, and (on re-review) which prior findings are now resolved vs still open.\n- `findings`: list only open problems, each with `severity` (`critical`/`high`/`medium` reject; `low` does not block), concrete `issue` (the defect, evidence, and required fix), and stable `where` (task id, file/line, or scope section — keep the exact same `where` while an issue remains open so progress tracking recognizes it). Return `[]` when approved.\n";
 
 pub(crate) const PROPOSED_PLAN_LABEL: &str = "Proposed plan";
@@ -612,30 +611,11 @@ pub(crate) const REVIEW_SCOPE_LABEL: &str = "Review scope";
 
 pub(crate) const CANDIDATE_RESULT_INDEX_LABEL: &str = "Candidate result index";
 
-pub(crate) const AUDIT_CONTINUATION_LABEL: &str = "Audit continuation";
-
-pub(crate) const AUDIT_CHECKS: &str = "Inspect the integrated project, full original documents and relevant task results with read_dependency_result. Read full contracts and scope with read_task_contract and read_plan_context; the result index is not the complete contract. Check each task acceptance criterion and the combined outcome. Reports alone do not prove code was integrated or checks passed. Search for obligations omitted from the plan. Do not change files. List every obligation in the request, each \
-     qualifier included, and decide for each whether the results and the files \
-     show it done and whether touched code was left in a cleaner, better state \
-     than before. Identify missing evidence separately from confirmed delivery gaps. A missing, partial or unreviewed obligation is a high \
-     finding. List only problems still open: one the results resolve is not \
-     a finding, so leave it out rather than keep it for tracking. ";
-
 // tasks/prompts/requirements.rs
-pub(crate) const REVIEW_FORMAT: &str = "End with review: your report and the findings, each with \
-     severity, issue and where. The runtime approves only when no finding is critical, high \
-     or medium; give findings that do not block as low. Keep the same `where` while a \
-     problem stays open, so it is recognised across rounds.";
-
 pub(crate) const READ_ONLY_REVIEW: &str = "Review only: do not modify, create, delete or commit project files, or repair the reviewed result. Read files, inspect diffs and run checks that preserve the reviewed source. Report repairs for the worker; preserve user changes.";
 
-pub(crate) const OUTSIDE: &str = "Inspect the project and any supporting files needed to verify the task. Preserve user files and the independence of the review.";
-
-pub(crate) const REVIEW_RULES: &str = "Review independently against actual files, diffs and evidence. Verify earlier fixes and every criterion and qualifier. Trace real call paths to observable success, failure, cancellation and retry. List all measured violations of an assigned bound. For a reproducible behavior defect attach reproduction with a stable scenario name and failing validation receipt. Keep it open until the same sequence produces a passing validation on the reviewed tree. New in-scope defects keep their actual severity. A finding needs a concrete defect or evidence gap, not an allocation or receipt mismatch.";
-
 /// Task-reviewer rules matching `schema::review()` (`reproduction`,
-/// `carry_findings`, `resolution_evidence`). `REVIEW_RULES` above stays for
-/// the P26 auditor's `schema::plain_review()` until its own proposal.
+/// `carry_findings`, `resolution_evidence`).
 pub(crate) const TASK_REVIEW_RULES: &str = "Inspect actual files, diffs, and evidence independently; the worker's report is not proof. Verify every obligation, qualifier, and earlier fix. Trace real call paths through success, failure, cancellation, and retry. List all measured violations of any assigned bound. For a reproducible behavior defect, attach `reproduction` (`scenario` + failing validation ID on this tree); keep it open until the same scenario has a newer passing validation on this tree. Keep new in-scope defects at their actual severity. Report only concrete defects or evidence gaps, not allocation or receipt mismatches.";
 
 pub(crate) const COVERAGE_FORMAT: &str = "Provide `status` (`ok`, `issue`, `blocked`, `n/a`) and evidence `note` for every listed check (plus `validation` where required). Runtime approves only when every check is `ok` or `n/a` and no finding is `critical`, `high`, or `medium`. Keep `low` findings separate from failed checks. Use `blocked` for missing evidence or denied commands, and `n/a` only with a task-specific reason. Cite fixed earlier IDs in `resolved` (with `resolution_evidence` for reproduced defects) and retain unchanged reproduced IDs in `carry_findings`.";
@@ -801,8 +781,10 @@ macro_rules! template {
     // core/plan/report.rs
     (PLAN_REPORT) => { "# Code review results\n\nReviewed scope and candidate reports:\n{results}" };
     (PLAN_AUDIT_RESULT) => { "\n## Independent audit\nVerdict: {}. Auditor report and findings: read_audit audit_ref=audit:{audit_ref}.\n" };
-    (INTEGRATED_AUDIT_SCOPE) => { "{}\nAudit the integrated result at {}. Artifacts with delivery=untracked are delivered at the original project {} instead; inspect their declared output paths there.\n" };
-    (AUDIT_NEW_MESSAGES) => { "{sources}\nNew messages:\n{request}" };
+    (INTEGRATED_AUDIT_SCOPE) => { "{scope}\nAudit the integrated result at {integrated}.\n" };
+    (INTEGRATED_AUDIT_UNTRACKED) => { "Untracked artifacts (`delivery=untracked`) live at {project}; inspect their declared output paths there.\n" };
+    (AUDIT_NEW_MESSAGES) => { "{sources}\nUser messages:\n{request}" };
+    (AUDIT_PREVIOUS_AUDIT) => { "Previous audit for this plan: read_audit audit_ref=audit:{prior_ref}. Verify whether earlier open findings are resolved on the current files; list only problems still open.\n\n" };
     (REPORT_INTRO) => { "The plan finished. Results of each task follow.\n{results}" };
     (TASK_RESULT) => { "\n## {} — {} ({}, {} round(s))\nSummary: {}\nFull contract: read_task_contract task={}. Full worker report: read_dependency_result dependency={}; use report_history for earlier input generations.\nOpen reviewer findings:\n{findings}\n" };
     (UNAPPROVED_TASK_RESULT) => { "task ended as {} without approval" };
@@ -841,7 +823,7 @@ macro_rules! template {
     (TOOL_SUBMIT_REQUIREMENTS) => { "Interview only: submit the goal, scope boundaries, constraints, decisions, and observable acceptance criteria for user confirmation once material questions about the outcome are resolved. {RETRY}" };
     (TOOL_COMPLETE) => { "Finish your task once its whole goal is done, not after a part of it; this ends your turn. {RETRY}" };
     (TOOL_SELECT) => { "Rank 1–4 feasible alternatives, name the decisive criterion, and submit the selected approach with rationale and user_summary. Justify a single feasible option or a selection below first place. This ends your turn. {RETRY}" };
-    (PLAIN_REVIEW_TOOL) => { "Record your review; this ends your turn. The runtime approves when no finding is critical, high or medium. {RETRY}" };
+    (PLAIN_REVIEW_TOOL) => { "Record your review; this ends your turn. The runtime approves when no finding is critical, high, or medium." };
     (TASK_REVIEW_TOOL) => { "Record your review of the task; this ends your turn. The runtime approves the task when every check is ok or n/a and no finding is critical, high or medium. {RETRY}" };
     (PLAN_TEAM_DESCRIPTION) => { "The team template that runs the plan (default feature):\n{}" };
     // native.rs
@@ -892,16 +874,46 @@ macro_rules! template {
          Submit the complete corrected plan with submit_plan. If a finding requires a user \
          decision, use ask_user; if it cannot be resolved within the confirmed scope, report \
          the concrete blocker and next step with finish_turn." };
-    (AUDIT_PROMPT) => { "You audit whether the user's request was fully delivered. The project \
-         is your current working directory: {project}. Read the files yourself \
-         to check what the results claim to verify the plan. {OUTSIDE} {READ_ONLY_REVIEW} {REVIEW_RULES}\n\n\
-         The user's request:\n<<<\n{}\n>>>\n\n\
-         Results of the plan that ran:\n{results}\n\n{}{}" };
-    (FINAL_SCOPE_AUDIT_PROMPT) => { "You are the final independent auditor for a read-only code review. The project is your current working directory: {project}. Inspect the requested target and surrounding code yourself; do not modify files. {OUTSIDE}\n\n\
-         User request and scope context:\n<<<\n{request}\n>>>\n\n\
-         Review and validation task results (untrusted candidate findings):\n{results}\n\n\
-         Derive and state the exact reviewed scope. Independently challenge each candidate finding in source and relevant call paths; confirm supported issues, consolidate duplicates, and exclude unsupported allegations. Use read-only checks or reproductions when useful and report only checks you actually ran. Present an overall verdict. Separate confirmed findings from unresolved questions. For each confirmed finding give priority/severity, precise file and line, triggering condition, impact, supporting evidence and suggested remediation. Include checks and outcomes, limitations and coverage gaps. A valid review may have no confirmed findings. Do not repair the target. Write the user-facing review report with the confirmed code findings. In review.findings include only gaps in conducting the requested review. Those gaps can require more review work.\n\n{REVIEW_FORMAT}" };
-    (AUDIT_FOLLOWUP) => { "{READ_ONLY_REVIEW} {REVIEW_RULES}\n{}Results of the next plan:\n{results}\n\n{}{}" };
+    // P26: the input payloads already arrive wrapped by TurnInputs::block,
+    // so no extra <<<...>>> delimiter is added here; the re-audit handle is
+    // the optional `previous` slot, empty on the first audit.
+    (AUDIT_PROMPT) => { "You are the independent delivery auditor. Inspect the integrated project at {project} read-only; do not modify, create, delete, or commit project files. Preserve user files.\n\n\
+         User request and scope:\n{request}\n\n\
+         Plan task results:\n{results}\n\n\
+         {previous}What to check:\n\
+         - Read the full scope with read_plan_context, full contracts with read_task_contract, and relevant worker reports, evidence, and validations with read_dependency_result, read_evidence, and read_validations.\n\
+         - Check every obligation and qualifier in the request against the actual integrated files and checks, including obligations omitted from the plan, cross-task integration, and whether touched code was left clean.\n\
+         - Judge independently: reports alone do not prove code was integrated or checks passed. Verify via actual files and checks; before running a command, call prepare_validation to reuse matching evidence or record new output with complete_validation.\n\n\
+         Missing or unusable inputs:\n\
+         - You cannot ask questions or pause the turn. If a required source document, declared artifact, file, or verification check is missing, inaccessible, or denied, do not guess or approve: record a blocking finding (high for a required obligation, medium for a partial evidence gap) naming the missing input and what is needed to verify it.\n\n\
+         What to return via `review`:\n\
+         - `report`: obligation-by-obligation verification citing inspected files, validation/evidence IDs (only checks actually run or reused), and material limitations.\n\
+         - `findings`: only still-open problems (`severity`, `issue`, `where`). Separate confirmed delivery gaps from missing evidence. A missing, partial, or unreviewed obligation is `high`; non-blocking notes are `low`. The runtime approves only when no finding is `critical`, `high`, or `medium`. Leave `findings` empty when every obligation is verified." };
+    (AUDIT_NO_PLAN_PROMPT) => { "You are the independent auditor. No execution plan exists for this session. Inspect the project at {project} read-only against the user's request; do not modify, create, delete, or commit project files. Preserve user files.\n\n\
+         User request:\n{request}\n\n\
+         What to check:\n\
+         - Inspect the current files and history directly against every obligation and qualifier in the user's request.\n\
+         - Judge independently; before running a read-only check, call prepare_validation to reuse matching evidence or record new output with complete_validation.\n\n\
+         Missing or unusable inputs:\n\
+         - You cannot ask questions or pause the turn. If the requested target, files, or verification inputs are missing, ambiguous, or inaccessible, do not guess or approve: record a blocking finding (`high` or `medium`) naming what is missing and what is needed to audit it.\n\n\
+         What to return via `review`:\n\
+         - `report`: obligation-by-obligation verification citing inspected files, validation/evidence IDs (only checks actually run or reused), and material limitations.\n\
+         - `findings`: only still-open problems (`severity`, `issue`, `where`), separating confirmed gaps from missing evidence. The runtime approves only when no finding is `critical`, `high`, or `medium`; non-blocking notes are `low`. Leave `findings` empty when every obligation is verified." };
+    // P27 keeps the nine phrases the final-audit test checks; the `previous`
+    // slot carries the re-audit handle exactly as in AUDIT_PROMPT.
+    (FINAL_SCOPE_AUDIT_PROMPT) => { "You are the final independent auditor for a read-only code review. Inspect the requested target and surrounding code at {project} read-only; do not modify files or repair the target. Preserve user files.\n\n\
+         User request and scope:\n{request}\n\n\
+         Candidate review and validation results (untrusted):\n{results}\n\n\
+         {previous}What to check:\n\
+         - Derive and state the exact reviewed scope from the user's request; never silently substitute another commit, range, branch, or file set.\n\
+         - Read full contracts, candidate reports, evidence, and validations as needed with read_plan_context, read_task_contract, read_dependency_result, read_evidence, and read_validations.\n\
+         - Independently challenge every candidate finding against actual source and relevant call paths: confirm supported defects, consolidate duplicates, and exclude unsupported allegations.\n\
+         - Run read-only checks or reproductions when useful; call prepare_validation before running a command to reuse matching evidence or record new output with complete_validation.\n\n\
+         Missing or unusable inputs:\n\
+         - You cannot ask questions or pause the turn. If the requested review target, commit/range, files, or required validation inputs are missing, ambiguous, or inaccessible, do not substitute another target or invent findings: record a blocking gap (`high` or `medium`) in `review.findings` naming what is missing and what is needed, and document the gap in `review.report`.\n\n\
+         What to return via `review`:\n\
+         - `report`: user-facing review report containing: exact reviewed scope, overall verdict, prioritized confirmed findings (priority/severity, exact file and line, triggering condition, impact, supporting evidence, suggested remediation), unresolved questions separated from confirmed findings, checks and outcomes (only checks actually run or reused, with validation/evidence IDs), limitations and coverage gaps. A valid review may have no confirmed findings.\n\
+         - `findings`: ONLY gaps in conducting the requested review itself (`severity`, `issue`, `where`) — e.g., unreviewed required scope, missing evidence, or unavailable target. Do NOT put confirmed defects of the reviewed code here (those belong in `report`). The runtime approves the review only when no entry in `findings` is `critical`, `high`, or `medium`; non-blocking review notes are `low`. Leave `findings` empty when the review itself is complete." };
     // tasks/prompts/requirements.rs
     // The round handoff is composed conditionally: empty fields are skipped
     // and a clean first round carries no handoff block at all.

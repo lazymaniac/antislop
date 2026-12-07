@@ -324,6 +324,7 @@ fn code_review_final_audit_has_valid_empty_and_finding_report_requirements() {
         "/p",
         "Review src/lib.rs",
         "No findings were proposed.",
+        "",
         &mut Default::default(),
     );
     for required in [
@@ -336,8 +337,102 @@ fn code_review_final_audit_has_valid_empty_and_finding_report_requirements() {
         "limitations and coverage gaps",
         "A valid review may have no confirmed findings",
         "do not modify files",
+        // The report vs findings contract is explicit: confirmed code defects
+        // belong in the report, findings only review-execution gaps.
+        "Do NOT put confirmed defects of the reviewed code here",
+        "ONLY gaps in conducting the requested review itself",
     ] {
         assert!(prompt.contains(required), "missing {required}: {prompt}");
+    }
+    // The misleading shared ending ("Keep the same `where` while a problem
+    // stays open") and the generic OUTSIDE sentence are gone.
+    for excluded in [
+        "Keep the same `where`",
+        "the independence of the review",
+        "<<<",
+    ] {
+        assert!(
+            !prompt.contains(excluded),
+            "unexpected {excluded}: {prompt}"
+        );
+    }
+}
+
+#[test]
+fn delivery_audit_prompt_has_three_sections_and_never_offers_the_reproduction_field() {
+    let prompt = render_result_audit(
+        "/p",
+        "Deliver the request",
+        "Results here",
+        "",
+        &mut Default::default(),
+    );
+    for required in [
+        "You are the independent delivery auditor",
+        "do not modify, create, delete, or commit project files",
+        "What to check:",
+        "Missing or unusable inputs:",
+        "What to return via `review`:",
+        "read_plan_context",
+        "read_task_contract",
+        "read_dependency_result",
+        "prepare_validation",
+    ] {
+        assert!(prompt.contains(required), "missing {required}: {prompt}");
+    }
+    // The plain_review schema has no `reproduction` field and the prompt is
+    // wrapped by TurnInputs blocks, so no delimiter or edit-ban repetition.
+    for excluded in [
+        "reproduction",
+        "<<<",
+        ">>>",
+        "Review only:",
+        "New messages:",
+    ] {
+        assert!(
+            !prompt.contains(excluded),
+            "unexpected {excluded}: {prompt}"
+        );
+    }
+    assert_eq!(prompt.matches("do not modify").count(), 1, "{prompt}");
+    // A re-audit injects exactly the one-line prior-audit handle.
+    let reaudit = render_result_audit(
+        "/p",
+        "Deliver the request",
+        "Results here",
+        "Previous audit for this plan: read_audit audit_ref=audit:7. Verify whether earlier open findings are resolved on the current files; list only problems still open.\n\n",
+        &mut Default::default(),
+    );
+    assert!(
+        reaudit.contains("read_audit audit_ref=audit:7"),
+        "{reaudit}"
+    );
+}
+
+#[test]
+fn no_plan_audit_prompt_names_no_plan_bound_tool() {
+    let prompt = render_no_plan_audit("/p", "Audit this", &mut Default::default());
+    for required in [
+        "You are the independent auditor. No execution plan exists for this session",
+        "do not modify, create, delete, or commit project files",
+        "What to check:",
+        "Missing or unusable inputs:",
+        "What to return via `review`:",
+    ] {
+        assert!(prompt.contains(required), "missing {required}: {prompt}");
+    }
+    for excluded in [
+        "read_plan_context",
+        "read_task_contract",
+        "read_dependency_result",
+        "read_audit",
+        "read_planning_result",
+        "<<<",
+    ] {
+        assert!(
+            !prompt.contains(excluded),
+            "unexpected {excluded}: {prompt}"
+        );
     }
 }
 

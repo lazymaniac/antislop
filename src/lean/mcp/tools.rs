@@ -100,6 +100,29 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
     if role.starts_with("planning-") {
         names.retain(|name| *name != "read_planning_result" || state.planning_reports);
     }
+    if role == "auditor" {
+        // The plan tools are refused in the runtime without a bound plan, and
+        // `read_audit` has no valid audit_ref until a prior audit exists; the
+        // prompt must never name a tool the schema withholds.
+        names.retain(|name| {
+            if state.has_plan {
+                match *name {
+                    "read_audit" => state.has_prior_audit,
+                    "read_planning_result" => state.planning_reports,
+                    _ => true,
+                }
+            } else {
+                !matches!(
+                    *name,
+                    "read_plan_context"
+                        | "read_task_contract"
+                        | "read_dependency_result"
+                        | "read_audit"
+                        | "read_planning_result"
+                )
+            }
+        });
+    }
     if let Some((_, reviewer)) = crate::lean::task_role(role)
         && let Some(task) = &state.contract
     {
@@ -459,7 +482,7 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
             ],
         ),
         "review" if plain_reviewer(role) => (
-            format!(prompts::template!(PLAIN_REVIEW_TOOL), RETRY = RETRY),
+            prompts::template!(PLAIN_REVIEW_TOOL).into(),
             schema::plain_review(),
             vec!["turn", "report", "findings"],
         ),
