@@ -225,7 +225,7 @@ pub(crate) const REVIEW_REPORT: &str = "What you reviewed and how";
 
 pub(crate) const REVIEW_CHECKS: &str = "Every check id the prompt lists, each with status and note";
 
-pub(crate) const REVIEW_RESOLVED_DESCRIPTION: &str = "Ids of your earlier findings that the updated work fixes. For each reproduced finding also supply resolution_evidence with the original scenario and a new passing validation; what remains of a partly fixed one is a new, narrower finding";
+pub(crate) const REVIEW_RESOLVED_DESCRIPTION: &str = "Ids of your earlier findings that the updated work fixes. For each reproduced finding also supply resolution_evidence with the original scenario and a passing validation on the reviewed tree; if the original reproduction command itself is defective, invalidate that validation with invalidate_validation and supply a corrected passing validation for the same scenario. What remains of a partly fixed one is a new, narrower finding";
 
 pub(crate) const REPORT_REVIEW_RESOLVED_DESCRIPTION: &str = "Ids of your earlier findings, reproduced or not, that the updated report corrects; what remains of a partly fixed one is a new, narrower finding";
 
@@ -311,7 +311,7 @@ pub(crate) const TOOL_PREPARE_VALIDATION_ENVIRONMENT: &str = "Stable, nonsecret 
 
 pub(crate) const TOOL_COMPLETE_VALIDATION: &str = "Complete your prepare_validation receipt after executing the command. Supply the actual exit code and decisive raw output, including errors and test totals; output is retained as immutable read_evidence evidence. Use problems: [] on success, and list actual errors even when exit_code=0. Report coverage limits separately in limitations. Supply tests_executed only for test execution when raw output does not use Rust libtest summaries. Include the raw totals for a test run. Failed, interrupted, unversioned or code-changing executions are never reused. This does not complete the agent turn or approve its task.";
 
-pub(crate) const TOOL_INVALIDATE_VALIDATION: &str = "Invalidate an earlier validation when concrete evidence shows its success was misleading, relevant external inputs changed without an identity update, or a required physical output is unavailable. Give the specific problem; do not invalidate just to repeat a predecessor's successful check. Retains the original evidence. The next prepare_validation must arrange a fresh execution.";
+pub(crate) const TOOL_INVALIDATE_VALIDATION: &str = "Invalidate an earlier validation when concrete evidence shows its success was misleading, a reproduction command itself is defective, relevant external inputs changed without an identity update, or a required physical output is unavailable. Give the specific problem; do not invalidate just to repeat a predecessor's successful check. Retains the original evidence. The next prepare_validation must arrange a fresh execution.";
 
 pub(crate) const TOOL_READ_VALIDATIONS: &str = "Pass validation to read one exact attempt with its argv, environment, scope and evidence ID. Omit it to page history with cursor. Confirm a historical spec on the current code through prepare_validation. Read raw output with read_evidence.";
 

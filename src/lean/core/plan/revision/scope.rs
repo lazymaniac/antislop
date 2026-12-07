@@ -75,12 +75,13 @@ impl Core {
             rusqlite::params![request, conversation],
             |r| r.get(0),
         )?;
-        let revision: PlanRevision = serde_json::from_str(&proposal)?;
+        let mut revision: PlanRevision = serde_json::from_str(&proposal)?;
         require(
             revision.base_revision == self.store.plan_revision(plan)?,
             "stale plan revision",
         )?;
         let baseline = self.store.plan(plan)?;
+        self.reconcile_scope_finding_actions(conversation, &baseline, &mut revision)?;
         let specs = self.revised_specs(&revision, &baseline)?;
         self.apply_direct_revision(
             conversation,
@@ -98,6 +99,50 @@ impl Core {
             self.maybe_continue_plan(conversation, plan)?;
         }
         self.store.plan(plan)
+    }
+
+    fn reconcile_scope_finding_actions(
+        &self,
+        conversation: &str,
+        baseline: &[Task],
+        revision: &mut PlanRevision,
+    ) -> Result<()> {
+        let mut active = Vec::with_capacity(revision.finding_actions.len());
+        for mut action in std::mem::take(&mut revision.finding_actions) {
+            let Some(source) = baseline.iter().find(|task| {
+                task.id == action.source_task && task.input_generation == action.source_generation
+            }) else {
+                active.push(action);
+                continue;
+            };
+            if source.status == status::APPROVED
+                || self
+                    .store
+                    .disposed_findings(source)?
+                    .contains(&action.finding)
+            {
+                continue;
+            }
+            let Some((review_turn, _, review)) =
+                self.store
+                    .previous_task_review_record(conversation, source, "")?
+            else {
+                active.push(action);
+                continue;
+            };
+            let still_open = review.findings.iter().any(|finding| {
+                finding["id"] == action.finding
+                    && finding["reproduction"].is_object()
+                    && crate::lean::progress::blocks(finding)
+            });
+            if !still_open {
+                continue;
+            }
+            action.review_turn = review_turn;
+            active.push(action);
+        }
+        revision.finding_actions = active;
+        Ok(())
     }
 
     pub(in crate::lean) fn reject_scope_revision(
@@ -413,5 +458,214 @@ mod tests {
         }
         assert!(!view.tasks.iter().any(|task| task.id == "extra"));
         assert!(!view.plan_proposed());
+    }
+
+    #[test]
+    fn scope_amendment_accepts_after_unaffected_finding_source_advances_or_is_approved() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let config =
+            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&state, config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(dir.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        core.store
+            .add_message(&conversation, "user", "Build tool")
+            .unwrap();
+        let scope = core
+            .store
+            .create_scope(&conversation, "Build tool")
+            .unwrap();
+        core.store
+            .select_team(&conversation, tasks::Team::NoQualityGates, "test")
+            .unwrap();
+        let baseline = core
+            .store
+            .add_plan(
+                &conversation,
+                &[
+                    json!({"id":"t1","title":"First","goal":"First task","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"First check"}]}),
+                    json!({"id":"t2","title":"Second","goal":"Second task","kind":"analysis","change_kind":"none","depends_on":["t1"],"acceptance_criteria":[{"id":"C1","text":"Second check"}]}),
+                ],
+            )
+            .unwrap();
+        let plan = baseline[0].plan_id.clone();
+        core.store
+            .bind_plan_scope(&conversation, &plan, &scope.id)
+            .unwrap();
+        core.store
+            .db()
+            .execute(
+                "INSERT INTO plan_activations(plan_id,conversation_id) VALUES(?1,?2)",
+                rusqlite::params![&plan, &conversation],
+            )
+            .unwrap();
+        core.store
+            .db()
+            .execute(
+                "INSERT OR REPLACE INTO session_workflow(conversation_id,phase,summary,upto_message) VALUES(?1,'implementation','Build tool',1)",
+                [&conversation],
+            )
+            .unwrap();
+        core.store.set_paused(&conversation, true).unwrap();
+
+        let record_review = |core: &Core, task: &Task, findings: serde_json::Value| -> String {
+            let role = format!("reviewer:{}", task.id);
+            let turn = core
+                .store
+                .start_turn(&conversation, &role, "codex", 1, Some(&plan))
+                .unwrap();
+            let result = json!({
+                "type": "review",
+                "verdict": {
+                    "approved": findings.as_array().is_some_and(Vec::is_empty),
+                    "report": "review",
+                    "checks": [],
+                    "findings": findings
+                }
+            });
+            core.store
+                .db()
+                .execute(
+                    "INSERT INTO agent_results(turn_id,result) VALUES(?1,?2)",
+                    rusqlite::params![&turn.id, result.to_string()],
+                )
+                .unwrap();
+            core.store
+                .finish_turn(&turn.id, store::TurnStatus::Done, None)
+                .unwrap();
+            turn.id
+        };
+
+        let open_finding = json!([{
+            "id": "C1:deadbeef",
+            "check": "C1",
+            "severity": "medium",
+            "issue": "Flaky failure",
+            "where": "file.rs",
+            "reproduction": {"scenario": "repro", "validation": "v1"}
+        }]);
+        let first_review = record_review(&core, &baseline[0], open_finding.clone());
+
+        // Case 1: unaffected source advances to a newer review round that still carries the finding.
+        let mut updated_t2: TaskContract =
+            serde_json::from_value(baseline[1].spec.clone()).unwrap();
+        updated_t2.goal = "Updated second task".into();
+        let rev1: PlanRevision = serde_json::from_value(json!({
+            "plan": plan,
+            "base_revision": 0,
+            "reason": "Amend scope while t1 still has open finding",
+            "scope": "Build tool v2",
+            "tasks": [updated_t2],
+            "retire": [],
+            "redo": [],
+            "finding_actions": [{
+                "source_task": baseline[0].id,
+                "source_generation": baseline[0].input_generation,
+                "review_turn": first_review,
+                "finding": "C1:deadbeef",
+                "reason": "Waived finding",
+                "destination": null
+            }]
+        }))
+        .unwrap();
+        let specs1 = core.revised_specs(&rev1, &baseline).unwrap();
+        let (req1, _) = core
+            .store
+            .reserve_revision_job(&conversation, "scope-still-open", &rev1)
+            .unwrap();
+        core.stage_scope_revision(
+            &conversation,
+            &rev1,
+            &specs1,
+            &BTreeSet::from([baseline[1].id.clone()]),
+            &BTreeSet::new(),
+            &req1,
+        )
+        .unwrap();
+        // t1 completes a newer review round still carrying the same finding before acceptance.
+        let second_review = record_review(&core, &baseline[0], open_finding);
+        core.accept_scope_revision(&conversation, &plan).unwrap();
+        assert_eq!(core.store.plan_revision(&plan).unwrap(), 1);
+        assert!(
+            core.store
+                .disposed_findings(&baseline[0])
+                .unwrap()
+                .contains("C1:deadbeef")
+        );
+        let stored_turn: String = core
+            .store
+            .db()
+            .query_row(
+                "SELECT review_turn FROM review_finding_dispositions WHERE task_id=?1 AND finding_id='C1:deadbeef'",
+                [&baseline[0].id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored_turn, second_review);
+
+        // Case 2: unaffected source completes a later review round and becomes approved before acceptance.
+        let baseline2 = core.store.plan(&plan).unwrap();
+        let another_finding = json!([{
+            "id": "C1:cafebabe",
+            "check": "C1",
+            "severity": "medium",
+            "issue": "Another failure",
+            "where": "file.rs",
+            "reproduction": {"scenario": "repro 2", "validation": "v2"}
+        }]);
+        let third_review = record_review(&core, &baseline2[0], another_finding);
+        let mut updated_t2_v3: TaskContract =
+            serde_json::from_value(baseline2[1].spec.clone()).unwrap();
+        updated_t2_v3.goal = "Updated second task v3".into();
+        let rev2: PlanRevision = serde_json::from_value(json!({
+            "plan": plan,
+            "base_revision": 1,
+            "reason": "Amend scope before t1 gets approved",
+            "scope": "Build tool v3",
+            "tasks": [updated_t2_v3],
+            "retire": [],
+            "redo": [],
+            "finding_actions": [{
+                "source_task": baseline2[0].id,
+                "source_generation": baseline2[0].input_generation,
+                "review_turn": third_review,
+                "finding": "C1:cafebabe",
+                "reason": "Waived finding",
+                "destination": null
+            }]
+        }))
+        .unwrap();
+        let specs2 = core.revised_specs(&rev2, &baseline2).unwrap();
+        let (req2, _) = core
+            .store
+            .reserve_revision_job(&conversation, "scope-after-approval", &rev2)
+            .unwrap();
+        core.stage_scope_revision(
+            &conversation,
+            &rev2,
+            &specs2,
+            &BTreeSet::from([baseline2[1].id.clone()]),
+            &BTreeSet::new(),
+            &req2,
+        )
+        .unwrap();
+        // t1 passes review and is approved while the scope amendment waits for user acceptance.
+        record_review(&core, &baseline2[0], json!([]));
+        let mut approved_t1 = baseline2[0].clone();
+        approved_t1.status = status::APPROVED.into();
+        core.store.update_task(&approved_t1).unwrap();
+        core.accept_scope_revision(&conversation, &plan).unwrap();
+        assert_eq!(core.store.plan_revision(&plan).unwrap(), 2);
+        assert!(
+            !core
+                .store
+                .disposed_findings(&approved_t1)
+                .unwrap()
+                .contains("C1:cafebabe")
+        );
     }
 }

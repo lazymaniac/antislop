@@ -86,7 +86,7 @@ pub(super) fn review() -> Value {
         "checks":{"type":"object","additionalProperties":check,"description":prompts::REVIEW_CHECKS},
         "findings":{"type":"array","items":finding},
         "carry_findings":{"type":"array","items":object(json!({"id":{"type":"string"},"where":{"type":"string"}}), &["id"]),"description":"Retain an open finding by exact ID from previous_review. An optional corrected location keeps its identity and original evidence."},
-        "resolution_evidence":{"type":"object","additionalProperties":scenario,"description":"For each resolved blocking reproduction, map its finding ID to the same scenario and a newer passing validation on the reviewed tree."},
+        "resolution_evidence":{"type":"object","additionalProperties":scenario,"description":"For each resolved blocking reproduction, map its finding ID to the same scenario and a passing validation on the reviewed tree (matching the reproduction command unless that validation was invalidated via invalidate_validation)."},
         "resolved":{"type":"array","items":{"type":"string"},"description":prompts::REVIEW_RESOLVED_DESCRIPTION}
     })
 }

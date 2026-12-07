@@ -63,7 +63,7 @@ impl Core {
             "prepare_validation"
             | "complete_validation"
             | "invalidate_validation"
-            | "read_validations" => self.validation_tool(conversation, turn, tool, args),
+            | "read_validations" => self.validation_tool(conversation, role, turn, tool, args),
             "consult_planning" => self.consult_planning(conversation, role, turn, args),
             "read_planning_result" => self.read_planning_result(conversation, role, turn, args),
             "read_audit" => self.read_audit(conversation, role, turn, args),

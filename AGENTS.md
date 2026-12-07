@@ -135,7 +135,8 @@ src
     - Witness,grep_counts,match_count
    planning
     prepared(...)
-    - Consultation,planning_kinds,prerequisites,prepared_with_report
+    - Consultation,planning_kinds,prerequisites,report_requirements,regime_lens,consultation_prompt,planning_waves,
+      prepared_with_report
    references
     reference_error(...)
     - edit_distance
@@ -247,7 +248,7 @@ src
       Repair: new(...); run()
       Repair - {request,stop}_repair,{finish,apply}_repair_report,wait_for_repair_input,record_attempt,prompt,
                worker_{report,setup,prompt},persist_repair,queue_review,review_prompt
-     - repair_count
+     - repair_{prompt,count}
     land
      flow
       Integration(C)
@@ -282,7 +283,8 @@ src
        - finish_{success,failure},record_failed_mail
       prompt
        prepare_prompt(...)
-       - execution_policy,inbox_text,append_{task_context,questions,allocation_context},role_introduction,append_round_handoff
+       - review_only_role,assignment_states_read_only,inbox_text,append_{task_context,questions,allocation_context},
+         role_introduction,append_round_handoff
       setup
        begin(...)
        wait_until_resumed(...)
@@ -366,7 +368,8 @@ src
        plan_event_payload(...)
        record_plan_review_start(...)
       review
-       - append_team_guidance,dependency_note
+       append_team_guidance(...)
+       - dependency_note
      helpers.rs
       record_addressed_comments(...)
       PreparedPlan(C)
@@ -389,7 +392,7 @@ src
       DirectRevision(E)
       ReviewContext(C)
       - ReviewData,ApprovedRevisionWork,RevisionBarrier,approved_work,changed_tasks,contract_changed,reworded_only,
-        options_goal_differs_only_by_owner_wording,checkpoint_review_context,previous_specs
+        options_goal_differs_only_by_owner_wording,revision_sections,checkpoint_review_context,previous_specs
       - RevisionBarrier: new,drop
     revision.rs
      - PreparedRevision,RevisionRegistration,run_revision_worker
@@ -892,11 +895,11 @@ src
     receipt_payload(...)
     terminal_result(...)
     Finish,Gateway,Shared(C)
-     Gateway: start(); url(); token(); completion_footer(...); begin(...); set_role(...); set_planning_inputs(...); set_task_contract(...); tool_names(); set_handler(...); set_protocol_observer(...); connected(); while_pending(...); while_open(...); session(); wait(...)
-     Gateway - drop
+     Gateway: start(); url(); token(); completion_footer(...); reminder(...); begin(...); set_role(...); set_capability_inputs(...); set_session_actions(...); set_tool_phase(...); set_task_contract(...); tool_names(); set_handler(...); set_protocol_observer(...); connected(); while_pending(...); while_open(...); session(); wait(...)
+     Gateway - result_tool_names,drop
     State(C)
     = SERVER="antislop",TOOL="finish_turn",SUBMIT_PLAN="submit_plan",ASK="ask",WAIT="wait_for_answer",ASK_USER="ask_user",
-      SUBMIT_REQUIREMENTS="submit_requirements",REVIEW="review",TASK_RESULTS,TOOLS,CANCELLED="agent turn cancelled",BODY
+      SUBMIT_REQUIREMENTS="submit_requirements",REVIEW="review",TASK_RESULTS,CANCELLED="agent turn cancelled",BODY
     - wait_loop,agent_exited
    schema
     addressed()
@@ -914,6 +917,7 @@ src
     scoped_tool_list(...)
     scoped_tools(...)
     tool_list(...)
+    turn_defaults_to_active(...)
     - plain_reviewer,{role,task,orchestrator}_tools,tool_json,{tool,turn,plan,control}_contract
    transport
     bridge()
@@ -926,22 +930,23 @@ src
    task_role(...)
    task_state_digest(...)
    ConversationSummary,Core,TaskRecoveryRequest,TaskRecoveryResponse(C)
-    Core: read_plan_context(...); read_audit(...); orchestrator_tool(...); answer_agent_tool(...); replay_delivered_answers(...); delivered_answers_pending(...); resume_delivered_answer(...); defer_question_tool(...); submit_plan_tool(...); revision_tool(...); revise_plan_tool(...); create_session_pr_with(...); read_dependency_result(...); dependency_reader_scope(...); evidence_tool(...); completion_evidence(...); inspect_plan_witness(...); check_revision_witnesses(...); planning_has_prerequisites(...); consult_planning(...); collect_serial_planning_reports(...); read_planning_result(...); check_planning_task_inputs(...); require_planning_inputs(...); require_open_agent_turn(...); require_current_task_generation(...); question_tool(...); ask_agent_tool(...); wait_for_answer_tool(...); finish_tool(...); interview_tool(...); report_reference_error(...); evidence_reference_error(...); record_result(...); record_task_result(...); record_task_result_with_evidence(...); check_submitted_plan(...); await_agent_answer(...); validate_agent_result(...); carry_review_findings(...); check_review_evidence(...); revision_finding_actions(...); revision_task_changes(...); merge_session_with_main_tool(...); validation_tool(...); agent_tool(...); repair_integration(...); integrate(...); plan_has_integrated_results(...); initial_plan_anchor(...); writer_base(...); record_plan_landing(...); submit_addressed(...); direct_execute(...); open(...); open_with(...); resume_held_work(...); turn_inner(...); settle_approval(...); decide_approval_tool(...); answer_approval(...); approval_mode(...); set_approval_mode(...); comment_at(...); comment_at_with_operation(...); comment_at_with_diff_revision(...); review_comments(...); plans(...); plan_history(...); set_comment(...); pause(...); restart_orchestrator(...); cancel(...); is_idle(...); delete_session(...); is_idle_with_plans(...); busy(); task_freshness_token(...); config_snapshot(); replace_config(...); send(...); send_with_images(...); start(...); submit(...); send_to_agent(...); conversation_revision_token(...); plan_revision_token(...); diff_revision_token(...); conversations(); sessions(...); history(...); comment(...); comment_scoped(...); pending_plan_report(...); plan_report_for_turn(...); validate_audit_reply(...); validate_audit_handoff(...); orchestrator_turn(...); planner_turn(...); require_refused_plan(...); request_replan(...); queue_replan(...); unanswered(...); asked_since(...); planner_owns_turn(...); has_plan_feedback(...); handle_plan_answer(...); emit_comment_reply(...); submitted_graph(...); keepable_tasks_note(...); review_plan(...); cancel_proposed_plan(...); requeue_rejected_plan(...); prepare_plan(...); publish_plan(...); ensure_replacement_plan_allowed(...); checked_candidate_plan(...); propose(...); upstream(...); dependency_tasks(...); plan_report(...); finished_plan_report(...); final_audit_binding(...); final_audit_current(...); resume_plan(...); recover_task(...); review(...); review_with_report(...); turn(...); review_and_apply_revision(...); apply_direct_revision(...); stage_scope_revision(...); accept_scope_revision(...); reject_scope_revision(...); supersede_scope_revision(...); select_rigor(...); submit_revision(...); apply_user_revision(...); revised_specs(...); finish_blocked_plan(...); report_stopped_tasks(...); plan_runner(...); has_runnable_dependents(...); warn_of_uncommitted(...); wake(...); orchestrate(...); start_plan_with_scope_lock(...); preflight_plan_start(...); resume_agent_reviews(...); review_change(...); open_plan_comments(...); activate_reviewed_plan(...); reject_plan(...); session_result_fingerprint(...); frontend_idle(...); finish_idle_sessions(...); validate_session_project(...); create_session_branch(...); session_worktree(...); restore_session_branches(); require_accepting(); cancel_task_operations(...); cancel_operations(); operation(...); artifact_inputs(...); artifact_commits(...); prepare_artifact_outputs(...); validate_artifact_delta(...); deliver_artifact_change(...); record_check(...); run_plan(...); run_task(...); run_task_with_lease(...); freshness_for_task(...); task_unscoped(...); task(...); task_checks(...); change(...); diff(...); current_diff_comment_revision(...); cancel_changed_task_inputs(...); invalidate_task_dependents(...); resume_coordinating_task(...); retry_failed_task(...); recovery_task(...); recover_task_as(...); announce_task(...); set_status(...); stop(...); unblock_dependent_tasks(...); check_comments(...); notice(...); maybe_continue_plan(...); start_plan(...); lease_worktree(...); wait_for_worktree_available(...); try_lease_worktree(...); try_pin_worktree(...); try_task_worktree_lease(...); task_worktree_lease(...); task_worktree_path(...); queue_worktree_cleanup(...); drain_worktree_cleanup(); release_session_checkouts(...); turn_lock(...); mail_address_task(...); new_handoff(...); add_handoff_comments(...); add_protected_paths(...); round_interruptions(...); recover_previous_rounds(...); matching_round_session(...); session_for_turn(...); round_handoff(...); plan_scope_context(...); fail_scheduled_task(...); stop_task(...); defer_agent_work(...); wait_for_question(...); terminal_open(...); terminal_read(...); terminal_input(...); terminal_resize(...); terminal_detach(...)
+    Core: read_plan_context(...); read_audit(...); orchestrator_tool(...); answer_agent_tool(...); replay_delivered_answers(...); delivered_answers_pending(...); resume_delivered_answer(...); defer_question_tool(...); submit_plan_tool(...); revision_tool(...); revise_plan_tool(...); create_session_pr_with(...); read_dependency_result(...); dependency_reader_scope(...); evidence_tool(...); completion_evidence(...); inspect_plan_witness(...); check_revision_witnesses(...); planning_has_prerequisites(...); consult_planning(...); collect_planning_reports(...); read_planning_result(...); check_planning_task_inputs(...); require_planning_inputs(...); require_open_agent_turn(...); require_current_task_generation(...); question_tool(...); ask_agent_tool(...); wait_for_answer_tool(...); finish_tool(...); interview_tool(...); report_reference_error(...); evidence_reference_error(...); record_result(...); record_task_result(...); record_task_result_with_evidence(...); check_submitted_plan(...); await_agent_answer(...); validate_agent_result(...); carry_review_findings(...); check_review_evidence(...); revision_finding_actions(...); revision_task_changes(...); merge_session_with_main_tool(...); validation_tool(...); agent_tool(...); repair_integration(...); integrate(...); plan_has_integrated_results(...); initial_plan_anchor(...); writer_base(...); record_plan_landing(...); submit_addressed(...); direct_execute(...); open(...); open_with(...); resume_held_work(...); turn_inner(...); settle_approval(...); decide_approval_tool(...); answer_approval(...); approval_mode(...); set_approval_mode(...); comment_at(...); comment_at_with_operation(...); comment_at_with_diff_revision(...); review_comments(...); plans(...); plan_history(...); set_comment(...); pause(...); restart_orchestrator(...); cancel(...); is_idle(...); delete_session(...); is_idle_with_plans(...); busy(); task_freshness_token(...); config_snapshot(); replace_config(...); send(...); send_with_images(...); start(...); submit(...); send_to_agent(...); conversation_revision_token(...); plan_revision_token(...); diff_revision_token(...); conversations(); sessions(...); history(...); comment(...); comment_scoped(...); pending_plan_report(...); plan_report_for_turn(...); validate_audit_reply(...); validate_audit_handoff(...); orchestrator_turn(...); planner_turn(...); require_refused_plan(...); request_replan(...); queue_replan(...); unanswered(...); asked_since(...); session_delivered_floor(...); planner_owns_turn(...); has_plan_feedback(...); handle_plan_answer(...); emit_comment_reply(...); submitted_graph(...); keepable_tasks_note(...); review_plan(...); cancel_proposed_plan(...); requeue_rejected_plan(...); prepare_plan(...); publish_plan(...); ensure_replacement_plan_allowed(...); checked_candidate_plan(...); propose(...); upstream(...); dependency_tasks(...); plan_report(...); finished_plan_report(...); final_audit_binding(...); final_audit_current(...); resume_plan(...); recover_task(...); review(...); review_with_report(...); turn(...); review_and_apply_revision(...); apply_direct_revision(...); stage_scope_revision(...); accept_scope_revision(...); reject_scope_revision(...); supersede_scope_revision(...); select_rigor(...); submit_revision(...); apply_user_revision(...); revised_specs(...); finish_blocked_plan(...); report_stopped_tasks(...); plan_runner(...); has_runnable_dependents(...); warn_of_uncommitted(...); wake(...); orchestrate(...); start_plan_with_scope_lock(...); preflight_plan_start(...); resume_agent_reviews(...); review_change(...); open_plan_comments(...); activate_reviewed_plan(...); reject_plan(...); session_result_fingerprint(...); frontend_idle(...); finish_idle_sessions(...); validate_session_project(...); create_session_branch(...); session_worktree(...); restore_session_branches(); require_accepting(); cancel_task_operations(...); cancel_operations(); operation(...); artifact_inputs(...); artifact_commits(...); prepare_artifact_outputs(...); validate_artifact_delta(...); deliver_artifact_change(...); record_check(...); run_plan(...); run_task(...); run_task_with_lease(...); freshness_for_task(...); task_unscoped(...); task(...); task_checks(...); change(...); diff(...); current_diff_comment_revision(...); cancel_changed_task_inputs(...); invalidate_task_dependents(...); resume_coordinating_task(...); retry_failed_task(...); recovery_task(...); recover_task_as(...); announce_task(...); set_status(...); stop(...); unblock_dependent_tasks(...); check_comments(...); notice(...); maybe_continue_plan(...); start_plan(...); lease_worktree(...); wait_for_worktree_available(...); try_lease_worktree(...); try_pin_worktree(...); try_task_worktree_lease(...); task_worktree_lease(...); task_worktree_path(...); queue_worktree_cleanup(...); drain_worktree_cleanup(); release_session_checkouts(...); turn_lock(...); mail_address_task(...); new_handoff(...); add_handoff_comments(...); add_protected_paths(...); round_interruptions(...); recover_previous_rounds(...); matching_round_session(...); session_for_turn(...); round_handoff(...); plan_scope_context(...); fail_scheduled_task(...); stop_task(...); defer_agent_work(...); wait_for_question(...); terminal_open(...); terminal_read(...); terminal_input(...); terminal_resize(...); terminal_detach(...)
     Core - prepare_plan_revision,revision_view,create_session_pr,session_pr_result,authorized_evidence,measure_witness,
-           planning_{basis,request},{request,run}_planning_consultation,check_review_validation,conversation_images,
-           task_result_tool,writer_dependency_changes,plan_base,plan_base_path,{plan,save_plan}_base_record,
-           wait_for_approval,ask_orchestrator_to_decide,comment_plan,persist_comment,steer,enqueue_and_refresh,
-           refresh_delivered_tasks,resume_after_delivery,conversation_{summary,status},approved_plan_status,
-           legacy_plan_report,planner_turn_context,replaced_graph,run_planner_turn,{handle_planner,planner_decision}_answer,
-           record_invalid_plan,kept_contracts,record_proposed_plan_rejection,persist_proposed_tasks,prepare_proposal,
-           record_plan_lint,complete_proposal,{append_plan,persist_plan,run_report}_audit,review_{outcome,revision},
-           {require_revision,apply_after}_review,checkpoint_revision_work,{cancel,wait_for}_affected_tasks,
-           discard_scope_revision,publish_scope_resolution,include_scope_sources,normalize_user_revision_tasks,
-           {process_fresh,reserve}_revision,{spawn,finish}_revision_worker,prepare_{revision,revision_contents},
-           ensure_revision_accepted,prepared_revision,run_plan_cycle,wait_for_revision_jobs,clear_running_plan,
-           finish_{plan_run,audited_plan},audited_plan_{snapshot,changed},publish_plan_report,uncommitted_notice,
-           next_orchestration_{turn,upto},stop_orchestrator,ensure_{profiles_launch,plan_can_start},validate_plan_inputs,
-           announce_plan_tasks,spawn_plan_runner,register_agent_review,spawn_agent_review_worker,
+           planning_{basis,request},collect_one_planning_report,{request,run}_planning_consultation,default_audit_ref,
+           check_review_validation,conversation_images,task_result_tool,writer_dependency_changes,plan_base,plan_base_path,
+           {plan,save_plan}_base_record,wait_for_approval,ask_orchestrator_to_decide,comment_plan,persist_comment,steer,
+           enqueue_and_refresh,refresh_delivered_tasks,resume_after_delivery,conversation_{summary,status},
+           approved_plan_status,legacy_plan_report,planner_turn_context,replaced_graph,run_planner_turn,
+           {handle_planner,planner_decision}_answer,record_invalid_plan,kept_contracts,record_proposed_plan_rejection,
+           persist_proposed_tasks,prepare_proposal,record_plan_lint,complete_proposal,
+           {append_plan,persist_plan,run_report}_audit,review_{outcome,revision},{require_revision,apply_after}_review,
+           checkpoint_revision_work,{cancel,wait_for}_affected_tasks,discard_scope_revision,publish_scope_resolution,
+           include_scope_sources,normalize_user_revision_tasks,{process_fresh,reserve}_revision,
+           {spawn,finish}_revision_worker,prepare_{revision,revision_contents},ensure_revision_accepted,prepared_revision,
+           run_plan_cycle,wait_for_revision_jobs,clear_running_plan,finish_{plan_run,audited_plan},
+           audited_plan_{snapshot,changed},publish_plan_report,uncommitted_notice,next_orchestration_{turn,upto},
+           stop_orchestrator,ensure_{profiles_launch,plan_can_start},validate_plan_inputs,announce_plan_tasks,
+           spawn_plan_runner,register_agent_review,spawn_agent_review_worker,
            {clear_agent,prepare_code,reserve,run_code}_review,announce_rejected_tasks,record_plan_rejection,
            pending_session_completion,finish_session_result,session_completion_summary,preserve_final_result,
            ensure_session_worktree,validate_session_record,ensure_session_started_event,session_{branch_path,worktree_path},
@@ -990,6 +995,8 @@ src
     - screen_stop,normalize,line_stop
   native.rs
    recover(...)
+   role_phase_scope(...)
+   steering_prompt(...)
    Registry(C)
     reap_idle()
     restore(...)
@@ -1050,30 +1057,36 @@ src
    markdown(...)
    reference_text_in_prompt(...)
    untrusted(...)
-   Continuation,SessionStart(E)
    PromptContext(C)
     section(...)
     prepend_required_inputs(...)
+    retain_undelivered(...)
+    section_hashes()
     render()
     bytes()
+    - rendered
    SessionContext(C)
     introduce()
     fresh()
+   SessionStart(E)
   prompts
    = CONFIRMED_REQUIREMENTS_LABEL="Confirmed requirements",PLANNER_QUESTION_LABEL="Planner question",
-     PLANNING_{PREREQUISITES_LABEL,RESEARCH_ROLE,ANALYSIS_ROLE,DEPENDENCIES_ROLE,ARCHITECTURE_ROLE,TEST_DESIGN_ROLE,RESEARCH_REPORT,ANALYSIS_REPORT,DEPENDENCIES_REPORT,ARCHITECTURE_REPORT,TEST_DESIGN_REPORT},
+     PLANNING_{PREREQUISITES_LABEL,RESEARCH_ROLE,ANALYSIS_ROLE,DEPENDENCIES_ROLE,ARCHITECTURE_ROLE,TEST_DESIGN_ROLE},
+     SCOPE_AND_SOURCES_LABEL="Scope and sources",
+     PLANNING_{RESEARCH_REPORT,ANALYSIS_REPORT,DEPENDENCIES_REPORT,ARCHITECTURE_REPORT,TEST_DESIGN_REPORT},
+     REGIME_LENS_{CODE_CHANGE,CODE_REVIEW,REPORT_DELIVERY},
      VALIDATION_{HISTORY_GUIDANCE,REUSE_RESULT,WAIT_RESULT,RUN_RESULT,RECORDED_RESULT,REUSE},
-     CURRENT_TURN_LABEL="Current turn",ROLE_POLICY_LABEL="Role policy",VALIDATION_REUSE_LABEL="Validation reuse",
-     PRIOR_VALIDATIONS_LABEL="Prior validation index",VALIDATION_INDEX_LABEL="Validation index",INBOX_LABEL="Inbox",
-     EARLIER_FINDINGS_HEADING,ASSIGNMENT_LABEL="Assignment",ALLOCATION_LABEL="Allocation",
-     INPUTS_AND_EVIDENCE_LABEL="Inputs and evidence",CONTINUATION_LABEL="Continuation",{COORDINATOR,WORKER}_EXECUTION_RULES,
+     REVIEW_ONLY_LABEL="Review only",READ_ONLY_COORDINATION_LABEL="Read-only coordination",
+     VALIDATION_REUSE_LABEL="Validation reuse",PRIOR_VALIDATIONS_LABEL="Prior validation index",
+     VALIDATION_INDEX_LABEL="Validation index",INBOX_LABEL="Inbox",EARLIER_FINDINGS_HEADING,ASSIGNMENT_LABEL="Assignment",
+     ALLOCATION_LABEL="Allocation",INPUTS_AND_EVIDENCE_LABEL="Inputs and evidence",CONTINUATION_LABEL="Continuation",
      LANGUAGE_SAMPLE_LABEL="Language sample",RUNTIME_SOURCES_LABEL="Runtime sources",EVIDENCE_INDEX_LABEL="Evidence index",
      HISTORICAL_REPORT_INPUTS,QUESTION_HISTORY_LABEL="Question history",ORCHESTRATOR_RESTART_GUIDANCE,
      APPEND_COMMENT_INSTRUCTIONS,CURRENT_PLAN_INDEX_LABEL,ORCHESTRATOR_ROLE,PLAN_DELIVERY_RESPONSE,
      AUDIT_{APPROVED_RESPONSE,FAILED_STATUS,RESPONSE_RULES,NO_FINDINGS_RESPONSE},{NO_AUDIT,CODE_REVIEW}_DELIVERY_RESPONSE,
      CODE_REVIEW_AUDIT_DISPOSITION,AUDIT_NOT_APPROVED="not approved",AUDITOR_VERDICT_LABEL,CURRENT_REQUIREMENTS_GUIDANCE,
-     INTERVIEW_INSTRUCTIONS,PLANNER_CURRENT_SCOPE_GUIDANCE,PLANNING_REPORT_INDEX_LABEL,
-     PLANNER_{READ_REPORTS,REREAD_REPORTS,PREPARATION_RULES,CAPABILITY_RULES,COMMENT_INSTRUCTIONS,REVIEWED_DRAFT,REVISION_RULES},
+     INTERVIEW_INSTRUCTIONS,PLANNING_REPORT_INDEX_LABEL,
+     PLANNER_{READ_REPORTS,REREAD_REPORTS,READ_SOURCES,FIRST_PLAN_CAPABILITIES,DRAFT_CORRECTION_CAPABILITIES,OPEN_DECISIONS_GUIDANCE,COMMENT_INSTRUCTIONS,REVIEWED_DRAFT,REVISION_RULES},
      CURRENT_BLOCKERS_LABEL="Current blockers",COORDINATION_GUIDANCE,ORCHESTRATOR_EXECUTION_RULES,
      {CURRENT_TASK_STATES,OPEN_AGENT_QUESTIONS,RETAINED_EXECUTION_DECISION}_LABEL,
      INTEGRATED_CHANGE_NOTE=", change integrated",PRESERVED_COORDINATION_LABEL,OPTIONS_OBJECTIVE_MARKER,
@@ -1084,39 +1097,39 @@ src
      PLAIN_REVIEW_{SEVERITY,WHERE,REPORT,FINDINGS},
      PLANNED_TASK_{ID,GOAL,DEPENDENCIES_DESCRIPTION,RESULT_REF,DEFERRED,CHANGE_KIND,OUTPUTS_DESCRIPTION,DELIVERY},
      ACCEPTANCE_CRITERION_ID_DESCRIPTION,
-     REVISION_{SCOPE,REASON,TASKS,RETIRE_DESCRIPTION,REPLACEMENTS_DESCRIPTION,REDO_DESCRIPTION},RETRY,
-     {RESULT_EVIDENCE,ACTIVE_TURN_WITH_RECOVERY,ACTIVE_TURN}_DESCRIPTION,TOOL_GET_IMAGES,
+     REVISION_{SCOPE,REASON,TASKS,RETIRE_DESCRIPTION,REPLACEMENTS_DESCRIPTION,REDO_DESCRIPTION,FINDING_ACTIONS_RULES},RETRY,
+     {RESULT_EVIDENCE,ACTIVE_TURN_WITH_RECOVERY,ACTIVE_TURN,ACTIVE_TURN_OPTIONAL}_DESCRIPTION,TOOL_GET_IMAGES,
      TOOL_READ_{PLAN_CONTEXT,TASK_CONTRACT,AUDIT},TOOL_PREPARE_VALIDATION,VALIDATION_COMMAND_DESCRIPTION,
      TOOL_{PREPARE_VALIDATION_DIRECTORY,PREPARE_VALIDATION_SCOPE,PREPARE_VALIDATION_ENVIRONMENT,COMPLETE_VALIDATION,INVALIDATE_VALIDATION,READ_VALIDATIONS,READ_TURN_INPUT,CONSULT_PLANNING,READ_PLANNING_RESULT,CURRENT_TURN,REPORT_BLOCKER,REPORT_BLOCKER_RESUME_CONDITION,REPORT_BLOCKER_UNBLOCKED_WORK_REMAINING,RECORD_EVIDENCE,READ_EVIDENCE,READ_DEPENDENCY_RESULT,READ_DEPENDENCY_RESULT_VIEW,READ_DEPENDENCY_RESULT_DEPENDENCY,READ_DEPENDENCY_RESULT_RESULT_REF,READ_DEPENDENCY_RESULT_ROUND,FINISH_TURN_TEXT},
-     PLANNER_BLOCKER_DESCRIPTION,
+     PLANNER_{BLOCKER_DESCRIPTION,FINISH_BLOCKER,FINISH_RESUME_CONDITION},
      TOOL_{SUBMIT_REQUIREMENTS_MARKDOWN,SUBMIT_REQUIREMENTS_TITLE,COMPLETE_SUMMARY,COMPLETE_REPORT,COMPLETE_COMMIT_MESSAGE,ASK,WAIT_FOR_ANSWER,WAIT_FOR_ANSWER_NOTE},
      {PLAN_DOCUMENT,PLAN_KEPT_TASKS,PLAN_SCOPE,PLAN_TEAM_REASON}_DESCRIPTION,{SUBMIT,REVISE}_PLAN_TOOL,
      TOOL_{ANSWER_AGENT,ANSWER_AGENT_REQUEST,ANSWER_AGENT_TARGET,DEFER_TO_USER,DEFER_TO_USER_EXPLANATION,DECIDE_APPROVAL,DECIDE_APPROVAL_REQUEST,DECIDE_APPROVAL_CHOICE,DECIDE_APPROVAL_EXPLANATION,RETRY_TASK,RESUME_TASK,CREATE_SESSION_PR,MERGE_SESSION_WITH_MAIN,REQUEST_REPLAN,REQUEST_REPLAN_REASON},
-     LEGACY_REVISE_PLAN_TOOL,RESULT_TOOL_REMINDER,{USER_SELECTED,LEGACY,PRESERVE}_TEAM_POLICY,
-     TEAM_{POLICY_HEADING,METADATA_LABEL},CLEAN_IMPLEMENTER_{TITLE,FOCUS},QUALITY_REFACTORING_{TITLE,FOCUS},
-     STATIC_ANALYZER_{TITLE,FOCUS},REVIEW_TESTING_{TITLE,FOCUS},SECURITY_AUDITOR_TITLE="Security Audit",
-     SECURITY_AUDITOR_FOCUS,PERFORMANCE_AUDITOR_TITLE="Performance Audit",PERFORMANCE_AUDITOR_FOCUS,
-     INTEGRATION_GATE_{TITLE,FOCUS},OPTIONS_TASK_SUMMARY,OPTIONS_SECTION_LABEL="Options",OPTIONS_REVIEWER_SUMMARY,
-     OPTIONS_CONTRACT_HEADING,
+     LEGACY_REVISE_PLAN_TOOL,{USER_SELECTED,LEGACY,PRESERVE}_TEAM_POLICY,TEAM_{POLICY_HEADING,METADATA_LABEL},
+     CLEAN_IMPLEMENTER_{TITLE,FOCUS},QUALITY_REFACTORING_{TITLE,FOCUS},STATIC_ANALYZER_{TITLE,FOCUS},
+     REVIEW_TESTING_{TITLE,FOCUS},SECURITY_AUDITOR_TITLE="Security Audit",SECURITY_AUDITOR_FOCUS,
+     PERFORMANCE_AUDITOR_TITLE="Performance Audit",PERFORMANCE_AUDITOR_FOCUS,INTEGRATION_GATE_{TITLE,FOCUS},
+     OPTIONS_TASK_SUMMARY,OPTIONS_SECTION_LABEL="Options",OPTIONS_REVIEWER_SUMMARY,OPTIONS_CONTRACT_HEADING,
      {STATIC_ANALYSIS_GATE,STATIC_ANALYSIS_REVIEW,TESTING_GATE,TESTING_REVIEW,INTEGRATION_GATE,INTEGRATION_REVIEW,REFACTORING_GATE,REFACTORING_REVIEW,SECURITY_GATE,AUDIT_REVIEW,PERFORMANCE_GATE}_SUMMARY,
      FEATURE_RESEARCH_TITLE="Feature Research",FEATURE_RESEARCH_FOCUS,FEATURE_ANALYSIS_{TITLE,FOCUS},
      FEATURE_DEPENDENCIES_TITLE="Feature Dependencies",FEATURE_DEPENDENCIES_FOCUS,
      FEATURE_ARCHITECTURE_TITLE="Feature Architecture",FEATURE_ARCHITECTURE_FOCUS,
      FEATURE_TEST_DESIGN_TITLE="Feature Test Design",FEATURE_TEST_DESIGN_FOCUS,FEATURE_DELIVERY_TITLE="Feature Delivery",
-     FEATURE_DELIVERY_FOCUS,FEATURE_PLANNING_RULES,INBOX_HEADING="Messages for you:\n",INBOX_MESSAGE_LABEL="Message",
-     {FILESYSTEM,ACTIVATION}_GUIDANCE,TARGET_IDENTITY,PLAN_{DECOMPOSITION,FORMAT},PLANNER_ROLE,TEAM_NOTE,
-     REQUEST_LABEL="Request",{PREPARATION_REVIEW,CODE_REVIEW_PLAN}_RULES,PLAN_CHECKS,PROPOSED_PLAN_LABEL="Proposed plan",
-     GENERATED_NODES,EARLIER_CONTRACTS_LABEL="Earlier contracts",AUDIT_REQUEST_LABEL="Audit request",
+     FEATURE_DELIVERY_FOCUS,FEATURE_PLANNING_RULES,INBOX_MESSAGE_LABEL="Message",TRANSFERRED_PROOF_{REVIEWER,WORKER},
+     REQUIRED_PLANNING_REPORTS,TARGET_IDENTITY,PLAN_{DECOMPOSITION,FORMAT},TEAM_NOTE,REQUEST_LABEL="Request",
+     {PREPARATION_REVIEW,CODE_REVIEW_PLAN}_RULES,{PLAN,CODE_TRANSITION_PLAN}_CHECKS,PLAN_REVIEW_FORMAT,
+     PROPOSED_PLAN_LABEL="Proposed plan",GENERATED_NODES,NO_QUALITY_GATES_NODE_NOTE,PLAN_REVISION_REVIEW_RULES,
+     EARLIER_CONTRACTS_LABEL="Earlier contracts",AUDIT_REQUEST_LABEL="Audit request",
      TASK_RESULT_INDEX_LABEL="Task result index",REVIEW_SCOPE_LABEL="Review scope",
      CANDIDATE_RESULT_INDEX_LABEL="Candidate result index",AUDIT_CONTINUATION_LABEL="Audit continuation",AUDIT_CHECKS,
-     REVIEW_FORMAT,READ_ONLY_REVIEW,PROJECT_RULES,OUTSIDE,{REVIEW,REPORT_REVIEW}_RULES,COVERAGE_FORMAT,NO_WORKER_REPORT,
+     REVIEW_FORMAT,READ_ONLY_REVIEW,PROJECT_RULES,OUTSIDE,{REVIEW,REPORT_REVIEW}_RULES,COVERAGE_FORMAT,
      PREVIOUS_REVIEW_FINDINGS,UNRESOLVED_FINDINGS_LABEL="Unresolved findings",OPEN_COMMENTS_LABEL="Open comments",
      WORKER_REPORT_LABEL="Worker report",REVIEWER_BLOCKER_GUIDANCE,IMPLEMENTATION_REVIEW_BINDING,CODE_REVIEW_{RULES,REVIEW},
      EARLIER_FINDINGS_LABEL="Earlier findings",UPDATED_WORKER_REPORT_LABEL="Updated worker report",
-     {READ_ONLY_CODE_REVIEW_WORKER,WRITER_CHANGE,OPTIONS_WORKER,CONTEXT_WORKER,ANALYSIS_WORKER,DELIVERY_COMMIT_MESSAGE,REPORT_COMMIT_MESSAGE}_RULES,
-     INTERRUPTED_WORKER_CONTINUATION,UNRESOLVED_FINDINGS_REFERENCE,
-     {DELIVERY_WORKER,WORKER_RESULT_TOOL,WORKER_BLOCKER}_RULES,CODE_REVIEW_REVIEWER_SUMMARY,
-     {CODE_REVIEW,NO_QUALITY_GATES}_PLANNING_RULES,TEAM_NO_GATES="no gates",
+     {READ_ONLY_CODE_REVIEW_WORKER,WRITER_CHANGE,OPTIONS_WORKER,CONTEXT_WORKER,ANALYSIS_WORKER,DELIVERY_COMMIT_MESSAGE}_RULES,
+     {WORKER_READ_ONLY,OPTIONS_PROMPT}_CLOSING,INTERRUPTED_WORKER_CONTINUATION,{WORKER,OPTIONS}_CONTINUED_EVIDENCE,
+     DELIVERY_WORKER_RULES,WORKER_PROMPT_CLOSING,REVIEWED_WORKER_CONTINUATION,{WORKER,OPTIONS_WORKER}_FOLLOWUP,
+     CODE_REVIEW_REVIEWER_SUMMARY,{CODE_REVIEW,NO_QUALITY_GATES}_PLANNING_RULES,TEAM_NO_GATES="no gates",
      {SMALL_CHANGE,FEATURE,REFACTORING,SECURITY_FIX,CODE_REVIEW,NO_QUALITY_GATES,RESEARCH,DOCUMENT}_USE_CASE,
      TEAM_OPTIONS_DESCRIPTION,INTEGRATION_{ACCEPTANCE_CRITERION,TASK_TITLE,TASK_GOAL,TASK_SUMMARY},
      {RISK_CATALOG,CONTEXT_RISK}_RULES,RISK_CATALOGS,OPTIONS_BINDING,{SELECTION,REPORT,OPTIONS,GATE}_REVIEW,
@@ -1268,7 +1281,7 @@ src
    now_ms()
    Comment(C)
    Conversation,Event,HistoryPage,Mail,MailTarget,Message,PlanAgentInfo,PlanHistory,PlansPage,SessionInfo,Store,Task,TaskReportInfo,TaskVerdictInfo,Turn(C)
-    Store: history_content(...); enqueue_agent_message(...); invalidate_task_dependents(...); mark_steered(...); requeue_steered(...); attribute_mail(...); assert_comment_run(...); comment_scope(...); history_messages(...); session_events(...); session_events_with_messages(...); task_rounds(...); task_round(...); task_round_with_references(...); handoff_rounds(...); completed_worker_report(...); handoff_field(...); initialize_history(...); agent_mail_user_message(...); plan_revision(...); apply_plan_revision(...); apply_plan_revision_with_options(...); apply_plan_rigor(...); initialize_run_context(...); record_run_context(...); run_context(...); create_scope(...); scope(...); scope_documents_current(...); additional_source_context(...); plan_scope_id(...); bind_plan_scope(...); task_generation(...); assert_task_inputs(...); register_source(...); source_text(...); scope_sources(...); pending_scope_revision(...); scope_revision_token(...); scope_holds_task(...); ask_agent_question(...); open_question_of_turn(...); agent_question(...); agent_answer_recovery(...); answer_agent_question(...); save_turn_result(...); save_turn_result_with_evidence(...); previous_task_review(...); previous_task_review_record(...); latest_role_result(...); pending_plan_questions(...); turn_question_history(...); local_questions(...); invalidate_open_questions(...); defer_question_to_user(...); park_task_for_question(...); answer_agent_with_disposition(...); answer_agent_from_turn(...); refresh_answer_waits(...); approval_mode(...); set_approval_mode(...); team(...); user_selected_team(...); team_origin(...); team_guidance(...); select_team(...); select_planned_team(...); save_team_tx(...); open_approval(...); approval_state(...); answer_approval(...); escalate_approval(...); close_approval(...); artifact_output_history(...); artifact_receipt(...); record_artifact_delivery(...); artifact_input(...); recover_artifact_input(...); freeze_artifact_input(...); unfinished_checkpoints(...); revision_checkpoints(...); inherit_revision_checkpoint(...); resolve_plan_comments(...); resolve_listed_plan_comments(...); pending_plan_comment_ids(...); comments_for_turn(...); commented_plan_document(...); comment_claims(...); record_replan(...); publish_reviewed_plan(...); resolve_revision_comments(...); plan_document(...); set_paused(...); paused(...); comments(...); comment_payload(...); comment_rows(...); pending_mail(...); pending_mail_conversations(); pending_mail_targets(...); approved_writer_results(...); add_mail(...); add_mail_from(...); add_comment(...); add_comment_at(...); add_comment_at_with_operation(...); add_anchored_comment(...); add_draft_comment(...); send_draft_comments(...); set_comment_status(...); retain_work(...); retain_work_from_ids(...); retained_result_ref(...); dependency_plan(...); audit_dependency_scope(...); dependency_reports(...); referenced_worker_report(...); historical_result(...); validate_result_inputs(...); record_evidence(...); evidence(...); evidence_text(...); task_evidence_context(...); result_evidence(...); plan_page_rows(...); load_plan_histories(...); turn_final_answer(...); hydrate_event_payload(...); session_content(...); task_in_plan_by_id(...); task_by_id(...); plan_belongs_to_conversation(...); plan_conversation(...); task_in_plan(...); comments_all(...); comments_by_plan(...); plans_page(...); encode_event_payload(...); resolve_event_plan(...); pending_mail_plans(); mail(...); mark_delivered(...); sessions(...); latest_event_seq(...); event_bounds(...); history_page(...); publish_config_with_event(...); append_event(...); events_since(...); latest_audit_event(...); events_since_budget(...); classify_preflight_failure(...); messages_after(...); orchestration_messages_after(...); messages_by(...); count_since_user(...); start_turn(...); set_session(...); set_turn_pid(...); running_processes(); finish_turn(...); last_turn(...); last_orchestration_turn(...); idempotent(...); plan_history(...); publish_plan_report(...); plan_report_handoff(...); reply_to_plan_report(...); retained_plan_report(...); audit_reply_received(...); audit_handoffs(...); previous_plan_rejection(...); set_check(...); update_task(...); dependency_inputs(...); last_plan_that_ran(...); last_plan_with_approvals(...); approved_task_history(...); plan_specs(...); task_summary(...); completed_task_output(...); completed_task_result(...); plan(...); active_plan_tasks(...); plan_on_connection(...); checks(...); record_result_document(...); spool_text_content(...); record_spooled_document(...); result_documents(...); result_document_chunk(...); check_finding_actions(...); transferred_criteria(...); disposed_findings(...); reserve_revision_job(...); reserve_revision_job_with_comments(...); revision_job(...); previous_revision_findings(...); finish_revision_job(...); rejected_revisions_in_a_row(...); interrupt_revision_jobs(); validate_session_identity(...); update_session_identity(...); last_turn_for_roles(...); mark_tasks_interrupted(...); retain_plan_tasks(...); retained_plan_preview(...); last_answered(...); last_orchestration_answered(...); forget_task_sessions(...); session_last_used_ms(...); last_session(...); retire_session(...); interrupt_running_turns(); interrupt_unfinished_tasks(); requeue_plan(...); requeue_after_restart(...); accepted_plan(...); plan_review_approved(...); queue_plan(...); queue_plan_cancellable(...); set_plan_status(...); add_plan(...); latest_plan(...); queue_completion_action(...); open(...); check_runtime_repository(...); initialize(...); db(); record_project_identity(...); repository_id(...); create_conversation(...); conversation(...); conversations(); conversation_goal(...); delete_session(...); add_message(...); add_message_with_images(...); linked_images(...); read_image(...); add_message_with_content_lock(...); record_message_effects(...); task_progress(...); record_task_progress(...); prepare_validation(...); validation(...); complete_validation(...); invalidate_validation(...); validation_index(...); recent_validation_summaries(...); validation_available_to_turn(...); validation_is_newer(...); confirm_scope_for_test(...); workflow(...); find_workflow(...); ask_user_decision(...); write_user_decision(...); latest_user_decision(...); open_user_decision(...); awaiting_first_plan(...); ask_interview_question(...); interview_summary(...); interview_summary_with_title(...); finish_interview(...); record_scope_confirmation_answer(...)
+    Store: history_content(...); enqueue_agent_message(...); invalidate_task_dependents(...); mark_steered(...); requeue_steered(...); attribute_mail(...); assert_comment_run(...); comment_scope(...); history_messages(...); session_events(...); session_events_with_messages(...); task_rounds(...); task_round(...); task_round_with_references(...); handoff_rounds(...); completed_worker_report(...); handoff_field(...); initialize_history(...); agent_mail_user_message(...); plan_revision(...); apply_plan_revision(...); apply_plan_revision_with_options(...); apply_plan_rigor(...); initialize_run_context(...); record_run_context(...); run_context(...); create_scope(...); scope(...); scope_documents_current(...); additional_source_context(...); plan_scope_id(...); bind_plan_scope(...); task_generation(...); assert_task_inputs(...); register_source(...); source_text(...); scope_sources(...); pending_scope_revision(...); scope_revision_token(...); scope_holds_task(...); ask_agent_question(...); open_question_of_turn(...); agent_question(...); agent_answer_recovery(...); answer_agent_question(...); save_turn_result(...); save_turn_result_with_evidence(...); previous_task_review(...); previous_task_review_record(...); latest_role_result(...); pending_plan_questions(...); turn_question_history(...); local_questions(...); invalidate_open_questions(...); defer_question_to_user(...); park_task_for_question(...); answer_agent_with_disposition(...); answer_agent_from_turn(...); refresh_answer_waits(...); approval_mode(...); set_approval_mode(...); team(...); user_selected_team(...); team_origin(...); team_guidance(...); select_team(...); select_planned_team(...); save_team_tx(...); open_approval(...); approval_state(...); answer_approval(...); escalate_approval(...); close_approval(...); artifact_output_history(...); artifact_receipt(...); record_artifact_delivery(...); artifact_input(...); recover_artifact_input(...); freeze_artifact_input(...); unfinished_checkpoints(...); revision_checkpoints(...); inherit_revision_checkpoint(...); resolve_plan_comments(...); resolve_listed_plan_comments(...); pending_plan_comment_ids(...); comments_for_turn(...); commented_plan_document(...); comment_claims(...); record_replan(...); publish_reviewed_plan(...); resolve_revision_comments(...); plan_document(...); set_paused(...); paused(...); comments(...); comment_payload(...); comment_rows(...); pending_mail(...); pending_mail_conversations(); pending_mail_targets(...); approved_writer_results(...); add_mail(...); add_mail_from(...); add_comment(...); add_comment_at(...); add_comment_at_with_operation(...); add_anchored_comment(...); add_draft_comment(...); send_draft_comments(...); set_comment_status(...); retain_work(...); retain_work_from_ids(...); retained_result_ref(...); dependency_plan(...); audit_dependency_scope(...); dependency_reports(...); referenced_worker_report(...); historical_result(...); validate_result_inputs(...); record_evidence(...); evidence(...); evidence_text(...); task_evidence_context(...); result_evidence(...); plan_page_rows(...); load_plan_histories(...); turn_final_answer(...); hydrate_event_payload(...); session_content(...); task_in_plan_by_id(...); task_by_id(...); plan_belongs_to_conversation(...); plan_conversation(...); task_in_plan(...); comments_all(...); comments_by_plan(...); plans_page(...); encode_event_payload(...); resolve_event_plan(...); pending_mail_plans(); mail(...); mark_delivered(...); sessions(...); latest_event_seq(...); event_bounds(...); history_page(...); publish_config_with_event(...); append_event(...); events_since(...); prompt_section_hashes(...); latest_audit_event(...); events_since_budget(...); classify_preflight_failure(...); messages_after(...); orchestration_messages_after(...); messages_by(...); count_since_user(...); start_turn(...); set_session(...); set_turn_pid(...); running_processes(); finish_turn(...); last_turn(...); last_orchestration_turn(...); idempotent(...); plan_history(...); publish_plan_report(...); plan_report_handoff(...); reply_to_plan_report(...); retained_plan_report(...); audit_reply_received(...); audit_handoffs(...); previous_plan_rejection(...); set_check(...); update_task(...); dependency_inputs(...); last_plan_that_ran(...); last_plan_with_approvals(...); approved_task_history(...); plan_specs(...); task_summary(...); completed_task_output(...); completed_task_result(...); plan(...); active_plan_tasks(...); plan_on_connection(...); checks(...); record_result_document(...); spool_text_content(...); record_spooled_document(...); result_documents(...); result_document_chunk(...); check_finding_actions(...); transferred_criteria(...); disposed_findings(...); reserve_revision_job(...); reserve_revision_job_with_comments(...); revision_job(...); previous_revision_findings(...); finish_revision_job(...); rejected_revisions_in_a_row(...); interrupt_revision_jobs(); validate_session_identity(...); update_session_identity(...); last_turn_for_roles(...); mark_tasks_interrupted(...); retain_plan_tasks(...); retained_plan_preview(...); last_answered(...); last_orchestration_answered(...); last_session_delivered_upto(...); forget_task_sessions(...); session_last_used_ms(...); last_session(...); retire_session(...); interrupt_running_turns(); interrupt_unfinished_tasks(); requeue_plan(...); requeue_after_restart(...); accepted_plan(...); plan_review_approved(...); queue_plan(...); queue_plan_cancellable(...); set_plan_status(...); add_plan(...); latest_plan(...); queue_completion_action(...); open(...); check_runtime_repository(...); initialize(...); db(); record_project_identity(...); repository_id(...); create_conversation(...); conversation(...); conversations(); conversation_goal(...); delete_session(...); add_message(...); add_message_with_images(...); linked_images(...); read_image(...); add_message_with_content_lock(...); record_message_effects(...); task_progress(...); record_task_progress(...); prepare_validation(...); validation(...); complete_validation(...); invalidate_validation(...); validation_index(...); recent_validation_summaries(...); validation_available_to_turn(...); validation_is_newer(...); confirm_scope_for_test(...); workflow(...); find_workflow(...); ask_user_decision(...); write_user_decision(...); latest_user_decision(...); open_user_decision(...); awaiting_first_plan(...); ask_interview_question(...); interview_summary(...); interview_summary_with_title(...); finish_interview(...); record_scope_confirmation_answer(...)
     Store - {history,round}_reference,validate_history_scope,history_message_rows,shape_history_messages,require_session,
             session_messages,round_record_or_current,{decode,current,unavailable}_round_record,hydrate_round_fields,
             attach_round_execution,load_round_messages,shape_handoff_round,read_run_context,save_team,
@@ -1367,7 +1380,7 @@ src
     instructions
      orchestrator_instructions()
      planner_instructions()
-     = {FILESYSTEM,ACTIVATION}_GUIDANCE,PLAN_DECOMPOSITION
+     = PLAN_DECOMPOSITION
     plan_review
      audit_followup(...)
      audit_prompt(...)
@@ -1382,13 +1395,14 @@ src
      render_revision_delta(...)
      render_revision_review(...)
      ApprovedWork(C)
-     - render_plan_review,contract_changes,append_plan_review_rules,plan_{text,entry},listed
+     - render_plan_review,plan_checks,generated_nodes_section,extra_review_rules,contract_changes,plan_{text,entry},listed,
+       render_revision_prompt
     requirements
      findings_key(...)
      findings_text(...)
      round_handoff_prompt(...)
      = REVIEW_FORMAT,READ_ONLY_REVIEW,PROJECT_RULES,OUTSIDE,REVIEW_RULES,COVERAGE_FORMAT
-     - first_sentence,handoff_{sections,protection,tail}
+     - first_sentence,handoff_{findings,protection}
     review
      code_review_prompt(...)
      earlier_findings(...)
@@ -1412,7 +1426,8 @@ src
      worker_resume(...)
      worker_turn_prompt(...)
      DependencyReport(C)
-     - dependency_{marker,header},worker_{prompt_opening,prompt_closing,criteria,change_rules,prompt_parts}
+     - dependency_{marker,header},worker_{prompt_opening,prompt_closing,criteria,change_rules},push_paragraph,
+       worker_prompt_parts
    templates
     finalize_no_quality_gates(...)
     is_report_only_review_task(...)
@@ -2792,6 +2807,6 @@ work/visualizations
   - #workbench-pty-preview,
     .wp-{top,live,muted,mint,title,main,caption,sidebar,task,selected,agents,agent-active,side-foot,work,diff,section-head,small,tabs,tab,tab-active,diff-body,files,file-active,code,code-heading,line,number,remove,add,divider,terminal,terminal-head,terminal-agent,terminal-actions,terminal-button,terminal-screen,caret,terminal-footer,footer,command-key},
     .terminal-expanded,--wp-{bg,panel,focus,text,muted,mint}
-· 203,739 LOC · input 1,898,839 · output 28,108 tokens · state f3da4b04f7bd · features constants,private · targets AGENTS.md
+· 206,086 LOC · input 1,925,532 · output 28,330 tokens · state ff4901a0abf9 · features constants,private · targets AGENTS.md
 ```
 <!-- hologram:end -->

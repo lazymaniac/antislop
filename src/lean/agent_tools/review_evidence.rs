@@ -146,6 +146,19 @@ impl Core {
                 )?;
                 continue;
             }
+            let earlier = self
+                .store
+                .validation(conversation, &reproduction.validation)?;
+            let invalidated = earlier.status == "invalidated";
+            if invalidated
+                && let Some(replacement) = current.get(id)
+                && replacement.scenario == reproduction.scenario
+                && self
+                    .store
+                    .validation_is_newer(&replacement.validation, &earlier.id)?
+            {
+                continue;
+            }
             let fixed = verdict.resolution_evidence.get(id).ok_or_else(|| crate::invalid(format!(
                 "finding {id} ({}): keep the reproduction open with carry_findings using its exact ID, or provide resolution_evidence with a new passing run",
                 reproduction.scenario
@@ -161,20 +174,27 @@ impl Core {
                 &fixed.validation,
                 "passed",
             )?;
-            let earlier = self
-                .store
-                .validation(conversation, &reproduction.validation)?;
-            require(
-                passing.spec.command == earlier.spec.command
-                    && passing.spec.directory == earlier.spec.directory
-                    && passing.spec.environment == earlier.spec.environment
-                    && passing.spec.expected_exit_code == earlier.spec.expected_exit_code
-                    && (earlier.spec.kind.is_none() || passing.spec.kind == earlier.spec.kind)
-                    && self.store.validation_is_newer(&passing.id, &earlier.id)?,
-                &format!(
-                    "finding {id}: require a newer passing run with the same command, directory, environment and expected exit"
-                ),
-            )?;
+            let newer = self.store.validation_is_newer(&passing.id, &earlier.id)?;
+            if invalidated {
+                require(
+                    newer || passing.tree != earlier.tree,
+                    &format!(
+                        "finding {id}: invalidated reproduction requires a newer passing run (or a passing run on the changed reviewed tree) for the same scenario"
+                    ),
+                )?;
+            } else {
+                require(
+                    passing.spec.command == earlier.spec.command
+                        && passing.spec.directory == earlier.spec.directory
+                        && passing.spec.expected_exit_code == earlier.spec.expected_exit_code
+                        && (earlier.spec.kind.is_none() || passing.spec.kind == earlier.spec.kind)
+                        && (newer || passing.tree != earlier.tree),
+                    &format!(
+                        "finding {id}: require a passing run on the reviewed tree with the same command, directory and expected exit (newer than {} when on the same tree); if the original reproduction command itself is defective, call invalidate_validation on {} and supply a corrected passing run",
+                        earlier.id, earlier.id
+                    ),
+                )?;
+            }
         }
         Ok(())
     }

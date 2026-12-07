@@ -1023,3 +1023,260 @@ fn a_report_task_closes_a_reproduced_finding_through_resolved() {
         .unwrap();
     assert_eq!(resolved["result"]["verdict"]["approved"], true);
 }
+
+#[test]
+fn invalidated_reproduction_can_be_replaced_or_resolved_with_corrected_command() {
+    let (directory, core, conversation, task) = fixture_with(code_task());
+    let checks = checks_for(&task);
+    let open = with_issue(&checks, "goal");
+    let (reviewer, first) = start(&core, &conversation, &task, directory.path(), true);
+    let observe = |turn: &store::Turn, exit, command: Value, env: &str| {
+        let receipt = core
+            .agent_tool(
+                &conversation,
+                &reviewer,
+                &turn.id,
+                "prepare_validation",
+                &json!({"command":command,"scope":"Scenario","environment":env}),
+            )
+            .unwrap();
+        if receipt["action"] == "reuse" {
+            return receipt["validation"]["id"].as_str().unwrap().to_owned();
+        }
+        let result = core
+            .agent_tool(
+                &conversation,
+                &reviewer,
+                &turn.id,
+                "complete_validation",
+                &json!({"validation":receipt["validation"]["id"],"exit_code":exit,"problems":[],"output":"Observed"}),
+            )
+            .unwrap();
+        result["validation"]["id"].as_str().unwrap().to_owned()
+    };
+    let broken_repro = observe(&first, 1, json!(["sh", "broken_assert.sh"]), "HEAD r1");
+    let review = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &first.id,
+            "review",
+            &json!({"report":"Reproduced","checks":open,"findings":[{
+              "check":"goal","severity":"medium","issue":"Generator rows dropped",
+              "where":"source.txt","reproduction":{"scenario":"gen-drop","validation":broken_repro}
+            }]}),
+        )
+        .unwrap();
+    let finding = review["result"]["verdict"]["findings"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    core.store
+        .finish_turn(&first.id, store::TurnStatus::Done, None)
+        .unwrap();
+
+    // A worker may not invalidate a reviewer's failed reproduction.
+    let (worker, worker_turn) = start(&core, &conversation, &task, directory.path(), false);
+    let denied = core
+        .agent_tool(
+            &conversation,
+            &worker,
+            &worker_turn.id,
+            "invalidate_validation",
+            &json!({"validation":broken_repro,"reason":"worker trying to bypass"}),
+        )
+        .unwrap_err();
+    assert!(
+        denied.to_string().contains(
+            "only a task reviewer or the producing turn may invalidate a failed validation"
+        ),
+        "{denied}"
+    );
+    core.store
+        .finish_turn(&worker_turn.id, store::TurnStatus::Done, None)
+        .unwrap();
+
+    // Without invalidating the broken reproduction, a different command is rejected with guidance.
+    let (_, second) = start(&core, &conversation, &task, directory.path(), true);
+    let corrected_pass = observe(&second, 0, json!(["sh", "fixed_assert.sh"]), "HEAD r2");
+    let rejected = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &second.id,
+            "review",
+            &json!({
+                "report":"Fixed",
+                "checks":checks,
+                "resolved":[finding],
+                "resolution_evidence":{(finding.as_str()):{"scenario":"gen-drop","validation":corrected_pass}}
+            }),
+        )
+        .unwrap_err();
+    assert!(
+        rejected.to_string().contains("invalidate_validation"),
+        "{rejected}"
+    );
+
+    // Once the reviewer invalidates the defective reproduction, it can be replaced with a
+    // newer failing reproduction for the same finding ID and scenario...
+    core.agent_tool(
+        &conversation,
+        &reviewer,
+        &second.id,
+        "invalidate_validation",
+        &json!({"validation":broken_repro,"reason":"assertion compared tuples to lists"}),
+    )
+    .unwrap();
+    let corrected_fail = observe(&second, 1, json!(["sh", "fixed_assert_fail.sh"]), "HEAD r2");
+    let replaced = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &second.id,
+            "review",
+            &json!({"report":"Still failing with corrected repro","checks":open,"findings":[{
+              "check":"goal","severity":"medium","issue":"Generator rows dropped",
+              "where":"source.txt","reproduction":{"scenario":"gen-drop","validation":corrected_fail}
+            }]}),
+        )
+        .unwrap();
+    assert_eq!(replaced["result"]["verdict"]["approved"], false);
+    assert_eq!(replaced["result"]["verdict"]["findings"][0]["id"], finding);
+    core.store
+        .finish_turn(&second.id, store::TurnStatus::Done, None)
+        .unwrap();
+
+    // ...or resolved with a newer passing validation for the same scenario once invalidated.
+    let (_, third) = start(&core, &conversation, &task, directory.path(), true);
+    core.agent_tool(
+        &conversation,
+        &reviewer,
+        &third.id,
+        "invalidate_validation",
+        &json!({"validation":corrected_fail,"reason":"superseded by corrected harness check"}),
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("source.txt"), "fixed\n").unwrap();
+    let final_pass = observe(&third, 0, json!(["sh", "fixed_assert_v2.sh"]), "HEAD r3");
+    let approved = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &third.id,
+            "review",
+            &json!({
+                "report":"Fixed and verified",
+                "checks":checks,
+                "resolved":[finding],
+                "resolution_evidence":{(finding.as_str()):{"scenario":"gen-drop","validation":final_pass}}
+            }),
+        )
+        .unwrap();
+    assert_eq!(approved["result"]["verdict"]["approved"], true);
+}
+
+#[test]
+fn reproduced_finding_allows_updated_environment_and_reused_reverted_tree() {
+    let (directory, core, conversation, task) = fixture_with(code_task());
+    let checks = checks_for(&task);
+    let open = with_issue(&checks, "goal");
+    let original = std::fs::read_to_string(directory.path().join("source.txt")).unwrap();
+
+    // Turn 1: passing run on the initial tree T0.
+    let (reviewer, t0_turn) = start(&core, &conversation, &task, directory.path(), true);
+    let receipt = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &t0_turn.id,
+            "prepare_validation",
+            &json!({"command":["sh","check.sh"],"scope":"Scenario","environment":"HEAD t0"}),
+        )
+        .unwrap();
+    let t0_pass = receipt["validation"]["id"].as_str().unwrap().to_owned();
+    core.agent_tool(
+        &conversation,
+        &reviewer,
+        &t0_turn.id,
+        "complete_validation",
+        &json!({"validation":t0_pass,"exit_code":0,"problems":[],"output":"OK"}),
+    )
+    .unwrap();
+    core.store
+        .finish_turn(&t0_turn.id, store::TurnStatus::Done, None)
+        .unwrap();
+
+    // Turn 2: broken edit on tree T1; reviewer reproduces with environment "HEAD t1".
+    std::fs::write(directory.path().join("source.txt"), "broken\n").unwrap();
+    let (_, t1_turn) = start(&core, &conversation, &task, directory.path(), true);
+    let receipt = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &t1_turn.id,
+            "prepare_validation",
+            &json!({"command":["sh","check.sh"],"scope":"Scenario","environment":"HEAD t1"}),
+        )
+        .unwrap();
+    let t1_fail = receipt["validation"]["id"].as_str().unwrap().to_owned();
+    core.agent_tool(
+        &conversation,
+        &reviewer,
+        &t1_turn.id,
+        "complete_validation",
+        &json!({"validation":t1_fail,"exit_code":1,"problems":[],"output":"FAIL"}),
+    )
+    .unwrap();
+    let review = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &t1_turn.id,
+            "review",
+            &json!({"report":"Broken","checks":open,"findings":[{
+              "check":"goal","severity":"medium","issue":"Regression",
+              "where":"source.txt","reproduction":{"scenario":"regression","validation":t1_fail}
+            }]}),
+        )
+        .unwrap();
+    let finding = review["result"]["verdict"]["findings"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    core.store
+        .finish_turn(&t1_turn.id, store::TurnStatus::Done, None)
+        .unwrap();
+
+    // Turn 3: code reverts to T0. prepare_validation reuses t0_pass (whose rowid < t1_fail),
+    // and its environment string ("HEAD t0") differs from t1_fail ("HEAD t1").
+    // Since passing.tree != earlier.tree, the reused passing run cleanly resolves the finding.
+    std::fs::write(directory.path().join("source.txt"), &original).unwrap();
+    let (_, t2_turn) = start(&core, &conversation, &task, directory.path(), true);
+    let reused = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &t2_turn.id,
+            "prepare_validation",
+            &json!({"command":["sh","check.sh"],"scope":"Scenario","environment":"HEAD t0"}),
+        )
+        .unwrap();
+    assert_eq!(reused["action"], "reuse");
+    assert_eq!(reused["validation"]["id"], t0_pass);
+    let approved = core
+        .agent_tool(
+            &conversation,
+            &reviewer,
+            &t2_turn.id,
+            "review",
+            &json!({
+                "report":"Reverted and verified",
+                "checks":checks,
+                "resolved":[finding],
+                "resolution_evidence":{(finding.as_str()):{"scenario":"regression","validation":t0_pass}}
+            }),
+        )
+        .unwrap();
+    assert_eq!(approved["result"]["verdict"]["approved"], true);
+}

@@ -7,6 +7,7 @@ impl Core {
     pub(super) fn validation_tool(
         &self,
         conversation: &str,
+        role: &str,
         turn: &str,
         tool: &str,
         args: &Value,
@@ -30,6 +31,14 @@ impl Core {
         if tool == "invalidate_validation" {
             let id = required_text(args, "validation")?;
             let reason = required_text(args, "reason")?;
+            let existing = self.store.validation(conversation, &id)?;
+            if existing.status == "failed" {
+                let is_reviewer = matches!(task_role(role), Some((_, true)));
+                require(
+                    is_reviewer || existing.producer_turn == turn,
+                    "only a task reviewer or the producing turn may invalidate a failed validation",
+                )?;
+            }
             return Ok(
                 json!({"validation":self.store.invalidate_validation(conversation,turn,&id,&reason)?}),
             );

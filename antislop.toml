@@ -17,7 +17,8 @@ binary = "claude"
 binary = "codex"
 
 [profiles.agent]
-provider = "agy"
+provider = "pi"
+effort = "high"
 
 [orchestrator]
 profile = "agent"
