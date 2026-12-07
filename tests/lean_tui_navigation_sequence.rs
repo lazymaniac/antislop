@@ -155,7 +155,7 @@ if "You review the result in " in prompt:
     with open(os.path.join(os.path.dirname(__file__), "agy.dialog.after_work"), "w") as dialog:
         dialog.write("NATIVE PTY READY — press one key to confirm reviewer input")
     answer = "```verdict\n" + json.dumps({"approved":True,"findings":[],"coverage":{i:{"status":"ok","note":"fixture reviewed"} for i in ids}}) + "\n```"
-elif any(marker in prompt for marker in ("You review a plan", "You review a code change", "You audit")):
+elif any(marker in prompt for marker in ("independent plan reviewer", "You review a code change", "You audit")):
     answer = "```verdict\n" + json.dumps({"approved":True,"findings":[],"coverage":{i:{"status":"ok","note":"fixture reviewed"} for i in ids}}) + "\n```"
 else:
     with open("navigation-artifact.txt", "w") as output:

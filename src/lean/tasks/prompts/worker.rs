@@ -106,8 +106,27 @@ fn worker_prompt_opening(
     )
 }
 
-fn worker_prompt_closing(blocker: &str) -> String {
-    format!(prompts::template!(WORKER_PROMPT_CLOSING), blocker = blocker)
+fn worker_prompt_closing(task: &TaskContract, continued: bool) -> String {
+    let options = task.kind == WorkKind::Options;
+    let closing: &str = if options {
+        prompts::OPTIONS_PROMPT_CLOSING
+    } else if !task.change_kind.has_delivery() {
+        prompts::WORKER_READ_ONLY_CLOSING
+    } else {
+        prompts::WORKER_PROMPT_CLOSING
+    };
+    if continued {
+        // Only a task with an earlier round can point at its own report.
+        return format!(
+            "{closing}\n{}",
+            if options {
+                prompts::OPTIONS_CONTINUED_EVIDENCE
+            } else {
+                prompts::WORKER_CONTINUED_EVIDENCE
+            }
+        );
+    }
+    closing.to_owned()
 }
 
 fn worker_criteria(task: &TaskContract) -> String {
@@ -152,8 +171,8 @@ pub fn worker_turn_prompt(
     let mut presented = task.clone();
     normalize_options_presentation(&mut presented);
     let task = &presented;
-    let (change_rules, blocker, binding) = worker_prompt_parts(task);
-    let prompt = worker_prompt_opening(
+    let (change_rules, binding) = worker_prompt_parts(task);
+    let mut prompt = worker_prompt_opening(
         project,
         task,
         continuation.unwrap_or_default(),
@@ -161,31 +180,43 @@ pub fn worker_turn_prompt(
         binding,
         change_rules,
     );
-    let artifact = if task.change_kind() == ChangeKind::Artifact {
-        format!(
-            prompts::template!(ARTIFACT_DELIVERY_RULES),
-            task.outputs.join(", ")
-        )
-    } else {
-        String::new()
-    };
-    let commit_instruction = if task.change_kind.has_delivery() {
-        prompts::DELIVERY_COMMIT_MESSAGE_RULES
-    } else {
-        prompts::REPORT_COMMIT_MESSAGE_RULES
-    };
-    let delivery = if task.kind == WorkKind::Delivery {
-        prompts::DELIVERY_WORKER_RULES
-    } else {
-        ""
-    };
+    if task.kind == WorkKind::Delivery {
+        push_paragraph(&mut prompt, prompts::DELIVERY_WORKER_RULES);
+    }
+    if task.change_kind() == ChangeKind::Artifact {
+        push_paragraph(
+            &mut prompt,
+            &format!(
+                prompts::template!(ARTIFACT_DELIVERY_RULES),
+                task.outputs.join(", ")
+            ),
+        );
+    }
+    if !upstream.is_empty() {
+        push_paragraph(&mut prompt, upstream);
+    }
+    if task.change_kind().has_delivery() {
+        push_paragraph(&mut prompt, prompts::DELIVERY_COMMIT_MESSAGE_RULES);
+    }
+    push_paragraph(
+        &mut prompt,
+        &worker_prompt_closing(task, continuation.is_some()),
+    );
     prompt
-        + delivery
-        + &artifact
-        + upstream
-        + "\n\n"
-        + commit_instruction
-        + &worker_prompt_closing(blocker)
+}
+
+/// Appends one rule block, keeping exactly one blank line between paragraphs.
+fn push_paragraph(prompt: &mut String, block: &str) {
+    let block = block.trim();
+    if block.is_empty() {
+        return;
+    }
+    while prompt.ends_with('\n') {
+        prompt.pop();
+    }
+    prompt.push_str("\n\n");
+    prompt.push_str(block);
+    prompt.push('\n');
 }
 
 /// The reason for resuming a task, alongside its explicit round handoff.
@@ -193,10 +224,7 @@ pub fn worker_resume(findings: &[Value]) -> String {
     if findings.is_empty() {
         prompts::INTERRUPTED_WORKER_CONTINUATION.into()
     } else {
-        format!(
-            prompts::template!(REVIEWED_WORKER_CONTINUATION),
-            prompts::UNRESOLVED_FINDINGS_REFERENCE
-        )
+        prompts::REVIEWED_WORKER_CONTINUATION.into()
     }
 }
 
@@ -226,12 +254,12 @@ pub fn needs_user_action(error: &str) -> bool {
     .any(|marker| error.contains(marker))
 }
 
-pub fn worker_followup(_findings: &[Value]) -> String {
-    format!(
-        prompts::template!(WORKER_FOLLOWUP),
-        prompts::UNRESOLVED_FINDINGS_REFERENCE,
-        prompts::WORKER_RESULT_TOOL_RULES,
-    )
+pub fn worker_followup(_findings: &[Value], is_options: bool) -> String {
+    if is_options {
+        prompts::OPTIONS_WORKER_FOLLOWUP.into()
+    } else {
+        prompts::WORKER_FOLLOWUP.into()
+    }
 }
 
 /// How a reviewer finds a writer's changes: the commit range, not the diff.
@@ -244,14 +272,13 @@ pub fn changes_text(base: &str, result: &str, stat: &str) -> String {
     )
 }
 
-fn worker_prompt_parts(task: &TaskContract) -> (&'static str, &'static str, &'static str) {
-    let blocker = prompts::WORKER_BLOCKER_RULES;
+fn worker_prompt_parts(task: &TaskContract) -> (&'static str, &'static str) {
     let binding = if task.changes_code() && has_options_prerequisite(task) {
         OPTIONS_BINDING
     } else {
         ""
     };
-    (worker_change_rules(task), blocker, binding)
+    (worker_change_rules(task), binding)
 }
 
 pub(super) fn has_options_prerequisite(task: &TaskContract) -> bool {

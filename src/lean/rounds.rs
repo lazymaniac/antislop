@@ -16,7 +16,6 @@ mod tests;
 pub(crate) struct RoundHandoff {
     pub round: u32,
     pub change_kind: tasks::ChangeKind,
-    pub worktree: PathBuf,
     pub report: Option<(u32, String)>,
     pub verdict: Option<serde_json::Value>,
     pub files: Vec<String>,
@@ -121,7 +120,7 @@ impl Core {
             .task_by_id(id)?
             .ok_or_else(|| Error::Invalid(format!("task {id} does not exist")))?;
         let spec: tasks::TaskContract = serde_json::from_value(task.spec.clone())?;
-        let mut handoff = self.new_handoff(id, round, cwd, &task)?;
+        let mut handoff = self.new_handoff(id, round, &task)?;
         self.add_handoff_comments(&task, &mut handoff)?;
         self.add_protected_paths(&task, &spec, &mut handoff)?;
         handoff.interruptions = self.round_interruptions(id, round)?;

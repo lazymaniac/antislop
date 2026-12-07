@@ -79,61 +79,106 @@ pub fn findings_text(findings: &[Value]) -> String {
 }
 
 /// What a fresh session of a later round adds to its base prompt, which
-/// already carries the task and its dependency data: the requirements, what
-/// earlier rounds changed and what the reviewer found. The previous report
-/// is repeated only when the files do not say what was done: a turn that never
-/// finished, a task that writes nothing, or nothing to fix yet. A writer with
-/// findings to fix gets the changed files and the diff range instead.
+/// already carries the task and its dependency data: only the non-empty
+/// facts of earlier rounds, each field skipped when it says nothing. A
+/// clean first round produces no handoff at all, so the `Continuation`
+/// section is omitted entirely.
 pub(crate) fn round_handoff_prompt(
     handoff: &crate::lean::rounds::RoundHandoff,
     reviewer: bool,
     inputs: &mut TurnInputs,
 ) -> String {
-    let (protection, report, findings) = handoff_sections(handoff, reviewer, inputs);
-    format!(
-        prompts::template!(ROUND_HANDOFF_PROMPT),
-        handoff.worktree.display(),
-        handoff.round,
-        handoff.change_kind,
-        handoff.interrupted,
-        report,
-        findings,
-        handoff.base,
-        handoff.result,
-        handoff.files.join(", "),
-        handoff_tail(handoff, reviewer, &protection),
-    )
+    let mut blocks = vec![format!(
+        prompts::template!(ROUND_HANDOFF_HEADER),
+        handoff.round
+    )];
+    if handoff.interrupted {
+        blocks.push(prompts::template!(ROUND_HANDOFF_INTERRUPTED).into());
+    }
+    if let Some((round, _)) = &handoff.report {
+        blocks.push(format!(
+            prompts::template!(PREVIOUS_WORKER_REPORT),
+            round = round
+        ));
+    }
+    if let Some(findings) = handoff_findings(handoff, reviewer, inputs) {
+        blocks.push(format!(
+            prompts::template!(ROUND_HANDOFF_FINDINGS),
+            findings
+        ));
+    }
+    let commits: Vec<String> = [
+        handoff.base.as_deref().map(|base| format!("base {base}")),
+        handoff
+            .result
+            .as_deref()
+            .map(|result| format!("latest result {result}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !commits.is_empty() {
+        blocks.push(format!(
+            prompts::template!(ROUND_HANDOFF_COMMITS),
+            commits.join(", ")
+        ));
+    }
+    if !handoff.files.is_empty() {
+        blocks.push(format!(
+            prompts::template!(ROUND_HANDOFF_FILES),
+            handoff.files.join(", ")
+        ));
+    }
+    if handoff.change_kind.has_delivery() && (handoff.round > 1 || handoff.result.is_some()) {
+        blocks.push(prompts::template!(ROUND_HANDOFF_INSPECT).into());
+    }
+    if !handoff.interruptions.is_empty() {
+        blocks.push(format!(
+            prompts::template!(ROUND_HANDOFF_INTERRUPTIONS),
+            crate::lean::prompt_context::markdown(&handoff.interruptions)
+        ));
+    }
+    if !handoff.comments.is_empty() {
+        blocks.push(format!(
+            prompts::template!(ROUND_HANDOFF_COMMENTS),
+            crate::lean::prompt_context::untrusted(
+                prompts::OPEN_COMMENTS_LABEL,
+                &crate::lean::prompt_context::markdown(&handoff.comments)
+            )
+        ));
+    }
+    let protection = handoff_protection(handoff);
+    if !protection.is_empty() {
+        blocks.push(protection);
+    }
+    if blocks.len() == 1 {
+        // A clean first round carries no handoff at all.
+        return String::new();
+    }
+    blocks.join("\n")
 }
 
-fn handoff_sections(
+/// Findings only exist when a reviewer left at least one; the worker gets
+/// them as a required reference block, the reviewer a pointer to the verdict.
+fn handoff_findings(
     handoff: &crate::lean::rounds::RoundHandoff,
     reviewer: bool,
     inputs: &mut TurnInputs,
-) -> (String, String, String) {
-    let protection = handoff_protection(handoff);
-    let report = handoff.report.as_ref().map_or_else(
-        || prompts::NO_WORKER_REPORT.into(),
-        |(round, _)| format!(prompts::template!(PREVIOUS_WORKER_REPORT), round = round),
-    );
-    let findings = handoff
+) -> Option<String> {
+    let items = handoff
         .verdict
         .as_ref()
         .and_then(|v| v["findings"].as_array())
-        .map_or_else(
-            || prompts::NONE.into(),
-            |items| {
-                if reviewer {
-                    prompts::PREVIOUS_REVIEW_FINDINGS.into()
-                } else {
-                    inputs.block(
-                        prompts::UNRESOLVED_FINDINGS_LABEL,
-                        &findings_text(items),
-                        ReadFor::Reference,
-                    )
-                }
-            },
-        );
-    (protection, report, findings)
+        .filter(|items| !items.is_empty())?;
+    Some(if reviewer {
+        prompts::PREVIOUS_REVIEW_FINDINGS.into()
+    } else {
+        inputs.block(
+            prompts::UNRESOLVED_FINDINGS_LABEL,
+            &findings_text(items),
+            ReadFor::Reference,
+        )
+    })
 }
 
 fn handoff_protection(handoff: &crate::lean::rounds::RoundHandoff) -> String {
@@ -144,21 +189,5 @@ fn handoff_protection(handoff: &crate::lean::rounds::RoundHandoff) -> String {
         prompts::template!(HANDOFF_PROTECTION),
         handoff.primary.display(),
         handoff.protected_paths.join(", ")
-    )
-}
-
-fn handoff_tail(
-    handoff: &crate::lean::rounds::RoundHandoff,
-    _reviewer: bool,
-    protection: &str,
-) -> String {
-    format!(
-        prompts::template!(HANDOFF_TAIL),
-        crate::lean::prompt_context::markdown(&handoff.interruptions),
-        crate::lean::prompt_context::untrusted(
-            prompts::OPEN_COMMENTS_LABEL,
-            &crate::lean::prompt_context::markdown(&handoff.comments)
-        ),
-        protection
     )
 }

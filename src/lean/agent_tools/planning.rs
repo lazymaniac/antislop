@@ -29,6 +29,96 @@ fn prerequisites(kind: WorkKind) -> &'static [WorkKind] {
     }
 }
 
+fn report_requirements(kind: WorkKind) -> Result<&'static str> {
+    Ok(match kind {
+        WorkKind::Research => prompts::PLANNING_RESEARCH_REPORT,
+        WorkKind::Analysis => prompts::PLANNING_ANALYSIS_REPORT,
+        WorkKind::Dependencies => prompts::PLANNING_DEPENDENCIES_REPORT,
+        WorkKind::Architecture => prompts::PLANNING_ARCHITECTURE_REPORT,
+        WorkKind::TestDesign => prompts::PLANNING_TEST_DESIGN_REPORT,
+        _ => {
+            return Err(Error::Invalid(
+                "unsupported planning consultation kind".into(),
+            ));
+        }
+    })
+}
+
+/// Exactly one lens for the active rigor team; the catalogue is never emitted.
+fn regime_lens(team: tasks::Team) -> &'static str {
+    match team {
+        tasks::Team::CodeReview => prompts::REGIME_LENS_CODE_REVIEW,
+        tasks::Team::Research | tasks::Team::Document => prompts::REGIME_LENS_REPORT_DELIVERY,
+        _ => prompts::REGIME_LENS_CODE_CHANGE,
+    }
+}
+
+/// Assembles one consultation prompt: the shared skeleton, the per-kind
+/// goal/output, the single active regime lens, and only non-empty input
+/// blocks in the fixed order (requirements, scope, question, prerequisites).
+fn consultation_prompt(
+    inputs: &mut turn_inputs::TurnInputs,
+    kind: WorkKind,
+    team: tasks::Team,
+    requirements: &str,
+    scope: &str,
+    question: Option<&str>,
+    prerequisite_inputs: &[Value],
+) -> Result<String> {
+    let blocks: Vec<String> = [
+        (!requirements.trim().is_empty()).then(|| {
+            inputs.block(
+                prompts::CONFIRMED_REQUIREMENTS_LABEL,
+                requirements,
+                ReadFor::Reference,
+            )
+        }),
+        (!scope.trim().is_empty())
+            .then(|| inputs.block(prompts::SCOPE_AND_SOURCES_LABEL, scope, ReadFor::Reference)),
+        question
+            .filter(|question| !question.trim().is_empty())
+            .map(|question| {
+                inputs.block(
+                    prompts::PLANNER_QUESTION_LABEL,
+                    question,
+                    ReadFor::Reference,
+                )
+            }),
+        (!prerequisite_inputs.is_empty()).then(|| {
+            format!(
+                prompts::template!(PLANNING_PREREQUISITE_REPORTS),
+                references = crate::lean::prompt_context::untrusted(
+                    prompts::PLANNING_PREREQUISITES_LABEL,
+                    &crate::lean::prompt_context::markdown(&prerequisite_inputs)
+                )
+            )
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|block| !block.is_empty())
+    .collect();
+    Ok(format!(
+        prompts::template!(RUN_PLANNING_CONSULTATION),
+        tasks::work_kind_name(kind),
+        team.name(),
+        report_requirements(kind)?,
+        regime_lens(team),
+        blocks.join("\n\n")
+    ))
+}
+
+/// The runtime runs the consultation DAG in waves; every wave's members may
+/// run in parallel because their prerequisites finished in earlier waves.
+fn planning_waves() -> [&'static [WorkKind]; 4] {
+    [
+        &[WorkKind::Research, WorkKind::Analysis],
+        &[WorkKind::Dependencies],
+        &[WorkKind::Architecture],
+        &[WorkKind::TestDesign],
+    ]
+}
+
 impl Core {
     pub(in crate::lean) fn planning_has_prerequisites(
         &self,
@@ -111,39 +201,136 @@ impl Core {
         self.request_planning_consultation(conversation, turn, args, None)
     }
 
-    pub(in crate::lean) fn collect_serial_planning_reports(
+    /// Runs the planning DAG before the Planner's turn in both modes: the
+    /// five consultations run in prerequisite waves (parallel outside
+    /// `single_agent`, serial inside), cached per `planning_basis` so a
+    /// correction reuses unchanged reports.
+    pub(in crate::lean) fn collect_planning_reports(
         self: &Arc<Self>,
         conversation: &str,
         upto: u64,
         cancel: &AtomicBool,
     ) -> Result<String> {
-        let mut reports = Vec::new();
-        for kind in planning_kinds() {
-            require(!cancel.load(Ordering::SeqCst), crate::lean::mcp::CANCELLED)?;
-            let result = self.request_planning_consultation(
-                conversation,
-                "",
-                &json!({
-                    "kind": kind,
-                    "refresh": true
-                }),
-                Some((upto, cancel)),
-            )?;
-            require(
-                result["state"] == "done",
-                &format!(
-                    "{} consultation is {}: {}",
-                    tasks::work_kind_name(kind),
-                    result["state"],
-                    result["error"].as_str().unwrap_or("no report was produced")
-                ),
-            )?;
-            reports.push(json!({"kind":kind,"reference":required_text(&result, "reference")?}));
+        let kinds: Vec<WorkKind> = planning_kinds().collect();
+        let mut collected: Vec<Option<Value>> = (0..kinds.len()).map(|_| None).collect();
+        if self.config_snapshot().policy.single_agent {
+            for (index, kind) in kinds.iter().enumerate() {
+                collected[index] =
+                    Some(self.collect_one_planning_report(conversation, *kind, upto, cancel)?);
+            }
+        } else {
+            for wave in planning_waves() {
+                let entries: Vec<(usize, WorkKind)> = wave
+                    .iter()
+                    .filter_map(|kind| {
+                        kinds
+                            .iter()
+                            .position(|k| k == kind)
+                            .map(|index| (index, *kind))
+                    })
+                    .collect();
+                if entries.len() < 2 {
+                    for (index, kind) in entries {
+                        collected[index] = Some(self.collect_one_planning_report(
+                            conversation,
+                            kind,
+                            upto,
+                            cancel,
+                        )?);
+                    }
+                    continue;
+                }
+                let core = self.clone();
+                let conversation = conversation.to_owned();
+                let mut wave_error: Option<Error> = None;
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = entries
+                        .iter()
+                        .map(|(index, kind)| {
+                            let core = core.clone();
+                            let conversation = conversation.clone();
+                            let index = *index;
+                            scope.spawn(move || {
+                                (
+                                    index,
+                                    core.collect_one_planning_report(
+                                        &conversation,
+                                        *kind,
+                                        upto,
+                                        cancel,
+                                    ),
+                                )
+                            })
+                        })
+                        .collect();
+                    for handle in handles {
+                        match handle.join() {
+                            Ok((index, Ok(entry))) => collected[index] = Some(entry),
+                            Ok((_, Err(error))) => {
+                                if wave_error.is_none() {
+                                    wave_error = Some(error);
+                                }
+                            }
+                            Err(_) => {
+                                if wave_error.is_none() {
+                                    wave_error = Some(Error::Invalid(
+                                        "planning consultation worker panicked".into(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                });
+                if let Some(error) = wave_error {
+                    return Err(error);
+                }
+            }
         }
+        let reports: Vec<Value> = collected
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                entry.ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "{} planning report was not collected",
+                        tasks::work_kind_name(kinds[index])
+                    ))
+                })
+            })
+            .collect::<Result<_>>()?;
         Ok(crate::lean::prompt_context::untrusted(
             prompts::PLANNING_REPORT_INDEX_LABEL,
             &crate::lean::prompt_context::markdown(&reports),
         ))
+    }
+
+    fn collect_one_planning_report(
+        self: &Arc<Self>,
+        conversation: &str,
+        kind: WorkKind,
+        upto: u64,
+        cancel: &AtomicBool,
+    ) -> Result<Value> {
+        require(!cancel.load(Ordering::SeqCst), crate::lean::mcp::CANCELLED)?;
+        let result = self.request_planning_consultation(
+            conversation,
+            "",
+            &json!({
+                "kind": kind,
+                "refresh": true
+            }),
+            Some((upto, cancel)),
+        )?;
+        require(
+            result["state"] == "done",
+            &format!(
+                "{} consultation is {}: {}",
+                tasks::work_kind_name(kind),
+                result["state"],
+                result["error"].as_str().unwrap_or("no report was produced")
+            ),
+        )?;
+        Ok(json!({"kind":kind,"reference":required_text(&result, "reference")?}))
     }
 
     fn request_planning_consultation(
@@ -326,26 +513,21 @@ impl Core {
             add_dirs: vec![],
             upto_message,
         };
-        let report_requirements = match kind {
-            WorkKind::Research => prompts::PLANNING_RESEARCH_REPORT,
-            WorkKind::Analysis => prompts::PLANNING_ANALYSIS_REPORT,
-            WorkKind::Dependencies => prompts::PLANNING_DEPENDENCIES_REPORT,
-            WorkKind::Architecture => prompts::PLANNING_ARCHITECTURE_REPORT,
-            WorkKind::TestDesign => prompts::PLANNING_TEST_DESIGN_REPORT,
-            _ => {
-                return Err(Error::Invalid(
-                    "unsupported planning consultation kind".into(),
-                ));
-            }
-        };
-        let prerequisite_reports = if inputs.is_empty() {
-            String::new()
-        } else {
-            format!(
-                prompts::template!(PLANNING_PREREQUISITE_REPORTS),
-                references = crate::lean::prompt_context::untrusted(
-                    prompts::PLANNING_PREREQUISITES_LABEL,
-                    &crate::lean::prompt_context::markdown(&inputs)
+        let team = self.store.team(conversation)?;
+        let answer = self.turn(setup, cancel, |_, turn_inputs| {
+            consultation_prompt(
+                turn_inputs,
+                kind,
+                team,
+                &requirements,
+                &scope,
+                question,
+                inputs,
+            )
+            .unwrap_or_else(|error| {
+                format!(
+                    "Planning consultation {} is not supported: {error}",
+                    tasks::work_kind_name(kind)
                 )
             )
         };
@@ -538,12 +720,183 @@ mod tests {
     use super::*;
 
     #[test]
+    fn planning_consultation_prompts_match_role_inputs_and_active_regime() {
+        // Every consultation P08-P12 carries goal, output, the read-only
+        // boundary, the decision owner and the explicit missing-input action.
+        for kind in planning_kinds() {
+            let name = tasks::work_kind_name(kind);
+            let mut inputs = turn_inputs::TurnInputs::embedded();
+            let prompt = consultation_prompt(
+                &mut inputs,
+                kind,
+                tasks::Team::Feature,
+                "Preserve drafts",
+                "",
+                None,
+                &[],
+            )
+            .unwrap();
+            assert!(prompt.contains("Goal:"), "{name}: {prompt}");
+            assert!(prompt.contains("Output:"), "{name}: {prompt}");
+            assert!(prompt.contains("Active rigor: feature"), "{name}");
+            assert!(
+                prompt.contains("Inspect the project read-only; do not modify files."),
+                "{name}"
+            );
+            assert!(
+                prompt.contains("Decisions belong to the Planner (or the user for scope changes)."),
+                "{name}"
+            );
+            assert!(
+                prompt.contains(
+                    "Missing input or ambiguity: do not guess silently; finish with finish_turn"
+                ),
+                "{name}"
+            );
+            assert!(
+                prompt.contains("Report only read-only checks you actually ran, if any."),
+                "{name}"
+            );
+            // Empty scope and planner question blocks are skipped, and no
+            // coordinator execution rules leak into a consultant prompt.
+            assert!(!prompt.contains(prompts::SCOPE_AND_SOURCES_LABEL), "{name}");
+            assert!(!prompt.contains(prompts::PLANNER_QUESTION_LABEL), "{name}");
+            assert!(!prompt.contains("Route file changes"), "{name}");
+            // Exactly one regime lens, the active one, never a catalogue.
+            assert_eq!(prompt.matches("Regime focus:").count(), 1, "{name}");
+            assert!(prompt.contains(prompts::REGIME_LENS_CODE_CHANGE), "{name}");
+            assert!(
+                !prompt.contains(prompts::REGIME_LENS_CODE_REVIEW)
+                    && !prompt.contains(prompts::REGIME_LENS_REPORT_DELIVERY),
+                "{name}"
+            );
+        }
+        // P10-P12 require the prerequisite reports read to completion.
+        for (kind, expected) in [
+            (WorkKind::Dependencies, "Research"),
+            (WorkKind::Architecture, "Analysis and Dependencies"),
+            (WorkKind::TestDesign, "Analysis and Architecture"),
+        ] {
+            let name = tasks::work_kind_name(kind);
+            let mut inputs = turn_inputs::TurnInputs::embedded();
+            let prompt = consultation_prompt(
+                &mut inputs,
+                kind,
+                tasks::Team::Feature,
+                "Preserve drafts",
+                "",
+                None,
+                &[],
+            )
+            .unwrap();
+            assert!(
+                prompt.contains(&format!("prerequisite {expected} report"))
+                    || prompt.contains(&format!("prerequisite {expected} reports")),
+                "{name}: {prompt}"
+            );
+            assert!(
+                prompt.contains("read_planning_result (follow cursor until complete=true)"),
+                "{name}"
+            );
+        }
+        // Non-empty blocks appear in the fixed order.
+        let mut inputs = turn_inputs::TurnInputs::embedded();
+        let prompt = consultation_prompt(
+            &mut inputs,
+            WorkKind::Architecture,
+            tasks::Team::CodeReview,
+            "Preserve drafts",
+            "docs/architecture.md",
+            Some("Where do the gates land?"),
+            &[json!({"kind":"analysis","reference":"planning:a"})],
+        )
+        .unwrap();
+        let positions: Vec<usize> = [
+            prompts::CONFIRMED_REQUIREMENTS_LABEL,
+            prompts::SCOPE_AND_SOURCES_LABEL,
+            prompts::PLANNER_QUESTION_LABEL,
+            prompts::PLANNING_PREREQUISITES_LABEL,
+        ]
+        .into_iter()
+        .map(|label| {
+            prompt
+                .find(label)
+                .unwrap_or_else(|| panic!("{label} missing"))
+        })
+        .collect();
+        assert!(
+            positions.windows(2).all(|pair| pair[0] < pair[1]),
+            "{positions:?}"
+        );
+        // The active regime injects only its own lens for each team.
+        for (team, lens) in [
+            (tasks::Team::SmallChange, prompts::REGIME_LENS_CODE_CHANGE),
+            (tasks::Team::Feature, prompts::REGIME_LENS_CODE_CHANGE),
+            (tasks::Team::Refactoring, prompts::REGIME_LENS_CODE_CHANGE),
+            (tasks::Team::SecurityFix, prompts::REGIME_LENS_CODE_CHANGE),
+            (
+                tasks::Team::NoQualityGates,
+                prompts::REGIME_LENS_CODE_CHANGE,
+            ),
+            (tasks::Team::CodeReview, prompts::REGIME_LENS_CODE_REVIEW),
+            (tasks::Team::Research, prompts::REGIME_LENS_REPORT_DELIVERY),
+            (tasks::Team::Document, prompts::REGIME_LENS_REPORT_DELIVERY),
+        ] {
+            let mut inputs = turn_inputs::TurnInputs::embedded();
+            let prompt =
+                consultation_prompt(&mut inputs, WorkKind::Research, team, "Req", "", None, &[])
+                    .unwrap();
+            assert_eq!(prompt.matches("Regime focus:").count(), 1, "{team:?}");
+            assert!(prompt.contains(lens), "{team:?}: {prompt}");
+            for other in [
+                prompts::REGIME_LENS_CODE_CHANGE,
+                prompts::REGIME_LENS_CODE_REVIEW,
+                prompts::REGIME_LENS_REPORT_DELIVERY,
+            ] {
+                if other != lens {
+                    assert!(!prompt.contains(other), "{team:?}: {prompt}");
+                }
+            }
+            assert!(
+                prompt.contains(&format!("Active rigor: {}.", team.name())),
+                "{team:?}"
+            );
+        }
+        // An unsupported kind is rejected instead of guessing a prompt.
+        let mut inputs = turn_inputs::TurnInputs::embedded();
+        assert!(
+            consultation_prompt(
+                &mut inputs,
+                WorkKind::Delivery,
+                tasks::Team::Feature,
+                "",
+                "",
+                None,
+                &[]
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn serial_planning_indexes_five_large_reports_and_reuses_them_for_corrections() {
-        let (_dir, core, conversation) = super::super::tests::core();
+        let directory = tempfile::tempdir().unwrap();
+        let mut config =
+            crate::config::Config::from_toml(include_str!("../../../examples/antislop.toml"))
+                .unwrap();
+        config.policy.single_agent = true;
+        let core = std::sync::Arc::new(
+            crate::lean::Core::open(&directory.path().join("state"), config).unwrap(),
+        );
+        let conversation = core
+            .store
+            .create_conversation(directory.path().to_str().unwrap())
+            .unwrap()
+            .id;
         let body = "Established fact e\u{301} 👩‍💻 and verification scenario.\n".repeat(700);
         let requests = prepared_with_report(&core, &conversation, &body);
         let collect = || {
-            core.collect_serial_planning_reports(&conversation, 0, &AtomicBool::new(false))
+            core.collect_planning_reports(&conversation, 0, &AtomicBool::new(false))
                 .unwrap()
         };
         let index = collect();
@@ -611,6 +964,53 @@ mod tests {
                 index.len()
             );
         }
+    }
+
+    #[test]
+    fn parallel_planning_collects_five_reports_in_wave_order_and_reuses_the_cache() {
+        let (_dir, core, conversation) = super::super::tests::core();
+        assert!(!core.config_snapshot().policy.single_agent);
+        let waves: Vec<Vec<WorkKind>> = planning_waves().iter().map(|wave| wave.to_vec()).collect();
+        assert_eq!(
+            waves,
+            vec![
+                vec![WorkKind::Research, WorkKind::Analysis],
+                vec![WorkKind::Dependencies],
+                vec![WorkKind::Architecture],
+                vec![WorkKind::TestDesign],
+            ]
+        );
+        let requests = prepared_with_report(&core, &conversation, "Parallel wave evidence.");
+        let index = core
+            .collect_planning_reports(&conversation, 0, &AtomicBool::new(false))
+            .unwrap();
+        let again = core
+            .collect_planning_reports(&conversation, 0, &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(
+            index, again,
+            "a repeated collect must reuse the cached reports"
+        );
+        let references: Vec<&str> = requests
+            .iter()
+            .map(|request| request["reference"].as_str().unwrap())
+            .collect();
+        let positions: Vec<usize> = references
+            .iter()
+            .map(|reference| index.find(reference).unwrap())
+            .collect();
+        // The index keeps the canonical kind order regardless of wave timing.
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(
+            core.store
+                .events_since(&conversation, 0, 100)
+                .unwrap()
+                .iter()
+                .filter(|event| event.kind == "planning_consultation")
+                .count(),
+            5,
+            "collecting twice must not schedule duplicate consultations"
+        );
     }
 
     #[test]
@@ -707,7 +1107,7 @@ mod tests {
         core.require_planning_inputs(&conversation, &turn.id)
             .unwrap();
         let reports = core
-            .collect_serial_planning_reports(&conversation, 0, &AtomicBool::new(false))
+            .collect_planning_reports(&conversation, 0, &AtomicBool::new(false))
             .unwrap();
         for request in refreshed {
             assert!(reports.contains(request["reference"].as_str().unwrap()));

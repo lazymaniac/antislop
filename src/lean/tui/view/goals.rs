@@ -22,7 +22,10 @@ pub(in crate::lean::tui) fn task_goal<'a>(
                     .filter_map(|field| contract[field].as_str())
                     .find(|text| !text.trim().is_empty())
             });
-        if subject.is_some() || goal.starts_with("Choose the best available approach") {
+        if subject.is_some()
+            || goal.starts_with("Choose the best available approach")
+            || goal.starts_with("Choose the best feasible approach")
+        {
             let subject =
                 subject.unwrap_or_else(|| title.strip_prefix("Options for ").unwrap_or(title));
             return Cow::Owned(format!(
@@ -33,7 +36,9 @@ pub(in crate::lean::tui) fn task_goal<'a>(
     }
     let focus = goal
         .strip_prefix("Required quality gate for the whole change: ")
-        .or_else(|| goal.strip_prefix("Required audit of the whole change: "));
+        .or_else(|| goal.strip_prefix("Required audit of the whole change: "))
+        .or_else(|| goal.strip_prefix("Quality gate for the combined upstream changes: "))
+        .or_else(|| goal.strip_prefix("Read-only audit of the combined upstream changes: "));
     if let Some(focus) = focus {
         let purpose = summary
             .filter(|text| !text.trim().is_empty())
@@ -135,7 +140,7 @@ mod tests {
                 assert!(!shown.contains("owner_contract") && !shown.contains("Do not execute"));
                 assert_eq!(shown.matches(". ").count(), 1, "{shown}");
                 assert!(
-                    task.goal.contains("read_task_contract"),
+                    task.goal.contains("read_turn_input"),
                     "the execution contract is available through MCP"
                 );
             } else if task.quality_gate {

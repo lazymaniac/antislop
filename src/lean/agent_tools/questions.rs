@@ -157,9 +157,10 @@ impl Core {
         args: &Value,
     ) -> Result<Value> {
         if tool == "finish_turn" && role == PLANNER {
-            self.require_refused_plan(conversation, turn)?;
+            self.require_refused_plan(conversation, args)?;
         }
-        let result = turn_result::tool_result(tool, args)?;
+        let args = self.default_audit_ref(conversation, turn, role, args)?;
+        let result = turn_result::tool_result(tool, &args)?;
         if let TurnResult::Report { audit_response, .. } = &result {
             if matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
                 let report = self.plan_report_for_turn(conversation, turn)?;
@@ -172,6 +173,34 @@ impl Core {
             }
         }
         self.record_result(turn, result)
+    }
+
+    /// Fills `audit_response.audit_ref` when the turn has exactly one
+    /// associated rejected audit; explicit values still go through the
+    /// regular verification.
+    fn default_audit_ref(
+        &self,
+        conversation: &str,
+        turn: &str,
+        role: &str,
+        args: &Value,
+    ) -> Result<Value> {
+        if !matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR)
+            || !args["audit_response"].is_object()
+            || !args["audit_response"]["audit_ref"].is_null()
+        {
+            return Ok(args.clone());
+        }
+        let Some(reference) = self
+            .plan_report_for_turn(conversation, turn)?
+            .filter(|report| report.needs_dispositions())
+            .and_then(|report| report.audit_ref())
+        else {
+            return Ok(args.clone());
+        };
+        let mut filled = args.clone();
+        filled["audit_response"]["audit_ref"] = json!(reference);
+        Ok(filled)
     }
 
     pub(super) fn interview_tool(

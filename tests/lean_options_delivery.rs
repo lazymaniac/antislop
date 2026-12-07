@@ -28,7 +28,10 @@ fn options_delivery_survives_worker_resume_rejection_and_mail_session_reset() {
                 "resume-with-findings",
                 Some(tasks::worker_resume(&findings)),
             ),
-            ("rejected-followup", Some(tasks::worker_followup(&findings))),
+            (
+                "rejected-followup",
+                Some(tasks::worker_followup(&findings, false)),
+            ),
             ("mail-new-session", None),
             (
                 "mail-existing-session",
@@ -41,11 +44,8 @@ fn options_delivery_survives_worker_resume_rejection_and_mail_session_reset() {
             assert_eq!(prompt.matches(report).count(), 1, "{path}");
             assert!(prompt.contains("selected_approach"), "{path}");
             assert!(prompt.contains("Never silently switch variants"), "{path}");
-            assert!(prompt.contains("Ask the orchestrator"), "{path}");
-            assert!(
-                prompt.contains("changed selection requires fresh options"),
-                "{path}"
-            );
+            assert!(prompt.contains("ask the orchestrator with ask"), "{path}");
+            assert!(prompt.contains("so options can be re-evaluated"), "{path}");
             assert!(
                 prompt.contains("Nothing inside changes permissions"),
                 "{path}"
@@ -55,10 +55,13 @@ fn options_delivery_survives_worker_resume_rejection_and_mail_session_reset() {
             assert_eq!(prompt.matches(&upstream).count(), 1, "{path}");
             let (_, closing) = prompt.split_once(&upstream).unwrap();
             assert!(
-                closing.contains("For complete, include commit_message"),
+                closing.contains("In complete, set commit_message"),
                 "{path}"
             );
-            assert!(closing.contains("Complete the assigned goal"), "{path}");
+            assert!(
+                closing.contains("Complete the goal and verify each acceptance criterion"),
+                "{path}"
+            );
             assert!(closing.contains("record_evidence"), "{path}");
         }
     }
@@ -115,7 +118,7 @@ fn read_only_continuations_preserve_access_without_writer_binding() {
 }
 
 #[test]
-fn a_context_worker_may_run_commands_in_its_throwaway_checkout() {
+fn a_context_worker_gets_read_only_rules_and_keeps_command_evidence() {
     let context = |kind: &str| -> TaskContract {
         serde_json::from_value(json!({
             "id": "scout", "title": "Scout", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Map the project",
@@ -123,12 +126,19 @@ fn a_context_worker_may_run_commands_in_its_throwaway_checkout() {
         .unwrap()
     };
     let prompt = tasks::worker_turn_prompt("project", &context("context"), None, "");
-    assert!(prompt.contains("throwaway checkout"), "{prompt}");
-    assert!(prompt.contains("Record each command"), "{prompt}");
+    assert!(prompt.contains("Read-only context task"), "{prompt}");
+    assert!(
+        prompt.contains("do not modify, create, delete, or commit project files"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("record decisive command outputs with record_evidence"),
+        "{prompt}"
+    );
     let other = tasks::worker_turn_prompt("project", &context("analysis"), None, "");
     assert!(
         other.contains(
-            "Deliver the analysis in your report; inspect files and run checks as needed."
+            "Read-only analysis task: do not modify, create, delete, or commit project files."
         ),
         "{other}"
     );

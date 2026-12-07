@@ -48,7 +48,11 @@ impl Core {
         let config = self.config_snapshot();
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
         let answered = self.store.last_orchestration_answered(conversation)?;
-        let asked = self.asked_since(conversation, answered, upto)?;
+        let asked = self.asked_since(
+            conversation,
+            answered.max(self.session_delivered_floor(conversation)?),
+            upto,
+        )?;
         let workflow = self.store.workflow(conversation)?;
         let requirements = workflow.summary.clone();
         let team_guidance = self.store.team_guidance(conversation)?;
@@ -136,8 +140,10 @@ impl Core {
         cancel: &AtomicBool,
     ) -> Result<Option<String>> {
         let setup = planner_setup(context);
-        let reports = if context.revision.is_none() && context.config.policy.single_agent {
-            match self.collect_serial_planning_reports(context.conversation, context.upto, cancel) {
+        // The runtime runs the planning DAG in both modes; the Planner only
+        // reads the retained reports.
+        let reports = if context.revision.is_none() {
+            match self.collect_planning_reports(context.conversation, context.upto, cancel) {
                 Ok(reports) => reports,
                 Err(_) if cancel.load(Ordering::SeqCst) => return Ok(None),
                 Err(error) => {
@@ -167,8 +173,8 @@ impl Core {
         if context.revision.is_none() && !context.reviewed_draft {
             announce_planner_draft(&self.store, context.conversation)?;
         }
-        self.turn(setup, cancel, |session, inputs| {
-            let mut prompt = planner_prompt(context, session.introduce(), inputs);
+        self.turn(setup, cancel, |_session, inputs| {
+            let mut prompt = planner_prompt(context, inputs);
             if !reports.is_empty() {
                 prompt.push_str(if context.replaced.is_some() {
                     crate::lean::prompts::PLANNER_REREAD_REPORTS
@@ -291,17 +297,15 @@ fn planner_setup<'a>(context: &PlannerTurnContext<'a>) -> TurnSetup<'a> {
 
 fn planner_prompt(
     context: &PlannerTurnContext<'_>,
-    first: bool,
     inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
 ) -> String {
-    let mut prompt = planner_assignment(context, first, inputs);
+    let mut prompt = planner_assignment(context, inputs);
     prompt.push_str(&context.comments.render(inputs));
     prompt
 }
 
 fn planner_assignment(
     context: &PlannerTurnContext<'_>,
-    first: bool,
     inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
 ) -> String {
     if let Some(revision) = &context.revision {
@@ -326,7 +330,6 @@ fn planner_assignment(
     let mut prompt = planner_prompt_text(
         PlannerPrompt {
             project: &context.project,
-            first,
             requirements: &context.requirements,
             team_guidance: context.team_guidance.as_ref(),
             asked: &context.comments.other_messages(&context.asked),
@@ -370,42 +373,24 @@ fn record_planner_result(store: &Store, conversation: &str, valid: bool) -> Resu
 }
 
 impl Core {
-    /// A planner ends its turn without a plan only to report what blocks it,
-    /// once submit_plan or the plan reviewer refused its plan; otherwise a planner that
-    /// skipped the plan would stop the session until the user writes again.
+    /// A planner ends its turn without a plan only by reporting a real
+    /// blocker with its resume condition; plain prose or a fabricated
+    /// submission would stop the session until the user writes again.
     pub(in crate::lean) fn require_refused_plan(
         &self,
         conversation: &str,
-        turn: &str,
+        args: &serde_json::Value,
     ) -> Result<()> {
         if !self.store.latest_plan(conversation)?.is_empty() {
             return Ok(());
         }
-        let refused: i64 = self.store.db().query_row(
-            "SELECT count(*) FROM events WHERE conversation_id=?1 AND turn_id=?2 AND kind='agent_tool_rejected' AND json_extract(payload,'$.tool') IN ('submit_plan','revise_plan')",
-            rusqlite::params![conversation, turn],
-            |row| row.get(0),
-        )?;
-        let upto: i64 = self.store.db().query_row(
-            "SELECT upto_message FROM turns WHERE id=?1 AND conversation_id=?2",
-            rusqlite::params![turn, conversation],
-            |row| row.get(0),
-        )?;
-        let answered = self.store.last_orchestration_answered(conversation)?;
-        let reviewed = self
-            .asked_since(conversation, answered, upto as u64)?
-            .iter()
-            .any(|message| message.author == PLAN_REVIEWER);
-        // A requested replan may itself demand an unavailable capability.
-        // Hand that blocker back instead of requiring a fabricated submission.
-        let replanning = self
-            .store
-            .messages_by(conversation, REPLAN, answered)?
-            .iter()
-            .any(|message| message.seq <= upto as u64);
+        let blocker = args["blocker"] == true
+            && args["resume_condition"]
+                .as_str()
+                .is_some_and(|condition| !condition.trim().is_empty());
         require(
-            refused > 0 || reviewed || replanning,
-            "submit the first draft with submit_plan, use ask_user for a decision, or report a concrete blocker with finish_turn after a rejected submission",
+            blocker,
+            "submit the first draft with submit_plan, use ask_user for a decision, or report a concrete blocker with finish_turn using blocker and resume_condition",
         )
     }
 
@@ -506,20 +491,34 @@ mod tests {
             .store
             .start_turn(&id, PLANNER, "codex", 0, None)
             .unwrap();
-        let blocker = json!({"text": "keep refuses the task the instructions say to keep"});
+        let blocker = json!({
+            "text": "keep refuses the task the instructions say to keep",
+            "blocker": true,
+            "resume_condition": "The runtime accepts the keep list of the current instructions.",
+        });
+        // Plain prose on the first draft is still refused without a real blocker.
         let error = core
-            .agent_tool(&id, PLANNER, &turn.id, "finish_turn", &blocker)
+            .agent_tool(
+                &id,
+                PLANNER,
+                &turn.id,
+                "finish_turn",
+                &json!({"text": "I cannot plan this yet."}),
+            )
             .unwrap_err();
         assert!(error.to_string().contains("submit_plan"), "{error}");
-        core.store
-            .append_event(
+        // A blocker without its resume condition is not a real blocker either.
+        let error = core
+            .agent_tool(
                 &id,
-                Some(&turn.id),
-                None,
-                "agent_tool_rejected",
-                &json!({"tool": "submit_plan", "error": "keep: x cannot be kept"}),
+                PLANNER,
+                &turn.id,
+                "finish_turn",
+                &json!({"text": "keep refuses the task", "blocker": true}),
             )
-            .unwrap();
+            .unwrap_err();
+        assert!(error.to_string().contains("resume_condition"), "{error}");
+        // A real blocker is accepted on the first draft.
         core.agent_tool(&id, PLANNER, &turn.id, "finish_turn", &blocker)
             .unwrap();
     }
@@ -552,7 +551,11 @@ mod tests {
             PLANNER,
             &turn.id,
             "finish_turn",
-            &json!({"text":"I need the exact target before I can write the correction."}),
+            &json!({
+                "text":"I need the exact target before I can write the correction.",
+                "blocker": true,
+                "resume_condition":"The user supplies the exact target of the correction.",
+            }),
         )
         .unwrap();
         assert_eq!(
@@ -613,7 +616,7 @@ mod tests {
         );
         assert!(core.planner_owns_turn(&id, comment.seq).unwrap());
         let context = core.planner_turn_context(&id, upto).unwrap();
-        let prompt = planner_prompt(&context, true, &mut Default::default());
+        let prompt = planner_prompt(&context, &mut Default::default());
         assert!(prompt.contains("The correction needs a user decision"));
         assert!(prompt.contains("task index") && prompt.contains("read_task_contract"));
         assert!(context.replaced.as_ref().unwrap().contains("t1"));

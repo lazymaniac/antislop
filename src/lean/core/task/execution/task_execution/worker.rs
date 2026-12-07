@@ -462,7 +462,7 @@ fn run_worker_round(input: WorkerRound<'_>) -> Result<Option<String>> {
         setup,
         input.project_text,
         input.spec,
-        continuation(input.round, input.state),
+        continuation(input.round, input.state, input.spec),
         input.upstream,
     )
 }
@@ -509,13 +509,16 @@ fn worker_dirs(spec: &TaskContract, add_dirs: &[PathBuf]) -> Vec<PathBuf> {
     }
 }
 
-fn continuation(round: u32, state: &RoundState) -> Option<String> {
+fn continuation(round: u32, state: &RoundState, spec: &TaskContract) -> Option<String> {
     if round == 1 {
         None
     } else if state.resumed && round == state.first_round {
         Some(tasks::worker_resume(&state.findings))
     } else {
-        Some(tasks::worker_followup(&state.findings))
+        Some(tasks::worker_followup(
+            &state.findings,
+            spec.kind == WorkKind::Options,
+        ))
     }
 }
 

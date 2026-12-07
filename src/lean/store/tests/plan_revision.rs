@@ -787,8 +787,12 @@ fn options_carry_normalizes_legacy_presentation_but_reassesses_changed_owner_con
         writer.change_kind = crate::lean::tasks::ChangeKind::Code;
         let specs = crate::lean::tasks::with_options(vec![writer.clone()]);
         let mut legacy = specs.clone();
-        let prefix = legacy[0]
-            .goal
+        // The legacy embedded presentation predates the current goal wording.
+        let prior = format!(
+            crate::lean::prompts::template!(PRIOR_OPTIONS_GOAL),
+            subject = writer.id
+        );
+        let prefix = prior
             .split_once("\n\nDependent writer contract:")
             .unwrap()
             .0;
@@ -800,7 +804,7 @@ fn options_carry_normalizes_legacy_presentation_but_reassesses_changed_owner_con
             crate::lean::tasks::worker_prompt("project", &legacy[0]),
             crate::lean::tasks::reviewer_prompt("project", &legacy[0], "Chose A", None),
         ] {
-            assert!(prompt.contains("read_task_contract"));
+            assert!(prompt.contains("owner task"));
             assert!(!prompt.contains("owner_contract"), "{prompt}");
         }
         let mut first = store

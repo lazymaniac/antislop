@@ -44,13 +44,13 @@ print(json.dumps({"type": "turn.completed", "usage": {}}))
 def cover(answer):
     import re
     ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
-    if "Task role: reviewer" not in prompt or not ids or "```verdict" not in answer:
+    if "Submit review." not in prompt or not ids or "```verdict" not in answer:
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
     data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
-REVIEW = ("You review a plan", "new plan:", "You audit", "next plan:")
+REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "You audit", "next plan:")
 if any(marker in prompt for marker in REVIEW):
     session = "reviewer"
     answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```"
@@ -103,7 +103,7 @@ fn fake_clis_with_concurrent_edit(
     );
     let script = script.replace("elif \"You review\" in prompt:", "elif \"You review\" in prompt or \"Review the conflict resolution independently\" in prompt:").replace("session = \"worker\"", &injection).replace(
         "answer = cover(answer)",
-        "if \"Resolve the integration conflict\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\nanswer = cover(answer)",
+        "if \"Integration conflict repair.\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\nanswer = cover(answer)",
     );
     std::fs::write(&agy, script).unwrap();
     (codex, agy)
@@ -150,13 +150,13 @@ print(json.dumps({"type": "turn.completed", "usage": {}}))
 def cover(answer):
     import re
     ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
-    if "Task role: reviewer" not in prompt or not ids or "```verdict" not in answer:
+    if "Submit review." not in prompt or not ids or "```verdict" not in answer:
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
     data["coverage"] = {{i: {{"status": "ok", "note": "checked"}} for i in ids}}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
-REVIEW = ("You review a plan", "new plan:", "You audit", "next plan:")
+REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "You audit", "next plan:")
 if any(marker in prompt for marker in REVIEW):
     session = "reviewer"
     answer = "```verdict\n{{\"approved\": true, \"findings\": []}}\n```"
@@ -1106,7 +1106,7 @@ fn an_approved_writer_lands_in_the_project_without_a_commit() {
         )
         .replace(
             "session = \"reviewer\"",
-            "session = \"reviewer\"\n    if \"Task id: t1\\n\" in prompt:\n        assert open(\".antislop/worker-cache\").read() == \"prepared environment\"",
+            "session = \"reviewer\"\n    if \"independent plan reviewer\" not in prompt and \"You audit\" not in prompt:\n        assert open(\".antislop/worker-cache\").read() == \"prepared environment\"",
         );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
@@ -1134,7 +1134,7 @@ fn an_approved_writer_lands_in_the_project_without_a_commit() {
         .collect();
     let reviewer = |call: &&Value| {
         let args = call["args"].to_string();
-        args.contains("You review a plan") || args.contains("You audit")
+        args.contains("independent plan reviewer") || args.contains("You audit")
     };
     // Plan review reads the original project; final audit reads the integrated result.
     let reviews: Vec<_> = calls.iter().filter(reviewer).collect();
@@ -1189,7 +1189,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
         &format!("primary.write(\"user draft\\n\")\n        with open({:?}, \"w\") as unrelated:\n            unrelated.write(\"concurrent README\\n\")", project.join("README")),
     ).replace(
         "session = \"reviewer\"",
-        "session = \"reviewer\"\n    if \"You review a plan\" not in prompt and \"You audit\" not in prompt:\n        assert open(os.path.join(session_dir, \"hello.txt\")).read() == \"user draft\\n\", \"unreviewed repair touched session tree\"",
+        "session = \"reviewer\"\n    if \"independent plan reviewer\" not in prompt and \"You audit\" not in prompt:\n        assert open(os.path.join(session_dir, \"hello.txt\")).read() == \"user draft\\n\", \"unreviewed repair touched session tree\"",
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
@@ -1216,9 +1216,9 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
         "stale unrelated worktree files are not part of the repaired delta"
     );
     let calls = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
-    assert!(calls.contains("Resolve the integration conflict"));
+    assert!(calls.contains("Integration conflict repair."));
     assert!(calls.contains("Review the conflict resolution independently"));
-    assert!(calls.contains("use wait_for_answer if pending"));
+    assert!(calls.contains("end with `wait_for_answer`"));
     let logged: Vec<Value> = calls
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -1226,18 +1226,17 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
     let repair = logged
         .iter()
         .filter_map(|call| call["args"].as_array()?.last()?.as_str())
-        .find(|prompt| prompt.contains("Resolve the integration conflict"))
+        .find(|prompt| prompt.contains("Integration conflict repair."))
         .unwrap();
     for required in [
         "Round handoff",
         "Create hello.txt",
         "read_dependency_result",
         "C1: The task goal is verified",
-        "Current open comments",
         "hello.txt",
         "README",
-        "Changes already present in the primary working tree",
-        "edit only task paths in this checkout",
+        "Protected uncommitted paths in the primary working tree",
+        "never edit the primary working tree",
     ] {
         assert!(
             repair.contains(required),
@@ -1249,8 +1248,8 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
         .filter_map(|call| call["args"].as_array()?.last()?.as_str())
         .find(|prompt| prompt.contains("Review the conflict resolution independently"))
         .unwrap();
-    assert!(review.contains("Round: 2"));
-    assert!(review.contains("Obligations:"));
+    assert!(review.contains("(round 2)"));
+    assert!(review.contains("Your obligations"));
     assert!(review.contains("Preserved the user draft and added the worker greeting."));
 }
 
@@ -1279,7 +1278,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
         r#"answer = "```verdict\n" + json.dumps({"approved": "git diff" in prompt and "Review the conflict resolution independently" not in prompt, "findings": [] if "Review the conflict resolution independently" not in prompt else [{"severity": "medium", "issue": "Replace the rejected repair marker.", "where": "hello.txt:1"}]}) + "\n```"#,
     );
     script = script.replace(
-        "if \"Resolve the integration conflict\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\n",
+        "if \"Integration conflict repair.\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\n",
         "",
     );
     script = script.replace(
@@ -1295,7 +1294,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
     script = script.replace(
         "    with open(\"hello.txt\", \"w\") as f:\n        f.write(\"from worker\\n\")\n    answer = \"wrote hello.txt\"",
         &format!(
-            "    if \"Create accepted.txt\" in prompt:\n        with open(\"accepted.txt\", \"w\") as f:\n            f.write(\"accepted before conflict\\n\")\n        answer = \"wrote accepted.txt\"\n    elif \"Resolve the integration conflict\" in prompt:\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\nrejected repair marker\\n\")\n        open({rejected_marker:?}, \"w\").close()\n        answer = \"Resolved the conflict with a candidate patch.\"\n    else:\n        if os.path.exists({rejected_marker:?}):\n            with open(os.path.join(session_dir, \"hello.txt\")) as session_file:\n                assert session_file.read() == \"user draft\\n\", \"rejected repair leaked onto the session branch\"\n            open({rework_marker:?}, \"w\").close()\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\naccepted after rejection\\n\")\n        answer = \"Reworked the rejected repair.\"",
+            "    if \"Create accepted.txt\" in prompt:\n        with open(\"accepted.txt\", \"w\") as f:\n            f.write(\"accepted before conflict\\n\")\n        answer = \"wrote accepted.txt\"\n    elif \"Integration conflict repair.\" in prompt:\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\nrejected repair marker\\n\")\n        open({rejected_marker:?}, \"w\").close()\n        answer = \"Resolved the conflict with a candidate patch.\"\n    else:\n        if os.path.exists({rejected_marker:?}):\n            with open(os.path.join(session_dir, \"hello.txt\")) as session_file:\n                assert session_file.read() == \"user draft\\n\", \"rejected repair leaked onto the session branch\"\n            open({rework_marker:?}, \"w\").close()\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\naccepted after rejection\\n\")\n        answer = \"Reworked the rejected repair.\"",
             rejected_marker = rejected_marker,
             rework_marker = rework_marker,
         ),
@@ -1344,7 +1343,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
         .filter_map(|call| call["args"].as_array()?.last()?.as_str())
         .find(|prompt| prompt.contains("Review the conflict resolution independently"))
         .unwrap();
-    assert!(independent_review.contains("Round: 2"));
+    assert!(independent_review.contains("(round 2)"));
 }
 
 #[test]
@@ -2210,7 +2209,7 @@ fn integration_repair_delivers_options_and_refuses_a_silent_variant_switch() {
                 .unwrap()
                 .as_str()
                 .unwrap()
-                .contains("Resolve the integration conflict")
+                .contains("Integration conflict repair.")
         })
         .unwrap();
     let prompt = repair["args"]

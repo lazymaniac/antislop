@@ -265,7 +265,11 @@ def task_result(text, prompt):
                             "commit_message": result.get("commit_message") or COMMIT_MESSAGE}
     if isinstance(result, dict) and result.get("type") == "review":
         return "review", review_args(result["report"], result["verdict"], prompt)
-    if "Task role:" not in prompt:
+    # Task roles end through complete/select or the task review; the tool set
+    # identifies them now that prompts name no role. Plain reviewers (plan
+    # review, audit, code review) carry review without ask and end in words.
+    task_reviewer = "review" in tools and "ask" in tools
+    if "complete" not in tools and not task_reviewer:
         return words_result(text, prompt)
     pending = re.search(r"```integration_question\s*(.*?)```", text, re.S)
     if pending:
@@ -273,7 +277,7 @@ def task_result(text, prompt):
         if reply.get("state") != "answered":
             return "wait_for_answer", {"note": pending.group(1).strip()}
         text = text[: pending.start()] + "Answer: " + (reply.get("answer") or "") + text[pending.end() :]
-    if "Task role: reviewer" in prompt:
+    if task_reviewer:
         found = re.search(r"```verdict\s*(?:JSON\s*)?(.*?)```", text, re.S)
         verdict = json.loads(found.group(1)) if found else {"approved": True, "findings": []}
         return "review", review_args(text, verdict, prompt)
@@ -305,13 +309,7 @@ def planned_task(task):
 
 def plan_call(text, prompt):
     """`submit_plan` arguments for an answer ending in a ```plan block."""
-    if "Task role:" in prompt or "submit_plan" not in tools:
-        return None
-    # Coordination turns of a running plan cannot submit one: they answer.
-    if (
-        ("SESSION PHASE: implementation" in prompt and "SESSION PHASE: planning" not in prompt)
-        or "submit_plan was refused: a plan is already running" in prompt
-    ):
+    if tools & {"complete", "review"}:
         return None
     blocks = list(re.finditer(r"```plan[ \t]*\n(.*?)```", text, re.S))
     if not blocks:
@@ -433,8 +431,9 @@ def finish(turn, text, thread, prompt):
 
 
 def turn_of(prompt):
-    # Earlier diagnostics in the conversation may quote a previous turn.
-    footer = prompt.rsplit("\n\n---\nWhen this turn is complete", 1)[-1]
+    # Earlier diagnostics in the conversation may quote a previous turn; the
+    # result footer is the text after the last "---" separator.
+    footer = prompt.rsplit("\n\n---\n", 1)[-1]
     match = re.search(r'turn = "([^"]+)"', footer)
     return match.group(1) if match else None
 
@@ -564,7 +563,7 @@ def main():
         buffer = b""
         turn = turn_of(pasted)
         dialog("turn", fd)
-        prompt = pasted.split("\n\n---\nWhen this turn is complete", 1)[0]
+        prompt = pasted.rsplit("\n\n---\n", 1)[0]
         with open(here + ".prompts", "a") as record:
             record.write(json.dumps({"turn": turn, "prompt": prompt}) + "\n")
         if show(".after_prompt"):
@@ -581,7 +580,7 @@ def main():
             if result is not None:
                 raise RuntimeError(result)
             continue
-        if "consult_planning" in tools and "Accepted plan snapshot" not in prompt:
+        if ("consult_planning" in tools or "Completed planning report references" in prompt) and "Accepted plan snapshot" not in prompt:
             prompt += "\nPlanning findings consumed before drafting:\n" + json.dumps(planning_inputs(turn, prompt))
         done = run_fixture(prompt, turn)
         text, seen = answer_of(done.stdout)

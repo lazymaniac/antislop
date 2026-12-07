@@ -60,7 +60,7 @@ fn open(dir: &Path, orchestrator: &str, agent: &str) -> Arc<Core> {
         ),
     );
     let plan_gate = r#"
-if 'You review a plan' in prompt and os.path.exists(os.path.join(os.path.dirname(__file__),'plan-only-hold')):
+if 'independent plan reviewer' in prompt and os.path.exists(os.path.join(os.path.dirname(__file__),'plan-only-hold')):
     import time
     root=os.path.dirname(__file__)
     open(os.path.join(root,'plan-only-entered'),'w').close()
@@ -185,8 +185,8 @@ else:
     answer = plan(task("t1", "Model"), task("t2", "Uses model"))
 "#,
         r#"
-if "You review a plan" in prompt or "new plan:" in prompt:
-    ok = "fixed" in prompt.split("new plan:")[-1]
+if "independent plan reviewer" in prompt or "Updated plan:" in prompt:
+    ok = "fixed" in prompt.split("Updated plan:")[-1]
     say("plan", verdict(ok, [] if ok else [{"severity": "high", "issue": "t2 needs t1's result", "where": "t2"}]))
 "#,
     );
@@ -254,7 +254,7 @@ else:
     answer = plan(broken)
 "#,
         r#"
-if "You review a plan" in prompt or "new plan:" in prompt:
+if "independent plan reviewer" in prompt or "Updated plan:" in prompt:
     say("plan", verdict(True))
 "#,
     );
@@ -295,7 +295,7 @@ else:
     answer = plan(task("t1", "Analyse"))
 "#,
         r#"
-if "You review a plan" in prompt:
+if "independent plan reviewer" in prompt:
     say("plan", verdict(True))
 elif "You audit" in prompt:
     say("audit", verdict(False, [{"severity": "high", "issue": "README not covered", "where": "README"}]))
@@ -351,7 +351,7 @@ elif "The plan finished. Results of each task follow." in prompt and bump("plans
 else:
     answer = "Repeated work verified.""#,
         r#"
-if "You review" in prompt or "You review a plan" in prompt or "new plan:" in prompt \
+if "You review" in prompt or "independent plan reviewer" in prompt or "Updated plan:" in prompt \
         or "You audit" in prompt or "next plan:" in prompt:
     say("reviewer", verdict(True))
 else:
@@ -384,7 +384,7 @@ fn rounds_continue_while_the_worker_gets_closer() {
         dir.path(),
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
         r#"
-if "You review a plan" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
@@ -409,7 +409,7 @@ fn repeated_review_findings_do_not_stop_repairs() {
         dir.path(),
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
         r#"
-if "You review a plan" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
@@ -439,7 +439,7 @@ fn repairs_continue_beyond_sixteen_rounds() {
         dir.path(),
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
         r#"
-if "You review a plan" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
@@ -491,7 +491,7 @@ fn reworded_obligations_remain_visible_without_a_stall_stop() {
         dir.path(),
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
         r#"
-if "You review a plan" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
@@ -520,7 +520,7 @@ fn independently_reviewed_progress_continues_past_many_rounds() {
         dir.path(),
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
         r#"
-if "You review a plan" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
@@ -589,7 +589,7 @@ fn a_verdict_that_skips_an_obligation_is_asked_again_and_never_approves() {
         dir.path(),
         RISKY_PLAN,
         r#"
-if "You review a plan" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "You review" in prompt or "does not account" in prompt:
     say("reviewer", json.dumps({"type":"review","report":"Skipped obligations","verdict":{"approved":True,"findings":[],"coverage":{}}}), covered=False)
@@ -635,7 +635,7 @@ fn an_obligation_marked_issue_sends_its_note_to_the_worker() {
         r#"
 import re
 ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
-if "You review a plan" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "You review" in prompt and "fixed: converted" not in prompt:
     # The units check, as an issue: the rest is asked for again.
@@ -674,7 +674,7 @@ else:
     answer = plan(task("t1", "Analyse"))
 "#,
         r#"
-if "You review" in prompt or "You review a plan" in prompt or "You audit" in prompt:
+if "You review" in prompt or "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 else:
     say("worker", "report")
@@ -737,7 +737,7 @@ fn runtime_refuses_a_cyclic_persisted_graph_before_starting_workers() {
         dir.path(),
         r#"answer = plan(task("t1", "Scout"), task("t2", "Consumer", ["t1"]))"#,
         r#"
-if "You review a plan" in prompt:
+if "independent plan reviewer" in prompt:
     say("reviewer", verdict(True))
 else:
     raise RuntimeError("no worker may start for an invalid graph")
@@ -772,7 +772,7 @@ fn plan_corrections_continue_beyond_three_rejections_when_findings_close() {
         dir.path(),
         r#"answer=plan(task('t1','Focused plan'))"#,
         r#"
-if 'You review a plan' in prompt or 'new plan:' in prompt:
+if 'independent plan reviewer' in prompt or 'Updated plan:' in prompt:
     n=bump('plan-review-count')
     findings=[] if n>=6 else [{'id':'plan-%d'%i,'severity':'high','issue':'Missing dependency %d'%i,'where':'t1'} for i in range(n,6)]
     say('plan',verdict(n>=6,findings))
@@ -792,7 +792,7 @@ fn reworded_plan_findings_do_not_impose_a_retry_budget() {
         dir.path(),
         r#"answer="done" if "The plan finished. Results of each task follow." in prompt else plan(task('t1','Focused plan'))"#,
         r#"
-if 'You review a plan' in prompt or 'new plan:' in prompt:
+if 'independent plan reviewer' in prompt or 'Updated plan:' in prompt:
     n=bump('plan-review-count')
     say('plan',verdict(n>=5,[] if n>=5 else [{'id':'missing-input','severity':'high','issue':'Missing input, wording %d'%n,'where':'t1'}]))
 "#,

@@ -2,30 +2,25 @@
 use crate::lean::prompts;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionStart {
     Initial,
     Resumed,
-    Reintroduced,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Continuation {
-    Role,
-    IndependentReview,
-    TaskRound(u32),
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SessionContext {
     pub start: SessionStart,
-    pub continuation: Continuation,
+    /// The resumed CLI session predates the daemon start; the turn announces
+    /// the restart instead of re-pasting the full rules.
+    pub restarted: bool,
 }
 
 impl SessionContext {
     pub fn introduce(self) -> bool {
-        self.start != SessionStart::Resumed
+        self.start == SessionStart::Initial
     }
     pub fn fresh(self) -> bool {
         self.start == SessionStart::Initial
@@ -50,6 +45,36 @@ impl PromptContext {
             self.sections
                 .insert(0, ("Read required inputs first".into(), body));
         }
+    }
+
+    fn rendered(&self, index: usize) -> String {
+        let (name, body) = &self.sections[index];
+        format!(prompts::template!(PROMPT_SECTION), name = name, body = body)
+    }
+
+    /// Drops sections the resumed session already received verbatim. Only
+    /// `names` are eligible: sections whose body is a stable identity
+    /// (fixed policy text or the task allocation). Dynamic sections that
+    /// project live state can render identical bodies for different inputs
+    /// (for example two different messages with the same text), so they are
+    /// never deduplicated.
+    pub(crate) fn retain_undelivered(&mut self, seen: &HashSet<String>, names: &[&str]) {
+        self.sections.retain(|(name, body)| {
+            !(names.contains(&name.as_str())
+                && seen.contains(&crate::hash(
+                    format!(prompts::template!(PROMPT_SECTION), name = name, body = body)
+                        .as_bytes(),
+                )))
+        });
+    }
+
+    /// One sha256 per rendered section, recorded for the next resumed turn.
+    pub(crate) fn section_hashes(&self) -> Vec<String> {
+        self.sections
+            .iter()
+            .enumerate()
+            .map(|(index, _)| crate::hash(self.rendered(index).as_bytes()))
+            .collect()
     }
 
     pub fn render(&self) -> String {

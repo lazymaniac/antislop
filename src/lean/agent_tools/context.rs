@@ -24,7 +24,18 @@ impl Core {
         let plan = self.store.dependency_plan(conversation, role, turn)?;
         let revision = self.store.plan_revision(&plan)?;
         let text = if tool == "read_task_contract" {
-            let requested = required_text(args, "task")?;
+            // A task role omits the task and reads its own contract.
+            let requested = match args["task"]
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                Some(requested) => requested.to_owned(),
+                None => match task_reader {
+                    Some((id, _)) => id.to_string(),
+                    None => return Err(Error::Invalid("task: required".into())),
+                },
+            };
             let target = self
                 .store
                 .task_in_plan_by_id(&plan, &requested)?

@@ -25,10 +25,10 @@ pub(super) fn audit_response() -> Value {
     );
     let mut schema = object(
         json!({
-            "audit_ref":{"type":"string"},
+            "audit_ref":{"type":"string","description":"The audit:<seq> bound to this turn; omit when the turn has exactly one rejected audit and the runtime fills it in."},
             "findings":{"type":"array","items":finding}
         }),
-        &["audit_ref", "findings"],
+        &["findings"],
     );
     schema["description"] =
         "Required after a rejected audit. List one disposition per finding in the bound audit."
@@ -163,7 +163,7 @@ const KINDS: [&str; 18] = [
 /// the Planner was shown.
 pub(super) fn revision() -> Value {
     json!({
-        "base_revision":{"type":"integer","minimum":0,"description":"Accepted revision shown in the plan snapshot. Required for patches."},
+        "base_revision":{"type":"integer","minimum":0,"description":"Accepted revision shown in the plan snapshot. Optional: verified against the turn binding when provided; taken from it when omitted."},
         "scope":{"type":"string","description":prompts::REVISION_SCOPE},
         "reason":{"type":"string","description":prompts::REVISION_REASON},
         "tasks":{"type":"array","items":planned_task(),"description":prompts::REVISION_TASKS},

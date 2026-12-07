@@ -194,6 +194,44 @@ impl Store {
         self.events_since_budget(conversation, after, limit, usize::MAX)
     }
 
+    /// Every section hash a CLI session already received in any of its turns,
+    /// so a resumed turn can drop sections the session has seen verbatim.
+    pub(in crate::lean) fn prompt_section_hashes(
+        &self,
+        conversation: &str,
+        session: &str,
+    ) -> Result<Option<std::collections::HashSet<String>>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT e.payload FROM events e JOIN turns t ON t.id=e.turn_id
+             WHERE e.conversation_id=?1 AND t.session_id=?2 AND e.kind='prompt_sections'
+             ORDER BY e.seq",
+        )?;
+        let rows = statement.query_map(params![conversation, session], |row| {
+            row.get::<_, String>(0)
+        })?;
+        let mut seen = std::collections::HashSet::new();
+        let mut any = false;
+        for payload in rows {
+            any = true;
+            if let Some(hashes) = serde_json::from_str::<serde_json::Value>(&payload?)
+                .ok()
+                .and_then(|payload| {
+                    payload
+                        .get("section_hashes")?
+                        .as_array()?
+                        .iter()
+                        .filter_map(|hash| hash.as_str().map(str::to_owned))
+                        .collect::<Vec<_>>()
+                        .into()
+                })
+            {
+                seen.extend(hashes);
+            }
+        }
+        Ok(any.then_some(seen))
+    }
+
     pub(in crate::lean) fn latest_audit_event(&self, conversation: &str) -> Result<Option<Event>> {
         let db = self.db();
         let row = db

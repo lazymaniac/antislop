@@ -29,9 +29,15 @@ fn options_inherit_writer_context_and_precede_it() {
     assert_eq!(options.depends_on, writer.depends_on);
     assert_eq!(options.acceptance_criteria, writer.acceptance_criteria);
     assert_eq!(full[2].depends_on, ["context", "writer-options"]);
-    assert!(options.goal.contains("explain if only one is feasible"));
-    assert!(options.goal.contains("Submit select"));
-    assert!(options.goal.contains("Work read-only"));
+    assert!(
+        options
+            .goal
+            .contains("Explain if only one variant is feasible")
+    );
+    assert!(options.goal.contains(&format!("owner task {}", writer.id)));
+    let worker = worker_prompt("project", options);
+    assert!(worker.contains("do not run builds, tests, or other validation commands"));
+    assert!(worker.contains("End with select:"));
 }
 
 #[test]
@@ -192,7 +198,7 @@ fn options_choice_is_binding_in_prompts_without_silent_reopening() {
     let worker = worker_prompt("project", &tasks[1]);
     assert!(worker.contains("selected_approach"));
     assert!(!worker.contains("read_planning_result"));
-    assert!(worker.contains("Ask the orchestrator"));
+    assert!(worker.contains("ask the orchestrator with ask"));
     assert!(worker.contains("Never silently switch variants"));
     let reviewer = reviewer_prompt("project", &tasks[1], "report", None);
     assert!(reviewer.contains("Independently compare the implementation"));
@@ -255,7 +261,7 @@ fn catalog_risks_are_failures_to_rule_out_and_context_maps_what_dependents_need(
     }
     let worker = worker_prompt("project", &scout);
     assert!(!worker.contains("not extra deliverables"));
-    assert!(worker.contains("what the tasks that depend on it need"));
+    assert!(worker.contains("Map what dependent tasks need"));
     for (id, risk) in crate::lean::risks::for_kind(scout.kind) {
         assert!(!worker.contains(&format!("- {id}:")), "{worker}");
         for reviewer in [
@@ -370,32 +376,38 @@ fn options_keep_writer_instructions_in_reference_data_only() {
     let options = &tasks[0];
     assert!(!options.goal.contains(&writer.goal));
     assert!(!options.goal.contains("Edit src/store.rs"));
-    assert!(options.goal.contains("without running validation commands"));
-    assert!(options.goal.contains("read_task_contract"));
     assert!(
         options
             .goal
-            .contains(&format!("Dependent writer contract: {}", writer.id))
+            .contains("genuinely distinct feasible variants")
     );
+    assert!(options.goal.contains(&format!("owner task {}", writer.id)));
     assert_eq!(tasks[1].goal, writer.goal);
     for prompt in [
         worker_prompt(".", options),
         reviewer_prompt(".", options, "selection", None),
     ] {
-        assert!(prompt.contains("read_task_contract"));
-        assert!(prompt.contains("describe the writer’s work"));
         assert!(!prompt.contains("\nRun cargo test"));
     }
+    let worker = worker_prompt(".", options);
+    assert!(worker.contains("read_turn_input"));
+    assert!(worker.contains("describe the writer"));
+    assert!(worker.contains("do not run builds, tests, or other validation commands"));
 }
 
 #[test]
 fn worker_completion_distinguishes_success_interruptions_and_external_prerequisites() {
     let tasks = with_options(vec![options_test_task("writer", true)]);
     let worker = worker_prompt("project", &tasks[1]);
-    assert!(worker.contains("Complete the assigned goal"));
-    assert!(worker.contains("Preserve progress"));
+    assert!(worker.contains("Complete the goal and verify each acceptance criterion"));
+    assert!(worker.contains("preserve progress"));
     assert!(worker.contains("report_blocker"));
     assert!(worker.contains("resume condition"));
+    // Round 1 has no earlier report, so it never points at dependency=self.
+    assert!(!worker.contains("dependency=\"self\""));
+    let continued = worker_turn_prompt("project", &tasks[1], Some("earlier round"), "");
+    assert!(continued.contains("read_dependency_result(dependency=\"self\")"));
+    assert!(continued.contains("complete.evidence"));
     assert!(!worker.contains("costs a round") && !worker.contains("no short limit"));
 }
 
@@ -446,7 +458,7 @@ fn revision_refreshes_generated_objective_and_inserts_a_new_prerequisite_before_
         .unwrap();
     assert!(!options.goal.contains("New relative output only"));
     assert!(!options.goal.contains("Old absolute output"));
-    assert!(options.goal.contains("read_task_contract"));
+    assert!(options.goal.contains("owner task writer"));
     assert_eq!(ordered[2].goal, "New relative output only");
     assert_eq!(options.depends_on, ["diagnosis"]);
     assert_eq!(
@@ -499,11 +511,7 @@ fn refreshing_options_keeps_each_owner_contract_and_dependency_pairing() {
         let writer = revised.iter().find(|task| task.id == owner).unwrap();
         assert!(!option.goal.contains(goal));
         assert_eq!(writer.goal, goal);
-        assert!(
-            option
-                .goal
-                .contains(&format!("Dependent writer contract: {owner}"))
-        );
+        assert!(option.goal.contains(&format!("owner task {owner}")));
         assert_eq!(option.depends_on, [prerequisite]);
         assert_eq!(writer.depends_on, [prerequisite, option.id.as_str()]);
     }

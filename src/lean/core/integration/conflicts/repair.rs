@@ -78,6 +78,26 @@ impl<'a> Repair<'a> {
                 request,
                 checkpoint,
             } => self.wait_for_repair_input(request, checkpoint),
+            // The worker tool surface advertises report_blocker, so honour
+            // it here the same way a regular worker completion does
+            // (task/execution/task_execution/worker/completion.rs).
+            turn_result::TurnResult::Blocked {
+                report,
+                resume_condition,
+            } => {
+                self.task.result = Some(git::commit_all(
+                    self.worktree,
+                    git::CommitPurpose::Checkpoint,
+                )?);
+                self.task.report = Some(format!("{report}\n\nResume when: {resume_condition}"));
+                self.task.verdict = None;
+                self.core.stop(
+                    self.conversation,
+                    self.task,
+                    status::COORDINATING,
+                    Some(&resume_condition),
+                )
+            }
             _ => Err(Error::Invalid(
                 "integration repair requires a worker completion".into(),
             )),
@@ -119,17 +139,12 @@ impl<'a> Repair<'a> {
     }
 
     fn prompt(&self) -> String {
-        format!(
-            prompts::template!(CONFLICT_REPAIR_PROMPT),
-            self.files.join(", "),
-            self.base,
+        repair_prompt(
+            self.files,
+            &self.base,
             self.change,
             self.onto,
-            self.base,
-            self.change,
-            self.base,
-            self.onto,
-            self.onto,
+            self.spec.integration_batch,
         )
     }
 
@@ -239,9 +254,182 @@ impl<'a> Repair<'a> {
     }
 }
 
+fn repair_prompt(
+    files: &[String],
+    base: &str,
+    change: &str,
+    onto: &str,
+    integration_batch: bool,
+) -> String {
+    // `format!` needs its format string as a literal, so the batch choice
+    // picks the template at expansion time instead of storing one.
+    macro_rules! render_with_step {
+        ($step:ident) => {
+            format!(
+                prompts::template!(CONFLICT_REPAIR_PROMPT),
+                files.join(", "),
+                onto,
+                files.join(", "),
+                base,
+                change,
+                onto,
+                base,
+                change,
+                base,
+                onto,
+                format!(prompts::template!($step), onto),
+            )
+        };
+    }
+    if integration_batch {
+        render_with_step!(CONFLICT_REPAIR_BATCH_NEXT_STEP)
+    } else {
+        render_with_step!(CONFLICT_REPAIR_NEXT_STEP)
+    }
+}
+
 fn repair_count(task: &Task) -> u64 {
     task.feedback
         .as_ref()
         .and_then(|feedback| feedback["integration_repairs"].as_u64())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conflict_repair_prompt_states_contract_boundary_and_batch_next_step() {
+        let files = vec!["hello.txt".to_string()];
+        let normal = repair_prompt(&files, "base111", "change222", "onto333", false);
+        assert!(normal.starts_with("Integration conflict repair."));
+        assert!(normal.contains(
+            "Goal: Resolve the integration conflict in hello.txt so both this task's change and the concurrent changes in onto333 survive without conflict markers."
+        ));
+        assert!(normal.contains("- Conflicting files: hello.txt"));
+        assert!(normal.contains("- Original base: base111"));
+        assert!(normal.contains("- Task result (current checkout): change222"));
+        assert!(normal.contains("- Current target snapshot: onto333"));
+        assert!(normal.contains(
+            "Compare both sides with `git diff base111 change222` and `git diff base111 onto333`."
+        ));
+        assert!(normal.contains(
+            "Edit only files inside this task's contract in this checkout; never edit the primary working tree."
+        ));
+        assert!(normal.contains(
+            "Do not silently drop either side, leave conflict markers, or revert unrelated edits."
+        ));
+        assert!(normal.contains(
+            "ask the orchestrator with `ask` and end with `wait_for_answer` if the answer is pending."
+        ));
+        assert!(normal.contains("end with `report_blocker` and name the resume condition."));
+        assert!(normal.contains(
+            "record evidence (`prepare_validation`/`complete_validation` or `record_evidence`)."
+        ));
+        assert!(normal.contains(
+            "End with `complete`, reporting how each conflicting file was reconciled and citing the check evidence."
+        ));
+        assert!(normal.contains(
+            "The runtime transplants your changed files onto onto333 and queues independent conflict review."
+        ));
+        assert!(!normal.contains("continues batch integration"));
+
+        let batch = repair_prompt(&files, "base111", "change222", "onto333", true);
+        assert!(batch.contains(
+            "The runtime transplants your changed files onto onto333 and continues batch integration."
+        ));
+        assert!(!batch.contains("queues independent conflict review"));
+    }
+
+    #[test]
+    fn conflict_repair_handles_report_blocker_with_checkpoint() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = directory.path().join("project");
+        let state = directory.path().join("state");
+        std::fs::create_dir_all(&project).unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&project)
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::fs::write(project.join("hello.txt"), "base\n").unwrap();
+        let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
+        let config =
+            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&state, config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(project.to_str().unwrap())
+            .unwrap();
+        let mut task = core
+            .store
+            .add_plan(
+                &conversation.id,
+                &[json!({
+                    "id": "t1",
+                    "title": "Add greeting",
+                    "acceptance_criteria": [{"id": "C1", "text": "The task goal is verified"}],
+                    "goal": "Create hello.txt",
+                    "kind": "implementation",
+                    "change_kind": "code",
+                    "reviewer": {"summary": "file content"},
+                })],
+            )
+            .unwrap()
+            .remove(0);
+        task.base = Some(base.clone());
+        core.store.update_task(&task).unwrap();
+        let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
+        let worktree = directory.path().join("writer");
+        git::add_worktree(&project, &worktree, "test-writer", &base).unwrap();
+        std::fs::write(worktree.join("hello.txt"), "user draft\nfrom worker\n").unwrap();
+        let cancel = AtomicBool::new(false);
+        let files = vec!["hello.txt".to_string()];
+        let mut repair = Repair::new(RepairParts {
+            core: &core,
+            conversation: &conversation.id,
+            task: &mut task,
+            spec: &spec,
+            worktree: &worktree,
+            onto: &base,
+            change: &base,
+            files: &files,
+            outcome: Outcome::Conflict,
+            cancel: &cancel,
+        });
+        let blocked = json!({
+            "type": "blocked",
+            "report": "Cannot decide which greeting wins.",
+            "resume_condition": "The orchestrator must answer which greeting to keep.",
+        })
+        .to_string();
+        repair.finish_repair_report(blocked).unwrap();
+
+        assert_eq!(task.status, status::COORDINATING);
+        let report = task
+            .report
+            .as_deref()
+            .expect("the blocked report is persisted");
+        assert!(report.contains("Cannot decide which greeting wins."));
+        assert!(
+            report.contains("Resume when: The orchestrator must answer which greeting to keep.")
+        );
+        let result = task
+            .result
+            .clone()
+            .expect("the checkpoint commit is recorded");
+        assert_ne!(result, base);
+        assert!(
+            git::is_clean(&worktree),
+            "the repair checkpoint is committed"
+        );
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("hello.txt")).unwrap(),
+            "user draft\nfrom worker\n"
+        );
+    }
 }

@@ -1,7 +1,5 @@
-use super::gateway::{
-    ASK, Finish, Shared, TOOL, TOOLS, is_terminal, receipt_payload, terminal_result,
-};
-use super::tools::scoped_tools;
+use super::gateway::{ASK, Finish, Shared, TOOL, is_terminal, receipt_payload, terminal_result};
+use super::tools::{scoped_tools, turn_defaults_to_active};
 use crate::Result;
 use crate::invalid;
 use serde_json::{Value, json};
@@ -67,7 +65,12 @@ pub(super) fn call(shared: &Shared, params: &Value) -> Value {
                 ));
             }
             let name = params["name"].as_str().unwrap_or_default();
-            let submitted = params["arguments"]["turn"].as_str();
+            let submitted = match params["arguments"]["turn"].as_str() {
+                Some(value) => Some(value),
+                // A defaulted read-only turn is the active one, never a wrong id.
+                None if turn_defaults_to_active(name) => expected.as_deref(),
+                None => None,
+            };
             let active_turn = shared
                 .state
                 .lock()
@@ -90,20 +93,30 @@ pub(super) fn call(shared: &Shared, params: &Value) -> Value {
 
 pub(super) fn dispatch(shared: &Shared, params: &Value) -> Result<Value> {
     let name = params["name"].as_str().unwrap_or_default();
-    crate::require(TOOLS.contains(&name), "unknown tool")?;
     let args = &params["arguments"];
     if name == "current_turn" {
         return current_turn(shared, args);
     }
-    let turn = args["turn"]
-        .as_str()
-        .ok_or_else(|| invalid("turn: required"))?;
-    let prepared = prepare_dispatch(shared, params, name, turn, args)?;
+    let turn: std::borrow::Cow<'_, str> = match args["turn"].as_str() {
+        Some(turn) => turn.into(),
+        // A read-only tool defaults the omitted turn to the active one; the
+        // open-turn gate below still verifies the binding exactly.
+        None if turn_defaults_to_active(name) => shared
+            .state
+            .lock()
+            .map_err(invalid)?
+            .expected
+            .clone()
+            .ok_or_else(|| invalid("turn: required"))?
+            .into(),
+        None => return Err(invalid("turn: required")),
+    };
+    let prepared = prepare_dispatch(shared, params, name, &turn, args)?;
     let Prepared::Invoke(handler) = prepared else {
         return Ok(json!({"recorded":true}));
     };
     let response = invoke_handler(handler, name, args);
-    finish_dispatch(shared, name, turn, args, response)
+    finish_dispatch(shared, name, &turn, args, response)
 }
 
 enum Prepared {

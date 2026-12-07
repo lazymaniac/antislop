@@ -63,7 +63,11 @@ impl Registry {
                     signature
                 )
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                // Match the per-phase scope the launch used, so attaching
+                // finds the live session instead of replacing it.
+                super::role_phase_scope(core, conversation, role)
+            });
         let _pin = core.try_pin_worktree(&context.cwd).ok_or_else(|| {
             Error::Invalid("worktree cleanup is in progress; retry native restore".into())
         })?;

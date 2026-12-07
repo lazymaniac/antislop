@@ -2,7 +2,7 @@ use crate::lean::core::task::feedback_helpers::review_json;
 use helpers::PreparedPlan;
 
 #[path = "proposal/helpers.rs"]
-mod helpers;
+pub(in crate::lean::core) mod helpers;
 use crate::lean::core::plan::helpers::finalize_team_plan;
 use crate::lean::*;
 

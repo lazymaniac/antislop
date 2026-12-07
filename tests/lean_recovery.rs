@@ -120,9 +120,9 @@ def cover(answer):
     data = json.loads(body.split("```")[0])
     data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
-REVIEW = ("You review a plan", "new plan:", "You audit", "next plan:", "You review", "Review the conflict resolution independently")
+REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "You audit", "next plan:", "You review", "account again for your obligations")
 answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```" if any(m in prompt for m in REVIEW) else "report"
-if "Resolve the integration conflict" in prompt:
+if "Integration conflict repair." in prompt:
     answer = "```integration_question\nKeep the concurrent user edit or apply the worker change?\n```"
 answer = cover(answer)
 if "Task: Write file" in prompt and os.path.exists(os.path.join(here, "stop-write-review")):
@@ -309,15 +309,13 @@ fn after_a_login_resuming_finishes_the_plan_in_fresh_round_sessions() {
     );
     let resumed = arguments.last().unwrap();
     assert!(resumed.contains("Task: Fail"), "{resumed}");
-    assert!(resumed.contains("Round: 2"), "{resumed}");
+    assert!(resumed.contains("(round 2)"), "{resumed}");
     assert!(
-        resumed.contains("Interrupted before a report: true"),
+        resumed.contains("Interrupted before a report: yes"),
         "{resumed}"
     );
-    assert!(
-        resumed.contains("No completed worker report is available"),
-        "{resumed}"
-    );
+    // An interrupted turn without a completed report has no report line at all.
+    assert!(!resumed.contains("Previous worker report:"), "{resumed}");
 }
 
 #[test]

@@ -646,7 +646,7 @@ fn messages_are_accepted_at_once_and_answered_in_order() {
 }
 
 #[test]
-fn a_session_resumed_after_a_restart_is_told_its_role_again() {
+fn a_session_resumed_after_a_restart_gets_the_restart_notice() {
     let dir = common::tempdir();
     let project = dir.path().join("project");
     init_project(&project);
@@ -667,8 +667,17 @@ fn a_session_resumed_after_a_restart_is_told_its_role_again() {
     let calls = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
     let calls: Vec<_> = calls.split("\n---\n").filter(|c| !c.is_empty()).collect();
     assert_eq!(calls.len(), 3);
+    // R1: the restarted session is not given the full rules again; it gets
+    // the one-line notice and continues from its recorded state.
     assert!(calls[1].contains("resume"), "{}", calls[1]);
-    assert!(calls[1].contains("You are the orchestrator of a team of coding agents"));
+    assert!(
+        calls[1].contains(
+            "The orchestration CLI session was restarted. Continue the current work from the recorded scope and state."
+        ),
+        "{}",
+        calls[1]
+    );
+    assert!(!calls[1].contains("You are the orchestrator of a team of coding agents"));
     assert!(calls[2].contains("resume"), "{}", calls[2]);
     assert!(!calls[2].contains("You are the orchestrator of a team of coding agents"));
 }
@@ -689,7 +698,14 @@ fn a_failed_turn_blocks_nothing_and_its_question_is_asked_again() {
         .unwrap()
         .unwrap();
     assert_eq!(turn.status, TurnStatus::Failed);
-    assert!(turn.error.unwrap().contains("login required"));
+    assert!(
+        turn.error
+            .clone()
+            .unwrap_or_default()
+            .contains("login required"),
+        "actual error: {:?}",
+        turn.error
+    );
 
     core.send(&conversation.id, "now it works").unwrap();
     wait_idle(&core, &conversation.id);

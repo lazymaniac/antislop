@@ -139,7 +139,7 @@ impl Core {
         if let TurnResult::Review { verdict, .. } = &mut result {
             self.carry_review_findings(conversation, role, turn, verdict, &args["carry_findings"])?;
         }
-        let evidence = self.completion_evidence(conversation, turn, args, &result)?;
+        let evidence = self.completion_evidence(conversation, role, turn, args, &result)?;
         self.record_task_result_with_evidence(conversation, role, turn, result, &evidence)
     }
 }

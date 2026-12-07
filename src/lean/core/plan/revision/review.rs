@@ -73,23 +73,12 @@ impl Core {
             .filter(|task| task.status == status::COORDINATING && !affected.contains(&task.id))
             .map(|task| json!({"task":task.spec["id"],"runtime_id":task.id,"status":task.status,"input_generation":task.input_generation}))
             .collect();
-        let reason = format!(
-            prompts::template!(REVISION_CHECKPOINT_CONTEXT),
-            context.revision.reason,
-            crate::lean::prompt_context::markdown(&checkpoint_review_context(
-                context.revision,
-                context.baseline,
-                data.checkpoints
-            )),
-        );
-        let reason = format!(
-            prompts::template!(REVISION_COORDINATING_CONTEXT),
-            crate::lean::prompt_context::untrusted(
-                prompts::PRESERVED_COORDINATION_LABEL,
-                &crate::lean::prompt_context::markdown(&held)
-            ),
-            reason = reason
-        );
+        // Checkpoint bindings and coordinating holds are emitted only when
+        // they exist; the revision reason is untrusted planner/user text.
+        let reason =
+            crate::lean::prompt_context::untrusted("Revision reason", &context.revision.reason);
+        let (runtime_context, decisions) =
+            revision_sections(context.revision, context.baseline, data.checkpoints, &held);
         let scope_context =
             self.plan_scope_context(context.conversation, &context.revision.plan)?;
         let scope_id = self
@@ -100,14 +89,6 @@ impl Core {
         let previous_findings = self
             .store
             .previous_revision_findings(&context.revision.plan, context.revision.base_revision)?;
-        let decisions = if context.revision.finding_actions.is_empty() {
-            String::new()
-        } else {
-            crate::lean::prompt_context::untrusted(
-                "Requested dispositions of reproduced findings",
-                &crate::lean::prompt_context::markdown(&context.revision.finding_actions),
-            )
-        };
         let team_guidance = self.store.team_guidance(context.conversation)?;
         let review = self
             .review(
@@ -131,7 +112,7 @@ impl Core {
                     let findings = previous_findings.as_ref().map_or_else(String::new, |findings| {
                         inputs.block("Latest rejected review on this base", findings, ReadFor::Review)
                     });
-                    let reason = format!("Revision {} for plan {} at base {}. {reason}\n{scope}\n{change}\n{findings}\n{decisions}", data.request, context.revision.plan, context.revision.base_revision);
+                    let reason = format!("Revision {} for plan {} at base {}.\n{reason}\n{runtime_context}{scope}\n{change}\n{findings}\n{decisions}", data.request, context.revision.plan, context.revision.base_revision);
                     let render = if full_scope_review { tasks::render_revision_review } else { tasks::render_revision_delta };
                     let mut prompt = render(
                         &context.project.to_string_lossy(),
@@ -478,6 +459,56 @@ impl Drop for RevisionBarrier<'_> {
     }
 }
 
+/// Conditional revision-context sections. Checkpoint bindings appear only
+/// when checkpoints, transfers or replacements exist; coordinating holds only
+/// when held coordinating tasks exist; the reproduced-finding rules only when
+/// the revision requests dispositions, closing the gap between the prompt and
+/// the `review_evidence.rs` enforcement.
+fn revision_sections(
+    revision: &PlanRevision,
+    baseline: &[Task],
+    checkpoints: &[Value],
+    held: &[Value],
+) -> (String, String) {
+    let checkpoint_context = checkpoint_review_context(revision, baseline, checkpoints);
+    let has_checkpoints = ["new_transfers", "replacements", "existing_checkpoints"]
+        .iter()
+        .any(|key| match &checkpoint_context[key] {
+            Value::Array(items) => !items.is_empty(),
+            Value::Object(items) => !items.is_empty(),
+            _ => false,
+        });
+    let mut runtime = String::new();
+    if has_checkpoints {
+        runtime.push_str(&format!(
+            prompts::template!(REVISION_CHECKPOINT_CONTEXT),
+            checkpoints = crate::lean::prompt_context::markdown(&checkpoint_context),
+        ));
+    }
+    if !held.is_empty() {
+        runtime.push_str(&format!(
+            prompts::template!(REVISION_COORDINATING_CONTEXT),
+            held = crate::lean::prompt_context::untrusted(
+                prompts::PRESERVED_COORDINATION_LABEL,
+                &crate::lean::prompt_context::markdown(&held.to_vec())
+            ),
+        ));
+    }
+    let decisions = if revision.finding_actions.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{}{}",
+            prompts::REVISION_FINDING_ACTIONS_RULES,
+            crate::lean::prompt_context::untrusted(
+                "Requested dispositions of reproduced findings",
+                &crate::lean::prompt_context::markdown(&revision.finding_actions),
+            )
+        )
+    };
+    (runtime, decisions)
+}
+
 fn checkpoint_review_context(
     revision: &PlanRevision,
     baseline: &[Task],
@@ -535,6 +566,76 @@ mod tests {
             checkpoint_review_context(&revision, &[unchanged], &[])["existing_checkpoints"],
             json!([])
         );
+    }
+
+    fn section_task() -> Task {
+        serde_json::from_value(json!({
+            "id":"runtime-writer", "plan_id":"plan", "spec":{"id":"writer"},
+            "status":"coordinating", "round":1, "base":"same", "result":"same",
+            "report":"R"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn revision_finding_action_rules_appear_only_with_finding_actions() {
+        let task = section_task();
+        let plain: PlanRevision = serde_json::from_value(json!({
+            "plan":"plan", "base_revision":1, "reason":"Clarify", "tasks":[], "retire":[]
+        }))
+        .unwrap();
+        let (_, decisions) = revision_sections(&plain, std::slice::from_ref(&task), &[], &[]);
+        assert!(decisions.is_empty());
+
+        let action: PlanRevision = serde_json::from_value(json!({
+            "plan":"plan", "base_revision":1, "reason":"Clarify", "tasks":[], "retire":[],
+            "finding_actions":[{
+                "source_task":"runtime-writer", "source_generation":1, "review_turn":"turn",
+                "finding":"f1", "reason":"The destination owns the scenario",
+                "destination":{"task":"receiver", "criterion":"C2"}
+            }]
+        }))
+        .unwrap();
+        let (_, decisions) = revision_sections(&action, std::slice::from_ref(&task), &[], &[]);
+        assert!(decisions.starts_with(prompts::REVISION_FINDING_ACTIONS_RULES));
+        assert!(
+            decisions.contains("never approve a supersede that merely hides an unfixed defect")
+        );
+        assert!(
+            decisions
+                .contains("reject with a high finding naming the finding ID and missing proof")
+        );
+        assert!(decisions.contains("Requested dispositions of reproduced findings"));
+        assert!(decisions.contains("receiver"));
+    }
+
+    #[test]
+    fn coordinating_and_checkpoint_sections_appear_only_when_they_exist() {
+        let task = section_task();
+        let revision: PlanRevision = serde_json::from_value(json!({
+            "plan":"plan", "base_revision":1, "reason":"Clarify", "tasks":[], "retire":[]
+        }))
+        .unwrap();
+        // Nothing held and no checkpoints: neither section is emitted.
+        let (runtime, _) = revision_sections(&revision, std::slice::from_ref(&task), &[], &[]);
+        assert!(runtime.is_empty());
+
+        // A held coordinating task emits the coordinating context only.
+        let held = [json!({"task":"writer","runtime_id":"runtime-writer","status":"coordinating"})];
+        let (runtime, _) = revision_sections(&revision, std::slice::from_ref(&task), &[], &held);
+        assert!(runtime.contains("Preserved coordinating tasks"));
+        assert!(runtime.contains("runtime-writer"));
+        assert!(!runtime.contains("Runtime checkpoint bindings"));
+
+        // A checkpoint transfer emits the checkpoint context only.
+        let (runtime, _) = revision_sections(
+            &revision,
+            std::slice::from_ref(&task),
+            &[json!({"task":"writer","runtime_id":"runtime-writer"})],
+            &[],
+        );
+        assert!(runtime.contains("Runtime checkpoint bindings"));
+        assert!(!runtime.contains("Preserved coordinating tasks"));
     }
 
     #[test]

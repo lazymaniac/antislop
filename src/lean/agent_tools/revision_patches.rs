@@ -106,8 +106,11 @@ impl Core {
                 .as_array()
                 .is_some_and(|actions| !actions.is_empty())
         {
+            // An omitted base_revision comes from the turn's own binding; an
+            // explicit one is verified against it.
             require(
-                args["base_revision"].as_i64() == Some(revision)
+                args.get("base_revision")
+                    .is_none_or(|base| base.as_i64() == Some(revision))
                     && self.store.plan_revision(plan)? == revision,
                 "base_revision: use the current revision shown in the accepted plan snapshot",
             )?;

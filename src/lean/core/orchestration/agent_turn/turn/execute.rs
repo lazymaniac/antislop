@@ -87,7 +87,7 @@ fn prepare_agent(
         let contract: TaskContract = serde_json::from_value(task.spec.clone())?;
         contract.require_not_deferred()?;
     }
-    let scope = session_scope(state, &profile_name, effort, &spec)?;
+    let scope = session_scope(core, state, &profile_name, effort, &spec)?;
     let native =
         core.native
             .prepare_scoped(core, state.conversation, &state.role, &spec, &scope)?;
@@ -135,13 +135,18 @@ fn agent_spec(
 }
 
 fn session_scope(
+    core: &Core,
     state: &TurnState<'_>,
     profile: &str,
     effort: crate::config::Effort,
     spec: &agent::Spec,
 ) -> Result<String> {
     match &state.session_policy {
-        SessionPolicy::Role => Ok(String::new()),
+        SessionPolicy::Role => Ok(crate::lean::native::role_phase_scope(
+            core,
+            state.conversation,
+            &state.role,
+        )),
         SessionPolicy::Independent => Ok(format!("turn:{}", state.turn.id)),
         policy @ SessionPolicy::TaskRound { .. } => Ok(format!(
             "{policy:?}:{profile}:{}",

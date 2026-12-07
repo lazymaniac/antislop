@@ -260,7 +260,7 @@ mod tests {
         let plan = crate::lean::tasks::with_options(vec![writer]);
         let options = plan.iter().find(|t| t.options_for.is_some()).unwrap();
         assert!(!options.goal.contains("Run cargo fmt"), "{}", options.goal);
-        assert!(options.goal.contains("read_task_contract"));
+        assert!(options.goal.contains("owner task"));
         assert!(check(&plan).is_empty(), "{:?}", check(&plan));
     }
 

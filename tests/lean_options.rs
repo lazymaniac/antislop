@@ -410,9 +410,9 @@ fn orchestrator_plan_is_completed_before_each_writer_runs() {
             .as_str()
             .unwrap();
         for text in [
-            "explain if only one is feasible",
+            "Explain if only one variant is feasible",
             "exclude variants that violate requirements",
-            "Submit select",
+            "End with select",
         ] {
             assert!(prompt.contains(text), "{text}");
         }
@@ -638,7 +638,7 @@ fn read_only_plan_runs_without_generated_options_or_quality_writers() {
         let worker = calls.iter().find(|call| call["worker"] == true).unwrap();
         assert_eq!(worker["task"], "inspect");
         assert!(worker["prompt"].as_str().unwrap().contains(
-            "Deliver the analysis in your report; inspect files and run checks as needed."
+            "Read-only analysis task: do not modify, create, delete, or commit project files."
         ));
         assert_eq!(
             calls.iter().filter(|call| call["worker"] == true).count(),
@@ -761,7 +761,12 @@ fn small_change_runs_options_and_its_static_analysis_and_testing_gates_in_core_o
         let reviewer = calls.get(reviewer_position).unwrap();
         assert_eq!(reviewer["approved"], true, "{}", spec.id);
         if spec.kind == antislop::config::WorkKind::Options {
-            assert!(worker["prompt"].as_str().unwrap().contains("Submit select"));
+            assert!(
+                worker["prompt"]
+                    .as_str()
+                    .unwrap()
+                    .contains("End with select")
+            );
             continue;
         }
         if spec.changes_code() {
@@ -918,7 +923,7 @@ fn assert_core_delivery(scenario: &str) {
             continued[1]["prompt"]
                 .as_str()
                 .unwrap()
-                .contains("Round: 2")
+                .contains("(round 2)")
         );
         assert!(
             continued[1]["prompt"]
@@ -938,15 +943,18 @@ fn assert_core_delivery(scenario: &str) {
     let prompt = second["prompt"].as_str().unwrap();
     assert_selected_input(prompt);
     assert!(prompt.find("Task:").unwrap() < prompt.find("Current runtime allocation").unwrap());
-    assert_eq!(
-        prompt
-            .matches("Follow repository instructions and the CLI's permissions.")
-            .count(),
-        1
+    // The generic CLI-permissions boilerplate no longer ships in any prompt;
+    // the only preserved rule moved into the worker role rules.
+    assert!(
+        !prompt.contains("Follow repository instructions and the CLI's permissions."),
+        "{scenario}: {prompt}"
     );
     if scenario == "reject-once" {
         assert!(
-            prompt.find("Your reviewer found problems:").unwrap() < prompt.find("Goal:").unwrap()
+            prompt
+                .find("Address the open reviewer findings in Continuation below")
+                .unwrap()
+                < prompt.find("Goal:").unwrap()
         );
     }
     let args = second["args"].as_array().unwrap();
@@ -963,8 +971,8 @@ fn assert_core_delivery(scenario: &str) {
         assert!(prompt.contains("selected_approach"));
         assert!(prompt.contains("Never silently switch variants"));
         let branch = match scenario {
-            "resume-worker" => "Your work on this task was interrupted",
-            "reject-once" => "Your reviewer found problems:",
+            "resume-worker" => "Your previous turn on this task was interrupted",
+            "reject-once" => "Address the open reviewer findings in Continuation below",
             "mail-new" => "You are a worker on a team",
             "mail-existing" => "Apply the scoped user instruction.",
             _ => unreachable!(),

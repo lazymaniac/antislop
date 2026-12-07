@@ -370,7 +370,7 @@ fn the_owner_goal_reaches_its_generated_options_task() {
             .goal
     };
     assert!(!options_goal(&writer).contains("source compatible"));
-    assert!(options_goal(&writer).contains("read_task_contract"));
+    assert!(options_goal(&writer).contains("owner task"));
     writer.goal = "Do a different thing entirely".into();
     let revised = finalize_plan(vec![writer.clone()]);
     let owner = revised.iter().find(|task| task.id == writer.id).unwrap();

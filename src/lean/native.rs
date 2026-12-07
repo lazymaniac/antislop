@@ -4,7 +4,7 @@
 //! hears the answer back through one channel only: the result tools of the
 //! session's MCP gateway (`mcp.rs`).
 use super::terminal::{self, State};
-use super::{Core, agent, launch, mcp, store};
+use super::{COMMENT_ORCHESTRATOR, Core, ORCHESTRATOR, PLANNER, agent, launch, mcp, store};
 use crate::lean::prompts;
 use crate::{Error, Result, invalid, require};
 use rusqlite::OptionalExtension;
@@ -73,16 +73,48 @@ pub struct Session {
     approver: Mutex<Option<Arc<approvals::Approver>>>,
 }
 
-/// What is typed into the CLI: the prompt and how to hand the answer back. The
+/// The per-phase session scope: a CLI fetches its tool list once at launch,
+/// so the interview and execution phases (and a Planner's revision of an
+/// accepted plan) run in separate sessions that see exactly the tools their
+/// phase accepts.
+pub(in crate::lean) fn role_phase_scope(core: &Core, conversation: &str, role: &str) -> String {
+    if matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR)
+        && core
+            .store
+            .find_workflow(conversation)
+            .is_ok_and(|workflow| workflow.is_some_and(|workflow| workflow.interviewing()))
+    {
+        return "phase:interview".into();
+    }
+    if role == PLANNER && core.revisions.view(conversation).is_some() {
+        return "phase:revision".into();
+    }
+    String::new()
+}
+
+/// What is typed into the CLI: the prompt and how to hand the answer back.
+/// The footer already carries the server, the turn and the result tools; the
 /// shape of the result for the agent's role is the tool's own schema.
-fn turn_text(turn: &str, prompt: &str, result_instructions: &str, server: &str) -> String {
+fn turn_text(prompt: &str, result_instructions: &str) -> String {
     format!(
         prompts::template!(TURN_TEXT),
         prompt = prompt,
-        server = server,
-        turn = turn,
         result_instructions = result_instructions
     )
+}
+
+/// The steering screen: only the raw user message is untrusted reference
+/// data; the runtime directive with the open turn stays outside the block.
+pub(crate) fn steering_prompt(turn: &str, message: &str) -> String {
+    let mut context = crate::lean::prompt_context::PromptContext::default();
+    let directive = format!(prompts::template!(STEER_DIRECTIVE), turn = turn);
+    let body = format!(
+        "{}{}",
+        crate::lean::prompt_context::untrusted("User steering message", message),
+        directive
+    );
+    context.section("Steering", body);
+    context.render()
 }
 
 /// The task and round a turn belonged to, for a task's workers and reviewers.

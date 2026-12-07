@@ -260,8 +260,12 @@ fn code_review_workers_and_reviewers_are_read_only_and_validate_findings_indepen
     let mut review = review;
     review.reviewer.summary = Some(CODE_REVIEW_REVIEWER_SUMMARY.into());
     let worker = worker_prompt("/p", &review);
-    assert!(worker.contains("read-only code-review task"));
-    assert!(worker.contains("do not modify, create, delete or commit project files"));
+    assert!(worker.contains("Read-only code-review task"));
+    assert!(worker.contains("do not modify, create, delete, or commit project files"));
+    // The worker carries the full report contract, not just the review scope.
+    assert!(worker.contains("prioritized confirmed findings"));
+    assert!(worker.contains("complete.report"));
+    assert!(worker.contains("no confirmed findings is valid"));
     let fresh = reviewer_prompt("/p", &review, "Scope and candidate findings", None);
     let resumed = reviewer_followup(&review, "Updated report", None);
     for prompt in [fresh, resumed] {

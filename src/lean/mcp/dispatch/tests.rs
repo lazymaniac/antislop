@@ -22,6 +22,8 @@ fn data(reply: Value) -> Value {
 #[test]
 fn image_blocks_from_the_agent_handler_remain_native_mcp_image_content() {
     let shared = shared();
+    // The scoped list offers get_images only when the session can read images.
+    shared.state.lock().unwrap().images = true;
     shared.state.lock().unwrap().handler = Some(Arc::new(|_, _| {
         Ok(json!({"_mcp_content":[{"type":"image","data":"AQID","mimeType":"image/png"}]}))
     }));

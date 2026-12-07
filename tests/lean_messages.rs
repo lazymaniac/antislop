@@ -61,7 +61,7 @@ def message(to, kind, text):
     let agy = write(
         "agy",
         format!(
-            "{header}\nreview = any(m in prompt for m in (\"You review a plan\", \"You audit\", \"You review\", \"The new plan:\"))\n\
+            "{header}\nreview = any(m in prompt for m in (\"independent plan reviewer\", \"You audit\", \"You review\", \"Updated plan:\", \"Updated candidate revision:\"))\n\
              session = \"reviewer\" if review else \"worker-\" + str(abs(hash(prompt.split(\"Task id: \")[-1][:3])))\n\
              if review:\n    answer = verdict(True)\nelse:\n{agent}\n\
              print(json.dumps({{\"event\": \"init\", \"conversation_id\": session}}))\n\
@@ -170,7 +170,7 @@ fn the_user_writes_to_a_working_agent_and_the_orchestrator_learns_of_it() {
         r#"
 answer = "done" if "The plan finished. Results of each task follow." in prompt else plan(task("t1", "Parser"))
 "#,
-        r#"    if "Messages for you" in prompt:
+        r#"    if '## Inbox' in prompt:
         answer = "report with UTF-8 case"
     else:
         time.sleep(1)
@@ -191,7 +191,7 @@ answer = "done" if "The plan finished. Results of each task follow." in prompt e
     let extra = all
         .iter()
         .find(|(_, prompt)| {
-            prompt.contains("add a UTF-8 case") && prompt.contains("Task role: worker")
+            prompt.contains("add a UTF-8 case") && prompt.contains("You are a worker on a team.")
         })
         .expect("the worker got a turn for the message");
     assert!(
@@ -343,7 +343,7 @@ fn only_the_comments_the_agent_lists_as_addressed_are_resolved() {
         dir.path(),
         r#"
 import re
-if "Role: planner" in prompt and "[user comment #" in prompt:
+if "You are the planner" in prompt and "[user comment #" in prompt:
     ids = re.findall(r"user comment #(\d+) on", prompt)
     answer = "Revised.\n```comments\n" + json.dumps({"addressed": [{"id": int(ids[0]), "how": "changed"}]}) + "\n```\n" + plan(task("t1", "Parser v2"))
 elif "You are the planner" in prompt:
@@ -392,7 +392,7 @@ fn comments_answered_in_words_stay_open_and_are_reported_as_replied() {
     let core = open(
         dir.path(),
         r#"
-if "Role: planner" in prompt and "[user comment #" in prompt:
+if "You are the planner" in prompt and "[user comment #" in prompt:
     import re
     ids = re.findall(r"user comment #(\d+) on", prompt)
     answer = "Because the plan is split by module. " + ", ".join(chr(35) + id for id in ids)
@@ -512,7 +512,7 @@ fn plan_review_does_not_require_a_context_scout_for_code_changes() {
     let core = open(
         dir.path(),
         WRITING_PLAN,
-        "    answer = verdict(True) if \"You review a plan\" in prompt else 'unused'",
+        "    answer = verdict(True) if \"independent plan reviewer\" in prompt else 'unused'",
     );
     let conversation = support::fixture_conversation(&core, &dir.path().join("project"))
         .unwrap()
@@ -525,13 +525,13 @@ fn plan_review_does_not_require_a_context_scout_for_code_changes() {
     core.send(&conversation, "change a.rs").unwrap();
     wait_until("plan reviewer started", || {
         std::fs::read_to_string(dir.path().join("prompts.jsonl"))
-            .is_ok_and(|log| log.contains("You review a plan"))
+            .is_ok_and(|log| log.contains("independent plan reviewer"))
     });
     core.cancel(&conversation);
     wait_until("graph inspection cancelled", || core.is_idle(&conversation));
     let review = prompts(dir.path())
         .into_iter()
-        .find(|(_, prompt)| prompt.contains("You review a plan"))
+        .find(|(_, prompt)| prompt.contains("independent plan reviewer"))
         .expect("the plan was reviewed")
         .1;
     assert!(!review.contains("context scout"), "{review}");
@@ -916,8 +916,8 @@ fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_t
     std::fs::write(
         &binary,
         script.replace(
-            "\"You review a plan\", \"You audit\", \"You review\"",
-            "\"You review a plan\", \"You audit\"",
+            "\"independent plan reviewer\", \"You audit\", \"You review\"",
+            "\"independent plan reviewer\", \"You audit\"",
         ),
     )
     .unwrap();
@@ -974,9 +974,9 @@ fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_t
     assert_eq!(rejected_round["verdict"]["approved"], false);
     assert!(prompts(dir.path()).iter().any(|(_, prompt)| {
         prompt.contains("Task id: t1")
-            && prompt.contains(&format!("Round: {}", rechecked[0].round + 2))
+            && prompt.contains(&format!("(round {})", rechecked[0].round + 2))
             && prompt.contains("read_dependency_result")
-            && prompt.contains("Your reviewer found problems:")
+            && prompt.contains("Address the open reviewer findings in Continuation below")
             && prompt.contains("The fixture rejected the work")
     }));
 }
@@ -1130,7 +1130,7 @@ fn the_planner_asks_the_user_and_revises_draft_comments_directly() {
     let core = open(
         dir.path(),
         r#"
-assert 'Role: planner' in prompt
+assert 'You are the planner' in prompt
 if 'Address the comments supplied for this turn' in prompt:
     import re
     assert 'Seam one' in prompt
@@ -1341,13 +1341,13 @@ else:
     assert_eq!(
         prompts(dir.path())
             .iter()
-            .filter(|(bin, p)| bin == "agy" && p.contains("Task role: worker"))
+            .filter(|(bin, p)| bin == "agy" && p.contains("You are a worker on a team."))
             .count(),
         2
     );
     let worker = prompts(dir.path())
         .into_iter()
-        .find(|(bin, p)| bin == "agy" && p.contains("Task role: worker"))
+        .find(|(bin, p)| bin == "agy" && p.contains("You are a worker on a team."))
         .unwrap()
         .1;
     assert!(!worker.contains("Team:"));
@@ -1360,7 +1360,7 @@ fn the_orchestrator_retries_a_failed_task_and_it_finishes() {
     let crashed = dir.path().join("worker-crashed");
     let agent = format!(
         r#"    import os
-    if 'Task role: worker' in prompt and not os.path.exists({crashed:?}):
+    if 'You are a worker on a team.' in prompt and not os.path.exists({crashed:?}):
         open({crashed:?},'w').close()
         sys.exit(3)
     answer='inspected after retry'"#,
@@ -1397,7 +1397,7 @@ else:
     assert_eq!(recoveries[0]["message"], "check the worktree first");
     let retried = prompts(dir.path())
         .into_iter()
-        .rfind(|(_, p)| p.contains("Task role: worker"))
+        .rfind(|(_, p)| p.contains("You are a worker on a team."))
         .unwrap()
         .1;
     assert!(retried.contains("check the worktree first"), "{retried}");

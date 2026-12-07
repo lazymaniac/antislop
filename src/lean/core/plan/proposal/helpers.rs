@@ -5,7 +5,7 @@ mod recording;
 use recording::*;
 
 #[path = "helpers/review.rs"]
-mod review;
+pub(in crate::lean::core) mod review;
 
 impl Core {
     pub(super) fn prepare_plan(

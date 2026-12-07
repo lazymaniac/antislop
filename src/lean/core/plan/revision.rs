@@ -781,7 +781,7 @@ mod tests {
             .find(|spec| spec.options_for.as_deref() == Some("writer"))
             .unwrap();
         assert!(!options.goal.contains("new.txt"));
-        assert!(options.goal.contains("read_task_contract"));
+        assert!(options.goal.contains("owner task writer"));
         assert!(!options.goal.contains("untracked"));
         assert_eq!(
             revised
@@ -898,7 +898,7 @@ mod tests {
         assert!(!options.depends_on.contains(&options.id));
         let mut finalized_owner = owner.clone();
         finalized_owner.depends_on.push(options.id.clone());
-        assert!(options.goal.contains("read_task_contract"));
+        assert!(options.goal.contains("owner task"));
         assert!(!options.goal.contains(&finalized_owner.goal));
         assert_eq!(
             prepared
@@ -981,7 +981,7 @@ mod tests {
             cosmetic_options_task.spec["goal"]
                 .as_str()
                 .unwrap()
-                .contains("read_task_contract")
+                .contains("owner task")
         );
 
         let mut producer_owner = owner.clone();
@@ -1060,15 +1060,12 @@ mod tests {
         );
         let persisted_owner_contract: TaskContract =
             serde_json::from_value(persisted_writer.spec.clone()).unwrap();
+        assert!(persisted_options_contract.goal.contains("owner task"));
         assert!(
             persisted_options_contract
                 .goal
-                .contains("read_task_contract")
+                .contains(&format!("owner task {}", persisted_owner_contract.id))
         );
-        assert!(persisted_options_contract.goal.contains(&format!(
-            "Dependent writer contract: {}",
-            persisted_owner_contract.id
-        )));
         assert!(
             !persisted_options_contract
                 .goal
@@ -1169,7 +1166,7 @@ mod tests {
         assert_eq!(saved_material_owner.goal, changed_goal);
         let saved_material_options: TaskContract =
             serde_json::from_value(material_options_after.spec.clone()).unwrap();
-        assert!(saved_material_options.goal.contains("read_task_contract"));
+        assert!(saved_material_options.goal.contains("owner task"));
         assert!(
             !saved_material_options
                 .goal
@@ -1762,7 +1759,7 @@ mod tests {
                 .messages_by(&conversation, REPLAN, 0)
                 .unwrap()
                 .iter()
-                .any(|message| message.text.contains("Upgrade the accepted plan")
+                .any(|message| message.text.contains("Upgrade accepted plan")
                     && message.text.contains("revise_plan"))
         );
         assert!(

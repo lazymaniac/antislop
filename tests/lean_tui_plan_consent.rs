@@ -1132,7 +1132,7 @@ fn fake_cli(root: &Path, name: &str) -> PathBuf {
         r####"#!/usr/bin/env python3
 import json, sys
 prompt = sys.argv[-1]
-if "Role: planner" not in prompt:
+if "You are the planner" not in prompt:
     answer = "Assessment complete."
 elif "Address the comments supplied for this turn" in prompt:
     answer = "revision checked\n```plan\n{\"tasks\":[{\"id\":\"storage\",\"title\":\"Storage\",\"goal\":\"Assess storage\",\"change_kind\":\"none\",\"kind\":\"analysis\",\"acceptance_criteria\":[{\"id\":\"C1\",\"text\":\"Evidence is recorded\"}]}]}\n```"
@@ -1155,7 +1155,7 @@ def cover(answer):
     data = json.loads(body.split("```")[0])
     data["coverage"] = {task: {"status":"ok", "note":"checked"} for task in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
-if "You review a plan" in prompt or "new plan:" in prompt or "next plan:" in prompt:
+if "independent plan reviewer" in prompt or "Updated plan:" in prompt or "next plan:" in prompt:
     answer = "```verdict\n{\"approved\":true,\"findings\":[]}\n```"
 else:
     answer = "Assessment complete.\n```verdict\n{\"approved\":true,\"findings\":[]}\n```"

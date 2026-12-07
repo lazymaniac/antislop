@@ -125,7 +125,9 @@ if (lifecycle) {
     while (true) {
         if (!prompts.length) await new Promise(resolve => { wake = resolve; });
         const prompt = prompts.shift();
-        const turn = prompt.match(/turn = "([^"]+)"/)[1];
+        const match = prompt.match(/turn = "([^"]+)"/) || prompt.match(/Turn "([^"]+)" is still open/);
+        assert(match, `prompt without a turn id: ${prompt}`);
+        const turn = match[1];
         aborted = false;
         if (prompt.includes('fixture-delay-start')) {
             console.log(`queued ${turn}`);
@@ -146,7 +148,7 @@ if (lifecycle) {
         if (reminderDeadline) {
             clearTimeout(reminderDeadline);
             reminderDeadline = undefined;
-            assert(prompt.includes('this MCP turn is still open'));
+            assert(prompt.includes('is still open'));
             assert(prompt.includes('`mcp__antislop__complete`'));
         }
         if (prompt.includes('fixture-exit')) process.exit(7);
@@ -165,11 +167,18 @@ if (lifecycle) {
                 const inputTool = tools.find(t => t.name === 'read_turn_input');
                 assert(inputTool?.inputSchema.properties.input);
                 assert(!inputTool.inputSchema.required.includes('input'));
-                assert(prompt.includes('`mcp__antislop__read_turn_input`'));
-                assert(prompt.includes('mcp__antislop__current_turn'));
+                // The offloaded index line advertises the reader; the footer
+                // carries no input-reader or stale-turn recovery noise.
+                assert(prompt.includes('read_turn_input with input='));
+                assert(!prompt.includes('After a stale-turn rejection'));
+                // 4.1: read-only tools never require the turn.
+                assert(!inputTool.inputSchema.required.includes('turn'));
                 const before = await request('tools/call', completion);
                 assert.equal(before.isError, true);
                 assert.match(before.content[0].text, /input-1/);
+                const defaulted = await request('tools/call', {name:'read_turn_input', arguments:{}});
+                assert(!defaulted.isError, defaulted.content[0].text);
+                assert(defaulted.content[0].text.includes('input-1'));
                 const index = await request('tools/call', {name:'read_turn_input', arguments:{turn}});
                 assert(!index.isError, index.content[0].text);
                 assert.equal(JSON.parse(index.content[0].text).inputs[0].label, 'Fixture contract');

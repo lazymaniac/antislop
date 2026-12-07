@@ -6,15 +6,9 @@ struct HandoffSeed {
 }
 
 impl Core {
-    pub(super) fn new_handoff(
-        &self,
-        id: &str,
-        round: u32,
-        cwd: &Path,
-        task: &Task,
-    ) -> Result<RoundHandoff> {
+    pub(super) fn new_handoff(&self, id: &str, round: u32, task: &Task) -> Result<RoundHandoff> {
         let seed = self.handoff_seed(id, round, task)?;
-        Ok(base_handoff(task, round, cwd, seed))
+        Ok(base_handoff(task, round, seed))
     }
 
     fn handoff_seed(&self, id: &str, round: u32, task: &Task) -> Result<HandoffSeed> {
@@ -149,12 +143,11 @@ impl Core {
     }
 }
 
-fn base_handoff(task: &Task, round: u32, cwd: &Path, seed: HandoffSeed) -> RoundHandoff {
+fn base_handoff(task: &Task, round: u32, seed: HandoffSeed) -> RoundHandoff {
     RoundHandoff {
         round,
         change_kind: serde_json::from_value(task.spec["change_kind"].clone())
             .expect("stored task has a validated change_kind"),
-        worktree: cwd.into(),
         report: seed.report,
         verdict: task.verdict.clone(),
         files: vec![],
