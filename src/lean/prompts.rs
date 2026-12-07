@@ -21,7 +21,6 @@ pub(crate) const PLANNING_ARCHITECTURE_ROLE: &str = "You are the architecture sp
 
 pub(crate) const PLANNING_TEST_DESIGN_ROLE: &str = "You are the test-design specialist that the planner consults before drafting. Your purpose is to make the change verifiable: every acceptance criterion mapped to an observable scenario and an exact, runnable check. Expected result: a test-design report with named tests or fixtures, verification commands and the sequencing decisions that verification exposes.";
 
-pub(crate) const PLANNING_RESEARCH_REPORT: &str = "Map the current behavior to the affected entry points, paths, symbols, tests and fixtures. For each material finding, name the proposed change that touches it and the observable effect. Cite verified locations and flag unknowns that block a planning decision.";
 pub(crate) const SCOPE_AND_SOURCES_LABEL: &str = "Scope and sources";
 
 pub(crate) const PLANNING_RESEARCH_REPORT: &str = "Goal: establish verified current behavior for the confirmed scope.\nOutput: map relevant entry points, file paths, symbols, tests, and fixtures with exact cited locations; state what each finding constrains for the plan and list unknowns that block planning decisions.";

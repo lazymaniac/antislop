@@ -529,28 +529,7 @@ impl Core {
                     "Planning consultation {} is not supported: {error}",
                     tasks::work_kind_name(kind)
                 )
-            )
-        };
-        let role = tasks::planning_role_summary(kind)
-            .expect("consulted planning kinds have a role summary");
-        let role_summary = format!("{role}\n\n{report_requirements}");
-        let answer = self.turn(setup, cancel, |_, inputs| {
-            format!(
-                prompts::template!(RUN_PLANNING_CONSULTATION),
-                tasks::work_kind_name(kind),
-                role_summary,
-                inputs.block(
-                    prompts::CONFIRMED_REQUIREMENTS_LABEL,
-                    &requirements,
-                    ReadFor::Reference
-                ),
-                inputs.block("Scope and sources", &scope, ReadFor::Reference),
-                crate::lean::prompt_context::untrusted(
-                    prompts::PLANNER_QUESTION_LABEL,
-                    question.unwrap_or_default(),
-                ),
-                prerequisite_reports,
-            )
+            })
         })?;
         if answer.is_none() {
             let error = self
