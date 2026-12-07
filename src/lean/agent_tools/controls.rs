@@ -225,6 +225,15 @@ impl Core {
             .filter(|value| !value.is_null())
             .map(|_| required_text(args, "audit_ref"))
             .transpose()?;
+        // An omitted audit_ref comes from the turn's single rejected audit;
+        // an explicit one is still verified below.
+        let audit_ref = match audit_ref {
+            Some(reference) => Some(reference),
+            None => self
+                .plan_report_for_turn(conversation, turn)?
+                .filter(|report| report.needs_dispositions())
+                .and_then(|report| report.audit_ref()),
+        };
         let mut finding_ids = args
             .get("finding_ids")
             .map(|value| {

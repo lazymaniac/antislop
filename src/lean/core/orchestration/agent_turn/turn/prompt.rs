@@ -76,7 +76,7 @@ pub(super) fn prepare_prompt(
     context.section(prompts::ASSIGNMENT_LABEL, assignment);
     if task_role(&state.role).is_some() {
         let mut allocation = String::new();
-        append_allocation_context(core, state, spec, &mut allocation)?;
+        append_allocation_context(state, spec, &mut allocation);
         context.section(prompts::ALLOCATION_LABEL, allocation);
         let mut task_context = String::new();
         append_task_context(core, state, spec, &mut task_context, inputs)?;
@@ -157,60 +157,77 @@ fn append_task_context(
     let Some((id, reviewer)) = task_role(&state.role) else {
         return Ok(());
     };
-    let language_sample = core.store.workflow(state.conversation)?.summary;
-    if !language_sample.trim().is_empty() {
-        text.push_str(&format!(
-            prompts::template!(LANGUAGE_GUIDANCE),
-            crate::lean::prompt_context::untrusted(
-                prompts::LANGUAGE_SAMPLE_LABEL,
-                &tasks::bound(&language_sample, 512)
-            )
-        ));
-    }
     let task = core
         .store
         .task_by_id(id)?
         .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
+    let contract: TaskContract = serde_json::from_value(task.spec.clone())?;
+    // Only work that produces user-facing text needs the language sample;
+    // reviewers and plain code/analysis workers do not write for the user.
+    let user_facing = !reviewer
+        && (matches!(
+            contract.kind,
+            WorkKind::Options | WorkKind::Delivery | WorkKind::Writing
+        ) || contract.change_kind == tasks::ChangeKind::Artifact);
+    if user_facing {
+        let language_sample = core.store.workflow(state.conversation)?.summary;
+        if !language_sample.trim().is_empty() {
+            text.push_str(&format!(
+                prompts::template!(LANGUAGE_GUIDANCE),
+                crate::lean::prompt_context::untrusted(
+                    prompts::LANGUAGE_SAMPLE_LABEL,
+                    &tasks::bound(&language_sample, 160)
+                )
+            ));
+        }
+    }
     if git::is_repository(&spec.cwd) {
         text.push_str(&format!(
-            prompts::template!(INPUT_REVISION),
-            task.input_generation,
+            prompts::template!(HEAD_LINE),
             git::head(&spec.cwd)?
         ));
     }
     let runtime = crate::lean::core::task::runtime::directory(&core.state, &task)?;
+    if !reviewer {
+        text.push_str(&format!(
+            prompts::template!(SCRATCH_ALLOCATION),
+            runtime.display()
+        ));
+    }
     let sources = crate::lean::core::task::runtime::sources(core, &task)?;
-    text.push_str(&format!(
-        prompts::template!(RUNTIME_ALLOCATION),
-        runtime.display(),
-        crate::lean::prompt_context::untrusted(
-            prompts::RUNTIME_SOURCES_LABEL,
-            &crate::lean::prompt_context::markdown(&sources)
-        )
-    ));
+    if !sources.is_empty() {
+        text.push_str(&format!(
+            prompts::template!(PRODUCER_SCRATCH),
+            crate::lean::prompt_context::untrusted(
+                prompts::RUNTIME_SOURCES_LABEL,
+                &crate::lean::prompt_context::markdown(&sources)
+            )
+        ));
+    }
     append_questions(core, &state.turn.id, text)?;
     let evidence = core
         .store
         .task_evidence_context(&task.id, task.input_generation)?;
     if !evidence.is_empty() {
-        text.push_str(&format!(
-            prompts::template!(HISTORICAL_EVIDENCE_INDEX),
-            crate::lean::prompt_context::untrusted(
-                prompts::EVIDENCE_INDEX_LABEL,
-                &crate::lean::prompt_context::markdown(&evidence)
-            )
-        ));
+        let index = crate::lean::prompt_context::untrusted(
+            prompts::EVIDENCE_INDEX_LABEL,
+            &crate::lean::prompt_context::markdown(&evidence),
+        );
+        if reviewer {
+            text.push_str(&format!(prompts::template!(EVIDENCE_INDEX_REVIEWER), index));
+        } else {
+            text.push_str(&format!(prompts::template!(EVIDENCE_INDEX_WORKER), index));
+        }
     }
-    let contract: TaskContract = serde_json::from_value(task.spec.clone())?;
     let transferred = core.store.transferred_criteria(&task)?;
     if !transferred.is_empty() {
         text.push_str(&format!(
             "\nTransferred proof criteria: {}. {}\n",
             transferred.into_iter().collect::<Vec<_>>().join(", "),
             if reviewer {
-                "Before approving, independently verify each scenario on this tree and put its passing validation ID in the criterion's checks validation field."
+                prompts::TRANSFERRED_PROOF_REVIEWER
             } else {
-                "Verify the named scenario for each criterion and cite its validation receipt in the report."
+                prompts::TRANSFERRED_PROOF_WORKER
             }
         ));
     }
@@ -235,7 +252,7 @@ fn append_task_context(
         text.push('\n');
     }
     if reviewer && !contract.planning_inputs.is_empty() {
-        text.push_str("Required planning reports: call read_planning_result with each exact reference and follow its cursor.\n");
+        text.push_str(prompts::REQUIRED_PLANNING_REPORTS);
         text.push_str(&crate::lean::prompt_context::markdown(
             &contract.planning_inputs,
         ));
@@ -247,8 +264,15 @@ fn append_task_context(
             &contract.result_inputs,
         ));
     }
-    if contract.goal.contains("antislop activate") {
-        text.push_str(tasks::ACTIVATION_GUIDANCE);
+    // Only a worker ever activates a running build, and the runtime already
+    // knows the deterministic identifiers the command needs.
+    if !reviewer && contract.goal.contains("antislop activate") {
+        text.push_str(&format!(
+            prompts::template!(ACTIVATION_GUIDANCE),
+            conversation = state.conversation,
+            task = task.id,
+            state = core.state.display()
+        ));
     }
     Ok(())
 }
@@ -267,23 +291,16 @@ fn append_questions(core: &Core, turn: &str, text: &mut String) -> Result<()> {
     Ok(())
 }
 
-fn append_allocation_context(
-    core: &Core,
-    state: &TurnState<'_>,
-    spec: &agent::Spec,
-    text: &mut String,
-) -> Result<()> {
-    let Some((task, _)) = task_role(&state.role) else {
-        return Ok(());
-    };
-    let allocation = json!({"cwd":spec.cwd,
-        "conversation":state.conversation,"task":task,"runtime_state":core.state,
-        "runtime_binary":std::env::current_exe()?});
+fn append_allocation_context(state: &TurnState<'_>, spec: &agent::Spec, text: &mut String) {
+    if task_role(&state.role).is_none() {
+        return;
+    }
+    // The deterministic activation identifiers travel in the worker's
+    // activation guidance instead of a five-field JSON block on every turn.
     text.push_str(&format!(
         prompts::template!(APPEND_ALLOCATION_CONTEXT),
-        crate::lean::prompt_context::markdown(&allocation)
+        spec.cwd.display()
     ));
-    Ok(())
 }
 
 fn role_introduction(core: &Core, state: &TurnState<'_>) -> Result<bool> {
@@ -484,7 +501,8 @@ mod tests {
                                 "{prompt}"
                             );
                         }
-                        assert_eq!(prompt.matches("Current runtime allocation").count(), 1);
+                        assert_eq!(prompt.matches("Inspect current files here").count(), 1);
+                        assert!(!prompt.contains("Current runtime allocation"), "{prompt}");
                         assert!(
                             !prompt.contains("always allowed")
                                 && !prompt.contains("full filesystem access")
@@ -673,6 +691,94 @@ mod tests {
                     .finish_turn(&state.turn.id, store::TurnStatus::Done, None)
                     .unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn activation_guidance_interpolates_runtime_flags_only_for_workers() {
+        let (_directory, core, conversation) = crate::lean::agent_tools::tests::core();
+        let tasks = core
+            .store
+            .add_plan(
+                &conversation,
+                &[json!({"id":"activate","title":"Activate","goal":"Activate the successor build with antislop activate",
+                    "kind":"analysis","change_kind":"none",
+                    "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}]})],
+            )
+            .unwrap();
+        let task = &tasks[0];
+        let spec = agent::Spec {
+            provider: crate::config::ProviderKind::Codex,
+            binary: "unused-preview".into(),
+            args: vec![],
+            model: None,
+            effort: None,
+            cwd: PathBuf::from(core.store.conversation(&conversation).unwrap().project),
+            runtime: core.state.clone(),
+            add_dirs: vec![],
+            resume: None,
+        };
+        let expected = format!(
+            "`antislop activate --binary FILE --conversation {conversation} --task {} --config CONFIG --state {}`",
+            task.id,
+            core.state.display()
+        );
+        for reviewer in [false, true] {
+            let role = format!(
+                "{}:{}",
+                if reviewer { "reviewer" } else { "worker" },
+                task.id
+            );
+            let turn = core
+                .store
+                .start_turn(&conversation, &role, "fixture", 0, Some(&task.plan_id))
+                .unwrap();
+            let state = TurnState {
+                session_policy: SessionPolicy::TaskRound {
+                    task: task.id.clone(),
+                    round: task.round,
+                },
+                conversation: &conversation,
+                role: role.clone(),
+                profile: core.config_snapshot().resolve(
+                    WorkKind::Analysis,
+                    if reviewer {
+                        RoleKind::Reviewer
+                    } else {
+                        RoleKind::Executor
+                    },
+                ),
+                cwd: spec.cwd.clone(),
+                add_dirs: vec![],
+                provider: "fixture".into(),
+                resume: None,
+                inbox: vec![],
+                history_mail: Default::default(),
+                comments: vec![],
+                turn,
+            };
+            let contract: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
+            let prompt = prepare_prompt(
+                &core,
+                &state,
+                &spec,
+                |_, _| "ASSIGNMENT".into(),
+                &mut TurnInputs::default(),
+            )
+            .unwrap();
+            if reviewer {
+                assert!(
+                    !prompt.contains("antislop activate"),
+                    "the reviewer never activates the build: {prompt}"
+                );
+            } else {
+                assert!(prompt.contains(&expected), "{prompt}");
+                assert!(!prompt.contains("--conversation CONVERSATION"), "{prompt}");
+            }
+            let _ = &contract;
+            core.store
+                .finish_turn(&state.turn.id, store::TurnStatus::Done, None)
+                .unwrap();
         }
     }
 

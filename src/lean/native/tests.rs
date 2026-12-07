@@ -8,19 +8,27 @@ fn turn_text_keeps_the_current_turn_and_gateway_completion_scope() {
     let contract = serde_json::from_value(serde_json::json!({"id":"task","title":"Task","kind":"analysis","change_kind":"none","goal":"Report","acceptance_criteria":[{"id":"C1","text":"Verified"}]})).unwrap();
     gateway.set_task_contract(contract).unwrap();
     let body = "Preserve this body, including an old turn = \"previous\".";
-    let text = turn_text(
-        "current",
-        body,
-        &gateway.completion_footer(None, || Ok(false)).unwrap(),
-        mcp::SERVER,
-    );
+    let text = turn_text(body, &gateway.completion_footer(None, "current").unwrap());
     assert!(text.starts_with(body));
-    let (_, footer) = text
-        .rsplit_once("\n\n---\nWhen this turn is complete")
-        .unwrap();
+    let (_, footer) = text.rsplit_once("\n\n---\n").unwrap();
     assert!(footer.contains("turn = \"current\""));
     assert!(footer.contains("`complete`") && footer.contains("recorded=true"));
     assert!(!footer.contains("`finish_turn`") && !footer.contains("`select`"));
+}
+
+#[test]
+fn steering_keeps_the_runtime_directive_outside_the_untrusted_block() {
+    let rendered = super::steering_prompt("turn-7", "also check the README");
+    let (_, block) = rendered
+        .split_once("BEGIN ANTISLOP_REFERENCE_DATA\n")
+        .unwrap();
+    let (data, directive) = block.split_once("\nEND ANTISLOP_REFERENCE_DATA\n").unwrap();
+    assert_eq!(data, "also check the README");
+    assert!(
+        directive.contains("end turn \"turn-7\" with its MCP result tool"),
+        "{rendered}"
+    );
+    assert!(!directive.contains("also check the README"), "{rendered}");
 }
 
 fn test_tempdir() -> crate::test_resources::TestDir {
@@ -188,7 +196,7 @@ fn ready_cli_receives_one_reminder_and_finishes_through_its_mcp_tool() {
         1,
         "one reminder for one ready state"
     );
-    assert!(reminders.contains("MCP turn is still open"));
+    assert!(reminders.contains("is still open"));
 }
 
 #[test]
@@ -232,7 +240,7 @@ fn ready_cli_gets_another_reminder_only_after_work_resumes() {
     assert!(
         reminders
             .iter()
-            .all(|reminder| { reminder.contains("MCP turn is still open") })
+            .all(|reminder| { reminder.contains("is still open") })
     );
 }
 
@@ -1142,7 +1150,7 @@ fn a_pending_approval_dialog_suppresses_readiness_reminder_until_answered() {
     assert_eq!(std::fs::read(keys).unwrap(), b"1");
     let reminders = std::fs::read_to_string(binary.with_extension("reminders")).unwrap();
     assert_eq!(reminders.lines().count(), 1);
-    assert!(reminders.contains("MCP turn is still open"));
+    assert!(reminders.contains("is still open"));
 }
 
 #[test]

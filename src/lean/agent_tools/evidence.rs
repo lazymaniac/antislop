@@ -43,11 +43,13 @@ impl Core {
         })
     }
 
-    /// Every record made this turn is retained automatically. Explicit references
-    /// let amendments retain earlier evidence without copying or reconstructing it.
+    /// Every record made this turn is retained automatically, and so is
+    /// every record of the current task input generation: an amendment never
+    /// has to copy UUIDs by hand. Explicit references retain older evidence.
     pub(super) fn completion_evidence(
         &self,
         conversation: &str,
+        role: &str,
         turn: &str,
         args: &Value,
         result: &TurnResult,
@@ -72,6 +74,18 @@ impl Core {
             "evidence: at most 64 references including automatic and explicitly retained records",
         )?;
         let mut references = self.store.result_evidence(turn)?;
+        if let Some((task_id, _)) = task_role(role)
+            && let Some(task) = self.store.task_by_id(task_id)?
+        {
+            for retained in self
+                .store
+                .task_evidence_context(&task.id, task.input_generation)?
+            {
+                if !references.iter().any(|r| r.id == retained.id) {
+                    references.push(retained);
+                }
+            }
+        }
         for id in requested {
             if !references.iter().any(|r| r.id == id) {
                 references.push(self.authorized_evidence(conversation, &id)?);

@@ -1,6 +1,5 @@
 use crate::lean::prompts;
 
-pub(crate) const ACTIVATION_GUIDANCE: &str = prompts::ACTIVATION_GUIDANCE;
 pub(crate) const PLAN_DECOMPOSITION: &str = prompts::PLAN_DECOMPOSITION;
 
 pub fn planner_instructions() -> String {

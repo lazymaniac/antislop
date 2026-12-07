@@ -1,6 +1,4 @@
 use super::*;
-use crate::lean::prompts;
-
 impl Session {
     pub(super) fn start(
         core: &Core,
@@ -21,13 +19,17 @@ impl Session {
     ) -> Result<Self> {
         let gateway = mcp::Gateway::start()?;
         gateway.set_role(role)?;
-        if role.starts_with("planning-") {
-            gateway.set_planning_inputs(
-                core.planning_has_prerequisites(&conversation, role)?,
-                agent::supports_mcp_images(agent::name(spec.provider))
-                    && !core.store.linked_images(&conversation)?.is_empty(),
-            )?;
-        }
+        // Every role that lists get_images gets it exactly when the provider
+        // reads MCP images and the conversation retains one; the planning
+        // consultants additionally need their required reports.
+        let reports = if role.starts_with("planning-") {
+            core.planning_has_prerequisites(&conversation, role)?
+        } else {
+            false
+        };
+        let images = agent::supports_mcp_images(agent::name(spec.provider))
+            && !core.store.linked_images(&conversation)?.is_empty();
+        gateway.set_capability_inputs(reports, images)?;
         if let Some((id, _)) = super::super::task_role(role)
             && let Some(task) = core.store.task_by_id(id)?
         {
@@ -302,12 +304,7 @@ impl Session {
                         )?;
                         terminal::Session::interrupt(&self.screen)?;
                     }
-                    let mut context = crate::lean::prompt_context::PromptContext::default();
-                    context.section(
-                        "Steering",
-                        crate::lean::prompt_context::untrusted("Message", text),
-                    );
-                    terminal::Session::submit(&self.screen, &context.render())
+                    terminal::Session::submit(&self.screen, &steering_prompt(turn, text))
                 })
                 .transpose()
                 .map(|submitted| submitted.is_some())
@@ -400,22 +397,30 @@ impl Session {
 
     fn turn_prompt(&self, turn: &str, prompt: &str) -> Result<String> {
         let pi_alias = self.pi.as_ref().map(|pi| pi.alias());
-        let footer = self.gateway.completion_footer(pi_alias, || {
-            let core = self
-                .core
-                .upgrade()
-                .ok_or_else(|| invalid("agent session lost its core"))?;
-            Ok(core
-                .store
-                .find_workflow(&self.conversation)?
-                .is_some_and(|workflow| workflow.interviewing()))
-        })?;
-        Ok(turn_text(
-            turn,
-            prompt,
-            &footer,
-            pi_alias.unwrap_or(mcp::SERVER),
-        ))
+        let core = self
+            .core
+            .upgrade()
+            .ok_or_else(|| invalid("agent session lost its core"))?;
+        let interviewing = core
+            .store
+            .find_workflow(&self.conversation)?
+            .is_some_and(|workflow| workflow.interviewing());
+        let planner_revision = core.revisions.view(&self.conversation).is_some();
+        // A first draft refuses finish_turn until a submission is rejected,
+        // so the footer must not advertise it on that phase.
+        let planner_finish_refused = self.gateway.role()?.as_str() == "planner"
+            && !planner_revision
+            && core.require_refused_plan(&self.conversation, turn).is_err();
+        self.gateway
+            .set_tool_phase(interviewing, planner_revision, planner_finish_refused)?;
+        let session_actions: bool = core.store.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
+            rusqlite::params![self.conversation],
+            |row| row.get(0),
+        )?;
+        self.gateway.set_session_actions(session_actions)?;
+        let footer = self.gateway.completion_footer(pi_alias, turn)?;
+        Ok(turn_text(prompt, &footer))
     }
 
     fn wait_for_result(
@@ -517,7 +522,9 @@ impl Session {
         };
         drop(tracker);
         if ready && !cancel.load(Ordering::SeqCst) {
-            let reminder = self.turn_prompt(turn, prompts::RESULT_TOOL_REMINDER)?;
+            let reminder = self
+                .gateway
+                .reminder(self.pi.as_ref().map(|pi| pi.alias()), turn)?;
             self.gateway.while_pending(turn, || {
                 if cancel.load(Ordering::SeqCst) {
                     return Ok(());

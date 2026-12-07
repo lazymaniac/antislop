@@ -1,4 +1,3 @@
-use crate::lean::prompts;
 use crate::lean::*;
 
 impl Core {
@@ -113,9 +112,10 @@ impl Core {
         let Some(session) = self.native.get(&message.conversation, &message.recipient)? else {
             return Ok(None);
         };
-        let text = format!(prompts::template!(STEER), message.text);
         let interrupt = message.delivery == store::Delivery::Interrupt;
-        let Some(turn) = session.steer(&text, interrupt)? else {
+        // Only the raw message is user data; the runtime directive wrapping
+        // it is built inside the session, outside the untrusted block.
+        let Some(turn) = session.steer(&message.text, interrupt)? else {
             return Ok(None);
         };
         Ok(self

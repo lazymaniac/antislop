@@ -603,12 +603,11 @@ fn evidence_context_survives_an_amendment_that_omits_its_execution_references() 
     core.store
         .finish_turn(&amendment.id, store::TurnStatus::Done, None)
         .unwrap();
-    assert!(
-        core.store
-            .result_evidence(&amendment.id)
-            .unwrap()
-            .is_empty()
-    );
+    // Q3: the amendment auto-retains the generation's evidence with no
+    // explicit reference to copy.
+    let retained = core.store.result_evidence(&amendment.id).unwrap();
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0].id, id);
     let manifest = core.store.task_evidence_context(&tasks[0].id, 0).unwrap();
     assert_eq!(manifest.len(), 1);
     assert_eq!(manifest[0].id, id);

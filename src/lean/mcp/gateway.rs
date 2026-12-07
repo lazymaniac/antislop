@@ -30,42 +30,6 @@ pub(crate) const SUBMIT_REQUIREMENTS: &str = "submit_requirements";
 pub(crate) const REVIEW: &str = "review";
 /// The tools that end a task turn with its result.
 pub(crate) const TASK_RESULTS: [&str; 4] = ["complete", "select", REVIEW, "report_blocker"];
-pub(crate) const TOOLS: &[&str] = &[
-    TOOL,
-    SUBMIT_PLAN,
-    ASK_USER,
-    SUBMIT_REQUIREMENTS,
-    "complete",
-    "select",
-    REVIEW,
-    ASK,
-    WAIT,
-    "read_dependency_result",
-    "consult_planning",
-    "prepare_validation",
-    "complete_validation",
-    "invalidate_validation",
-    "read_validations",
-    "read_planning_result",
-    "read_turn_input",
-    "read_plan_context",
-    "read_task_contract",
-    "read_audit",
-    "get_images",
-    "record_evidence",
-    "read_evidence",
-    "current_turn",
-    "report_blocker",
-    "answer_agent",
-    "defer_to_user",
-    "decide_approval",
-    "retry_task",
-    "resume_task",
-    "revise_plan",
-    "preview_plan_revision",
-    "request_replan",
-    "merge_session_with_main",
-];
 
 /// Whether a successful call of `name` ends the turn.
 pub(super) fn is_terminal(name: &str) -> bool {
@@ -121,8 +85,23 @@ pub(super) struct State {
     pub(super) handler: Option<Arc<Handler>>,
     pub(super) protocol_observer: Option<Arc<ProtocolObserver>>,
     pub(super) role: String,
+    /// The Planner's first draft has no refused submission yet, so the
+    /// runtime refuses `finish_turn` on it and the footer must not list it.
+    pub(super) planner_finish_refused: bool,
+    /// A completed session with a preserved branch exists; the session
+    /// action tools apply only from that state on.
+    pub(super) session_actions: bool,
+    /// A planning consultant has its required planning reports on disk.
     pub(super) planning_reports: bool,
-    pub(super) planning_images: bool,
+    /// The provider reads MCP images and the conversation retains one;
+    /// every role that lists `get_images` may use it in this state.
+    pub(super) images: bool,
+    /// The orchestrator interview is open; `submit_requirements` and the
+    /// requirements flow are the only phase-correct additions.
+    pub(super) interviewing: bool,
+    /// The Planner works on a revision of an accepted plan, so a submitted
+    /// draft would be refused; only the revision tools apply.
+    pub(super) planner_revision: bool,
     pub(super) contract: Option<crate::lean::tasks::TaskContract>,
     /// The turn a terminal call ended and that call, so a repeat is
     /// acknowledged instead of refused.
@@ -175,22 +154,23 @@ impl Gateway {
         &self.shared.token
     }
 
-    /// Advertise result tools allowed for the role and workflow phase.
-    pub(crate) fn completion_footer(
-        &self,
-        pi_alias: Option<&str>,
-        interviewing: impl FnOnce() -> Result<bool>,
-    ) -> Result<String> {
-        let mut names = {
-            let state = self.shared.state.lock().map_err(invalid)?;
-            super::tools::scoped_tools(&state)
-        };
-        if names.contains(&SUBMIT_REQUIREMENTS) && !interviewing()? {
-            names.retain(|name| *name != SUBMIT_REQUIREMENTS);
-        }
+    /// The result-tool names of the current scope, rendered for the CLI
+    /// (Pi prefixes every tool with its alias).
+    fn result_tool_names(&self, pi_alias: Option<&str>) -> Result<Vec<String>> {
         let prefix = pi_alias.map_or_else(String::new, |alias| format!("mcp__{alias}__"));
+        let (names, planner_finish_refused, role) = {
+            let state = self.shared.state.lock().map_err(invalid)?;
+            (
+                super::tools::scoped_tools(&state),
+                state.planner_finish_refused,
+                state.role.clone(),
+            )
+        };
         let results = names
             .iter()
+            // A first draft refuses finish_turn until a submission is
+            // rejected, so the footer must not advertise it.
+            .filter(|name| !(**name == TOOL && role == "planner" && planner_finish_refused))
             .filter(|name| is_terminal(name))
             .map(|name| {
                 format!(
@@ -198,23 +178,55 @@ impl Gateway {
                     name = format_args!("{prefix}{name}")
                 )
             })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let input_reader = if names.contains(&"read_turn_input") {
-            format!(" Read indexed turn inputs with `{prefix}read_turn_input`.")
+            .collect::<Vec<_>>();
+        crate::require(
+            !results.is_empty(),
+            "this role has no result tool in its current phase",
+        )?;
+        Ok(results)
+    }
+
+    /// Advertise result tools allowed for the role and workflow phase.
+    pub(crate) fn completion_footer(&self, pi_alias: Option<&str>, turn: &str) -> Result<String> {
+        let results = self.result_tool_names(pi_alias)?;
+        let server = pi_alias.unwrap_or(SERVER);
+        Ok(if results.len() == 1 {
+            format!(
+                prompts::template!(SINGLE_RESULT_FOOTER),
+                server = server,
+                results = results[0],
+                turn = turn
+            )
         } else {
-            String::new()
-        };
-        let recover = if names.contains(&"current_turn") {
-            format!(prompts::template!(STALE_TURN_RECOVERY), prefix = prefix)
+            format!(
+                prompts::template!(MULTI_RESULT_FOOTER),
+                server = server,
+                results = results.join(", "),
+                turn = turn
+            )
+        })
+    }
+
+    /// The dedicated idle reminder: two sentences with the open turn and the
+    /// current result tools, without repeating the whole footer.
+    pub(crate) fn reminder(&self, pi_alias: Option<&str>, turn: &str) -> Result<String> {
+        let results = self.result_tool_names(pi_alias)?;
+        let server = pi_alias.unwrap_or(SERVER);
+        Ok(if results.len() == 1 {
+            format!(
+                prompts::template!(RESULT_TOOL_REMINDER),
+                turn = turn,
+                server = server,
+                results = results[0]
+            )
         } else {
-            String::new()
-        };
-        Ok(format!(
-            prompts::template!(RESULT_TOOLS_FOOTER),
-            results = results,
-            recover = format_args!("{input_reader}{recover}")
-        ))
+            format!(
+                prompts::template!(RESULT_TOOL_REMINDER_MULTI),
+                turn = turn,
+                server = server,
+                results = results.join(", ")
+            )
+        })
     }
 
     /// Opens `turn`; an answer to an earlier turn can no longer be accepted.
@@ -235,11 +247,41 @@ impl Gateway {
         Ok(())
     }
 
-    pub(crate) fn set_planning_inputs(&self, reports: bool, images: bool) -> Result<()> {
+    /// Records what the session's conversation and provider allow: planning
+    /// reports for consultants and image access for any role listing
+    /// `get_images`.
+    pub(crate) fn set_capability_inputs(&self, reports: bool, images: bool) -> Result<()> {
         let mut state = self.shared.state.lock().map_err(invalid)?;
         state.planning_reports = reports;
-        state.planning_images = images;
+        state.images = images;
         Ok(())
+    }
+
+    /// Whether the conversation holds a completed session, which is the only
+    /// state the session action tools accept.
+    pub(crate) fn set_session_actions(&self, open: bool) -> Result<()> {
+        self.shared.state.lock().map_err(invalid)?.session_actions = open;
+        Ok(())
+    }
+
+    /// Records the workflow phase the role's session runs in, so the tool
+    /// list and footer expose exactly the actions the runtime accepts.
+    pub(crate) fn set_tool_phase(
+        &self,
+        interviewing: bool,
+        planner_revision: bool,
+        planner_finish_refused: bool,
+    ) -> Result<()> {
+        let mut state = self.shared.state.lock().map_err(invalid)?;
+        state.interviewing = interviewing;
+        state.planner_revision = planner_revision;
+        state.planner_finish_refused = planner_finish_refused;
+        Ok(())
+    }
+
+    /// The role the session runs; the footer's phase rules read it.
+    pub(crate) fn role(&self) -> Result<String> {
+        Ok(self.shared.state.lock().map_err(invalid)?.role.clone())
     }
 
     pub(crate) fn set_task_contract(

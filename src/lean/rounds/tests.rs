@@ -947,31 +947,31 @@ fn same_round_cli_turns_keep_known_identity_when_resumed_output_omits_it() {
         let opening = turn_prompt(dir.path(), &first.id);
         assert!(opening.contains(marker), "{opening}");
         assert!(!opening.contains("Task role:"), "{opening}");
-        assert_eq!(
-            opening
-                .matches("Current runtime allocation (for this turn only):")
-                .count(),
-            1
-        );
-        assert!(opening.contains(&format!("task: {}", task.id)));
+        assert_eq!(opening.matches("Inspect current files here").count(), 1);
         let recorded = core
             .store
             .run_context(&conversation, &first.id)
             .unwrap()
             .unwrap();
         assert!(opening.contains(recorded.cwd.to_string_lossy().as_ref()));
-        let durable = opening
-            .lines()
-            .find_map(|line| line.strip_prefix("Durable task runtime allocation: "))
-            .unwrap();
         let expected = core
             .state
             .join("task-state")
             .join(&task.id)
             .join(format!("g{}", task.input_generation));
-        assert_eq!(PathBuf::from(durable), expected);
-        assert!(expected.is_dir());
-        assert!(!expected.starts_with(core.state.join("worktrees")));
+        if reviewer {
+            // The reviewer gets no write instructions and no scratch anchor.
+            assert!(!opening.contains("Scratch dir:"), "{opening}");
+        } else {
+            let durable = opening
+                .lines()
+                .find_map(|line| line.strip_prefix("Scratch dir: "))
+                .and_then(|line| line.split(" (").next())
+                .unwrap();
+            assert_eq!(PathBuf::from(durable), expected);
+            assert!(expected.is_dir());
+            assert!(!expected.starts_with(core.state.join("worktrees")));
+        }
         for _ in 0..2 {
             // A real next turn changes its handoff; the resumed session keeps
             // its identity and receives only what it has not seen yet.

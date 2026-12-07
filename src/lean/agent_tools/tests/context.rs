@@ -568,3 +568,86 @@ fn planning_input_preflight_rejects_an_unavailable_exact_reference() {
         "{error}"
     );
 }
+
+#[test]
+fn rejected_audit_reference_is_defaulted_for_finish_turn_and_request_replan() {
+    let (_directory, core, conversation, tasks) = fixture();
+    let plan = &tasks[0].plan_id;
+    let audit = core
+        .store
+        .append_event(
+            &conversation,
+            None,
+            Some(plan),
+            "audit",
+            &json!({"approved":false,"report":"Audit report","findings":[{"severity":"medium","issue":"A gap","where":"scope"}]}),
+        )
+        .unwrap();
+    core.store
+        .publish_plan_report(
+            &conversation,
+            plan,
+            "Plan report pending dispositions",
+            Some(audit),
+        )
+        .unwrap();
+    let upto = core.store.latest_event_seq(&conversation).unwrap();
+
+    // finish_turn without audit_ref: the turn's single rejected audit fills it.
+    let turn = core
+        .store
+        .start_turn(&conversation, ORCHESTRATOR, "fixture", upto, Some(plan))
+        .unwrap();
+    core.agent_tool(
+        &conversation,
+        ORCHESTRATOR,
+        &turn.id,
+        "finish_turn",
+        &json!({"text":"Answering the audit","audit_response":{"findings":[{"id":1,"status":"blocked","reason":"Blocked on a user decision"}]}}),
+    )
+    .unwrap();
+
+    // request_replan without audit_ref: the same binding feeds the handoff.
+    let turn = core
+        .store
+        .start_turn(&conversation, ORCHESTRATOR, "fixture", upto, Some(plan))
+        .unwrap();
+    core.agent_tool(
+        &conversation,
+        ORCHESTRATOR,
+        &turn.id,
+        "request_replan",
+        &json!({"reason":"Rework the plan around the gap","finding_ids":[1]}),
+    )
+    .unwrap();
+    let recorded: String = core
+        .store
+        .db()
+        .query_row(
+            "SELECT json_extract(payload,'$.audit_ref') FROM events WHERE conversation_id=?1 AND kind='plan_remediation_requested' ORDER BY seq DESC LIMIT 1",
+            [&conversation],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(recorded, format!("audit:{audit}"));
+
+    // An explicit wrong reference still goes through the regular verification.
+    let turn = core
+        .store
+        .start_turn(&conversation, ORCHESTRATOR, "fixture", upto, Some(plan))
+        .unwrap();
+    let error = core
+        .agent_tool(
+            &conversation,
+            ORCHESTRATOR,
+            &turn.id,
+            "finish_turn",
+            &json!({"text":"Wrong audit","audit_response":{"audit_ref":"audit:999","findings":[]}}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("use the audit bound to this turn"),
+        "{error}"
+    );
+}

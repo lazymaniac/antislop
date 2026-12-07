@@ -40,7 +40,7 @@ mod tests {
             ("planning-test_design:fixture", true, true),
         ] {
             gateway.set_role(role).unwrap();
-            gateway.set_planning_inputs(reports, images).unwrap();
+            gateway.set_capability_inputs(reports, images).unwrap();
             let (_, response) = post(
                 &gateway,
                 gateway.token(),
@@ -284,7 +284,6 @@ mod role_tests {
                 "create_session_pr",
                 "merge_session_with_main",
                 "read_turn_input",
-                "prepare_validation", "complete_validation", "invalidate_validation", "read_validations",
             ]
         );
         let merge = tool_list("orchestrator")
@@ -295,7 +294,7 @@ mod role_tests {
         assert!(merge["description"].as_str().unwrap().contains("session_action_result"));
         assert_eq!(
             allowed_tools("planner"),
-            vec!["submit_plan", "ask_user", "revise_plan", "preview_plan_revision", "consult_planning", "read_dependency_result", "read_planning_result", "read_plan_context", "read_audit", "finish_turn", "get_images", "read_evidence", "current_turn", "read_task_contract", "inspect_plan_witness", "read_turn_input", "prepare_validation", "complete_validation", "invalidate_validation", "read_validations"]
+            vec!["submit_plan", "ask_user", "revise_plan", "preview_plan_revision", "consult_planning", "read_dependency_result", "read_planning_result", "read_plan_context", "read_audit", "finish_turn", "get_images", "read_evidence", "current_turn", "read_task_contract", "inspect_plan_witness", "read_turn_input"]
         );
         for reviewer in ["auditor", "plan-reviewer", "code-review:t1"] {
             let mut expected = if reviewer == "auditor" {
@@ -410,11 +409,26 @@ mod rejection_tests {
     fn rejected_finish_can_be_corrected_without_accepting_a_stale_turn() {
         let gateway = Gateway::start().unwrap();
         gateway.begin("current").unwrap();
+        gateway.set_role("orchestrator").unwrap();
         gateway
             .set_handler(Arc::new(|_, _| {
                 Err(invalid("request: unknown question ID"))
             }))
             .unwrap();
+        // 4.1: a read-only tool with the turn omitted reaches its handler on
+        // the active turn, while a result tool still demands the id.
+        let omitted = json!({"name":"read_turn_input","arguments":{}});
+        let reply = call(&gateway.shared, &omitted);
+        assert_eq!(reply["isError"], true);
+        assert_eq!(reply["content"][0]["text"], json!("request: unknown question ID"));
+        let no_turn = json!({"name":TOOL,"arguments":{"text":"done"}});
+        assert!(
+            call(&gateway.shared, &no_turn)["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("turn: required"),
+            "the result tool keeps the turn required"
+        );
         assert_eq!(call(&gateway.shared, &submission("old"))["isError"], true);
         assert!(
             gateway
@@ -525,8 +539,41 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
         let list = scoped_tool_list(&State { role: "worker:t".into(), contract: Some(task.clone()), ..State::default() });
         assert!(list.iter().any(|entry|entry["name"]==tool));
         assert!(!list.iter().any(|entry|entry["name"]==other));
+        if kind == crate::config::WorkKind::Options {
+            for gone in ["prepare_validation","complete_validation","invalidate_validation","read_validations"] {
+                assert!(!list.iter().any(|entry|entry["name"]==gone), "{gone}");
+            }
+        }
     }
+    // The completion schema forces a commit message only when the task delivers.
+    task.kind = crate::config::WorkKind::Analysis;
+    let list = scoped_tool_list(&State { role: "worker:t".into(), contract: Some(task.clone()), ..State::default() });
+    let complete = list.iter().find(|entry|entry["name"]=="complete").unwrap();
+    assert_eq!(complete["inputSchema"]["required"], json!(["turn","summary","report"]));
+    // 4.1: read-only inspection tools never require the turn; the result tools do.
+    let contract_tool = list.iter().find(|entry|entry["name"]=="read_task_contract").unwrap();
+    assert_eq!(contract_tool["inputSchema"]["required"], json!([]));
+    assert_eq!(contract_tool["inputSchema"]["properties"]["turn"]["type"], json!("string"));
+    let imaging = scoped_tool_list(&State { role: "worker:t".into(), contract: Some(task.clone()), images: true, ..State::default() });
+    for name in ["read_dependency_result","read_task_contract","get_images","read_validations"] {
+        let tool = imaging.iter().find(|entry|entry["name"]==name).unwrap();
+        assert!(!tool["inputSchema"]["required"].as_array().unwrap().iter().any(|entry|entry=="turn"), "{name}");
+    }
+    // The image gate is not a planning-role flag: without the session
+    // capability no role lists get_images.
+    assert!(!list.iter().any(|entry|entry["name"]=="get_images"), "get_images");
+    assert!(imaging.iter().any(|entry|entry["name"]=="get_images"), "get_images");
+    for name in ["complete","report_blocker"] {
+        let tool = list.iter().find(|entry|entry["name"]==name).unwrap();
+        assert!(tool["inputSchema"]["required"].as_array().unwrap().iter().any(|entry|entry=="turn"), "{name}");
+    }
+    task.change_kind = crate::lean::tasks::ChangeKind::Code;
+    let list = scoped_tool_list(&State { role: "worker:t".into(), contract: Some(task.clone()), ..State::default() });
+    let complete = list.iter().find(|entry|entry["name"]=="complete").unwrap();
+    assert_eq!(complete["inputSchema"]["required"], json!(["turn","summary","report","commit_message"]));
     let list = scoped_tool_list(&State { role: "reviewer:t".into(), contract: Some(task.clone()), ..State::default() });
+    // A reviewer without planning inputs has neither the tool nor the section.
+    assert!(!list.iter().any(|entry|entry["name"]=="read_planning_result"));
     let review = list.iter().find(|entry|entry["name"]=="review").unwrap();
     let schema = &review["inputSchema"]["properties"]["checks"];
     assert_eq!(schema["additionalProperties"],false);
@@ -540,6 +587,7 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
 
 #[test]
 fn result_footer_matches_the_gateway_tool_scope() {
+    use crate::lean::mcp::tools::scoped_tool_list;
     let mut task: crate::lean::tasks::TaskContract = serde_json::from_value(json!({"id":"t","title":"Task","goal":"Report","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Verified"}]})).unwrap();
     let gateway = Gateway::start().unwrap();
     for (role, kind, expected) in [
@@ -555,26 +603,132 @@ fn result_footer_matches_the_gateway_tool_scope() {
         task.kind = kind;
         gateway.set_role(role).unwrap();
         gateway.set_task_contract(task.clone()).unwrap();
-        let footer = gateway.completion_footer(None, || Ok(false)).unwrap();
-        let tools = footer.split_once(". Choose").unwrap().0.split('`').skip(1).step_by(2).collect::<Vec<_>>();
-        assert_eq!(footer.contains("`read_turn_input`"), gateway.tool_names().contains(&"read_turn_input"));
+        gateway.set_tool_phase(false, false, false).unwrap();
+        let footer = gateway.completion_footer(None, "t1").unwrap();
+        // The footer carries the open turn, never stale-turn or input-reader noise.
+        assert!(footer.contains("turn = \"t1\""), "{footer}");
+        assert!(!footer.contains("read_turn_input"), "{footer}");
+        assert!(!footer.contains("current_turn"), "{footer}");
+        assert!(footer.contains("recorded=true"), "{footer}");
+        let tools: Vec<_> = footer
+            .split_once(" (turn = ")
+            .unwrap()
+            .0
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|name| *name != "antislop")
+            .collect();
         assert_eq!(tools, expected, "{role}: {footer}");
-        for tool in tools {
-            assert!(gateway.tool_names().contains(&tool));
+        if tools.len() == 1 {
+            assert!(footer.contains(" MCP `antislop` tool "), "{footer}");
+        } else {
+            assert!(footer.contains(" MCP `antislop` tools: "), "{footer}");
         }
-        assert_eq!(footer.contains("call current_turn"), gateway.tool_names().contains(&"current_turn"));
-        assert!(footer.contains("recorded=true") && footer.contains("if rejected"));
+        for tool in &tools {
+            assert!(gateway.tool_names().contains(tool));
+        }
+        if role == "worker:t" && kind == crate::config::WorkKind::Options {
+            assert!(!gateway.tool_names().contains(&"prepare_validation"), "{role}");
+        }
     }
+    let reminder = gateway.reminder(None, "t1").unwrap();
+    assert!(reminder.contains("is still open") && reminder.contains("recorded=true"), "{reminder}");
     gateway.set_role("orchestrator").unwrap();
-    let interview_footer = gateway.completion_footer(None, || Ok(true)).unwrap();
-    assert!(interview_footer.contains("ask_user"));
-    assert!(interview_footer.contains("submit_requirements"));
-    assert!(!interview_footer.contains("submit_plan"));
-    let planning_footer = gateway.completion_footer(None, || Ok(false)).unwrap();
-    assert!(planning_footer.contains("finish_turn"));
-    assert!(planning_footer.contains("ask_user"));
-    assert!(!planning_footer.contains("submit_plan"));
-    assert!(!planning_footer.contains("submit_requirements"));
+    gateway.set_tool_phase(true, false, false).unwrap();
+    let interview_footer = gateway.completion_footer(None, "t1").unwrap();
+    assert!(interview_footer.contains("`ask_user`"));
+    assert!(interview_footer.contains("`submit_requirements`"));
+    assert!(!interview_footer.contains("`submit_plan`"));
+    // The interview schema must not offer the fields the phase refuses, and
+    // the session action tools stay out until a session completed.
+    let interview = scoped_tool_list(&State {
+        role: "orchestrator".into(),
+        interviewing: true,
+        ..State::default()
+    });
+    let interview_finish = interview.iter().find(|entry| entry["name"] == "finish_turn").unwrap();
+    assert!(interview_finish["inputSchema"]["properties"]["addressed"].is_null());
+    assert!(interview_finish["inputSchema"]["properties"]["audit_response"].is_null());
+    let execution = scoped_tool_list(&State {
+        role: "orchestrator".into(),
+        ..State::default()
+    });
+    let execution_finish = execution.iter().find(|entry| entry["name"] == "finish_turn").unwrap();
+    assert!(execution_finish["inputSchema"]["properties"]["audit_response"].is_object());
+    let open = scoped_tool_list(&State {
+        role: "orchestrator".into(),
+        session_actions: true,
+        ..State::default()
+    });
+    assert!(!interview.iter().any(|entry| entry["name"] == "create_session_pr"));
+    assert!(!execution.iter().any(|entry| entry["name"] == "merge_session_with_main"));
+    assert!(open.iter().any(|entry| entry["name"] == "create_session_pr"));
+    assert!(open.iter().any(|entry| entry["name"] == "merge_session_with_main"));
+    gateway.set_role("planner").unwrap();
+    gateway.set_tool_phase(false, true, false).unwrap();
+    let revision_footer = gateway.completion_footer(None, "t1").unwrap();
+    assert!(!revision_footer.contains("`submit_plan`"), "{revision_footer}");
+    assert!(gateway.tool_names().contains(&"revise_plan"));
+    // A first draft refuses finish_turn until a submission is rejected, so
+    // the footer must not list it; the dispatch scope keeps it available.
+    gateway.set_tool_phase(false, false, true).unwrap();
+    let draft_footer = gateway.completion_footer(None, "t1").unwrap();
+    assert!(draft_footer.contains("`submit_plan`") && draft_footer.contains("`ask_user`"), "{draft_footer}");
+    assert!(!draft_footer.contains("`finish_turn`"), "{draft_footer}");
+    assert!(gateway.tool_names().contains(&"finish_turn"));
+}
+
+#[test]
+fn every_allowed_tool_is_dispatchable_by_gateway() {
+    let task: crate::lean::tasks::TaskContract = serde_json::from_value(json!({"id":"t","title":"Task","goal":"Report","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Verified"}]})).unwrap();
+    let mut options = task.clone();
+    options.kind = crate::config::WorkKind::Options;
+    for (role, contract, reports, images, interviewing, revision, session_actions) in [
+        ("orchestrator", None, false, false, false, false, false),
+        ("orchestrator", None, false, false, false, false, true),
+        ("orchestrator", None, false, false, true, false, false),
+        ("comment-orchestrator", None, false, false, true, false, false),
+        ("planner", None, false, false, false, false, false),
+        ("planner", None, false, false, false, true, false),
+        ("planning-research:fixture", None, false, false, false, false, false),
+        ("planning-research:fixture", None, true, true, false, false, false),
+        ("auditor", None, false, false, false, false, false),
+        ("plan-reviewer", None, false, false, false, false, false),
+        ("code-review:t1", None, false, false, false, false, false),
+        ("worker:t", Some(task.clone()), false, false, false, false, false),
+        ("worker:t", Some(options.clone()), false, false, false, false, false),
+        ("reviewer:t", Some(task), false, false, false, false, false),
+        ("unknown", None, false, false, false, false, false),
+    ] {
+        let state = State {
+            role: role.into(),
+            expected: Some("current".into()),
+            planning_reports: reports,
+            images,
+            interviewing,
+            planner_revision: revision,
+            session_actions,
+            contract,
+            ..State::default()
+        };
+        let allowed = crate::lean::mcp::tools::scoped_tools(&state);
+        assert!(!allowed.is_empty(), "{role}");
+        let shared = Shared {
+            token: "test".into(),
+            state: Mutex::new(state),
+            changed: Condvar::new(),
+        };
+        for name in allowed {
+            let call = json!({"name":name,"arguments":{"turn":"current"}});
+            if let Err(error) = dispatch(&shared, &call) {
+                let text = error.to_string();
+                // Every scoped tool must reach its handler, never the scope gate.
+                assert!(!text.contains("unknown tool"), "{role}: {name}: {text}");
+                assert!(!text.contains("unavailable for this role"), "{role}: {name}: {text}");
+            }
+        }
+    }
 }
 
 #[test]

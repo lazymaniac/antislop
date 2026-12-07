@@ -409,8 +409,9 @@ def finish(turn, text, thread, prompt):
 
 
 def turn_of(prompt):
-    # Earlier diagnostics in the conversation may quote a previous turn.
-    footer = prompt.rsplit("\n\n---\nWhen this turn is complete", 1)[-1]
+    # Earlier diagnostics in the conversation may quote a previous turn; the
+    # result footer is the text after the last "---" separator.
+    footer = prompt.rsplit("\n\n---\n", 1)[-1]
     match = re.search(r'turn = "([^"]+)"', footer)
     return match.group(1) if match else None
 
@@ -527,7 +528,7 @@ def main():
         buffer = b""
         turn = turn_of(pasted)
         dialog("turn", fd)
-        prompt = pasted.split("\n\n---\nWhen this turn is complete", 1)[0]
+        prompt = pasted.rsplit("\n\n---\n", 1)[0]
         with open(here + ".prompts", "a") as record:
             record.write(json.dumps({"turn": turn, "prompt": prompt}) + "\n")
         if turn is None:

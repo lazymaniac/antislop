@@ -698,7 +698,14 @@ fn a_failed_turn_blocks_nothing_and_its_question_is_asked_again() {
         .unwrap()
         .unwrap();
     assert_eq!(turn.status, TurnStatus::Failed);
-    assert!(turn.error.unwrap().contains("login required"));
+    assert!(
+        turn.error
+            .clone()
+            .unwrap_or_default()
+            .contains("login required"),
+        "actual error: {:?}",
+        turn.error
+    );
 
     core.send(&conversation.id, "now it works").unwrap();
     wait_idle(&core, &conversation.id);

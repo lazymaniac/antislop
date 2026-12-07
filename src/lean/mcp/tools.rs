@@ -18,7 +18,10 @@ pub(crate) fn allowed_tools(role: &str) -> Vec<&'static str> {
     if names.contains(&"current_turn") {
         names.push("read_turn_input");
     }
-    if names.contains(&"current_turn") && !role.starts_with("planning-") {
+    if names.contains(&"current_turn")
+        && !role.starts_with("planning-")
+        && !matches!(role, "orchestrator" | "comment-orchestrator" | "planner")
+    {
         names.extend([
             "prepare_validation",
             "complete_validation",
@@ -83,21 +86,72 @@ fn role_tools(role: &str) -> Vec<&'static str> {
 pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
     let role = &state.role;
     let mut names = allowed_tools(role);
+    // Only a provider that reads images and a conversation that retains one
+    // get the tool; the session capability flag covers every role.
+    names.retain(|name| *name != "get_images" || state.images);
     if role.starts_with("planning-") {
-        names.retain(|name| match *name {
-            "read_planning_result" => state.planning_reports,
-            "get_images" => state.planning_images,
-            _ => true,
-        });
+        names.retain(|name| *name != "read_planning_result" || state.planning_reports);
     }
-    if crate::lean::task_role(role).is_some_and(|(_, reviewer)| !reviewer)
+    if let Some((_, reviewer)) = crate::lean::task_role(role)
         && let Some(task) = &state.contract
     {
         names.retain(|name| {
             if task.kind == crate::config::WorkKind::Options {
+                // Options tasks work read-only and never run validation.
                 *name != "complete"
+                    && !matches!(
+                        *name,
+                        "prepare_validation"
+                            | "complete_validation"
+                            | "invalidate_validation"
+                            | "read_validations"
+                    )
             } else {
                 *name != "select"
+            }
+        });
+        if reviewer && task.planning_inputs.is_empty() {
+            names.retain(|name| *name != "read_planning_result");
+        }
+    }
+    if matches!(role.as_str(), "orchestrator" | "comment-orchestrator") {
+        if state.interviewing {
+            // The interview has no plan, tasks or approval dialogs yet.
+            names.retain(|name| {
+                !matches!(
+                    *name,
+                    "answer_agent"
+                        | "defer_to_user"
+                        | "decide_approval"
+                        | "retry_task"
+                        | "resume_task"
+                        | "request_replan"
+                        | "create_session_pr"
+                        | "merge_session_with_main"
+                        | "read_dependency_result"
+                        | "read_planning_result"
+                        | "read_plan_context"
+                        | "read_task_contract"
+                        | "read_audit"
+                        | "read_evidence"
+                )
+            });
+        } else {
+            names.retain(|name| *name != SUBMIT_REQUIREMENTS);
+        }
+        // The session action tools accept one state only: after a session
+        // completed with its branch preserved.
+        if !state.session_actions {
+            names.retain(|name| *name != "create_session_pr" && *name != "merge_session_with_main");
+        }
+    }
+    if role == "planner" {
+        // A running plan refuses a fresh draft; a draft refuses revisions.
+        names.retain(|name| {
+            if state.planner_revision {
+                *name != SUBMIT_PLAN
+            } else {
+                *name != "revise_plan" && *name != "preview_plan_revision"
             }
         });
     }
@@ -112,6 +166,26 @@ pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
             .as_str()
             .is_some_and(|name| names.contains(&name))
     });
+    if matches!(state.role.as_str(), "orchestrator" | "comment-orchestrator") && state.interviewing
+    {
+        // The interview has no plan report to answer and no comments to
+        // address; the schema must not offer the refused fields.
+        if let Some(finish) = list.iter_mut().find(|tool| tool["name"] == "finish_turn")
+            && let Some(properties) = finish["inputSchema"]["properties"].as_object_mut()
+        {
+            properties.remove("addressed");
+            properties.remove("audit_response");
+        }
+    }
+    if let Some(task) = &state.contract
+        && !task.change_kind.has_delivery()
+        && let Some(complete) = list.iter_mut().find(|tool| tool["name"] == "complete")
+        && let Some(required) = complete["inputSchema"]["required"].as_array_mut()
+    {
+        // A task without delivery never commits; its schema must not force
+        // the agent to pass an empty commit message.
+        required.retain(|entry| entry != "commit_message");
+    }
     if let Some(task) = &state.contract
         && let Some(review) = list.iter_mut().find(|tool| tool["name"] == "review")
     {
@@ -195,14 +269,25 @@ pub(crate) fn tool_list(role: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Read-only inspection tools default an omitted `turn` to the gate's active
+/// turn; the result tools keep the id required to avoid cross-turn races.
+pub(super) fn turn_defaults_to_active(name: &str) -> bool {
+    name.starts_with("read_") || name == "get_images"
+}
+
 fn tool_json(name: &str, role: &str, orchestrator: bool) -> Value {
-    let (description, fields, required) = tool_contract(name, role, orchestrator);
+    let (description, fields, mut required) = tool_contract(name, role, orchestrator);
+    if turn_defaults_to_active(name) {
+        required.retain(|entry| *entry != "turn");
+    }
     let mut properties = fields.as_object().unwrap().clone();
     if matches!(name, "complete" | "select") {
         properties.insert("evidence".into(),json!({"type":"array","maxItems":64,"items":{"type":"string"},"description":prompts::RESULT_EVIDENCE_DESCRIPTION}));
     }
     if name != "current_turn" {
-        let description = if allowed_tools(role).contains(&"current_turn") {
+        let description = if turn_defaults_to_active(name) {
+            prompts::ACTIVE_TURN_OPTIONAL_DESCRIPTION
+        } else if allowed_tools(role).contains(&"current_turn") {
             prompts::ACTIVE_TURN_WITH_RECOVERY_DESCRIPTION
         } else {
             prompts::ACTIVE_TURN_DESCRIPTION
@@ -249,8 +334,8 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
         ),
         "read_task_contract" => (
             prompts::TOOL_READ_TASK_CONTRACT.into(),
-            json!({"task":{"type":"string"},"cursor":{"type":"string"}}),
-            vec!["turn", "task"],
+            json!({"task":{"type":"string","description":"Task id to read; omit to read your own task."},"cursor":{"type":"string"}}),
+            vec!["turn"],
         ),
         "read_audit" => (
             prompts::TOOL_READ_AUDIT.into(),
