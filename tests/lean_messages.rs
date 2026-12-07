@@ -682,7 +682,7 @@ def dependency_report():
     );
     let source = source.replace(
         "if review:\n    answer = verdict(True)",
-        "if review:\n    stale = 'Task: Consumer\\n' in prompt and dependency_report() == 'new upstream result' and 'consumer used new result' not in prompt\n    answer = verdict(not stale)",
+        "if review:\n    stale = 'Task: Consumer (id: t2)' in prompt and dependency_report() == 'new upstream result' and 'consumer used new result' not in prompt\n    answer = verdict(not stale)",
     );
     std::fs::write(binary, source).unwrap();
     let conversation = run(&core, dir.path());
