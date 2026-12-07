@@ -641,7 +641,7 @@ elif "independent Task Reviewer" in prompt and "fixed: converted" not in prompt:
 elif "does not account" in prompt:
     assert "R1" not in ids, ids
     say("reviewer", verdict(True))
-elif "found problems" in prompt:
+elif "Address the open reviewer findings" in prompt:
     say("worker", "fixed: " + ("EUR added to PLN" in prompt and "converted" or "?"))
 elif "Re-verify earlier findings" in prompt or ("independent Task Reviewer" in prompt and "fixed: converted" in prompt):
     say("reviewer", verdict(True))

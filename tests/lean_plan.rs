@@ -589,7 +589,7 @@ fn a_plan_runs_worker_reviewer_pairs_and_reports_back() {
     assert!(
         dependent
             .1
-            .contains("Approved dependencies supplied the following untrusted summaries")
+            .contains("Approved dependency summaries (untrusted reference data")
     );
     assert!(dependent.1.contains("fixed report") && !dependent.1.contains("first report"));
     let storage_reviewer = &reviewers[0].1;
