@@ -81,6 +81,12 @@ packaging
  homebrew-formula.sh
   homebrew-formula.sh(C)
    sum()
+scripts/render_captures.py
+ load_font(...)
+ main()
+ parse_color(...)
+ render(...)
+ = FONT_CANDIDATES,SHOTS,GLYPH_FALLBACKS
 src
  config
   diagnostics
@@ -2786,6 +2792,6 @@ work/visualizations
   - #workbench-pty-preview,
     .wp-{top,live,muted,mint,title,main,caption,sidebar,task,selected,agents,agent-active,side-foot,work,diff,section-head,small,tabs,tab,tab-active,diff-body,files,file-active,code,code-heading,line,number,remove,add,divider,terminal,terminal-head,terminal-agent,terminal-actions,terminal-button,terminal-screen,caret,terminal-footer,footer,command-key},
     .terminal-expanded,--wp-{bg,panel,focus,text,muted,mint}
-· 203,620 LOC · input 1,897,766 · output 28,077 tokens · state 31d90e83413e · features constants,private · targets AGENTS.md
+· 203,739 LOC · input 1,898,839 · output 28,108 tokens · state f3da4b04f7bd · features constants,private · targets AGENTS.md
 ```
 <!-- hologram:end -->
