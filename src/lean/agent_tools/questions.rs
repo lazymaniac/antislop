@@ -157,7 +157,7 @@ impl Core {
         args: &Value,
     ) -> Result<Value> {
         if tool == "finish_turn" && role == PLANNER {
-            self.require_refused_plan(conversation, turn)?;
+            self.require_refused_plan(conversation, args)?;
         }
         let args = self.default_audit_ref(conversation, turn, role, args)?;
         let result = turn_result::tool_result(tool, &args)?;

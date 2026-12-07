@@ -85,9 +85,6 @@ pub(super) struct State {
     pub(super) handler: Option<Arc<Handler>>,
     pub(super) protocol_observer: Option<Arc<ProtocolObserver>>,
     pub(super) role: String,
-    /// The Planner's first draft has no refused submission yet, so the
-    /// runtime refuses `finish_turn` on it and the footer must not list it.
-    pub(super) planner_finish_refused: bool,
     /// A completed session with a preserved branch exists; the session
     /// action tools apply only from that state on.
     pub(super) session_actions: bool,
@@ -158,19 +155,12 @@ impl Gateway {
     /// (Pi prefixes every tool with its alias).
     fn result_tool_names(&self, pi_alias: Option<&str>) -> Result<Vec<String>> {
         let prefix = pi_alias.map_or_else(String::new, |alias| format!("mcp__{alias}__"));
-        let (names, planner_finish_refused, role) = {
+        let names = {
             let state = self.shared.state.lock().map_err(invalid)?;
-            (
-                super::tools::scoped_tools(&state),
-                state.planner_finish_refused,
-                state.role.clone(),
-            )
+            super::tools::scoped_tools(&state)
         };
         let results = names
             .iter()
-            // A first draft refuses finish_turn until a submission is
-            // rejected, so the footer must not advertise it.
-            .filter(|name| !(**name == TOOL && role == "planner" && planner_finish_refused))
             .filter(|name| is_terminal(name))
             .map(|name| {
                 format!(
@@ -266,22 +256,11 @@ impl Gateway {
 
     /// Records the workflow phase the role's session runs in, so the tool
     /// list and footer expose exactly the actions the runtime accepts.
-    pub(crate) fn set_tool_phase(
-        &self,
-        interviewing: bool,
-        planner_revision: bool,
-        planner_finish_refused: bool,
-    ) -> Result<()> {
+    pub(crate) fn set_tool_phase(&self, interviewing: bool, planner_revision: bool) -> Result<()> {
         let mut state = self.shared.state.lock().map_err(invalid)?;
         state.interviewing = interviewing;
         state.planner_revision = planner_revision;
-        state.planner_finish_refused = planner_finish_refused;
         Ok(())
-    }
-
-    /// The role the session runs; the footer's phase rules read it.
-    pub(crate) fn role(&self) -> Result<String> {
-        Ok(self.shared.state.lock().map_err(invalid)?.role.clone())
     }
 
     pub(crate) fn set_task_contract(

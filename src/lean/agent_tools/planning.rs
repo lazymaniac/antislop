@@ -29,6 +29,17 @@ fn prerequisites(kind: WorkKind) -> &'static [WorkKind] {
     }
 }
 
+/// The runtime runs the consultation DAG in waves; every wave's members may
+/// run in parallel because their prerequisites finished in earlier waves.
+fn planning_waves() -> [&'static [WorkKind]; 4] {
+    [
+        &[WorkKind::Research, WorkKind::Analysis],
+        &[WorkKind::Dependencies],
+        &[WorkKind::Architecture],
+        &[WorkKind::TestDesign],
+    ]
+}
+
 impl Core {
     pub(in crate::lean) fn planning_has_prerequisites(
         &self,
@@ -111,39 +122,136 @@ impl Core {
         self.request_planning_consultation(conversation, turn, args, None)
     }
 
-    pub(in crate::lean) fn collect_serial_planning_reports(
+    /// Runs the planning DAG before the Planner's turn in both modes: the
+    /// five consultations run in prerequisite waves (parallel outside
+    /// `single_agent`, serial inside), cached per `planning_basis` so a
+    /// correction reuses unchanged reports.
+    pub(in crate::lean) fn collect_planning_reports(
         self: &Arc<Self>,
         conversation: &str,
         upto: u64,
         cancel: &AtomicBool,
     ) -> Result<String> {
-        let mut reports = Vec::new();
-        for kind in planning_kinds() {
-            require(!cancel.load(Ordering::SeqCst), crate::lean::mcp::CANCELLED)?;
-            let result = self.request_planning_consultation(
-                conversation,
-                "",
-                &json!({
-                    "kind": kind,
-                    "refresh": true
-                }),
-                Some((upto, cancel)),
-            )?;
-            require(
-                result["state"] == "done",
-                &format!(
-                    "{} consultation is {}: {}",
-                    tasks::work_kind_name(kind),
-                    result["state"],
-                    result["error"].as_str().unwrap_or("no report was produced")
-                ),
-            )?;
-            reports.push(json!({"kind":kind,"reference":required_text(&result, "reference")?}));
+        let kinds: Vec<WorkKind> = planning_kinds().collect();
+        let mut collected: Vec<Option<Value>> = (0..kinds.len()).map(|_| None).collect();
+        if self.config_snapshot().policy.single_agent {
+            for (index, kind) in kinds.iter().enumerate() {
+                collected[index] =
+                    Some(self.collect_one_planning_report(conversation, *kind, upto, cancel)?);
+            }
+        } else {
+            for wave in planning_waves() {
+                let entries: Vec<(usize, WorkKind)> = wave
+                    .iter()
+                    .filter_map(|kind| {
+                        kinds
+                            .iter()
+                            .position(|k| k == kind)
+                            .map(|index| (index, *kind))
+                    })
+                    .collect();
+                if entries.len() < 2 {
+                    for (index, kind) in entries {
+                        collected[index] = Some(self.collect_one_planning_report(
+                            conversation,
+                            kind,
+                            upto,
+                            cancel,
+                        )?);
+                    }
+                    continue;
+                }
+                let core = self.clone();
+                let conversation = conversation.to_owned();
+                let mut wave_error: Option<Error> = None;
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = entries
+                        .iter()
+                        .map(|(index, kind)| {
+                            let core = core.clone();
+                            let conversation = conversation.clone();
+                            let index = *index;
+                            scope.spawn(move || {
+                                (
+                                    index,
+                                    core.collect_one_planning_report(
+                                        &conversation,
+                                        *kind,
+                                        upto,
+                                        cancel,
+                                    ),
+                                )
+                            })
+                        })
+                        .collect();
+                    for handle in handles {
+                        match handle.join() {
+                            Ok((index, Ok(entry))) => collected[index] = Some(entry),
+                            Ok((_, Err(error))) => {
+                                if wave_error.is_none() {
+                                    wave_error = Some(error);
+                                }
+                            }
+                            Err(_) => {
+                                if wave_error.is_none() {
+                                    wave_error = Some(Error::Invalid(
+                                        "planning consultation worker panicked".into(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                });
+                if let Some(error) = wave_error {
+                    return Err(error);
+                }
+            }
         }
+        let reports: Vec<Value> = collected
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                entry.ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "{} planning report was not collected",
+                        tasks::work_kind_name(kinds[index])
+                    ))
+                })
+            })
+            .collect::<Result<_>>()?;
         Ok(crate::lean::prompt_context::untrusted(
             prompts::PLANNING_REPORT_INDEX_LABEL,
             &crate::lean::prompt_context::markdown(&reports),
         ))
+    }
+
+    fn collect_one_planning_report(
+        self: &Arc<Self>,
+        conversation: &str,
+        kind: WorkKind,
+        upto: u64,
+        cancel: &AtomicBool,
+    ) -> Result<Value> {
+        require(!cancel.load(Ordering::SeqCst), crate::lean::mcp::CANCELLED)?;
+        let result = self.request_planning_consultation(
+            conversation,
+            "",
+            &json!({
+                "kind": kind,
+                "refresh": true
+            }),
+            Some((upto, cancel)),
+        )?;
+        require(
+            result["state"] == "done",
+            &format!(
+                "{} consultation is {}: {}",
+                tasks::work_kind_name(kind),
+                result["state"],
+                result["error"].as_str().unwrap_or("no report was produced")
+            ),
+        )?;
+        Ok(json!({"kind":kind,"reference":required_text(&result, "reference")?}))
     }
 
     fn request_planning_consultation(
@@ -536,11 +644,23 @@ mod tests {
 
     #[test]
     fn serial_planning_indexes_five_large_reports_and_reuses_them_for_corrections() {
-        let (_dir, core, conversation) = super::super::tests::core();
+        let directory = tempfile::tempdir().unwrap();
+        let mut config =
+            crate::config::Config::from_toml(include_str!("../../../examples/antislop.toml"))
+                .unwrap();
+        config.policy.single_agent = true;
+        let core = std::sync::Arc::new(
+            crate::lean::Core::open(&directory.path().join("state"), config).unwrap(),
+        );
+        let conversation = core
+            .store
+            .create_conversation(directory.path().to_str().unwrap())
+            .unwrap()
+            .id;
         let body = "Established fact e\u{301} 👩‍💻 and verification scenario.\n".repeat(700);
         let requests = prepared_with_report(&core, &conversation, &body);
         let collect = || {
-            core.collect_serial_planning_reports(&conversation, 0, &AtomicBool::new(false))
+            core.collect_planning_reports(&conversation, 0, &AtomicBool::new(false))
                 .unwrap()
         };
         let index = collect();
@@ -608,6 +728,53 @@ mod tests {
                 index.len()
             );
         }
+    }
+
+    #[test]
+    fn parallel_planning_collects_five_reports_in_wave_order_and_reuses_the_cache() {
+        let (_dir, core, conversation) = super::super::tests::core();
+        assert!(!core.config_snapshot().policy.single_agent);
+        let waves: Vec<Vec<WorkKind>> = planning_waves().iter().map(|wave| wave.to_vec()).collect();
+        assert_eq!(
+            waves,
+            vec![
+                vec![WorkKind::Research, WorkKind::Analysis],
+                vec![WorkKind::Dependencies],
+                vec![WorkKind::Architecture],
+                vec![WorkKind::TestDesign],
+            ]
+        );
+        let requests = prepared_with_report(&core, &conversation, "Parallel wave evidence.");
+        let index = core
+            .collect_planning_reports(&conversation, 0, &AtomicBool::new(false))
+            .unwrap();
+        let again = core
+            .collect_planning_reports(&conversation, 0, &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(
+            index, again,
+            "a repeated collect must reuse the cached reports"
+        );
+        let references: Vec<&str> = requests
+            .iter()
+            .map(|request| request["reference"].as_str().unwrap())
+            .collect();
+        let positions: Vec<usize> = references
+            .iter()
+            .map(|reference| index.find(reference).unwrap())
+            .collect();
+        // The index keeps the canonical kind order regardless of wave timing.
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(
+            core.store
+                .events_since(&conversation, 0, 100)
+                .unwrap()
+                .iter()
+                .filter(|event| event.kind == "planning_consultation")
+                .count(),
+            5,
+            "collecting twice must not schedule duplicate consultations"
+        );
     }
 
     #[test]
@@ -704,7 +871,7 @@ mod tests {
         core.require_planning_inputs(&conversation, &turn.id)
             .unwrap();
         let reports = core
-            .collect_serial_planning_reports(&conversation, 0, &AtomicBool::new(false))
+            .collect_planning_reports(&conversation, 0, &AtomicBool::new(false))
             .unwrap();
         for request in refreshed {
             assert!(reports.contains(request["reference"].as_str().unwrap()));

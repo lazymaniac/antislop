@@ -4,7 +4,6 @@ pub(crate) const PLAN_DECOMPOSITION: &str = prompts::PLAN_DECOMPOSITION;
 
 pub fn planner_instructions() -> String {
     [
-        prompts::PLANNER_ROLE,
         prompts::TARGET_IDENTITY,
         prompts::PLAN_FORMAT,
         PLAN_DECOMPOSITION,

@@ -406,13 +406,8 @@ impl Session {
             .find_workflow(&self.conversation)?
             .is_some_and(|workflow| workflow.interviewing());
         let planner_revision = core.revisions.view(&self.conversation).is_some();
-        // A first draft refuses finish_turn until a submission is rejected,
-        // so the footer must not advertise it on that phase.
-        let planner_finish_refused = self.gateway.role()?.as_str() == "planner"
-            && !planner_revision
-            && core.require_refused_plan(&self.conversation, turn).is_err();
         self.gateway
-            .set_tool_phase(interviewing, planner_revision, planner_finish_refused)?;
+            .set_tool_phase(interviewing, planner_revision)?;
         let session_actions: bool = core.store.db().query_row(
             "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
             rusqlite::params![self.conversation],

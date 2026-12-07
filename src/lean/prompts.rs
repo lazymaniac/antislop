@@ -116,22 +116,32 @@ pub(crate) const INTERVIEW_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n
     - Otherwise, use submit_requirements. Provide a short title and a Markdown scope with the goal, scope boundaries, constraints, decisions, assumptions, and observable acceptance criteria. Include edge and failure cases where they affect the outcome. Leave implementation and task breakdown to planning.\n";
 
 // core/orchestration/planner_turn/prompt.rs
-pub(crate) const PLANNER_CURRENT_SCOPE_GUIDANCE: &str =
-    "Use the complete current scope in the scope section below.";
-
 pub(crate) const PLANNING_REPORT_INDEX_LABEL: &str = "Completed planning report references";
-pub(crate) const PLANNER_READ_REPORTS: &str = "\nRead all five reports below with read_planning_result before drafting. Follow each cursor until complete=true.\n";
-pub(crate) const PLANNER_REREAD_REPORTS: &str = "\nUse read_planning_result to read new references in full and revisit retained reports affected by this correction. Preserve the other specialist decisions and references.\n";
+pub(crate) const PLANNER_READ_REPORTS: &str = "\nRead the supplied planning reports below with read_planning_result before drafting (follow each cursor until complete=true).\n";
+pub(crate) const PLANNER_REREAD_REPORTS: &str = "\nUse read_planning_result to read new report references in full and revisit retained reports affected by this correction. Preserve unaffected specialist decisions.\n";
 
-pub(crate) const PLANNER_PREPARATION_RULES: &str = "\nPREPARATION BEFORE DRAFTING: If there is no completed report index, call consult_planning for Research and Analysis, then Dependencies (Research), Architecture (Analysis and Dependencies), and Test Design (Analysis and Architecture). Page through read_planning_result until complete. Reuse reports across corrections and replans; refresh invalidated findings and their consumers. Make every task self-contained: put its relevant decisions, requirements, constraints, interfaces and verification scenarios in its goal and acceptance criteria, not merely references to planning reports. Optional planning_inputs are provenance for reviewers, not instructions for workers. Add specialist tasks only for distinct unresolved work or requested deliverables. List genuinely unresolved task-local choices in open_decisions, omitting the field when the implementation is decided. Map each acceptance criterion → observable scenario → test or fixture → first affected task → exact verification command. Assign affected callers, tests and fixtures to that first task or name its compatibility bridge and the task that closes any interim exception.\n";
+pub(crate) const PLANNER_READ_SOURCES: &str =
+    "Read any original source documents named in the scope.\n";
 
-pub(crate) const PLANNER_CAPABILITY_RULES: &str = "\nSubmit the complete draft with submit_plan and keep approved results by id. Correct reviewer findings and resubmit. List comments handled by the draft in addressed. Use ask_user for one decision only the user can make. Use finish_turn to answer a question about an existing draft or to report a concrete blocker and next step.\n";
+pub(crate) const PLANNER_FIRST_PLAN_CAPABILITIES: &str = "\nUse submit_plan when the draft covers the confirmed scope and every task can be carried out and verified. Use ask_user for one concrete decision only the user can make. If planning cannot proceed (for example, a missing or unavailable requested target), use finish_turn with the concrete blocker and what would unblock planning.\n";
+
+pub(crate) const PLANNER_DRAFT_CORRECTION_CAPABILITIES: &str = "\nSubmit the complete corrected draft with submit_plan. Keep unchanged approved results by id in keep (omit them from tasks). List only comments resolved by this draft in addressed. Use ask_user for one decision only the user can make. Use finish_turn to answer a question about an existing draft (leaving comments open) or to report a concrete blocker and next step.\n";
+
+pub(crate) const PLANNER_OPEN_DECISIONS_GUIDANCE: &str = "\nList genuinely unresolved task-local choices in open_decisions; omit the field when decided.\n";
 
 pub(crate) const PLANNER_COMMENT_INSTRUCTIONS: &str = "\nAddress the comments supplied for this turn by #id. Read the referenced plan with read_turn_input when the wording matters and use the current scope for changes. Include only comments handled by the submitted change in addressed. Written replies leave comments open for the user.\n";
 
 pub(crate) const PLANNER_REVIEWED_DRAFT: &str = "\nThe draft passed independent review. If asked how to proceed, direct the user to Accept after any open comments are resolved.\n";
 
-pub(crate) const PLANNER_REVISION_RULES: &str = "Submit a focused revision when the request or review findings require a change. Answer questions about the plan with finish_turn. Preserve selected rigor, requirements, unrelated tasks, approved results, and checkpoints. Read the affected contracts and sources. Keep the patch focused and give each changed requirement a verifiable criterion. Use revise_plan with the recorded base revision. Use preview_plan_revision to check uncertain graph changes. Set scope only when requirements change and include the entire proposed scope. Use replacements to retain unfinished checkpoints when a task is replaced. Use ask_user if a material decision is missing. Report the recorded tool status with finish_turn. A reviewed scope change waits for user acceptance.";
+pub(crate) const PLANNER_REVISION_RULES: &str = "Revise the accepted plan through revise_plan when the request, comments, or review findings require a change; do not edit project files.\n\n\
+    Preserve the selected rigor, unrelated tasks, approved results, and checkpoints. Read affected contracts and sources before patching.\n\
+    - Keep patches minimal and apply the same decomposition rules when adding or splitting tasks: small independently verifiable units, shared contracts ordered first, self-contained goals, practical verification per criterion.\n\
+    - Use preview_plan_revision when graph or dependency effects are uncertain.\n\
+    - Use replacements to retain an unfinished task's checkpoint under a fresh id; use retire to remove obsolete tasks; use finding_actions to supersede or transfer an invalid finding.\n\
+    - Set scope only when requirements change, supplying the complete proposed scope (a reviewed scope change waits for user acceptance).\n\
+    - Include only comments handled by the revision in addressed.\n\
+    - Use ask_user for one material decision only the user can make.\n\
+    - Answer questions about the plan, report the recorded revise_plan status, or report a concrete blocker with finish_turn.";
 
 // core/orchestration/prompt_helpers.rs
 pub(crate) const CURRENT_BLOCKERS_LABEL: &str = "Current blockers";
@@ -311,6 +321,11 @@ pub(crate) const TOOL_FINISH_TURN_TEXT: &str = "Your answer, in Markdown";
 pub(crate) const PLANNER_BLOCKER_DESCRIPTION: &str =
     "What blocks the plan and what would unblock it, in Markdown";
 
+pub(crate) const PLANNER_FINISH_BLOCKER: &str = "True when planning cannot proceed; required with resume_condition when no plan draft exists yet";
+
+pub(crate) const PLANNER_FINISH_RESUME_CONDITION: &str =
+    "The concrete prerequisite that would unblock planning, and who can supply it";
+
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_MARKDOWN: &str = "The summary in Markdown";
 
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_TITLE: &str =
@@ -391,7 +406,7 @@ pub(crate) const USER_SELECTED_TEAM_POLICY: &str = "The user explicitly selected
 
 pub(crate) const LEGACY_TEAM_POLICY: &str = "This legacy team has an unverified origin. Preserve it; do not replace it without a new explicit user selection.";
 
-pub(crate) const PRESERVE_TEAM_POLICY: &str = "The orchestrator already selected this rigor team. Preserve it across plan changes; only an explicit user selection may change it. Review within its gates; do not require agents from another rigor team.";
+pub(crate) const PRESERVE_TEAM_POLICY: &str = "This rigor team was already selected for this conversation. Preserve it across plan changes; only an explicit user selection may change it.";
 
 pub(crate) const TEAM_POLICY_HEADING: &str = "\n\nTrusted team policy: ";
 
@@ -505,7 +520,7 @@ pub(crate) const FEATURE_DELIVERY_TITLE: &str = "Feature Delivery";
 pub(crate) const FEATURE_DELIVERY_FOCUS: &str =
     "Reconcile requirements, actual results, evidence, usage and limitations after integration";
 
-pub(crate) const FEATURE_PLANNING_RULES: &str = "\nFeature: final Delivery depends on integration-gate and all remaining deliverable producers. Keep focused tests with their writer.\n";
+pub(crate) const FEATURE_PLANNING_RULES: &str = "\nFeature rigor: for code changes, add a final Delivery task (kind=delivery, change_kind=none) depending on integration-gate and all remaining deliverable producers.\n";
 
 // tasks/messages.rs
 
@@ -522,15 +537,25 @@ pub(crate) const TRANSFERRED_PROOF_WORKER: &str =
 
 pub(crate) const REQUIRED_PLANNING_REPORTS: &str = "Required planning reports: call read_planning_result with each exact reference and follow its cursor.\n";
 
-pub(crate) const TARGET_IDENTITY: &str = "Distinguish the task target from incidental runtime allocation identity. Preserve a commit, range, branch, baseline, dataset version or source explicitly requested by the user in the task contract and acceptance criteria. Review and measure that target; never substitute the current checkout silently. If the requested target is unavailable, ask the orchestrator with the concrete failure. Do not require matching historical allocation paths, snapshot adoption, a clean tree or provenance receipts merely to perform ordinary work. Historical allocation references are context, not execution gates; agents inspect their actual allocated files and preserve user changes. Do not invent identity attestations or external handoff-proof tasks.";
+pub(crate) const TARGET_IDENTITY: &str = "Preserve any explicitly requested target (commit, range, branch, baseline, dataset, or source) in task contracts and acceptance criteria; never substitute the current checkout silently. If the requested target is unavailable, ask the user with ask_user or report the blocker with finish_turn. Historical allocation paths are context, not execution gates; do not invent provenance receipts or handoff-proof tasks.";
 
-pub(crate) const PLAN_DECOMPOSITION: &str = "TASK DECOMPOSITION: Give each cohesive, independently checkable result an owner, concrete acceptance criteria and focused tests. Inspect real interfaces; order shared-contract changes and depend only on actual producers. Separate independent consumers when they can be verified separately. Selected rigor controls quality policy, and runtime-generated options and gates do not count as decomposition. Keep a cohesive small change together. Map cross-component checks to an owner and preserve approved results and checkpoints.";
+pub(crate) const PLAN_DECOMPOSITION: &str = "TASK DECOMPOSITION:\n\
+    - Split the work into small, cohesive tasks that one worker can implement and verify in a single focused pass.\n\
+    - Split along real boundaries: separate a shared contract/schema/storage producer from independent consumers, and separate distinct behaviors or deliverables that can be verified independently.\n\
+    - Keep a cohesive small change together. Do not create artificial micro-tasks for a single function or split focused tests into a separate task from their writer.\n\
+    - Order shared-contract changes first. Assign affected callers, tests, and fixtures to that first task, or name the compatibility bridge and the follow-up task that removes it.\n\
+    - Add depends_on only when a task actually needs another task's code, artifact, or report. Runtime-generated Options and quality gates do not count as decomposition.\n\
+    - Make every task self-contained: put the relevant decisions, constraints, interfaces, file paths, and acceptance criteria in the task itself, never \"see planning report\". Optional planning_inputs are provenance for reviewers only.";
 
-pub(crate) const PLAN_FORMAT: &str = "Set change_kind=none for MCP reports, artifact for declared outputs, or code for project code, tests and configuration. Use delivery=untracked when the user requests an artifact without a commit. Put only owned behavior and checkable criteria in each contract. Keep the summary concise and in the user’s language.";
+pub(crate) const PLAN_FORMAT: &str = concat!(
+    "VERIFICATION & CONTRACTS:\n",
+    "- Give each acceptance criterion a practical verification method matching change_kind:\n",
+    "  - code: observable scenario, focused test or fixture owned by the writer, and an exact command when known and useful.\n",
+    "  - artifact or none: concrete evidence (checked sources, paths/symbols, required sections/invariants, or read-only check output).\n",
+    "- Set change_kind=none for MCP reports, artifact for declared outputs (delivery=untracked if requested without a commit), or code for project code, tests, and config. Keep summaries concise and in the user's language."
+);
 
-pub(crate) const PLANNER_ROLE: &str = "You are the planner. Draft a complete plan from the confirmed scope. Plan through submit_plan or revise_plan. Do not edit project files.";
-
-pub(crate) const TEAM_NOTE: &str = "Only the user can change a selected team. If no team is selected, choose the smallest suitable one and give a reason:\n{TEAMS}";
+pub(crate) const TEAM_NOTE: &str = "No rigor team is selected yet (default: feature). Choose the smallest suitable team and give a reason in team_reason:\n{TEAMS}\nIf you choose `feature` for code changes, add a final Delivery task depending on integration-gate and all remaining deliverable producers. Runtime generates Options and enabled gates; do not author them.";
 
 // tasks/prompts/plan_review.rs
 pub(crate) const REQUEST_LABEL: &str = "Request";
@@ -634,9 +659,9 @@ pub(crate) const WORKER_BLOCKER_RULES: &str = "Use report_blocker if a concrete 
 pub(crate) const CODE_REVIEW_REVIEWER_SUMMARY: &str =
     "Code review: independently validate findings and report scope, verdict, evidence and limits.";
 
-pub(crate) const CODE_REVIEW_PLANNING_RULES: &str = "\nSelected rigor: `code-review`. Plan a read-only review of the exact target derived from the user's request. Use an explicitly named commit/range, files, symbols or component when provided; use the current working-tree diff only when the request clearly asks to review current/uncommitted changes; use repository-wide scope only when explicitly requested. If no target or diff can be inferred, do not guess or submit a plan: finish_turn with the missing scope and ask the orchestrator to clarify it with the user. Plan only report-only review and validation tasks with change_kind=none. Every task must inspect the same declared target, must not modify/create/delete project files, and must not repair findings. Do not add implementation, refactoring, options, artifact/report-writing, quality-gate, or code-changing tasks. The final report task, if any, must depend on all review and validation tasks. Require results to state reviewed scope, overall verdict, prioritized confirmed findings (severity, path and line, trigger, impact, evidence, remediation), unresolved questions, commands/checks with actual outcomes, limitations and coverage gaps. No confirmed findings is a valid outcome.";
+pub(crate) const CODE_REVIEW_PLANNING_RULES: &str = "\nSelected rigor: `code-review`. Plan a read-only review of the exact target from the user's request (named commit/range, files, symbols, or component; current working-tree diff only if explicitly requested; repository-wide only if explicitly requested). If no target can be inferred, do not submit a plan: use ask_user to clarify the target or finish_turn to report the missing scope. Plan only report-only review/validation tasks with change_kind=none inspecting that same target; forbid edits and repairs; do not add implementation, refactoring, options, artifact, or quality-gate tasks. Any final synthesis task must depend on all review and validation tasks. Require reviewed scope, verdict, prioritized confirmed findings (severity, path/line, trigger, impact, evidence, remediation), unresolved questions, checks run, limitations, and coverage gaps. No confirmed findings is a valid outcome.";
 
-pub(crate) const NO_QUALITY_GATES_PLANNING_RULES: &str = "\nSelected rigor: `no-quality-gates`. Plan the requested code and artifact work as ordinary tasks with meaningful acceptance criteria and real dependency edges. Do not add quality-gate tasks or options tasks; the selected rigor defines this behavior. The runtime adds one final integration task after all code-producing tasks and integrates their accepted results on the branch. Do not add another integration task or a final quality audit. Task-local acceptance and any explicitly requested validation remain ordinary planned work.";
+pub(crate) const NO_QUALITY_GATES_PLANNING_RULES: &str = "\nSelected rigor: `no-quality-gates`. Plan requested code and artifact work as ordinary tasks with real dependencies. Do not add options, quality-gate, integration, or final audit tasks; the runtime adds one final integration task after all code producers.";
 
 pub(crate) const TEAM_NO_GATES: &str = "no gates";
 
@@ -717,11 +742,11 @@ macro_rules! template {
     (SESSION_PHASE) => { "\nSESSION PHASE: {}. {}\n" };
     // core/orchestration/planner_turn/prompt.rs
     (PLANNER_REVISION_ASSIGNMENT) => { "You are the Planner. Answer in the user’s language.\n\n{rules}\nSelected rigor: {rigor}.\n\n{plan}\n{scope}\n\n{messages}" };
-    (PLANNER_INTRODUCTION) => { "Project checkout: {}.\n" };
-    (PLANNER_SESSION_PHASE) => { "\nSESSION PHASE: planning. Scope:\n{}\n" };
+    (PLANNER_FIRST_PLAN_INTRODUCTION) => { "You are the planner. Project checkout: {}.\nDraft the first plan for the confirmed scope. Plan through submit_plan; do not edit project files." };
+    (PLANNER_DRAFT_CORRECTION_INTRODUCTION) => { "You are the planner. Project checkout: {}.\nCorrect or replace the current plan draft for the confirmed scope. Plan through submit_plan; do not edit project files." };
     (PLANNER_TEAM_POLICY) => { "\n- team: {}\n- generated_gate_ids: {}\n- generated_options: {}" };
     (PLANNER_EFFECTIVE_POLICY) => { "\nSelected team policy:{policy}\nDepend only on enabled runtime gates and actual producers. The runtime generates Options and enabled gates.\n" };
-    (PLANNER_REPLACEMENT_PLAN) => { "\n\nThe plan to replace or correct has this task index (read_task_contract for full contracts and read_plan_context for scope); the replan reason or reviewer findings are above:\n{contracts}\nSubmit the complete replacement plan, not a patch; the runtime reviews it like any new plan.\n" };
+    (PLANNER_REPLACEMENT_PLAN) => { "\n\nCurrent draft task index (use read_task_contract for full contracts):\n{contracts}\nSubmit the complete corrected plan with submit_plan (not a patch).\n" };
     // core/orchestration/prompt_helpers.rs
     (BLOCKED_REPORT) => { "Tasks need coordination: {blocked}" };
     (STOPPED_REPORT) => { "Tasks need coordination while the rest of the plan keeps running: {stopped}" };
@@ -733,7 +758,7 @@ macro_rules! template {
     (USER_MESSAGE) => { "[user]\n{}" };
     // core/plan/kept_tasks.rs
     (KEPT_TASK_ENTRY) => { "- {} ({}{}): {}" };
-    (KEEPABLE_TASKS) => { "\n\nThese tasks of the plan that ran are approved:\n{}\nTo keep one's accepted result, list its id in `keep` of submit_plan and leave it out of `tasks`: its approved contract stays as it is, it does not run again and its dependents receive its summary. A redeclared task retains existing work and is reassessed before any executor continuation. Use revise_plan.replacements to replace an unfinished task with a fresh id while retaining its checkpoint. Never repeat integrated work from scratch. A kept task's dependencies must be kept or planned too. Options tasks and quality gates are generated by the runtime: they cannot be kept directly; their contracts are regenerated from their owners and retained results are reassessed when inputs change; do not request fresh execution of unchanged approved work.\n" };
+    (KEEPABLE_TASKS) => { "\n\nApproved tasks from the previous plan:\n{}\nTo keep an approved result unchanged, list its id in submit_plan.keep and omit it from tasks (its dependencies must also be kept or planned). Redeclaring a task retains its work for reassessment. Runtime-generated Options and quality gates cannot be listed in keep; they follow their owners automatically.\n" };
     // core/plan/report.rs
     (PLAN_REPORT) => { "# Code review results\n\nReviewed scope and candidate reports:\n{results}" };
     (PLAN_AUDIT_RESULT) => { "\n## Independent audit\nVerdict: {}. Auditor report and findings: read_audit audit_ref=audit:{audit_ref}.\n" };
@@ -744,8 +769,8 @@ macro_rules! template {
     (UNAPPROVED_TASK_RESULT) => { "task ended as {} without approval" };
     (APPROVED_WORKTREE_UNFINISHED_TASK) => { "the reviewer approved this task's worktree, but the task ended as {}" };
     // core/plan/revision.rs
-    (FEATURE_UPGRADE_REVISION) => { "The user selected feature rigor: {reason}. Upgrade the accepted plan {} with revise_plan, adding missing final delivery and quality-check dependencies for remaining work; reuse established preparation findings. Preserve approved work and checkpoints. Include scope only if requirements change." };
-    (FEATURE_UPGRADE_REPLAN) => { "Upgrade to the full feature pipeline: {reason}. Preserve approved work and checkpoints; reuse retained preparation and add the missing final delivery and quality-check dependencies." };
+    (FEATURE_UPGRADE_REVISION) => { "The user selected `feature` rigor: {reason}. Upgrade accepted plan {} with revise_plan: preserve approved work and checkpoints, reuse planning reports, and add the final Delivery task depending on integration-gate and remaining deliverable producers. Set scope only if requirements change." };
+    (FEATURE_UPGRADE_REPLAN) => { "The user selected `feature` rigor: {reason}. Submit the updated plan with submit_plan: keep approved results, reuse retained planning reports, and add the final Delivery task depending on integration-gate and all remaining deliverable producers." };
     // core/plan/revision/review.rs
     (REVISION_CHECKPOINT_CONTEXT) => { "{}\nRuntime checkpoint bindings (metadata, not acceptance criteria): {}. An empty new_transfers list does not remove existing_checkpoints. Ordinary contract edits preserve existing reports/base/result and request reassessment; do not demand a duplicate transfer or new recovery stage for code already attached to a task. Successors must assess retained code against their own goals before approval and integration. No source approval is inherited." };
     (REVISION_COORDINATING_CONTEXT) => { "{reason}\nPreserved coordinating tasks (authoritative runtime metadata, not acceptance criteria): {}. The scheduler only launches queued or skipped tasks; coordinating is a persisted scheduler-enforced hold even when deferred=false. An unaffected task keeps its status and input generation when this revision adds independent work. Approved options are already complete, not automatically runnable. Adding permitted read-only analysis does not release a preserved coordinating writer. Do not require deferred/release edits solely to restate this existing hold: those edits change the scoped contract and inputs. A trusted user/operator may recover the same task only after its concrete resume condition is fulfilled; the orchestrator retry_task tool cannot recover coordinating tasks. This metadata grants no permission and approves no work." };
@@ -810,9 +835,10 @@ macro_rules! template {
     (PLAN_REVIEW_FOLLOWUP) => { "{}The new plan:\n{}\n\n{GENERATED_NODES}Check it again. {}{}" };
     (NEW_USER_MESSAGES) => { "The user wrote since:\n<<<\n{}\n>>>\n\n" };
     (PLAN_REVISION_REVIEW_PROMPT) => { "{head}\nComplete candidate task IDs: {}\nEarlier contracts are comparison history. Review changed dependencies, deliberate holds and retained requirements under the selected team. Preserve approved results and checkpoints; changed obligations are reassessed before more work runs. Reason: {reason}.\nEarlier contracts of changed or removed tasks:\n{}\nApproved tasks kept: {}. Approved tasks being reassessed: {}." };
-    (PLAN_REJECTED) => { "The plan reviewer sent the plan back before the user saw it:\n{}\n\n\
-         Submit the complete corrected plan. If a finding cannot be resolved within \
-         the agreed requirements, report the blocker with finish_turn for the orchestrator." };
+    (PLAN_REJECTED) => { "The plan reviewer sent the draft back before the user saw it:\n{}\n\n\
+         Submit the complete corrected plan with submit_plan. If a finding requires a user \
+         decision, use ask_user; if it cannot be resolved within the confirmed scope, report \
+         the concrete blocker and next step with finish_turn." };
     (AUDIT_PROMPT) => { "You audit whether the user's request was fully delivered. The project \
          is your current working directory: {project}. Read the files yourself \
          to check what the results claim to verify the plan. {OUTSIDE} {READ_ONLY_REVIEW} {REVIEW_RULES}\n\n\

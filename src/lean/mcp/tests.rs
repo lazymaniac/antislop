@@ -294,7 +294,7 @@ mod role_tests {
         assert!(merge["description"].as_str().unwrap().contains("session_action_result"));
         assert_eq!(
             allowed_tools("planner"),
-            vec!["submit_plan", "ask_user", "revise_plan", "preview_plan_revision", "consult_planning", "read_dependency_result", "read_planning_result", "read_plan_context", "read_audit", "finish_turn", "get_images", "read_evidence", "current_turn", "read_task_contract", "inspect_plan_witness", "read_turn_input"]
+            vec!["submit_plan", "ask_user", "revise_plan", "preview_plan_revision", "read_dependency_result", "read_planning_result", "read_plan_context", "read_audit", "finish_turn", "get_images", "read_evidence", "current_turn", "read_task_contract", "inspect_plan_witness", "read_turn_input"]
         );
         for reviewer in ["auditor", "plan-reviewer", "code-review:t1"] {
             let mut expected = if reviewer == "auditor" {
@@ -603,7 +603,7 @@ fn result_footer_matches_the_gateway_tool_scope() {
         task.kind = kind;
         gateway.set_role(role).unwrap();
         gateway.set_task_contract(task.clone()).unwrap();
-        gateway.set_tool_phase(false, false, false).unwrap();
+        gateway.set_tool_phase(false, false).unwrap();
         let footer = gateway.completion_footer(None, "t1").unwrap();
         // The footer carries the open turn, never stale-turn or input-reader noise.
         assert!(footer.contains("turn = \"t1\""), "{footer}");
@@ -635,7 +635,7 @@ fn result_footer_matches_the_gateway_tool_scope() {
     let reminder = gateway.reminder(None, "t1").unwrap();
     assert!(reminder.contains("is still open") && reminder.contains("recorded=true"), "{reminder}");
     gateway.set_role("orchestrator").unwrap();
-    gateway.set_tool_phase(true, false, false).unwrap();
+    gateway.set_tool_phase(true, false).unwrap();
     let interview_footer = gateway.completion_footer(None, "t1").unwrap();
     assert!(interview_footer.contains("`ask_user`"));
     assert!(interview_footer.contains("`submit_requirements`"));
@@ -666,17 +666,25 @@ fn result_footer_matches_the_gateway_tool_scope() {
     assert!(open.iter().any(|entry| entry["name"] == "create_session_pr"));
     assert!(open.iter().any(|entry| entry["name"] == "merge_session_with_main"));
     gateway.set_role("planner").unwrap();
-    gateway.set_tool_phase(false, true, false).unwrap();
+    gateway.set_tool_phase(false, true).unwrap();
     let revision_footer = gateway.completion_footer(None, "t1").unwrap();
     assert!(!revision_footer.contains("`submit_plan`"), "{revision_footer}");
     assert!(gateway.tool_names().contains(&"revise_plan"));
-    // A first draft refuses finish_turn until a submission is rejected, so
-    // the footer must not list it; the dispatch scope keeps it available.
-    gateway.set_tool_phase(false, false, true).unwrap();
+    // The first draft keeps finish_turn in the footer and the dispatch scope;
+    // the runtime accepts it there only with a real blocker.
+    gateway.set_tool_phase(false, false).unwrap();
     let draft_footer = gateway.completion_footer(None, "t1").unwrap();
     assert!(draft_footer.contains("`submit_plan`") && draft_footer.contains("`ask_user`"), "{draft_footer}");
-    assert!(!draft_footer.contains("`finish_turn`"), "{draft_footer}");
+    assert!(draft_footer.contains("`finish_turn`"), "{draft_footer}");
     assert!(gateway.tool_names().contains(&"finish_turn"));
+    let draft_finish = scoped_tool_list(&State {
+        role: "planner".into(),
+        ..State::default()
+    });
+    let finish = draft_finish.iter().find(|entry| entry["name"] == "finish_turn").unwrap();
+    assert!(finish["inputSchema"]["properties"]["blocker"].is_object());
+    assert!(finish["inputSchema"]["properties"]["resume_condition"].is_object());
+    assert!(!draft_finish.iter().any(|entry| entry["name"] == "consult_planning"));
 }
 
 #[test]

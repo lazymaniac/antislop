@@ -1762,7 +1762,7 @@ mod tests {
                 .messages_by(&conversation, REPLAN, 0)
                 .unwrap()
                 .iter()
-                .any(|message| message.text.contains("Upgrade the accepted plan")
+                .any(|message| message.text.contains("Upgrade accepted plan")
                     && message.text.contains("revise_plan"))
         );
         assert!(

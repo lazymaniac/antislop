@@ -43,7 +43,6 @@ fn role_tools(role: &str) -> Vec<&'static str> {
             ASK_USER,
             "revise_plan",
             "preview_plan_revision",
-            "consult_planning",
             "read_dependency_result",
             "read_planning_result",
             "read_plan_context",
@@ -410,7 +409,7 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
         ),
         "finish_turn" if role == "planner" => (
             format!(prompts::template!(PLANNER_FINISH_TURN), RETRY = RETRY),
-            json!({"text":{"type":"string","description":prompts::PLANNER_BLOCKER_DESCRIPTION},"addressed":schema::addressed()}),
+            json!({"text":{"type":"string","description":prompts::PLANNER_BLOCKER_DESCRIPTION},"addressed":schema::addressed(),"blocker":{"type":"boolean","description":prompts::PLANNER_FINISH_BLOCKER},"resume_condition":{"type":"string","description":prompts::PLANNER_FINISH_RESUME_CONDITION}}),
             vec!["turn", "text"],
         ),
         "finish_turn" => (
