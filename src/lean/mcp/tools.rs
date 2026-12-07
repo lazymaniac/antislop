@@ -67,6 +67,15 @@ fn role_tools(role: &str) -> Vec<&'static str> {
         _ if role.starts_with("planning-") => {
             vec![TOOL, "current_turn", "read_planning_result", "get_images"]
         }
+        _ if role.starts_with("code-review:") => vec![
+            REVIEW,
+            "get_images",
+            "read_dependency_result",
+            "read_evidence",
+            "current_turn",
+            "read_plan_context",
+            "read_task_contract",
+        ],
         _ if plain_reviewer(role) => vec![
             REVIEW,
             "get_images",

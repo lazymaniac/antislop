@@ -340,8 +340,8 @@ import json, os, sys
 prompt = sys.argv[-1]
 here = os.path.dirname(sys.argv[0])
 dag_plan = os.path.exists(os.path.join(here, 'dag-plan'))
-if 'You review' in prompt or 'You audit' in prompt or 'Review:' in prompt:
-    if dag_plan and 'You review' in prompt and os.path.exists(os.path.join(here, 'fail-manual-review')):
+if 'independent Task Reviewer' in prompt or 'You audit' in prompt or 'Review:' in prompt:
+    if dag_plan and 'independent Task Reviewer' in prompt and os.path.exists(os.path.join(here, 'fail-manual-review')):
         os.remove(os.path.join(here, 'fail-manual-review'))
         print('fixture raw reviewer failure: deterministic stop after structured worker result', file=sys.stderr)
         sys.exit(18)

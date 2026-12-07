@@ -217,7 +217,9 @@ fn execute_code_review(core: &Core, work: &CodeReview) -> std::result::Result<Ve
 
 fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
     TurnSetup {
-        session_policy: SessionPolicy::Role,
+        // Q1 (p8): every user-requested review starts a fresh independent
+        // session instead of resuming the role session.
+        session_policy: SessionPolicy::Independent,
         conversation: &work.conversation,
         plan_id: Some(work.plan.clone()),
         role: format!("{CODE_REVIEW}:{}", work.task_id),

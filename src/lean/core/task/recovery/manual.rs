@@ -119,6 +119,19 @@ fn run_reviewer(
 ) -> Result<Verdict> {
     let (setup, project) = reviewer_setup(core, work, snapshot)?;
     let upstream = core.upstream(&work.task.plan_id, &work.spec)?;
+    let context = format!(
+        crate::lean::prompts::template!(MANUAL_SNAPSHOT_REVIEW_CONTEXT),
+        base = work.task.base.as_deref().unwrap_or_default(),
+        snapshot = snapshot
+    );
+    let upstream = if upstream.is_empty() {
+        context
+    } else {
+        format!("{upstream}\n{context}")
+    };
+    // The manual snapshot review answers the user's check comments too, the
+    // same untrusted inputs block as the normal task review path.
+    let comments = core.check_comments(&work.req.conversation, &work.task.plan_id, &work.spec.id);
     let cancel = work.cancel.clone();
     let answer = core.turn(setup, &cancel, |session, inputs| {
         let fresh = session.introduce();
@@ -129,6 +142,7 @@ fn run_reviewer(
             changes,
             fresh,
             &upstream,
+            &comments,
             inputs,
         )
     })?;
@@ -579,6 +593,7 @@ fn snapshot_lookup_batches<'a>(
     batches
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reviewer_prompt(
     project: &str,
     spec: &TaskContract,
@@ -586,6 +601,7 @@ fn reviewer_prompt(
     changes: &str,
     fresh: bool,
     upstream: &str,
+    check_comments: &str,
     inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
 ) -> String {
     tasks::reviewer_result_prompt(
@@ -596,6 +612,7 @@ fn reviewer_prompt(
         fresh,
         upstream,
         &[],
+        check_comments,
         inputs,
     )
 }

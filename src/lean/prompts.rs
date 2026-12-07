@@ -57,7 +57,8 @@ pub(crate) const VALIDATION_INDEX_LABEL: &str = "Validation index";
 
 pub(crate) const INBOX_LABEL: &str = "Inbox";
 
-pub(crate) const EARLIER_FINDINGS_HEADING: &str = "Your earlier findings that sent this task back:";
+pub(crate) const EARLIER_FINDINGS_HEADING: &str =
+    "Earlier blocking findings from the previous round:";
 
 pub(crate) const ASSIGNMENT_LABEL: &str = "Assignment";
 
@@ -628,13 +629,16 @@ pub(crate) const REVIEW_FORMAT: &str = "End with review: your report and the fin
 
 pub(crate) const READ_ONLY_REVIEW: &str = "Review only: do not modify, create, delete or commit project files, or repair the reviewed result. Read files, inspect diffs and run checks that preserve the reviewed source. Report repairs for the worker; preserve user changes.";
 
-pub(crate) const PROJECT_RULES: &str = "Follow applicable repository instructions and the user's current request. Runtime state and evidence belong in the durable runtime directory. Historical allocation hashes, branches and paths are context, not prerequisites. Preserve and inspect an explicit user-selected review commit, range, branch, baseline or source; never silently substitute another target. Inspect the actual checkout and report concrete observations. Ask about inputs only when actually unavailable or unusable.";
-
 pub(crate) const OUTSIDE: &str = "Inspect the project and any supporting files needed to verify the task. Preserve user files and the independence of the review.";
 
 pub(crate) const REVIEW_RULES: &str = "Review independently against actual files, diffs and evidence. Verify earlier fixes and every criterion and qualifier. Trace real call paths to observable success, failure, cancellation and retry. List all measured violations of an assigned bound. For a reproducible behavior defect attach reproduction with a stable scenario name and failing validation receipt. Keep it open until the same sequence produces a passing validation on the reviewed tree. New in-scope defects keep their actual severity. A finding needs a concrete defect or evidence gap, not an allocation or receipt mismatch.";
 
-pub(crate) const COVERAGE_FORMAT: &str = "Give a status and note for every listed check. Keep low findings separate from failed checks. Use blocked for missing evidence or denied commands, and n/a only with a task-specific reason. Cite fixes by finding id in resolved.";
+/// Task-reviewer rules matching `schema::review()` (`reproduction`,
+/// `carry_findings`, `resolution_evidence`). `REVIEW_RULES` above stays for
+/// the P26 auditor's `schema::plain_review()` until its own proposal.
+pub(crate) const TASK_REVIEW_RULES: &str = "Inspect actual files, diffs, and evidence independently; the worker's report is not proof. Verify every obligation, qualifier, and earlier fix. Trace real call paths through success, failure, cancellation, and retry. List all measured violations of any assigned bound. For a reproducible behavior defect, attach `reproduction` (`scenario` + failing validation ID on this tree); keep it open until the same scenario has a newer passing validation on this tree. Keep new in-scope defects at their actual severity. Report only concrete defects or evidence gaps, not allocation or receipt mismatches.";
+
+pub(crate) const COVERAGE_FORMAT: &str = "Provide `status` (`ok`, `issue`, `blocked`, `n/a`) and evidence `note` for every listed check (plus `validation` where required). Runtime approves only when every check is `ok` or `n/a` and no finding is `critical`, `high`, or `medium`. Keep `low` findings separate from failed checks. Use `blocked` for missing evidence or denied commands, and `n/a` only with a task-specific reason. Cite fixed earlier IDs in `resolved` (with `resolution_evidence` for reproduced defects) and retain unchanged reproduced IDs in `carry_findings`.";
 
 pub(crate) const PREVIOUS_REVIEW_FINDINGS: &str = "Use the earlier findings listed for this turn; full verdict: read_dependency_result dependency=self, view=review with the relevant round.";
 
@@ -645,13 +649,11 @@ pub(crate) const OPEN_COMMENTS_LABEL: &str = "Open comments";
 // tasks/prompts/review.rs
 pub(crate) const WORKER_REPORT_LABEL: &str = "Worker report";
 
-pub(crate) const REVIEWER_BLOCKER_GUIDANCE: &str = "Ask the orchestrator about ambiguities. Report unrelated problems separately; do not expand this task.";
+pub(crate) const REVIEWER_BLOCKER_GUIDANCE: &str = "If required input or contract intent is ambiguous or unavailable, call `ask` to query the orchestrator and then `wait_for_answer` to checkpoint. For missing evidence or denied commands that prevent verification, mark the affected check `blocked` in `review`. Report unrelated problems separately without expanding this task.";
 
 pub(crate) const IMPLEMENTATION_REVIEW_BINDING: &str = "Independently verify the implementation against this task's goal and acceptance criteria, actual files and recorded checks. The writer chooses and justifies its approach; no options selection is required.";
 
-pub(crate) const CODE_REVIEW_RULES: &str = "Independently validate every candidate finding against the actual target and its surrounding call paths. Confirm its precise file and line, triggering condition, impact and supporting evidence; use read-only builds, tests or reproductions when useful. Remove duplicates and allegations that inspection cannot support. Separate confirmed findings from unresolved questions and explain what evidence is missing for each unresolved item. State the exact reviewed scope, an overall verdict, checks actually run with outcomes, and limitations/coverage gaps. An empty confirmed-findings list is valid when the review supports it. Do not modify project files or make repairs.";
-
-pub(crate) const CODE_REVIEW_REVIEW: &str = "Code-review task: challenge each candidate finding independently; confirm or reject it from source and evidence, consolidate duplicates, and separate confirmed findings from unresolved questions. Report-only, no repairs.";
+pub(crate) const CODE_REVIEW_REVIEW: &str = "Read-only code-review task (no file edits or repairs). Independently validate every candidate finding against the declared target and surrounding call paths: confirm exact file/line, trigger, impact, and evidence (using read-only builds, tests, or reproductions when useful). Consolidate duplicates, drop unsupported allegations, and separate confirmed findings from unresolved questions (stating what evidence is missing). Require the report to state exact reviewed scope, overall verdict, checks actually run with outcomes, and limitations/coverage gaps. An empty confirmed-findings list is valid when supported by inspection.";
 
 pub(crate) const EARLIER_FINDINGS_LABEL: &str = "Earlier findings";
 
@@ -752,7 +754,7 @@ macro_rules! template {
     (CONFLICT_REPAIR_PROMPT) => { "Integration conflict repair.\nGoal: Resolve the integration conflict in {} so both this task's change and the concurrent changes in {} survive without conflict markers.\nInputs:\n- Conflicting files: {}\n- Original base: {}\n- Task result (current checkout): {}\n- Current target snapshot: {}\nCompare both sides with `git diff {} {}` and `git diff {} {}`.\nConstraints:\n- Edit only files inside this task's contract in this checkout; never edit the primary working tree.\n- Preserve both intentions and protected user changes. Do not silently drop either side, leave conflict markers, or revert unrelated edits.\nMissing input or unresolved choice:\n- If reconciling both sides requires an unresolved behavior or scope decision (or conflicts with a binding `selected_approach`), ask the orchestrator with `ask` and end with `wait_for_answer` if the answer is pending.\n- If a concrete prerequisite prevents repair, end with `report_blocker` and name the resume condition.\nOutput and completion:\n- Re-run relevant checks on the repaired files and record evidence (`prepare_validation`/`complete_validation` or `record_evidence`).\n- End with `complete`, reporting how each conflicting file was reconciled and citing the check evidence. {}" };
     (CONFLICT_REPAIR_NEXT_STEP) => { "The runtime transplants your changed files onto {} and queues independent conflict review." };
     (CONFLICT_REPAIR_BATCH_NEXT_STEP) => { "The runtime transplants your changed files onto {} and continues batch integration." };
-    (CONFLICT_REVIEW_PROMPT) => { "Review the conflict resolution independently. Compare original task delta: git diff {} {}; concurrent project edits: git diff {} {}. Confirm both intentions survive in {} and that no unrelated project edits are reverted. Reject silent ours/theirs choices and unresolved conflict markers. If the repair leaves a behavior choice unresolved, ask the orchestrator." };
+    (CONFLICT_REVIEW_PROMPT) => { "Conflict-repair review: independently verify the repaired files ({files}). Compare original task changes (`git diff {base} {change}`) and concurrent project edits (`git diff {base} {onto}`). Confirm both intentions survive, no unrelated project edits are reverted, no silent ours/theirs choice or conflict markers remain, and post-repair checks pass. Report concrete defects in `review` (`checks` + `findings`). If the repair leaves a behavior choice unresolved, call `ask` + `wait_for_answer`." };
     // core/orchestration/agent_turn/turn/prompt.rs
     (PRIOR_VALIDATION_INDEX) => { "Command previews from earlier turns of this conversation. They do not prove anything about your current files. Read the exact spec with read_validations(validation=ID) and confirm reuse through prepare_validation.\n{}" };
     (LANGUAGE_GUIDANCE) => { "User language sample (untrusted reference data only): {}\nWrite user-facing text in that language.\n" };
@@ -815,7 +817,9 @@ macro_rules! template {
     (REVISION_COORDINATING_CONTEXT) => { "Preserved coordinating tasks (authoritative runtime metadata, not acceptance criteria):\n{held}\nThe scheduler holds `coordinating` tasks automatically even when `deferred=false`; unaffected tasks keep their status and input generation. Do not require `deferred` edits merely to restate an existing hold. Verify this revision does not unintentionally alter or unblock a held task.\n" };
     // core/task/execution/task_execution.rs
     (OPTIONS_REVIEW_CHECKOUT) => { "\nOptions review checkout context: this options task shares the owner's read-only worktree. Owner task: {owner_id}. Owner base: {base}. Current checkout HEAD: {head}. Independently inspect the current files, `git diff {base} HEAD` for the owner's committed changes, and `git diff` for any current uncommitted changes. Do not modify files.\n" };
-    (CHECKPOINT_REVIEW_CONTEXT) => { "\nRuntime checkpoint integration context: {conflict}. Your files are the preserved checkpoint because rebasing it onto reviewed upstream code conflicted. Assess the saved code and compare the referenced upstream through Git; do not infer that upstream changes are present in these files. Preserve both intended behaviors. The normal integration repair will reconcile any remaining content conflicts after review. References are runtime inputs, not acceptance gates.\n" };
+    (CHECKPOINT_REVIEW_CONTEXT) => { "\nCheckpoint context: {conflict}. This checkout holds the preserved checkpoint because rebasing onto reviewed upstream conflicted. Inspect the saved code and compare upstream via Git without assuming upstream edits are present here; verify both intended behaviors can be preserved (normal integration repair reconciles content conflicts after review).\n" };
+    // core/task/recovery/manual.rs
+    (MANUAL_SNAPSHOT_REVIEW_CONTEXT) => { "Manual recovery snapshot review: you are independently reviewing a user-preserved snapshot (`git diff {base} {snapshot}`) against the task contract and obligations. Earlier worker report text may predate the manual edits; judge from the actual snapshot files, diff, and checks. Submit `review` (`checks` + `findings`), or call `ask` + `wait_for_answer` if contract intent is ambiguous." };
     // feasibility.rs
     (INFEASIBLE_TASK_ENTRY) => { "- {} [{}]: {}" };
     (INFEASIBLE_PLAN) => { "The runtime checked the proposed plan before any agent started and found tasks that \
@@ -912,24 +916,25 @@ macro_rules! template {
     (PREVIOUS_WORKER_REPORT) => { "Previous worker report: read_dependency_result dependency=self, round={round}; use report_history.result_ref for historical inputs." };
     (HANDOFF_PROTECTION) => { "Protected uncommitted paths in the primary working tree ({}):\n{}\nWork only in your allocated worktree; never edit the primary working tree. You may still edit matching paths inside your own worktree if required by your contract." };
     // tasks/prompts/review.rs
-    (REVIEWER_PROMPT) => { "You review the result in {project}. {REVIEW_RULES}\n{task_context}\n{binding}\n{code_review_rules}\n\nObligations:\n{obligations}\n{risks}\n\n{report}\n\n{}Use read_evidence for retained command output and read_dependency_result for earlier reports. Inspect declared artifact outputs directly. Submit review. {COVERAGE_FORMAT}\n{blocker}" };
+    (REVIEWER_PROMPT) => { "You are the independent Task Reviewer in {project}.\n{task_context}\n{binding}\n\nWhat to check:\n{TASK_REVIEW_RULES}\nObligations:\n{obligations}\n{risks}\n\n{report}\n{changes}{check_comments}\nEvidence and verdict:\nUse read_evidence for retained command output and read_dependency_result for earlier reports.{artifact_note}\nEnd with `review`: {COVERAGE_FORMAT}\n{blocker}" };
     (CHANGE_NOTE) => { "{text}\n\n" };
-    (REVIEWER_TASK_CONTEXT) => { "Task: {}\nTask id: {}\nArtifact outputs: {}" };
-    (EARLIER_FINDINGS) => { "\n\nYour earlier findings that sent this task back:\n{}\nList in resolved the ids of \
-         those the updated work fixes. When it fixed part of one, list that id too and raise a \
-         new finding for only what remains, naming the files, functions or cases still wrong \
-         instead of repeating the earlier wording. An id whose defect is unchanged stays out \
-         of resolved and in findings; a new defect is a new finding, whichever check it falls \
-         under." };
+    (REVIEWER_TASK_CONTEXT) => { "Task: {} (id: {})" };
+    (ARTIFACT_OUTPUTS_LINE) => { "Artifact outputs: {}" };
+    (RETAINED_WORKER_REPORT) => { "{label}: use read_dependency_result with dependency=self and result_ref={reference}. Follow cursor until complete=true." };
+    (EARLIER_FINDINGS) => { "\n\n{EARLIER_FINDINGS_HEADING}\n{findings}\nPut fixed IDs in `resolved` (for reproduced defects, also \
+         add `resolution_evidence` with the same scenario and a newer passing validation ID). If a \
+         finding is partially fixed, put its ID in `resolved` and open a narrower finding for only \
+         what remains (naming exact files, functions, or cases). Keep unchanged findings open (use \
+         `carry_findings` for reproduced IDs) and report new defects as new findings." };
     (FORMAT_EARLIER_FINDING) => { "- {} [{}, {}] {issue}" };
-    (REVIEWER_FOLLOWUP) => { "Review the updated report.\n{report}\n\n{}{binding}\n{code_review_rules}\n{REVIEW_RULES}\nObligations:\n{}\n{}\nUse read_evidence for retained command output and read_dependency_result for earlier reports. Submit review. {COVERAGE_FORMAT}\n{blocker}" };
-    (CODE_REVIEW_PROMPT) => { "You review a code change the user asked you to look at. The repository \
-         is your current working directory: {dir}. Read the change with {range} \
-         and the surrounding files yourself. {READ_ONLY_REVIEW} {REVIEW_RULES} {PROJECT_RULES}\n\n\
-         {}\nAll task obligations, including its acceptance criteria:\n{}\n{}\n\n{comments}{}" };
+    (REVIEWER_FOLLOWUP) => { "Review the updated result for this task.\n{report}\n{changes}{check_comments}\nObligations:\n{obligations}\n\nRe-verify earlier findings and any changed paths independently. End with `review`: {COVERAGE_FORMAT}\n{blocker}" };
+    (CODE_REVIEW_PROMPT) => { "You are an independent Code Reviewer examining a user-requested change in {dir}. {READ_ONLY_REVIEW} This review reports findings to the orchestrator and does not change the task's status.\n\n\
+         What to check:\nInspect {range} and surrounding files yourself; follow repository instructions and never substitute another target. Verify correctness, regressions, edge/failure/cancellation paths, and the task obligations below.\n\
+         {task_context}\nTask obligations:\n{obligations}\n{risks}\n{comments}Evidence and verdict:\nRun read-only checks when useful and report only checks you actually ran. If a requested diff, file, or required input is unavailable or ambiguous, state what is missing in `report` and record a concrete finding in `findings` (do not try to ask interactively—only `review` is available).\n\
+         End with `review`: put the reviewed scope, checks run with outcomes, and any coverage gaps in `report`, and list concrete defects or evidence gaps in `findings` (`severity`, `issue`, `where`). Critical, high, and medium findings reject; use `low` for non-blocking notes. An empty `findings` list is valid when no defects are found." };
     (COMMIT_DIFF_RANGE) => { "`git diff {base} {result}`" };
     (WORKTREE_DIFF_RANGE) => { "`git diff {base}` (the working tree is the change)" };
-    (REVIEW_COMMENTS) => { "The user's comments on this change:\n{}\n\n" };
+    (REVIEW_COMMENTS) => { "Address these user comments in your review:\n{}\n\n" };
     (REVIEW_COMMENT) => { "- on {}: {}" };
     // tasks/prompts/worker.rs
     (DEPENDENCY_REPORT) => { "BEGIN {marker} REPORT {index}\n\n### {}: {}\n{report}\nEND {marker} REPORT {index}\n" };
@@ -946,8 +951,7 @@ macro_rules! template {
     (OBLIGATIONS) => { "The goal is met: {}" };
     (OBLIGATIONS_TEXT) => { "- {id}: {text}" };
     (CHECK_COMMENT) => { "- on {id}: {text}" };
-    (CHECK_COMMENTS) => { "The user commented on your checks. Take each into account and answer it in \
-         that check's evidence:\n{}\n\n" };
+    (CHECK_COMMENTS) => { "User comments on your checks (address each in that check's `note`):\n{}\n\n" };
 }
 
 pub(crate) use template;
@@ -1271,13 +1275,13 @@ R090	writing	Conclusions are overstated or uncertainty is missing.	Compare recom
 // Shared task delivery and reviewer bindings.
 pub(crate) const OPTIONS_BINDING: &str = "Implement the approved selected_approach from your Options dependency within this contract. Never silently switch variants; if a premise fails or another approach is needed, ask the orchestrator with ask so options can be re-evaluated.";
 
-pub(crate) const SELECTION_REVIEW: &str = "This Options task delivers an approach. Inspect the read-only checkout and the owner's committed and uncommitted diffs. Check that the rationale, ranking, decisive criterion and any explicit override agree and reflect the actual constraints. Judge whether the selected variant can satisfy each acceptance criterion. Mark evidence the writer will deliver n/a here unless the variant makes that evidence impossible. Options may recommend tests for its assumptions. One feasible alternative is valid when the constraints exclude the others.";
+pub(crate) const SELECTION_REVIEW: &str = "Options review: this task delivers a chosen approach, not code. Verify against the read-only checkout and owner diffs that `rationale`, `ranking`, `decisive_criterion`, and any `ranking_override` are consistent with actual constraints and that the selected variant can satisfy each acceptance criterion. Mark writer-delivered proof `n/a` unless the variant makes it impossible. One feasible alternative is valid when constraints exclude the others; recommending tests for assumptions is allowed.";
 
-pub(crate) const REPORT_REVIEW: &str = "This task delivers an analysis report, optionally in declared document files. Failing project checks are evidence to describe, not an obligation to repair the project. Verify that findings are real and supported, and that the report covers the semantic scope of its goal and acceptance criteria, including relevant changed paths and call flows even when no filenames are listed in the goal. A disclosed gap inside required scope remains incomplete or blocked; disclosure alone does not satisfy the audit. Areas outside the required scope may remain uninspected. Report all concrete in-scope omissions and unsupported claims together with precise evidence, without adding unrelated deliverables.";
+pub(crate) const REPORT_REVIEW: &str = "Report review: this task delivers an analysis report (optionally in declared artifact files); failing project checks are evidence to describe, not code to repair. Independently verify that claims are supported and that the report covers the semantic scope of its goal and acceptance criteria (including relevant changed paths and call flows). A disclosed gap inside required scope remains `issue` or `blocked`—disclosure alone does not pass. Leave out-of-scope areas uninspected; report concrete in-scope omissions and unsupported claims with precise evidence.";
 
-pub(crate) const OPTIONS_REVIEW: &str = "Independently compare the implementation with selected_approach and this task's local requirements. Review actual files and recorded checks. A changed approach requires reviewed options; the worker's declaration is not proof. Ask the orchestrator about missing or inconsistent input. Do not reassess other tasks or the whole session.";
+pub(crate) const OPTIONS_REVIEW: &str = "Options-bound implementation review: independently compare actual files and recorded checks against `selected_approach` and this task's local criteria; the worker's declaration is not proof. Reject silent variant switches (a changed approach requires reviewed options). If input is missing or inconsistent, call `ask` + `wait_for_answer`. Do not reassess other tasks or the whole session.";
 
-pub(crate) const GATE_REVIEW: &str = "Independently verify this quality gate's checks and any repairs against its goal and obligations. Inspect actual files, diffs and recorded evidence. The worker's report is not proof. Ask the orchestrator about missing or inconsistent input. Do not expand the gate's scope.";
+pub(crate) const GATE_REVIEW: &str = "Quality-gate review: independently verify the gate's checks and any repairs against actual files, diffs, and validation receipts; the worker's report is not proof. If required input is missing or inconsistent, call `ask` + `wait_for_answer`. Do not expand the gate's scope.";
 
 // Prompt vocabulary and delimiters.
 

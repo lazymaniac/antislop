@@ -13,7 +13,7 @@ else:
     scenario = settings.get('scenario', '')
     previous = sys.argv[sys.argv.index('--conversation')+1] if '--conversation' in sys.argv else ''
     worker = 'You are a worker' in prompt or previous.startswith('worker:')
-    task = re.search(r'Task id: ([^\n]+)', prompt) if worker else re.search(r'Task: ([^\n]+)', prompt)
+    task = re.search(r'Task id: ([^\n]+)', prompt) if worker else re.search(r'Task: .*\(id: ([^\n]+)\)', prompt)
     task = task.group(1) if task else previous.split(':', 1)[-1]
     session = ('worker:' if worker else 'reviewer:') + task
     counter_name = re.sub(r'[^A-Za-z0-9_-]', '_', session)

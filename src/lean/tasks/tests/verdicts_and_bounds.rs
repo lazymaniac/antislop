@@ -223,12 +223,18 @@ fn a_reviewer_is_shown_its_earlier_blocking_findings_by_runtime_id() {
     let prompt = reviewer_turn_prompt("/p", &task, "report", None, false, "", &earlier);
     assert!(prompt.contains("- goal:aaaa1111 [goal, medium] map omits a file"));
     assert!(!prompt.contains("goal:low00000"));
-    assert!(prompt.contains("List in resolved"));
-    assert!(prompt.contains("When it fixed part of one, list that id too"));
-    assert!(prompt.contains("new finding for only what remains"));
-    assert!(prompt.contains("List all measured violations of an assigned bound"));
+    assert!(
+        prompt.contains(crate::lean::prompts::EARLIER_FINDINGS_HEADING),
+        "the heading stays synchronized with the constant prepare_prompt deduplicates on"
+    );
+    assert!(prompt.contains("Put fixed IDs in `resolved`"));
+    assert!(prompt.contains("`resolution_evidence` with the same scenario"));
+    assert!(prompt.contains("`carry_findings` for reproduced IDs"));
+    assert!(prompt.contains("report new defects as new findings"));
     let first = reviewer_turn_prompt("/p", &task, "report", None, true, "", &[]);
-    assert!(!first.contains("List in resolved"));
+    assert!(!first.contains("Put fixed IDs in `resolved`"));
+    assert!(first.contains("List all measured violations of any assigned bound"));
+    assert!(first.contains("You are the independent Task Reviewer"));
 }
 
 #[test]
@@ -241,12 +247,13 @@ fn an_options_reviewer_leaves_the_writers_tests_and_validation_to_the_writer() {
         "id": "w", "title": "W", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "g", "change_kind": "code", "kind": "implementation",
         "reviewer": {"summary": "f"}}))
     .unwrap();
-    for prompt in [
-        reviewer_prompt("/p", &options, "report", None),
-        reviewer_followup(&options, "report", None),
-    ] {
-        assert!(prompt.contains(SELECTION_REVIEW), "{prompt}");
-    }
+    // The kind-specific binding lands in the fresh prompt; the resumed
+    // follow-up keeps only the re-verification order, never a silent reopen.
+    let fresh = reviewer_prompt("/p", &options, "report", None);
+    assert!(fresh.contains(SELECTION_REVIEW), "{fresh}");
+    let resumed = reviewer_followup(&options, "report", None);
+    assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
+    assert!(!resumed.contains(SELECTION_REVIEW), "{resumed}");
     assert!(!reviewer_prompt("/p", &writer, "report", None).contains(SELECTION_REVIEW));
 }
 
@@ -268,21 +275,25 @@ fn code_review_workers_and_reviewers_are_read_only_and_validate_findings_indepen
     assert!(worker.contains("no confirmed findings is valid"));
     let fresh = reviewer_prompt("/p", &review, "Scope and candidate findings", None);
     let resumed = reviewer_followup(&review, "Updated report", None);
-    for prompt in [fresh, resumed] {
-        assert!(
-            prompt.contains("Independently validate every candidate finding"),
-            "{prompt}"
-        );
-        assert!(
-            prompt.contains("Separate confirmed findings from unresolved questions"),
-            "{prompt}"
-        );
-        assert!(
-            prompt.contains("An empty confirmed-findings list is valid"),
-            "{prompt}"
-        );
-        assert!(prompt.contains("read-only"), "{prompt}");
-    }
+    // The consolidated CODE_REVIEW_REVIEW appears exactly once; the separate
+    // CODE_REVIEW_RULES duplicate is gone.
+    assert_eq!(fresh.matches("Consolidate duplicates").count(), 1);
+    assert!(
+        fresh.contains("Independently validate every candidate finding"),
+        "{fresh}"
+    );
+    assert!(
+        fresh.contains("separate confirmed findings from unresolved questions"),
+        "{fresh}"
+    );
+    assert!(
+        fresh.contains("An empty confirmed-findings list is valid"),
+        "{fresh}"
+    );
+    assert!(fresh.contains("Read-only code-review task"), "{fresh}");
+    // The resumed follow-up carries no duplicated rule constants.
+    assert!(!resumed.contains("Independently validate every candidate finding"));
+    assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
 }
 
 #[test]
@@ -296,7 +307,15 @@ fn on_demand_review_keeps_task_local_criteria_and_preserves_the_reviewed_source(
         "C4: After a provider error the draft text and usable attachments remain recoverable"
     ));
     assert!(prompt.contains(READ_ONLY_REVIEW));
-    assert!(prompt.contains("Trace real call paths to observable success"));
+    assert!(prompt.contains("You are an independent Code Reviewer"));
+    assert!(prompt.contains("`git diff base result`"));
+    assert!(prompt.contains("An empty `findings` list is valid when no defects are found"));
+    // 100% consistent with schema::plain_review(): no task-review fields the
+    // plain schema refuses, and no ask/wait path this role does not have.
+    assert!(!prompt.contains("reproduction"));
+    assert!(!prompt.contains("carry_findings"));
+    assert!(!prompt.contains("`ask`"));
+    assert!(!prompt.contains("wait_for_answer"));
 }
 
 #[test]
@@ -328,13 +347,12 @@ fn a_report_reviewer_checks_semantic_scope_and_disclosed_in_scope_gaps() {
         "id": "audit", "title": "Audit", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "g", "change_kind": "none", "kind": "performance",
         "reviewer": {"summary": "f"}}))
     .unwrap();
-    for prompt in [
-        reviewer_prompt("/p", &audit, "report", None),
-        reviewer_followup(&audit, "report", None),
-    ] {
-        assert!(prompt.contains(REPORT_REVIEW), "{prompt}");
-        assert!(!prompt.contains(SELECTION_REVIEW), "{prompt}");
-    }
+    let fresh = reviewer_prompt("/p", &audit, "report", None);
+    let resumed = reviewer_followup(&audit, "report", None);
+    assert!(fresh.contains(REPORT_REVIEW), "{fresh}");
+    assert!(!fresh.contains(SELECTION_REVIEW), "{fresh}");
+    assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
+    assert!(!resumed.contains(SELECTION_REVIEW), "{resumed}");
 }
 
 #[test]
@@ -345,23 +363,77 @@ fn a_later_report_round_preserves_the_severity_of_new_in_scope_defects() {
     .unwrap();
     let earlier =
         [serde_json::json!({"id": "f1", "check": "R1", "severity": "medium", "issue": "x"})];
-    for fresh in [true, false] {
-        let first = reviewer_turn_prompt("/p", &audit, "report", None, fresh, "", &[]);
-        assert!(
-            first.contains("New in-scope defects keep their actual severity"),
-            "{first}"
-        );
-        let later = reviewer_turn_prompt("/p", &audit, "report", None, fresh, "", &earlier);
-        assert!(
-            later.contains("New in-scope defects keep their actual severity"),
-            "{later}"
-        );
-    }
+    let first = reviewer_turn_prompt("/p", &audit, "report", None, true, "", &[]);
+    assert!(
+        first.contains("Keep new in-scope defects at their actual severity"),
+        "{first}"
+    );
+    let later = reviewer_turn_prompt("/p", &audit, "report", None, true, "", &earlier);
+    assert!(
+        later.contains("Keep new in-scope defects at their actual severity"),
+        "{later}"
+    );
+    let resumed = reviewer_turn_prompt("/p", &audit, "report", None, false, "", &earlier);
+    assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
     let mut writer = audit.clone();
     writer.change_kind = crate::lean::tasks::ChangeKind::Code;
-    let prompt = reviewer_turn_prompt("/p", &writer, "report", None, false, "", &earlier);
+    let prompt = reviewer_turn_prompt("/p", &writer, "report", None, true, "", &earlier);
     assert!(
-        prompt.contains("New in-scope defects keep their actual severity"),
+        prompt.contains("Keep new in-scope defects at their actual severity"),
         "{prompt}"
+    );
+}
+
+#[test]
+fn the_reviewer_prompt_shows_artifact_outputs_only_for_artifact_tasks() {
+    let artifact: TaskContract = serde_json::from_value(serde_json::json!({
+        "id": "docs", "title": "Docs", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}], "goal": "g", "change_kind": "artifact",
+        "outputs": ["dist/report.md"], "delivery": "untracked", "kind": "writing",
+        "reviewer": {"summary": "f"}}))
+    .unwrap();
+    let code: TaskContract = serde_json::from_value(serde_json::json!({
+        "id": "t1", "title": "Code", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}], "goal": "g", "change_kind": "code", "kind": "implementation",
+        "reviewer": {"summary": "f"}}))
+    .unwrap();
+    let prompt = reviewer_prompt("/p", &artifact, "report", None);
+    assert!(prompt.contains("Task: Docs (id: docs)"), "{prompt}");
+    assert!(
+        prompt.contains("Artifact outputs: dist/report.md"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains(" Inspect declared artifact outputs directly."),
+        "{prompt}"
+    );
+    let plain = reviewer_prompt("/p", &code, "report", None);
+    assert!(plain.contains("Task: Code (id: t1)"), "{plain}");
+    assert!(!plain.contains("Artifact outputs"), "{plain}");
+    assert!(
+        !plain.contains("Inspect declared artifact outputs directly"),
+        "{plain}"
+    );
+}
+
+#[test]
+fn the_reviewer_check_comments_arrive_as_one_untrusted_block() {
+    let comments = crate::lean::tasks::check_comments_text(&[(
+        "C1".to_owned(),
+        "also verify the retry path".to_owned(),
+    )]);
+    assert!(
+        comments.starts_with("User comments on your checks (address each in that check's `note`):"),
+        "{comments}"
+    );
+    assert!(
+        comments.contains("BEGIN ANTISLOP_REFERENCE_DATA"),
+        "{comments}"
+    );
+    assert!(
+        comments.contains("- on C1: also verify the retry path"),
+        "{comments}"
+    );
+    assert!(
+        crate::lean::tasks::check_comments_text(&[]).is_empty(),
+        "no comments produce no block"
     );
 }

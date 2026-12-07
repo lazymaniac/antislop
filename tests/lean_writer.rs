@@ -44,7 +44,7 @@ print(json.dumps({"type": "turn.completed", "usage": {}}))
 def cover(answer):
     import re
     ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
-    if "Submit review." not in prompt or not ids or "```verdict" not in answer:
+    if "Provide `status`" not in prompt or not ids or "```verdict" not in answer:
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
@@ -54,11 +54,11 @@ REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revis
 if any(marker in prompt for marker in REVIEW):
     session = "reviewer"
     answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```"
-elif "You review a code change" in prompt:
+elif "independent Code Reviewer" in prompt:
     session = "code-review"
     answer = "```verdict\n" + json.dumps({"approved": False, "findings": [
         {"severity": "medium", "issue": "greeting lacks a name", "where": "hello.txt:1"}]}) + "\n```"
-elif "You review" in prompt:
+elif "independent Task Reviewer" in prompt:
     session = "reviewer"
     answer = "```verdict\n" + json.dumps({"approved": "git diff" in prompt, "findings": []}) + "\n```"
 else:
@@ -98,7 +98,7 @@ fn fake_clis_with_concurrent_edit(
         "session = \"worker\"\n    if not os.path.exists({marker:?}):\n        open({marker:?}, \"w\").close()\n        with open(os.path.join(session_dir, \"hello.txt\"), \"w\") as primary:\n            primary.write(\"user draft\\n\")",
         marker = dir.join("edited-once"),
     );
-    let script = script.replace("elif \"You review\" in prompt:", "elif \"You review\" in prompt or \"account again\" in prompt:").replace("session = \"worker\"", &injection).replace(
+    let script = script.replace("elif \"independent Task Reviewer\" in prompt:", "elif \"independent Task Reviewer\" in prompt or \"account again\" in prompt:").replace("session = \"worker\"", &injection).replace(
         "answer = cover(answer)",
         "if \"Integration conflict repair.\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\nanswer = cover(answer)",
     );
@@ -147,7 +147,7 @@ print(json.dumps({"type": "turn.completed", "usage": {}}))
 def cover(answer):
     import re
     ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
-    if "Submit review." not in prompt or not ids or "```verdict" not in answer:
+    if "Provide `status`" not in prompt or not ids or "```verdict" not in answer:
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
@@ -157,11 +157,11 @@ REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revis
 if any(marker in prompt for marker in REVIEW):
     session = "reviewer"
     answer = "```verdict\n{{\"approved\": true, \"findings\": []}}\n```"
-elif "You review a code change" in prompt:
+elif "independent Code Reviewer" in prompt:
     session = "code-review"
     answer = "```verdict\n" + json.dumps({{"approved": False, "findings": [
         {{"severity": "medium", "issue": "greeting lacks a name", "where": "hello.txt:1"}}]}}) + "\n```"
-elif "You review" in prompt:
+elif "independent Task Reviewer" in prompt:
     session = "reviewer"
     answer = "```verdict\n" + json.dumps({{"approved": "git diff" in prompt, "findings": []}}) + "\n```"
 else:
@@ -1150,7 +1150,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
     let script = std::fs::read_to_string(&agy).unwrap().replace(
         "answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"",
         "with open(\"hello.txt\", \"w\") as repaired:\n        repaired.write(\"user draft\\nfrom worker\\n\")\n    answer = \"Preserved the user draft and added the worker greeting.\"",
-    ).replace("elif \"You review\" in prompt:", "elif \"You review\" in prompt or \"account again\" in prompt:");
+    ).replace("elif \"independent Task Reviewer\" in prompt:", "elif \"independent Task Reviewer\" in prompt or \"account again\" in prompt:");
     let script = script.replace(
         "primary.write(\"user draft\\n\")",
         &format!("primary.write(\"user draft\\n\")\n        with open({:?}, \"w\") as unrelated:\n            unrelated.write(\"concurrent README\\n\")", project.join("README")),
@@ -1184,7 +1184,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
     );
     let calls = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
     assert!(calls.contains("Integration conflict repair."));
-    assert!(calls.contains("Review the conflict resolution independently"));
+    assert!(calls.contains("Conflict-repair review"));
     assert!(calls.contains("end with `wait_for_answer`"));
     let logged: Vec<Value> = calls
         .lines()
@@ -1213,7 +1213,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
     let review = logged
         .iter()
         .filter_map(|call| call["args"].as_array()?.last()?.as_str())
-        .find(|prompt| prompt.contains("Review the conflict resolution independently"))
+        .find(|prompt| prompt.contains("Conflict-repair review"))
         .unwrap();
     assert!(review.contains("(round 2)"));
     assert!(review.contains("Your obligations"));
@@ -1242,7 +1242,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
     let mut script = std::fs::read_to_string(&agy).unwrap();
     script = script.replace(
         r#"answer = "```verdict\n" + json.dumps({"approved": "git diff" in prompt, "findings": []}) + "\n```"#,
-        r#"answer = "```verdict\n" + json.dumps({"approved": "git diff" in prompt and "Review the conflict resolution independently" not in prompt, "findings": [] if "Review the conflict resolution independently" not in prompt else [{"severity": "medium", "issue": "Replace the rejected repair marker.", "where": "hello.txt:1"}]}) + "\n```"#,
+        r#"answer = "```verdict\n" + json.dumps({"approved": "git diff" in prompt and "Conflict-repair review" not in prompt, "findings": [] if "Conflict-repair review" not in prompt else [{"severity": "medium", "issue": "Replace the rejected repair marker.", "where": "hello.txt:1"}]}) + "\n```"#,
     );
     script = script.replace(
         "if \"Integration conflict repair.\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\n",
@@ -1308,7 +1308,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
     let independent_review = logged
         .iter()
         .filter_map(|call| call["args"].as_array()?.last()?.as_str())
-        .find(|prompt| prompt.contains("Review the conflict resolution independently"))
+        .find(|prompt| prompt.contains("Conflict-repair review"))
         .unwrap();
     assert!(independent_review.contains("(round 2)"));
 }
@@ -1431,7 +1431,7 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
         .find(|call| {
             call["args"]
                 .to_string()
-                .contains("You review a code change")
+                .contains("independent Code Reviewer")
         })
         .unwrap();
     let prompt = review["args"].to_string();
@@ -1690,9 +1690,9 @@ fn repair_rounds_reuse_one_task_branch_and_keep_earlier_changes_visible() {
     let first_review = dir.path().join("first-task-review");
     let mut script = std::fs::read_to_string(&agy).unwrap();
     script = script.replace(
-        "elif \"You review\" in prompt:\n    session = \"reviewer\"\n    answer = \"```verdict\\n\" + json.dumps({\"approved\": \"git diff\" in prompt, \"findings\": []}) + \"\\n```\"",
+        "elif \"independent Task Reviewer\" in prompt:\n    session = \"reviewer\"\n    answer = \"```verdict\\n\" + json.dumps({\"approved\": \"git diff\" in prompt, \"findings\": []}) + \"\\n```\"",
         &format!(
-            "elif \"You review\" in prompt:\n    session = \"reviewer\"\n    first = not os.path.exists({first_review:?})\n    open({first_review:?}, \"a\").close()\n    answer = \"```verdict\\n\" + json.dumps({{\"approved\": not first, \"findings\": [{{\"severity\": \"medium\", \"issue\": \"preserve the first round\", \"where\": \"first-round.txt\"}}] if first else []}}) + \"\\n```\""
+            "elif \"independent Task Reviewer\" in prompt:\n    session = \"reviewer\"\n    first = not os.path.exists({first_review:?})\n    open({first_review:?}, \"a\").close()\n    answer = \"```verdict\\n\" + json.dumps({{\"approved\": not first, \"findings\": [{{\"severity\": \"medium\", \"issue\": \"preserve the first round\", \"where\": \"first-round.txt\"}}] if first else []}}) + \"\\n```\""
         ),
     );
     script = script.replace(
@@ -1893,8 +1893,8 @@ fn a_retry_invalidates_the_earlier_rounds_card_result() {
     // A new round starts a fresh reviewer session. Coverage follow-ups within
     // that round also need reviewer answers from the stub.
     let script = std::fs::read_to_string(&agy).unwrap().replace(
-        "elif \"You review\" in prompt:",
-        "elif (\"You review\" in prompt or \"account again\" in prompt or \"does not account for\" in prompt):",
+        "elif \"independent Task Reviewer\" in prompt:",
+        "elif (\"independent Task Reviewer\" in prompt or \"account again\" in prompt or \"does not account for\" in prompt):",
     );
     let retry_marker = dir.path().join("worker-ran-before-recovery");
     let script = script.replace(

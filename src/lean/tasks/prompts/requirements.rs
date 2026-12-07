@@ -7,15 +7,16 @@ pub const REVIEW_FORMAT: &str = prompts::REVIEW_FORMAT;
 
 pub(crate) const READ_ONLY_REVIEW: &str = prompts::READ_ONLY_REVIEW;
 
-/// What every agent of a task keeps to (design §10.3, §13).
-pub(super) const PROJECT_RULES: &str = prompts::PROJECT_RULES;
-
 /// The context a plan, audit or code reviewer may inspect.
 pub(super) const OUTSIDE: &str = prompts::OUTSIDE;
 
 /// How a reviewer reports while it works, so the user can follow each check
 /// and its evidence as it is settled, not only in the final verdict.
 pub(super) const REVIEW_RULES: &str = prompts::REVIEW_RULES;
+
+/// Task-reviewer rules matching `schema::review()`; the auditor keeps the
+/// shared `REVIEW_RULES` until its own proposal (P26).
+pub(super) const TASK_REVIEW_RULES: &str = prompts::TASK_REVIEW_RULES;
 
 pub(super) const COVERAGE_FORMAT: &str = prompts::COVERAGE_FORMAT;
 

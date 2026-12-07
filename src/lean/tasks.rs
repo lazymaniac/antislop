@@ -51,7 +51,7 @@ pub use messages::*;
 pub use plan::*;
 pub use plan_review::*;
 pub use requirements::*;
-use requirements::{COVERAGE_FORMAT, OUTSIDE, PROJECT_RULES, REVIEW_RULES};
+use requirements::{COVERAGE_FORMAT, OUTSIDE, REVIEW_RULES};
 pub use review::*;
 pub use templates::*;
 use validation::obligations_text;

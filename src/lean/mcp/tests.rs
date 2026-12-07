@@ -299,6 +299,10 @@ mod role_tests {
         for reviewer in ["auditor", "plan-reviewer", "code-review:t1"] {
             let mut expected = if reviewer == "auditor" {
                 vec!["review", "read_plan_context", "read_audit", "read_dependency_result", "read_planning_result", "get_images", "read_evidence", "current_turn", "read_task_contract"]
+            } else if reviewer.starts_with("code-review:") {
+                // P25: the on-demand code reviewer trims read_planning_result
+                // and read_audit; the four validation tools stay.
+                vec!["review", "get_images", "read_dependency_result", "read_evidence", "current_turn", "read_plan_context", "read_task_contract"]
             } else {
                 vec!["review", "get_images", "read_dependency_result", "read_planning_result", "read_evidence", "current_turn", "read_plan_context", "read_task_contract", "read_audit"]
             };
@@ -596,6 +600,7 @@ fn result_footer_matches_the_gateway_tool_scope() {
         ("worker:t", crate::config::WorkKind::Analysis, vec!["complete", "report_blocker", "wait_for_answer"]),
         ("worker:t", crate::config::WorkKind::Options, vec!["select", "report_blocker", "wait_for_answer"]),
         ("reviewer:t", crate::config::WorkKind::Analysis, vec!["review", "wait_for_answer"]),
+        ("code-review:t", crate::config::WorkKind::Analysis, vec!["review"]),
         ("planner", crate::config::WorkKind::Analysis, vec!["submit_plan", "ask_user", "finish_turn"]),
         ("orchestrator", crate::config::WorkKind::Analysis, vec!["finish_turn", "ask_user"]),
         ("auditor", crate::config::WorkKind::Analysis, vec!["review"]),

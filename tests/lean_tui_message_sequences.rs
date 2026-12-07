@@ -266,7 +266,7 @@ fn install_fake_providers(dir: &Path) -> PathBuf {
     let codex_source = r##"#!/usr/bin/env python3
 import json,sys,re
 p=sys.argv[-1]
-if any(x in p for x in ('independent plan reviewer','You audit','You review')):
+if any(x in p for x in ('independent plan reviewer','You audit','independent Task Reviewer')):
  ids=re.findall(r'^- ([A-Za-z0-9_.-]+): ',p,re.M)
  answer='```verdict\n'+json.dumps({'approved':True,'findings':[],'coverage':{i:{'status':'ok','note':'checked'} for i in ids}})+'\n```'
 elif 'You are the planner' in p:
@@ -285,7 +285,7 @@ gate='@GATE@'
 log='@INPUT_LOG@'
 def note(value):
  with open(log,'a') as out: out.write(value+'\n')
-if any(x in p for x in ('independent plan reviewer','You audit','You review')):
+if any(x in p for x in ('independent plan reviewer','You audit','independent Task Reviewer')):
  ids=re.findall(r'^- ([A-Za-z0-9_.-]+): ',p,re.M)
  answer='```verdict\n'+json.dumps({'approved':True,'findings':[],'coverage':{i:{'status':'ok','note':'checked'} for i in ids}})+'\n```'
 else:

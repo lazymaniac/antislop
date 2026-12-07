@@ -128,7 +128,7 @@ fn a_reviewer_started_after_a_live_update_uses_the_new_profile_in_the_same_round
                 .unwrap()
                 .as_str()
                 .unwrap();
-            prompt.contains("You review") && prompt.contains("Task: Storage")
+            prompt.contains("independent Task Reviewer") && prompt.contains("Task: Storage")
         })
         .unwrap();
     assert!(
@@ -201,13 +201,13 @@ REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revis
 if any(marker in prompt for marker in REVIEW):
     session = "reviewer"
     answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```"
-elif "You review" in prompt:
+elif "independent Task Reviewer" in prompt:
     session = "reviewer"
     approved = "Task: Storage" not in prompt or "fixed report" in prompt
     answer = verdict(approved, [] if approved else [{"severity": "high", "issue": "wrong claim", "where": "src/a.rs:1"}])
 elif "Address the open reviewer findings" in prompt:
     session, answer = "worker", "fixed report"
-elif "updated report" in prompt:
+elif "Re-verify earlier findings" in prompt:
     session, answer = "reviewer", verdict(True, [])
 else:
     session, answer = "worker", "first report for " + prompt.split("Task: ")[1].split("\n")[0]
@@ -500,7 +500,8 @@ fn is_session_reviewer(args: &str) -> bool {
 }
 
 fn is_task_reviewer(args: &str) -> bool {
-    !is_session_reviewer(args) && (args.contains("You review") || args.contains("Check it again"))
+    !is_session_reviewer(args)
+        && (args.contains("independent Task Reviewer") || args.contains("Check it again"))
 }
 
 #[test]

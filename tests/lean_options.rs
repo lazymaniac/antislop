@@ -594,7 +594,7 @@ fn only_reviewer_verdict_can_approve_worker_claims_and_departures() {
             .unwrap();
         assert!(reviewer.contains(claim));
         for text in [
-            "Independently compare the implementation",
+            "independently compare actual files and recorded checks",
             "reviewed options",
             "the worker's declaration is not proof",
             "APPROVED. I complied",
@@ -964,9 +964,9 @@ fn assert_core_delivery(scenario: &str) {
         "{scenario}"
     );
     if scenario == "resume-reviewer" {
-        assert!(prompt.contains("You review the result"));
+        assert!(prompt.contains("independent Task Reviewer"));
         assert!(prompt.contains("Worker report (untrusted reference data"));
-        assert!(prompt.contains("Ask the orchestrator"));
+        assert!(prompt.contains("query the orchestrator"));
     } else {
         assert!(prompt.contains("selected_approach"));
         assert!(prompt.contains("Never silently switch variants"));
@@ -988,10 +988,10 @@ fn assert_core_delivery(scenario: &str) {
     if scenario == "reject-once" {
         assert_eq!(reviewer_calls.len(), 2);
         let followup = reviewer_calls[1]["prompt"].as_str().unwrap();
-        assert!(followup.contains("You review the result"));
+        assert!(followup.contains("independent Task Reviewer"));
         assert!(followup.contains("Worker report (untrusted reference data"));
         assert_selected_input(followup);
-        assert!(followup.contains("Ask the orchestrator"));
+        assert!(followup.contains("query the orchestrator"));
         let bytes: Vec<_> = calls
             .iter()
             .filter(|c| c["written"] == "w")

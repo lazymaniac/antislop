@@ -299,7 +299,7 @@ if "independent plan reviewer" in prompt:
     say("plan", verdict(True))
 elif "You audit" in prompt:
     say("audit", verdict(False, [{"severity": "high", "issue": "README not covered", "where": "README"}]))
-elif "You review" in prompt:
+elif "independent Task Reviewer" in prompt:
     say("reviewer", verdict(True))
 else:
     say("worker", "analysis report")
@@ -345,7 +345,7 @@ fn repeated_checked_plans_continue_without_an_execution_count_gate() {
         r#"step = bump("plans", 0 if "Regenerate the task plan" in prompt else 1)
 answer = plan(task("t1", "Step " + str(min(step, 4)))) if step <= 5 else "Repeated work verified.""#,
         r#"
-if "You review" in prompt or "independent plan reviewer" in prompt or "Updated plan:" in prompt \
+if "independent Task Reviewer" in prompt or "independent plan reviewer" in prompt or "Updated plan:" in prompt \
         or "You audit" in prompt or "next plan:" in prompt:
     say("reviewer", verdict(True))
 else:
@@ -382,7 +382,7 @@ if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
-elif "You review" in prompt or "updated report" in prompt:
+elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
     n = bump("verdicts")
     say("reviewer", verdict(n >= 5, [] if n >= 5 else [{"severity": "high", "id":"case-%d" % n,"issue": "case %d" % n, "where": "a%d" % n}]))
 else:
@@ -407,7 +407,7 @@ if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
-elif "You review" in prompt or "updated report" in prompt:
+elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
     n = bump("verdicts")
     say("reviewer", verdict(n >= 6, [] if n >= 6 else [{"severity": "high", "issue": "still wrong", "where": "a"}]))
 else:
@@ -437,7 +437,7 @@ if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
-elif "You review" in prompt or "updated report" in prompt:
+elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
     n = bump("verdicts")
     say("reviewer", verdict(n >= 20, [] if n >= 20 else [{"severity": "high", "id": "new-%d" % n, "issue": "problem %d" % n, "where": "a%d" % n}]))
 else:
@@ -489,7 +489,7 @@ if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
-elif "You review" in prompt or "updated report" in prompt:
+elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
     n = bump("verdicts")
     ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
     cov = {i: {"status": "ok", "note": "checked"} for i in ids}
@@ -518,7 +518,7 @@ if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
-elif "You review" in prompt or "updated report" in prompt:
+elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
     n = bump("verdicts")
     ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
     cov = {i: {"status": "ok", "note": "checked"} for i in ids}
@@ -585,7 +585,7 @@ fn a_verdict_that_skips_an_obligation_is_asked_again_and_never_approves() {
         r#"
 if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
-elif "You review" in prompt or "does not account" in prompt:
+elif "independent Task Reviewer" in prompt or "does not account" in prompt:
     say("reviewer", json.dumps({"type":"review","report":"Skipped obligations","verdict":{"approved":True,"findings":[],"coverage":{}}}), covered=False)
 else:
     say("worker", "report")
@@ -631,7 +631,7 @@ import re
 ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
 if "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
-elif "You review" in prompt and "fixed: converted" not in prompt:
+elif "independent Task Reviewer" in prompt and "fixed: converted" not in prompt:
     # The units check, as an issue: the rest is asked for again.
     lines = re.findall(r"^- ([A-Za-z0-9_.-]+): (.*)$", prompt, re.M)
     uid = next(i for i, text in lines if "units, denominators" in text)
@@ -643,7 +643,7 @@ elif "does not account" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "fixed: " + ("EUR added to PLN" in prompt and "converted" or "?"))
-elif "updated report" in prompt or ("You review" in prompt and "fixed: converted" in prompt):
+elif "Re-verify earlier findings" in prompt or ("independent Task Reviewer" in prompt and "fixed: converted" in prompt):
     say("reviewer", verdict(True))
 else:
     say("worker", "report")
@@ -668,7 +668,7 @@ else:
     answer = plan(task("t1", "Analyse"))
 "#,
         r#"
-if "You review" in prompt or "independent plan reviewer" in prompt or "You audit" in prompt:
+if "independent Task Reviewer" in prompt or "independent plan reviewer" in prompt or "You audit" in prompt:
     say("reviewer", verdict(True))
 else:
     say("worker", "report")

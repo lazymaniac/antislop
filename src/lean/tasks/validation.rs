@@ -145,7 +145,8 @@ pub struct CheckUpdate {
     pub note: String,
 }
 
-/// The user's comments on checks, for the reviewer: `(check id, text)`.
+/// The user's comments on checks, for the reviewer: an untrusted block the
+/// reviewer answers inside each check's note.
 pub fn check_comments_text(comments: &[(String, String)]) -> String {
     if comments.is_empty() {
         return String::new();
@@ -154,5 +155,8 @@ pub fn check_comments_text(comments: &[(String, String)]) -> String {
         .iter()
         .map(|(id, text)| format!(prompts::template!(CHECK_COMMENT), id = id, text = text))
         .collect();
-    format!(prompts::template!(CHECK_COMMENTS), list.join("\n"))
+    format!(
+        prompts::template!(CHECK_COMMENTS),
+        crate::lean::prompt_context::untrusted("User check comments", &list.join("\n"))
+    )
 }

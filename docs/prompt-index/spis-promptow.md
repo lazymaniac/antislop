@@ -1465,68 +1465,73 @@ The runtime transplants your changed files onto {} and continues batch integrati
 
 `reviewer:<task>`
 
-Pierwsza runda lub ponowne wprowadzenie roli dostaje pełne wprowadzenie. Wznowiona sesja w kolejnej rundzie dostaje wariant Updated worker report. W obu przypadkach dochodzi kontrakt, raport, ewentualny diff i lista kontroli: cel, kryteria oraz ryzyka danego rodzaju pracy. Dochodzą wcześniejsze findings, wyniki zależności oraz komentarze użytkownika do checków.
+Pierwsza runda lub ponowne wprowadzenie roli dostaje pełne wprowadzenie: niezależną rolę (`You are the independent Task Reviewer`), dedykowane reguły `TASK_REVIEW_RULES` (zgodne z `schema::review()` — `reproduction`, `carry_findings`, `resolution_evidence`; współdzielone `REVIEW_RULES` zostaje bez zmian dla P26 `auditora` do czasu jego własnej propozycji), kontrakt, raport, ewentualny diff, komentarze użytkownika do checków (jako osobny, nieufny blok w sekcji wejść), wcześniejsze findings oraz wyniki zależności. Wznowiona sesja w kolejnej rundzie dostaje krótki wariant `Review the updated result for this task.` bez duplikowania stałych reguł, z powtórną weryfikacją wcześniejszych uwag. Granica read-only dla `reviewer:<task>` niesie wyłącznie sekcja `Review only` z P28 (fraza `READ_ONLY_REVIEW` pojawia się dokładnie raz); linia `Artifact outputs` pojawia się tylko dla zadań `ChangeKind::Artifact`. `COVERAGE_FORMAT` w pełni odpowiada `schema::review()` i egzekucji w `agent_tools/review_evidence.rs` (akceptacja tylko przy wszystkich checkach `ok`/`n/a` i braku findings `critical`/`high`/`medium`; `blocked`/`n/a`; `resolved` + `resolution_evidence`; `carry_findings`). `REVIEWER_BLOCKER_GUIDANCE` wskazuje jawnie `ask` + `wait_for_answer` oraz status `blocked` w checkach. Nagłówek `EARLIER_FINDINGS_HEADING` jest zsynchronizowany z `EARLIER_FINDINGS`, więc deduplikacja w `prepare_prompt` (`prompt.rs`) nadal działa.
 
 [review.rs](/Users/sebastian/workspace/antislop/src/lean/core/task/execution/task_execution/review.rs:100) · [review.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/review.rs:150) · [validation.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/validation.rs:11)
 
 [REVIEWER_PROMPT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:833)
 
 ````text
-You review the result in {project}. {REVIEW_RULES}
+You are the independent Task Reviewer in {project}.
 {task_context}
 {binding}
-{code_review_rules}
 
+What to check:
+{TASK_REVIEW_RULES}
 Obligations:
 {obligations}
 {risks}
 
 {report}
-
-{}Use read_evidence for retained command output and read_dependency_result for earlier reports. Inspect declared artifact outputs directly. Submit review. {COVERAGE_FORMAT}
+{changes}{check_comments}
+Evidence and verdict:
+Use read_evidence for retained command output and read_dependency_result for earlier reports.{artifact_note}
+End with `review`: {COVERAGE_FORMAT}
 {blocker}
 ````
+
+`{artifact_note}` = ` Inspect declared artifact outputs directly.` wyłącznie dla `ChangeKind::Artifact`; `{check_comments}` to nieufny blok `User comments on your checks` przekazywany jako osobny parametr `reviewer_result_prompt`.
 
 [REVIEWER_FOLLOWUP](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:843)
 
 ````text
-Review the updated report.
+Review the updated result for this task.
 {report}
-
-{}{binding}
-{code_review_rules}
-{REVIEW_RULES}
+{changes}{check_comments}
 Obligations:
-{}
-{}
-Use read_evidence for retained command output and read_dependency_result for earlier reports. Submit review. {COVERAGE_FORMAT}
+{obligations}
+
+Re-verify earlier findings and any changed paths independently. End with `review`: {COVERAGE_FORMAT}
 {blocker}
 ````
 
 [REVIEWER_TASK_CONTEXT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:835)
 
 ````text
-Task: {}
-Task id: {}
-Artifact outputs: {}
+Task: {title} (id: {id})
+Artifact outputs: {outputs}
 ````
 
-[REVIEW_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:579)
+Druga linia tylko dla zadań artefaktowych.
+
+[TASK_REVIEW_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:579)
 
 ````text
-Review independently against actual files, diffs and evidence. Verify earlier fixes and every criterion and qualifier. Trace real call paths to observable success, failure, cancellation and retry. List all measured violations of an assigned bound. For a reproducible behavior defect attach reproduction with a stable scenario name and failing validation receipt. Keep it open until the same sequence produces a passing validation on the reviewed tree. New in-scope defects keep their actual severity. A finding needs a concrete defect or evidence gap, not an allocation or receipt mismatch.
+Inspect actual files, diffs, and evidence independently; the worker's report is not proof. Verify every obligation, qualifier, and earlier fix. Trace real call paths through success, failure, cancellation, and retry. List all measured violations of any assigned bound. For a reproducible behavior defect, attach `reproduction` (`scenario` + failing validation ID on this tree); keep it open until the same scenario has a newer passing validation on this tree. Keep new in-scope defects at their actual severity. Report only concrete defects or evidence gaps, not allocation or receipt mismatches.
 ````
+
+`REVIEW_RULES` (współdzielone z P26 `auditor`) pozostaje bez zmian i nie jest już wstrzykiwane do promptów Task Reviewera.
 
 [COVERAGE_FORMAT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:581)
 
 ````text
-Give a status and note for every listed check. Keep low findings separate from failed checks. Use blocked for missing evidence or denied commands, and n/a only with a task-specific reason. Cite fixes by finding id in resolved.
+Provide `status` (`ok`, `issue`, `blocked`, `n/a`) and evidence `note` for every listed check (plus `validation` where required). Runtime approves only when every check is `ok` or `n/a` and no finding is `critical`, `high`, or `medium`. Keep `low` findings separate from failed checks. Use `blocked` for missing evidence or denied commands, and `n/a` only with a task-specific reason. Cite fixed earlier IDs in `resolved` (with `resolution_evidence` for reproduced defects) and retain unchanged reproduced IDs in `carry_findings`.
 ````
 
 [REVIEWER_BLOCKER_GUIDANCE](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:594)
 
 ````text
-Ask the orchestrator about ambiguities. Report unrelated problems separately; do not expand this task.
+If required input or contract intent is ambiguous or unavailable, call `ask` to query the orchestrator and then `wait_for_answer` to checkpoint. For missing evidence or denied commands that prevent verification, mark the affected check `blocked` in `review`. Report unrelated problems separately without expanding this task.
 ````
 
 [CHANGES_TEXT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:866)
@@ -1537,20 +1542,24 @@ Summary:
 {stat}
 ````
 
-[EARLIER_FINDINGS](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:836)
+[EARLIER_FINDINGS + EARLIER_FINDINGS_HEADING](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:836)
 
 ````text
-Your earlier findings that sent this task back:
+Earlier blocking findings from the previous round:
 {}
-List in resolved the ids of those the updated work fixes. When it fixed part of one, list that id too and raise a new finding for only what remains, naming the files, functions or cases still wrong instead of repeating the earlier wording. An id whose defect is unchanged stays out of resolved and in findings; a new defect is a new finding, whichever check it falls under.
+Put fixed IDs in `resolved` (for reproduced defects, also add `resolution_evidence` with the same scenario and a newer passing validation ID). If a finding is partially fixed, put its ID in `resolved` and open a narrower finding for only what remains (naming exact files, functions, or cases). Keep unchanged findings open (use `carry_findings` for reproduced IDs) and report new defects as new findings.
 ````
+
+`EARLIER_FINDINGS_HEADING` = pierwsza linia powyżej; ta sama stała zasila deduplikację w `core/orchestration/agent_turn/turn/prompt.rs` (sekcje `Assignment`/`Continuation`).
 
 [CHECK_COMMENTS](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:874)
 
 ````text
-The user commented on your checks. Take each into account and answer it in that check's evidence:
+User comments on your checks (address each in that check's `note`):
 {}
 ````
+
+Lista jest owijana w `prompt_context::untrusted("User check comments", ...)` i trafia do sekcji wejść promptu reviewera.
 
 [CHECK_COMMENT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:873)
 
@@ -1582,12 +1591,11 @@ The goal is met: {}
 - {id}: {text}
 ````
 
-[review.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/review.rs:177)
+[RETAINED_WORKER_REPORT](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/review.rs)
 
 ````text
 {label}: use read_dependency_result with dependency=self and result_ref={reference}. Follow cursor until complete=true.
 ````
-
 
 ## P23
 
@@ -1595,32 +1603,28 @@ The goal is met: {}
 
 `reviewer:<task>`
 
-Do P22 trafia jedna instrukcja wiążąca: raport Code Review, bramka zmieniająca kod, wykonanie z wybraną opcją, zwykła implementacja, ocena Options lub ocena raportu. Przy Options i konflikcie odzyskanego checkpointu runtime może dodać informacje o odpowiednim checkoutcie.
+Do P22 trafia jedna instrukcja wiążąca: skonsolidowana reguła Code Review (dawne `CODE_REVIEW_REVIEW` + `CODE_REVIEW_RULES` scalone w jedną stałą; slot `{code_review_rules}` usunięty), bramka zmieniająca kod, wykonanie z wybraną opcją, zwykła implementacja (bez zmian), ocena Options lub ocena raportu. `GATE_REVIEW`, `OPTIONS_REVIEW`, `SELECTION_REVIEW`, `REPORT_REVIEW` i `CHECKPOINT_REVIEW_CONTEXT` mają jawne ścieżki `ask` + `wait_for_answer` przy brakującym lub niespójnym wejściu. Reviewerzy zadań Options nie dostają narzędzi walidacji (zakres P30; `scoped_tools` w `mcp/tools.rs`).
 
 [review.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/review.rs:43)
 
 [CODE_REVIEW_REVIEW](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:600)
 
 ````text
-Code-review task: challenge each candidate finding independently; confirm or reject it from source and evidence, consolidate duplicates, and separate confirmed findings from unresolved questions. Report-only, no repairs.
+Read-only code-review task (no file edits or repairs). Independently validate every candidate finding against the declared target and surrounding call paths: confirm exact file/line, trigger, impact, and evidence (using read-only builds, tests, or reproductions when useful). Consolidate duplicates, drop unsupported allegations, and separate confirmed findings from unresolved questions (stating what evidence is missing). Require the report to state exact reviewed scope, overall verdict, checks actually run with outcomes, and limitations/coverage gaps. An empty confirmed-findings list is valid when supported by inspection.
 ````
 
-[CODE_REVIEW_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:598)
-
-````text
-Independently validate every candidate finding against the actual target and its surrounding call paths. Confirm its precise file and line, triggering condition, impact and supporting evidence; use read-only builds, tests or reproductions when useful. Remove duplicates and allegations that inspection cannot support. Separate confirmed findings from unresolved questions and explain what evidence is missing for each unresolved item. State the exact reviewed scope, an overall verdict, checks actually run with outcomes, and limitations/coverage gaps. An empty confirmed-findings list is valid when the review supports it. Do not modify project files or make repairs.
-````
+Osobna stała `CODE_REVIEW_RULES` nie istnieje — jej treść weszła do tej skonsolidowanej reguły.
 
 [GATE_REVIEW](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:1205)
 
 ````text
-Independently verify this quality gate's checks and any repairs against its goal and obligations. Inspect actual files, diffs and recorded evidence. The worker's report is not proof. Ask the orchestrator about missing or inconsistent input. Do not expand the gate's scope.
+Quality-gate review: independently verify the gate's checks and any repairs against actual files, diffs, and validation receipts; the worker's report is not proof. If required input is missing or inconsistent, call `ask` + `wait_for_answer`. Do not expand the gate's scope.
 ````
 
 [OPTIONS_REVIEW](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:1203)
 
 ````text
-Independently compare the implementation with selected_approach and this task's local requirements. Review actual files and recorded checks. A changed approach requires reviewed options; the worker's declaration is not proof. Ask the orchestrator about missing or inconsistent input. Do not reassess other tasks or the whole session.
+Options-bound implementation review: independently compare actual files and recorded checks against `selected_approach` and this task's local criteria; the worker's declaration is not proof. Reject silent variant switches (a changed approach requires reviewed options). If input is missing or inconsistent, call `ask` + `wait_for_answer`. Do not reassess other tasks or the whole session.
 ````
 
 [IMPLEMENTATION_REVIEW_BINDING](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:596)
@@ -1632,13 +1636,13 @@ Independently verify the implementation against this task's goal and acceptance 
 [SELECTION_REVIEW](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:1199)
 
 ````text
-This Options task delivers an approach. Inspect the read-only checkout and the owner's committed and uncommitted diffs. Check that the rationale, ranking, decisive criterion and any explicit override agree and reflect the actual constraints. Judge whether the selected variant can satisfy each acceptance criterion. Mark evidence the writer will deliver n/a here unless the variant makes that evidence impossible. Options may recommend tests for its assumptions. One feasible alternative is valid when the constraints exclude the others.
+Options review: this task delivers a chosen approach, not code. Verify against the read-only checkout and owner diffs that `rationale`, `ranking`, `decisive_criterion`, and any `ranking_override` are consistent with actual constraints and that the selected variant can satisfy each acceptance criterion. Mark writer-delivered proof `n/a` unless the variant makes it impossible. One feasible alternative is valid when constraints exclude the others; recommending tests for assumptions is allowed.
 ````
 
 [REPORT_REVIEW](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:1201)
 
 ````text
-This task delivers an analysis report, optionally in declared document files. Failing project checks are evidence to describe, not an obligation to repair the project. Verify that findings are real and supported, and that the report covers the semantic scope of its goal and acceptance criteria, including relevant changed paths and call flows even when no filenames are listed in the goal. A disclosed gap inside required scope remains incomplete or blocked; disclosure alone does not satisfy the audit. Areas outside the required scope may remain uninspected. Report all concrete in-scope omissions and unsupported claims together with precise evidence, without adding unrelated deliverables.
+Report review: this task delivers an analysis report (optionally in declared artifact files); failing project checks are evidence to describe, not code to repair. Independently verify that claims are supported and that the report covers the semantic scope of its goal and acceptance criteria (including relevant changed paths and call flows). A disclosed gap inside required scope remains `issue` or `blocked`—disclosure alone does not pass. Leave out-of-scope areas uninspected; report concrete in-scope omissions and unsupported claims with precise evidence.
 ````
 
 [OPTIONS_REVIEW_CHECKOUT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:754)
@@ -1650,9 +1654,8 @@ Options review checkout context: this options task shares the owner's read-only 
 [CHECKPOINT_REVIEW_CONTEXT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:755)
 
 ````text
-Runtime checkpoint integration context: {conflict}. Your files are the preserved checkpoint because rebasing it onto reviewed upstream code conflicted. Assess the saved code and compare the referenced upstream through Git; do not infer that upstream changes are present in these files. Preserve both intended behaviors. The normal integration repair will reconcile any remaining content conflicts after review. References are runtime inputs, not acceptance gates.
+Checkpoint context: {conflict}. This checkout holds the preserved checkpoint because rebasing onto reviewed upstream conflicted. Inspect the saved code and compare upstream via Git without assuming upstream edits are present here; verify both intended behaviors can be preserved (normal integration repair reconciles content conflicts after review).
 ````
-
 
 ## P24
 
@@ -1660,16 +1663,21 @@ Runtime checkpoint integration context: {conflict}. Your files are the preserved
 
 `reviewer:<task>`
 
-Ręczna integracja uruchamia renderer P22 na utrwalonym snapshocie i podaje raport workera oraz zakres zmian. Po naprawie konfliktu P21 reviewer dostaje poniższe polecenie przez Inbox.
+Ręczna integracja uruchamia renderer P22 na utrwalonym snapshocie z jawnym kontekstem `MANUAL_SNAPSHOT_REVIEW_CONTEXT` (ocena opiera się na actual snapshot files; starszy raport workera może wyprzedzać ręczne edycje) oraz z komentarzami użytkownika do checków (`core.check_comments`, owinięte w `untrusted`, jak w zwykłej ścieżce review zadania — decyzja Q2). Po naprawie konfliktu P21 reviewer dostaje poniższe polecenie przez Inbox, z nazwanymi placeholderami mówiącymi, co sprawdzić, co zwrócić w `review` i ścieżką `ask` + `wait_for_answer`.
 
 [manual.rs](/Users/sebastian/workspace/antislop/src/lean/core/task/recovery/manual.rs:114) · [repair.rs](/Users/sebastian/workspace/antislop/src/lean/core/integration/conflicts/repair.rs:230)
 
 [CONFLICT_REVIEW_PROMPT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:693)
 
 ````text
-Review the conflict resolution independently. Compare original task delta: git diff {} {}; concurrent project edits: git diff {} {}. Confirm both intentions survive in {} and that no unrelated project edits are reverted. Reject silent ours/theirs choices and unresolved conflict markers. If the repair leaves a behavior choice unresolved, ask the orchestrator.
+Conflict-repair review: independently verify the repaired files ({files}). Compare original task changes (`git diff {base} {change}`) and concurrent project edits (`git diff {base} {onto}`). Confirm both intentions survive, no unrelated project edits are reverted, no silent ours/theirs choice or conflict markers remain, and post-repair checks pass. Report concrete defects in `review` (`checks` + `findings`). If the repair leaves a behavior choice unresolved, call `ask` + `wait_for_answer`.
 ````
 
+[MANUAL_SNAPSHOT_REVIEW_CONTEXT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs)
+
+````text
+Manual recovery snapshot review: you are independently reviewing a user-preserved snapshot (`git diff {base} {snapshot}`) against the task contract and obligations. Earlier worker report text may predate the manual edits; judge from the actual snapshot files, diff, and checks. Submit `review` (`checks` + `findings`), or call `ask` + `wait_for_answer` if contract intent is ambiguous.
+````
 
 ## P25
 
@@ -1677,21 +1685,25 @@ Review the conflict resolution independently. Compare original task delta: git d
 
 `code-review:<task>`
 
-Osobna tura na żądanie obejmuje wskazaną zmianę oraz komentarze. Narzędzie review zwraca werdykt bez checklisty zwykłego reviewera zadania.
+Osobna tura na żądanie obejmuje wskazaną zmianę oraz (nieufny, oddzielony blok) komentarze. Prompt jest w 100% zgodny z `schema::plain_review()` i stopką jedno-narzędziową `review`: brak pola `reproduction`, brak odwołań do `ask`/`wait_for_answer` — brakujące lub niejednoznaczne wejście zapisywane jest jako konkretny finding w `report`/`findings`. Zgodnie z decyzją Q1 każde żądanie przeglądu startuje świeżą, niezależną sesję (`SessionPolicy::Independent` w `core/review/change.rs`). `mcp/tools.rs` wystawia tej roli wyłącznie potrzebne narzędzia: `review`, `read_task_contract`, `read_plan_context`, `read_dependency_result`, `read_evidence`, `current_turn`, `read_turn_input`, warunkowo `get_images` oraz cztery narzędzia walidacji (usunięte `read_planning_result` i `read_audit`).
 
 [change.rs](/Users/sebastian/workspace/antislop/src/lean/core/review/change.rs:234) · [review.rs](/Users/sebastian/workspace/antislop/src/lean/tasks/prompts/review.rs:255)
 
 [CODE_REVIEW_PROMPT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:844)
 
 ````text
-You review a code change the user asked you to look at. The repository is your current working directory: {dir}. Read the change with {range} and the surrounding files yourself. {READ_ONLY_REVIEW} {REVIEW_RULES} {PROJECT_RULES}
+You are an independent Code Reviewer examining a user-requested change in {dir}. {READ_ONLY_REVIEW} This review reports findings to the orchestrator and does not change the task's status.
 
-{}
-All task obligations, including its acceptance criteria:
-{}
-{}
-
-{comments}{}
+What to check:
+Inspect {range} and surrounding files yourself; follow repository instructions and never substitute another target. Verify correctness, regressions, edge/failure/cancellation paths, and the task obligations below.
+{task_context}
+Task obligations:
+{obligations}
+{risks}
+{comments}
+Evidence and verdict:
+Run read-only checks when useful and report only checks you actually ran. If a requested diff, file, or required input is unavailable or ambiguous, state what is missing in `report` and record a concrete finding in `findings` (do not try to ask interactively—only `review` is available).
+End with `review`: put the reviewed scope, checks run with outcomes, and any coverage gaps in `report`, and list concrete defects or evidence gaps in `findings` (`severity`, `issue`, `where`). Critical, high, and medium findings reject; use `low` for non-blocking notes. An empty `findings` list is valid when no defects are found.
 ````
 
 [COMMIT_DIFF_RANGE](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:848)
@@ -1709,22 +1721,17 @@ All task obligations, including its acceptance criteria:
 [REVIEW_COMMENTS](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:850)
 
 ````text
-The user's comments on this change:
+Address these user comments in your review:
 {}
 ````
+
+Lista komentarzy jest owijana w `prompt_context::untrusted("User comments on this change", ...)`.
 
 [REVIEW_COMMENT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:851)
 
 ````text
 - on {}: {}
 ````
-
-[PROJECT_RULES](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:575)
-
-````text
-Follow applicable repository instructions and the user's current request. Runtime state and evidence belong in the durable runtime directory. Historical allocation hashes, branches and paths are context, not prerequisites. Preserve and inspect an explicit user-selected review commit, range, branch, baseline or source; never silently substitute another target. Inspect the actual checkout and report concrete observations. Ask about inputs only when actually unavailable or unusable.
-````
-
 
 ## P26
 

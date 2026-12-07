@@ -245,11 +245,10 @@ impl<'a> Repair<'a> {
     fn review_prompt(&self) -> String {
         format!(
             prompts::template!(CONFLICT_REVIEW_PROMPT),
-            self.base,
-            self.change,
-            self.base,
-            self.onto,
-            self.files.join(", "),
+            files = self.files.join(", "),
+            base = self.base,
+            change = self.change,
+            onto = self.onto,
         )
     }
 }
