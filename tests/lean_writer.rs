@@ -100,7 +100,7 @@ fn fake_clis_with_concurrent_edit(
     );
     let script = script.replace("elif \"You review\" in prompt:", "elif \"You review\" in prompt or \"account again\" in prompt:").replace("session = \"worker\"", &injection).replace(
         "answer = cover(answer)",
-        "if \"Automatic integration conflict\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\nanswer = cover(answer)",
+        "if \"Integration conflict repair.\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\nanswer = cover(answer)",
     );
     std::fs::write(&agy, script).unwrap();
     (codex, agy)
@@ -1183,9 +1183,9 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
         "stale unrelated worktree files are not part of the repaired delta"
     );
     let calls = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
-    assert!(calls.contains("Automatic integration conflict"));
+    assert!(calls.contains("Integration conflict repair."));
     assert!(calls.contains("Review the conflict resolution independently"));
-    assert!(calls.contains("end with wait_for_answer"));
+    assert!(calls.contains("end with `wait_for_answer`"));
     let logged: Vec<Value> = calls
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -1193,7 +1193,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
     let repair = logged
         .iter()
         .filter_map(|call| call["args"].as_array()?.last()?.as_str())
-        .find(|prompt| prompt.contains("Automatic integration conflict"))
+        .find(|prompt| prompt.contains("Integration conflict repair."))
         .unwrap();
     for required in [
         "Round handoff",
@@ -1245,7 +1245,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
         r#"answer = "```verdict\n" + json.dumps({"approved": "git diff" in prompt and "Review the conflict resolution independently" not in prompt, "findings": [] if "Review the conflict resolution independently" not in prompt else [{"severity": "medium", "issue": "Replace the rejected repair marker.", "where": "hello.txt:1"}]}) + "\n```"#,
     );
     script = script.replace(
-        "if \"Automatic integration conflict\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\n",
+        "if \"Integration conflict repair.\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\n",
         "",
     );
     script = script.replace(
@@ -1261,7 +1261,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
     script = script.replace(
         "    with open(\"hello.txt\", \"w\") as f:\n        f.write(\"from worker\\n\")\n    answer = \"wrote hello.txt\"",
         &format!(
-            "    if \"Create accepted.txt\" in prompt:\n        with open(\"accepted.txt\", \"w\") as f:\n            f.write(\"accepted before conflict\\n\")\n        answer = \"wrote accepted.txt\"\n    elif \"Automatic integration conflict\" in prompt:\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\nrejected repair marker\\n\")\n        open({rejected_marker:?}, \"w\").close()\n        answer = \"Resolved the conflict with a candidate patch.\"\n    else:\n        if os.path.exists({rejected_marker:?}):\n            with open(os.path.join(session_dir, \"hello.txt\")) as session_file:\n                assert session_file.read() == \"user draft\\n\", \"rejected repair leaked onto the session branch\"\n            open({rework_marker:?}, \"w\").close()\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\naccepted after rejection\\n\")\n        answer = \"Reworked the rejected repair.\"",
+            "    if \"Create accepted.txt\" in prompt:\n        with open(\"accepted.txt\", \"w\") as f:\n            f.write(\"accepted before conflict\\n\")\n        answer = \"wrote accepted.txt\"\n    elif \"Integration conflict repair.\" in prompt:\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\nrejected repair marker\\n\")\n        open({rejected_marker:?}, \"w\").close()\n        answer = \"Resolved the conflict with a candidate patch.\"\n    else:\n        if os.path.exists({rejected_marker:?}):\n            with open(os.path.join(session_dir, \"hello.txt\")) as session_file:\n                assert session_file.read() == \"user draft\\n\", \"rejected repair leaked onto the session branch\"\n            open({rework_marker:?}, \"w\").close()\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\naccepted after rejection\\n\")\n        answer = \"Reworked the rejected repair.\"",
             rejected_marker = rejected_marker,
             rework_marker = rework_marker,
         ),
@@ -2163,7 +2163,7 @@ fn integration_repair_delivers_options_and_refuses_a_silent_variant_switch() {
                 .unwrap()
                 .as_str()
                 .unwrap()
-                .contains("Automatic integration conflict")
+                .contains("Integration conflict repair.")
         })
         .unwrap();
     let prompt = repair["args"]

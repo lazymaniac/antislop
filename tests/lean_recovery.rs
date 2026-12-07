@@ -121,7 +121,7 @@ def cover(answer):
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "You audit", "next plan:", "You review", "account again for your obligations")
 answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```" if any(m in prompt for m in REVIEW) else "report"
-if "Automatic integration conflict" in prompt:
+if "Integration conflict repair." in prompt:
     answer = "```integration_question\nKeep the concurrent user edit or apply the worker change?\n```"
 answer = cover(answer)
 if "Task: Write file" in prompt and os.path.exists(os.path.join(here, "stop-write-review")):

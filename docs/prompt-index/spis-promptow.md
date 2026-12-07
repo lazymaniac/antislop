@@ -1420,14 +1420,42 @@ Work only in your allocated worktree; never edit the primary working tree. You m
 
 `worker:<task>`
 
-Gdy integracja wymaga ręcznego rozwiązania konfliktu, runtime wstawia poniższą instrukcję w miejsce kontynuacji standardowego promptu workera. Gotową naprawę kieruje z instrukcją P24 do reviewera.
+Gdy integracja wymaga ręcznego rozwiązania konfliktu, runtime wstawia poniższą instrukcję w miejsce kontynuacji standardowego promptu workera. Instrukcja ma jawne sekcje: cel (obie intencje przetrwają bez markerów konfliktu), wejścia (pliki z konfliktem, base/wynik zadania/snapshot docelowy i dwie dokładne komendy `git diff`), ograniczenia (edycja wyłącznie w granicach kontraktu zadania w tym checkout, nigdy głównego drzewa roboczego; bez cichego ours/theirs, bez markerów i bez cofania niezwiązanych zmian), ścieżkę brakującego wejścia (decyzje zachowania/zakresu do orkiestratora przez `ask` + `wait_for_answer`, twarde blokery przez `report_blocker` z warunkiem wznowienia) oraz wynik i zakończenie (ponowne checki z dowodem przez walidacje albo `record_evidence`, zamknięcie przez `complete` z rozliczeniem każdego pliku). Końcowa linia `{next_step}` dobierana jest deterministycznie: zwykłe zadanie dostaje `CONFLICT_REPAIR_NEXT_STEP` (niezależne review konfliktu), a zadanie `integration_batch` — `CONFLICT_REPAIR_BATCH_NEXT_STEP` (kontynuacja integracji zbiorczej). `Repair::finish_repair_report` obsługuje też `TurnResult::Blocked`: zapisuje checkpoint worktree, utrwała raport i zatrzymuje zadanie w `coordinating` z warunkiem wznowienia (analogicznie do `worker/completion.rs`), więc reklamowane `report_blocker` działa także w naprawie konfliktu. Gotową naprawę kieruje z instrukcją P24 do reviewera.
 
-[repair.rs](/Users/sebastian/workspace/antislop/src/lean/core/integration/conflicts/repair.rs:172)
+[repair.rs](src/lean/core/integration/conflicts/repair.rs:257) · [prompts.rs](src/lean/prompts.rs:752)
 
-[CONFLICT_REPAIR_PROMPT](/private/tmp/antislop-p04-comments/src/lean/prompts.rs:692)
+[CONFLICT_REPAIR_PROMPT](src/lean/prompts.rs:752)
 
 ````text
-Resolve the integration conflict in {}. Original base {}, task result {}, current snapshot {}. Compare git diff {} {} and git diff {} {}. Preserve both intentions and protected user changes; edit only task paths in this checkout. The runtime reviews the repair against {}. Ask about unresolved behavior choices; use wait_for_answer if pending. Report the repair and checks.
+Integration conflict repair.
+Goal: Resolve the integration conflict in {} so both this task's change and the concurrent changes in {} survive without conflict markers.
+Inputs:
+- Conflicting files: {}
+- Original base: {}
+- Task result (current checkout): {}
+- Current target snapshot: {}
+Compare both sides with `git diff {} {}` and `git diff {} {}`.
+Constraints:
+- Edit only files inside this task's contract in this checkout; never edit the primary working tree.
+- Preserve both intentions and protected user changes. Do not silently drop either side, leave conflict markers, or revert unrelated edits.
+Missing input or unresolved choice:
+- If reconciling both sides requires an unresolved behavior or scope decision (or conflicts with a binding `selected_approach`), ask the orchestrator with `ask` and end with `wait_for_answer` if the answer is pending.
+- If a concrete prerequisite prevents repair, end with `report_blocker` and name the resume condition.
+Output and completion:
+- Re-run relevant checks on the repaired files and record evidence (`prepare_validation`/`complete_validation` or `record_evidence`).
+- End with `complete`, reporting how each conflicting file was reconciled and citing the check evidence. {}
+````
+
+[CONFLICT_REPAIR_NEXT_STEP](src/lean/prompts.rs:753) · dobierane, gdy `!integration_batch`
+
+````text
+The runtime transplants your changed files onto {} and queues independent conflict review.
+````
+
+[CONFLICT_REPAIR_BATCH_NEXT_STEP](src/lean/prompts.rs:754) · dobierane, gdy `integration_batch`
+
+````text
+The runtime transplants your changed files onto {} and continues batch integration.
 ````
 
 
