@@ -51,6 +51,15 @@ pub fn private_directory(path: &Path) -> Result<()> {
     )
 }
 
+/// The pid recorded by the process holding `<state>/core.lock`, if any.
+pub fn state_lock_owner(state: &Path) -> Option<u32> {
+    std::fs::read_to_string(state.join("core.lock"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// Identifies a build of the executable: path, size and modification time.
 pub fn build_identity(executable: &Path) -> Result<String> {
     let path = executable.canonicalize()?;

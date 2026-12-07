@@ -42,8 +42,23 @@ impl Core {
         }
         self.start_plan(conversation, plan_id, |store, cancel| {
             require(!cancel.load(Ordering::SeqCst), "plan start cancelled")?;
-            if store.requeue_plan(conversation, plan_id)? > 0 {
-                return store.active_plan_tasks(conversation, plan_id);
+            let requeued = store.requeue_plan(conversation, plan_id)?;
+            let active = store.active_plan_tasks(conversation, plan_id)?;
+            let approved: std::collections::HashSet<&str> = active
+                .iter()
+                .filter(|task| task.status == status::APPROVED)
+                .filter_map(|task| task.spec["id"].as_str())
+                .collect();
+            let has_runnable = active.iter().any(|task| {
+                task.status == status::QUEUED
+                    && task.spec["depends_on"].as_array().is_none_or(|deps| {
+                        deps.iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .all(|dep| approved.contains(dep))
+                    })
+            });
+            if requeued > 0 && has_runnable {
+                return Ok(active);
             }
             if retry_audit && store.plan(plan_id)?.iter().all(|task| task.status == status::APPROVED && task.spec["deferred"] != true) {
                 return store.active_plan_tasks(conversation, plan_id);

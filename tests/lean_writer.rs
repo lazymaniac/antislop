@@ -28,7 +28,7 @@ with open({log:?}, "a") as f:
         common.clone()
             + r#"
 plan = {"tasks": [{"id": "t1", "title": "Add greeting", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Create hello.txt",
-    "change_kind": "code", "kind": "implementation", "reviewer": {"summary": "file content"}}]}
+    "change_kind": "code", "kind": "implementation", "open_decisions": ["Choose greeting format"], "reviewer": {"summary": "file content"}}]}
 answer = "Plan.\n```plan\n" + json.dumps(plan) + "\n```" if "You are the planner" in prompt else "done"
 print(json.dumps({"type": "thread.started", "thread_id": "orch"}))
 print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
@@ -61,6 +61,9 @@ elif "You review a code change" in prompt:
 elif "You review" in prompt:
     session = "reviewer"
     answer = "```verdict\n" + json.dumps({"approved": "git diff" in prompt, "findings": []}) + "\n```"
+elif any("Task id: " + g in prompt for g in ("static-analyzer", "review-testing", "quality-refactoring", "security-auditor", "performance-auditor", "integration-gate", "delivery")):
+    session = "gate-worker"
+    answer = "checks passed"
 else:
     session = "worker"
     with open("hello.txt", "w") as f:
@@ -98,9 +101,9 @@ fn fake_clis_with_concurrent_edit(
         "session = \"worker\"\n    if not os.path.exists({marker:?}):\n        open({marker:?}, \"w\").close()\n        with open(os.path.join(session_dir, \"hello.txt\"), \"w\") as primary:\n            primary.write(\"user draft\\n\")",
         marker = dir.join("edited-once"),
     );
-    let script = script.replace("elif \"You review\" in prompt:", "elif \"You review\" in prompt or \"account again\" in prompt:").replace("session = \"worker\"", &injection).replace(
+    let script = script.replace("elif \"You review\" in prompt:", "elif \"You review\" in prompt or \"Review the conflict resolution independently\" in prompt:").replace("session = \"worker\"", &injection).replace(
         "answer = cover(answer)",
-        "if \"Automatic integration conflict\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\nanswer = cover(answer)",
+        "if \"Resolve the integration conflict\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\nanswer = cover(answer)",
     );
     std::fs::write(&agy, script).unwrap();
     (codex, agy)
@@ -130,7 +133,7 @@ with open({log:?}, "a") as f:
         common.clone()
             + r#"
 plan = {"tasks": [{"id": "t1", "title": "Add greeting", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Create hello.txt",
-    "change_kind": "code", "kind": "implementation", "reviewer": {"summary": "file content"}}]}
+    "change_kind": "code", "kind": "implementation", "open_decisions": ["Choose greeting format"], "reviewer": {"summary": "file content"}}]}
 answer = "Plan.\n```plan\n" + json.dumps(plan) + "\n```" if "You are the planner" in prompt else "done"
 print(json.dumps({"type": "thread.started", "thread_id": "orch"}))
 print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
@@ -164,6 +167,9 @@ elif "You review a code change" in prompt:
 elif "You review" in prompt:
     session = "reviewer"
     answer = "```verdict\n" + json.dumps({{"approved": "git diff" in prompt, "findings": []}}) + "\n```"
+elif any("Task id: " + g in prompt for g in ("static-analyzer", "review-testing", "quality-refactoring", "security-auditor", "performance-auditor", "integration-gate", "delivery")):
+    session = "gate-worker"
+    answer = "checks passed"
 else:
     session = "worker"
     with open("hello.txt", "w") as f:
@@ -231,12 +237,21 @@ fn project(dir: &Path) -> std::path::PathBuf {
 }
 
 fn run_plan(core: &std::sync::Arc<Core>, project: &Path) -> String {
+    run_plan_with_team(core, project, antislop::lean::tasks::Team::SmallChange)
+}
+
+fn run_plan_with_team(
+    core: &std::sync::Arc<Core>,
+    project: &Path,
+    team: antislop::lean::tasks::Team,
+) -> String {
     let conversation = support::fixture_conversation_with_requirements(
         core,
         project,
         "Add a greeting by creating hello.txt.",
     )
     .unwrap();
+    support::select_fixture_team(&project.join(".antislop"), &conversation.id, team);
     core.send(&conversation.id, "add a greeting").unwrap();
     let deadline = Instant::now() + Duration::from_secs(120);
     let plan = loop {
@@ -283,7 +298,7 @@ fn original_tasks(core: &Core, conversation: &str) -> Vec<antislop::lean::store:
         .latest_plan(conversation)
         .unwrap()
         .into_iter()
-        .filter(|task| task.spec["kind"] != "options")
+        .filter(|task| task.spec["kind"] != "options" && task.spec["quality_gate"] != true)
         .collect()
 }
 
@@ -569,9 +584,12 @@ fn required_gates_join_plans_that_write() {
     }
     let plan: Vec<_> = plan
         .iter()
-        .filter(|task| task.spec["kind"] != "options")
+        .filter(|task| task.spec["kind"] != "options" && task.spec["kind"] != "delivery")
         .collect();
-    let kinds: Vec<_> = kinds.iter().filter(|kind| *kind != "options").collect();
+    let kinds: Vec<_> = kinds
+        .iter()
+        .filter(|kind| *kind != "options" && *kind != "delivery")
+        .collect();
     assert_eq!(plan.len(), 7, "{kinds:?}");
     let writer = plan[0].spec["id"].clone();
     for gate in &plan[1..] {
@@ -613,7 +631,7 @@ fn the_default_pipeline_finishes_every_task_of_a_session() {
     std::fs::write(&agy, script.replace("\"git diff\" in prompt", "True")).unwrap();
     let config = config_with(&codex, &agy, |text| text);
     let core = Core::open(&project.join(".antislop"), config).unwrap();
-    let conversation = run_plan(&core, &project);
+    let conversation = run_plan_with_team(&core, &project, antislop::lean::tasks::Team::Feature);
 
     let plan = core.store.latest_plan(&conversation).unwrap();
     assert!(plan.len() >= 8, "options and gates join the plan");
@@ -703,6 +721,11 @@ fn writer_failure_diagnostics_survive_fixture_cleanup_and_preserve_panics() {
         .unwrap();
         let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
         let conversation = support::fixture_conversation(&core, &project).unwrap();
+        support::select_fixture_team(
+            &project.join(".antislop"),
+            &conversation.id,
+            antislop::lean::tasks::Team::NoQualityGates,
+        );
         core.send(&conversation.id, "add a greeting").unwrap();
         let deadline = Instant::now() + Duration::from_secs(120);
         let plan_id = loop {
@@ -923,6 +946,11 @@ fn writer_completion_updates_dependents_before_releasing_its_checkout() {
 
     let core = Core::open(&project.join(".antislop"), config).unwrap();
     let conversation = support::fixture_conversation(&core, &project).unwrap();
+    support::select_fixture_team(
+        &project.join(".antislop"),
+        &conversation.id,
+        antislop::lean::tasks::Team::NoQualityGates,
+    );
     core.send(&conversation.id, "add a greeting").unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -953,9 +981,10 @@ fn writer_completion_updates_dependents_before_releasing_its_checkout() {
     let dependents: Vec<_> = held
         .iter()
         .filter(|task| {
-            task.spec["depends_on"]
-                .as_array()
-                .is_some_and(|ids| ids.iter().any(|id| id == "t1"))
+            task.spec["integration_batch"] != true
+                && task.spec["depends_on"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id == "t1"))
         })
         .collect();
     let checkout = std::fs::read_to_string(dir.path().join("calls.jsonl"))
@@ -1077,7 +1106,7 @@ fn an_approved_writer_lands_in_the_project_without_a_commit() {
         )
         .replace(
             "session = \"reviewer\"",
-            "session = \"reviewer\"\n    if \"You review a plan\" not in prompt and \"You audit\" not in prompt:\n        assert open(\".antislop/worker-cache\").read() == \"prepared environment\"",
+            "session = \"reviewer\"\n    if \"Task id: t1\\n\" in prompt:\n        assert open(\".antislop/worker-cache\").read() == \"prepared environment\"",
         );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
@@ -1120,7 +1149,11 @@ fn an_approved_writer_lands_in_the_project_without_a_commit() {
     }
     let agents: Vec<_> = calls
         .iter()
-        .filter(|call| call["bin"] == "agy" && !reviewer(call))
+        .filter(|call| {
+            call["bin"] == "agy"
+                && !reviewer(call)
+                && call["args"].to_string().contains("Task id: t1\\n")
+        })
         .collect();
     assert_eq!(agents.len(), 2);
     let worktree = agents[0]["cwd"].as_str().unwrap();
@@ -1150,7 +1183,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
     let script = std::fs::read_to_string(&agy).unwrap().replace(
         "answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"",
         "with open(\"hello.txt\", \"w\") as repaired:\n        repaired.write(\"user draft\\nfrom worker\\n\")\n    answer = \"Preserved the user draft and added the worker greeting.\"",
-    ).replace("elif \"You review\" in prompt:", "elif \"You review\" in prompt or \"account again\" in prompt:");
+    ).replace("elif \"You review\" in prompt:", "elif \"You review\" in prompt or \"Review the conflict resolution independently\" in prompt:");
     let script = script.replace(
         "primary.write(\"user draft\\n\")",
         &format!("primary.write(\"user draft\\n\")\n        with open({:?}, \"w\") as unrelated:\n            unrelated.write(\"concurrent README\\n\")", project.join("README")),
@@ -1183,9 +1216,9 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
         "stale unrelated worktree files are not part of the repaired delta"
     );
     let calls = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
-    assert!(calls.contains("Automatic integration conflict"));
+    assert!(calls.contains("Resolve the integration conflict"));
     assert!(calls.contains("Review the conflict resolution independently"));
-    assert!(calls.contains("end with wait_for_answer"));
+    assert!(calls.contains("use wait_for_answer if pending"));
     let logged: Vec<Value> = calls
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -1193,7 +1226,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
     let repair = logged
         .iter()
         .filter_map(|call| call["args"].as_array()?.last()?.as_str())
-        .find(|prompt| prompt.contains("Automatic integration conflict"))
+        .find(|prompt| prompt.contains("Resolve the integration conflict"))
         .unwrap();
     for required in [
         "Round handoff",
@@ -1204,7 +1237,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
         "hello.txt",
         "README",
         "Changes already present in the primary working tree",
-        "never edit the primary tree during repair",
+        "edit only task paths in this checkout",
     ] {
         assert!(
             repair.contains(required),
@@ -1217,7 +1250,7 @@ fn a_conflict_returns_to_the_writer_and_the_repair_is_reviewed_before_landing() 
         .find(|prompt| prompt.contains("Review the conflict resolution independently"))
         .unwrap();
     assert!(review.contains("Round: 2"));
-    assert!(review.contains("Your obligations"));
+    assert!(review.contains("Obligations:"));
     assert!(review.contains("Preserved the user draft and added the worker greeting."));
 }
 
@@ -1228,7 +1261,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
     let (codex, agy) = fake_clis_with_concurrent_edit(dir.path(), &project);
     let planner = std::fs::read_to_string(&codex).unwrap().replace(
         r#"plan = {"tasks": [{"id": "t1", "title": "Add greeting", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Create hello.txt",
-    "change_kind": "code", "kind": "implementation", "reviewer": {"summary": "file content"}}]}"#,
+    "change_kind": "code", "kind": "implementation", "open_decisions": ["Choose greeting format"], "reviewer": {"summary": "file content"}}]}"#,
         r#"plan = {"tasks": [
     {"id": "t1", "title": "Add accepted file", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Create accepted.txt",
      "change_kind": "code", "kind": "implementation", "reviewer": {"summary": "file content"}},
@@ -1246,7 +1279,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
         r#"answer = "```verdict\n" + json.dumps({"approved": "git diff" in prompt and "Review the conflict resolution independently" not in prompt, "findings": [] if "Review the conflict resolution independently" not in prompt else [{"severity": "medium", "issue": "Replace the rejected repair marker.", "where": "hello.txt:1"}]}) + "\n```"#,
     );
     script = script.replace(
-        "if \"Automatic integration conflict\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\n",
+        "if \"Resolve the integration conflict\" in prompt:\n    answer = \"```integration_question\\nuncommitted edits in hello.txt: keep the user draft or accept the worker greeting?\\n```\"\n",
         "",
     );
     script = script.replace(
@@ -1262,7 +1295,7 @@ fn a_rejected_conflict_repair_stays_off_the_session_branch_until_reworked_and_ap
     script = script.replace(
         "    with open(\"hello.txt\", \"w\") as f:\n        f.write(\"from worker\\n\")\n    answer = \"wrote hello.txt\"",
         &format!(
-            "    if \"Create accepted.txt\" in prompt:\n        with open(\"accepted.txt\", \"w\") as f:\n            f.write(\"accepted before conflict\\n\")\n        answer = \"wrote accepted.txt\"\n    elif \"Automatic integration conflict\" in prompt:\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\nrejected repair marker\\n\")\n        open({rejected_marker:?}, \"w\").close()\n        answer = \"Resolved the conflict with a candidate patch.\"\n    else:\n        if os.path.exists({rejected_marker:?}):\n            with open(os.path.join(session_dir, \"hello.txt\")) as session_file:\n                assert session_file.read() == \"user draft\\n\", \"rejected repair leaked onto the session branch\"\n            open({rework_marker:?}, \"w\").close()\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\naccepted after rejection\\n\")\n        answer = \"Reworked the rejected repair.\"",
+            "    if \"Create accepted.txt\" in prompt:\n        with open(\"accepted.txt\", \"w\") as f:\n            f.write(\"accepted before conflict\\n\")\n        answer = \"wrote accepted.txt\"\n    elif \"Resolve the integration conflict\" in prompt:\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\nrejected repair marker\\n\")\n        open({rejected_marker:?}, \"w\").close()\n        answer = \"Resolved the conflict with a candidate patch.\"\n    else:\n        if os.path.exists({rejected_marker:?}):\n            with open(os.path.join(session_dir, \"hello.txt\")) as session_file:\n                assert session_file.read() == \"user draft\\n\", \"rejected repair leaked onto the session branch\"\n            open({rework_marker:?}, \"w\").close()\n        with open(\"hello.txt\", \"w\") as f:\n            f.write(\"user draft\\naccepted after rejection\\n\")\n        answer = \"Reworked the rejected repair.\"",
             rejected_marker = rejected_marker,
             rework_marker = rework_marker,
         ),
@@ -1552,7 +1585,11 @@ fn a_worker_stated_effect_takes_the_card_and_no_extra_model_call_is_spent() {
     let calls = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
     let worker_turns = calls
         .lines()
-        .filter(|line| line.contains("\"bin\": \"agy\"") && line.contains("You are a worker"))
+        .filter(|line| {
+            line.contains("\"bin\": \"agy\"")
+                && line.contains("You are a worker")
+                && line.contains("Task id: t1\\n")
+        })
         .count();
     assert_eq!(worker_turns, 1, "no extra model call: {calls}");
 }
@@ -1730,15 +1767,19 @@ fn repair_rounds_reuse_one_task_branch_and_keep_earlier_changes_visible() {
         .collect();
     let worker_cwds: Vec<_> = calls
         .iter()
-        .filter(|call| call["args"].to_string().contains("You are a worker"))
+        .filter(|call| {
+            let args = call["args"].to_string();
+            args.contains("You are a worker") && args.contains("Task id: t1\\n")
+        })
         .map(|call| call["cwd"].as_str().unwrap())
         .collect();
     let review_cwds: Vec<_> = calls
         .iter()
         .filter(|call| {
             let args = call["args"].to_string();
-            args.contains("You review another agent's work")
-                || args.contains("The worker's updated report")
+            args.contains("Task id: t1\\n")
+                && (args.contains("You review the result in ")
+                    || args.contains("Review the updated report."))
         })
         .map(|call| call["cwd"].as_str().unwrap())
         .collect();
@@ -1759,7 +1800,7 @@ fn separate_writer_tasks_keep_separate_branches_and_checkouts() {
     let (codex, agy) = fake_clis(dir.path());
     let planner = std::fs::read_to_string(&codex).unwrap().replace(
         r#"{"tasks": [{"id": "t1", "title": "Add greeting", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Create hello.txt",
-    "change_kind": "code", "kind": "implementation", "reviewer": {"summary": "file content"}}]}"#,
+    "change_kind": "code", "kind": "implementation", "open_decisions": ["Choose greeting format"], "reviewer": {"summary": "file content"}}]}"#,
         r#"{"tasks": [
     {"id": "t1", "title": "First file", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Create hello.txt", "change_kind": "code", "kind": "implementation", "reviewer": {"summary": "file content"}},
     {"id": "t2", "title": "Second file", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Create hello.txt", "change_kind": "code", "kind": "implementation", "reviewer": {"summary": "file content"}}]}"#,
@@ -1779,7 +1820,11 @@ fn separate_writer_tasks_keep_separate_branches_and_checkouts() {
         .collect();
     let worker_cwds: Vec<_> = calls
         .iter()
-        .filter(|call| call["args"].to_string().contains("You are a worker"))
+        .filter(|call| {
+            let args = call["args"].to_string();
+            args.contains("You are a worker")
+                && (args.contains("Task id: t1\\n") || args.contains("Task id: t2\\n"))
+        })
         .map(|call| call["cwd"].as_str().unwrap())
         .collect();
     assert_eq!(worker_cwds.len(), 2);
@@ -1895,7 +1940,7 @@ fn a_retry_invalidates_the_earlier_rounds_card_result() {
     // that round also need reviewer answers from the stub.
     let script = std::fs::read_to_string(&agy).unwrap().replace(
         "elif \"You review\" in prompt:",
-        "elif (\"You review\" in prompt or \"account again\" in prompt or \"does not account for\" in prompt):",
+        "elif (\"You review\" in prompt or \"Review the conflict resolution independently\" in prompt or \"does not account for\" in prompt):",
     );
     let retry_marker = dir.path().join("worker-ran-before-recovery");
     let script = script.replace(
@@ -2138,7 +2183,8 @@ fn integration_repair_delivers_options_and_refuses_a_silent_variant_switch() {
     );
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
+    let conversation =
+        run_plan_with_team(&core, &project, antislop::lean::tasks::Team::SmallChange);
     let session = support::session_worktree(&core, &project, &conversation);
     let task = original_tasks(&core, &conversation)[0].clone();
     assert_eq!(task.status, "waiting", "{:?}", task.report);
@@ -2164,7 +2210,7 @@ fn integration_repair_delivers_options_and_refuses_a_silent_variant_switch() {
                 .unwrap()
                 .as_str()
                 .unwrap()
-                .contains("Automatic integration conflict")
+                .contains("Resolve the integration conflict")
         })
         .unwrap();
     let prompt = repair["args"]
@@ -2298,7 +2344,11 @@ fn writers_without_path_scopes_run_concurrently_in_separate_worktrees() {
         .collect();
     let workers: Vec<_> = calls
         .iter()
-        .filter(|call| call["args"].to_string().contains("You are a worker"))
+        .filter(|call| {
+            let args = call["args"].to_string();
+            args.contains("You are a worker")
+                && (args.contains("Task id: first\\n") || args.contains("Task id: second\\n"))
+        })
         .collect();
     assert_eq!(workers.len(), 2);
     assert_ne!(workers[0]["cwd"], workers[1]["cwd"]);

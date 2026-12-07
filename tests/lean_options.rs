@@ -17,7 +17,7 @@ use std::{
 };
 
 fn writer(id: &str) -> Value {
-    json!({"id":id,"title":id,"acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement selected format","change_kind": "code", "kind":"implementation","reviewer":{"summary": "selected format"}})
+    json!({"id":id,"title":id,"acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement selected format","change_kind": "code", "kind":"implementation","open_decisions":["Choose output format"],"reviewer":{"summary": "selected format"}})
 }
 
 fn run(

@@ -21,6 +21,7 @@ prompt = prompt.split("\nCurrent task index for plan ",1)[0].rstrip()
 def task(id, title, depends=(), writes=False):
     return {"id": id, "title": title, "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "g", "depends_on": list(depends),
               "change_kind": ("code" if writes else "none"), "kind": "implementation" if writes else "analysis",
+              "open_decisions": (["Choose implementation approach"] if writes else []),
             "reviewer": {"summary": "f"}}
 plans = {
   "chain": [task("t1", "Fail"), task("t2", "Second", ["t1"]), task("t3", "Third", ["t2"])],
@@ -119,9 +120,9 @@ def cover(answer):
     data = json.loads(body.split("```")[0])
     data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
-REVIEW = ("You review a plan", "new plan:", "You audit", "next plan:", "You review", "account again for your obligations")
+REVIEW = ("You review a plan", "new plan:", "You audit", "next plan:", "You review", "Review the conflict resolution independently")
 answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```" if any(m in prompt for m in REVIEW) else "report"
-if "Automatic integration conflict" in prompt:
+if "Resolve the integration conflict" in prompt:
     answer = "```integration_question\nKeep the concurrent user edit or apply the worker change?\n```"
 answer = cover(answer)
 if "Task: Write file" in prompt and os.path.exists(os.path.join(here, "stop-write-review")):
@@ -250,7 +251,11 @@ fn statuses(core: &Core, plan: &str) -> Vec<String> {
         .plan(plan)
         .unwrap()
         .into_iter()
-        .filter(|task| task.spec["kind"] != "options")
+        .filter(|task| {
+            task.spec["kind"] != "options"
+                && task.spec["quality_gate"] != true
+                && task.spec["kind"] != "delivery"
+        })
         .map(|task| task.status)
         .collect()
 }
@@ -567,8 +572,8 @@ fn test_blocked_task_prevents_premature_audit() {
         .collect();
     assert_eq!(reports.len(), 1, "{messages:?}");
     let text = &reports[0].text;
-    assert!(text.contains("answer_agent"));
-    assert!(text.contains("revise_plan"));
+    assert!(text.contains("t1"), "{text}");
+    assert!(text.contains("status: waiting"), "{text}");
 }
 
 #[test]
@@ -1221,7 +1226,7 @@ fn test_recover_task_review_manual_snapshot() {
             args[review_index]
                 .last()
                 .unwrap()
-                .contains("do not modify project files"),
+                .contains("do not modify, create, delete or commit project files"),
             "reviewer remains read-only"
         );
     }

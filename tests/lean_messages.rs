@@ -738,7 +738,7 @@ answer = "ąe\u0301👩‍💻" * 300000 + "\n```plan\n" + json.dumps({"tasks": 
     assert!(expected.len() > antislop::transport::MAX_FRAME);
     assert_eq!(
         core.store
-            .messages_by(&conversation, "orchestrator", 0)
+            .messages_by(&conversation, "planner-draft", 0)
             .unwrap()
             .last()
             .unwrap()
@@ -754,9 +754,16 @@ answer = "ąe\u0301👩‍💻" * 300000 + "\n```plan\n" + json.dumps({"tasks": 
         .find(|result: &serde_json::Value| result["type"] == "plan")
         .unwrap();
     assert_eq!(submitted["document"], expected);
-    // The CLI was typed the whole request, whatever its size.
+    // The CLI got the whole request, whatever its size: typed, or read in
+    // full from the turn input it was pointed to.
     let typed = prompts(dir.path());
-    assert!(typed.iter().any(|(_, prompt)| prompt.contains(&request)));
+    let read: String = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "inputs"))
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .collect();
+    assert!(typed.iter().any(|(_, prompt)| prompt.contains(&request)) || read.contains(&request));
 }
 
 #[test]
@@ -897,7 +904,7 @@ fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_t
     let core = open(
         dir.path(),
         "answer = 'done' if 'The plan finished. Results of each task follow.' in prompt else plan(dict(task('t1', 'Source'),outputs=['api']),dict(task('t2', 'Consumer', ['t1']),inputs=[{'name':'api','task':'t1','output':'api'}]))",
-        r#"    if "The worker's updated report:" in prompt or "You review another agent's work." in prompt:
+        r#"    if "Review the updated report." in prompt or "You review the result in " in prompt:
         answer = verdict(False) if 'reject the old report' in prompt else verdict(True)
     else:
         answer = 'worker report'"#,
@@ -1310,14 +1317,12 @@ else:
         reply=json.load(urllib.request.urlopen(req,timeout=30))['result']
         assert not reply.get('isError'),reply
         return json.loads(reply['content'][0]['text'])
-    response=call('ask',question='Which encoding should this local report use?')
-    if response['state']=='pending':
+    if 'Use UTF-8' in prompt:
+        answer='Inspected encoding: UTF-8'
+    else:
         response=call('ask',question='Which encoding should this local report use?')
-    assert response['state']=='answered',response
-    assert response['answer']=='Use UTF-8',response
-    late=call('wait_for_answer')
-    assert late['state']=='answered' and late['answer']=='Use UTF-8',late
-    answer='Inspected encoding: UTF-8'"#,
+        assert response['state']=='pending',response
+        answer='```integration_question\nWhich encoding should this local report use?\n```'"#,
     );
     let mut config = (*core.config_snapshot()).clone();
     config.policy.single_agent = true;
@@ -1338,7 +1343,7 @@ else:
             .iter()
             .filter(|(bin, p)| bin == "agy" && p.contains("Task role: worker"))
             .count(),
-        1
+        2
     );
     let worker = prompts(dir.path())
         .into_iter()

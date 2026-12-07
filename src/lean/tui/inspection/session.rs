@@ -490,7 +490,7 @@ mod tests {
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert!(
             crate::lean::tui::tests::terminal_text(&terminal)
-                .contains(crate::lean::prompts::FEATURE_ANALYSIS_FOCUS)
+                .contains("impact-analysis specialist")
         );
 
         app.workbench_select_tab(WorkbenchTab::Conversation);

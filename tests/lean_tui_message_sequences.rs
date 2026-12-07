@@ -919,7 +919,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         .call(&Request::History(HistoryRequest::History {
             conversation: conversation.clone(),
             after: 0,
-            limit: Some(100),
+            limit: Some(500),
         }))
         .unwrap();
     assert!(

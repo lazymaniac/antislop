@@ -42,6 +42,15 @@ def _fixture_answer(answer):
         payload = json.loads(match.group(1))
         for task in payload['tasks']:
             task.setdefault('acceptance_criteria',[{'id':'C1','text':task['goal']}])
+        if ('- team: feature' in _fixture_prompt
+                and any(t.get('change_kind') == 'code' for t in payload['tasks'])
+                and not any(t.get('kind') == 'delivery' for t in payload['tasks'])):
+            deps = ['integration-gate'] + [t['id'] for t in payload['tasks'] if t.get('change_kind') != 'code']
+            payload['tasks'].append({
+                'id': 'delivery', 'title': 'Feature Delivery', 'kind': 'delivery', 'change_kind': 'none',
+                'goal': 'Summarize the delivered changes and checks.', 'depends_on': deps,
+                'acceptance_criteria': [{'id': 'C1', 'text': 'The delivered changes and checks are summarized'}],
+            })
         return answer[:match.start()] + _fixture_block('plan',payload) + answer[match.end():]
     return answer
 def _fixture_dumps(value,*args,**kwargs):

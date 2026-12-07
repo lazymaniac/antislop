@@ -529,9 +529,10 @@ fn head_option_rects_reach_both_shells() {
 fn the_dock_grows_only_for_what_it_has_to_show() {
     let idle = app_with(&[]);
     let wide = Rect::new(0, 0, 100, 40);
+    let theme = Theme::new(true, false);
     assert_eq!(
         0,
-        extension_height(&idle, wide, Head::docked(&idle).as_ref()),
+        extension_height(&idle, wide, Head::docked(&idle).as_ref(), &theme),
         "an idle dock leaves its rows to the work"
     );
     let proposed = app_with(&[serde_json::json!({
@@ -545,7 +546,7 @@ fn the_dock_grows_only_for_what_it_has_to_show() {
     );
     assert_eq!(
         1,
-        extension_height(&proposed, wide, Head::docked(&proposed).as_ref()),
+        extension_height(&proposed, wide, Head::docked(&proposed).as_ref(), &theme),
         "the prompt to review a proposed plan asks for one row"
     );
     let queued = app_with(&[approval(3, "run", "Run the capture check")]);
@@ -554,9 +555,48 @@ fn the_dock_grows_only_for_what_it_has_to_show() {
         "an approval was queued"
     );
     assert!(
-        extension_height(&queued, wide, Head::docked(&queued).as_ref()) >= HEAD_ROWS,
+        extension_height(&queued, wide, Head::docked(&queued).as_ref(), &theme) >= HEAD_ROWS,
         "a queued head keeps the rows a confirm needs"
     );
+}
+
+/// A question longer than one row grows the dock to the wrapped content, so
+/// the question reads in full instead of being cut at its first row, and the
+/// growth still keeps every click target inside the dock.
+#[test]
+fn a_long_question_grows_the_dock_until_it_reads_in_full() {
+    let question = json!({"seq": 5, "kind": "interview_question", "payload": {
+        "id": "scope", "context": "The plan spans several deliveries.",
+        "question": "START Which part of the delivery plan should the team change first, \
+            given the approved scope and the reviewers open findings? END",
+        "options": [{"label": "Confirm", "description": "Take it"},
+                    {"label": "Adjust", "description": "Change it"}]}});
+    let theme = Theme::new(true, false);
+    let wide = Rect::new(0, 0, 60, 40);
+    let mut compact = app_with(std::slice::from_ref(&question));
+    let head = Head::docked(&compact).expect("a question queues a head");
+    let grown = extension_height(&compact, wide, Some(&head), &theme);
+    assert!(
+        grown > HEAD_ROWS,
+        "a question that wraps to more rows grows the dock past its floor: {grown}"
+    );
+    let terminal = draw(&mut compact, 60, 40, &theme);
+    let screen = painted(&terminal);
+    assert!(
+        screen.contains("reviewers") && screen.contains("END"),
+        "the wrapped question reads in full, not just its first row: {screen:?}"
+    );
+    assert!(
+        screen.contains("> Confirm"),
+        "the raised option survives the growth: {screen:?}"
+    );
+    let dock = compact.direction_area;
+    for (rect, _) in &compact.direction_choices {
+        assert!(
+            rect.bottom() <= dock.bottom().saturating_sub(1),
+            "a wrapped row left the queue head for the input area: {rect:?} in {dock:?}"
+        );
+    }
 }
 
 /// A proposed plan and a queued decision both want the dock: the decision

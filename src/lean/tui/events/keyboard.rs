@@ -841,6 +841,9 @@ impl App {
             }
             self.navigation.focus = NavigationFocus::Composer;
             self.navigation.background_focus = Focus::Chat;
+            if self.prompt_focus == decision_queue::PromptFocus::Dismissed {
+                self.prompt_focus = decision_queue::PromptFocus::Idle;
+            }
             return true;
         }
         if control {

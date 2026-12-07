@@ -72,7 +72,16 @@ fn state_lock(state: &Path) -> Result<std::fs::File> {
     write_state_gitignore(state)?;
     let lock = open_lock_file(state)?;
     acquire_lock(&lock, state)?;
+    record_lock_owner(&lock)?;
     Ok(lock)
+}
+
+/// The holder's pid lets a frontend name a daemon it cannot reach.
+fn record_lock_owner(lock: &std::fs::File) -> Result<()> {
+    use std::os::unix::fs::FileExt;
+    lock.set_len(0)?;
+    lock.write_all_at(format!("{}\n", std::process::id()).as_bytes(), 0)?;
+    Ok(())
 }
 
 fn write_state_gitignore(state: &Path) -> Result<()> {
@@ -96,7 +105,13 @@ fn acquire_lock(lock: &std::fs::File, state: &Path) -> Result<()> {
     while !try_lock(lock) {
         require(
             std::time::Instant::now() < deadline,
-            &format!("another antislop process owns {}", state.display()),
+            &match daemon::state_lock_owner(state) {
+                Some(pid) => format!(
+                    "another antislop process (pid {pid}) owns {}",
+                    state.display()
+                ),
+                None => format!("another antislop process owns {}", state.display()),
+            },
         )?;
         std::thread::sleep(std::time::Duration::from_millis(20));
     }

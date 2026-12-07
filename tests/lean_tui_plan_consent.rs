@@ -727,6 +727,8 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     // tabs with digits, which is what keeps a tab digit from reading as an
     // option of the head.
     assert_eq!(app.navigation.screen, Screen::Workbench);
+    // Dismiss the autofocused pending decision so navigation shortcuts reach the workbench.
+    app.key(key(KeyCode::Esc));
     app.key(key_ctrl('t'));
     app.key(key_ctrl('k'));
     assert_eq!(app.navigation.focus, NavigationFocus::Composer);
@@ -979,7 +981,13 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     // the daemon records. A digit is pressed on purpose — it is one of the keys
     // the head takes wherever the chat surface holds the keys.
     on_graph_surface(&mut app);
-    app.selected = stage;
+    app.selected = app
+        .view
+        .approvals
+        .iter()
+        .find(|approval| approval.request == second)
+        .map(|approval| approval.role.clone())
+        .unwrap_or(stage);
     app.key(key(KeyCode::Enter));
     assert_eq!(app.navigation.screen, Screen::Workbench);
     app.key(key(KeyCode::Char('p')));
@@ -1003,6 +1011,9 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         if let Ok(update) = updates.recv_timeout(Duration::from_millis(100)) {
             app.apply_update(update);
         }
+    }
+    if !app.navigation.presentation().native_input {
+        app.key(key(KeyCode::Char('t')));
     }
     app.key(key(KeyCode::Char('2')));
     assert_eq!(

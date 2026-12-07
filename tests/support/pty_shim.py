@@ -305,7 +305,13 @@ def planned_task(task):
 
 def plan_call(text, prompt):
     """`submit_plan` arguments for an answer ending in a ```plan block."""
-    if "Task role:" in prompt:
+    if "Task role:" in prompt or "submit_plan" not in tools:
+        return None
+    # Coordination turns of a running plan cannot submit one: they answer.
+    if (
+        ("SESSION PHASE: implementation" in prompt and "SESSION PHASE: planning" not in prompt)
+        or "submit_plan was refused: a plan is already running" in prompt
+    ):
         return None
     blocks = list(re.finditer(r"```plan[ \t]*\n(.*?)```", text, re.S))
     if not blocks:
@@ -384,11 +390,28 @@ def planning_inputs(turn, prompt):
     return reports
 
 
+def read_turn_inputs(turn, prompt):
+    """Reads the turn's offloaded inputs to the end, as an agent told to would."""
+    if "read_turn_input" not in prompt or "read_turn_input" not in tools:
+        return
+    for _ in range(10000):
+        response = rpc("tools/call", {"name": "read_turn_input", "arguments": {"turn": turn, "input": "next"}}, 43)["result"]
+        if response.get("isError"):
+            raise RuntimeError(response)
+        page = json.loads(response["content"][0]["text"])
+        with open(here + ".inputs", "a") as record:
+            record.write(page.get("text") or "")
+        if page.get("all_required_complete"):
+            return
+    raise RuntimeError("turn inputs never completed")
+
+
 def finish(turn, text, thread, prompt):
     """Ends the turn with `text`; `(tool, error)` when the gateway refuses
     it, so the fixture can be asked again like an agent told what to fix."""
     global turn_of_current
     turn_of_current=turn
+    read_turn_inputs(turn, prompt)
     addressed, words = addressed_of(text)
     # A question or a requirements summary goes before a plan the same
     # answer carries, as the interview withholds plans.

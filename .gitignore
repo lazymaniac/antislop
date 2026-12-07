@@ -8,3 +8,6 @@ __pycache__/
 *.db-wal
 *.db-shm
 /artifacts/tui-redesign/reference-renders.json
+
+# local session notes
+codex-session.md

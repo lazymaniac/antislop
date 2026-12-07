@@ -187,6 +187,27 @@ if _lr.search(r'^Task: Options for ', prompt, _lr.M):
     .unwrap();
 }
 
+/// Seed a persisted user rigor choice for integration tests exercising Core directly.
+#[allow(dead_code)]
+pub fn select_fixture_team(
+    state: &std::path::Path,
+    conversation: &str,
+    team: antislop::lean::tasks::Team,
+) {
+    rusqlite::Connection::open(state.join("core.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO teams(conversation_id,team,reason,version,updated_ms,user_selected,origin) VALUES(?1,?2,?3,?4,0,1,'user')",
+            rusqlite::params![
+                conversation,
+                team.name(),
+                "Selected in integration fixture",
+                antislop::lean::tasks::TEAM_VERSION
+            ],
+        )
+        .unwrap();
+}
+
 /// Canonical branch identity from the task's retained checkout contract.
 #[allow(dead_code)]
 pub fn task_branch(task: &antislop::lean::store::Task) -> String {

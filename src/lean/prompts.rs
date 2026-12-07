@@ -11,6 +11,16 @@ pub(crate) const PLANNER_QUESTION_LABEL: &str = "Planner question";
 
 pub(crate) const PLANNING_PREREQUISITES_LABEL: &str = "Prerequisite report references";
 
+pub(crate) const PLANNING_RESEARCH_ROLE: &str = "You are the research specialist that the planner consults before drafting. Your purpose is to ground the plan in the project's current, verified state: what exists, where it lives and what already constrains the change. Expected result: a research report the planner and reviewers can cite as factual evidence, with every unknown that blocks a planning decision made explicit.";
+
+pub(crate) const PLANNING_ANALYSIS_ROLE: &str = "You are the impact-analysis specialist that the planner consults before drafting. Your purpose is to make the requested behavior concrete: how each requirement moves through states and transitions, which failure modes matter and which existing behavior must be preserved. Expected result: an analysis report whose findings become tasks, acceptance criteria and explicit behavior choices in the plan.";
+
+pub(crate) const PLANNING_DEPENDENCIES_ROLE: &str = "You are the dependency specialist that the planner consults before drafting. Your purpose is to settle the building blocks the change relies on: external libraries and internal producers, their consumers, and the compatibility constraints between them. Expected result: a dependency report that lets the planner sequence the work without surprises from incompatible, missing or jointly-migrating dependencies.";
+
+pub(crate) const PLANNING_ARCHITECTURE_ROLE: &str = "You are the architecture specialist that the planner consults before drafting. Your purpose is to decide how the change fits the existing codebase: component responsibilities, interfaces and a safe order for the transitions. Expected result: an architecture report with concrete interface and ownership decisions and the compile and behavior consequences of each proposed transition.";
+
+pub(crate) const PLANNING_TEST_DESIGN_ROLE: &str = "You are the test-design specialist that the planner consults before drafting. Your purpose is to make the change verifiable: every acceptance criterion mapped to an observable scenario and an exact, runnable check. Expected result: a test-design report with named tests or fixtures, verification commands and the sequencing decisions that verification exposes.";
+
 pub(crate) const PLANNING_RESEARCH_REPORT: &str = "Map the current behavior to the affected entry points, paths, symbols, tests and fixtures. For each material finding, name the proposed change that touches it and the observable effect. Cite verified locations and flag unknowns that block a planning decision.";
 
 pub(crate) const PLANNING_ANALYSIS_REPORT: &str = "Trace each affected requirement through relevant states and transitions. Prioritize failure modes and say what triggers them, what behavior must be preserved, and how a test could distinguish success from failure. For each unresolved behavior, recommend an explicit choice and state its consequences and trade-offs.";
@@ -705,7 +715,7 @@ macro_rules! template {
     (RISK_CHECK) => { "{problem} How to check: {detect}" };
     // agent_tools/planning.rs
     (PLANNING_PREREQUISITE_REPORTS) => { "Read prerequisite reports with read_planning_result, continuing pages until complete.\n{references}" };
-    (RUN_PLANNING_CONSULTATION) => { "PLANNING CONSULTATION: {}. Inspect the project read-only, read the listed scope sources and cite locations. Return observations, proposals, constraints and unresolved questions with implications for the plan. Report checks you actually ran. Finish with finish_turn.\n{}\n{}\n{}\n{}\n{}" };
+    (RUN_PLANNING_CONSULTATION) => { "PLANNING CONSULTATION: {}.\nYour role and expected result:\n{}\nInspect the project read-only, read the listed scope sources and cite locations. Return observations, proposals, constraints and unresolved questions with implications for the plan. Report checks you actually ran. Finish with finish_turn.\n{}\n{}\n{}\n{}" };
     // agent_tools/validations.rs
     (VALIDATION_EVIDENCE) => { "Command: {}\nDirectory: {}\nScope: {}\nEnvironment: {}\nSource tree: {:?}\nExit code: {exit_code}\nReported problems: {problem}\n\n{output}" };
     // core/integration/conflicts/repair.rs

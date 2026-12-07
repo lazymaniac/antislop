@@ -342,8 +342,14 @@ fn repeated_checked_plans_continue_without_an_execution_count_gate() {
     let core = open(
         dir.path(),
         // A plan sent back for ledger mapping is regenerated, not a further step.
-        r#"step = bump("plans", 0 if "Regenerate the task plan" in prompt else 1)
-answer = plan(task("t1", "Step " + str(min(step, 4)))) if step <= 5 else "Repeated work verified.""#,
+        r#"if "Role: planner" in prompt:
+    step = bump("plans", 0 if "Regenerate the task plan" in prompt else 1)
+    answer = plan(task("t1", "Step " + str(min(step, 4))))
+elif "The plan finished. Results of each task follow." in prompt and bump("plans", 0) < 5:
+    _fixture_tool("request_replan", reason="Run next checked step " + str(bump("plans", 0)))
+    answer = "Requested next plan."
+else:
+    answer = "Repeated work verified.""#,
         r#"
 if "You review" in prompt or "You review a plan" in prompt or "new plan:" in prompt \
         or "You audit" in prompt or "next plan:" in prompt:

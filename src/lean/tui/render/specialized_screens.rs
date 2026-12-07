@@ -72,7 +72,7 @@ fn draw_workbench(
         frame.area(),
         &presentation,
         app.navigation.focus,
-        super::direction::footer_height(app, frame.area(), head),
+        super::direction::footer_height(app, frame.area(), head, theme),
     );
     app.workbench_areas = areas;
     super::chrome::brand(frame, areas.header, app, theme);
@@ -482,7 +482,7 @@ impl App {
             }),
             Constraint::Length(u16::from(outcome.is_some())),
             Constraint::Min(0),
-            Constraint::Length(super::direction::footer_height(self, area, head)),
+            Constraint::Length(super::direction::footer_height(self, area, head, theme)),
         ])
         .areas(body);
         // The header counts every decision waiting for an answer, including a

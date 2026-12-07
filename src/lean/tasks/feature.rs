@@ -49,6 +49,19 @@ pub const FEATURE_SPECIALISTS: &[PredefinedAgent] = &[
 
 pub const FEATURE_PLANNING_RULES: &str = prompts::FEATURE_PLANNING_RULES;
 
+/// Descriptive summary of a planning consultation specialist: what the agent
+/// is for and the report it must return, shared by its prompt and the workbench.
+pub fn planning_role_summary(kind: WorkKind) -> Option<&'static str> {
+    match kind {
+        WorkKind::Research => Some(prompts::PLANNING_RESEARCH_ROLE),
+        WorkKind::Analysis => Some(prompts::PLANNING_ANALYSIS_ROLE),
+        WorkKind::Dependencies => Some(prompts::PLANNING_DEPENDENCIES_ROLE),
+        WorkKind::Architecture => Some(prompts::PLANNING_ARCHITECTURE_ROLE),
+        WorkKind::TestDesign => Some(prompts::PLANNING_TEST_DESIGN_ROLE),
+        _ => None,
+    }
+}
+
 /// Check the selected feature's actual graph, excluding unchanged approved writers.
 pub fn validate_feature_pipeline(
     tasks: &[TaskContract],

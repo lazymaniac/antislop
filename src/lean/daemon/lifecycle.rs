@@ -85,6 +85,7 @@ fn spawn_idle_cleanup(runtime: &Runtime, state: &Path) {
     let stopped = state.join("stopped");
     let socket = runtime.socket.clone();
     let shutdown_replies = runtime.shutdown_replies.clone();
+    let rebind = runtime.clone();
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_secs(2));
@@ -97,7 +98,13 @@ fn spawn_idle_cleanup(runtime: &Runtime, state: &Path) {
             if let Err(error) = super::activation::apply_when_idle(&core) {
                 eprintln!("runtime activation failed: {error}");
             }
-            let stopping = stopped.exists() || !(database.exists() && socket.exists());
+            // A removed endpoint (for example a cleaned /tmp) is not a stop
+            // request: while the state remains, serve it again so frontends
+            // can reach this daemon instead of failing on its state lock.
+            if database.exists() && !stopped.exists() && !socket.exists() {
+                rebind_socket(&rebind, &socket);
+            }
+            let stopping = stopped.exists() || !database.exists();
             if stopping {
                 core.cancel_operations();
                 let _ = super::activation::cancel_all(&core);
@@ -108,6 +115,24 @@ fn spawn_idle_cleanup(runtime: &Runtime, state: &Path) {
             }
         }
     });
+}
+
+fn rebind_socket(runtime: &Runtime, socket: &Path) {
+    let bound = socket
+        .parent()
+        .map_or(Ok(()), private_directory)
+        .and_then(|()| UnixListener::bind(socket).map_err(Into::into));
+    match bound {
+        Ok(listener) => {
+            eprintln!("antislop core endpoint restored at {}", socket.display());
+            let runtime = runtime.clone();
+            std::thread::spawn(move || accept_connections(listener, runtime));
+        }
+        Err(error) => eprintln!(
+            "antislop core endpoint {} is missing and could not be restored: {error}",
+            socket.display()
+        ),
+    }
 }
 
 fn accept_connections(listener: UnixListener, runtime: Runtime) {

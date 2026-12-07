@@ -97,6 +97,11 @@ impl Fixture {
         )
         .unwrap()
         .id;
+        support::select_fixture_team(
+            &state,
+            &conversation,
+            antislop::lean::tasks::Team::SmallChange,
+        );
         core.send(
             &conversation,
             if with_dependent {

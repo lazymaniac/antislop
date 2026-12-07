@@ -1450,6 +1450,54 @@ fn a_daemon_whose_state_is_deleted_leaves() {
 }
 
 #[test]
+fn a_daemon_whose_socket_is_removed_serves_it_again() {
+    let dir = common::tempdir();
+    let dir = dir.path();
+    let state = dir.join("state");
+    let _daemon = common::DaemonStateGuard(state.clone());
+    let project = dir.join("project");
+    init_project(&project);
+    let codex = fake_codex(dir);
+    let config = dir.join("antislop.toml");
+    std::fs::write(
+        &config,
+        std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/examples/antislop.toml"
+        ))
+        .unwrap()
+        .replace(
+            "binary = \"codex\"",
+            &format!("binary = {:?}", codex.to_string_lossy()),
+        ),
+    )
+    .unwrap();
+    chat(dir, &project, "first");
+    let identity = || {
+        antislop::lean::daemon::Client::at(&state).call(&antislop::lean::daemon::Request::Control(
+            antislop::lean::daemon::ControlRequest::Identity,
+        ))
+    };
+    let pid = identity().unwrap()["pid"].clone();
+    assert_eq!(
+        antislop::lean::daemon::state_lock_owner(&state).map(serde_json::Value::from),
+        Some(pid.clone())
+    );
+
+    // A cleaned temporary directory removes the endpoint, not the daemon.
+    std::fs::remove_file(antislop::lean::daemon::socket(&state)).unwrap();
+    let client = antislop::lean::daemon::Client::connect(
+        &project,
+        &config,
+        &state,
+        std::path::Path::new(env!("CARGO_BIN_EXE_antislop")),
+    )
+    .unwrap();
+    assert_eq!(identity().unwrap()["pid"], pid, "the same daemon answers");
+    common::stop_daemon(&client);
+}
+
+#[test]
 fn a_dead_daemons_agent_is_ended_before_its_turn_resumes() {
     let dir = common::tempdir();
     let project = dir.path().join("project");

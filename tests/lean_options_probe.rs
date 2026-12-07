@@ -108,9 +108,9 @@ if prompt == 'fixture W1':
     sys.exit(0)
 if os.path.basename(sys.argv[0]) == 'codex':
     plan = {'tasks': [
-        {'id':'W1','title':'Change mode','goal':'Change mode','kind':'implementation','change_kind':'code','reviewer':{'summary':'mode'}},
-        {'id':'W2','title':'Use mode','goal':'Choose mode consumer','kind':'implementation','change_kind':'code','depends_on':['W1'],'reviewer':{'summary':'mode'}},
-        {'id':'gate','title':'Test mode','goal':'Choose mode checks','kind':'testing','change_kind':'code','depends_on':['W1'],'reviewer':{'summary':'mode'}}]}
+        {'id':'W1','title':'Change mode','goal':'Change mode','kind':'implementation','change_kind':'code','open_decisions':['Choose mode format'],'reviewer':{'summary':'mode'}},
+        {'id':'W2','title':'Use mode','goal':'Choose mode consumer','kind':'implementation','change_kind':'code','depends_on':['W1'],'open_decisions':['Choose consumer format'],'reviewer':{'summary':'mode'}},
+        {'id':'gate','title':'Test mode','goal':'Choose mode checks','kind':'testing','change_kind':'code','depends_on':['W1'],'open_decisions':['Choose test checks'],'reviewer':{'summary':'mode'}}]}
     answer = 'done' if 'The plan finished. Results of each task follow.' in prompt else '```plan\n'+json.dumps(plan)+'\n```'
     print(json.dumps({'type':'thread.started','thread_id':'planner'}))
     print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':answer}}))
@@ -138,8 +138,9 @@ else:
             import time
             open(os.path.join(root,'W1-entered'),'w').close()
             while not os.path.exists(os.path.join(root,'release-W1')):time.sleep(0.01)
-        with open(os.path.join(os.path.dirname(sys.argv[0]),'writers.jsonl'),'a') as log:
-            log.write(json.dumps({'task':task,'version':open('mode.txt').read().strip(),'cwd':os.getcwd()})+'\n')
+        if task in ('W1', 'W2', 'gate'):
+            with open(os.path.join(os.path.dirname(sys.argv[0]),'writers.jsonl'),'a') as log:
+                log.write(json.dumps({'task':task,'version':open('mode.txt').read().strip(),'cwd':os.getcwd()})+'\n')
         if task == 'W1':
             open('mode.txt', 'w').write('{"records":[7,11]}\n')
             answer = json.dumps({'type':'completed','summary':'W1 changed mode.txt','report':open(os.path.join(os.path.dirname(sys.argv[0]),'w1-report')).read()})
@@ -207,6 +208,7 @@ else:
                 Command::new(&agy)
                     .arg("fixture W1")
                     .current_dir(&worktree)
+                    .stdin(std::process::Stdio::null())
                     .status()
                     .unwrap()
                     .success()

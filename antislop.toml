@@ -3,10 +3,10 @@ schema_version = 5
 
 [policy]
 local_commits = true
-single_agent = true
+single_agent = false
 
 [providers.pi]
-command = ["omlx", "launch", "pi", "--model", "Qwen3.8-Flash-Next-oQ6e-mtp"]
+command = ["omlx", "launch", "pi", "--model", "mlx-community--Qwen4-35B-A3B-8bit"]
 
 [providers.agy]
 binary = "agy"
@@ -18,7 +18,8 @@ binary = "claude"
 binary = "codex"
 
 [profiles.agent]
-provider = "agy"
+provider = "pi"
+# model = "gemini-4-neon-medium"
 effort = "high"
 
 [orchestrator]

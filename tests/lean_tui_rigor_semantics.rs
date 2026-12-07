@@ -266,6 +266,7 @@ fn plan_for(team: Team) -> Value {
         "id":"w", "title":title, "goal":goal,
         "acceptance_criteria":[{"id":"C1","text":goal}],
         "kind":kind, "change_kind":change_kind,
+        "open_decisions": if expected_options(team) { serde_json::json!(["Choose rigor flow approach"]) } else { serde_json::json!([]) },
         "outputs": if team == Team::Document { serde_json::json!(["RIGOR.md"]) } else { serde_json::json!([]) },
         "reviewer":{"summary":"Verify the task result against its acceptance criterion."}
     }]});
@@ -686,8 +687,15 @@ fn all_eight_rigors_drive_real_core_plans_and_direct_execution() {
         assert_eq!(
             replayed_app.view.tasks.len(),
             tasks.len(),
-            "replayed UI task list reflects Core's finalized {} plan",
-            team.name()
+            "replayed UI task list reflects Core's finalized {} plan: ui={:?} core={:?}",
+            team.name(),
+            replayed_app
+                .view
+                .tasks
+                .iter()
+                .map(|t| &t.id)
+                .collect::<Vec<_>>(),
+            tasks.iter().map(|t| &t.2["id"]).collect::<Vec<_>>()
         );
         assert!(
             replayed_app.view.plan.is_some(),

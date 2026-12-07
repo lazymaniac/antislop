@@ -71,6 +71,14 @@ impl Client {
         if reuse_existing(&mut client, project, &config, state, &executable)? {
             return Ok(client);
         }
+        if state_locked(state)? {
+            // A live daemon whose endpoint vanished restores it within seconds;
+            // a new daemon could only fail on the lock it holds.
+            wait_for_endpoint(&client, state)?;
+            if reuse_existing(&mut client, project, &config, state, &executable)? {
+                return Ok(client);
+            }
+        }
         clear_stopped(state)?;
         let mut child = spawn_daemon(
             project,
@@ -409,6 +417,60 @@ fn lost(error: &Error) -> bool {
 }
 
 const DISCONNECTED: &str = "the daemon disconnected";
+
+/// Whether a process holds `state`'s lock; probing never creates state.
+fn state_locked(state: &Path) -> Result<bool> {
+    let lock = match std::fs::OpenOptions::new()
+        .write(true)
+        .open(state.join("core.lock"))
+    {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let descriptor = std::os::fd::AsRawFd::as_raw_fd(&lock);
+    // SAFETY: flock on a descriptor owned by this frame.
+    if unsafe { libc::flock(descriptor, libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Ok(true);
+    }
+    // Release explicitly: a concurrently forked child may share this description.
+    // SAFETY: release only the probe lock acquired above.
+    if unsafe { libc::flock(descriptor, libc::LOCK_UN) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(false)
+}
+
+/// Waits for the lock holder to answer again, or for it to exit.
+fn wait_for_endpoint(client: &Client, state: &Path) -> Result<()> {
+    let deadline = Instant::now() + ENDPOINT_RESTORE;
+    loop {
+        if client
+            .call_once(&Request::Control(ControlRequest::Identity))
+            .is_ok()
+            || !state_locked(state)?
+        {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            let stop = super::state_lock_owner(state).map_or_else(
+                || "stop it (find it with `pgrep -fl 'antislop __core'`)".to_owned(),
+                |pid| format!("stop it with `kill {pid}`"),
+            );
+            return Err(Error::Invalid(format!(
+                "a daemon holds {} but does not answer at {}, probably an older build that \
+                 cannot restore a removed socket; {stop} and reopen, its interrupted work \
+                 is held for you",
+                state.display(),
+                client.socket.display(),
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A daemon checks its endpoint every two seconds.
+const ENDPOINT_RESTORE: Duration = Duration::from_secs(5);
 
 /// Waits until the daemon that held `state` has exited.
 fn wait_unlocked(state: &Path) -> Result<()> {

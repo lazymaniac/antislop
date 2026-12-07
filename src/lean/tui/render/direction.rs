@@ -555,6 +555,27 @@ fn captioned_head_line(
     theme.fit(&theme.chrome(HEAD_MARKER), width)
 }
 
+/// The width the dock's rows get: the dock spans the body, so the rows read
+/// the same inset the delivery diagnostic takes its headings from, less the
+/// padding of one column on each side.
+fn dock_row_width(viewport: Rect) -> usize {
+    usize::from(super::chrome::inset(viewport).width.saturating_sub(2)).max(1)
+}
+
+/// One dock row as the dock has it to show: the label painted to visible
+/// characters and wrapped to the width the row gets, so a long question reads
+/// in full instead of being cut to its first row. Every row has at least one.
+fn wrapped_row(row: &Row, width: usize, theme: &Theme) -> Vec<String> {
+    let text = painted(&row.label, width, theme);
+    let lines =
+        theme::wrapped_rows([text.as_str()], width, theme::Paragraphs::Lines).collect::<Vec<_>>();
+    if lines.is_empty() {
+        vec![String::new()]
+    } else {
+        lines
+    }
+}
+
 fn extension_cap(viewport: Rect) -> u16 {
     // Half the terminal at generous sizes, but never less than the head needs:
     // a queued decision that cannot be read cannot be answered.
@@ -565,7 +586,7 @@ fn diagnostic_cap(viewport: Rect) -> u16 {
     extension_cap(viewport).max(5)
 }
 
-fn extension_height(app: &App, viewport: Rect, head: Option<&Head>) -> u16 {
+fn extension_height(app: &App, viewport: Rect, head: Option<&Head>, theme: &Theme) -> u16 {
     let cap = extension_cap(viewport);
     // An open question's expanded form paints the rows its head lists, so it
     // needs the same room; only the scope-confirmation summary asks for more,
@@ -587,14 +608,28 @@ fn extension_height(app: &App, viewport: Rect, head: Option<&Head>) -> u16 {
                 .min(diagnostic_cap(viewport).max(diagnostic.minimum_height() + reason_rows))
                 .max(diagnostic.minimum_height());
         }
-        return (1 + head.rows.len() as u16).max(HEAD_ROWS).min(cap);
+        // The dock adjusts to what the head has to show: every row wraps to
+        // the width it gets, so a long question grows the dock far enough to
+        // read in full, bounded by the cap a stray CLI payload cannot breach.
+        let width = dock_row_width(viewport);
+        let content: u16 = head
+            .rows
+            .iter()
+            .map(|row| wrapped_row(row, width, theme).len() as u16)
+            .sum();
+        return (1 + content).max(HEAD_ROWS).min(cap);
     }
     // With nothing queued the only standing prompt is the one to review a
     // proposed plan, and it asks for a single row.
     u16::from(app.view.plan_proposed()).min(cap)
 }
 
-pub(in crate::lean::tui) fn footer_height(app: &App, viewport: Rect, head: Option<&Head>) -> u16 {
+pub(in crate::lean::tui) fn footer_height(
+    app: &App,
+    viewport: Rect,
+    head: Option<&Head>,
+    theme: &Theme,
+) -> u16 {
     let lines = if app.interview_visible() {
         app.live_question()
             .map_or(1, |form| form.input.text.lines().take(5).count().max(1))
@@ -622,7 +657,7 @@ pub(in crate::lean::tui) fn footer_height(app: &App, viewport: Rect, head: Optio
     } else {
         viewport.height.saturating_sub(1).max(1)
     };
-    (input + extension_height(app, viewport, head) + 1).min(budget)
+    (input + extension_height(app, viewport, head, theme) + 1).min(budget)
 }
 
 /// What a key row calls Enter while a queued decision answers with it. Both the
@@ -772,7 +807,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
         head.and_then(|head| head.diagnostic.as_ref())
             .is_none_or(|diagnostic| diagnostic.minimum_height() < area.height),
     );
-    let extra = extension_height(app, frame.area(), head).min(area.height.saturating_sub(input));
+    let extra =
+        extension_height(app, frame.area(), head, theme).min(area.height.saturating_sub(input));
     let [extension, input_area] =
         Layout::vertical([Constraint::Length(extra), Constraint::Min(input)]).areas(area);
     draw_extension(app, frame, extension, head, theme);
@@ -944,15 +980,20 @@ enum Mark {
     Prompt,
 }
 
-/// Paint one queue-head row and record what a click on it takes. A detail row
-/// only informs, so it claims no click.
-fn paint_row(app: &mut App, frame: &mut Frame, row: Rect, item: &Row, theme: &Theme) {
-    let (prefix, style) = match item.mark {
+/// The prefix a click target's first row carries and how the row reads.
+fn row_mark(mark: Mark, theme: &Theme) -> (&'static str, ratatui::style::Style) {
+    match mark {
         Mark::Detail => ("  ", theme.dim()),
         Mark::Raised => ("> ", theme.accent()),
         Mark::Option => ("  ", theme.text()),
         Mark::Prompt => ("", theme.accent()),
-    };
+    }
+}
+
+/// Paint one queue-head row and record what a click on it takes. A detail row
+/// only informs, so it claims no click.
+fn paint_row(app: &mut App, frame: &mut Frame, row: Rect, item: &Row, theme: &Theme) {
+    let (prefix, style) = row_mark(item.mark, theme);
     frame.render_widget(
         Paragraph::new(theme.fit(
             &format!(
@@ -1051,9 +1092,76 @@ fn draw_extension(
         return;
     }
     let rows = Rect::new(head_row.x, body_area.y, head_row.width, body_area.height);
-    for (y, item) in (rows.y..rows.bottom()).zip(&head.rows) {
-        let row = Rect::new(rows.x, y, rows.width, 1);
-        paint_row(app, frame, row, item, theme);
+    let width = usize::from(rows.width);
+    let body_rows = usize::from(rows.height);
+    let wrapped: Vec<Vec<String>> = head
+        .rows
+        .iter()
+        .map(|item| wrapped_row(item, width, theme))
+        .collect();
+    let total: usize = wrapped.iter().map(|lines| lines.len()).sum();
+    // A row wraps to the rows the content asks for, so a long question reads
+    // in full. When the body is too small for all of it, the detail row gives
+    // its rows to the options, so the raised option a confirm needs never
+    // leaves the screen for a wrapped question.
+    let budgets: Vec<usize> = if total <= body_rows {
+        wrapped.iter().map(|lines| lines.len()).collect()
+    } else {
+        let options = head
+            .rows
+            .iter()
+            .filter(|item| item.action.is_some())
+            .count();
+        let detail = body_rows.saturating_sub(options).max(1);
+        head.rows
+            .iter()
+            .zip(&wrapped)
+            .map(|(item, lines)| {
+                if item.action.is_none() {
+                    detail.min(lines.len())
+                } else {
+                    1
+                }
+            })
+            .collect()
+    };
+    let mut y = rows.y;
+    for ((item, lines), budget) in head.rows.iter().zip(wrapped).zip(budgets) {
+        if y >= rows.bottom() {
+            break;
+        }
+        let height = budget.min(usize::from(rows.bottom() - y)) as u16;
+        let mut lines = lines;
+        let truncated = lines.len() > usize::from(height);
+        if truncated && height > 0 {
+            // Mark the cut with a cue, so more content is visibly there.
+            lines.truncate(usize::from(height));
+            let cue = if theme.ascii { "..." } else { "…" };
+            let last = lines.len() - 1;
+            lines[last] = format!(
+                "{}{cue}",
+                theme.fit(&lines[last], width.saturating_sub(cue.width()))
+            );
+        } else if truncated {
+            lines.clear();
+        }
+        let (prefix, style) = row_mark(item.mark, theme);
+        for (offset, line) in lines.iter().enumerate() {
+            let text = if offset == 0 {
+                format!("{prefix}{line}")
+            } else {
+                format!("{}{line}", " ".repeat(prefix.width()))
+            };
+            frame.render_widget(
+                Paragraph::new(theme.fit(&text, width)).style(style),
+                Rect::new(rows.x, y + offset as u16, rows.width, 1),
+            );
+        }
+        if let Some(action) = item.action {
+            app.direction_choices
+                .push((Rect::new(rows.x, y, rows.width, height), action));
+        }
+        y += height;
     }
 }
 

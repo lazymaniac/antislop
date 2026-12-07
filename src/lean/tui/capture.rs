@@ -2692,6 +2692,13 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
         let expected = expected_surface_style(fixture, &theme);
         let semantic_cells = semantic_surface_cells(record, fixture);
         let visible = semantic_cells.as_ref().unwrap_or(&visible);
+        // A card is a filled surface: its blank cells carry the fill too.
+        let filled: Vec<&Value> = record["cells"].as_array().unwrap().iter().collect();
+        let visible = if semantic_cells.is_none() && filled_surface(&expected, &theme) {
+            &filled
+        } else {
+            visible
+        };
         if semantic_cells.is_some() {
             for cell in visible {
                 assert_eq!(
@@ -2716,7 +2723,7 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
         }
         // A card surface is identified by its fill: states that show only dim,
         // accent or diff-coloured text on it have no plain-foreground cell.
-        let card_surface = expected == theme.card();
+        let card_surface = filled_surface(&expected, &theme);
         let expected_fg = expected
             .fg
             .filter(|_| !card_surface)
@@ -2846,7 +2853,8 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         | "rigor-picker"
         | "delete-confirmation" => theme.selected(),
         "unblock" => theme.error(),
-        "graph" => theme.panel(),
+        // The graph draws its cards on the flat canvas.
+        "graph" => theme.text().bg(crate::lean::tui::theme::ayu::BG),
         "workbench"
         | "workbench-agent"
         | "workbench-chat"
@@ -3332,4 +3340,9 @@ fn export_catalog() {
         }),
     ).expect("write capture manifest");
     manifest.flush().expect("flush capture manifest");
+}
+
+/// Card and panel surfaces are identified by their fill.
+fn filled_surface(style: &ratatui::style::Style, theme: &Theme) -> bool {
+    *style == theme.card()
 }
