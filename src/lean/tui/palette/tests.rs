@@ -61,7 +61,7 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
 #[test]
 fn small_change_picker_labels_share_the_options_summary() {
     let view = View::default();
-    let expected = "options when enabled; static analysis + tests";
+    let expected = "planner alone; options when enabled; static analysis + tests";
 
     let mut commands = Picker::new(Kind::Commands);
     commands.query = "small-change".into();

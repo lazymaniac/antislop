@@ -140,9 +140,14 @@ impl Core {
         cancel: &AtomicBool,
     ) -> Result<Option<String>> {
         let setup = planner_setup(context);
-        // The runtime runs the planning DAG in both modes; the Planner only
-        // reads the retained reports.
-        let reports = if context.revision.is_none() {
+        // The runtime runs the planning DAG before the Planner when the active
+        // regime uses specialist consultations (`small-change` lets the Planner
+        // sketch the plan alone without external consultations).
+        let team = context
+            .team_guidance
+            .as_ref()
+            .map_or_else(tasks::Team::default, |guidance| guidance.team);
+        let reports = if context.revision.is_none() && team.planning_consultations() {
             match self.collect_planning_reports(context.conversation, context.upto, cancel) {
                 Ok(reports) => reports,
                 Err(_) if cancel.load(Ordering::SeqCst) => return Ok(None),

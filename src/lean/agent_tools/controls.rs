@@ -200,7 +200,9 @@ impl Core {
             )?;
         }
         self.check_submitted_plan(conversation, tasks, &keep, team)?;
-        self.require_planning_inputs(conversation, turn)?;
+        if team.planning_consultations() {
+            self.require_planning_inputs(conversation, turn)?;
+        }
         if saved_origin.is_none() {
             self.store.select_planned_team(conversation, team, reason)?;
         }

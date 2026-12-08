@@ -24,6 +24,8 @@ impl Session {
         // consultants additionally need their required reports.
         let reports = if role.starts_with("planning-") {
             core.planning_has_prerequisites(&conversation, role)?
+        } else if role == crate::lean::PLANNER {
+            core.store.team(&conversation)?.planning_consultations()
         } else {
             false
         };
@@ -662,6 +664,8 @@ fn configure_tool_phase(core: &Core, conversation: &str, gateway: &mcp::Gateway)
     let planner_revision = core.revisions.view(conversation).is_some();
     let plan_running = core.activity.plan_running(conversation);
     gateway.set_tool_phase(interviewing, planner_revision, plan_running)?;
+    gateway
+        .set_planner_planning_reports(core.store.team(conversation)?.planning_consultations())?;
     let session_actions: bool = core.store.db().query_row(
         "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
         rusqlite::params![conversation],

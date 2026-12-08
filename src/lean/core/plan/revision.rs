@@ -191,7 +191,11 @@ impl Core {
                 "plan is no longer the active or proposed plan of this conversation",
             )?;
         }
-        let specs = self.revised_specs(&revision, &baseline)?;
+        let specs = if is_direct_task_removal(&revision, &baseline) {
+            self.user_retired_specs(conversation, &revision, &baseline)?
+        } else {
+            self.revised_specs(&revision, &baseline)?
+        };
         self.store.revision_checkpoints(conversation, &revision)?;
         let registration = self.reserve_revision(conversation, request_key, &revision, &[])?;
         if !registration.fresh {
@@ -243,6 +247,17 @@ impl Core {
         revision: &mut PlanRevision,
         baseline: &[Task],
     ) -> Result<()> {
+        if !revision.retire.is_empty() {
+            // UI retire rewires dependents from the view; generated tasks are
+            // maintained by the runtime or rewired directly in user_retired_specs.
+            revision.tasks.retain(|spec| {
+                !baseline.iter().any(|old| {
+                    old.spec["id"] == spec.id
+                        && (old.spec["quality_gate"] == true
+                            || old.spec["options_for"].as_str().is_some())
+                })
+            });
+        }
         for spec in &mut revision.tasks {
             if let Some(old_task) = baseline.iter().find(|old| old.spec["id"] == spec.id) {
                 let old_spec: TaskContract = serde_json::from_value(old_task.spec.clone())?;
@@ -549,6 +564,78 @@ impl Core {
         Ok(specs)
     }
 
+    fn user_retired_specs(
+        &self,
+        conversation: &str,
+        revision: &PlanRevision,
+        baseline: &[Task],
+    ) -> Result<Vec<TaskContract>> {
+        let mut specs: Vec<TaskContract> = baseline
+            .iter()
+            .map(|task| serde_json::from_value(task.spec.clone()))
+            .collect::<std::result::Result<_, _>>()?;
+        for id in &revision.retire {
+            let task = baseline
+                .iter()
+                .find(|task| task.spec["id"] == *id)
+                .ok_or_else(|| Error::Invalid("retired task does not exist".into()))?;
+            require(
+                task.status != status::APPROVED,
+                "An approved task cannot be retired.",
+            )?;
+        }
+        let mut removed: std::collections::BTreeSet<String> =
+            revision.retire.iter().cloned().collect();
+        // Removing a writer also removes any generated options task targeting it.
+        loop {
+            let extra: Vec<String> = specs
+                .iter()
+                .filter(|spec| {
+                    !removed.contains(&spec.id)
+                        && spec
+                            .options_for
+                            .as_deref()
+                            .is_some_and(|target| removed.contains(target))
+                })
+                .map(|spec| spec.id.clone())
+                .collect();
+            if extra.is_empty() {
+                break;
+            }
+            removed.extend(extra);
+        }
+        let dep_map: std::collections::BTreeMap<String, Vec<String>> = specs
+            .iter()
+            .map(|spec| (spec.id.clone(), spec.depends_on.clone()))
+            .collect();
+        specs.retain(|spec| !removed.contains(&spec.id));
+        require(!specs.is_empty(), "A plan must contain at least one task.")?;
+        for spec in &mut specs {
+            let mut rewired = Vec::new();
+            let mut queue: std::collections::VecDeque<String> =
+                spec.depends_on.iter().cloned().collect();
+            let mut seen_removed = std::collections::BTreeSet::new();
+            while let Some(dep) = queue.pop_front() {
+                if removed.contains(&dep) {
+                    if seen_removed.insert(dep.clone())
+                        && let Some(parents) = dep_map.get(&dep)
+                    {
+                        for parent in parents {
+                            queue.push_back(parent.clone());
+                        }
+                    }
+                } else if dep != spec.id && !rewired.contains(&dep) {
+                    rewired.push(dep);
+                }
+            }
+            spec.depends_on = rewired;
+        }
+        let specs = tasks::order_graph(specs)?;
+        tasks::validate(&specs)?;
+        self.store.validate_result_inputs(conversation, &specs)?;
+        Ok(specs)
+    }
+
     fn ensure_revision_accepted(&self, conversation: &str, revision: &PlanRevision) -> Result<()> {
         acceptance::ensure_accepted_plan(self, conversation, &revision.plan)
     }
@@ -572,6 +659,25 @@ impl Core {
             receipt,
         })
     }
+}
+
+fn is_direct_task_removal(revision: &PlanRevision, baseline: &[Task]) -> bool {
+    !revision.retire.is_empty()
+        && revision.redo.is_empty()
+        && revision.replacements.is_empty()
+        && revision.scope.is_none()
+        && revision.finding_actions.is_empty()
+        && revision.tasks.iter().all(|task| {
+            baseline.iter().any(|old| {
+                old.spec["id"] == task.id
+                    && old.spec["depends_on"].as_array().is_some_and(|deps| {
+                        deps.iter().any(|dep| {
+                            dep.as_str()
+                                .is_some_and(|dep| revision.retire.iter().any(|r| r == dep))
+                        })
+                    })
+            })
+        })
 }
 
 fn run_revision_worker(
@@ -1911,6 +2017,167 @@ mod tests {
         assert_eq!(
             core.store.workflow(&conversation).unwrap().phase,
             "implementation"
+        );
+    }
+
+    #[test]
+    fn user_can_remove_any_task_including_generated_gates_and_options_during_plan_review() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(dir.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        core.store
+            .select_team(&conversation, tasks::Team::SmallChange, "Small fix")
+            .unwrap();
+        let writer1: TaskContract = serde_json::from_value(json!({
+            "id": "t1",
+            "title": "Task 1",
+            "goal": "Change file 1",
+            "change_kind": "code",
+            "kind": "implementation",
+            "open_decisions": ["Choose helper layout"],
+            "acceptance_criteria": [{"id":"C1","text":"Task 1 verified"}]
+        }))
+        .unwrap();
+        let writer2: TaskContract = serde_json::from_value(json!({
+            "id": "t2",
+            "title": "Task 2",
+            "goal": "Change file 2",
+            "change_kind": "code",
+            "kind": "implementation",
+            "depends_on": ["t1"],
+            "acceptance_criteria": [{"id":"C1","text":"Task 2 verified"}]
+        }))
+        .unwrap();
+        let finalized = crate::lean::core::plan::helpers::finalize_team_plan(
+            vec![writer1, writer2],
+            tasks::Team::SmallChange,
+        );
+        let raw: Vec<serde_json::Value> = finalized
+            .iter()
+            .map(|spec| serde_json::to_value(spec).unwrap())
+            .collect();
+        let plan = core.store.add_plan(&conversation, &raw).unwrap()[0]
+            .plan_id
+            .clone();
+
+        // 1. Remove a generated quality gate (`static-analysis`) and verify it is not re-added.
+        let gate_id = finalized
+            .iter()
+            .find(|spec| spec.quality_gate && spec.kind == crate::config::WorkKind::StaticAnalysis)
+            .unwrap()
+            .id
+            .clone();
+        let testing_id = finalized
+            .iter()
+            .find(|spec| spec.quality_gate && spec.kind == crate::config::WorkKind::Testing)
+            .unwrap()
+            .id
+            .clone();
+        let reply = core
+            .apply_user_revision(
+                &conversation,
+                "remove-gate",
+                PlanRevision {
+                    scope: None,
+                    plan: plan.clone(),
+                    base_revision: 0,
+                    reason: "Remove static analysis gate".into(),
+                    tasks: Vec::new(),
+                    retire: vec![gate_id.clone()],
+                    redo: Vec::new(),
+                    replacements: Default::default(),
+                    finding_actions: Vec::new(),
+                },
+                false,
+            )
+            .unwrap();
+        assert_eq!(reply["status"], "applied");
+        let after_gate = core.store.plan(&plan).unwrap();
+        assert!(
+            !after_gate.iter().any(|task| task.spec["id"] == gate_id),
+            "retired quality gate must not be re-added"
+        );
+        let testing_task = after_gate
+            .iter()
+            .find(|task| task.spec["id"] == testing_id)
+            .unwrap();
+        let testing_deps: Vec<&str> = testing_task.spec["depends_on"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(testing_deps.contains(&"t1") && testing_deps.contains(&"t2"));
+
+        // 2. Remove a generated options task and verify it is not re-added.
+        let options_id = after_gate
+            .iter()
+            .find(|task| task.spec["options_for"].as_str() == Some("t1"))
+            .unwrap()
+            .spec["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        core.apply_user_revision(
+            &conversation,
+            "remove-options",
+            PlanRevision {
+                scope: None,
+                plan: plan.clone(),
+                base_revision: 1,
+                reason: "Remove options task".into(),
+                tasks: Vec::new(),
+                retire: vec![options_id.clone()],
+                redo: Vec::new(),
+                replacements: Default::default(),
+                finding_actions: Vec::new(),
+            },
+            false,
+        )
+        .unwrap();
+        let after_options = core.store.plan(&plan).unwrap();
+        assert!(
+            !after_options
+                .iter()
+                .any(|task| task.spec["id"] == options_id),
+            "retired options task must not be re-added"
+        );
+
+        // 3. Remove an ordinary task (`t1`) while `t2` and `testing` depend on it.
+        core.apply_user_revision(
+            &conversation,
+            "remove-ordinary",
+            PlanRevision {
+                scope: None,
+                plan: plan.clone(),
+                base_revision: 2,
+                reason: "Remove t1".into(),
+                tasks: Vec::new(),
+                retire: vec!["t1".into()],
+                redo: Vec::new(),
+                replacements: Default::default(),
+                finding_actions: Vec::new(),
+            },
+            false,
+        )
+        .unwrap();
+        let after_t1 = core.store.plan(&plan).unwrap();
+        assert!(!after_t1.iter().any(|task| task.spec["id"] == "t1"));
+        let t2 = after_t1
+            .iter()
+            .find(|task| task.spec["id"] == "t2")
+            .unwrap();
+        assert!(
+            !t2.spec["depends_on"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|dep| dep == "t1")
         );
     }
 }

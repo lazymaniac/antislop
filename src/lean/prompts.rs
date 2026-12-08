@@ -710,6 +710,8 @@ pub(crate) const CODE_REVIEW_PLANNING_RULES: &str = "\nSelected rigor: `code-rev
 
 pub(crate) const NO_QUALITY_GATES_PLANNING_RULES: &str = "\nSelected rigor: `no-quality-gates`. Plan requested code and artifact work as ordinary tasks with real dependencies. Do not add options, quality-gate, integration, or final audit tasks; the runtime adds one final integration task after all code producers.";
 
+pub(crate) const SMALL_CHANGE_PLANNING_RULES: &str = "\nSelected rigor: `small-change`. Sketch the plan directly yourself without external planning specialist consultations; inspect only the files needed for this contained change.";
+
 pub(crate) const TEAM_NO_GATES: &str = "no gates";
 
 pub(crate) const SMALL_CHANGE_USE_CASE: &str = "a contained fix or tweak in a few files";

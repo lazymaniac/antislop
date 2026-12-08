@@ -53,6 +53,8 @@ pub(super) fn planner_prompt_text(context: PlannerPrompt<'_>, inputs: &mut TurnI
             prompt.push_str(tasks::CODE_REVIEW_PLANNING_RULES);
         } else if guidance.team == tasks::Team::NoQualityGates {
             prompt.push_str(tasks::NO_QUALITY_GATES_PLANNING_RULES);
+        } else if !guidance.team.planning_consultations() {
+            prompt.push_str(tasks::SMALL_CHANGE_PLANNING_RULES);
         }
         let gate_ids: Vec<_> = tasks::PREDEFINED_AGENT_POOL
             .iter()
@@ -132,6 +134,10 @@ mod tests {
                         "List genuinely unresolved task-local choices in open_decisions"
                     ));
                 }
+                assert_eq!(
+                    prompt.contains(tasks::SMALL_CHANGE_PLANNING_RULES),
+                    !team.planning_consultations()
+                );
             }
         }
         // A team that is not selected yet never shows a selected-team policy.

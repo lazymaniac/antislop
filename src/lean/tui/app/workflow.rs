@@ -10,6 +10,8 @@ impl App {
             PlanAction::CommentLine { line, .. } => self.open_plan_comment(Some(line)),
             PlanAction::CommentWholePlan => self.open_plan_comment(None),
             PlanAction::SubmitReview => self.submit_plan_review(),
+            PlanAction::OpenRegimePicker => self.run_workflow(Command::OpenRigorPicker),
+            PlanAction::RemoveTask(task_id) => self.open_flow_retire_task(&task_id),
             PlanAction::ToggleResolveComment { id, next_status } => {
                 self.set_comment(id, &next_status)
             }

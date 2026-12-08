@@ -85,6 +85,8 @@ impl PlanView {
             KeyCode::Char('x' | '2') if state.decidable => PlanAction::Reject,
             KeyCode::Char('C' | '3') => PlanAction::CommentWholePlan,
             KeyCode::Char('R' | '4') => self.activate(BottomButton::Review, state),
+            KeyCode::Char('t' | '5') => PlanAction::OpenRegimePicker,
+            KeyCode::Char('d') | KeyCode::Backspace => self.remove_selected_task(view, lines),
             KeyCode::Char('c') if self.graph_focused => self
                 .selected_line_number(view)
                 .and_then(|number| {
@@ -118,6 +120,18 @@ impl PlanView {
             self.button.prev()
         };
         PlanAction::None
+    }
+
+    fn remove_selected_task(&self, view: &View, lines: &[DocLine]) -> PlanAction {
+        let task_id = if self.graph_focused {
+            view.tasks.get(self.graph_selected).map(|t| t.id.clone())
+        } else {
+            lines
+                .get(self.cursor)
+                .and_then(|line| line.task_id.clone())
+                .or_else(|| view.tasks.get(self.graph_selected).map(|t| t.id.clone()))
+        };
+        task_id.map_or(PlanAction::None, PlanAction::RemoveTask)
     }
 
     fn selected_comments<'a>(&self, view: &'a View) -> Vec<&'a Comment> {
@@ -195,6 +209,7 @@ impl PlanView {
             BottomButton::Reject if state.decidable => PlanAction::Reject,
             BottomButton::Reject => PlanAction::None,
             BottomButton::CommentWholePlan => PlanAction::CommentWholePlan,
+            BottomButton::Regime => PlanAction::OpenRegimePicker,
         }
     }
 
@@ -205,6 +220,10 @@ impl PlanView {
             return action;
         }
         let pos = ratatui::layout::Position::new(col, row);
+        if self.regime_rect.contains(pos) {
+            self.button = BottomButton::Regime;
+            return PlanAction::OpenRegimePicker;
+        }
         if self.task_area.contains(pos) {
             self.graph_focused = true;
             if let Some((_, index)) = self.task_rects.iter().find(|(rect, _)| rect.contains(pos)) {
@@ -225,6 +244,7 @@ impl PlanView {
             BottomButton::Reject,
             BottomButton::CommentWholePlan,
             BottomButton::Review,
+            BottomButton::Regime,
         ];
         for (rect, button) in self.button_rects.into_iter().zip(buttons) {
             if rect.contains(pos) {

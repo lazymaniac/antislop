@@ -19,7 +19,7 @@ impl PlanView {
         let hints = if read_only {
             &["Tasks (v)", "arrows select", "Shift+↑/↓ pan"][..]
         } else {
-            &["Tasks (v)", "arrows select", "Shift+↑/↓ scroll"][..]
+            &["Tasks (v)", "arrows select", "d remove", "Shift+↑/↓ scroll"][..]
         };
         let title = fit_hint(hints, usize::from(area.width.saturating_sub(4)), false);
         let block = panel(&format!(" {title} "), self.graph_focused, theme);

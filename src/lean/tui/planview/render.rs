@@ -30,7 +30,8 @@ impl PlanView {
         self.row_docs.clear();
         self.task_rects.clear();
         self.task_area = Rect::default();
-        self.button_rects = [Rect::default(); 4];
+        self.button_rects = [Rect::default(); 5];
+        self.regime_rect = Rect::default();
         frame.render_widget(Clear, area);
         frame.render_widget(Block::default().style(theme.overlay()), area);
         if let Some(navigation) = history_navigation
@@ -109,7 +110,7 @@ impl PlanView {
     }
 
     fn frame_layout(
-        &self,
+        &mut self,
         frame: &mut Frame,
         area: Rect,
         view: &View,
@@ -118,20 +119,36 @@ impl PlanView {
     ) -> Option<[Rect; 3]> {
         let inner = crate::lean::tui::render::chrome::inset(area);
         let heading = if history { "Plan History" } else { "Plan" };
-        frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(heading, theme.text().add_modifier(Modifier::BOLD)),
-                Span::styled(
-                    if history {
-                        String::new()
-                    } else {
-                        format!("  /  {}", view.rigor_label())
-                    },
-                    theme.dim(),
-                ),
-            ])),
-            Rect::new(inner.x, inner.y, inner.width, inner.height.min(1)),
-        );
+        let header_row = Rect::new(inner.x, inner.y, inner.width, inner.height.min(1));
+        if history {
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![Span::styled(
+                    heading,
+                    theme.text().add_modifier(Modifier::BOLD),
+                )])),
+                header_row,
+            );
+        } else {
+            let separator = "  /  ";
+            let regime = format!("regime: {} [t]", view.rigor_label());
+            let prefix_w = unicode_width::UnicodeWidthStr::width(heading)
+                + unicode_width::UnicodeWidthStr::width(separator);
+            let regime_w = unicode_width::UnicodeWidthStr::width(regime.as_str());
+            if header_row.height > 0 && prefix_w < usize::from(header_row.width) {
+                let x = header_row.x.saturating_add(prefix_w as u16);
+                let avail = usize::from(header_row.right().saturating_sub(x));
+                let w = regime_w.min(avail) as u16;
+                self.regime_rect = Rect::new(x, header_row.y, w, 1);
+            }
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(heading, theme.text().add_modifier(Modifier::BOLD)),
+                    Span::styled(separator, theme.dim()),
+                    Span::styled(regime, theme.accent()),
+                ])),
+                header_row,
+            );
+        }
         if inner.height < 6 || inner.width < 14 {
             return None;
         }

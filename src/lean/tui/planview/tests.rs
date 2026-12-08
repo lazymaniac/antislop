@@ -435,7 +435,7 @@ fn split_plan_handles_small_terminals_and_terminal_fallbacks() {
         if width <= 12 {
             assert!(plan.task_rects.is_empty());
             assert_eq!(plan.graph_area, Rect::default());
-            assert_eq!(plan.button_rects, [Rect::default(); 4]);
+            assert_eq!(plan.button_rects, [Rect::default(); 5]);
         }
     }
 }
@@ -451,7 +451,13 @@ fn a_phone_screen_stacks_the_panes_and_keeps_every_label_whole() {
     let rows = screen(&term);
     assert!(rows[rows.len() - 2].trim_end().ends_with("Esc back"));
     let buttons = &rows[rows.len() - 3];
-    for label in ["a accept", "x reject", "C comment plan", "R no drafts"] {
+    for label in [
+        "a accept",
+        "x reject",
+        "C comment",
+        "R no drafts",
+        "t regime",
+    ] {
         assert!(buttons.contains(label), "{buttons}");
     }
     assert!(!rows.iter().any(|row| row.contains('…')), "{rows:#?}");
@@ -503,5 +509,62 @@ fn compact_plan_switches_readable_panes_without_losing_document_position() {
     assert!(
         !plan.graph_focused,
         "footer hints do not focus the task pane"
+    );
+}
+
+#[test]
+fn regime_picker_opens_from_keys_button_and_header_in_plan_review() {
+    let mut view = proposed("# Plan\nbody");
+    view.team = Some(crate::lean::tasks::Team::SmallChange);
+    let theme = Theme::new(true, false);
+    let mut plan = PlanView::new("p1".into());
+    for code in [KeyCode::Char('t'), KeyCode::Char('5')] {
+        assert_eq!(press(&mut plan, &view, code), PlanAction::OpenRegimePicker);
+    }
+    plan.button = BottomButton::Regime;
+    assert_eq!(
+        press(&mut plan, &view, KeyCode::Enter),
+        PlanAction::OpenRegimePicker
+    );
+
+    let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    term.draw(|frame| plan.draw(frame, frame.area(), &view, &theme))
+        .unwrap();
+    let header_row = &screen(&term)[1];
+    assert!(
+        header_row.contains("regime: small-change [t]"),
+        "{header_row}"
+    );
+    assert!(plan.regime_rect.width > 0);
+    assert_eq!(
+        plan.mouse_click(plan.regime_rect.x, plan.regime_rect.y, &view),
+        PlanAction::OpenRegimePicker
+    );
+    let regime_btn = plan.button_rects[4];
+    assert_eq!(
+        plan.mouse_click(regime_btn.x, regime_btn.y, &view),
+        PlanAction::OpenRegimePicker
+    );
+}
+
+#[test]
+fn remove_task_targets_graph_selection_or_cursor_task_line() {
+    let view = graph_view();
+    let mut plan = PlanView::new("p1".into());
+    // When description is focused and cursor is not on a task line, falls back to selected graph task.
+    assert_eq!(
+        press(&mut plan, &view, KeyCode::Char('d')),
+        PlanAction::RemoveTask("t1".into())
+    );
+    // Focus graph and move to second task.
+    press(&mut plan, &view, KeyCode::Char('v'));
+    press(&mut plan, &view, KeyCode::Down);
+    assert_eq!(
+        press(&mut plan, &view, KeyCode::Char('d')),
+        PlanAction::RemoveTask("t2".into())
+    );
+    assert_eq!(
+        press(&mut plan, &view, KeyCode::Backspace),
+        PlanAction::RemoveTask("t2".into())
     );
 }

@@ -97,7 +97,7 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
     // Only a provider that reads images and a conversation that retains one
     // get the tool; the session capability flag covers every role.
     names.retain(|name| *name != "get_images" || state.images);
-    if role.starts_with("planning-") {
+    if role.starts_with("planning-") || role == "planner" {
         names.retain(|name| *name != "read_planning_result" || state.planning_reports);
     }
     if role == "auditor" {

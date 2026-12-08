@@ -198,6 +198,10 @@ impl Core {
             !self.config_snapshot().policy.single_agent,
             "the runtime collects planning reports before starting the planner in single-agent mode",
         )?;
+        require(
+            self.store.team(conversation)?.planning_consultations(),
+            "planning specialist consultations are disabled for small-change; draft the plan directly",
+        )?;
         self.request_planning_consultation(conversation, turn, args, None)
     }
 
@@ -615,6 +619,9 @@ impl Core {
     }
 
     pub(super) fn require_planning_inputs(&self, conversation: &str, turn: &str) -> Result<()> {
+        if !self.store.team(conversation)?.planning_consultations() {
+            return Ok(());
+        }
         let basis = self.planning_basis(conversation)?;
         for kind in planning_kinds() {
             let request = self
@@ -1257,5 +1264,68 @@ mod tests {
             core.require_planning_inputs(&conversation, &turn.id)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn small_change_skips_planning_consultations_and_allows_direct_plan_submission() {
+        let (_dir, core, conversation) = super::super::tests::core();
+        core.store
+            .db()
+            .execute(
+                "UPDATE session_workflow SET phase='planning', summary='Fix typo in README' WHERE conversation_id=?1",
+                [&conversation],
+            )
+            .unwrap();
+        core.store
+            .select_team(&conversation, tasks::Team::SmallChange, "Small fix")
+            .unwrap();
+        assert!(!tasks::Team::SmallChange.planning_consultations());
+        for team in tasks::Team::ALL {
+            assert_eq!(
+                team.planning_consultations(),
+                team != tasks::Team::SmallChange
+            );
+        }
+        let turn = core
+            .store
+            .start_turn(&conversation, PLANNER, "fixture", 0, None)
+            .unwrap();
+        let consult = core.agent_tool(
+            &conversation,
+            PLANNER,
+            &turn.id,
+            "consult_planning",
+            &json!({"kind":"research"}),
+        );
+        assert!(consult.is_err());
+        assert!(
+            consult
+                .unwrap_err()
+                .to_string()
+                .contains("disabled for small-change")
+        );
+        core.require_planning_inputs(&conversation, &turn.id)
+            .unwrap();
+        let submitted = core.agent_tool(
+            &conversation,
+            PLANNER,
+            &turn.id,
+            "submit_plan",
+            &json!({
+                "document": "# Fix typo\nSingle contained task.",
+                "team": "small-change",
+                "team_reason": "Small fix",
+                "tasks": [{
+                    "id": "fix-typo",
+                    "title": "Fix typo in README",
+                    "goal": "Correct the spelling mistake in README.md.",
+                    "kind": "implementation",
+                    "change_kind": "code",
+                    "depends_on": [],
+                    "acceptance_criteria": [{"id":"C1","text":"Typo fixed and verified."}]
+                }]
+            }),
+        );
+        assert!(submitted.is_ok(), "{submitted:?}");
     }
 }

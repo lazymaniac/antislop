@@ -255,6 +255,14 @@ impl Gateway {
         Ok(())
     }
 
+    pub(crate) fn set_planner_planning_reports(&self, reports: bool) -> Result<()> {
+        let mut state = self.shared.state.lock().map_err(invalid)?;
+        if state.role == crate::lean::PLANNER {
+            state.planning_reports = reports;
+        }
+        Ok(())
+    }
+
     /// Records what the auditor's bound plan allows: the plan tools exist
     /// only with a plan, and `read_audit` only once a prior audit retained
     /// its report.

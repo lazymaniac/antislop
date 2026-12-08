@@ -32,6 +32,10 @@ pub enum PlanAction {
     CommentWholePlan,
     /// The user finished commenting: the agent may work on the drafts.
     SubmitReview,
+    /// Open the regime / rigor picker to choose how this plan executes.
+    OpenRegimePicker,
+    /// Remove a task from the plan.
+    RemoveTask(String),
     ToggleResolveComment {
         id: u64,
         next_status: String,
@@ -45,6 +49,7 @@ pub enum BottomButton {
     Reject,
     CommentWholePlan,
     Review,
+    Regime,
 }
 
 impl BottomButton {
@@ -53,16 +58,18 @@ impl BottomButton {
             Self::Accept => Self::Reject,
             Self::Reject => Self::CommentWholePlan,
             Self::CommentWholePlan => Self::Review,
-            Self::Review => Self::Accept,
+            Self::Review => Self::Regime,
+            Self::Regime => Self::Accept,
         }
     }
 
     pub fn prev(self) -> Self {
         match self {
-            Self::Accept => Self::Review,
+            Self::Accept => Self::Regime,
             Self::Reject => Self::Accept,
             Self::CommentWholePlan => Self::Reject,
             Self::Review => Self::CommentWholePlan,
+            Self::Regime => Self::Review,
         }
     }
 }
@@ -100,8 +107,10 @@ pub struct PlanView {
     pub cursor: usize,
     pub scroll: usize,
     pub button: BottomButton,
-    /// Hit-boxes for the plan comment and rejection actions.
-    pub button_rects: [Rect; 4],
+    /// Hit-boxes for the plan accept, reject, comment, review, and regime actions.
+    pub button_rects: [Rect; 5],
+    /// Hit-box for the clickable regime badge in the Plan header.
+    pub regime_rect: Rect,
     /// Inner document area for mouse line selection.
     pub doc_area: Rect,
     /// The document line each screen row belongs to, from the last draw.
@@ -136,7 +145,8 @@ impl PlanView {
             cursor: 0,
             scroll: 0,
             button: BottomButton::CommentWholePlan,
-            button_rects: [Rect::default(); 4],
+            button_rects: [Rect::default(); 5],
+            regime_rect: Rect::default(),
             doc_area: Rect::default(),
             row_docs: Vec::new(),
             tick: 0,

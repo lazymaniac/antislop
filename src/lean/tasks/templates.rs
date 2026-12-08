@@ -20,6 +20,8 @@ pub(crate) const CODE_REVIEW_PLANNING_RULES: &str = prompts::CODE_REVIEW_PLANNIN
 
 pub(crate) const NO_QUALITY_GATES_PLANNING_RULES: &str = prompts::NO_QUALITY_GATES_PLANNING_RULES;
 
+pub(crate) const SMALL_CHANGE_PLANNING_RULES: &str = prompts::SMALL_CHANGE_PLANNING_RULES;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Team {
@@ -98,6 +100,13 @@ impl Team {
     /// change), for the selected rigor.
     pub fn options(self) -> bool {
         matches!(self, Team::SmallChange | Team::Feature | Team::Refactoring)
+    }
+
+    /// Whether the runtime runs planning specialist consultations before the
+    /// planner drafts a plan. `SmallChange` lets the planner sketch the plan
+    /// alone without external helper consultations.
+    pub fn planning_consultations(self) -> bool {
+        self != Team::SmallChange
     }
 
     /// What the planner reads about the template.

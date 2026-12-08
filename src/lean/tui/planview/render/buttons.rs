@@ -30,13 +30,15 @@ impl PlanView {
             decidable,
             acceptable,
         };
-        self.draw_button_group(frame, btn_cols, theme, state);
+        self.draw_button_group(frame, btn_cols, view, theme, state);
         if bar_area.height > 1 {
             let hints = fit_hint(
                 &[
                     "v pane",
                     "↑/↓ select",
                     "c comment line",
+                    "d remove task",
+                    "t regime",
                     "Tab action",
                     "Esc back",
                 ],
@@ -53,7 +55,8 @@ impl PlanView {
     fn draw_button_group(
         &self,
         frame: &mut Frame,
-        areas: [Rect; 4],
+        areas: [Rect; 5],
+        view: &View,
         theme: &Theme,
         state: ButtonState,
     ) {
@@ -62,20 +65,21 @@ impl PlanView {
             BottomButton::Reject,
             BottomButton::CommentWholePlan,
             BottomButton::Review,
+            BottomButton::Regime,
         ]
         .into_iter()
         .enumerate()
         {
-            self.draw_button(frame, areas[index], button, theme, state);
+            self.draw_button(frame, areas[index], button, view, theme, state);
         }
     }
 
-    fn button_areas(&mut self, bar_area: Rect) -> [Rect; 4] {
+    fn button_areas(&mut self, bar_area: Rect) -> [Rect; 5] {
         let cols = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(25); 4])
+            .constraints([Constraint::Percentage(20); 5])
             .split(bar_area);
-        self.button_rects = [cols[0], cols[1], cols[2], cols[3]];
+        self.button_rects = [cols[0], cols[1], cols[2], cols[3], cols[4]];
         self.button_rects
     }
 
@@ -84,16 +88,17 @@ impl PlanView {
         frame: &mut Frame,
         rect: Rect,
         button: BottomButton,
+        view: &View,
         theme: &Theme,
         state: ButtonState,
     ) {
-        let (label, short, tone) = self.button_label_tone(button, state);
+        let (label, short, tone) = self.button_label_tone(button, view, state);
         let active = self.button == button;
         let style = self.button_style(theme, tone, active);
         frame.render_widget(Block::default().style(style), rect);
         let room = usize::from(rect.width.saturating_sub(2));
-        let label = if unicode_width::UnicodeWidthStr::width(label) <= room {
-            label
+        let label = if unicode_width::UnicodeWidthStr::width(label.as_str()) <= room {
+            label.as_str()
         } else if unicode_width::UnicodeWidthStr::width(short) <= room {
             short
         } else {
@@ -102,6 +107,7 @@ impl PlanView {
                 BottomButton::Reject => "x",
                 BottomButton::CommentWholePlan => "C",
                 BottomButton::Review => "R",
+                BottomButton::Regime => "t",
             }
         };
         frame.render_widget(
@@ -116,16 +122,26 @@ impl PlanView {
     fn button_label_tone(
         &self,
         button: BottomButton,
+        view: &View,
         state: ButtonState,
-    ) -> (&'static str, &'static str, Tone) {
+    ) -> (String, &'static str, Tone) {
         match button {
-            BottomButton::Accept if state.acceptable => ("a accept", "a accept", Tone::Done),
-            BottomButton::Accept => ("a accept", "a accept", Tone::Queued),
-            BottomButton::Reject if state.decidable => ("x reject", "x reject", Tone::Failed),
-            BottomButton::Reject => ("x reject", "x reject", Tone::Queued),
-            BottomButton::CommentWholePlan => ("C comment plan", "C comment", Tone::Active),
-            BottomButton::Review if state.drafts > 0 => ("R send review", "R review", Tone::Done),
-            BottomButton::Review => ("R no drafts", "R review", Tone::Queued),
+            BottomButton::Accept if state.acceptable => ("a accept".into(), "a accept", Tone::Done),
+            BottomButton::Accept => ("a accept".into(), "a accept", Tone::Queued),
+            BottomButton::Reject if state.decidable => {
+                ("x reject".into(), "x reject", Tone::Failed)
+            }
+            BottomButton::Reject => ("x reject".into(), "x reject", Tone::Queued),
+            BottomButton::CommentWholePlan => ("C comment plan".into(), "C comment", Tone::Active),
+            BottomButton::Review if state.drafts > 0 => {
+                ("R send review".into(), "R review", Tone::Done)
+            }
+            BottomButton::Review => ("R no drafts".into(), "R review", Tone::Queued),
+            BottomButton::Regime => (
+                format!("t regime: {}", view.rigor_label()),
+                "t regime",
+                Tone::Active,
+            ),
         }
     }
 

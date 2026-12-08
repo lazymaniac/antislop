@@ -180,3 +180,121 @@ fn recommendation_enter_sends_confirmation_or_an_alternative_rigor() {
         server.join().unwrap();
     }
 }
+
+#[test]
+fn plan_review_opens_regime_picker_and_keeps_plan_review_open_after_selection() {
+    use super::super::App;
+    use crate::lean::{
+        daemon::{Client, socket},
+        tasks::Team,
+        tui::{PlanView, palette::Kind},
+    };
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use serde_json::json;
+
+    let directory = tempfile::tempdir().unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(socket(directory.path())).unwrap();
+    let (requests, received) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let request: serde_json::Value = crate::transport::read(&mut reader).unwrap().unwrap();
+        requests.send(request).unwrap();
+        crate::transport::write(reader.get_mut(), &json!({"data":{},"error":null})).unwrap();
+    });
+
+    let mut app = App::test_app();
+    app.client = Client::at(directory.path());
+    app.view.plan = Some("p1".into());
+    app.view.plan_doc = "# Plan\nbody".into();
+    app.view.team = Some(Team::Feature);
+    app.plan_view = Some(PlanView::new("p1".into()));
+
+    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+    assert_eq!(
+        app.picker.as_ref().map(|picker| picker.kind),
+        Some(Kind::Rigor)
+    );
+    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    let request = received
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(request["request"]["op"], "select_team");
+    assert_eq!(request["request"]["team"], "small-change");
+    assert!(app.picker.is_none());
+    assert!(
+        app.plan_view.is_some(),
+        "plan review stays open after picking a regime"
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn plan_review_removes_selected_task_via_retire_confirmation_and_keeps_plan_review_open() {
+    use super::super::App;
+    use crate::lean::{
+        daemon::{Client, socket},
+        tui::{PlanView, view::TaskRow},
+    };
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use serde_json::json;
+
+    let directory = tempfile::tempdir().unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(socket(directory.path())).unwrap();
+    let (requests, received) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let request: serde_json::Value = crate::transport::read(&mut reader).unwrap().unwrap();
+        requests.send(request).unwrap();
+        crate::transport::write(
+            reader.get_mut(),
+            &json!({"data":{"status":"applied","revision":1},"error":null}),
+        )
+        .unwrap();
+    });
+
+    let mut app = App::test_app();
+    app.client = Client::at(directory.path());
+    app.view.plan = Some("p1".into());
+    app.view.plan_doc = "# Plan\nbody".into();
+    app.view.tasks = vec![
+        TaskRow {
+            id: "t1".into(),
+            title: "Task 1".into(),
+            status: "proposed".into(),
+            ..TaskRow::default()
+        },
+        TaskRow {
+            id: "t2".into(),
+            title: "Task 2".into(),
+            depends_on: vec!["t1".into()],
+            status: "proposed".into(),
+            ..TaskRow::default()
+        },
+    ];
+    let mut plan_view = PlanView::new("p1".into());
+    plan_view.graph_focused = true;
+    plan_view.graph_selected = 1;
+    app.plan_view = Some(plan_view);
+
+    app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+    assert!(
+        app.flow_editor.is_some(),
+        "d in plan review opens the retire confirmation dialog"
+    );
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    let request = received
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(request["request"]["op"], "revise_plan");
+    assert_eq!(request["request"]["revision"]["retire"], json!(["t2"]));
+    assert!(
+        app.plan_view.is_some(),
+        "plan review stays open while removing a task"
+    );
+    server.join().unwrap();
+}

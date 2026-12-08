@@ -164,6 +164,14 @@ impl App {
         self.flow_editor = Some(flow_editor::FlowEditor::retire_task(&task));
     }
 
+    pub fn open_flow_retire_task(&mut self, task_id: &str) {
+        let Some(task) = self.view.tasks.iter().find(|t| t.id == task_id).cloned() else {
+            self.notice = Some(format!("Task not found: {task_id}"));
+            return;
+        };
+        self.flow_editor = Some(flow_editor::FlowEditor::retire_task(&task));
+    }
+
     pub fn toggle_flow_hold(&mut self) {
         let Some(task) = self.active_graph_task().cloned() else {
             self.notice = Some("No task is selected on the Canvas".into());

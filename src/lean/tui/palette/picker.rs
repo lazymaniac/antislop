@@ -3,7 +3,8 @@ use super::picker_layout::PickerLayout;
 use super::*;
 use crate::lean::tui::theme::Theme;
 
-const SMALL_CHANGE_OPTIONS_SUMMARY: &str = "options when enabled; static analysis + tests";
+const SMALL_CHANGE_OPTIONS_SUMMARY: &str =
+    "planner alone; options when enabled; static analysis + tests";
 
 fn command_items() -> Vec<(String, Action)> {
     COMMANDS
