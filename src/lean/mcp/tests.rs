@@ -610,7 +610,7 @@ fn result_footer_matches_the_gateway_tool_scope() {
         task.kind = kind;
         gateway.set_role(role).unwrap();
         gateway.set_task_contract(task.clone()).unwrap();
-        gateway.set_tool_phase(false, false).unwrap();
+        gateway.set_tool_phase(false, false, false).unwrap();
         let footer = gateway.completion_footer(None, "t1").unwrap();
         // The footer carries the open turn, never stale-turn or input-reader noise.
         assert!(footer.contains("turn = \"t1\""), "{footer}");
@@ -642,7 +642,7 @@ fn result_footer_matches_the_gateway_tool_scope() {
     let reminder = gateway.reminder(None, "t1").unwrap();
     assert!(reminder.contains("is still open") && reminder.contains("recorded=true"), "{reminder}");
     gateway.set_role("orchestrator").unwrap();
-    gateway.set_tool_phase(true, false).unwrap();
+    gateway.set_tool_phase(true, false, false).unwrap();
     let interview_footer = gateway.completion_footer(None, "t1").unwrap();
     assert!(interview_footer.contains("`ask_user`"));
     assert!(interview_footer.contains("`submit_requirements`"));
@@ -673,13 +673,13 @@ fn result_footer_matches_the_gateway_tool_scope() {
     assert!(open.iter().any(|entry| entry["name"] == "create_session_pr"));
     assert!(open.iter().any(|entry| entry["name"] == "merge_session_with_main"));
     gateway.set_role("planner").unwrap();
-    gateway.set_tool_phase(false, true).unwrap();
+    gateway.set_tool_phase(false, true, true).unwrap();
     let revision_footer = gateway.completion_footer(None, "t1").unwrap();
     assert!(!revision_footer.contains("`submit_plan`"), "{revision_footer}");
     assert!(gateway.tool_names().contains(&"revise_plan"));
     // The first draft keeps finish_turn in the footer and the dispatch scope;
     // the runtime accepts it there only with a real blocker.
-    gateway.set_tool_phase(false, false).unwrap();
+    gateway.set_tool_phase(false, false, false).unwrap();
     let draft_footer = gateway.completion_footer(None, "t1").unwrap();
     assert!(draft_footer.contains("`submit_plan`") && draft_footer.contains("`ask_user`"), "{draft_footer}");
     assert!(draft_footer.contains("`finish_turn`"), "{draft_footer}");

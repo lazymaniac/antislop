@@ -342,7 +342,7 @@ fn repeated_checked_plans_continue_without_an_execution_count_gate() {
     let core = open(
         dir.path(),
         // A plan sent back for ledger mapping is regenerated, not a further step.
-        r#"if "Role: planner" in prompt:
+        r#"if "you are the planner" in prompt.lower():
     step = bump("plans", 0 if "Regenerate the task plan" in prompt else 1)
     answer = plan(task("t1", "Step " + str(min(step, 4))))
 elif "The plan finished. Results of each task follow." in prompt and bump("plans", 0) < 5:

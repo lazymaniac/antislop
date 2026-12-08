@@ -1001,7 +1001,7 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     );
     assert!(app.navigation.presentation().native_input);
     let until = Instant::now() + Duration::from_secs(60);
-    while !native_shows(&app, "Would you like to run the following command?") {
+    while !native_shows(&app, "Yes, proceed") {
         draw_sized(&mut app, 120, 36);
         assert!(
             Instant::now() < until,

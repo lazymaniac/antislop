@@ -380,7 +380,7 @@ fn orchestrator_plan_is_completed_before_each_writer_runs() {
             // own file bytes and reviewer observations, not just prompt wording.
             let written = calls.iter().find(|c| c["written"] == spec.id).unwrap();
             assert_eq!(written["actual"], "A");
-            let reviewed = calls.iter().find(|c| c["reviewed"] == spec.title).unwrap();
+            let reviewed = calls.iter().find(|c| c["reviewed"] == spec.id).unwrap();
             assert_eq!(reviewed["files"][format!("result-{}.txt", spec.id)], "A");
             assert_eq!(reviewed["approved"], true);
             let worker = calls
@@ -396,7 +396,7 @@ fn orchestrator_plan_is_completed_before_each_writer_runs() {
             }
             let reviewer = calls
                 .iter()
-                .find(|c| c["worker"] == false && c["task"] == spec.title)
+                .find(|c| c["worker"] == false && c["task"] == spec.id)
                 .unwrap()["prompt"]
                 .as_str()
                 .unwrap();
@@ -445,7 +445,7 @@ fn options_worker_review_and_repair_rounds_share_one_checkout_in_role_order() {
                 && (call["task"] == "w" || call["task"] == "w-options"))
                 || call["reviewed"]
                     .as_str()
-                    .is_some_and(|task| task == "w" || task == "Options for w")
+                    .is_some_and(|task| task == "w" || task == "w-options")
         })
         .collect();
     let worker_calls: Vec<_> = role_calls
@@ -459,7 +459,7 @@ fn options_worker_review_and_repair_rounds_share_one_checkout_in_role_order() {
     assert_eq!(worker_calls[2].1["task"], "w");
     let option_review = role_calls
         .iter()
-        .position(|call| call["reviewed"] == options.spec["title"])
+        .position(|call| call["reviewed"] == options.spec["id"])
         .unwrap();
     let writer_reviews: Vec<_> = role_calls
         .iter()
@@ -580,8 +580,8 @@ fn only_reviewer_verdict_can_approve_worker_claims_and_departures() {
             .as_str()
             .unwrap();
         for text in [
-            "Ask the orchestrator",
-            "changed selection requires fresh options",
+            "ask the orchestrator with ask",
+            "so options can be re-evaluated",
             "Never silently switch variants",
         ] {
             assert!(worker.contains(text), "{text}");
@@ -738,7 +738,7 @@ fn small_change_runs_options_and_its_static_analysis_and_testing_gates_in_core_o
     assert_eq!(
         calls
             .iter()
-            .filter(|call| { specs.iter().any(|spec| call["reviewed"] == spec.title) })
+            .filter(|call| { specs.iter().any(|spec| call["reviewed"] == spec.id) })
             .count(),
         specs.len(),
         "each generated role must receive its independent reviewer"
@@ -750,7 +750,7 @@ fn small_change_runs_options_and_its_static_analysis_and_testing_gates_in_core_o
             .unwrap_or_else(|| panic!("missing worker call for {}", spec.id));
         let reviewer_position = calls
             .iter()
-            .position(|call| call["reviewed"] == spec.title)
+            .position(|call| call["reviewed"] == spec.id)
             .unwrap_or_else(|| panic!("missing reviewer call for {}", spec.id));
         assert!(
             worker_position < reviewer_position,
@@ -839,7 +839,7 @@ fn small_change_policy_boundaries_match_core_scheduled_graph() {
                 .filter(|call| {
                     stored
                         .iter()
-                        .any(|task| call["reviewed"] == task.spec["title"])
+                        .any(|task| call["reviewed"] == task.spec["id"])
                 })
                 .count(),
             stored.len(),
@@ -869,7 +869,7 @@ fn small_change_policy_boundaries_match_core_scheduled_graph() {
     assert_eq!(
         calls
             .iter()
-            .filter(|call| call["reviewed"] == stored[0].spec["title"])
+            .filter(|call| call["reviewed"] == stored[0].spec["id"])
             .count(),
         1
     );
@@ -942,7 +942,7 @@ fn assert_core_delivery(scenario: &str) {
     let second = continued[1];
     let prompt = second["prompt"].as_str().unwrap();
     assert_selected_input(prompt);
-    assert!(prompt.find("Task:").unwrap() < prompt.find("Current runtime allocation").unwrap());
+    assert!(prompt.find("Task:").unwrap() < prompt.find("Working directory:").unwrap());
     // The generic CLI-permissions boilerplate no longer ships in any prompt;
     // the only preserved rule moved into the worker role rules.
     assert!(

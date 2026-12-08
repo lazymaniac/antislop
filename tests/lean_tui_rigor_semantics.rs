@@ -684,22 +684,32 @@ fn all_eight_rigors_drive_real_core_plans_and_direct_execution() {
         replayed_app.conversation = conversation.clone();
         replay_all_events(&mut replayed_app, &daemon.client, &conversation);
         assert_eq!(replayed_app.view.rigor_label(), team.name());
-        assert_eq!(
-            replayed_app.view.tasks.len(),
-            tasks.len(),
-            "replayed UI task list reflects Core's finalized {} plan: ui={:?} core={:?}",
-            team.name(),
-            replayed_app
-                .view
-                .tasks
-                .iter()
-                .map(|t| &t.id)
-                .collect::<Vec<_>>(),
-            tasks.iter().map(|t| &t.2["id"]).collect::<Vec<_>>()
-        );
+        // Scope confirmation already drafts a plan, and the composer request
+        // sends the planner through one more turn, so the conversation can
+        // hold a carried-forward follow-up plan that reuses the accepted
+        // writer contracts. The replay must mirror whatever plan the UI
+        // currently displays, not whichever draft was accepted first.
+        let displayed_plan = replayed_app.view.plan.clone();
+        let displayed: Vec<_> = stored_tasks(&database, &conversation)
+            .into_iter()
+            .filter(|task| Some(&task.1) == displayed_plan.as_ref())
+            .collect();
+        let ui_ids: Vec<_> = replayed_app
+            .view
+            .tasks
+            .iter()
+            .map(|task| task.id.clone())
+            .collect();
+        let core_ids: Vec<_> = displayed.iter().map(|task| task.2["id"].clone()).collect();
         assert!(
-            replayed_app.view.plan.is_some(),
-            "the replayed UI keeps a visible plan for {}",
+            !displayed.is_empty(),
+            "the displayed {} plan is materialized in Core",
+            team.name()
+        );
+        assert_eq!(
+            ui_ids,
+            core_ids,
+            "replayed UI task list reflects the Core plan the UI displays for {}: ui={ui_ids:?} core={core_ids:?}",
             team.name()
         );
 

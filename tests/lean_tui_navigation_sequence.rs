@@ -151,7 +151,7 @@ print(json.dumps({"type":"turn.completed","usage":{}}))
 import json, os, re, sys
 prompt = sys.argv[-1]
 ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
-if "You review the result in " in prompt:
+if "independent Task Reviewer" in prompt:
     with open(os.path.join(os.path.dirname(__file__), "agy.dialog.after_work"), "w") as dialog:
         dialog.write("NATIVE PTY READY — press one key to confirm reviewer input")
     answer = "```verdict\n" + json.dumps({"approved":True,"findings":[],"coverage":{i:{"status":"ok","note":"fixture reviewed"} for i in ids}}) + "\n```"
@@ -271,7 +271,7 @@ fn instrument_local_native_key_reader(cli: &std::path::Path) {
     let source = std::fs::read_to_string(&shim).unwrap();
     let original = "        dialog(\"after_work\", fd)\n";
     let instrumented = concat!(
-        "        if os.path.exists(here + '.capture_native_terminal') and 'You review the result in ' in prompt and 'This is an options task:' not in prompt:\n",
+        "        if os.path.exists(here + '.capture_native_terminal') and 'independent Task Reviewer' in prompt and '(id: t1)' in prompt:\n",
         "            sys.stdout.write('\\x1b[2J\\x1b[H' + 'NATIVE PTY READY — key capture is active')\n",
         "            sys.stdout.flush()\n",
         "            open(here + '.native_terminal_ready', 'w').close()\n",

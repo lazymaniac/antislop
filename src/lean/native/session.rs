@@ -445,8 +445,9 @@ impl Session {
             .find_workflow(&self.conversation)?
             .is_some_and(|workflow| workflow.interviewing());
         let planner_revision = core.revisions.view(&self.conversation).is_some();
+        let plan_running = core.activity.plan_running(&self.conversation);
         self.gateway
-            .set_tool_phase(interviewing, planner_revision)?;
+            .set_tool_phase(interviewing, planner_revision, plan_running)?;
         let session_actions: bool = core.store.db().query_row(
             "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
             rusqlite::params![self.conversation],

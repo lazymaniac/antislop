@@ -146,6 +146,23 @@ impl Store {
                 current = source;
                 continue;
             }
+            if current.status == "approved"
+                && current
+                    .feedback
+                    .as_ref()
+                    .is_some_and(|feedback| feedback["manual_snapshot"].is_object())
+            {
+                let report = current.report.clone().unwrap_or_default();
+                let summary = report
+                    .lines()
+                    .find(|line| !line.trim().is_empty())
+                    .unwrap_or("Manual recovery approved")
+                    .to_owned();
+                return Ok((
+                    current.id,
+                    serde_json::json!({"type":"completed","summary":summary,"report":report}),
+                ));
+            }
             return Err(Error::Sql(rusqlite::Error::QueryReturnedNoRows));
         }
     }

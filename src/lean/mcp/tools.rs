@@ -179,10 +179,12 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
     if role == "planner" {
         // A running plan refuses a fresh draft; a draft refuses revisions.
         names.retain(|name| {
-            if state.planner_revision {
+            if state.planner_revision && state.plan_running {
                 *name != SUBMIT_PLAN
-            } else {
+            } else if !state.planner_revision {
                 *name != "revise_plan" && *name != "preview_plan_revision"
+            } else {
+                true
             }
         });
     }

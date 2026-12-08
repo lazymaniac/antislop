@@ -103,9 +103,10 @@ pub(super) struct State {
     /// The orchestrator interview is open; `submit_requirements` and the
     /// requirements flow are the only phase-correct additions.
     pub(super) interviewing: bool,
-    /// The Planner works on a revision of an accepted plan, so a submitted
-    /// draft would be refused; only the revision tools apply.
+    /// The Planner works on an accepted plan, so revision tools apply;
+    /// when `plan_running` is also true, `submit_plan` is refused.
     pub(super) planner_revision: bool,
+    pub(super) plan_running: bool,
     pub(super) contract: Option<crate::lean::tasks::TaskContract>,
     /// The turn a terminal call ended and that call, so a repeat is
     /// acknowledged instead of refused.
@@ -273,10 +274,16 @@ impl Gateway {
 
     /// Records the workflow phase the role's session runs in, so the tool
     /// list and footer expose exactly the actions the runtime accepts.
-    pub(crate) fn set_tool_phase(&self, interviewing: bool, planner_revision: bool) -> Result<()> {
+    pub(crate) fn set_tool_phase(
+        &self,
+        interviewing: bool,
+        planner_revision: bool,
+        plan_running: bool,
+    ) -> Result<()> {
         let mut state = self.shared.state.lock().map_err(invalid)?;
         state.interviewing = interviewing;
         state.planner_revision = planner_revision;
+        state.plan_running = plan_running;
         Ok(())
     }
 
