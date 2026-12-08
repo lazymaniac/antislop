@@ -147,7 +147,7 @@ else:
         else:
             answer = 'No changes needed.'
     else:
-        if 'You review' in prompt and 'Task: Change mode\n' in prompt:
+        if 'independent Task Reviewer' in prompt and 'Task: Change mode' in prompt:
             assert json.load(open('mode.txt')) == {'records':[7,11]}
         ids = re.findall(r'^- ([A-Za-z0-9_.-]+): ', prompt, re.M)
         answer = '```verdict\n'+json.dumps({'approved':True,'findings':[],'coverage':{i:{'status':'ok','note':'fixture inspected'} for i in ids}})+'\n```'

@@ -269,7 +269,7 @@ def task_result(text, prompt):
     # identifies them now that prompts name no role. Plain reviewers (plan
     # review, audit, code review) carry review without ask and end in words.
     task_reviewer = "review" in tools and "ask" in tools
-    if "complete" not in tools and not task_reviewer:
+    if "complete" not in tools and "select" not in tools and not task_reviewer:
         return words_result(text, prompt)
     pending = re.search(r"```integration_question\s*(.*?)```", text, re.S)
     if pending:
@@ -281,7 +281,7 @@ def task_result(text, prompt):
         found = re.search(r"```verdict\s*(?:JSON\s*)?(.*?)```", text, re.S)
         verdict = json.loads(found.group(1)) if found else {"approved": True, "findings": []}
         return "review", review_args(text, verdict, prompt)
-    if "Kind: options" in prompt or "Choose the best available approach" in prompt:
+    if "select" in tools or "Kind: options" in prompt or "Choose the best available approach" in prompt:
         return "select", selection_args({
             "alternatives": [
                 {"id": "A", "approach": "Focused implementation", "tradeoffs": "Local changes"},
@@ -309,7 +309,7 @@ def planned_task(task):
 
 def plan_call(text, prompt):
     """`submit_plan` arguments for an answer ending in a ```plan block."""
-    if tools & {"complete", "review"}:
+    if "submit_plan" not in tools:
         return None
     blocks = list(re.finditer(r"```plan[ \t]*\n(.*?)```", text, re.S))
     if not blocks:

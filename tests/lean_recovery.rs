@@ -80,35 +80,35 @@ with open(os.path.join(here, "cwd.log"), "a") as log:
     log.write(json.dumps({"cwd": os.getcwd(), "role": allocation.get("role", ""),
                           "review": "End with review: your report" in prompt}) + "\n")
 worker = "Task: Fail" in prompt or "was interrupted" in prompt
-if worker and "You review" not in prompt and "You audit" not in prompt \
+if worker and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt \
         and not os.path.exists(os.path.join(here, "logged-in")):
     print("Error: not logged in, run `agy login`", file=sys.stderr)
     sys.exit(1)
-if "Task: Write file" in prompt and "You review" not in prompt and "You audit" not in prompt:
+if "Task: Write file" in prompt and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     if os.path.exists(os.path.join(here, "concurrent-user-edit")):
         with open(os.path.join(here, "project", "hello.txt"), "w") as primary:
             primary.write("user edit\n")
     with open("hello.txt", "w") as f:
         f.write("from worker\n")
 # A slow worker that finishes once the orchestrator has heard of the stopped task.
-if "Task: Slow" in prompt and "You review" not in prompt and "You audit" not in prompt:
+if "Task: Slow" in prompt and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     import time
     deadline = time.time() + 30
     while time.time() < deadline and not os.path.exists(os.path.join(here, "told-while-running")):
         time.sleep(0.05)
     if os.path.exists(os.path.join(here, "told-while-running")):
         open(os.path.join(here, "slow-saw-report"), "w").close()
-if worker and "You review" not in prompt and "You audit" not in prompt:
+if worker and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     open(os.path.join(here, "fail-ran"), "w").close()
 # A worker that finishes once the failed task has run again.
-if "Task: Patient" in prompt and "You review" not in prompt and "You audit" not in prompt:
+if "Task: Patient" in prompt and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     import time
     deadline = time.time() + 30
     while time.time() < deadline and not os.path.exists(os.path.join(here, "fail-ran")):
         time.sleep(0.05)
     if os.path.exists(os.path.join(here, "fail-ran")):
         open(os.path.join(here, "patient-saw-rerun"), "w").close()
-if "Task: Manual fix" in prompt and "You review" not in prompt and "You audit" not in prompt:
+if "Task: Manual fix" in prompt and "independent Task Reviewer" not in prompt and "independent delivery auditor" not in prompt:
     with open("hello.txt", "w") as f:
         f.write("from worker manual\n")
 def cover(answer):
@@ -120,19 +120,19 @@ def cover(answer):
     data = json.loads(body.split("```")[0])
     data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
-REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "You audit", "next plan:", "You review", "account again for your obligations")
+REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:", "independent Task Reviewer", "account again for your obligations")
 answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```" if any(m in prompt for m in REVIEW) else "report"
 if "Integration conflict repair." in prompt:
     answer = "```integration_question\nKeep the concurrent user edit or apply the worker change?\n```"
 answer = cover(answer)
 if "Task: Write file" in prompt and os.path.exists(os.path.join(here, "stop-write-review")):
-    if "You review" in prompt:
+    if "independent Task Reviewer" in prompt:
         print("fixture reviewer stopped after completed writer checkpoint", file=sys.stderr)
         sys.exit(18)
-    if "You audit" not in prompt:
+    if "independent delivery auditor" not in prompt:
         answer = json.dumps({"type":"completed", "summary":"Created hello.txt", "report":"Worker checkpoint contains hello.txt", "commit_message":"feat: add hello file"})
 # A reviewer that rejects the same obligation every round.
-if "Task: Stubborn" in prompt and "You review" in prompt:
+if "Task: Stubborn" in prompt and "independent Task Reviewer" in prompt:
     answer = cover("```verdict\n" + json.dumps({"approved": False, "findings": [
         {"check": "goal", "id": "x", "severity": "medium", "issue": "still incomplete", "where": "README"}]}) + "\n```")
     head, body = answer.rsplit("```verdict", 1)
@@ -1366,7 +1366,7 @@ fn manual_snapshot_delivers_options_and_rejects_a_silent_variant_switch() {
     let agy = dir.path().join("agy");
     let script = std::fs::read_to_string(&agy).unwrap().replace(
         "answer = cover(answer)",
-        r#"if "selected_approach" in prompt and "Independently compare the implementation" in prompt and open("hello.txt").read() == "unjustified alternative variant\n":
+        r#"if "selected_approach" in prompt and "independently compare actual files and recorded checks" in prompt and open("hello.txt").read() == "unjustified alternative variant\n":
     answer = "```verdict\n" + json.dumps({"approved": False, "findings": [{"severity": "high", "issue": "Silent variant switch: alternative lacks evidence and justification"}]}) + "\n```"
 answer = cover(answer)"#,
     );
@@ -1399,7 +1399,7 @@ answer = cover(answer)"#,
     let args: Vec<String> = serde_json::from_str(log.lines().last().unwrap()).unwrap();
     let prompt = args.last().unwrap();
     assert!(prompt.contains("selected_approach"));
-    assert!(prompt.contains("Independently compare the implementation"));
+    assert!(prompt.contains("independently compare actual files and recorded checks"));
     assert!(prompt.contains("reviewed options"));
     assert!(prompt.contains("git diff"));
 }
@@ -1415,7 +1415,7 @@ fn a_running_agent_can_be_restarted_without_blocking_the_task() {
         &script,
         source.replace(
             "worker = \"Task: Fail\" in prompt or \"was interrupted\" in prompt",
-            r#"if "Task: First plan" in prompt and "You review" not in prompt:
+            r#"if "Task: First plan" in prompt and "independent Task Reviewer" not in prompt:
     marker = os.path.join(here, "restart-started")
     if not os.path.exists(marker):
         open(marker, "w").close()
@@ -1653,7 +1653,7 @@ fn legacy_branch_bootstrap_reopens_and_retries_a_retained_checkpoint() {
     let anchor = "# A reviewer that rejects the same obligation every round.";
     assert!(source.contains(anchor));
     std::fs::write(&agy, source.replace(anchor, &format!(r#"
-if worker and "You review" not in prompt and os.path.exists(os.path.join(here, "logged-in")):
+if worker and "independent Task Reviewer" not in prompt and os.path.exists(os.path.join(here, "logged-in")):
     assert open("retained.txt").read() == "checkpoint evidence\n", "checkpoint missing from resumed allocation"
     open(os.path.join(here, "retained-checkpoint-seen"), "w").close()
     answer = json.dumps({{"type":"completed", "summary":"Retained checkpoint verified", "report":"Verified retained.txt from the reopened checkpoint", "commit_message":"fix: retain recovered checkpoint"}})

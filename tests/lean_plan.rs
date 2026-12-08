@@ -16,7 +16,7 @@ fn a_cancelled_final_audit_resumes_without_rerunning_approved_tasks() {
     let script = std::fs::read_to_string(&agy).unwrap();
     let needle = "if any(marker in prompt for marker in REVIEW):\n";
     assert!(script.contains(needle));
-    let script = script.replace(needle, &format!("{needle}    if 'You audit' in prompt:\n        import os, time\n        open({marker:?}, 'w').close()\n        while not os.path.exists({release:?}): time.sleep(0.01)\n"));
+    let script = script.replace(needle, &format!("{needle}    if 'independent delivery auditor' in prompt:\n        import os, time\n        open({marker:?}, 'w').close()\n        while not os.path.exists({release:?}): time.sleep(0.01)\n"));
     std::fs::write(&agy, script).unwrap();
     let core = Core::open(&dir.path().join("state"), config(&codex, &agy)).unwrap();
     let conversation = support::fixture_conversation(&core, dir.path()).unwrap();
@@ -128,7 +128,7 @@ fn a_reviewer_started_after_a_live_update_uses_the_new_profile_in_the_same_round
                 .unwrap()
                 .as_str()
                 .unwrap();
-            prompt.contains("You review") && prompt.contains("Task: Storage")
+            prompt.contains("independent Task Reviewer") && prompt.contains("Task: Storage")
         })
         .unwrap();
     assert!(
@@ -197,17 +197,17 @@ def cover(answer):
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 def verdict(approved, findings):
     return "ok\n```verdict\n" + json.dumps({"approved": approved, "findings": findings}) + "\n```"
-REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "You audit", "next plan:")
+REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
 if any(marker in prompt for marker in REVIEW):
     session = "reviewer"
     answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```"
-elif "You review" in prompt:
+elif "independent Task Reviewer" in prompt:
     session = "reviewer"
     approved = "Task: Storage" not in prompt or "fixed report" in prompt
     answer = verdict(approved, [] if approved else [{"severity": "high", "issue": "wrong claim", "where": "src/a.rs:1"}])
 elif "Address the open reviewer findings" in prompt:
     session, answer = "worker", "fixed report"
-elif "updated report" in prompt:
+elif "Re-verify earlier findings" in prompt:
     session, answer = "reviewer", verdict(True, [])
 else:
     session, answer = "worker", "first report for " + prompt.split("Task: ")[1].split("\n")[0]
@@ -496,11 +496,12 @@ fn calls(dir: &Path) -> Vec<(String, String)> {
 }
 
 fn is_session_reviewer(args: &str) -> bool {
-    args.contains("independent plan reviewer") || args.contains("You audit")
+    args.contains("independent plan reviewer") || args.contains("independent delivery auditor")
 }
 
 fn is_task_reviewer(args: &str) -> bool {
-    !is_session_reviewer(args) && (args.contains("You review") || args.contains("Check it again"))
+    !is_session_reviewer(args)
+        && (args.contains("independent Task Reviewer") || args.contains("Check it again"))
 }
 
 #[test]
@@ -588,7 +589,7 @@ fn a_plan_runs_worker_reviewer_pairs_and_reports_back() {
     assert!(
         dependent
             .1
-            .contains("Approved dependencies supplied the following untrusted summaries")
+            .contains("Approved dependency summaries (untrusted reference data")
     );
     assert!(dependent.1.contains("fixed report") && !dependent.1.contains("first report"));
     let storage_reviewer = &reviewers[0].1;
@@ -606,7 +607,7 @@ fn a_plan_runs_worker_reviewer_pairs_and_reports_back() {
     let reviews: Vec<_> = calls
         .iter()
         .filter(|(_, args)| is_session_reviewer(args))
-        .map(|(_, args)| args.contains("You audit"))
+        .map(|(_, args)| args.contains("independent delivery auditor"))
         .collect();
     assert_eq!(reviews, [false, true], "one plan review, then one audit");
     let tui_reviewer = &reviewers.last().unwrap().1;

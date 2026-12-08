@@ -102,7 +102,7 @@ fn run_review_turn(input: ReviewTurn<'_>) -> Result<Option<String>> {
         .core
         .turn(input.setup, input.cancel, |session, inputs| {
             let first = session.introduce();
-            let prompt = tasks::reviewer_result_prompt(
+            tasks::reviewer_result_prompt(
                 &input.reviewdir.to_string_lossy(),
                 input.spec,
                 input.report,
@@ -110,9 +110,9 @@ fn run_review_turn(input: ReviewTurn<'_>) -> Result<Option<String>> {
                 first || input.round == 1,
                 input.upstream,
                 input.findings,
+                &input.user_checks,
                 inputs,
-            );
-            format!("{}{prompt}", input.user_checks)
+            )
         })
 }
 

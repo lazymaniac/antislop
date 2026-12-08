@@ -410,13 +410,17 @@ pub fn plan_rejected(findings: &[Value]) -> String {
 }
 
 pub fn audit_prompt(project: &str, request: &str, results: &str) -> String {
-    render_result_audit(project, request, results, &mut TurnInputs::embedded())
+    render_result_audit(project, request, results, "", &mut TurnInputs::embedded())
 }
 
+/// The P26 delivery audit: every auditor turn is an independent session with
+/// the full prompt; `previous_audit` carries the one-line prior-audit handle
+/// and is empty on the first audit of the plan.
 pub(crate) fn render_result_audit(
     project: &str,
     request: &str,
     results: &str,
+    previous_audit: &str,
     inputs: &mut TurnInputs,
 ) -> String {
     let request = inputs.block(prompts::AUDIT_REQUEST_LABEL, request, ReadFor::Review);
@@ -427,14 +431,25 @@ pub(crate) fn render_result_audit(
     );
     format!(
         prompts::template!(AUDIT_PROMPT),
-        request,
-        AUDIT_CHECKS,
-        REVIEW_FORMAT,
         project = project,
-        OUTSIDE = OUTSIDE,
-        READ_ONLY_REVIEW = READ_ONLY_REVIEW,
-        REVIEW_RULES = REVIEW_RULES,
-        results = results
+        request = request,
+        results = results,
+        previous = previous_audit,
+    )
+}
+
+/// The no-plan audit: no plan tools are offered, so the prompt references no
+/// plan-bound tool.
+pub(crate) fn render_no_plan_audit(
+    project: &str,
+    request: &str,
+    inputs: &mut TurnInputs,
+) -> String {
+    let request = inputs.block(prompts::AUDIT_REQUEST_LABEL, request, ReadFor::Review);
+    format!(
+        prompts::template!(AUDIT_NO_PLAN_PROMPT),
+        project = project,
+        request = request,
     )
 }
 
@@ -442,6 +457,7 @@ pub(in crate::lean) fn final_scope_audit_prompt(
     project: &str,
     request: &str,
     results: &str,
+    previous_audit: &str,
     inputs: &mut TurnInputs,
 ) -> String {
     let request = inputs.block(prompts::REVIEW_SCOPE_LABEL, request, ReadFor::Review);
@@ -453,44 +469,11 @@ pub(in crate::lean) fn final_scope_audit_prompt(
     format!(
         prompts::template!(FINAL_SCOPE_AUDIT_PROMPT),
         project = project,
-        OUTSIDE = OUTSIDE,
         request = request,
         results = results,
-        REVIEW_FORMAT = REVIEW_FORMAT
+        previous = previous_audit,
     )
 }
-
-pub fn audit_followup(request: &str, results: &str) -> String {
-    render_audit_continuation(request, results, &mut TurnInputs::embedded())
-}
-
-pub(crate) fn render_audit_continuation(
-    request: &str,
-    results: &str,
-    inputs: &mut TurnInputs,
-) -> String {
-    let request = inputs.block(prompts::AUDIT_CONTINUATION_LABEL, request, ReadFor::Review);
-    let results = inputs.block(
-        prompts::TASK_RESULT_INDEX_LABEL,
-        results,
-        ReadFor::Reference,
-    );
-    format!(
-        prompts::template!(AUDIT_FOLLOWUP),
-        if request.is_empty() {
-            String::new()
-        } else {
-            format!(prompts::template!(NEW_USER_MESSAGES), request)
-        },
-        AUDIT_CHECKS,
-        REVIEW_FORMAT,
-        READ_ONLY_REVIEW = READ_ONLY_REVIEW,
-        REVIEW_RULES = REVIEW_RULES,
-        results = results
-    )
-}
-
-const AUDIT_CHECKS: &str = prompts::AUDIT_CHECKS;
 
 #[cfg(test)]
 mod tests {

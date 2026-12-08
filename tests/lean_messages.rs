@@ -61,7 +61,7 @@ def message(to, kind, text):
     let agy = write(
         "agy",
         format!(
-            "{header}\nreview = any(m in prompt for m in (\"independent plan reviewer\", \"You audit\", \"You review\", \"Updated plan:\", \"Updated candidate revision:\"))\n\
+            "{header}\nreview = any(m in prompt for m in (\"independent plan reviewer\", \"independent delivery auditor\", \"independent Task Reviewer\", \"Updated plan:\", \"Updated candidate revision:\"))\n\
              session = \"reviewer\" if review else \"worker-\" + str(abs(hash(prompt.split(\"Task id: \")[-1][:3])))\n\
              if review:\n    answer = verdict(True)\nelse:\n{agent}\n\
              print(json.dumps({{\"event\": \"init\", \"conversation_id\": session}}))\n\
@@ -682,7 +682,7 @@ def dependency_report():
     );
     let source = source.replace(
         "if review:\n    answer = verdict(True)",
-        "if review:\n    stale = 'Task: Consumer\\n' in prompt and dependency_report() == 'new upstream result' and 'consumer used new result' not in prompt\n    answer = verdict(not stale)",
+        "if review:\n    stale = 'Task: Consumer (id: t2)' in prompt and dependency_report() == 'new upstream result' and 'consumer used new result' not in prompt\n    answer = verdict(not stale)",
     );
     std::fs::write(binary, source).unwrap();
     let conversation = run(&core, dir.path());
@@ -904,7 +904,7 @@ fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_t
     let core = open(
         dir.path(),
         "answer = 'done' if 'The plan finished. Results of each task follow.' in prompt else plan(dict(task('t1', 'Source'),outputs=['api']),dict(task('t2', 'Consumer', ['t1']),inputs=[{'name':'api','task':'t1','output':'api'}]))",
-        r#"    if "Review the updated report." in prompt or "You review the result in " in prompt:
+        r#"    if "Review the updated result for this task." in prompt or "You are the independent Task Reviewer in " in prompt:
         answer = verdict(False) if 'reject the old report' in prompt else verdict(True)
     else:
         answer = 'worker report'"#,
@@ -916,8 +916,8 @@ fn direct_reviewer_recheck_keeps_unchanged_dependents_and_rejection_recomputes_t
     std::fs::write(
         &binary,
         script.replace(
-            "\"independent plan reviewer\", \"You audit\", \"You review\"",
-            "\"independent plan reviewer\", \"You audit\"",
+            "\"independent plan reviewer\", \"independent delivery auditor\", \"independent Task Reviewer\"",
+            "\"independent plan reviewer\", \"independent delivery auditor\"",
         ),
     )
     .unwrap();

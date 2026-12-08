@@ -1007,7 +1007,7 @@ root = pathlib.Path({root:?})
 assert pathlib.Path('docs/tui-capture-adapter.md').read_text() == (root / 'expected-doc.txt').read_text()
 expected = json.loads((root / 'expected-targets.json').read_text())
 assert all(pathlib.Path(path).is_file() for path in expected)
-role = 'reviewer' if 'Submit review.' in prompt else 'worker'
+role = 'reviewer' if 'independent Task Reviewer' in prompt else 'worker'
 wave = (root / 'expected-wave.txt').read_text()
 for output in ['artifacts/tui-redesign/reference-renders.json', 'reports/tui-redesign/readiness.md']:
     content = pathlib.Path(output).read_text()

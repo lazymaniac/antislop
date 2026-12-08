@@ -201,7 +201,7 @@ fn options_choice_is_binding_in_prompts_without_silent_reopening() {
     assert!(worker.contains("ask the orchestrator with ask"));
     assert!(worker.contains("Never silently switch variants"));
     let reviewer = reviewer_prompt("project", &tasks[1], "report", None);
-    assert!(reviewer.contains("Independently compare the implementation"));
+    assert!(reviewer.contains("independently compare actual files and recorded checks"));
     assert!(reviewer.contains("the worker's declaration is not proof"));
     let plan = with_options(with_required_agents(vec![options_test_task(
         "writer", true,
@@ -210,14 +210,12 @@ fn options_choice_is_binding_in_prompts_without_silent_reopening() {
         .iter()
         .filter(|task| task.quality_gate && task.changes_code())
     {
-        for prompt in [
-            reviewer_prompt("project", gate, "report", None),
-            reviewer_followup(gate, "updated report", None),
-        ] {
-            assert!(!prompt.contains("selected_approach"), "{prompt}");
-            assert!(prompt.contains("goal and obligations"));
-            assert!(prompt.contains("actual files, diffs and recorded evidence"));
-        }
+        let fresh = reviewer_prompt("project", gate, "report", None);
+        let resumed = reviewer_followup(gate, "updated report", None);
+        assert!(!fresh.contains("selected_approach"), "{fresh}");
+        assert!(!resumed.contains("selected_approach"), "{resumed}");
+        assert!(fresh.contains("Quality-gate review"), "{fresh}");
+        assert!(fresh.contains("validation receipts"), "{fresh}");
     }
 }
 
@@ -228,13 +226,15 @@ fn a_code_worker_is_told_to_implement_a_selection_only_when_options_exist() {
     let prompt = worker_prompt("project", &without[0]);
     assert!(!prompt.contains("selected_approach"), "{prompt}");
     assert!(!prompt.contains("Never silently switch variants"));
-    for prompt in [
-        reviewer_prompt("project", &without[0], "report", None),
-        reviewer_followup(&without[0], "report", None),
-    ] {
-        assert!(!prompt.contains("selected_approach"), "{prompt}");
-        assert!(prompt.contains("writer chooses and justifies"), "{prompt}");
-    }
+    let fresh = reviewer_prompt("project", &without[0], "report", None);
+    let resumed = reviewer_followup(&without[0], "report", None);
+    assert!(!fresh.contains("selected_approach"), "{fresh}");
+    assert!(!resumed.contains("selected_approach"), "{resumed}");
+    assert!(fresh.contains("writer chooses and justifies"), "{fresh}");
+    assert!(
+        !resumed.contains("writer chooses and justifies"),
+        "{resumed}"
+    );
     let with = with_options(vec![writer]);
     assert!(worker_prompt("project", &with[1]).contains("selected_approach"));
     assert!(!worker_prompt("project", &with[0]).contains("read_planning_result"));
@@ -252,22 +252,18 @@ fn catalog_risks_are_failures_to_rule_out_and_context_maps_what_dependents_need(
         "id": "map", "title": "Map", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Map the storage code.",
         "change_kind": "none", "kind": "context", "reviewer": {"summary": "f"}}))
     .unwrap();
-    for prompt in [
-        reviewer_prompt("project", &scout, "report", None),
-        reviewer_followup(&scout, "report", None),
-    ] {
-        assert!(prompt.contains("not extra deliverables"), "{prompt}");
-        assert!(prompt.contains("what the tasks that depend on it need"));
-    }
+    let fresh = reviewer_prompt("project", &scout, "report", None);
+    let resumed = reviewer_followup(&scout, "report", None);
+    assert!(fresh.contains("not extra deliverables"), "{fresh}");
+    assert!(fresh.contains("what the tasks that depend on it need"));
+    assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
     let worker = worker_prompt("project", &scout);
     assert!(!worker.contains("not extra deliverables"));
     assert!(worker.contains("Map what dependent tasks need"));
     for (id, risk) in crate::lean::risks::for_kind(scout.kind) {
         assert!(!worker.contains(&format!("- {id}:")), "{worker}");
-        for reviewer in [
-            reviewer_prompt("project", &scout, "report", None),
-            reviewer_followup(&scout, "report", None),
-        ] {
+        let reviewer = reviewer_prompt("project", &scout, "report", None);
+        {
             assert!(reviewer.contains(&risk), "{reviewer}");
         }
     }

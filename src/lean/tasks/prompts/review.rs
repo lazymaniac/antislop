@@ -9,7 +9,7 @@ pub fn reviewer_prompt(
     changes: Option<&str>,
 ) -> String {
     let report = crate::lean::prompt_context::untrusted(prompts::WORKER_REPORT_LABEL, report);
-    render_reviewer_prompt(project, task, &report, changes)
+    render_reviewer_prompt(project, task, &report, changes, "")
 }
 
 fn render_reviewer_prompt(
@@ -17,24 +17,30 @@ fn render_reviewer_prompt(
     task: &TaskContract,
     report: &str,
     changes: Option<&str>,
+    check_comments: &str,
 ) -> String {
     let task_context = reviewer_task_context(task);
     let blocker = prompts::REVIEWER_BLOCKER_GUIDANCE;
     let obligations = obligations_text(&obligations(task));
     let binding = reviewer_binding(task);
     let risks = risks_note(task);
-    let code_review_rules = code_review_rules(task);
+    let artifact_note = if task.change_kind() == ChangeKind::Artifact {
+        " Inspect declared artifact outputs directly."
+    } else {
+        ""
+    };
     format!(
         prompts::template!(REVIEWER_PROMPT),
-        change_note(changes),
         project = project,
-        REVIEW_RULES = task_review_rules(task),
         task_context = task_context,
         binding = binding,
-        code_review_rules = code_review_rules,
+        TASK_REVIEW_RULES = task_review_rules(task),
         obligations = obligations,
         risks = risks,
         report = report,
+        changes = change_note(changes),
+        check_comments = check_comments.to_owned(),
+        artifact_note = artifact_note,
         COVERAGE_FORMAT = COVERAGE_FORMAT,
         blocker = blocker
     )
@@ -60,17 +66,9 @@ fn reviewer_binding(task: &TaskContract) -> &'static str {
 /// reproduced findings close by `resolved` instead of a passing rerun.
 fn task_review_rules(task: &TaskContract) -> &'static str {
     if task.change_kind().has_delivery() {
-        REVIEW_RULES
+        TASK_REVIEW_RULES
     } else {
         prompts::REPORT_REVIEW_RULES
-    }
-}
-
-fn code_review_rules(task: &TaskContract) -> &'static str {
-    if is_report_only_review_task(task) {
-        prompts::CODE_REVIEW_RULES
-    } else {
-        ""
     }
 }
 
@@ -83,16 +81,18 @@ fn change_note(changes: Option<&str>) -> String {
 }
 
 fn reviewer_task_context(task: &TaskContract) -> String {
-    format!(
+    let mut context = format!(
         prompts::template!(REVIEWER_TASK_CONTEXT),
-        task.title,
-        task.id,
-        if task.change_kind() == ChangeKind::Artifact {
+        task.title, task.id,
+    );
+    if task.change_kind() == ChangeKind::Artifact {
+        context.push('\n');
+        context.push_str(&format!(
+            prompts::template!(ARTIFACT_OUTPUTS_LINE),
             task.outputs.join(", ")
-        } else {
-            prompts::NONE.into()
-        },
-    )
+        ));
+    }
+    context
 }
 
 /// Resumed reviewers need the same current dependency evidence as new sessions.
@@ -115,6 +115,7 @@ pub fn reviewer_turn_prompt(
         fresh,
         upstream,
         earlier,
+        "",
         &mut TurnInputs::embedded(),
     )
 }
@@ -165,6 +166,7 @@ pub(crate) fn reviewer_result_prompt(
     fresh: bool,
     upstream: &str,
     earlier: &[Value],
+    check_comments: &str,
     inputs: &mut TurnInputs,
 ) -> String {
     let task = inputs.task_contract(task, ReadFor::Review);
@@ -184,13 +186,15 @@ pub(crate) fn reviewer_result_prompt(
             },
         ),
         ReviewReport::Retained(reference) => format!(
-            "{label}: use read_dependency_result with dependency=self and result_ref={reference}. Follow cursor until complete=true."
+            prompts::template!(RETAINED_WORKER_REPORT),
+            label = label,
+            reference = reference
         ),
     };
     let prompt = if fresh {
-        render_reviewer_prompt(project, &task, &report, changes)
+        render_reviewer_prompt(project, &task, &report, changes, check_comments)
     } else {
-        render_reviewer_followup(&task, &report, changes)
+        render_reviewer_followup(&task, &report, changes, check_comments)
     };
     prompt + &earlier_findings(earlier, inputs) + upstream
 }
@@ -221,7 +225,11 @@ pub(crate) fn earlier_findings(earlier: &[Value], inputs: &mut TurnInputs) -> St
         }
         None => crate::lean::prompt_context::untrusted(prompts::EARLIER_FINDINGS_LABEL, &body),
     };
-    format!(prompts::template!(EARLIER_FINDINGS), findings)
+    format!(
+        prompts::template!(EARLIER_FINDINGS),
+        EARLIER_FINDINGS_HEADING = prompts::EARLIER_FINDINGS_HEADING,
+        findings = findings
+    )
 }
 
 fn format_earlier_finding(finding: &Value) -> String {
@@ -238,26 +246,23 @@ fn format_earlier_finding(finding: &Value) -> String {
 pub fn reviewer_followup(task: &TaskContract, report: &str, changes: Option<&str>) -> String {
     let report =
         crate::lean::prompt_context::untrusted(prompts::UPDATED_WORKER_REPORT_LABEL, report);
-    render_reviewer_followup(task, &report, changes)
+    render_reviewer_followup(task, &report, changes, "")
 }
 
-fn render_reviewer_followup(task: &TaskContract, report: &str, changes: Option<&str>) -> String {
-    let blocker = prompts::REVIEWER_BLOCKER_GUIDANCE;
-    let binding = reviewer_binding(task);
-    let code_review_rules = code_review_rules(task);
+fn render_reviewer_followup(
+    task: &TaskContract,
+    report: &str,
+    changes: Option<&str>,
+    check_comments: &str,
+) -> String {
     format!(
         prompts::template!(REVIEWER_FOLLOWUP),
-        changes
-            .map(|text| format!(prompts::template!(CHANGE_NOTE), text = text))
-            .unwrap_or_default(),
-        obligations_text(&obligations(task)),
-        risks_note(task),
         report = report,
-        binding = binding,
-        code_review_rules = code_review_rules,
-        REVIEW_RULES = task_review_rules(task),
+        changes = change_note(changes),
+        check_comments = check_comments.to_owned(),
+        obligations = obligations_text(&obligations(task)),
         COVERAGE_FORMAT = COVERAGE_FORMAT,
-        blocker = blocker
+        blocker = prompts::REVIEWER_BLOCKER_GUIDANCE
     )
 }
 
@@ -273,15 +278,12 @@ pub fn code_review_prompt(
     let comments = review_comments(comments);
     format!(
         prompts::template!(CODE_REVIEW_PROMPT),
-        reviewer_task_context(task),
-        obligations_text(&obligations(task)),
-        risks_note(task),
-        REVIEW_FORMAT,
         dir = dir,
-        range = range,
         READ_ONLY_REVIEW = READ_ONLY_REVIEW,
-        REVIEW_RULES = REVIEW_RULES,
-        PROJECT_RULES = PROJECT_RULES,
+        range = range,
+        task_context = reviewer_task_context(task),
+        obligations = obligations_text(&obligations(task)),
+        risks = risks_note(task),
         comments = comments
     )
 }
@@ -301,16 +303,19 @@ fn review_comments(comments: &[crate::lean::store::Comment]) -> String {
     if comments.is_empty() {
         return String::new();
     }
-    format!(
-        prompts::template!(REVIEW_COMMENTS),
-        comments
-            .iter()
-            .map(|comment| format!(
+    let list = comments
+        .iter()
+        .map(|comment| {
+            format!(
                 prompts::template!(REVIEW_COMMENT),
                 comment.label, comment.text
-            ))
-            .collect::<Vec<_>>()
-            .join("\n")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        prompts::template!(REVIEW_COMMENTS),
+        crate::lean::prompt_context::untrusted("User comments on this change", &list)
     )
 }
 

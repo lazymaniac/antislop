@@ -297,9 +297,9 @@ else:
         r#"
 if "independent plan reviewer" in prompt:
     say("plan", verdict(True))
-elif "You audit" in prompt:
+elif "independent delivery auditor" in prompt:
     say("audit", verdict(False, [{"severity": "high", "issue": "README not covered", "where": "README"}]))
-elif "You review" in prompt:
+elif "independent Task Reviewer" in prompt:
     say("reviewer", verdict(True))
 else:
     say("worker", "analysis report")
@@ -351,8 +351,8 @@ elif "The plan finished. Results of each task follow." in prompt and bump("plans
 else:
     answer = "Repeated work verified.""#,
         r#"
-if "You review" in prompt or "independent plan reviewer" in prompt or "Updated plan:" in prompt \
-        or "You audit" in prompt or "next plan:" in prompt:
+if "independent Task Reviewer" in prompt or "independent plan reviewer" in prompt or "Updated plan:" in prompt \
+        or "independent delivery auditor" in prompt or "next plan:" in prompt:
     say("reviewer", verdict(True))
 else:
     say("worker", "report")
@@ -384,11 +384,11 @@ fn rounds_continue_while_the_worker_gets_closer() {
         dir.path(),
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
         r#"
-if "independent plan reviewer" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
-elif "You review" in prompt or "updated report" in prompt:
+elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
     n = bump("verdicts")
     say("reviewer", verdict(n >= 5, [] if n >= 5 else [{"severity": "high", "id":"case-%d" % n,"issue": "case %d" % n, "where": "a%d" % n}]))
 else:
@@ -409,11 +409,11 @@ fn repeated_review_findings_do_not_stop_repairs() {
         dir.path(),
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
         r#"
-if "independent plan reviewer" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
-elif "You review" in prompt or "updated report" in prompt:
+elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
     n = bump("verdicts")
     say("reviewer", verdict(n >= 6, [] if n >= 6 else [{"severity": "high", "issue": "still wrong", "where": "a"}]))
 else:
@@ -439,11 +439,11 @@ fn repairs_continue_beyond_sixteen_rounds() {
         dir.path(),
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
         r#"
-if "independent plan reviewer" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
-elif "You review" in prompt or "updated report" in prompt:
+elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
     n = bump("verdicts")
     say("reviewer", verdict(n >= 20, [] if n >= 20 else [{"severity": "high", "id": "new-%d" % n, "issue": "problem %d" % n, "where": "a%d" % n}]))
 else:
@@ -491,11 +491,11 @@ fn reworded_obligations_remain_visible_without_a_stall_stop() {
         dir.path(),
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
         r#"
-if "independent plan reviewer" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
-elif "You review" in prompt or "updated report" in prompt:
+elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
     n = bump("verdicts")
     ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
     cov = {i: {"status": "ok", "note": "checked"} for i in ids}
@@ -520,11 +520,11 @@ fn independently_reviewed_progress_continues_past_many_rounds() {
         dir.path(),
         r#"answer = "done" if "The plan finished. Results of each task follow." in prompt and "You are the planner" not in prompt else plan(task("t1", "Fix"))"#,
         r#"
-if "independent plan reviewer" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
     say("reviewer", verdict(True))
 elif "found problems" in prompt:
     say("worker", "report")
-elif "You review" in prompt or "updated report" in prompt:
+elif "independent Task Reviewer" in prompt or "Re-verify earlier findings" in prompt:
     n = bump("verdicts")
     ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
     cov = {i: {"status": "ok", "note": "checked"} for i in ids}
@@ -589,9 +589,9 @@ fn a_verdict_that_skips_an_obligation_is_asked_again_and_never_approves() {
         dir.path(),
         RISKY_PLAN,
         r#"
-if "independent plan reviewer" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
     say("reviewer", verdict(True))
-elif "You review" in prompt or "does not account" in prompt:
+elif "independent Task Reviewer" in prompt or "does not account" in prompt:
     say("reviewer", json.dumps({"type":"review","report":"Skipped obligations","verdict":{"approved":True,"findings":[],"coverage":{}}}), covered=False)
 else:
     say("worker", "report")
@@ -635,9 +635,9 @@ fn an_obligation_marked_issue_sends_its_note_to_the_worker() {
         r#"
 import re
 ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
-if "independent plan reviewer" in prompt or "You audit" in prompt:
+if "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
     say("reviewer", verdict(True))
-elif "You review" in prompt and "fixed: converted" not in prompt:
+elif "independent Task Reviewer" in prompt and "fixed: converted" not in prompt:
     # The units check, as an issue: the rest is asked for again.
     lines = re.findall(r"^- ([A-Za-z0-9_.-]+): (.*)$", prompt, re.M)
     uid = next(i for i, text in lines if "units, denominators" in text)
@@ -647,9 +647,9 @@ elif "You review" in prompt and "fixed: converted" not in prompt:
 elif "does not account" in prompt:
     assert "R1" not in ids, ids
     say("reviewer", verdict(True))
-elif "found problems" in prompt:
+elif "Address the open reviewer findings" in prompt:
     say("worker", "fixed: " + ("EUR added to PLN" in prompt and "converted" or "?"))
-elif "updated report" in prompt or ("You review" in prompt and "fixed: converted" in prompt):
+elif "Re-verify earlier findings" in prompt or ("independent Task Reviewer" in prompt and "fixed: converted" in prompt):
     say("reviewer", verdict(True))
 else:
     say("worker", "report")
@@ -674,7 +674,7 @@ else:
     answer = plan(task("t1", "Analyse"))
 "#,
         r#"
-if "You review" in prompt or "independent plan reviewer" in prompt or "You audit" in prompt:
+if "independent Task Reviewer" in prompt or "independent plan reviewer" in prompt or "independent delivery auditor" in prompt:
     say("reviewer", verdict(True))
 else:
     say("worker", "report")

@@ -124,12 +124,7 @@ fn review_audit(
         project,
         cancel,
         |_, request, inputs| {
-            tasks::render_result_audit(
-                &project.to_string_lossy(),
-                request,
-                "No plan exists.",
-                inputs,
-            )
+            tasks::render_no_plan_audit(&project.to_string_lossy(), request, inputs)
         },
     )?
     .map_err(Error::Invalid)?;

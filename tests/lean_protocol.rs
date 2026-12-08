@@ -44,7 +44,7 @@ root = os.path.dirname(__file__)
 if 'independent plan reviewer' in prompt and os.path.exists(os.path.join(root, 'hold-plan-review')):
     open(os.path.join(root, 'plan-review-started'), 'w').close()
     while not os.path.exists(os.path.join(root, 'release-plan-review')): time.sleep(0.01)
-if 'independent plan reviewer' in prompt or 'You review' in prompt or 'You audit' in prompt:
+if 'independent plan reviewer' in prompt or 'independent Task Reviewer' in prompt or 'independent delivery auditor' in prompt:
     ids = re.findall(r'^- ([A-Za-z0-9_.-]+): ', prompt, re.M)
     answer = '```verdict\n'+json.dumps({'approved':True,'findings':[],'coverage':{i:{'status':'ok','note':'fixture checked'} for i in ids}})+'\n```'
 else:

@@ -88,8 +88,15 @@ pub(super) struct State {
     /// A completed session with a preserved branch exists; the session
     /// action tools apply only from that state on.
     pub(super) session_actions: bool,
-    /// A planning consultant has its required planning reports on disk.
+    /// A planning consultant has its required planning reports on disk, or
+    /// the auditor's bound plan declares planning references.
     pub(super) planning_reports: bool,
+    /// The conversation has a bound plan; the plan-reading tools are
+    /// refused in the runtime without one.
+    pub(super) has_plan: bool,
+    /// A prior audit of the bound plan exists, so `read_audit` has a valid
+    /// `audit_ref` to offer.
+    pub(super) has_prior_audit: bool,
     /// The provider reads MCP images and the conversation retains one;
     /// every role that lists `get_images` may use it in this state.
     pub(super) images: bool,
@@ -244,6 +251,16 @@ impl Gateway {
         let mut state = self.shared.state.lock().map_err(invalid)?;
         state.planning_reports = reports;
         state.images = images;
+        Ok(())
+    }
+
+    /// Records what the auditor's bound plan allows: the plan tools exist
+    /// only with a plan, and `read_audit` only once a prior audit retained
+    /// its report.
+    pub(crate) fn set_audit_inputs(&self, has_plan: bool, has_prior_audit: bool) -> Result<()> {
+        let mut state = self.shared.state.lock().map_err(invalid)?;
+        state.has_plan = has_plan;
+        state.has_prior_audit = has_prior_audit;
         Ok(())
     }
 

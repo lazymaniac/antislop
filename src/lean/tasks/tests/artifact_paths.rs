@@ -83,24 +83,27 @@ fn reviewer_rules_match_whether_the_task_can_change_the_tree() {
     let task = |change_kind: &str, kind: &str| -> TaskContract {
         serde_json::from_value(json!({"id":"t","title":"Task","goal":"Work","kind":kind,"change_kind":change_kind,"acceptance_criteria":[{"id":"C1","text":"Verified"}]})).unwrap()
     };
-    let rerun = "Keep it open until the same sequence produces a passing validation";
-    let report = "once the updated report corrects the finding, list its id in resolved";
-    for prompt in [
-        reviewer_prompt("project", &task("none", "analysis"), "Report", None),
+    let rerun = "keep it open until the same scenario has a newer passing validation on this tree";
+    let report = "once the updated report corrects the finding, list its id in `resolved`";
+    let report_prompt = reviewer_prompt("project", &task("none", "analysis"), "Report", None);
+    assert!(
+        report_prompt.contains(report) && !report_prompt.contains(rerun),
+        "{report_prompt}"
+    );
+    let delivery_prompt =
+        reviewer_prompt("project", &task("code", "implementation"), "Report", None);
+    assert!(
+        delivery_prompt.contains(rerun) && !delivery_prompt.contains(report),
+        "{delivery_prompt}"
+    );
+    // Resumed follow-up turns omit duplicated rule constants.
+    for followup in [
         reviewer_followup(&task("none", "analysis"), "Report", None),
-    ] {
-        assert!(
-            prompt.contains(report) && !prompt.contains(rerun),
-            "{prompt}"
-        );
-    }
-    for prompt in [
-        reviewer_prompt("project", &task("code", "implementation"), "Report", None),
         reviewer_followup(&task("code", "implementation"), "Report", None),
     ] {
         assert!(
-            prompt.contains(rerun) && !prompt.contains(report),
-            "{prompt}"
+            !followup.contains(rerun) && !followup.contains(report),
+            "{followup}"
         );
     }
 }

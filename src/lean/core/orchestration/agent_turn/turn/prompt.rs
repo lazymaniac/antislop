@@ -633,8 +633,9 @@ mod tests {
                     turn,
                 };
                 // The reviewing roles carry their boundary the way production
-                // renders it: auditor and code-review inside their Assignment
-                // templates, the section carriers in the `Review only` section.
+                // renders it: the auditor's self-contained boundary and
+                // code-review inside their Assignment templates, the section
+                // carriers in the `Review only` section.
                 let contract: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
                 let prompt = prepare_prompt(
                     &core,
@@ -650,11 +651,24 @@ mod tests {
                     &mut TurnInputs::default(),
                 )
                 .unwrap();
+                // The auditor (P26) carries its own read-only sentence once;
+                // every other listed role carries the shared boundary once.
+                let boundary = if role == AUDITOR {
+                    "do not modify, create, delete, or commit project files"
+                } else {
+                    tasks::READ_ONLY_REVIEW
+                };
                 assert_eq!(
-                    prompt.matches(tasks::READ_ONLY_REVIEW).count(),
+                    prompt.matches(boundary).count(),
                     1,
                     "{role} {start:?}: {prompt}"
                 );
+                if role == AUDITOR {
+                    assert!(
+                        !prompt.contains(tasks::READ_ONLY_REVIEW),
+                        "{role}: {prompt}"
+                    );
+                }
                 if matches!(role.as_str(), PLAN_REVIEWER) || role.starts_with("reviewer:") {
                     assert!(
                         prompt.contains(&format!(
