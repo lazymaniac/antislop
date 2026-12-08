@@ -675,11 +675,14 @@ fn discovery_kills_on_timeout() {
     use std::time::Instant;
     let dir = tempfile::tempdir().unwrap();
     let tag = dir.path().join("tagged");
+    // A unique sleep duration keeps the reap poll below from matching any
+    // unrelated `sleep 30` process other suites spawn concurrently.
+    const SLEEP: &str = "30.791";
     let script = discovery_script(
         dir.path(),
         "slow-models",
         &format!(
-            "echo \"${{{}:-untagged}}\" > {}\nsleep 30\n",
+            "echo \"${{{}:-untagged}}\" > {}\nsleep {SLEEP}\n",
             crate::lean::process_tree::MARKER,
             tag.display()
         ),
@@ -704,11 +707,12 @@ fn discovery_kills_on_timeout() {
         tag.contains('#'),
         "marker value is not runtime-scoped: {tag}"
     );
-    // The killed child and its `sleep 30` descendant leave the process listing.
+    // The killed child's uniquely-dated `sleep` descendant leaves the
+    // process listing; the unique duration cannot collide with another
+    // suite's plain `sleep 30` children.
+    let fragment = format!("sleep {SLEEP}");
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
-    while crate::lean::process_tree::listing_contains("sleep 30")
-        || crate::lean::process_tree::listing_contains("slow-models")
-    {
+    while crate::lean::process_tree::listing_contains(&fragment) {
         assert!(Instant::now() < deadline, "discovery child was not reaped");
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
