@@ -2183,3 +2183,102 @@ fn pi_recovery_does_not_claim_a_foreign_wrapper_by_command_substring() {
     }
     child.wait().unwrap();
 }
+
+#[test]
+fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes() {
+    let dir = test_tempdir();
+    let project = dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let core = core(dir.path());
+    let conversation = core
+        .store
+        .create_conversation(project.to_str().unwrap())
+        .unwrap();
+    let spec = agent::Spec {
+        provider: crate::config::ProviderKind::Opencode,
+        binary: opencode(dir.path()),
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: project,
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+
+    // Planner revision of a running plan: tools/list must include revise_plan
+    // and preview_plan_revision (and withhold submit_plan) at launch time,
+    // before turn_prompt ever runs.
+    assert_eq!(role_phase_scope(&core, &conversation.id, PLANNER), "");
+    core.revisions
+        .set_view_for_test(&conversation.id, Some(("plan-1".into(), 1)));
+    assert_eq!(
+        role_phase_scope(&core, &conversation.id, PLANNER),
+        "phase:revision"
+    );
+    core.activity
+        .set_plan_running_for_test(&conversation.id, true);
+    let scope = role_phase_scope(&core, &conversation.id, PLANNER);
+    assert_eq!(scope, "phase:revision-running");
+    let planner = core
+        .native
+        .prepare_scoped(&core, &conversation.id, PLANNER, &spec, &scope)
+        .unwrap();
+    let tools = planner.gateway.tool_names();
+    assert!(tools.contains(&"revise_plan"), "{tools:?}");
+    assert!(tools.contains(&"preview_plan_revision"), "{tools:?}");
+    assert!(!tools.contains(&"submit_plan"), "{tools:?}");
+
+    // Orchestrator interview phase: submit_requirements must be exposed at
+    // launch, before turn_prompt ever runs.
+    let interview_scope = role_phase_scope(&core, &conversation.id, ORCHESTRATOR);
+    assert_eq!(interview_scope, "phase:interview");
+    let interview_orch = core
+        .native
+        .prepare_scoped(
+            &core,
+            &conversation.id,
+            ORCHESTRATOR,
+            &spec,
+            &interview_scope,
+        )
+        .unwrap();
+    let interview_tools = interview_orch.gateway.tool_names();
+    assert!(
+        interview_tools.contains(&"submit_requirements"),
+        "{interview_tools:?}"
+    );
+
+    // Orchestrator execution and post-completion phases: session_actions must
+    // be exposed at launch and use a distinct scope from execution.
+    let request = core
+        .store
+        .add_message(&conversation.id, "user", "Run plan")
+        .unwrap();
+    core.store
+        .interview_summary(&conversation.id, "Run plan", request.seq)
+        .unwrap();
+    core.store.confirm_scope_for_test(&conversation.id);
+    assert_eq!(role_phase_scope(&core, &conversation.id, ORCHESTRATOR), "");
+    core.store
+        .append_event(
+            &conversation.id,
+            None,
+            None,
+            "session_completed",
+            &serde_json::json!({}),
+        )
+        .unwrap();
+    let orch_scope = role_phase_scope(&core, &conversation.id, ORCHESTRATOR);
+    assert_eq!(orch_scope, "phase:session-actions");
+    let orch = core
+        .native
+        .prepare_scoped(&core, &conversation.id, ORCHESTRATOR, &spec, &orch_scope)
+        .unwrap();
+    let orch_tools = orch.gateway.tool_names();
+    assert!(orch_tools.contains(&"create_session_pr"), "{orch_tools:?}");
+    assert!(
+        orch_tools.contains(&"merge_session_with_main"),
+        "{orch_tools:?}"
+    );
+}

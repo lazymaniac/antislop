@@ -74,19 +74,35 @@ pub struct Session {
 }
 
 /// The per-phase session scope: a CLI fetches its tool list once at launch,
-/// so the interview and execution phases (and a Planner's revision of an
-/// accepted plan) run in separate sessions that see exactly the tools their
-/// phase accepts.
+/// so the interview, execution, and post-completion phases (and a Planner's
+/// revision of an accepted or running plan) run in separate sessions that see
+/// exactly the tools their phase accepts.
 pub(in crate::lean) fn role_phase_scope(core: &Core, conversation: &str, role: &str) -> String {
-    if matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR)
-        && core
+    if matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
+        if core
             .store
             .find_workflow(conversation)
             .is_ok_and(|workflow| workflow.is_some_and(|workflow| workflow.interviewing()))
-    {
-        return "phase:interview".into();
+        {
+            return "phase:interview".into();
+        }
+        let session_actions = core
+            .store
+            .db()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
+                rusqlite::params![conversation],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap_or(false);
+        if session_actions {
+            return "phase:session-actions".into();
+        }
     }
     if role == PLANNER && core.revisions.view(conversation).is_some() {
+        if core.activity.plan_running(conversation) {
+            return "phase:revision-running".into();
+        }
         return "phase:revision".into();
     }
     String::new()

@@ -280,6 +280,16 @@ impl Activity {
     pub(in crate::lean) fn task_running(&self, task: &str) -> bool {
         has(&self.task_cancels, task)
     }
+
+    #[cfg(test)]
+    pub(in crate::lean) fn set_plan_running_for_test(&self, conversation: &str, running: bool) {
+        let mut plans = self.plans.lock().expect("plans mutex");
+        if running {
+            plans.insert(conversation.to_owned(), Arc::new(AtomicBool::new(false)));
+        } else {
+            plans.remove(conversation);
+        }
+    }
 }
 
 impl RevisionState {
@@ -292,6 +302,18 @@ impl RevisionState {
             .get(conversation)
             .cloned()
             .flatten()
+    }
+
+    #[cfg(test)]
+    pub(in crate::lean) fn set_view_for_test(
+        &self,
+        conversation: &str,
+        view: Option<(String, i64)>,
+    ) {
+        self.views
+            .lock()
+            .expect("revision views mutex")
+            .insert(conversation.to_owned(), view);
     }
 }
 

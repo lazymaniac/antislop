@@ -58,6 +58,7 @@ impl Session {
             gateway.set_audit_inputs(plan.is_some(), has_prior_audit)?;
         }
         gateway.set_capability_inputs(planning_reports, images)?;
+        configure_tool_phase(core, &conversation, &gateway)?;
         if let Some((id, _)) = super::super::task_role(role)
             && let Some(task) = core.store.task_by_id(id)?
         {
@@ -440,20 +441,7 @@ impl Session {
             .core
             .upgrade()
             .ok_or_else(|| invalid("agent session lost its core"))?;
-        let interviewing = core
-            .store
-            .find_workflow(&self.conversation)?
-            .is_some_and(|workflow| workflow.interviewing());
-        let planner_revision = core.revisions.view(&self.conversation).is_some();
-        let plan_running = core.activity.plan_running(&self.conversation);
-        self.gateway
-            .set_tool_phase(interviewing, planner_revision, plan_running)?;
-        let session_actions: bool = core.store.db().query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
-            rusqlite::params![self.conversation],
-            |row| row.get(0),
-        )?;
-        self.gateway.set_session_actions(session_actions)?;
+        configure_tool_phase(&core, &self.conversation, &self.gateway)?;
         let footer = self.gateway.completion_footer(pi_alias, turn)?;
         Ok(turn_text(prompt, &footer))
     }
@@ -664,4 +652,20 @@ impl Session {
             .then(|| first["id"].as_str().map(str::to_owned))
             .flatten()
     }
+}
+
+fn configure_tool_phase(core: &Core, conversation: &str, gateway: &mcp::Gateway) -> Result<()> {
+    let interviewing = core
+        .store
+        .find_workflow(conversation)?
+        .is_some_and(|workflow| workflow.interviewing());
+    let planner_revision = core.revisions.view(conversation).is_some();
+    let plan_running = core.activity.plan_running(conversation);
+    gateway.set_tool_phase(interviewing, planner_revision, plan_running)?;
+    let session_actions: bool = core.store.db().query_row(
+        "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
+        rusqlite::params![conversation],
+        |row| row.get(0),
+    )?;
+    gateway.set_session_actions(session_actions)
 }
