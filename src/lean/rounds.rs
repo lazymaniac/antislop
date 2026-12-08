@@ -100,7 +100,19 @@ impl Core {
             return Ok(None);
         }
         let SessionPolicy::TaskRound { task, round } = policy else {
-            return self.store.last_session(conversation, role, provider);
+            let Some(session) = self.store.last_session(conversation, role, provider)? else {
+                return Ok(None);
+            };
+            // A resume keeps the recorded conversation active, so a changed
+            // model or effort must not reuse a session built for the old
+            // settings: only carry the session while the signature recorded
+            // by the turn that produced it still matches the live profile.
+            let Some(profile) = profile else {
+                return Ok(Some(session));
+            };
+            let expected = execution_signature(profile)?;
+            let recorded = self.role_session_signature(conversation, role, &session)?;
+            return Ok((recorded.as_deref() == Some(expected.as_str())).then_some(session));
         };
         self.matching_round_session(
             conversation,

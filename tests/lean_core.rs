@@ -1840,6 +1840,38 @@ fn next_turn_uses_live_profile_while_running_turn_keeps_its_profile() {
     assert!(calls.contains("live-model"));
     assert!(calls.contains("model_reasoning_effort=\"low\""));
     assert!(calls.starts_with(&running));
+
+    // The spec signature (profile, provider, binary, args, model and effort,
+    // hashed by `rounds::spec_signature`) differs across the change, and the
+    // next launch starts a fresh session: the pre-change session id must not
+    // be resumed, so the live model actually takes effect.
+    let calls: Vec<&str> = calls
+        .split("\n---\n")
+        .filter(|call| !call.is_empty())
+        .collect();
+    let signatures: Vec<String> = core
+        .store
+        .events_since(&conversation.id, 0, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "turn_started")
+        .map(|event| {
+            event.payload["execution_signature"]
+                .as_str()
+                .expect("turn records its execution signature")
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(signatures.len(), 2, "one signature per turn");
+    assert_ne!(
+        signatures[0], signatures[1],
+        "the changed model/effort must change the execution signature so the native session is not reused"
+    );
+    let last = calls.last().copied().expect("second turn launched");
+    assert!(
+        !last.contains("resume"),
+        "a changed profile must not resume the old session: {last}"
+    );
 }
 
 #[test]
