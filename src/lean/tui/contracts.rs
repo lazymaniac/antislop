@@ -69,6 +69,15 @@ pub enum Update {
         save: bool,
         reply: std::result::Result<Value, String>,
     },
+    /// Models discovered through a profile's provider CLI. A reply whose
+    /// generation moved on, whose profile entry changed or whose provider
+    /// was switched is dropped before it reaches the editor.
+    ModelCandidates {
+        profile_path: Vec<String>,
+        provider: crate::config::ProviderKind,
+        generation: u64,
+        result: std::result::Result<Vec<String>, String>,
+    },
     Events {
         conversation: String,
         generation: u64,

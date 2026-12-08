@@ -516,3 +516,77 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
     }
     server.join().unwrap();
 }
+
+#[test]
+fn apply_model_candidates_drops_stale_generation() {
+    use crate::config::ProviderKind;
+    use crate::lean::tui::config::ConfigEditor;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
+    app.config_editor = Some(
+        ConfigEditor::new(
+            include_str!("../../../../../examples/antislop.toml"),
+            "antislop.toml".into(),
+        )
+        .unwrap(),
+    );
+    let model = app
+        .config_editor
+        .as_ref()
+        .unwrap()
+        .fields
+        .iter()
+        .position(|field| {
+            field.path
+                == [
+                    "profiles".to_owned(),
+                    "reasoning".to_owned(),
+                    "model".to_owned(),
+                ]
+        })
+        .unwrap();
+    {
+        let editor = app.config_editor.as_mut().unwrap();
+        editor.selected = model;
+        editor.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    }
+    // Opening the picker established the current discovery generation.
+    let generation = app
+        .config_editor
+        .as_ref()
+        .unwrap()
+        .discovery
+        .as_ref()
+        .unwrap()
+        .generation;
+    let profile_path = vec!["profiles".to_owned(), "reasoning".to_owned()];
+    let reply =
+        |generation: u64, provider: ProviderKind, models: Vec<&str>| Update::ModelCandidates {
+            profile_path: profile_path.clone(),
+            provider,
+            generation,
+            result: Ok(models.into_iter().map(str::to_owned).collect()),
+        };
+    // An out-of-order reply from an older or later generation changes nothing.
+    app.apply_update(reply(generation + 1, ProviderKind::Agy, vec!["stale"]));
+    let editor = app.config_editor.as_ref().unwrap();
+    assert!(editor.discovery.as_ref().unwrap().candidates.is_empty());
+    assert_eq!(editor.fields[model].input.text, "");
+    // The current generation with a switched provider is dropped as well.
+    app.apply_update(reply(generation, ProviderKind::Claude, vec!["stale"]));
+    let editor = app.config_editor.as_ref().unwrap();
+    assert!(editor.discovery.as_ref().unwrap().candidates.is_empty());
+    // The live generation and provider land in the picker's candidate list.
+    app.apply_update(reply(generation, ProviderKind::Agy, vec!["fresh-model"]));
+    let editor = app.config_editor.as_ref().unwrap();
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().candidates,
+        ["fresh-model"]
+    );
+    assert!(editor.model_picker.is_some());
+    assert_eq!(
+        editor.fields[model].input.text, "",
+        "a reply never writes into the field"
+    );
+}

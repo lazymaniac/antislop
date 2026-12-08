@@ -127,14 +127,21 @@ impl ConfigEditor {
         let actions = if self.pending {
             "Applying..."
         } else {
-            "Ctrl+S save/apply | Ctrl+R refresh | Esc close"
+            "Ctrl+S save/apply | Ctrl+R refresh | Ctrl+O models | Esc close"
         };
+        // Actions and status keep their own rows: a long action strip must
+        // never cut the status note or the Gemini effort hint.
         frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(super::super::sanitize_line(actions), theme.accent()),
-                Span::raw("  "),
-                Span::styled(super::super::sanitize_line(status), theme.dim()),
-            ])),
+            Paragraph::new(vec![
+                Line::from(vec![Span::styled(
+                    super::super::sanitize_line(actions),
+                    theme.accent(),
+                )]),
+                Line::from(vec![Span::styled(
+                    super::super::sanitize_line(&status),
+                    theme.dim(),
+                )]),
+            ]),
             Rect::new(
                 panel.x,
                 footer_y,
@@ -142,7 +149,9 @@ impl ConfigEditor {
                 panel.bottom().saturating_sub(footer_y),
             ),
         );
-        if let Some((_, field)) = active_fields
+        if self.model_picker.is_some() {
+            self.draw_model_picker(frame, theme);
+        } else if let Some((_, field)) = active_fields
             .iter()
             .find(|(index, _)| *index == self.selected)
             && let Some(y) = self.field_cursor_row(right, selected_local, start, field)
@@ -158,6 +167,86 @@ impl ConfigEditor {
                 y,
             ));
         }
+    }
+
+    /// The model picker overlay: the discovered candidates, the discovery
+    /// state, and its own navigation keys. Never edits the field directly;
+    /// confirming writes the candidate into it.
+    fn draw_model_picker(&self, frame: &mut Frame, theme: &Theme) {
+        let area = frame.area();
+        if area.width < 40 || area.height < 9 {
+            return;
+        }
+        let target = self
+            .model_picker
+            .as_ref()
+            .map(|picker| picker.profile_path.join("."))
+            .unwrap_or_default();
+        let mut lines = vec![Line::styled(format!("Models for {target}"), theme.title())];
+        let discovery = self.discovery.as_ref();
+        match discovery {
+            Some(state) if state.inflight => lines.push(Line::raw("Discovering models...")),
+            Some(state) => {
+                if let Some(error) = &state.status {
+                    lines.push(Line::styled(
+                        super::super::sanitize_line(error),
+                        theme.error(),
+                    ));
+                } else if state.candidates.is_empty() {
+                    lines.push(Line::raw("No models reported by the provider CLI."));
+                } else {
+                    let selected = self
+                        .model_picker
+                        .as_ref()
+                        .map_or(0, |picker| picker.selected);
+                    for (index, candidate) in state.candidates.iter().enumerate() {
+                        let marker = if index == selected { ">" } else { " " };
+                        let style = if index == selected {
+                            theme.selected()
+                        } else {
+                            theme.text()
+                        };
+                        lines.push(Line::styled(
+                            format!("{marker} {}", super::super::sanitize_line(candidate)),
+                            style,
+                        ));
+                    }
+                }
+            }
+            None => lines.push(Line::raw("Discovery state is unavailable.")),
+        }
+        lines.push(Line::styled(
+            "Up/Down move  ·  Enter pick  ·  Esc cancel",
+            theme.dim(),
+        ));
+        let width = lines
+            .iter()
+            .map(|line| line.width())
+            .max()
+            .unwrap_or(40)
+            .saturating_add(4)
+            .clamp(40, usize::from(area.width)) as u16;
+        let height = (lines.len() as u16 + 2).min(area.height);
+        let rect = ratatui::layout::Rect {
+            x: area.x + area.width.saturating_sub(width) / 2,
+            y: area.y + area.height.saturating_sub(height) / 2,
+            width,
+            height,
+        };
+        frame.render_widget(Clear, rect);
+        frame.render_widget(
+            ratatui::widgets::Block::default().style(theme.overlay()),
+            rect,
+        );
+        frame.render_widget(
+            Paragraph::new(lines),
+            ratatui::layout::Rect {
+                x: rect.x + 1,
+                y: rect.y + 1,
+                width: rect.width.saturating_sub(2),
+                height: rect.height.saturating_sub(2),
+            },
+        );
     }
 
     fn draw_compact(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
@@ -179,7 +268,8 @@ impl ConfigEditor {
             frame.set_cursor_position((area.x + column.min(area.width - 1), area.y + 1));
         }
         if area.height > 3 {
-            let error = field.error.as_deref().unwrap_or(self.status_line());
+            let status = self.status_line();
+            let error = field.error.as_deref().unwrap_or(&status);
             frame.render_widget(
                 Paragraph::new(Line::styled(
                     fit(theme, error, usize::from(area.width)),
@@ -247,15 +337,37 @@ impl ConfigEditor {
         (row < usize::from(area.height)).then_some(area.y + row as u16 + 1)
     }
 
-    fn status_line(&self) -> &str {
-        if self.adding.is_some() {
-            &self.status
+    fn status_line(&self) -> String {
+        let mut line = if self.adding.is_some() {
+            self.status.clone()
         } else {
             self.fields[self.selected]
                 .error
-                .as_deref()
-                .unwrap_or(&self.status)
+                .clone()
+                .unwrap_or_else(|| self.status.clone())
+        };
+        // A Gemini entry has no native effort control; the hint is advisory
+        // only and never couples the value to saving.
+        if self.gemini_effort_selected() {
+            line.push_str(" · Gemini CLI has no effort control; it is ignored.");
         }
+        line
+    }
+
+    fn gemini_effort_selected(&self) -> bool {
+        let Some(field) = self.fields.get(self.selected) else {
+            return false;
+        };
+        field.path[0] == "profiles"
+            && field.path.len() == 3
+            && field.path[2] == "effort"
+            && self.fields.iter().any(|other| {
+                other.path.len() == 3
+                    && other.path[0] == "profiles"
+                    && other.path[1] == field.path[1]
+                    && other.path[2] == "provider"
+                    && other.input.text == "gemini"
+            })
     }
 }
 

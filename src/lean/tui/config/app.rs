@@ -23,6 +23,12 @@ impl App {
             self.save_config();
         } else if let Some(editor) = self.config_editor.as_mut() {
             editor.key(key);
+            // The picker's fetch runs outside the editor: fields keep
+            // editing while the listing runs, and the reply returns as an
+            // Update the staleness guard checks.
+            if let Some(fetch) = editor.take_discovery_fetch() {
+                config::spawn_discovery_fetch(fetch, self.updates.clone());
+            }
         }
         true
     }

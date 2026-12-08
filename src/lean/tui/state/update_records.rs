@@ -46,6 +46,24 @@ impl App {
         }
     }
 
+    /// A discovery reply for the active editor; stale generations and
+    /// switched providers are dropped inside the editor itself.
+    pub(in crate::lean::tui) fn apply_model_candidates(&mut self, update: Update) {
+        let Update::ModelCandidates {
+            profile_path,
+            provider,
+            generation,
+            result,
+        } = update
+        else {
+            unreachable!("update routed to wrong handler");
+        };
+        let Some(editor) = self.config_editor.as_mut() else {
+            return;
+        };
+        editor.deliver_model_candidates(profile_path, provider, generation, result);
+    }
+
     fn apply_config_save(
         &mut self,
         project: &str,

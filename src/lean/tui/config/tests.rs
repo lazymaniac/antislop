@@ -224,3 +224,507 @@ fn pi_selection_and_wrapper_command_survive_editor_save_and_reload() {
     assert_eq!(resolved.binary, std::path::PathBuf::from("unsloth"));
     assert_eq!(resolved.args, ["launch", "pi", "--custom", "zażółć 👩‍💻"]);
 }
+
+// --- Model discovery and picker ---
+
+use super::spawn_discovery_fetch;
+use crate::lean::tui::{Update, update_channel};
+use std::time::Duration;
+
+fn executable_script(directory: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+    let path = directory.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+/// The example configuration with every provider binary the test needs
+/// replaced by a fixture script; the draft stays a valid configuration.
+fn picker_source(directory: &std::path::Path) -> (String, std::path::PathBuf, std::path::PathBuf) {
+    let list_a = executable_script(directory, "list-a", "printf 'alpha-model\\nbeta-model\\n'");
+    let list_b = executable_script(directory, "list-b", "printf 'omega-model\\nsigma-model\\n'");
+    let source = include_str!("../../../../examples/antislop.toml").replace(
+        "binary = \"agy\"",
+        &format!("binary = \"{}\"", list_a.display()),
+    );
+    let source = format!(
+        "{source}\n[providers.opencode]\nbinary = \"{}\"\n",
+        list_b.display()
+    );
+    (source, list_a, list_b)
+}
+
+fn ctrl_o() -> KeyEvent {
+    KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)
+}
+
+fn field_index(editor: &ConfigEditor, path: [&str; 3]) -> usize {
+    editor
+        .fields
+        .iter()
+        .position(|field| {
+            field.path.len() == 3
+                && field
+                    .path
+                    .iter()
+                    .zip(path)
+                    .all(|(component, expected)| component == expected)
+        })
+        .unwrap_or_else(|| panic!("no field {path:?}"))
+}
+
+fn model_index(editor: &ConfigEditor) -> usize {
+    field_index(editor, ["profiles", "reasoning", "model"])
+}
+
+/// Spawn the queued fetch through the production path and deliver the reply
+/// through the same guard the frontend uses.
+fn run_discovery(
+    editor: &mut ConfigEditor,
+    updates: &crate::lean::tui::UpdateSender,
+    receiver: &crate::lean::tui::UpdateReceiver,
+) {
+    let fetch = editor.take_discovery_fetch().expect("a queued fetch");
+    spawn_discovery_fetch(fetch, updates.clone());
+    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let Update::ModelCandidates {
+        profile_path,
+        provider,
+        generation,
+        result,
+    } = update
+    else {
+        panic!("discovery delivered a different update");
+    };
+    assert!(editor.deliver_model_candidates(profile_path, provider, generation, result));
+}
+
+#[test]
+fn model_picker_lists_candidates_for_the_profiles_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _list_a, _list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    editor.selected = model;
+    editor.key(ctrl_o());
+    assert!(
+        editor.model_picker.is_some(),
+        "Ctrl+O opened the picker: status={} target={:?}",
+        editor.status,
+        editor.discovery_target
+    );
+    assert!(editor.discovery.as_ref().unwrap().inflight);
+    assert!(
+        editor.fields[model].input.text.is_empty(),
+        "discovery must not write into the input"
+    );
+    let (updates, receiver) = update_channel(4);
+    run_discovery(&mut editor, &updates, &receiver);
+    let discovery = editor.discovery.as_ref().unwrap();
+    assert!(!discovery.inflight);
+    assert_eq!(discovery.candidates, ["alpha-model", "beta-model"]);
+    assert_eq!(
+        editor.fields[model].input.text, "",
+        "listing alone never writes into the field"
+    );
+}
+
+#[test]
+fn provider_change_replaces_model_candidates() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _list_a, _list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    let provider = field_index(&editor, ["profiles", "reasoning", "provider"]);
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(4);
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().candidates,
+        ["alpha-model", "beta-model"]
+    );
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    // Cycle the provider away to opencode; each committed change re-fetches.
+    editor.selected = provider;
+    for expected in ["codex", "claude", "gemini", "opencode"] {
+        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(editor.fields[provider].input.text, expected);
+    }
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().candidates,
+        ["omega-model", "sigma-model"],
+        "the switched provider replaced the candidates"
+    );
+    // Reopening serves the new provider's cached listing.
+    editor.selected = model;
+    editor.key(ctrl_o());
+    assert!(editor.model_picker.is_some());
+    assert!(!editor.discovery.as_ref().unwrap().inflight);
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().candidates,
+        ["omega-model", "sigma-model"]
+    );
+}
+
+#[test]
+fn picker_confirm_writes_candidate_into_model_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _list_a, _list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(4);
+    run_discovery(&mut editor, &updates, &receiver);
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(editor.model_picker.is_none());
+    assert_eq!(editor.fields[model].input.text, "beta-model");
+    let saved = editor.source().unwrap();
+    let config = Config::from_toml(&saved).unwrap();
+    assert_eq!(
+        config.profiles["reasoning"].model.as_deref(),
+        Some("beta-model")
+    );
+}
+
+#[test]
+fn picker_dismiss_leaves_typed_model_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _list_a, _list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    editor.fields[model].input = InputBuffer::with_text("typed-model");
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(4);
+    run_discovery(&mut editor, &updates, &receiver);
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(editor.model_picker.is_none());
+    assert_eq!(editor.fields[model].input.text, "typed-model");
+    let saved = editor.source().unwrap();
+    let config = Config::from_toml(&saved).unwrap();
+    assert_eq!(
+        config.profiles["reasoning"].model.as_deref(),
+        Some("typed-model")
+    );
+    // Free text and an empty model both stay valid.
+    editor.fields[model].input = InputBuffer::new();
+    let config = Config::from_toml(&editor.source().unwrap()).unwrap();
+    assert_eq!(config.profiles["reasoning"].model, None);
+}
+
+fn failed_provider_source(directory: &std::path::Path) -> String {
+    let broken = executable_script(
+        directory,
+        "broken-list",
+        "echo listing exploded >&2; exit 1",
+    );
+    include_str!("../../../../examples/antislop.toml").replace(
+        "binary = \"agy\"",
+        &format!("binary = \"{}\"", broken.display()),
+    )
+}
+
+#[test]
+fn failed_discovery_typed_model_saves_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = failed_provider_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    editor.fields[model].input = InputBuffer::with_text("typed-model");
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(4);
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(editor.fields[model].input.text, "typed-model");
+    let saved = editor.source().unwrap();
+    let config = Config::from_toml(&saved).unwrap();
+    assert_eq!(
+        config.profiles["reasoning"].model.as_deref(),
+        Some("typed-model")
+    );
+    assert!(
+        editor.status.contains("listing exploded"),
+        "{}",
+        editor.status
+    );
+}
+
+#[test]
+fn failed_discovery_shows_raw_error_and_save_still_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = failed_provider_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(4);
+    run_discovery(&mut editor, &updates, &receiver);
+    // The raw failure reason reaches the status surface verbatim...
+    assert!(
+        editor.status.contains("listing exploded"),
+        "{}",
+        editor.status
+    );
+    // ...and a field error keeps its status-line precedence, unclobbered by
+    // the discovery note: the drawn line shows the field error.
+    editor.fields[model].error = Some("field error".into());
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    terminal
+        .draw(|frame| editor.draw_with_theme(frame, &Theme::from_env(), None))
+        .unwrap();
+    let text: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(text.contains("field error"), "{text}");
+    // Discovery never latches saving: pending stays clear and source() runs.
+    assert!(!editor.pending);
+    assert!(editor.source().is_some());
+}
+
+#[test]
+fn model_editing_is_unblocked_while_discovery_inflight() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _list_a, _list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    editor.selected = model;
+    editor.key(ctrl_o());
+    assert!(editor.discovery.as_ref().unwrap().inflight);
+    // The inflight fetch is not the `pending` latch: keys keep editing.
+    assert!(!editor.pending);
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    for ch in "still typing".chars() {
+        editor.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+    assert_eq!(editor.fields[model].input.text, "still typing");
+    assert!(!editor.pending);
+    assert!(editor.source().is_some());
+}
+
+#[test]
+fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = failed_provider_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    let provider = field_index(&editor, ["profiles", "reasoning", "provider"]);
+    editor.fields[model].input = InputBuffer::with_text("typed-model");
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(8);
+    run_discovery(&mut editor, &updates, &receiver);
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    // Away: agy -> codex re-fetches; a failed fetch never clears the text.
+    editor.selected = provider;
+    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(editor.fields[provider].input.text, "codex");
+    // Back: cycle through to agy again; the second fetch fails as well.
+    for expected in ["claude", "gemini", "opencode", "pi", "agy"] {
+        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(editor.fields[provider].input.text, expected);
+    }
+    // opencode is now an unconfigured provider mid-cycle: the last committed
+    // target is agy again, so the queued fetch is agy's failing listing.
+    let fetch = editor.take_discovery_fetch().expect("refetched for agy");
+    assert_eq!(fetch.provider, crate::config::ProviderKind::Agy);
+    spawn_discovery_fetch(fetch, updates.clone());
+    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let Update::ModelCandidates {
+        profile_path,
+        provider,
+        generation,
+        result,
+    } = update
+    else {
+        panic!("discovery delivered a different update");
+    };
+    assert!(result.is_err());
+    editor.deliver_model_candidates(profile_path, provider, generation, result);
+    assert_eq!(editor.fields[model].input.text, "typed-model");
+    let config = Config::from_toml(&editor.source().unwrap()).unwrap();
+    assert_eq!(
+        config.profiles["reasoning"].model.as_deref(),
+        Some("typed-model")
+    );
+}
+
+#[test]
+fn effort_field_cycles_all_four_levels_in_order() {
+    let source = include_str!("../../../../examples/antislop.toml");
+    let mut editor = ConfigEditor::new(source, "effort.toml".into()).unwrap();
+    let effort = field_index(&editor, ["profiles", "reasoning", "effort"]);
+    editor.fields[effort].input = InputBuffer::with_text("low");
+    editor.selected = effort;
+    let mut seen = vec!["low".to_owned()];
+    for _ in 0..3 {
+        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        seen.push(editor.fields[effort].input.text.clone());
+    }
+    assert_eq!(seen, ["low", "medium", "high", "xhigh"]);
+    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(editor.fields[effort].input.text, "low");
+}
+
+#[test]
+fn gemini_provider_shows_effort_hint_and_save_succeeds() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let source = format!(
+        "{}\n[providers.gemini]\nbinary = \"gemini\"\n",
+        include_str!("../../../../examples/antislop.toml")
+    );
+    let mut editor = ConfigEditor::new(&source, "gemini.toml".into()).unwrap();
+    let provider = field_index(&editor, ["profiles", "reasoning", "provider"]);
+    editor.fields[provider].input = InputBuffer::with_text("gemini");
+    let effort = field_index(&editor, ["profiles", "reasoning", "effort"]);
+    editor.selected = effort;
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal
+        .draw(|frame| editor.draw_with_theme(frame, &Theme::from_env(), None))
+        .unwrap();
+    let text: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(text.contains("Gemini CLI has no effort control"), "{text}");
+    // The hint is advisory only: saving still succeeds.
+    let saved = editor.source().unwrap();
+    let config = Config::from_toml(&saved).unwrap();
+    assert_eq!(
+        config.profiles["reasoning"].provider,
+        crate::config::ProviderKind::Gemini
+    );
+    assert_eq!(
+        config.profiles["reasoning"].effort,
+        crate::config::Effort::High
+    );
+}
+
+#[test]
+fn picker_confirm_does_not_refresh_base_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _list_a, _list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    let base = editor.base_source.clone();
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(4);
+    run_discovery(&mut editor, &updates, &receiver);
+    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(editor.fields[model].input.text, "alpha-model");
+    assert_eq!(editor.base_source, base, "confirm keeps the save guard");
+    assert!(editor.is_dirty());
+}
+
+#[test]
+fn draft_discovery_target_matches_command_resolution_precedence() {
+    use crate::config::{CommandLine, Effort, Profile, ProviderConfig, resolve_command};
+    let source = include_str!("../../../../examples/antislop.toml");
+    let mut editor = ConfigEditor::new(source, "precedence.toml".into()).unwrap();
+    let set = |editor: &mut ConfigEditor, path: [&str; 3], text: &str| {
+        let index = field_index(editor, path);
+        editor.fields[index].input = InputBuffer::with_text(text);
+    };
+    let config = Config::from_toml(source).unwrap();
+    // Provider binary: the plain case resolves exactly like resolve_command.
+    let target = editor.profile_target("orchestrator").unwrap();
+    assert_eq!(
+        resolve_command(
+            &config.providers[&crate::config::ProviderKind::Codex],
+            &config.profiles["orchestrator"]
+        )
+        .unwrap(),
+        (target.binary, target.args)
+    );
+    // Provider command + merged args, mirroring the resolution anchor.
+    set(
+        &mut editor,
+        ["providers", "codex", "command"],
+        r#"["provider-wrapper", "base"]"#,
+    );
+    set(
+        &mut editor,
+        ["providers", "codex", "args"],
+        r#"["provider-arg"]"#,
+    );
+    set(
+        &mut editor,
+        ["profiles", "orchestrator", "args"],
+        r#"["profile-arg"]"#,
+    );
+    let provider = ProviderConfig {
+        binary: "provider".into(),
+        args: vec!["provider-arg".into()],
+        command: Some(CommandLine(vec!["provider-wrapper".into(), "base".into()])),
+    };
+    let profile = Profile {
+        provider: crate::config::ProviderKind::Codex,
+        binary: None,
+        args: vec!["profile-arg".into()],
+        command: None,
+        model: None,
+        effort: Effort::High,
+    };
+    let target = editor.profile_target("orchestrator").unwrap();
+    assert_eq!(
+        resolve_command(&provider, &profile).unwrap(),
+        (target.binary, target.args)
+    );
+    // Profile binary wins over the provider command.
+    set(
+        &mut editor,
+        ["profiles", "orchestrator", "binary"],
+        "profile-binary",
+    );
+    let mut profile = profile;
+    profile.binary = Some("profile-binary".into());
+    let target = editor.profile_target("orchestrator").unwrap();
+    assert_eq!(
+        resolve_command(&provider, &profile).unwrap(),
+        (target.binary, target.args)
+    );
+    // Profile command wins over everything.
+    set(
+        &mut editor,
+        ["profiles", "orchestrator", "command"],
+        r#"["profile-wrapper", "command"]"#,
+    );
+    profile.command = Some(CommandLine(vec![
+        "profile-wrapper".into(),
+        "command".into(),
+    ]));
+    let target = editor.profile_target("orchestrator").unwrap();
+    assert_eq!(
+        resolve_command(&provider, &profile).unwrap(),
+        (target.binary, target.args)
+    );
+    // A mid-edit draft degrades to None instead of hard-erroring.
+    set(
+        &mut editor,
+        ["profiles", "orchestrator", "command"],
+        "[\"unclosed",
+    );
+    // Tolerant: whitespace-separated tokens are accepted like CommandLine.
+    assert!(editor.profile_target("orchestrator").is_some());
+    set(
+        &mut editor,
+        ["profiles", "reasoning", "provider"],
+        "not-a-provider",
+    );
+    assert!(editor.profile_target("reasoning").is_none());
+}

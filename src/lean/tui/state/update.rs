@@ -98,6 +98,7 @@ impl App {
             update @ Update::PlanHistory { .. } => self.apply_plan_history(update),
             update @ Update::AgentMessage { .. } => self.apply_agent_message(update),
             update @ Update::Config { .. } => self.apply_config(update),
+            update @ Update::ModelCandidates { .. } => self.apply_model_candidates(update),
             update @ Update::Events { .. } => self.apply_events(update),
             update @ Update::Conversation { .. } => self.apply_conversation(update),
             update @ Update::ConversationCreated { .. } => self.apply_conversation_created(update),

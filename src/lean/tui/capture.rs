@@ -227,6 +227,8 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
             "config-empty",
             "config-waiting",
             "config-compact",
+            "config-model-picker",
+            "config-discovery-error",
         ],
     ),
     (
@@ -616,6 +618,16 @@ const FIXTURES: &[Fixture] = &[
     },
     Fixture {
         id: "config-error",
+        view: "configuration",
+        state: "error",
+    },
+    Fixture {
+        id: "config-model-picker",
+        view: "configuration",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "config-discovery-error",
         view: "configuration",
         state: "error",
     },
@@ -1325,7 +1337,12 @@ fn apply_fixture(app: &mut App, id: &str) {
                 vec![std::path::PathBuf::from("/capture/architecture-note.png")],
             );
         }
-        "config-error" | "config-ordinary" | "config-empty" | "config-waiting" => {
+        "config-error"
+        | "config-ordinary"
+        | "config-empty"
+        | "config-waiting"
+        | "config-model-picker"
+        | "config-discovery-error" => {
             let mut editor = config::ConfigEditor::new(
                 include_str!("../../../examples/antislop.toml"),
                 "fixture.toml".into(),
@@ -1341,6 +1358,15 @@ fn apply_fixture(app: &mut App, id: &str) {
                     .fields
                     .retain(|field| !matches!(field.path[0].as_str(), "providers" | "profiles"));
                 editor.status = "No provider or profile entries in this draft".into();
+            }
+            if id == "config-model-picker" {
+                editor.capture_model_picker(vec![
+                    "capture-model-one".into(),
+                    "capture-model-two".into(),
+                ]);
+            }
+            if id == "config-discovery-error" {
+                editor.capture_discovery_error("discovery failed: RAW provider listing error");
             }
             editor.pending = id == "config-waiting";
             app.config_editor = Some(editor);
@@ -1771,6 +1797,18 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
             .config_editor
             .as_ref()
             .is_some_and(|editor| editor.pending),
+        "config-model-picker" => app.config_editor.as_ref().is_some_and(|editor| {
+            editor.model_picker.is_some()
+                && editor.discovery.as_ref().is_some_and(|discovery| {
+                    !discovery.inflight && !discovery.candidates.is_empty()
+                })
+        }),
+        "config-discovery-error" => app.config_editor.as_ref().is_some_and(|editor| {
+            editor
+                .discovery
+                .as_ref()
+                .is_some_and(|discovery| !discovery.inflight && discovery.status.is_some())
+        }),
         "decision-queue-no-options" => {
             // Empty in the only sense this surface has: a decision waits at the
             // head and it offers no option to confirm.
@@ -1847,6 +1885,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "config-ordinary" => "Configuration",
         "config-empty" => "Configuration",
         "config-waiting" => "Applying...",
+        "config-model-picker" => "Models",
         "decision-queue-no-options" => "nothing to confirm",
         // The queue position the head line keeps when it cuts the label: in
         // words wherever the row has room for them, in the short form the
@@ -1884,6 +1923,9 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
         "flow-editor" | "graph-filters" | "delete-confirmation" if width < 40 => {
             Some("Modal viewport is below the 40-column minimum for its full surface")
         }
+        "config-model-picker" if width < 40 || height < 9 => Some(
+            "The model picker overlay renders only in the full Configuration renderer; the compact renderer below 40 columns or 9 rows keeps only the status surface.",
+        ),
         // The head line writes the option a confirm would send. With none to
         // name it says so in words, and a row this narrow cuts them off; the
         // state is required wherever the row has room for the sentence.
