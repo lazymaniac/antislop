@@ -107,12 +107,10 @@ impl ConfigEditor {
             .cloned();
         match cached {
             Some(Ok(candidates)) if !candidates.is_empty() => {
+                let generation = self.next_discovery_generation();
                 self.discovery = Some(DiscoveryState {
-                    generation: self
-                        .discovery
-                        .as_ref()
-                        .map_or(1, |state| state.generation + 1),
-                    profile_path,
+                    generation,
+                    profile_path: profile_path.clone(),
                     provider: target.provider,
                     binary: target.binary.clone(),
                     candidates,
@@ -121,7 +119,7 @@ impl ConfigEditor {
                 });
                 self.discovery_target = Some(target);
                 self.model_picker = Some(ModelPicker {
-                    profile_path: vec!["profiles".to_owned(), name],
+                    profile_path,
                     selected: 0,
                 });
                 return;
@@ -142,8 +140,15 @@ impl ConfigEditor {
 
     /// The next queued fetch; the frontend spawns it and delivers the reply
     /// back through [`ConfigEditor::deliver_model_candidates`].
-    pub fn take_discovery_fetch(&mut self) -> Option<DiscoveryFetch> {
+    pub(in crate::lean::tui) fn take_discovery_fetch(&mut self) -> Option<DiscoveryFetch> {
         self.discovery_queue.take()
+    }
+
+    /// A generation that outranks any reply still in flight.
+    fn next_discovery_generation(&self) -> u64 {
+        self.discovery
+            .as_ref()
+            .map_or(1, |state| state.generation + 1)
     }
 
     /// Re-fetch when the provider or binary field moved away from the last
@@ -176,10 +181,7 @@ impl ConfigEditor {
     }
 
     fn queue_discovery(&mut self, target: DiscoveryTarget, profile_path: Vec<String>) {
-        let generation = self
-            .discovery
-            .as_ref()
-            .map_or(1, |state| state.generation + 1);
+        let generation = self.next_discovery_generation();
         self.discovery = Some(DiscoveryState {
             generation,
             profile_path: profile_path.clone(),
@@ -268,43 +270,34 @@ impl ConfigEditor {
         true
     }
 
+    /// A finished discovery state on the first model field, optionally with
+    /// the picker open over its candidates.
     #[cfg(test)]
-    pub(in crate::lean::tui) fn capture_model_picker(&mut self, candidates: Vec<String>) {
+    pub(in crate::lean::tui) fn capture_discovery(
+        &mut self,
+        open_picker: bool,
+        candidates: Vec<String>,
+        status: Option<String>,
+    ) {
         if let Some(index) = self.fields.iter().position(|field| {
             field.path[0] == "profiles" && field.path.last().map(String::as_str) == Some("model")
         }) {
             self.selected = index;
         }
         let profile_path = vec!["profiles".to_owned(), "capture".to_owned()];
-        self.model_picker = Some(ModelPicker {
-            profile_path: profile_path.clone(),
-            selected: 0,
-        });
+        if open_picker {
+            self.model_picker = Some(ModelPicker {
+                profile_path: profile_path.clone(),
+                selected: 0,
+            });
+        }
         self.discovery = Some(DiscoveryState {
             generation: 1,
             profile_path,
             provider: ProviderKind::Agy,
             binary: PathBuf::from("capture"),
             candidates,
-            status: None,
-            inflight: false,
-        });
-    }
-
-    #[cfg(test)]
-    pub(in crate::lean::tui) fn capture_discovery_error(&mut self, error: &str) {
-        if let Some(index) = self.fields.iter().position(|field| {
-            field.path[0] == "profiles" && field.path.last().map(String::as_str) == Some("model")
-        }) {
-            self.selected = index;
-        }
-        self.discovery = Some(DiscoveryState {
-            generation: 1,
-            profile_path: vec!["profiles".to_owned(), "capture".to_owned()],
-            provider: ProviderKind::Agy,
-            binary: PathBuf::from("capture"),
-            candidates: vec![],
-            status: Some(error.to_owned()),
+            status,
             inflight: false,
         });
     }

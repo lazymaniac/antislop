@@ -1360,13 +1360,18 @@ fn apply_fixture(app: &mut App, id: &str) {
                 editor.status = "No provider or profile entries in this draft".into();
             }
             if id == "config-model-picker" {
-                editor.capture_model_picker(vec![
-                    "capture-model-one".into(),
-                    "capture-model-two".into(),
-                ]);
+                editor.capture_discovery(
+                    true,
+                    vec!["capture-model-one".into(), "capture-model-two".into()],
+                    None,
+                );
             }
             if id == "config-discovery-error" {
-                editor.capture_discovery_error("discovery failed: RAW provider listing error");
+                editor.capture_discovery(
+                    false,
+                    vec![],
+                    Some("discovery failed: RAW provider listing error".into()),
+                );
             }
             editor.pending = id == "config-waiting";
             app.config_editor = Some(editor);
