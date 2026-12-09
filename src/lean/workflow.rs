@@ -1,5 +1,6 @@
 //! Durable interview checkpoint. Every conversation starts in its interview.
 use super::{Store, now_ms};
+use crate::lean::PLANNER_DECISION_PREFIX;
 use crate::{Result, require};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -138,6 +139,44 @@ impl Store {
             .iter()
             .any(|message| message.text.starts_with(&answer));
         Ok(Some((!answered).then_some(question)))
+    }
+
+    /// The planner's own decision that still holds a plan: the newest
+    /// decision, raised by the planner, unanswered, with no newer user
+    /// message showing the user has moved on. Decisions of other authors,
+    /// answered decisions, and questions superseded by newer user input no
+    /// longer block, so a stale or unrelated decision cannot wedge
+    /// `submit_plan` fail-closed.
+    pub(in crate::lean) fn blocking_planner_decision(
+        &self,
+        conversation: &str,
+    ) -> Result<Option<crate::lean::interview::Question>> {
+        let Some(question) = self.latest_user_decision(conversation)? else {
+            return Ok(None);
+        };
+        // Only the planner's own decision is the planner's to wait on.
+        if !question.id.starts_with(PLANNER_DECISION_PREFIX) {
+            return Ok(None);
+        }
+        // An answered decision does not block.
+        if !matches!(self.open_user_decision(conversation)?, Some(Some(_))) {
+            return Ok(None);
+        }
+        // A user message after the question means the user moved on without
+        // answering it; the runtime has already handed that message to the
+        // planner, so the stale question no longer holds the plan.
+        let superseded: bool = self.db().query_row(
+            "SELECT EXISTS(
+                 SELECT 1 FROM events later
+                 WHERE later.conversation_id=?1
+                   AND later.kind='message'
+                   AND json_extract(later.payload,'$.author')='user'
+                   AND later.seq > (SELECT MAX(seq) FROM events
+                                    WHERE conversation_id=?1 AND kind='user_decision_requested'))",
+            [conversation],
+            |row| row.get(0),
+        )?;
+        Ok((!superseded).then_some(question))
     }
 
     /// Whether the planner still owes this planning cycle its first plan: the

@@ -14,6 +14,9 @@ pub(super) struct PlannerPrompt<'a> {
     /// The approved tasks of the plan that ran, which a new plan may keep.
     pub(super) keepable: Option<&'a str>,
     pub(super) scope_context: Option<&'a str>,
+    /// Single-agent policy: no on-demand consultation can run beside the
+    /// planner there, so the blocking mockup-decision loop never applies.
+    pub(super) single_agent: bool,
 }
 
 /// Resumed turns use the same planning rules and the current confirmed scope.
@@ -49,10 +52,13 @@ pub(super) fn planner_prompt_text(context: PlannerPrompt<'_>, inputs: &mut TurnI
     prompt.push_str(&format_messages(context.asked, inputs));
     // Specialist consultations run before the planner whenever the effective
     // rigor uses them (the default team is `feature`), so the blocking
-    // mockup-decision guidance follows that same condition.
-    let consultations = context
-        .team_guidance
-        .is_none_or(|guidance| guidance.team.planning_consultations());
+    // mockup-decision guidance follows that same condition. Single-agent mode
+    // never collects or consults the ui_design specialist (an on-demand
+    // consult is refused there), so its planner does not see the loop.
+    let consultations = !context.single_agent
+        && context
+            .team_guidance
+            .is_none_or(|guidance| guidance.team.planning_consultations());
     if let Some(guidance) = context.team_guidance {
         guidance.write_guidance_section(&mut prompt);
         if guidance.team == tasks::Team::CodeReview {
@@ -127,6 +133,7 @@ mod tests {
                         replaced: None,
                         keepable: None,
                         scope_context: None,
+                        single_agent: false,
                     },
                     &mut TurnInputs::default(),
                 );
@@ -159,6 +166,7 @@ mod tests {
                 replaced: None,
                 keepable: None,
                 scope_context: None,
+                single_agent: false,
             },
             &mut TurnInputs::default(),
         );
@@ -194,6 +202,7 @@ mod tests {
                             "Approved storage work and retained checkpoints remain available.",
                         ),
                         scope_context: None,
+                        single_agent: false,
                     },
                     &mut TurnInputs::default(),
                 );
@@ -264,6 +273,7 @@ mod tests {
                 replaced: None,
                 keepable: None,
                 scope_context: None,
+                single_agent: false,
             },
             &mut TurnInputs::default(),
         );
@@ -292,6 +302,7 @@ mod tests {
                 replaced: None,
                 keepable: None,
                 scope_context: None,
+                single_agent: false,
             },
             &mut TurnInputs::default(),
         );
@@ -321,6 +332,7 @@ mod tests {
                 replaced: None,
                 keepable: None,
                 scope_context: None,
+                single_agent: false,
             },
             &mut TurnInputs::default(),
         );
@@ -358,6 +370,7 @@ mod tests {
                     replaced: None,
                     keepable: None,
                     scope_context: None,
+                    single_agent: false,
                 },
                 &mut TurnInputs::default(),
             );
@@ -380,6 +393,30 @@ mod tests {
                 replaced: None,
                 keepable: None,
                 scope_context: None,
+                single_agent: false,
+            },
+            &mut TurnInputs::default(),
+        );
+        assert!(!prompt.contains(prompts::PLANNER_MOCKUP_DECISION));
+
+        // Single-agent mode never runs the on-demand ui_design consult, so a
+        // single-agent planner is not instructed to consult it even under a
+        // consultation rigor.
+        let feature = TeamGuidance {
+            team: tasks::Team::Feature,
+            origin: crate::lean::store::TeamOrigin::User,
+            reason: "Keep selected rigor".into(),
+        };
+        let prompt = planner_prompt_text(
+            PlannerPrompt {
+                project: Path::new("project"),
+                requirements: "Redesign the settings surface",
+                team_guidance: Some(&feature),
+                asked: &[],
+                replaced: None,
+                keepable: None,
+                scope_context: None,
+                single_agent: true,
             },
             &mut TurnInputs::default(),
         );
@@ -425,6 +462,7 @@ mod tests {
                     replaced: None,
                     keepable: None,
                     scope_context,
+                    single_agent: false,
                 },
                 &mut TurnInputs::default(),
             );

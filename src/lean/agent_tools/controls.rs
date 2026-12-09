@@ -160,9 +160,13 @@ impl Core {
             "the requirements interview is still open; finish it with the requirements summary before submitting a plan",
         )?;
         // A decision the planner put to the user (for example the mockup
-        // accept/revise question) blocks the plan until the user answers.
+        // accept/revise question) blocks the plan until the user answers it.
+        // Questions of other authors, and ones the user has moved on from,
+        // never block the plan.
         require(
-            !matches!(self.store.open_user_decision(conversation)?, Some(Some(_))),
+            self.store
+                .blocking_planner_decision(conversation)?
+                .is_none(),
             "a decision is waiting for the user's answer; the plan does not proceed until it is answered",
         )?;
         let tasks = planned_tasks(&args["tasks"])?;

@@ -13,10 +13,13 @@ pub(in crate::lean) fn core() -> (tempfile::TempDir, Arc<Core>, String) {
     (directory, core, conversation.id)
 }
 
-/// A core in single-agent mode whose planning executor is a fake codex CLI,
-/// so on-demand consultations really run without a provider. The ui_design
-/// consult falls back to the research route's executor profile.
-pub(in crate::lean) fn single_agent_fake_cli_core(directory: &tempfile::TempDir) -> Arc<Core> {
+/// A core whose planning executor is a fake codex CLI, so planning
+/// consultations really run without a provider. The ui_design consult falls
+/// back to the research route's executor profile.
+pub(in crate::lean) fn fake_cli_core(
+    directory: &tempfile::TempDir,
+    single_agent: bool,
+) -> Arc<Core> {
     let script = directory.path().join("fake-codex");
     std::fs::write(
         &script,
@@ -35,7 +38,10 @@ echo '{"type":"turn.completed"}'
     crate::lean::native::fixture::interactive(&script);
     let config = Config::from_toml(
         &include_str!("../../../examples/antislop.toml")
-            .replace("single_agent = false", "single_agent = true")
+            .replace(
+                "single_agent = false",
+                &format!("single_agent = {single_agent}"),
+            )
             .replace(
                 "binary = \"codex\"",
                 &format!("binary = {:?}", script.to_str().unwrap()),
