@@ -173,11 +173,17 @@ fn validate_route_profiles(
 }
 
 fn require_gate_routes(config: &Config) -> Result<()> {
-    for kind in crate::lean::tasks::GATE_KINDS.into_iter().chain(
-        crate::lean::tasks::FEATURE_SPECIALISTS
-            .iter()
-            .map(|agent| agent.kind),
-    ) {
+    for kind in crate::lean::tasks::GATE_KINDS
+        .into_iter()
+        .chain(
+            crate::lean::tasks::FEATURE_SPECIALISTS
+                .iter()
+                .map(|agent| agent.kind),
+        )
+        // Advisory kinds (e.g. ui_design) are consulted on demand and must not
+        // require a `[routing.<kind>]` table in existing user configurations.
+        .filter(|kind| !crate::lean::tasks::ADVISORY_PLANNING_KINDS.contains(kind))
+    {
         require(
             config.routing.contains_key(&kind),
             &format!(

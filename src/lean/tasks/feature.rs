@@ -47,6 +47,14 @@ pub const FEATURE_SPECIALISTS: &[PredefinedAgent] = &[
     },
 ];
 
+/// Work kinds that may be consulted on demand without a mandatory
+/// `[routing.<kind>]` table: `Config::validate()` skips gate-route checks for
+/// these kinds (existing user TOMLs must not break on upgrade), and consult
+/// profile resolution falls back to the `research` route when no entry exists.
+/// `src/config/validation.rs` and `src/config.rs` reference this set; keep it
+/// here because both already depend on `lean::tasks` (no new import cycle).
+pub const ADVISORY_PLANNING_KINDS: &[WorkKind] = &[WorkKind::UiDesign];
+
 pub const FEATURE_PLANNING_RULES: &str = prompts::FEATURE_PLANNING_RULES;
 
 /// Descriptive summary of a planning consultation specialist: what the agent

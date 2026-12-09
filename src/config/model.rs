@@ -46,6 +46,7 @@ pub enum WorkKind {
     Writing, // Produces documentation or other written content consistent with the brief and sources.
     Analysis, // Examines data and assumptions to derive reproducible conclusions.
     Delivery, // Summarizes delivered results, usage instructions, limitations, and remaining risks.
+    UiDesign, // Designs user-interface layouts, interaction flows and visual structure for the brief.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
