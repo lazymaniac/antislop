@@ -219,14 +219,40 @@ impl Core {
             !self.store.workflow(conversation)?.interviewing(),
             "confirm scope before consulting planning specialists",
         )?;
+        let kind: WorkKind = serde_json::from_value(args["kind"].clone())
+            .map_err(|_| Error::Invalid(consultable_kinds_error()))?;
         require(
-            !self.config_snapshot().policy.single_agent,
-            "the runtime collects planning reports before starting the planner in single-agent mode",
+            consultable_kinds().any(|candidate| candidate == kind),
+            &consultable_kinds_error(),
         )?;
+        // Forced kinds are always collected before the planner starts. In
+        // single-agent mode only the on-demand advisory kinds stay available,
+        // and they run serially through the same path the runtime's forced
+        // collection uses, so no second CLI session starts beside the planner.
+        let single_agent = self.config_snapshot().policy.single_agent;
+        if single_agent {
+            require(
+                tasks::ADVISORY_PLANNING_KINDS.contains(&kind),
+                "the runtime collects planning reports before starting the planner in single-agent mode",
+            )?;
+        }
         require(
             self.store.team(conversation)?.planning_consultations(),
             "planning specialist consultations are disabled for small-change; draft the plan directly",
         )?;
+        if single_agent {
+            let operation = self.operation(conversation)?;
+            let upto_message = self
+                .store
+                .last_turn(conversation, PLANNER)?
+                .map_or(0, |t| t.upto_message);
+            return self.request_planning_consultation(
+                conversation,
+                turn,
+                args,
+                Some((upto_message, &operation.cancel)),
+            );
+        }
         self.request_planning_consultation(conversation, turn, args, None)
     }
 
@@ -374,10 +400,17 @@ impl Core {
             consultable_kinds().any(|candidate| candidate == kind),
             &consultable_kinds_error(),
         )?;
-        let question = if serial.is_some() {
-            None
-        } else {
-            Some(required_text(args, "question")?)
+        // The serial path serves the runtime's forced collection (which
+        // passes no question) and the single-agent on-demand consult, whose
+        // question carries the planner's or the user's feedback.
+        let question = match serial {
+            Some(_) => args
+                .get("question")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|question| !question.is_empty())
+                .map(str::to_owned),
+            None => Some(required_text(args, "question")?),
         };
         let basis = self.planning_basis(conversation)?;
         let lock = self.locks.turn(
@@ -394,7 +427,11 @@ impl Core {
             )?;
             if args["refresh"] != true
                 || result["state"] == "running"
-                || serial.is_some() && result["state"] == "done"
+                || serial.is_some()
+                    && result["state"] == "done"
+                    // Forced collection reuses its finished reports; an
+                    // on-demand advisory refresh must produce a fresh one.
+                    && !tasks::ADVISORY_PLANNING_KINDS.contains(&kind)
             {
                 return Ok(result);
             }
@@ -1009,6 +1046,111 @@ mod tests {
                 index.len()
             );
         }
+    }
+
+    /// A core in single-agent mode whose planning executor is a fake codex
+    /// CLI, so an on-demand consultation really runs without a provider. The
+    /// ui_design consult falls back to the research route's executor profile.
+    fn single_agent_fake_cli_core(directory: &tempfile::TempDir) -> std::sync::Arc<Core> {
+        let script = directory.path().join("fake-codex");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+session="session-$$"
+for arg; do
+  case "$arg" in session-*) session="$arg" ;; esac
+done
+printf '{"type":"thread.started","thread_id":"%s"}\n' "$session"
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"complete report"}}'
+echo '{"type":"turn.completed"}'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        crate::lean::native::fixture::interactive(&script);
+        let config = crate::config::Config::from_toml(
+            &include_str!("../../../examples/antislop.toml")
+                .replace("single_agent = false", "single_agent = true")
+                .replace(
+                    "binary = \"codex\"",
+                    &format!("binary = {:?}", script.to_str().unwrap()),
+                )
+                .replace(
+                    "[profiles.execution]\nprovider = \"agy\"",
+                    "[profiles.execution]\nprovider = \"codex\"",
+                ),
+        )
+        .unwrap();
+        crate::lean::Core::open(&directory.path().join("state"), config).unwrap()
+    }
+
+    #[test]
+    fn single_agent_on_demand_ui_design_consult_runs_serially_while_forced_kinds_stay_collected() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = single_agent_fake_cli_core(&directory);
+        let conversation = core
+            .store
+            .create_conversation(directory.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        core.store.db().execute(
+            "UPDATE session_workflow SET phase='planning', summary='Redesign the settings surface' WHERE conversation_id=?1",
+            [&conversation],
+        ).unwrap();
+        let turn = core
+            .store
+            .start_turn(&conversation, PLANNER, "fixture", 0, None)
+            .unwrap();
+        // Forced kinds keep their current behavior: the runtime collects them
+        // before the planner starts, so the tool refuses them.
+        let error = core
+            .agent_tool(
+                &conversation,
+                PLANNER,
+                &turn.id,
+                "consult_planning",
+                &json!({"kind":"research","question":"Which dependencies are current?"}),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("collects planning reports before starting the planner"),
+            "{error}"
+        );
+        // The advisory kind runs on demand through the serial single-agent
+        // path: the call returns the finished report inline instead of a
+        // background "running" reference.
+        let result = core
+            .agent_tool(
+                &conversation,
+                PLANNER,
+                &turn.id,
+                "consult_planning",
+                &json!({"kind":"ui_design","question":"Sketch the settings surface"}),
+            )
+            .unwrap();
+        assert_eq!(result["state"], "done", "{result}");
+        assert_eq!(result["kind"], "ui_design");
+        // The fixture CLI answers planning consultations through the gateway.
+        assert!(
+            result["report"]
+                .as_str()
+                .unwrap()
+                .contains("Fixture preparation (ui_design)"),
+            "report: {}",
+            result["report"]
+        );
+        // The consultation is retained like any other planning consultation.
+        let kinds: Vec<String> = core
+            .store
+            .events_since(&conversation, 0, 100)
+            .unwrap()
+            .iter()
+            .filter(|event| event.kind == "planning_consultation")
+            .map(|event| event.payload["kind"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(kinds, vec!["ui_design".to_owned()]);
     }
 
     #[test]

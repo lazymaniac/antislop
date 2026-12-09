@@ -154,6 +154,11 @@ pub(crate) const PLANNER_DRAFT_CORRECTION_CAPABILITIES: &str = "\nSubmit the com
 
 pub(crate) const PLANNER_OPEN_DECISIONS_GUIDANCE: &str = "\nList genuinely unresolved task-local choices in open_decisions; omit the field when decided.\n";
 
+/// The blocking mockup-decision loop: the planner shows the UI design
+/// specialist's ASCII sketch to the user and the plan waits for the answer.
+/// Frontend-agnostic: no product path, framework or runtime name appears.
+pub(crate) const PLANNER_MOCKUP_DECISION: &str = "\nUI DESIGN DECISIONS: when a ui_design planning report contains an ASCII sketch, present the sketch to the user before drafting the plan: call ask_user with the sketch embedded in the question context and accept / revise options. Do not call submit_plan while that decision is unanswered. An accept answer lets you proceed to submit_plan. A revise answer means: call consult_planning with kind \"ui_design\", the user's feedback verbatim as the question, and refresh true, read the fresh report, then ask the user again; repeat as often as the user asks, revise rounds are never limited. When the report contains no sketch (no user-facing surface found, or the stack could not be determined), do not ask; reflect the finding in the plan instead. These rules are frontend-agnostic: they apply to any user interface built with any technology.\n";
+
 pub(crate) const PLANNER_COMMENT_INSTRUCTIONS: &str = "\nAddress the comments supplied for this turn by #id. Read the referenced plan with read_turn_input when the wording matters and use the current scope for changes. Include only comments handled by the submitted change in addressed. Written replies leave comments open for the user.\n";
 
 pub(crate) const PLANNER_REVIEWED_DRAFT: &str = "\nThe draft passed independent review. If asked how to proceed, direct the user to Accept after any open comments are resolved.\n";
