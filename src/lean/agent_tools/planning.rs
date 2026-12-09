@@ -1048,47 +1048,10 @@ mod tests {
         }
     }
 
-    /// A core in single-agent mode whose planning executor is a fake codex
-    /// CLI, so an on-demand consultation really runs without a provider. The
-    /// ui_design consult falls back to the research route's executor profile.
-    fn single_agent_fake_cli_core(directory: &tempfile::TempDir) -> std::sync::Arc<Core> {
-        let script = directory.path().join("fake-codex");
-        std::fs::write(
-            &script,
-            r#"#!/bin/sh
-session="session-$$"
-for arg; do
-  case "$arg" in session-*) session="$arg" ;; esac
-done
-printf '{"type":"thread.started","thread_id":"%s"}\n' "$session"
-echo '{"type":"item.completed","item":{"type":"agent_message","text":"complete report"}}'
-echo '{"type":"turn.completed"}'
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
-        crate::lean::native::fixture::interactive(&script);
-        let config = crate::config::Config::from_toml(
-            &include_str!("../../../examples/antislop.toml")
-                .replace("single_agent = false", "single_agent = true")
-                .replace(
-                    "binary = \"codex\"",
-                    &format!("binary = {:?}", script.to_str().unwrap()),
-                )
-                .replace(
-                    "[profiles.execution]\nprovider = \"agy\"",
-                    "[profiles.execution]\nprovider = \"codex\"",
-                ),
-        )
-        .unwrap();
-        crate::lean::Core::open(&directory.path().join("state"), config).unwrap()
-    }
-
     #[test]
     fn single_agent_on_demand_ui_design_consult_runs_serially_while_forced_kinds_stay_collected() {
         let directory = tempfile::tempdir().unwrap();
-        let core = single_agent_fake_cli_core(&directory);
+        let core = super::super::tests::single_agent_fake_cli_core(&directory);
         let conversation = core
             .store
             .create_conversation(directory.path().to_str().unwrap())

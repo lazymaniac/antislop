@@ -706,43 +706,6 @@ mod tests {
         assert!(pending.id.starts_with(PLANNER_DECISION_PREFIX));
     }
 
-    /// A core in single-agent mode whose planning executor is a fake codex
-    /// CLI, so on-demand consultations really run without a provider. The
-    /// ui_design consult falls back to the research route's executor profile.
-    fn single_agent_fake_cli_core(directory: &tempfile::TempDir) -> Arc<Core> {
-        let script = directory.path().join("fake-codex");
-        std::fs::write(
-            &script,
-            r#"#!/bin/sh
-session="session-$$"
-for arg; do
-  case "$arg" in session-*) session="$arg" ;; esac
-done
-printf '{"type":"thread.started","thread_id":"%s"}\n' "$session"
-echo '{"type":"item.completed","item":{"type":"agent_message","text":"complete report"}}'
-echo '{"type":"turn.completed"}'
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
-        crate::lean::native::fixture::interactive(&script);
-        let config = Config::from_toml(
-            &include_str!("../../../../examples/antislop.toml")
-                .replace("single_agent = false", "single_agent = true")
-                .replace(
-                    "binary = \"codex\"",
-                    &format!("binary = {:?}", script.to_str().unwrap()),
-                )
-                .replace(
-                    "[profiles.execution]\nprovider = \"agy\"",
-                    "[profiles.execution]\nprovider = \"codex\"",
-                ),
-        )
-        .unwrap();
-        Core::open(&directory.path().join("state"), config).unwrap()
-    }
-
     #[test]
     fn planner_blocks_on_mockup_decision_until_answered() {
         let dir = tempfile::tempdir().unwrap();
@@ -838,7 +801,7 @@ echo '{"type":"turn.completed"}'
     #[test]
     fn revise_answer_triggers_ui_design_reconsult() {
         let directory = tempfile::tempdir().unwrap();
-        let core = single_agent_fake_cli_core(&directory);
+        let core = crate::lean::agent_tools::tests::single_agent_fake_cli_core(&directory);
         let id = core
             .store
             .create_conversation(directory.path().to_str().unwrap())
