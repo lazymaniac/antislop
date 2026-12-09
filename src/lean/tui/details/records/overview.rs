@@ -425,6 +425,26 @@ mod tests {
     }
 
     #[test]
+    fn role_brief_names_the_ui_design_specialist_and_its_assignment() {
+        // The workbench reads the specialist kind out of the agent key and
+        // renders the shared role summary; the UI Design key must resolve
+        // through the same path as the forced planning specialists.
+        let details = Details::new("planning-ui_design:consultation".into());
+        let brief = role_brief(&details, &View::default());
+        let text: String = brief
+            .lines
+            .iter()
+            .map(|(_, line)| line.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !text.trim().is_empty() && text != "No work description is available.",
+            "the UI Design role brief must render its assignment"
+        );
+        assert_eq!(text, crate::lean::prompts::PLANNING_UI_DESIGN_ROLE);
+    }
+
+    #[test]
     fn current_and_historical_task_briefs_preserve_paragraphs_and_list_indent() {
         let goal = "Keep current data.\n\n1. Reopen the store.\n   Preserve 👩‍💻 and é.\n2. Rebuild the index.";
         let spec = serde_json::json!({

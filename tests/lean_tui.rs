@@ -7833,11 +7833,18 @@ fn configuration_kind_picker_includes_every_missing_kind() {
         assert!(provider.command.is_none());
     }
 
-    // Required rigor routes stay configured; every optional missing route is offered.
-    let expected: BTreeSet<String> = ["orchestration", "requirements", "implementation", "writing"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    // Required rigor routes stay configured; every optional missing route is
+    // offered, including the advisory ui_design kind the config exposes.
+    let expected: BTreeSet<String> = [
+        "orchestration",
+        "requirements",
+        "implementation",
+        "writing",
+        "ui_design",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
     let mut doc = source.parse::<toml_edit::DocumentMut>().unwrap();
     for kind in &expected {
         doc["routing"].as_table_like_mut().unwrap().remove(kind);

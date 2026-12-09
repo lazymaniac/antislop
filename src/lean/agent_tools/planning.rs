@@ -1429,6 +1429,96 @@ mod tests {
     }
 
     #[test]
+    fn on_demand_ui_design_consult_records_its_kind_and_role_in_the_event_log() {
+        // A provider binary that cannot exist: the specialist turn must fail
+        // at launch instead of spawning a real agent, while the consultation
+        // event written by the request path stays assertable.
+        let toml = include_str!("../../../examples/antislop.toml")
+            .replace(
+                "binary = \"agy\"",
+                "binary = \"/nonexistent/antislop-test-agy\"",
+            )
+            .replace(
+                "binary = \"codex\"",
+                "binary = \"/nonexistent/antislop-test-codex\"",
+            );
+        let config = crate::config::Config::from_toml(&toml).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(directory.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        core.store
+            .db()
+            .execute(
+                "UPDATE session_workflow SET phase='planning', summary='Sketch the settings surface' WHERE conversation_id=?1",
+                [&conversation],
+            )
+            .unwrap();
+        let turn = core
+            .store
+            .start_turn(&conversation, PLANNER, "fixture", 0, None)
+            .unwrap();
+        // No cached consultation: this is the real on-demand request path.
+        let result = core
+            .agent_tool(
+                &conversation,
+                PLANNER,
+                &turn.id,
+                "consult_planning",
+                &json!({"kind":"ui_design","question":"Sketch the settings surface"}),
+            )
+            .unwrap();
+        // Release the specialist worker promptly; its launch failure only
+        // closes the consultation and never changes the recorded request.
+        core.cancel_operations();
+        assert_eq!(result["state"], "running");
+        let reference = result["reference"].as_str().unwrap().to_owned();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let events = loop {
+            let events = core.store.events_since(&conversation, 0, 100).unwrap();
+            let settled = events.iter().any(|event| {
+                event.kind == "planning_consultation_failed"
+                    && event.payload["reference"].as_str() == Some(reference.as_str())
+            });
+            if settled || std::time::Instant::now() >= deadline {
+                break events;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let consultation = events
+            .iter()
+            .find(|event| {
+                event.kind == "planning_consultation"
+                    && event.payload["reference"].as_str() == Some(reference.as_str())
+            })
+            .expect("the on-demand consult recorded its planning_consultation event");
+        // The history carries the advisory kind and the specialist role string
+        // exactly as every other surface reads them.
+        assert_eq!(consultation.payload["kind"], json!("ui_design"));
+        assert_eq!(
+            consultation.payload["role"],
+            json!(format!(
+                "planning-ui_design:{}",
+                reference.trim_start_matches("planning:")
+            ))
+        );
+        assert_eq!(consultation.payload["inputs"], json!([]));
+        // The failed launch is reported through the same history the planner
+        // reads, and never as a completed ui_design report.
+        let failed = events.iter().any(|event| {
+            event.kind == "planning_consultation_failed"
+                && event.payload["reference"].as_str() == Some(reference.as_str())
+        });
+        assert!(
+            failed,
+            "the worker must close the consultation before the deadline; events: {events:?}"
+        );
+    }
+
+    #[test]
     fn submit_plan_succeeds_without_ui_design_consult() {
         let (_dir, core, conversation) = super::super::tests::core();
         core.store
