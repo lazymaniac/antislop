@@ -76,6 +76,18 @@ struct Process {
     line: String,
 }
 
+/// Whether the current process listing contains `fragment` as whole words;
+/// used to prove a discovery child and its descendants were reaped. Word
+/// matching keeps `sleep 30` from matching an unrelated `sleep 300`.
+#[cfg(test)]
+pub(crate) fn listing_contains(fragment: &str) -> bool {
+    let words: Vec<&str> = fragment.split_whitespace().collect();
+    processes().iter().any(|process| {
+        let line: Vec<&str> = process.line.split_whitespace().collect();
+        line.windows(words.len()).any(|window| window == words)
+    })
+}
+
 fn processes() -> Vec<Process> {
     let Ok(output) = Command::new("ps").args(listing()).output() else {
         return Vec::new();

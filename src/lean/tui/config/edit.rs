@@ -2,7 +2,7 @@ use super::model::kind_names;
 use super::*;
 impl ConfigEditor {
     pub fn paste(&mut self, text: &str) {
-        if self.pending || self.adding.is_some() {
+        if self.pending || self.adding.is_some() || self.model_picker.is_some() {
             return;
         }
         self.fields[self.selected]
@@ -153,14 +153,68 @@ impl ConfigEditor {
     }
 
     pub fn key(&mut self, key: KeyEvent) {
-        if self.pending || self.addition_key(key) {
+        if self.pending || self.addition_key(key) || self.model_picker_key(key) {
             return;
         }
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         if control && self.structural_key(key.code) {
             return;
         }
+        if control && key.code == KeyCode::Char('o') && self.selected_model_field() {
+            self.open_model_picker();
+            return;
+        }
+        let text_edit = matches!(key.code, KeyCode::Backspace | KeyCode::Delete)
+            || matches!(key.code, KeyCode::Char(_)) && !control;
         self.edit_selected(key, control);
+        self.refetch_after_navigation(text_edit);
+    }
+
+    /// Keys while the model picker overlay is open: navigation moves, Enter
+    /// confirms into the model field's input, Esc dismisses leaving the
+    /// input untouched. Discovery results never write here.
+    fn model_picker_key(&mut self, key: KeyEvent) -> bool {
+        if self.model_picker.is_none() {
+            return false;
+        }
+        let count = self
+            .discovery
+            .as_ref()
+            .map_or(0, |state| state.candidates.len());
+        match key.code {
+            KeyCode::Esc => {
+                self.model_picker = None;
+                self.status = "Model picker closed; the model field is unchanged.".into();
+            }
+            KeyCode::Enter if count > 0 => {
+                let candidate = self
+                    .discovery
+                    .as_ref()
+                    .expect("picker candidates")
+                    .candidates[self.model_picker.as_ref().expect("open picker").selected]
+                    .clone();
+                self.model_picker = None;
+                self.fields[self.selected].input = InputBuffer::with_text(&candidate);
+                self.fields[self.selected].error = None;
+                self.status = "Unsaved changes".into();
+            }
+            KeyCode::Up | KeyCode::BackTab if count > 0 => {
+                let picker = self.model_picker.as_mut().expect("open picker");
+                picker.selected = (picker.selected + count - 1) % count;
+            }
+            KeyCode::Down | KeyCode::Tab if count > 0 => {
+                let picker = self.model_picker.as_mut().expect("open picker");
+                picker.selected = (picker.selected + 1) % count;
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn selected_model_field(&self) -> bool {
+        self.fields.get(self.selected).is_some_and(|field| {
+            field.path[0] == "profiles" && field.path.len() == 3 && field.path[2] == "model"
+        })
     }
 
     fn structural_key(&mut self, code: KeyCode) -> bool {

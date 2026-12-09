@@ -23,7 +23,7 @@ pub mod native;
 pub mod paths;
 #[cfg(test)]
 mod plan_tests;
-mod process_tree;
+pub(crate) mod process_tree;
 mod progress;
 pub mod projects;
 pub(crate) mod prompt_context;

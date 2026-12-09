@@ -20,6 +20,59 @@ pub struct ConfigEditor {
     pub base_source: String,
     pub(super) baseline: BTreeMap<Vec<String>, String>,
     pub(super) adding: Option<(String, Vec<String>, usize)>,
+    /// Latest model-discovery fetch for one profile entry. Deliberately
+    /// independent of the `pending` latch: fields stay editable while a
+    /// listing runs.
+    pub(in crate::lean::tui) discovery: Option<DiscoveryState>,
+    /// The open model picker overlay, distinct from the section `adding`
+    /// overlay whose payload is section-addition specific.
+    pub(in crate::lean::tui) model_picker: Option<ModelPicker>,
+    /// Per-editor-session cache keyed by provider and binary.
+    pub(super) model_cache:
+        BTreeMap<(ProviderKind, PathBuf), std::result::Result<Vec<String>, String>>,
+    /// Last resolved discovery target; a change re-fetches only after the
+    /// picker was opened once, never per keystroke.
+    pub(super) discovery_target: Option<DiscoveryTarget>,
+    /// The next fetch the frontend spawns outside the editor.
+    pub(super) discovery_queue: Option<DiscoveryFetch>,
+}
+
+/// A profile entry's resolved launch target, following
+/// `crate::config::resolve_command` precedence over draft text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::lean::tui) struct DiscoveryTarget {
+    pub provider: ProviderKind,
+    pub binary: PathBuf,
+    pub args: Vec<String>,
+}
+
+#[derive(Debug)]
+pub(in crate::lean::tui) struct DiscoveryState {
+    pub(in crate::lean::tui) generation: u64,
+    pub(in crate::lean::tui) profile_path: Vec<String>,
+    pub(in crate::lean::tui) provider: ProviderKind,
+    pub(in crate::lean::tui) binary: PathBuf,
+    pub(in crate::lean::tui) candidates: Vec<String>,
+    /// The raw failure reason of the last fetch, for the status surface.
+    pub(in crate::lean::tui) status: Option<String>,
+    pub(in crate::lean::tui) inflight: bool,
+}
+
+#[derive(Debug)]
+pub(in crate::lean::tui) struct ModelPicker {
+    pub(in crate::lean::tui) profile_path: Vec<String>,
+    pub(in crate::lean::tui) selected: usize,
+}
+
+/// A queued discovery fetch: everything the frontend thread needs to list
+/// models and label the reply.
+#[derive(Debug, Clone)]
+pub struct DiscoveryFetch {
+    pub profile_path: Vec<String>,
+    pub provider: ProviderKind,
+    pub binary: PathBuf,
+    pub args: Vec<String>,
+    pub generation: u64,
 }
 
 impl Field {
@@ -119,6 +172,11 @@ impl ConfigEditor {
             base_source: source.into(),
             baseline: BTreeMap::new(),
             adding: None,
+            discovery: None,
+            model_picker: None,
+            model_cache: BTreeMap::new(),
+            discovery_target: None,
+            discovery_queue: None,
         };
         editor
             .flatten(vec![], &value)

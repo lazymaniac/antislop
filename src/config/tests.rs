@@ -1,7 +1,8 @@
 use super::*;
 use crate::Error;
+use crate::lean::process_tree::MARKER;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[test]
 fn configuration_errors_explain_location_and_repair_without_values() {
@@ -563,4 +564,156 @@ fn single_agent_is_optional_and_rejects_non_boolean_values() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("expected a boolean"), "{error}");
+}
+
+fn discovery_script(directory: &Path, name: &str, body: &str) -> PathBuf {
+    let path = directory.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+fn discovery_timeout() -> std::time::Duration {
+    std::time::Duration::from_secs(10)
+}
+
+#[test]
+fn discovery_parses_cli_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let agy = discovery_script(
+        dir.path(),
+        "agy-models",
+        "printf 'alpha-one\\tAlpha One\\nbeta-two\\tBeta Two\\n\\n'",
+    );
+    assert_eq!(
+        super::discovery::discover_models(&ProviderKind::Agy, &agy, &[], discovery_timeout())
+            .unwrap(),
+        ["alpha-one", "beta-two"]
+    );
+    let plain = discovery_script(
+        dir.path(),
+        "plain-models",
+        "printf 'opencode/one\\nopencode/two\\n'",
+    );
+    assert_eq!(
+        super::discovery::discover_models(
+            &ProviderKind::Opencode,
+            &plain,
+            &[],
+            discovery_timeout()
+        )
+        .unwrap(),
+        ["opencode/one", "opencode/two"]
+    );
+    let gemini = discovery_script(
+        dir.path(),
+        "gemini-models",
+        "printf 'Available Models:\\n\\nauto (Auto)\\n  Description: picks a model\\ngemini-2.5-pro (gemini-2.5-pro)\\n'",
+    );
+    assert_eq!(
+        super::discovery::discover_models(&ProviderKind::Gemini, &gemini, &[], discovery_timeout())
+            .unwrap(),
+        ["auto", "gemini-2.5-pro"]
+    );
+    let pi = discovery_script(
+        dir.path(),
+        "pi-models",
+        "printf 'provider  model  context\\nomlx      mlx-community--Qwen4  1.0M\\n'",
+    );
+    assert_eq!(
+        super::discovery::discover_models(&ProviderKind::Pi, &pi, &[], discovery_timeout())
+            .unwrap(),
+        ["omlx/mlx-community--Qwen4"]
+    );
+}
+
+#[test]
+fn discovery_reports_raw_cli_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = discovery_script(
+        dir.path(),
+        "broken-models",
+        "echo listing exploded >&2; exit 1",
+    );
+    let error =
+        super::discovery::discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout())
+            .unwrap_err();
+    assert!(error.contains("listing exploded"), "{error}");
+    let missing = dir.path().join("definitely-missing-binary");
+    let error =
+        super::discovery::discover_models(&ProviderKind::Agy, &missing, &[], discovery_timeout())
+            .unwrap_err();
+    assert!(error.contains("definitely-missing-binary"), "{error}");
+}
+
+#[test]
+fn discovery_degrades_for_unimplemented_provider() {
+    let error = super::discovery::discover_models(
+        &ProviderKind::Codex,
+        Path::new("/nonexistent"),
+        &[],
+        discovery_timeout(),
+    )
+    .unwrap_err();
+    assert!(error.contains("no model listing for codex"), "{error}");
+    let error = super::discovery::discover_models(
+        &ProviderKind::Claude,
+        Path::new("/nonexistent"),
+        &[],
+        discovery_timeout(),
+    )
+    .unwrap_err();
+    assert!(error.contains("no model listing for claude"), "{error}");
+}
+
+#[test]
+fn discovery_kills_on_timeout() {
+    use std::time::Instant;
+    let dir = tempfile::tempdir().unwrap();
+    let tag = dir.path().join("tagged");
+    // A unique sleep duration keeps the reap poll below from matching any
+    // unrelated `sleep 30` process other suites spawn concurrently.
+    const SLEEP: &str = "30.791";
+    let script = discovery_script(
+        dir.path(),
+        "slow-models",
+        &format!(
+            "echo \"${{{}:-untagged}}\" > {}\nsleep {SLEEP}\n",
+            crate::lean::process_tree::MARKER,
+            tag.display()
+        ),
+    );
+    let start = Instant::now();
+    let error = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        std::time::Duration::from_secs(1),
+    )
+    .unwrap_err();
+    assert!(error.contains("timed out"), "{error}");
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    // The child ran tagged with the process_tree marker its descendants inherit.
+    let tag = std::fs::read_to_string(&tag).unwrap();
+    assert!(
+        !tag.contains("untagged"),
+        "child ran without {MARKER:?}: {tag}"
+    );
+    assert!(
+        tag.contains('#'),
+        "marker value is not runtime-scoped: {tag}"
+    );
+    // The killed child's uniquely-dated `sleep` descendant leaves the
+    // process listing; the unique duration cannot collide with another
+    // suite's plain `sleep 30` children.
+    let fragment = format!("sleep {SLEEP}");
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    while crate::lean::process_tree::listing_contains(&fragment) {
+        assert!(Instant::now() < deadline, "discovery child was not reaped");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }

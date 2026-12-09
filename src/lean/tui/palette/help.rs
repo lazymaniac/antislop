@@ -363,6 +363,8 @@ fn help_picker() -> &'static [&'static str] {
         "Tab              move between fields",
         "Enter            cycle a choice",
         "Ctrl+N / Ctrl+D  add / delete provider, profile or route",
+        "Ctrl+O           discover and pick a model on a model field",
+        "  in the picker  Up/Down move · Enter pick · Esc cancel",
         "Ctrl+S           validate and apply the draft",
         "Ctrl+R           refresh without losing a dirty draft",
         "Ctrl+P           open command palette",

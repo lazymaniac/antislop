@@ -96,6 +96,28 @@ impl Core {
             && context.add_dirs == add_dirs)
     }
 
+    /// The execution signature recorded by the latest turn that produced `session`.
+    pub(super) fn role_session_signature(
+        &self,
+        conversation: &str,
+        role: &str,
+        session: &str,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .store
+            .db()
+            .query_row(
+                "SELECT json_extract(e.payload,'$.execution_signature') FROM events e
+             JOIN turns t ON t.id=e.turn_id
+             WHERE t.conversation_id=?1 AND t.role=?2 AND t.session_id=?3
+               AND e.kind='turn_started'
+             ORDER BY e.seq DESC LIMIT 1",
+                params![conversation, role, session],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     fn execution_signature(&self, conversation: &str, turn: &str) -> Result<Option<String>> {
         Ok(self.store.db().query_row(
             "SELECT json_extract(payload,'$.execution_signature') FROM events
