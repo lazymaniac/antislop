@@ -39,6 +39,13 @@ pub const FEATURE_SPECIALISTS: &[PredefinedAgent] = &[
         required_for_code_changes: false,
     },
     PredefinedAgent {
+        id: "feature-ui-design",
+        kind: WorkKind::UiDesign,
+        title: prompts::FEATURE_UI_DESIGN_TITLE,
+        focus: prompts::FEATURE_UI_DESIGN_FOCUS,
+        required_for_code_changes: false,
+    },
+    PredefinedAgent {
         id: "feature-delivery",
         kind: WorkKind::Delivery,
         title: prompts::FEATURE_DELIVERY_TITLE,
@@ -51,6 +58,8 @@ pub const FEATURE_SPECIALISTS: &[PredefinedAgent] = &[
 /// `[routing.<kind>]` table: `Config::validate()` skips gate-route checks for
 /// these kinds (existing user TOMLs must not break on upgrade), and consult
 /// profile resolution falls back to the `research` route when no entry exists.
+/// They are advisory: `consult_planning` accepts them, but
+/// `require_planning_inputs` and `collect_planning_reports` never demand them.
 /// `src/config/validation.rs` and `src/config.rs` reference this set; keep it
 /// here because both already depend on `lean::tasks` (no new import cycle).
 pub const ADVISORY_PLANNING_KINDS: &[WorkKind] = &[WorkKind::UiDesign];
@@ -66,6 +75,7 @@ pub fn planning_role_summary(kind: WorkKind) -> Option<&'static str> {
         WorkKind::Dependencies => Some(prompts::PLANNING_DEPENDENCIES_ROLE),
         WorkKind::Architecture => Some(prompts::PLANNING_ARCHITECTURE_ROLE),
         WorkKind::TestDesign => Some(prompts::PLANNING_TEST_DESIGN_ROLE),
+        WorkKind::UiDesign => Some(prompts::PLANNING_UI_DESIGN_ROLE),
         _ => None,
     }
 }
@@ -180,6 +190,8 @@ fn require_feature_inputs<'a>(
 }
 
 /// Complete authored specialist inputs for existing tests of gate mechanics.
+/// Adds the forced five preparation specialists; advisory kinds like
+/// `feature-ui-design` are not part of the gate-mechanics fixture.
 #[cfg(test)]
 pub(crate) fn feature_fixture(mut specs: Vec<TaskContract>) -> Vec<TaskContract> {
     if !specs.iter().any(TaskContract::changes_code) {
@@ -187,7 +199,7 @@ pub(crate) fn feature_fixture(mut specs: Vec<TaskContract>) -> Vec<TaskContract>
     }
     for agent in FEATURE_SPECIALISTS
         .iter()
-        .filter(|a| a.kind != WorkKind::Delivery)
+        .filter(|a| a.kind != WorkKind::Delivery && !ADVISORY_PLANNING_KINDS.contains(&a.kind))
     {
         if specs.iter().any(|t| t.id == agent.id) {
             continue;
@@ -224,6 +236,46 @@ mod tests {
         let writer = serde_json::from_value(serde_json::json!({"id":"writer","title":"Implement","goal":"Deliver behavior","kind":"implementation","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"Behavior works"}]})).unwrap();
         feature_fixture(vec![writer])
     }
+    #[test]
+    fn planning_role_summary_covers_ui_design() {
+        let specialist = FEATURE_SPECIALISTS
+            .iter()
+            .find(|agent| agent.id == "feature-ui-design")
+            .expect("the UI Design specialist is registered in the pool");
+        assert_eq!(specialist.kind, WorkKind::UiDesign);
+        assert_eq!(specialist.title, "UI Design");
+        assert!(!specialist.required_for_code_changes);
+        assert!(!specialist.focus.trim().is_empty());
+        let summary = planning_role_summary(WorkKind::UiDesign).expect("UI Design role summary");
+        assert!(!summary.trim().is_empty());
+        assert_eq!(summary, prompts::PLANNING_UI_DESIGN_ROLE);
+    }
+
+    #[test]
+    fn ui_design_prompts_are_frontend_agnostic() {
+        // No repository paths and no single framework names: the specialist
+        // discovers the frontend stack from the target project itself.
+        let forbidden = [
+            "src/", "lean/", ".rs", ".tsx", ".jsx", "react", "vue", "svelte", "angular", "flutter",
+            "swiftui", "swift", "jetpack", "compose", "electron", "gtk", "qt", "wpf", "terminal",
+            "tui", "css", "html",
+        ];
+        for text in [
+            prompts::PLANNING_UI_DESIGN_ROLE,
+            prompts::PLANNING_UI_DESIGN_REPORT,
+            prompts::FEATURE_UI_DESIGN_FOCUS,
+            prompts::FEATURE_UI_DESIGN_TITLE,
+        ] {
+            let lower = text.to_lowercase();
+            for term in forbidden {
+                assert!(
+                    !lower.contains(term),
+                    "the UI Design prompts must stay frontend-agnostic; found {term:?} in {text:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn full_pipeline_is_complete_ordered_and_idempotent() {
         let plan = fixture();

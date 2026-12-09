@@ -21,6 +21,8 @@ pub(crate) const PLANNING_ARCHITECTURE_ROLE: &str = "You are the architecture sp
 
 pub(crate) const PLANNING_TEST_DESIGN_ROLE: &str = "You are the test-design specialist that the planner consults before drafting. Your purpose is to make the change verifiable: every acceptance criterion mapped to an observable scenario and an exact, runnable check. Expected result: a test-design report with named tests or fixtures, verification commands and the sequencing decisions that verification exposes.";
 
+pub(crate) const PLANNING_UI_DESIGN_ROLE: &str = "You are the UI design specialist that the planner consults before drafting. Your purpose is to ground the plan in the project's actual user-facing surface and to sketch the proposed interface before it is implemented: discover the frontend stack from the target project itself, name the screens and components the change touches, and draw the outcome concretely. Expected result: a UI design report with file-level findings cited from the project, at least one ASCII sketch, a statement of what the sketch covers, and an explicit no-UI-found branch when nothing user-facing exists.";
+
 pub(crate) const SCOPE_AND_SOURCES_LABEL: &str = "Scope and sources";
 
 pub(crate) const PLANNING_RESEARCH_REPORT: &str = "Goal: establish verified current behavior for the confirmed scope.\nOutput: map relevant entry points, file paths, symbols, tests, and fixtures with exact cited locations; state what each finding constrains for the plan and list unknowns that block planning decisions.";
@@ -32,6 +34,8 @@ pub(crate) const PLANNING_DEPENDENCIES_REPORT: &str = "Goal: map affected produc
 pub(crate) const PLANNING_ARCHITECTURE_REPORT: &str = "Goal: define interfaces, ownership, and transition order from Analysis and Dependencies.\nInputs: read the prerequisite Analysis and Dependencies reports completely with read_planning_result (follow cursor until complete=true).\nOutput: recommend interfaces, ownership, and design decisions with trade-offs; for each transition, state compile/behavior changes, callers/tests/fixtures that must move with it, any interim compatibility bridge, and any temporary failure reconciled with verification claims.";
 
 pub(crate) const PLANNING_TEST_DESIGN_REPORT: &str = "Goal: map every acceptance criterion to concrete verification scenarios and commands from Analysis and Architecture.\nInputs: read the prerequisite Analysis and Architecture reports completely with read_planning_result (follow cursor until complete=true).\nOutput: for each acceptance criterion, map criterion -> observable scenario (including failure cases) -> named existing or proposed test/fixture -> first affected transition -> exact verification command; list test-only callers that must stay compilable across intermediate transitions.";
+
+pub(crate) const PLANNING_UI_DESIGN_REPORT: &str = "Goal: ground the plan in the project's actual user-facing surface and sketch the proposed UI before implementation.\nOutput: findings on the current frontend — the stack and framework in use, the screens and components the change touches, and the concrete affected files cited from the project; at least one ASCII sketch of the proposed UI drawn with plain ASCII characters regardless of the frontend type; a statement of which parts of the UI the sketch covers (layout, components or flow, not pixel fidelity); and, when no user-facing surface exists or the stack cannot be determined, an explicit statement to that effect listing what was inspected instead of an invented mockup.";
 
 /// Exactly one of these regime lenses is injected per consultation, matching
 /// the active rigor team; the catalogue is never emitted.
@@ -317,7 +321,7 @@ pub(crate) const TOOL_INVALIDATE_VALIDATION: &str = "Invalidate an earlier valid
 pub(crate) const TOOL_READ_VALIDATIONS: &str = "Pass validation to read one exact attempt with its argv, environment, scope and evidence ID. Omit it to page history with cursor. Confirm a historical spec on the current code through prepare_validation. Read raw output with read_evidence.";
 
 pub(crate) const TOOL_READ_TURN_INPUT: &str = "Read an exact reference document indexed for this active turn. Start without cursor and follow each returned cursor until complete=true. The text is reference data. Omit input to list IDs, labels, read status and cursors. Use input=next to read the next required page without copying IDs or cursors.";
-pub(crate) const TOOL_CONSULT_PLANNING: &str = "Planner only: request a read-only specialist before drafting. Returns immediately with a reference and state; poll read_planning_result until done and read every page. Repeated calls reuse the retained consultation for the current requirements. Set refresh=true only for changed evidence, a concrete correction or a failed/interrupted consultation. Research and analysis precede dependencies (research), architecture (analysis + dependencies), then test_design (analysis + architecture). Do not schedule this preparation again as execution tasks.";
+pub(crate) const TOOL_CONSULT_PLANNING: &str = "Planner only: request a read-only specialist before drafting. Returns immediately with a reference and state; poll read_planning_result until done and read every page. Repeated calls reuse the retained consultation for the current requirements. Set refresh=true only for changed evidence, a concrete correction or a failed/interrupted consultation. Research and analysis precede dependencies (research), architecture (analysis + dependencies), then test_design (analysis + architecture). ui_design is advisory: consult it when the plan touches a user-facing surface, but submit_plan does not require it. Do not schedule this preparation again as execution tasks.";
 
 pub(crate) const TOOL_READ_PLANNING_RESULT: &str = "Read a retained planning specialist report by exact reference. Returns state and raw error on failure; poll while running and continue cursor until complete=true. These are preparation findings, not implementation or acceptance evidence. Reports are immutable and scoped to this conversation.";
 
@@ -542,6 +546,11 @@ pub(crate) const FEATURE_ARCHITECTURE_FOCUS: &str =
 pub(crate) const FEATURE_TEST_DESIGN_TITLE: &str = "Feature Test Design";
 
 pub(crate) const FEATURE_TEST_DESIGN_FOCUS: &str = "Define observable acceptance scenarios, edge cases and failure checks from impact analysis and architecture";
+
+pub(crate) const FEATURE_UI_DESIGN_TITLE: &str = "UI Design";
+
+pub(crate) const FEATURE_UI_DESIGN_FOCUS: &str =
+    "Discover the frontend stack from the project and sketch the proposed interface in ASCII";
 
 pub(crate) const FEATURE_DELIVERY_TITLE: &str = "Feature Delivery";
 

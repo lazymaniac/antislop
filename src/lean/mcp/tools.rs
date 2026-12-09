@@ -411,7 +411,7 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
         ),
         "consult_planning" => (
             prompts::TOOL_CONSULT_PLANNING.into(),
-            json!({"kind":{"enum":["research","analysis","dependencies","architecture","test_design"]},"question":{"type":"string"},"refresh":{"type":"boolean"}}),
+            json!({"kind":{"enum":["research","analysis","dependencies","architecture","test_design","ui_design"]},"question":{"type":"string"},"refresh":{"type":"boolean"}}),
             vec!["turn", "kind", "question"],
         ),
         "read_turn_input" => (
