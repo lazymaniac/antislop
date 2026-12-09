@@ -45,6 +45,7 @@ fn role_tools(role: &str) -> Vec<&'static str> {
             "preview_plan_revision",
             "read_dependency_result",
             "read_planning_result",
+            "consult_planning",
             "read_plan_context",
             "read_audit",
             TOOL,
@@ -98,7 +99,11 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
     // get the tool; the session capability flag covers every role.
     names.retain(|name| *name != "get_images" || state.images);
     if role.starts_with("planning-") || role == "planner" {
-        names.retain(|name| *name != "read_planning_result" || state.planning_reports);
+        // Both the on-demand consultation and its reader appear only when
+        // planning reports are available to the turn.
+        names.retain(|name| {
+            !matches!(*name, "read_planning_result" | "consult_planning") || state.planning_reports
+        });
     }
     if role == "auditor" {
         // The plan tools are refused in the runtime without a bound plan, and
