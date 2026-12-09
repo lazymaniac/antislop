@@ -14,6 +14,9 @@ pub(super) struct PlannerPrompt<'a> {
     /// The approved tasks of the plan that ran, which a new plan may keep.
     pub(super) keepable: Option<&'a str>,
     pub(super) scope_context: Option<&'a str>,
+    /// Single-agent policy: no on-demand consultation can run beside the
+    /// planner there, so the blocking mockup-decision loop never applies.
+    pub(super) single_agent: bool,
 }
 
 /// Resumed turns use the same planning rules and the current confirmed scope.
@@ -47,6 +50,15 @@ pub(super) fn planner_prompt_text(context: PlannerPrompt<'_>, inputs: &mut TurnI
         }
     }
     prompt.push_str(&format_messages(context.asked, inputs));
+    // Specialist consultations run before the planner whenever the effective
+    // rigor uses them (the default team is `feature`), so the blocking
+    // mockup-decision guidance follows that same condition. Single-agent mode
+    // never collects or consults the ui_design specialist (an on-demand
+    // consult is refused there), so its planner does not see the loop.
+    let consultations = !context.single_agent
+        && context
+            .team_guidance
+            .is_none_or(|guidance| guidance.team.planning_consultations());
     if let Some(guidance) = context.team_guidance {
         guidance.write_guidance_section(&mut prompt);
         if guidance.team == tasks::Team::CodeReview {
@@ -78,6 +90,9 @@ pub(super) fn planner_prompt_text(context: PlannerPrompt<'_>, inputs: &mut TurnI
         prompt.push_str(
             &prompts::TEAM_NOTE.replace(prompts::TEAMS_PLACEHOLDER, &tasks::team_catalog()),
         );
+    }
+    if consultations {
+        prompt.push_str(prompts::PLANNER_MOCKUP_DECISION);
     }
     if let Some(contracts) = context.replaced {
         prompt.push_str(&format!(
@@ -118,6 +133,7 @@ mod tests {
                         replaced: None,
                         keepable: None,
                         scope_context: None,
+                        single_agent: false,
                     },
                     &mut TurnInputs::default(),
                 );
@@ -150,6 +166,7 @@ mod tests {
                 replaced: None,
                 keepable: None,
                 scope_context: None,
+                single_agent: false,
             },
             &mut TurnInputs::default(),
         );
@@ -185,6 +202,7 @@ mod tests {
                             "Approved storage work and retained checkpoints remain available.",
                         ),
                         scope_context: None,
+                        single_agent: false,
                     },
                     &mut TurnInputs::default(),
                 );
@@ -255,6 +273,7 @@ mod tests {
                 replaced: None,
                 keepable: None,
                 scope_context: None,
+                single_agent: false,
             },
             &mut TurnInputs::default(),
         );
@@ -283,6 +302,7 @@ mod tests {
                 replaced: None,
                 keepable: None,
                 scope_context: None,
+                single_agent: false,
             },
             &mut TurnInputs::default(),
         );
@@ -312,6 +332,7 @@ mod tests {
                 replaced: None,
                 keepable: None,
                 scope_context: None,
+                single_agent: false,
             },
             &mut TurnInputs::default(),
         );
@@ -326,6 +347,110 @@ mod tests {
     }
 
     #[test]
+    fn the_mockup_decision_guidance_is_blocking_generic_and_frontends_agnostic() {
+        // Every rigor that consults planning specialists shows the loop; the
+        // default (no team selected yet) resolves to `feature`, so it shows
+        // too. Small change sketches the plan alone and never sees a sketch.
+        for team in [
+            None,
+            Some(tasks::Team::Feature),
+            Some(tasks::Team::CodeReview),
+        ] {
+            let guidance = team.map(|team| TeamGuidance {
+                team,
+                origin: crate::lean::store::TeamOrigin::User,
+                reason: "Keep selected rigor".into(),
+            });
+            let prompt = planner_prompt_text(
+                PlannerPrompt {
+                    project: Path::new("project"),
+                    requirements: "Redesign the settings surface",
+                    team_guidance: guidance.as_ref(),
+                    asked: &[],
+                    replaced: None,
+                    keepable: None,
+                    scope_context: None,
+                    single_agent: false,
+                },
+                &mut TurnInputs::default(),
+            );
+            assert!(
+                prompt.contains(prompts::PLANNER_MOCKUP_DECISION),
+                "{team:?}"
+            );
+        }
+        let small_change = TeamGuidance {
+            team: tasks::Team::SmallChange,
+            origin: crate::lean::store::TeamOrigin::User,
+            reason: "Keep selected rigor".into(),
+        };
+        let prompt = planner_prompt_text(
+            PlannerPrompt {
+                project: Path::new("project"),
+                requirements: "Redesign the settings surface",
+                team_guidance: Some(&small_change),
+                asked: &[],
+                replaced: None,
+                keepable: None,
+                scope_context: None,
+                single_agent: false,
+            },
+            &mut TurnInputs::default(),
+        );
+        assert!(!prompt.contains(prompts::PLANNER_MOCKUP_DECISION));
+
+        // Single-agent mode never runs the on-demand ui_design consult, so a
+        // single-agent planner is not instructed to consult it even under a
+        // consultation rigor.
+        let feature = TeamGuidance {
+            team: tasks::Team::Feature,
+            origin: crate::lean::store::TeamOrigin::User,
+            reason: "Keep selected rigor".into(),
+        };
+        let prompt = planner_prompt_text(
+            PlannerPrompt {
+                project: Path::new("project"),
+                requirements: "Redesign the settings surface",
+                team_guidance: Some(&feature),
+                asked: &[],
+                replaced: None,
+                keepable: None,
+                scope_context: None,
+                single_agent: true,
+            },
+            &mut TurnInputs::default(),
+        );
+        assert!(!prompt.contains(prompts::PLANNER_MOCKUP_DECISION));
+
+        // The guidance carries the whole loop: sketch to ask_user, wait before
+        // submit_plan, accept proceeds, revise re-consults with feedback and a
+        // fresh ask, no-sketch reports are never asked about, and no round
+        // budget exists.
+        let guidance = prompts::PLANNER_MOCKUP_DECISION;
+        assert!(guidance.contains("ask_user"));
+        assert!(guidance.contains("submit_plan"));
+        assert!(guidance.contains("unanswered"));
+        assert!(guidance.contains("accept answer lets you proceed to submit_plan"));
+        assert!(guidance.contains("consult_planning"));
+        assert!(guidance.contains("ui_design"));
+        assert!(guidance.contains("refresh true"));
+        assert!(guidance.contains("ask the user again"));
+        assert!(guidance.contains("revise rounds are never limited"));
+        assert!(guidance.contains("no sketch"));
+        assert!(guidance.contains("do not ask"));
+        // Genericity: no runtime, repository or framework names anywhere.
+        for forbidden in [
+            "antislop", "src/", ".rs", "React", "Vue", "Svelte", "Angular", "SwiftUI", "Flutter",
+            "WPF", "Tkinter",
+        ] {
+            assert!(
+                !guidance.contains(forbidden),
+                "{forbidden} leaked into the guidance"
+            );
+        }
+    }
+
+    #[test]
     fn session_phase_emits_one_block_and_keeps_the_read_sources_sentence() {
         for scope_context in [None, Some("Original request document text.")] {
             let prompt = planner_prompt_text(
@@ -337,6 +462,7 @@ mod tests {
                     replaced: None,
                     keepable: None,
                     scope_context,
+                    single_agent: false,
                 },
                 &mut TurnInputs::default(),
             );

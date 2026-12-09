@@ -4,11 +4,33 @@ use super::turn_inputs::ReadFor;
 use super::*;
 use crate::lean::prompts;
 
+/// The forced preparation kinds: the five consultations gated by
+/// `require_planning_inputs` and collected wave-by-wave by
+/// `collect_planning_reports`. Advisory kinds are deliberately absent.
 fn planning_kinds() -> impl Iterator<Item = WorkKind> {
     tasks::FEATURE_SPECIALISTS
         .iter()
         .filter(|agent| agent.kind != WorkKind::Delivery)
+        .filter(|agent| !tasks::ADVISORY_PLANNING_KINDS.contains(&agent.kind))
         .map(|agent| agent.kind)
+}
+
+/// The kinds `consult_planning` accepts: the forced five plus the advisory
+/// kinds the planner may consult at its discretion.
+fn consultable_kinds() -> impl Iterator<Item = WorkKind> {
+    planning_kinds().chain(tasks::ADVISORY_PLANNING_KINDS.iter().copied())
+}
+
+/// Rejection message for unsupported kinds, generated from the consultable
+/// set so the schema and the runtime cannot drift apart.
+fn consultable_kinds_error() -> String {
+    let names: Vec<String> = consultable_kinds()
+        .map(|kind| tasks::work_kind_name(kind).to_owned())
+        .collect();
+    let (last, rest) = names
+        .split_last()
+        .expect("consultable kinds are never empty");
+    format!("kind: expected {} or {}", rest.join(", "), last)
 }
 
 struct Consultation<'a> {
@@ -25,6 +47,8 @@ fn prerequisites(kind: WorkKind) -> &'static [WorkKind] {
         WorkKind::Dependencies => &[WorkKind::Research],
         WorkKind::Architecture => &[WorkKind::Analysis, WorkKind::Dependencies],
         WorkKind::TestDesign => &[WorkKind::Analysis, WorkKind::Architecture],
+        // Advisory: UI design can run at any time, before any other report.
+        WorkKind::UiDesign => &[],
         _ => &[],
     }
 }
@@ -36,6 +60,7 @@ fn report_requirements(kind: WorkKind) -> Result<&'static str> {
         WorkKind::Dependencies => prompts::PLANNING_DEPENDENCIES_REPORT,
         WorkKind::Architecture => prompts::PLANNING_ARCHITECTURE_REPORT,
         WorkKind::TestDesign => prompts::PLANNING_TEST_DESIGN_REPORT,
+        WorkKind::UiDesign => prompts::PLANNING_UI_DESIGN_REPORT,
         _ => {
             return Err(Error::Invalid(
                 "unsupported planning consultation kind".into(),
@@ -196,7 +221,7 @@ impl Core {
         )?;
         require(
             !self.config_snapshot().policy.single_agent,
-            "the runtime collects planning reports before starting the planner in single-agent mode",
+            "the runtime collects planning reports before starting the planner in single-agent mode; an on-demand consultation cannot run beside the planner there, so draft the plan from the collected reports and put design questions to the user directly",
         )?;
         require(
             self.store.team(conversation)?.planning_consultations(),
@@ -346,8 +371,8 @@ impl Core {
     ) -> Result<Value> {
         let kind: WorkKind = serde_json::from_value(args["kind"].clone())?;
         require(
-            planning_kinds().any(|candidate| candidate == kind),
-            "kind: expected research, analysis, dependencies, architecture or test_design",
+            consultable_kinds().any(|candidate| candidate == kind),
+            &consultable_kinds_error(),
         )?;
         let question = if serial.is_some() {
             None
@@ -757,6 +782,40 @@ mod tests {
                 "{name}"
             );
         }
+        // UI Design is advisory: after the split this loop covers the forced
+        // five only, while the consultable set additionally accepts UiDesign.
+        assert_eq!(
+            planning_kinds().count(),
+            5,
+            "the forced set stays at five kinds"
+        );
+        assert!(consultable_kinds().any(|kind| kind == WorkKind::UiDesign));
+        let mut inputs = turn_inputs::TurnInputs::embedded();
+        let prompt = consultation_prompt(
+            &mut inputs,
+            WorkKind::UiDesign,
+            tasks::Team::Feature,
+            "Preserve drafts",
+            "",
+            None,
+            &[],
+        )
+        .unwrap();
+        assert!(prompt.contains("Goal:"), "{prompt}");
+        assert!(prompt.contains("Output:"), "{prompt}");
+        assert!(
+            prompt.contains(prompts::PLANNING_UI_DESIGN_REPORT),
+            "{prompt}"
+        );
+        assert!(
+            !prompt.contains("prerequisite") && !prompt.contains("Prerequisite"),
+            "UI design has no prerequisites: {prompt}"
+        );
+        assert_eq!(prompt.matches("Regime focus:").count(), 1, "UI design");
+        assert!(
+            prompt.contains(prompts::REGIME_LENS_CODE_CHANGE),
+            "UI design"
+        );
         // P10-P12 require the prerequisite reports read to completion.
         for (kind, expected) in [
             (WorkKind::Dependencies, "Research"),
@@ -950,6 +1009,62 @@ mod tests {
                 index.len()
             );
         }
+    }
+
+    /// Regression for the single-agent deadlock: the planner holds the only
+    /// serial execution slot, so a specialist CLI must never start beside it.
+    /// An on-demand ui_design consult under `policy.single_agent` is refused
+    /// immediately with actionable guidance instead of hanging the daemon.
+    #[test]
+    fn single_agent_refuses_on_demand_consults_with_an_actionable_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = crate::config::Config::from_toml(
+            &include_str!("../../../examples/antislop.toml")
+                .replace("single_agent = false", "single_agent = true"),
+        )
+        .unwrap();
+        let core = crate::lean::Core::open(&directory.path().join("state"), config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(directory.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        core.store.db().execute(
+            "UPDATE session_workflow SET phase='planning', summary='Redesign the settings surface' WHERE conversation_id=?1",
+            [&conversation],
+        ).unwrap();
+        let turn = core
+            .store
+            .start_turn(&conversation, PLANNER, "fixture", 0, None)
+            .unwrap();
+        // Both a forced kind and the advisory ui_design kind are refused with
+        // the same clear error; nothing is scheduled and no CLI starts, so
+        // the planner turn cannot stall behind the one serial execution slot.
+        for kind in ["research", "ui_design"] {
+            let error = core
+                .agent_tool(
+                    &conversation,
+                    PLANNER,
+                    &turn.id,
+                    "consult_planning",
+                    &json!({"kind": kind, "question": "Sketch the settings surface"}),
+                )
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("collects planning reports before starting the planner"),
+                "{error}"
+            );
+            assert!(error.contains("draft the plan"), "{error}");
+        }
+        assert!(
+            core.store
+                .events_since(&conversation, 0, 100)
+                .unwrap()
+                .iter()
+                .all(|event| event.kind != "planning_consultation"),
+            "no consultation may be scheduled in single-agent mode"
+        );
     }
 
     #[test]
@@ -1264,6 +1379,250 @@ mod tests {
             core.require_planning_inputs(&conversation, &turn.id)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn ui_design_report_contract_covers_findings_sketch_coverage_and_no_ui() {
+        let report = report_requirements(WorkKind::UiDesign).unwrap();
+        assert!(report.starts_with("Goal:"), "{report}");
+        // (a) findings on the current frontend, with files cited from the project.
+        assert!(report.contains("stack and framework"), "{report}");
+        assert!(report.contains("screens and components"), "{report}");
+        assert!(
+            report.contains("concrete affected files cited from the project"),
+            "{report}"
+        );
+        // (b) at least one ASCII sketch, always ASCII regardless of frontend type.
+        assert!(report.contains("at least one ASCII sketch"), "{report}");
+        assert!(
+            report.contains("plain ASCII characters regardless of the frontend type"),
+            "{report}"
+        );
+        // (c) the sketch-coverage statement: layout/components/flow, not pixels.
+        assert!(report.contains("the sketch covers"), "{report}");
+        assert!(
+            report.contains("layout, components or flow, not pixel fidelity"),
+            "{report}"
+        );
+        // (d) the explicit no-UI-found branch lists what was inspected.
+        assert!(report.contains("no user-facing surface exists"), "{report}");
+        assert!(
+            report.contains("listing what was inspected instead of an invented mockup"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn consult_planning_accepts_advisory_ui_design_kind() {
+        let (_dir, core, conversation) = super::super::tests::core();
+        core.store
+            .db()
+            .execute(
+                "UPDATE session_workflow SET phase='planning', summary='Preserve drafts' WHERE conversation_id=?1",
+                [&conversation],
+            )
+            .unwrap();
+        let turn = core
+            .store
+            .start_turn(&conversation, PLANNER, "fixture", 0, None)
+            .unwrap();
+        // A finished advisory consultation is cached exactly like a forced one.
+        let basis = core.planning_basis(&conversation).unwrap();
+        let reference = format!("planning:{}", crate::id());
+        let role = format!(
+            "planning-ui_design:{}",
+            reference.trim_start_matches("planning:")
+        );
+        let request =
+            json!({"reference":reference,"role":role,"kind":"ui_design","basis":basis,"inputs":[]});
+        core.store
+            .append_event(&conversation, None, None, "planning_consultation", &request)
+            .unwrap();
+        let report_turn = core
+            .store
+            .start_turn(&conversation, &role, "fixture", 0, None)
+            .unwrap();
+        core.store
+            .append_event(
+                &conversation,
+                Some(&report_turn.id),
+                None,
+                "agent_final",
+                &json!({"text":"UI design findings and an ASCII sketch."}),
+            )
+            .unwrap();
+        core.store
+            .finish_turn(&report_turn.id, TurnStatus::Done, None)
+            .unwrap();
+        let result = core
+            .agent_tool(
+                &conversation,
+                PLANNER,
+                &turn.id,
+                "consult_planning",
+                &json!({"kind":"ui_design","question":"Sketch the settings surface"}),
+            )
+            .unwrap();
+        assert_eq!(result["reference"], reference);
+        assert_eq!(result["state"], "done");
+        assert!(result["report"].as_str().unwrap().contains("ASCII sketch"));
+        // The rejection for genuinely unsupported kinds is generated from the
+        // consultable set and names the advisory kind.
+        let error = core
+            .agent_tool(
+                &conversation,
+                PLANNER,
+                &turn.id,
+                "consult_planning",
+                &json!({"kind":"writing","question":"Which wording ships?"}),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("ui_design") && error.contains("test_design"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn on_demand_ui_design_consult_records_its_kind_and_role_in_the_event_log() {
+        // A provider binary that cannot exist: the specialist turn must fail
+        // at launch instead of spawning a real agent, while the consultation
+        // event written by the request path stays assertable.
+        let toml = include_str!("../../../examples/antislop.toml")
+            .replace(
+                "binary = \"agy\"",
+                "binary = \"/nonexistent/antislop-test-agy\"",
+            )
+            .replace(
+                "binary = \"codex\"",
+                "binary = \"/nonexistent/antislop-test-codex\"",
+            );
+        let config = crate::config::Config::from_toml(&toml).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(directory.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        core.store
+            .db()
+            .execute(
+                "UPDATE session_workflow SET phase='planning', summary='Sketch the settings surface' WHERE conversation_id=?1",
+                [&conversation],
+            )
+            .unwrap();
+        let turn = core
+            .store
+            .start_turn(&conversation, PLANNER, "fixture", 0, None)
+            .unwrap();
+        // No cached consultation: this is the real on-demand request path.
+        let result = core
+            .agent_tool(
+                &conversation,
+                PLANNER,
+                &turn.id,
+                "consult_planning",
+                &json!({"kind":"ui_design","question":"Sketch the settings surface"}),
+            )
+            .unwrap();
+        // Release the specialist worker promptly; its launch failure only
+        // closes the consultation and never changes the recorded request.
+        core.cancel_operations();
+        assert_eq!(result["state"], "running");
+        let reference = result["reference"].as_str().unwrap().to_owned();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let events = loop {
+            let events = core.store.events_since(&conversation, 0, 100).unwrap();
+            let settled = events.iter().any(|event| {
+                event.kind == "planning_consultation_failed"
+                    && event.payload["reference"].as_str() == Some(reference.as_str())
+            });
+            if settled || std::time::Instant::now() >= deadline {
+                break events;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let consultation = events
+            .iter()
+            .find(|event| {
+                event.kind == "planning_consultation"
+                    && event.payload["reference"].as_str() == Some(reference.as_str())
+            })
+            .expect("the on-demand consult recorded its planning_consultation event");
+        // The history carries the advisory kind and the specialist role string
+        // exactly as every other surface reads them.
+        assert_eq!(consultation.payload["kind"], json!("ui_design"));
+        assert_eq!(
+            consultation.payload["role"],
+            json!(format!(
+                "planning-ui_design:{}",
+                reference.trim_start_matches("planning:")
+            ))
+        );
+        assert_eq!(consultation.payload["inputs"], json!([]));
+        // The failed launch is reported through the same history the planner
+        // reads, and never as a completed ui_design report.
+        let failed = events.iter().any(|event| {
+            event.kind == "planning_consultation_failed"
+                && event.payload["reference"].as_str() == Some(reference.as_str())
+        });
+        assert!(
+            failed,
+            "the worker must close the consultation before the deadline; events: {events:?}"
+        );
+    }
+
+    #[test]
+    fn submit_plan_succeeds_without_ui_design_consult() {
+        let (_dir, core, conversation) = super::super::tests::core();
+        core.store
+            .db()
+            .execute(
+                "UPDATE session_workflow SET phase='planning', summary='Preserve drafts' WHERE conversation_id=?1",
+                [&conversation],
+            )
+            .unwrap();
+        let turn = core
+            .store
+            .start_turn(&conversation, PLANNER, "fixture", 0, None)
+            .unwrap();
+        let _requests = prepared(&core, &conversation);
+        core.require_planning_inputs(&conversation, &turn.id)
+            .unwrap();
+        let submitted = core
+            .agent_tool(
+                &conversation,
+                PLANNER,
+                &turn.id,
+                "submit_plan",
+                &json!({
+                    "document": "# Preserve drafts\nInspect and report findings without touching code.",
+                    "tasks": [{
+                        "id": "inspect",
+                        "title": "Inspect",
+                        "goal": "Report findings from the established preparation reports.",
+                        "kind": "analysis",
+                        "change_kind": "none",
+                        "depends_on": [],
+                        "acceptance_criteria": [{"id":"C1","text":"Findings are supported"}]
+                    }]
+                }),
+            )
+            .expect("the forced five consultations are enough; ui_design stays advisory");
+        assert_eq!(submitted["recorded"], true);
+        // No ui_design consultation was ever scheduled.
+        let kinds: Vec<String> = core
+            .store
+            .events_since(&conversation, 0, 100)
+            .unwrap()
+            .iter()
+            .filter(|event| event.kind == "planning_consultation")
+            .map(|event| event.payload["kind"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(kinds.len(), 5);
+        assert!(!kinds.iter().any(|kind| kind == "ui_design"));
     }
 
     #[test]

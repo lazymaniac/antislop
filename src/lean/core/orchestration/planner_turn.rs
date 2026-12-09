@@ -341,6 +341,7 @@ fn planner_assignment(
             replaced: context.replaced.as_deref(),
             keepable: context.keepable.as_deref(),
             scope_context: context.scope_context.as_deref(),
+            single_agent: context.config.policy.single_agent,
         },
         inputs,
     );
@@ -672,6 +673,394 @@ mod tests {
             )
             .unwrap();
         assert!(core.planner_owns_turn(&id, reply.seq).unwrap());
+        // A pending mockup decision survives a restart: the reopened runtime
+        // still shows it as the open decision of this conversation.
+        let mockup_turn = core
+            .store
+            .start_turn(&id, PLANNER, "codex", reply.seq, None)
+            .unwrap();
+        let asked = core
+            .agent_tool(
+                &id,
+                PLANNER,
+                &mockup_turn.id,
+                "ask_user",
+                &json!({
+                    "context": "The UI design sketch:\n+--------------------+\n|  Settings          |\n|  [ Save ] [ Close ] |\n+--------------------+",
+                    "question": "Accept this layout, or revise it?",
+                    "options": ["Accept", "Revise"],
+                }),
+            )
+            .unwrap();
+        let answer = serde_json::to_string(&asked["result"]).unwrap();
+        core.handle_planner_answer(&context, &answer, &AtomicBool::new(false))
+            .unwrap();
+        drop(core);
+        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let restored = Core::open(&dir.path().join("state"), config).unwrap();
+        let pending = restored
+            .store
+            .open_user_decision(&id)
+            .unwrap()
+            .flatten()
+            .expect("the mockup decision is still unanswered after the restart");
+        assert!(pending.id.starts_with(PLANNER_DECISION_PREFIX));
+    }
+
+    #[test]
+    fn planner_blocks_on_mockup_decision_until_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let id = core
+            .store
+            .create_conversation(dir.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        let request = core
+            .store
+            .add_message(&id, "user", "Redesign the settings screen")
+            .unwrap();
+        core.store
+            .interview_summary(&id, "Redesign the settings screen", request.seq)
+            .unwrap();
+        core.store.confirm_scope_for_test(&id);
+        let context = core.planner_turn_context(&id, request.seq).unwrap();
+        let turn = core
+            .store
+            .start_turn(&id, PLANNER, "fixture", request.seq, None)
+            .unwrap();
+        // The planner presents the specialist's sketch and waits for the user.
+        let asked = core
+            .agent_tool(
+                &id,
+                PLANNER,
+                &turn.id,
+                "ask_user",
+                &json!({
+                    "context": "The UI design sketch:\n+--------------------+\n|  Settings          |\n|  [ Save ] [ Close ] |\n+--------------------+",
+                    "question": "Accept this layout, or revise it?",
+                    "options": ["Accept", "Revise"],
+                }),
+            )
+            .unwrap();
+        let answer = serde_json::to_string(&asked["result"]).unwrap();
+        core.handle_planner_answer(&context, &answer, &AtomicBool::new(false))
+            .unwrap();
+        let decision = core
+            .store
+            .open_user_decision(&id)
+            .unwrap()
+            .flatten()
+            .unwrap();
+        assert!(decision.id.starts_with(PLANNER_DECISION_PREFIX));
+        // While the decision is open the plan cannot proceed.
+        let submission = json!({
+            "document": "# Settings screen\nOne contained task.",
+            "team": "small-change",
+            "team_reason": "Single contained UI change.",
+            "tasks": [{
+                "id": "restyle",
+                "title": "Restyle the settings screen",
+                "goal": "Apply the accepted layout to the settings screen.",
+                "kind": "implementation",
+                "change_kind": "code",
+                "depends_on": [],
+                "acceptance_criteria": [{"id":"C1","text":"The settings screen renders the accepted layout"}]
+            }]
+        });
+        let error = core
+            .agent_tool(&id, PLANNER, &turn.id, "submit_plan", &submission)
+            .unwrap_err();
+        assert!(error.to_string().contains("user's answer"), "{error}");
+        // The user accepts: the plan is unblocked and the submission lands.
+        core.store
+            .add_message(
+                &id,
+                "user",
+                &format!("Interview answer ({})\nAnswer: Accept", decision.id),
+            )
+            .unwrap();
+        assert!(
+            matches!(core.store.open_user_decision(&id).unwrap(), Some(None)),
+            "the accept answer closes the decision"
+        );
+        // The next planner turn proceeds: the accept answer unblocks submit_plan.
+        core.store
+            .finish_turn(&turn.id, TurnStatus::Done, None)
+            .unwrap();
+        let resumed = core
+            .store
+            .start_turn(&id, PLANNER, "fixture", request.seq, None)
+            .unwrap();
+        let submitted = core
+            .agent_tool(&id, PLANNER, &resumed.id, "submit_plan", &submission)
+            .expect("the accept answer unblocks submit_plan");
+        assert_eq!(submitted["recorded"], true);
+    }
+
+    /// The decision gate fails open for everything except the planner's own
+    /// still-current question: a decision another author raised, and a
+    /// planner question the user has moved on from, never wedge the plan.
+    #[test]
+    fn submit_plan_ignores_foreign_and_superseded_open_decisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let id = core
+            .store
+            .create_conversation(dir.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        let request = core
+            .store
+            .add_message(&id, "user", "Redesign the settings screen")
+            .unwrap();
+        core.store
+            .interview_summary(&id, "Redesign the settings screen", request.seq)
+            .unwrap();
+        core.store.confirm_scope_for_test(&id);
+        let context = core.planner_turn_context(&id, request.seq).unwrap();
+        let submission = json!({
+            "document": "# Settings screen\nOne contained task.",
+            "team": "small-change",
+            "team_reason": "Single contained UI change.",
+            "tasks": [{
+                "id": "restyle",
+                "title": "Restyle the settings screen",
+                "goal": "Apply the accepted layout to the settings screen.",
+                "kind": "implementation",
+                "change_kind": "code",
+                "depends_on": [],
+                "acceptance_criteria": [{"id":"C1","text":"The settings screen renders the accepted layout"}]
+            }]
+        });
+        // An open decision raised by another author is not the planner's to
+        // wait on: the submission proceeds.
+        let first = core
+            .store
+            .start_turn(&id, PLANNER, "fixture", request.seq, None)
+            .unwrap();
+        core.store
+            .ask_user_decision(
+                &id,
+                &crate::lean::interview::Question {
+                    id: "orchestrator-question-1".to_owned(),
+                    context: "Which backend should serve the settings?".to_owned(),
+                    question: "Which backend?".to_owned(),
+                    options: vec![
+                        crate::lean::interview::Choice {
+                            label: "Local".to_owned(),
+                            description: String::new(),
+                        },
+                        crate::lean::interview::Choice {
+                            label: "Remote".to_owned(),
+                            description: String::new(),
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+        core.agent_tool(&id, PLANNER, &first.id, "submit_plan", &submission)
+            .expect("a foreign open decision does not block the plan");
+        // The planner's own open question blocks the plan...
+        let asking = core
+            .store
+            .start_turn(&id, PLANNER, "fixture", request.seq, None)
+            .unwrap();
+        let asked = core
+            .agent_tool(
+                &id,
+                PLANNER,
+                &asking.id,
+                "ask_user",
+                &json!({
+                    "context": "The UI design sketch:\n+--------------------+\n|  Settings          |\n+--------------------+",
+                    "question": "Accept this layout, or revise it?",
+                    "options": ["Accept", "Revise"],
+                }),
+            )
+            .unwrap();
+        let answer = serde_json::to_string(&asked["result"]).unwrap();
+        core.handle_planner_answer(&context, &answer, &AtomicBool::new(false))
+            .unwrap();
+        let error = core
+            .agent_tool(&id, PLANNER, &asking.id, "submit_plan", &submission)
+            .unwrap_err();
+        assert!(error.to_string().contains("user's answer"), "{error}");
+        // ...until a newer user message shows the user moved on without
+        // answering it.
+        core.store
+            .add_message(&id, "user", "skip the mockup and go ahead")
+            .unwrap();
+        let resumed = core
+            .store
+            .start_turn(&id, PLANNER, "fixture", request.seq, None)
+            .unwrap();
+        core.agent_tool(&id, PLANNER, &resumed.id, "submit_plan", &submission)
+            .expect("the user's newer message supersedes the stale question");
+    }
+
+    /// Waits for a background planning consultation to finish and returns
+    /// its finished report.
+    fn wait_for_consultation(
+        core: &Arc<Core>,
+        conversation: &str,
+        turn: &str,
+        reference: &str,
+    ) -> serde_json::Value {
+        for _ in 0..600 {
+            let result = core
+                .agent_tool(
+                    conversation,
+                    PLANNER,
+                    turn,
+                    "read_planning_result",
+                    &json!({"reference": reference}),
+                )
+                .unwrap();
+            match result["state"].as_str() {
+                Some("done") => return result,
+                Some("running") | None => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Some(other) => panic!("consultation ended as {other}: {result}"),
+            }
+        }
+        panic!("the consultation never finished");
+    }
+
+    #[test]
+    fn revise_answer_triggers_ui_design_reconsult() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = crate::lean::agent_tools::tests::fake_cli_core(&directory, false);
+        let id = core
+            .store
+            .create_conversation(directory.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        let request = core
+            .store
+            .add_message(&id, "user", "Redesign the settings surface")
+            .unwrap();
+        core.store
+            .interview_summary(&id, "Redesign the settings surface", request.seq)
+            .unwrap();
+        core.store.confirm_scope_for_test(&id);
+        let mut references: Vec<String> = Vec::new();
+        let mut upto = request.seq;
+        // Three revise rounds: every answer is accepted and every re-consult
+        // produces a fresh report; the loop has no retry budget.
+        for round in 1..=3u32 {
+            let context = core.planner_turn_context(&id, upto).unwrap();
+            let turn = core
+                .store
+                .start_turn(&id, PLANNER, "fixture", upto, None)
+                .unwrap();
+            let mut consult = json!({
+                "kind": "ui_design",
+                "question": if round == 1 {
+                    "Sketch the settings surface".to_owned()
+                } else {
+                    "Move the action bar to the top".to_owned()
+                },
+            });
+            if round > 1 {
+                consult["refresh"] = json!(true);
+            }
+            // The on-demand consult runs beside the planner outside
+            // single-agent mode: the tool returns a running reference and
+            // the fresh report follows once the specialist finishes.
+            let consulted = core
+                .agent_tool(&id, PLANNER, &turn.id, "consult_planning", &consult)
+                .unwrap();
+            assert_eq!(consulted["state"], "running", "{consulted}");
+            let reference = consulted["reference"].as_str().unwrap().to_owned();
+            let finished = wait_for_consultation(&core, &id, &turn.id, &reference);
+            assert_eq!(finished["state"], "done", "{finished}");
+            assert!(
+                !references.contains(&reference),
+                "every revise round must reconsult into a fresh report"
+            );
+            references.push(reference);
+            // The planner presents the sketch and waits for the user.
+            let asked = core
+                .agent_tool(
+                    &id,
+                    PLANNER,
+                    &turn.id,
+                    "ask_user",
+                    &json!({
+                        "context": "Sketch:\n+------------------+\n|  Settings        |\n|  [ Save ]        |\n+------------------+",
+                        "question": "Accept this layout, or revise it?",
+                        "options": ["Accept", "Revise"],
+                    }),
+                )
+                .unwrap();
+            let answer = serde_json::to_string(&asked["result"]).unwrap();
+            core.handle_planner_answer(&context, &answer, &AtomicBool::new(false))
+                .unwrap();
+            core.store
+                .finish_turn(&turn.id, TurnStatus::Done, None)
+                .unwrap();
+            let decision = core
+                .store
+                .open_user_decision(&id)
+                .unwrap()
+                .flatten()
+                .unwrap();
+            assert!(decision.id.starts_with(PLANNER_DECISION_PREFIX));
+            // The user asks for a revision and the answer reaches the
+            // planner's next prompt together with the loop guidance.
+            let reply = core
+                .store
+                .add_message(
+                    &id,
+                    "user",
+                    &format!(
+                        "Interview answer ({})\nAnswer: Revise — move the action bar to the top",
+                        decision.id
+                    ),
+                )
+                .unwrap();
+            upto = reply.seq;
+            let next = core.planner_turn_context(&id, upto).unwrap();
+            let prompt = planner_prompt(&next, &mut Default::default());
+            assert!(
+                prompt.contains("move the action bar to the top"),
+                "the revise answer must reach the planner"
+            );
+            assert!(prompt.contains(crate::lean::prompts::PLANNER_MOCKUP_DECISION));
+        }
+        assert_eq!(references.len(), 3, "all revise rounds were accepted");
+        // The freshest report is current; the earlier ones stay readable as
+        // historical results.
+        let read_turn = core
+            .store
+            .start_turn(&id, PLANNER, "fixture", upto, None)
+            .unwrap();
+        let latest = core
+            .agent_tool(
+                &id,
+                PLANNER,
+                &read_turn.id,
+                "read_planning_result",
+                &json!({"reference": references[2]}),
+            )
+            .unwrap();
+        assert_eq!(latest["state"], "done");
+        assert_eq!(latest["historical"], false);
+        let oldest = core
+            .agent_tool(
+                &id,
+                PLANNER,
+                &read_turn.id,
+                "read_planning_result",
+                &json!({"reference": references[0]}),
+            )
+            .unwrap();
+        assert_eq!(oldest["state"], "done");
+        assert_eq!(oldest["historical"], true);
     }
 
     #[test]

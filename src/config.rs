@@ -119,11 +119,25 @@ impl Config {
             role != RoleKind::Planner || work_kind == WorkKind::Planning,
             "planner role requires planning work",
         )?;
-        let route = self.routing.get(&work_kind).ok_or_else(|| {
-            Error::Invalid(
-                "no explicit route for requested work; provider fallback is forbidden".into(),
-            )
-        })?;
+        let route = match self.routing.get(&work_kind) {
+            Some(route) => route,
+            // Advisory kinds (e.g. ui_design) may have no routing table: an
+            // on-demand consult falls back to the research route's profiles so
+            // no config churn is required. See ADVISORY_PLANNING_KINDS.
+            None if crate::lean::tasks::ADVISORY_PLANNING_KINDS.contains(&work_kind) => {
+                self.routing.get(&WorkKind::Research).ok_or_else(|| {
+                    Error::Invalid(
+                        "no explicit route for requested work; provider fallback is forbidden"
+                            .into(),
+                    )
+                })?
+            }
+            None => {
+                return Err(Error::Invalid(
+                    "no explicit route for requested work; provider fallback is forbidden".into(),
+                ));
+            }
+        };
         Ok(if role == RoleKind::Reviewer {
             &route.reviewer
         } else {

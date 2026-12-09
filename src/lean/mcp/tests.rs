@@ -82,6 +82,40 @@ mod tests {
                 }
             }
         }
+        // The planner reaches on-demand consultation and its reader only when
+        // the turn has planning reports, mirroring the capability gate.
+        gateway.set_role("planner").unwrap();
+        for reports in [false, true] {
+            gateway.set_capability_inputs(reports, false).unwrap();
+            let (_, response) = post(
+                &gateway,
+                gateway.token(),
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            );
+            let listed: Vec<_> = response["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap())
+                .collect();
+            for name in ["consult_planning", "read_planning_result"] {
+                assert_eq!(listed.contains(&name), reports, "planner: {listed:?}");
+                let (_, response) = post(
+                    &gateway,
+                    gateway.token(),
+                    json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+                        "params":{"name":name,"arguments":{"turn":"current","kind":"research","question":"What does the current code show?"}}}),
+                );
+                let result = &response["result"];
+                let text = result["content"][0]["text"].as_str().unwrap();
+                if reports {
+                    assert!(text.contains("handled"), "planner: {name}: {response}");
+                } else {
+                    assert_eq!(result["isError"], true, "planner: {name}");
+                    assert!(text.contains("unavailable"), "{response}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -294,7 +328,7 @@ mod role_tests {
         assert!(merge["description"].as_str().unwrap().contains("session_action_result"));
         assert_eq!(
             allowed_tools("planner"),
-            vec!["submit_plan", "ask_user", "revise_plan", "preview_plan_revision", "read_dependency_result", "read_planning_result", "read_plan_context", "read_audit", "finish_turn", "get_images", "read_evidence", "current_turn", "read_task_contract", "inspect_plan_witness", "read_turn_input"]
+            vec!["submit_plan", "ask_user", "revise_plan", "preview_plan_revision", "read_dependency_result", "read_planning_result", "consult_planning", "read_plan_context", "read_audit", "finish_turn", "get_images", "read_evidence", "current_turn", "read_task_contract", "inspect_plan_witness", "read_turn_input"]
         );
         for reviewer in ["auditor", "plan-reviewer", "code-review:t1"] {
             let mut expected = if reviewer == "auditor" {
@@ -686,12 +720,20 @@ fn result_footer_matches_the_gateway_tool_scope() {
     assert!(gateway.tool_names().contains(&"finish_turn"));
     let draft_finish = scoped_tool_list(&State {
         role: "planner".into(),
+        planning_reports: true,
         ..State::default()
     });
     let finish = draft_finish.iter().find(|entry| entry["name"] == "finish_turn").unwrap();
     assert!(finish["inputSchema"]["properties"]["blocker"].is_object());
     assert!(finish["inputSchema"]["properties"]["resume_condition"].is_object());
-    assert!(!draft_finish.iter().any(|entry| entry["name"] == "consult_planning"));
+    // The planner reaches on-demand planning consultation through the same
+    // planning-reports capability that gates read_planning_result.
+    assert!(draft_finish.iter().any(|entry| entry["name"] == "consult_planning"));
+    let no_reports = scoped_tool_list(&State {
+        role: "planner".into(),
+        ..State::default()
+    });
+    assert!(!no_reports.iter().any(|entry| entry["name"] == "consult_planning"));
 }
 
 #[test]
@@ -788,6 +830,8 @@ fn every_allowed_tool_is_dispatchable_by_gateway() {
         ("comment-orchestrator", None, false, false, true, false, false),
         ("planner", None, false, false, false, false, false),
         ("planner", None, false, false, false, true, false),
+        ("planner", None, true, true, false, false, false),
+        ("planning-ui_design:fixture", None, true, true, false, false, false),
         ("planning-research:fixture", None, false, false, false, false, false),
         ("planning-research:fixture", None, true, true, false, false, false),
         ("auditor", None, false, false, false, false, false),

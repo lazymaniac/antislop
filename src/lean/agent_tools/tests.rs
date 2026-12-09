@@ -13,6 +13,48 @@ pub(in crate::lean) fn core() -> (tempfile::TempDir, Arc<Core>, String) {
     (directory, core, conversation.id)
 }
 
+/// A core whose planning executor is a fake codex CLI, so planning
+/// consultations really run without a provider. The ui_design consult falls
+/// back to the research route's executor profile.
+pub(in crate::lean) fn fake_cli_core(
+    directory: &tempfile::TempDir,
+    single_agent: bool,
+) -> Arc<Core> {
+    let script = directory.path().join("fake-codex");
+    std::fs::write(
+        &script,
+        r#"#!/bin/sh
+session="session-$$"
+for arg; do
+  case "$arg" in session-*) session="$arg" ;; esac
+done
+printf '{"type":"thread.started","thread_id":"%s"}\n' "$session"
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"complete report"}}'
+echo '{"type":"turn.completed"}'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    crate::lean::native::fixture::interactive(&script);
+    let config = Config::from_toml(
+        &include_str!("../../../examples/antislop.toml")
+            .replace(
+                "single_agent = false",
+                &format!("single_agent = {single_agent}"),
+            )
+            .replace(
+                "binary = \"codex\"",
+                &format!("binary = {:?}", script.to_str().unwrap()),
+            )
+            .replace(
+                "[profiles.execution]\nprovider = \"agy\"",
+                "[profiles.execution]\nprovider = \"codex\"",
+            ),
+    )
+    .unwrap();
+    Core::open(&directory.path().join("state"), config).unwrap()
+}
+
 #[test]
 fn tool_dispatch_keeps_turn_ownership_and_role_gates() {
     let (_directory, core, conversation) = core();

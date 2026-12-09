@@ -343,6 +343,38 @@ fn required_rigor_routes_are_always_validated() {
 }
 
 #[test]
+fn ui_design_round_trips_through_serde_and_work_kind_names() {
+    assert_eq!(
+        serde_json::to_string(&WorkKind::UiDesign).unwrap(),
+        "\"ui_design\""
+    );
+    assert_eq!(
+        serde_json::from_str::<WorkKind>("\"ui_design\"").unwrap(),
+        WorkKind::UiDesign
+    );
+    assert_eq!(
+        crate::lean::tasks::work_kind_name(WorkKind::UiDesign),
+        "ui_design"
+    );
+}
+
+#[test]
+fn advisory_ui_design_requires_no_routing_entry() {
+    // Example-shaped configurations never carried [routing.ui_design]; the
+    // advisory exemption keeps them valid across the upgrade.
+    let config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    assert!(!config.routing.contains_key(&WorkKind::UiDesign));
+    config.validate().unwrap();
+    // An on-demand ui_design consult resolves the research route's executor.
+    let research_executor = config.routing[&WorkKind::Research].executor.clone();
+    let resolved = config
+        .resolve(WorkKind::UiDesign, RoleKind::Executor)
+        .unwrap();
+    assert_eq!(resolved.profile, research_executor);
+    assert_eq!(resolved.work_kind, WorkKind::UiDesign);
+}
+
+#[test]
 fn the_planner_resolves_the_planning_executor_and_nothing_else() {
     let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
     config

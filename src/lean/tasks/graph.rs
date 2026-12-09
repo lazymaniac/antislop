@@ -21,6 +21,7 @@ pub fn work_kind_name(kind: WorkKind) -> &'static str {
         WorkKind::Writing => "writing",
         WorkKind::Analysis => "analysis",
         WorkKind::Delivery => "delivery",
+        WorkKind::UiDesign => "ui_design",
     }
 }
 

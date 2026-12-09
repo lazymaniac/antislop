@@ -526,3 +526,75 @@ fn finish_interview_handles_runtime_upto_and_recovers_recorded_confirmation() {
     assert_eq!(store.workflow(&conversation).unwrap().phase, "planning");
     assert!(store.awaiting_first_plan(&conversation).unwrap());
 }
+
+#[test]
+fn only_the_planners_own_current_open_decision_blocks_a_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let choice = |label: &str| crate::lean::interview::Choice {
+        label: label.to_owned(),
+        description: String::new(),
+    };
+    // No decision at all: nothing blocks.
+    assert_eq!(
+        store.blocking_planner_decision(&conversation).unwrap(),
+        None
+    );
+    // A decision raised by another author is not the planner's to wait on.
+    let foreign = crate::lean::interview::Question {
+        id: "orchestrator-question-1".to_owned(),
+        context: "Which backend should serve the settings?".to_owned(),
+        question: "Which backend?".to_owned(),
+        options: vec![choice("Local"), choice("Remote")],
+    };
+    store.ask_user_decision(&conversation, &foreign).unwrap();
+    assert_eq!(
+        store.blocking_planner_decision(&conversation).unwrap(),
+        None
+    );
+    // The planner's own open decision blocks the plan.
+    let mockup = crate::lean::interview::Question {
+        id: format!("{PLANNER_DECISION_PREFIX}turn-1-mockup"),
+        context: "Sketch:\n+------------------+".to_owned(),
+        question: "Accept this layout, or revise it?".to_owned(),
+        options: vec![choice("Accept"), choice("Revise")],
+    };
+    store.ask_user_decision(&conversation, &mockup).unwrap();
+    assert_eq!(
+        store.blocking_planner_decision(&conversation).unwrap(),
+        Some(mockup.clone())
+    );
+    // The answer closes it.
+    store
+        .add_message(
+            &conversation,
+            "user",
+            &format!("Interview answer ({})\nAnswer: Accept", mockup.id),
+        )
+        .unwrap();
+    assert_eq!(
+        store.blocking_planner_decision(&conversation).unwrap(),
+        None
+    );
+    // A newer planner decision blocks again until answered...
+    let next = crate::lean::interview::Question {
+        id: format!("{PLANNER_DECISION_PREFIX}turn-2-mockup"),
+        context: "Fresh sketch".to_owned(),
+        question: "Accept this layout, or revise it?".to_owned(),
+        options: vec![choice("Accept"), choice("Revise")],
+    };
+    store.ask_user_decision(&conversation, &next).unwrap();
+    assert_eq!(
+        store.blocking_planner_decision(&conversation).unwrap(),
+        Some(next.clone())
+    );
+    // ...but a user message that moves on supersedes the stale question.
+    store
+        .add_message(&conversation, "user", "skip the mockup and go ahead")
+        .unwrap();
+    assert_eq!(
+        store.blocking_planner_decision(&conversation).unwrap(),
+        None
+    );
+}
