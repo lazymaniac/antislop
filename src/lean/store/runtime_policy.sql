@@ -100,6 +100,10 @@ CREATE TABLE IF NOT EXISTS session_titles(
  conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
  title TEXT NOT NULL);
 
+CREATE TABLE IF NOT EXISTS session_branch_names(
+ conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+ branch TEXT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS message_classifications(
  message INTEGER PRIMARY KEY REFERENCES messages(seq) ON DELETE CASCADE,
  kind TEXT NOT NULL, reason TEXT NOT NULL);

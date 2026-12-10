@@ -42,13 +42,23 @@ pub(super) fn finish(
         TurnResult::Question { question } => {
             core.store.ask_user_decision(conversation, &question)?
         }
-        TurnResult::Requirements { markdown, title } if context.interviewing => {
+        TurnResult::Requirements {
+            markdown,
+            title,
+            branch,
+        } if context.interviewing => {
             core.store.interview_summary_with_title(
                 conversation,
                 &markdown,
                 &title,
                 context.upto,
             )?;
+            if !branch.is_empty() {
+                core.store.set_session_branch_name(conversation, &branch)?;
+            }
+            if git::is_repository(&context.project) {
+                core.create_session_branch(conversation, &context.project)?;
+            }
         }
         TurnResult::Plan { .. } => {
             return Err(crate::invalid("only the Planner can submit a plan"));

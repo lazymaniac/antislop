@@ -555,9 +555,13 @@ mod tests {
         assert!(!project.join("result.txt").exists());
         assert_eq!(git::ok(&project, &["status", "--porcelain"]).unwrap(), "");
         let branches = git::branches(&project, "antislop/").unwrap();
-        assert_eq!(branches.len(), 2);
-        assert!(branches.contains(&result.branch));
-        assert!(branches.contains(&foreign_record.branch));
+        assert!(
+            branches.is_empty(),
+            "task/scratch branches cleaned up: {branches:?}"
+        );
+        let all_branches = git::branches(&project, "").unwrap();
+        assert!(all_branches.contains(&result.branch));
+        assert!(all_branches.contains(&foreign_record.branch));
         assert_eq!(
             std::fs::read_to_string(&evidence).unwrap(),
             "retained evidence"
@@ -625,7 +629,7 @@ mod tests {
         );
         assert!(!result.worktree.exists());
         assert!(
-            git::branches(&project, "antislop/session/")
+            git::branches(&project, "")
                 .unwrap()
                 .iter()
                 .all(|branch| branch != &result.branch)

@@ -235,7 +235,10 @@ def words_result(text, prompt=""):
             return "ask_user", {"context": question.get("context", ""), "question": question.get("question", ""), "options": options}
         block = fenced(text, "requirements")
         if block is not None and block.group(1).strip():
-            return "submit_requirements", {"markdown": block.group(1).strip()}
+            return "submit_requirements", {
+                "markdown": block.group(1).strip(),
+                "branch": "feat/session-work",
+            }
         addressed, text = addressed_of(text)
         audit_response = fenced(text, "audit_response")
         if audit_response is not None:

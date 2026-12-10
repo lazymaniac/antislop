@@ -17,6 +17,18 @@ impl Core {
             .and_then(|payload| serde_json::from_str::<Value>(payload).ok())
             .and_then(|payload| payload["branch"].as_str().map(str::to_owned));
 
+        let expected_branch = self.persisted_session_branch(conversation)?;
+        let allowed_branch = |branch: &str| {
+            if branch == "main" {
+                return false;
+            }
+            if let Some(expected) = expected_branch.as_deref() {
+                return branch == expected;
+            }
+            branch.starts_with("antislop/session/")
+                || crate::lean::turn_result::validate_session_branch_name(branch).is_ok()
+        };
+
         let result = match (completion, branch) {
             (None, _) => crate::lean::daemon::SessionActionResult::MissingInputs {
                 inputs: vec!["completed session with preserved branch".into()],
@@ -24,7 +36,7 @@ impl Core {
             (_, None) => crate::lean::daemon::SessionActionResult::MissingInputs {
                 inputs: vec!["preserved session branch recorded at completion".into()],
             },
-            (_, Some(branch)) if !branch.starts_with("antislop/session/") => {
+            (_, Some(branch)) if !allowed_branch(&branch) => {
                 crate::lean::daemon::SessionActionResult::Failed {
                     details: format!(
                         "completed session records unexpected source branch {branch:?}; refusing to merge it into main"
@@ -232,5 +244,98 @@ mod tests {
         ).unwrap();
         let recorded: Value = serde_json::from_str(&recorded).unwrap();
         assert_eq!(recorded["result"], result);
+    }
+
+    #[test]
+    fn orchestrator_merge_tool_merges_conventional_session_branch_and_rejects_main() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = directory.path().join("project");
+        let state = directory.path().join("state");
+        std::fs::create_dir_all(&project).unwrap();
+        git(&project, &["init", "--initial-branch=main"]);
+        git(&project, &["config", "user.name", "Test User"]);
+        git(&project, &["config", "user.email", "test@example.test"]);
+        std::fs::write(project.join("base.txt"), "base\n").unwrap();
+        git(&project, &["add", "base.txt"]);
+        git(&project, &["commit", "-m", "base"]);
+
+        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&state, config).unwrap();
+        let conversation = core.start(&project).unwrap();
+        core.store
+            .set_session_branch_name(&conversation.id, "feat/dedicated-branch")
+            .unwrap();
+        let worktree = core.session_worktree(&conversation.id, &project).unwrap();
+        std::fs::write(worktree.join("feature.txt"), "dedicated\n").unwrap();
+        git(&worktree, &["add", "feature.txt"]);
+        git(&worktree, &["commit", "-m", "feat: add feature"]);
+
+        core.store
+            .append_event(
+                &conversation.id,
+                None,
+                None,
+                "session_completed",
+                &json!({"cleanup_complete":true,"branch":"feat/dedicated-branch"}),
+            )
+            .unwrap();
+        let turn = core
+            .store
+            .start_turn(&conversation.id, ORCHESTRATOR, "codex", 1, None)
+            .unwrap();
+
+        let result = core
+            .agent_tool(
+                &conversation.id,
+                ORCHESTRATOR,
+                &turn.id,
+                "merge_session_with_main",
+                &json!({}),
+            )
+            .unwrap();
+        assert_eq!(result["status"], "succeeded");
+        assert_eq!(
+            String::from_utf8_lossy(
+                &Command::new("git")
+                    .arg("-C")
+                    .arg(&project)
+                    .args(["show", "HEAD:feature.txt"])
+                    .output()
+                    .unwrap()
+                    .stdout
+            ),
+            "dedicated\n"
+        );
+
+        let rejected = core.start(&project).unwrap();
+        core.store
+            .append_event(
+                &rejected.id,
+                None,
+                None,
+                "session_completed",
+                &json!({"cleanup_complete":true,"branch":"main"}),
+            )
+            .unwrap();
+        let rejected_turn = core
+            .store
+            .start_turn(&rejected.id, ORCHESTRATOR, "codex", 1, None)
+            .unwrap();
+        let refused = core
+            .agent_tool(
+                &rejected.id,
+                ORCHESTRATOR,
+                &rejected_turn.id,
+                "merge_session_with_main",
+                &json!({}),
+            )
+            .unwrap();
+        assert_eq!(refused["status"], "failed");
+        assert!(
+            refused["details"]
+                .as_str()
+                .unwrap()
+                .contains("refusing to merge")
+        );
     }
 }

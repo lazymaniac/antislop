@@ -249,6 +249,44 @@ impl Store {
         Ok(())
     }
 
+    pub(in crate::lean) fn set_session_branch_name(
+        &self,
+        conversation: &str,
+        branch: &str,
+    ) -> Result<()> {
+        crate::lean::turn_result::validate_session_branch_name(branch)?;
+        self.db().execute(
+            "INSERT INTO session_branch_names(conversation,branch) VALUES(?1,?2) ON CONFLICT(conversation) DO UPDATE SET branch=excluded.branch",
+            params![conversation, branch],
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn session_branch_name(
+        &self,
+        conversation: &str,
+    ) -> Result<Option<String>> {
+        self.db()
+            .query_row(
+                "SELECT branch FROM session_branch_names WHERE conversation=?1",
+                [conversation],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub(in crate::lean) fn session_title(&self, conversation: &str) -> Result<Option<String>> {
+        self.db()
+            .query_row(
+                "SELECT title FROM session_titles WHERE conversation=?1",
+                [conversation],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
     /// Finishing the interview requests scope confirmation, then queues planning
     /// atomically only after the user confirms the current summary.
     pub fn finish_interview(&self, conversation: &str) -> Result<bool> {

@@ -37,6 +37,8 @@ pub enum TurnResult {
         markdown: String,
         #[serde(default)]
         title: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        branch: String,
     },
     Completed {
         summary: String,

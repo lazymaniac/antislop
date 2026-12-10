@@ -44,7 +44,7 @@ impl Core {
         }
         let branch_lock = self.locks.turn(conversation, "session-branch");
         let _branches = branch_lock.lock().expect("session branch mutex");
-        let legacy_branch = session_branch_name(conversation, &project)?;
+        let legacy_branch = legacy_session_branch_name(conversation, &project)?;
         let branch_path = self.session_branch_path(conversation);
         let persisted = if branch_path.try_exists()? {
             Some(self.load_session_branch(conversation)?)
@@ -64,24 +64,23 @@ impl Core {
         let historical_branch = historical_event_branch.filter(|branch| {
             branch.starts_with("antislop/session/") && branch.ends_with(conversation)
         });
+        let requested_branch = self.store.session_branch_name(conversation)?;
         let has_durable_name = had_record || historical_branch.is_some();
         let worktree = self
             .state
             .join("session-worktrees")
             .join(crate::hash(conversation.as_bytes()));
+        let project_lock = (!had_record && !has_durable_name).then(|| {
+            self.locks
+                .turn(&project.to_string_lossy(), "session-branch-project")
+        });
+        let _project_guard = project_lock
+            .as_ref()
+            .map(|lock| lock.lock().expect("session branch project mutex"));
         let branch = if let Some(record) = &persisted {
             record.branch.clone()
         } else {
-            let legacy_ref = format!("refs/heads/{legacy_branch}");
-            let legacy_exists =
-                git::git(&project, &["show-ref", "--verify", "--quiet", &legacy_ref])?;
-            require(
-                legacy_exists.status.success() || legacy_exists.status.code() == Some(1),
-                &format!(
-                    "cannot inspect legacy session branch: {}",
-                    String::from_utf8_lossy(&legacy_exists.stderr).trim()
-                ),
-            )?;
+            let legacy_exists = branch_exists(&project, &legacy_branch)?;
             if let Some(branch) = historical_branch {
                 branch
             } else if worktree.exists() {
@@ -92,30 +91,17 @@ impl Core {
                 )?;
                 let actual = git::worktree_branch(&worktree)?;
                 require(
-                    actual.starts_with("antislop/session/") && actual.ends_with(conversation),
+                    is_expected_worktree_branch(&actual, conversation, requested_branch.as_deref()),
                     "session integration worktree is on an unexpected branch",
                 )?;
                 actual
-            } else if legacy_exists.status.success() {
+            } else if legacy_exists {
                 legacy_branch
+            } else if let Some(requested) = requested_branch {
+                unique_branch_name(&project, &requested, conversation)?
             } else {
-                let summary = self.store.workflow(conversation)?.summary;
-                let request = if summary.trim().is_empty() {
-                    self.store.conversation_goal(conversation)?
-                } else {
-                    summary
-                };
-                let title = request
-                    .lines()
-                    .find(|line| !line.trim().is_empty())
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty());
-                match title {
-                    Some(title) => named_session_branch(conversation, title)?,
-                    // Older conversations can have tasks but no retained goal
-                    // or scope summary. Keep their established naming scheme.
-                    None => legacy_branch,
-                }
+                let fallback = self.fallback_session_branch_name(conversation)?;
+                unique_branch_name(&project, &fallback, conversation)?
             }
         };
         let record = persisted.unwrap_or(SessionBranch {
@@ -238,6 +224,17 @@ impl Core {
         )
     }
 
+    pub(in crate::lean) fn persisted_session_branch(
+        &self,
+        conversation: &str,
+    ) -> Result<Option<String>> {
+        let path = self.session_branch_path(conversation);
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        Ok(Some(self.load_session_branch(conversation)?.branch))
+    }
+
     pub(super) fn restore_session_branches(&self) -> Result<()> {
         for conversation in self.store.conversations()? {
             let path = self.session_branch_path(&conversation.id);
@@ -253,7 +250,7 @@ impl Core {
                         &format!("could not restore session branch metadata: {error}"),
                     );
                 }
-            } else {
+            } else if self.needs_session_branch_recovery(&conversation.id)? {
                 let restored =
                     self.session_worktree(&conversation.id, Path::new(&conversation.project));
                 if let Err(error) = restored {
@@ -265,6 +262,55 @@ impl Core {
             }
         }
         Ok(())
+    }
+
+    fn needs_session_branch_recovery(&self, conversation: &str) -> Result<bool> {
+        if self.session_worktree_path(conversation).exists() {
+            return Ok(true);
+        }
+        if self.store.session_branch_name(conversation)?.is_some() {
+            return Ok(true);
+        }
+        let workflow = self.store.workflow(conversation)?;
+        if !workflow.interviewing() || !workflow.summary.trim().is_empty() {
+            return Ok(true);
+        }
+        let has_plan_or_started: bool = self.store.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE conversation_id=?1) OR EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_started')",
+            [conversation],
+            |row| row.get(0),
+        )?;
+        Ok(has_plan_or_started)
+    }
+
+    fn fallback_session_branch_name(&self, conversation: &str) -> Result<String> {
+        let title = self
+            .store
+            .session_title(conversation)?
+            .filter(|title| !title.trim().is_empty());
+        let candidate = match title {
+            Some(title) => title,
+            None => {
+                let summary = self.store.workflow(conversation)?.summary;
+                if summary.trim().is_empty() {
+                    self.store.conversation_goal(conversation)?
+                } else {
+                    summary
+                }
+            }
+        };
+        let first_line = candidate
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .map(str::trim)
+            .unwrap_or_default();
+        let slug = sanitize_branch_slug(first_line);
+        if slug.is_empty() {
+            let short_id = &crate::hash(conversation.as_bytes())[..8];
+            Ok(format!("chore/session-{short_id}"))
+        } else {
+            Ok(format!("chore/{slug}"))
+        }
     }
 
     fn ensure_session_started_event(&self, conversation: &str, branch: &str) -> Result<()> {
@@ -370,15 +416,11 @@ fn session_project(project: &Path) -> Result<PathBuf> {
     Ok(project)
 }
 
-fn session_branch_name(conversation: &str, project: &Path) -> Result<String> {
+fn legacy_session_branch_name(conversation: &str, project: &Path) -> Result<String> {
     let label = project
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("project");
-    named_session_branch(conversation, label)
-}
-
-fn named_session_branch(conversation: &str, label: &str) -> Result<String> {
     let id = crate::lean::core::worktree::paths::task_path_component(conversation)?;
     let label: String = label
         .chars()
@@ -399,6 +441,76 @@ fn named_session_branch(conversation: &str, label: &str) -> Result<String> {
         label
     };
     Ok(format!("antislop/session/{label}-{id}"))
+}
+
+fn sanitize_branch_slug(text: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in text.chars() {
+        if slug.len() >= 48 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !slug.is_empty() && !last_dash {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    slug.trim_matches('-').to_owned()
+}
+
+fn branch_exists(project: &Path, branch: &str) -> Result<bool> {
+    let reference = format!("refs/heads/{branch}");
+    let found = git::git(project, &["show-ref", "--verify", "--quiet", &reference])?;
+    require(
+        found.status.success() || found.status.code() == Some(1),
+        &format!(
+            "cannot inspect session branch {branch}: {}",
+            String::from_utf8_lossy(&found.stderr).trim()
+        ),
+    )?;
+    Ok(found.status.success())
+}
+
+fn unique_branch_name(project: &Path, base_name: &str, conversation: &str) -> Result<String> {
+    if !branch_exists(project, base_name)? {
+        return Ok(base_name.to_owned());
+    }
+    for index in 2..=99 {
+        let candidate = format!("{base_name}-{index}");
+        if !branch_exists(project, &candidate)? {
+            return Ok(candidate);
+        }
+    }
+    let short_id = &crate::hash(conversation.as_bytes())[..8];
+    let candidate = format!("{base_name}-{short_id}");
+    require(
+        !branch_exists(project, &candidate)?,
+        &format!("session branch {candidate} already exists"),
+    )?;
+    Ok(candidate)
+}
+
+fn is_expected_worktree_branch(actual: &str, conversation: &str, requested: Option<&str>) -> bool {
+    if actual.starts_with("antislop/session/") && actual.ends_with(conversation) {
+        return true;
+    }
+    if let Some(requested) = requested {
+        if actual == requested {
+            return true;
+        }
+        if let Some(suffix) = actual.strip_prefix(&format!("{requested}-"))
+            && !suffix.is_empty()
+            && suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn local_main(project: &Path) -> Result<String> {
@@ -461,43 +573,77 @@ mod tests {
     }
 
     #[test]
-    fn blank_ordinary_message_establishes_session_branch_before_wake() {
+    fn ordinary_message_defers_session_branch_until_requirements_or_plan() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = directory.path().join("project");
+        repository(&project, "main");
+        let state = directory.path().join("state");
+        let core = Core::open(&state, config()).unwrap();
+        let conversation = core.start(&project).unwrap();
+
+        // Keep the wake path from spawning an external agent; submit must not
+        // prematurely create a branch for Q&A-only chats.
+        let _running = core.activity.start_orchestrator(&conversation.id).unwrap();
+        core.submit_addressed(&conversation.id, "just a question", None)
+            .unwrap();
+
+        assert!(!core.session_branch_path(&conversation.id).exists());
+        assert_eq!(git::branches(&project, "").unwrap(), vec!["main"]);
+        drop(_running);
+        drop(core);
+
+        // Reopening the daemon also does not create a branch for an interview-only chat.
+        let reopened = Core::open(&state, config()).unwrap();
+        assert!(!reopened.session_branch_path(&conversation.id).exists());
+        assert_eq!(git::branches(&project, "").unwrap(), vec!["main"]);
+    }
+
+    #[test]
+    fn orchestrator_branch_name_is_dedicated_and_disambiguates_collisions() {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         repository(&project, "main");
         let core = Core::open(&directory.path().join("state"), config()).unwrap();
-        let conversation = started_session(&core, &project);
 
-        // Keep the wake path from spawning an external agent; submit still
-        // exercises the same pre-wake branch creation used for a fresh session.
-        let _running = core.activity.start_orchestrator(&conversation.id).unwrap();
-        core.submit_addressed(&conversation.id, "", None).unwrap();
+        let first = core.start(&project).unwrap();
+        core.store
+            .set_session_branch_name(&first.id, "feat/ui-design-specialist")
+            .unwrap();
+        let first_branch = core.create_session_branch(&first.id, &project).unwrap();
+        assert_eq!(first_branch, "feat/ui-design-specialist");
 
-        let record = core.load_session_branch(&conversation.id).unwrap();
+        let second = core.start(&project).unwrap();
+        core.store
+            .set_session_branch_name(&second.id, "feat/ui-design-specialist")
+            .unwrap();
+        let second_branch = core.create_session_branch(&second.id, &project).unwrap();
+        assert_eq!(second_branch, "feat/ui-design-specialist-2");
+
+        let third = core.start(&project).unwrap();
+        core.store
+            .set_session_branch_name(&third.id, "feat/ui-design-specialist")
+            .unwrap();
+        let third_branch = core.create_session_branch(&third.id, &project).unwrap();
+        assert_eq!(third_branch, "feat/ui-design-specialist-3");
+
         assert!(
-            record
-                .branch
-                .starts_with("antislop/session/session-branch-recovery-and-verification-")
+            crate::lean::turn_result::validate_session_branch_name("fix/login-timeout").is_ok()
         );
-        assert_eq!(
-            git::ok(
-                &project,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    &format!("refs/heads/{}", record.branch)
-                ]
-            )
-            .unwrap(),
-            git::ok(&project, &["rev-parse", "refs/heads/main"]).unwrap()
-        );
-        assert!(!record.worktree.exists());
-        let worktree = core.session_worktree(&conversation.id, &project).unwrap();
-        assert_eq!(git::worktree_branch(&worktree).unwrap(), record.branch);
-        assert_eq!(
-            core.store.messages_after(&conversation.id, 0).unwrap()[0].text,
-            ""
-        );
+        for invalid in [
+            "main",
+            "antislop/session/foo",
+            "feat/",
+            "feat/Upper-Case",
+            "feat/double--dash",
+            "feat/-leading",
+            "feat/trailing-",
+            "unknown/valid-slug",
+        ] {
+            assert!(
+                crate::lean::turn_result::validate_session_branch_name(invalid).is_err(),
+                "expected invalid branch name: {invalid}"
+            );
+        }
     }
 
     fn git_output(path: &Path, args: &[&str]) -> String {
@@ -673,7 +819,7 @@ mod tests {
                 .store
                 .create_conversation(project.to_str().unwrap())
                 .unwrap();
-            let branch = session_branch_name(&conversation.id, &project).unwrap();
+            let branch = legacy_session_branch_name(&conversation.id, &project).unwrap();
             let tree = core.session_worktree_path(&conversation.id);
             git::add_worktree(&project, &tree, &branch, &main).unwrap();
             std::fs::write(tree.join("retained.txt"), "retained result\n").unwrap();
@@ -812,7 +958,7 @@ mod tests {
         let conversation = started_session(&core, &project);
         let tree = core.session_worktree(&conversation.id, &project).unwrap();
         let branch = core.load_session_branch(&conversation.id).unwrap().branch;
-        assert!(branch.starts_with("antislop/session/session-branch-recovery-and-verification-"));
+        assert_eq!(branch, "chore/session-branch-recovery-and-verification");
         assert_eq!(git::head(&tree).unwrap(), main);
         assert_eq!(git::session_branch(&project).unwrap(), "user-work");
         git::remove_worktree_keep_branch(&project, &tree).unwrap();
@@ -916,11 +1062,7 @@ mod tests {
         );
         assert_eq!(git::head(&worktree).unwrap(), main);
         assert_eq!(git::worktree_branch(&worktree).unwrap(), record.branch);
-        assert!(
-            record
-                .branch
-                .starts_with("antislop/session/recover-a-persisted-session-branch-")
-        );
+        assert_eq!(record.branch, "chore/recover-a-persisted-session-branch");
         let events = reopened
             .store
             .events_since(&conversation.id, 0, 100)
@@ -1054,7 +1196,7 @@ mod tests {
 
         let session = core.session_worktree(&conversation.id, &project).unwrap();
         let branch = git::worktree_branch(&session).unwrap();
-        assert!(branch.starts_with("antislop/session/restore-the-session-branch-after-restart-"));
+        assert_eq!(branch, "chore/restore-the-session-branch-after-restart");
         assert_eq!(git::session_branch(&project).unwrap(), "main");
         let events = core
             .store
@@ -1147,10 +1289,9 @@ mod tests {
         let conversation = started_session(&core, &project);
         let session = core.session_worktree(&conversation.id, &project).unwrap();
         assert_eq!(git::head(&session).unwrap(), main);
-        assert!(
-            git::worktree_branch(&session)
-                .unwrap()
-                .starts_with("antislop/session/session-branch-recovery-and-verification-")
+        assert_eq!(
+            git::worktree_branch(&session).unwrap(),
+            "chore/session-branch-recovery-and-verification"
         );
         assert_eq!(git::session_branch(&project).unwrap(), "user-work");
     }

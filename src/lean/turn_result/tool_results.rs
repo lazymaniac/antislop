@@ -97,10 +97,15 @@ pub fn tool_result(tool: &str, args: &serde_json::Value) -> Result<TurnResult> {
         "finish_turn" => report_tool(args),
         "submit_plan" => plan_tool(args),
         "ask_user" => question_tool(args),
-        "submit_requirements" => Ok(TurnResult::Requirements {
-            title: args["title"].as_str().unwrap_or_default().trim().to_owned(),
-            markdown: required_text(args, "markdown")?,
-        }),
+        "submit_requirements" => {
+            let branch = required_text(args, "branch")?.trim().to_owned();
+            super::validation::validate_session_branch_name(&branch)?;
+            Ok(TurnResult::Requirements {
+                title: args["title"].as_str().unwrap_or_default().trim().to_owned(),
+                branch,
+                markdown: required_text(args, "markdown")?,
+            })
+        }
         _ => task_tool_result(tool, args),
     }
 }

@@ -62,7 +62,7 @@ pub(super) fn role_brief(details: &Details, view: &View) -> Rc<DetailRecord> {
     };
     let mut lines: Vec<_> = assignment
         .into_iter()
-        .map(|text| plain(text.into()))
+        .flat_map(|text| text.lines().map(|line| plain(line.to_owned())))
         .collect();
     if details.selected_round.is_none() {
         let context = match key {
@@ -442,6 +442,40 @@ mod tests {
             "the UI Design role brief must render its assignment"
         );
         assert_eq!(text, crate::lean::prompts::PLANNING_UI_DESIGN_ROLE);
+    }
+
+    #[test]
+    fn role_brief_explains_what_every_planning_specialist_does_and_achieves() {
+        for kind in [
+            "research",
+            "analysis",
+            "dependencies",
+            "architecture",
+            "test_design",
+            "ui_design",
+        ] {
+            let details = Details::new(format!("planning-{kind}:consultation"));
+            let brief = role_brief(&details, &View::default());
+            assert_eq!(
+                brief.lines.len(),
+                2,
+                "{kind} summary should split cleanly into two lines"
+            );
+            let text: String = brief
+                .lines
+                .iter()
+                .map(|(_, line)| line.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                text.contains("What it does:") && text.contains("What it achieves:"),
+                "{kind} summary must explain what it does and achieves: {text}"
+            );
+            assert!(
+                !text.starts_with("You are "),
+                "{kind} summary must be user-facing, not an agent prompt: {text}"
+            );
+        }
     }
 
     #[test]

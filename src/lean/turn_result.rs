@@ -10,7 +10,7 @@ pub(crate) use tool_results::{addressed, required_text};
 pub use types::{
     Alternative, AuditDisposition, AuditFindingReply, AuditReply, Selection, TurnResult,
 };
-pub(crate) use validation::validate_worker_commit_subject;
+pub(crate) use validation::{validate_session_branch_name, validate_worker_commit_subject};
 
 #[cfg(test)]
 include!("turn_result/tests.rs");

@@ -22,13 +22,7 @@ impl Core {
 
     /// Records the message at once and schedules the appropriate role.
     pub fn send(self: &Arc<Self>, conversation: &str, text: &str) -> Result<Message> {
-        crate::lean::record_message_and_wake(self, conversation, text, &[], || {
-            let project = PathBuf::from(self.store.conversation(conversation)?.project);
-            if git::is_repository(&project) {
-                self.create_session_branch(conversation, &project)?;
-            }
-            Ok(())
-        })
+        crate::lean::record_message_and_wake(self, conversation, text, &[], || Ok(()))
     }
 
     pub(in crate::lean) fn send_with_images(
@@ -45,13 +39,7 @@ impl Core {
                 images.len()
             )
         };
-        crate::lean::record_message_and_wake(self, conversation, &message, images, || {
-            let project = PathBuf::from(self.store.conversation(conversation)?.project);
-            if git::is_repository(&project) {
-                self.create_session_branch(conversation, &project)?;
-            }
-            Ok(())
-        })
+        crate::lean::record_message_and_wake(self, conversation, &message, images, || Ok(()))
     }
 
     pub fn start(&self, project: &Path) -> Result<Conversation> {

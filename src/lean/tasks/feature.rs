@@ -66,8 +66,8 @@ pub const ADVISORY_PLANNING_KINDS: &[WorkKind] = &[WorkKind::UiDesign];
 
 pub const FEATURE_PLANNING_RULES: &str = prompts::FEATURE_PLANNING_RULES;
 
-/// Descriptive summary of a planning consultation specialist: what the agent
-/// is for and the report it must return, shared by its prompt and the workbench.
+/// User-facing summary of a planning consultation specialist: what it does
+/// and what it achieves for the plan, shown in the workbench Summary tab.
 pub fn planning_role_summary(kind: WorkKind) -> Option<&'static str> {
     match kind {
         WorkKind::Research => Some(prompts::PLANNING_RESEARCH_ROLE),

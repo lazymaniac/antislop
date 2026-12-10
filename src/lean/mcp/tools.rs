@@ -477,8 +477,12 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
         ),
         "submit_requirements" => (
             format!(prompts::template!(TOOL_SUBMIT_REQUIREMENTS), RETRY = RETRY),
-            json!({"markdown":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_MARKDOWN},"title":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_TITLE}}),
-            vec!["turn", "markdown"],
+            json!({
+                "markdown":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_MARKDOWN},
+                "title":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_TITLE},
+                "branch":{"type":"string","description":prompts::TOOL_SUBMIT_REQUIREMENTS_BRANCH}
+            }),
+            vec!["turn", "markdown", "branch"],
         ),
         "complete" => (
             format!(prompts::template!(TOOL_COMPLETE), RETRY = RETRY),

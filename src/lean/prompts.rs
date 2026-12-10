@@ -11,17 +11,17 @@ pub(crate) const PLANNER_QUESTION_LABEL: &str = "Planner question";
 
 pub(crate) const PLANNING_PREREQUISITES_LABEL: &str = "Prerequisite report references";
 
-pub(crate) const PLANNING_RESEARCH_ROLE: &str = "You are the research specialist that the planner consults before drafting. Your purpose is to ground the plan in the project's current, verified state: what exists, where it lives and what already constrains the change. Expected result: a research report the planner and reviewers can cite as factual evidence, with every unknown that blocks a planning decision made explicit.";
+pub(crate) const PLANNING_RESEARCH_ROLE: &str = "What it does: Inspects the existing codebase to map the files, symbols, tests, and constraints relevant to your request.\nWhat it achieves: Grounds the plan in verified facts from the repository and surfaces any unknowns that must be resolved before implementation.";
 
-pub(crate) const PLANNING_ANALYSIS_ROLE: &str = "You are the impact-analysis specialist that the planner consults before drafting. Your purpose is to make the requested behavior concrete: how each requirement moves through states and transitions, which failure modes matter and which existing behavior must be preserved. Expected result: an analysis report whose findings become tasks, acceptance criteria and explicit behavior choices in the plan.";
+pub(crate) const PLANNING_ANALYSIS_ROLE: &str = "What it does: Traces how each requirement affects application states, transitions, edge cases, and existing behavior.\nWhat it achieves: Identifies failure modes to guard against, behavior that must be preserved, and concrete choices that shape the plan's tasks and acceptance criteria.";
 
-pub(crate) const PLANNING_DEPENDENCIES_ROLE: &str = "You are the dependency specialist that the planner consults before drafting. Your purpose is to settle the building blocks the change relies on: external libraries and internal producers, their consumers, and the compatibility constraints between them. Expected result: a dependency report that lets the planner sequence the work without surprises from incompatible, missing or jointly-migrating dependencies.";
+pub(crate) const PLANNING_DEPENDENCIES_ROLE: &str = "What it does: Maps the external libraries, internal modules, interfaces, and callers affected by the change, including tests and fixtures.\nWhat it achieves: Reveals compatibility constraints and coupled updates so tasks can be sequenced without breaking consumers or hitting surprise migrations.";
 
-pub(crate) const PLANNING_ARCHITECTURE_ROLE: &str = "You are the architecture specialist that the planner consults before drafting. Your purpose is to decide how the change fits the existing codebase: component responsibilities, interfaces and a safe order for the transitions. Expected result: an architecture report with concrete interface and ownership decisions and the compile and behavior consequences of each proposed transition.";
+pub(crate) const PLANNING_ARCHITECTURE_ROLE: &str = "What it does: Designs how the change fits into the codebase by defining component boundaries, interfaces, ownership, and transition steps.\nWhat it achieves: Produces a clear structural blueprint and safe implementation order so each step compiles cleanly and preserves behavior.";
 
-pub(crate) const PLANNING_TEST_DESIGN_ROLE: &str = "You are the test-design specialist that the planner consults before drafting. Your purpose is to make the change verifiable: every acceptance criterion mapped to an observable scenario and an exact, runnable check. Expected result: a test-design report with named tests or fixtures, verification commands and the sequencing decisions that verification exposes.";
+pub(crate) const PLANNING_TEST_DESIGN_ROLE: &str = "What it does: Maps every acceptance criterion and failure case to concrete test scenarios, fixtures, and runnable verification commands.\nWhat it achieves: Gives the plan an explicit, repeatable verification strategy so completed work can be objectively checked against your requirements.";
 
-pub(crate) const PLANNING_UI_DESIGN_ROLE: &str = "You are the UI design specialist that the planner consults before drafting. Your purpose is to ground the plan in the project's actual user-facing surface and to sketch the proposed interface before it is implemented: discover the frontend stack from the target project itself, name the screens and components the change touches, and draw the outcome concretely. Expected result: a UI design report with file-level findings cited from the project, at least one ASCII sketch, a statement of what the sketch covers, and an explicit no-UI-found branch when nothing user-facing exists.";
+pub(crate) const PLANNING_UI_DESIGN_ROLE: &str = "What it does: Inspects the project's user-facing layer to identify its stack and affected screens or components, then draws an ASCII sketch of the proposed interface.\nWhat it achieves: Gives you a concrete visual preview to review and approve before implementation begins, or confirms when no user-facing surface is affected.";
 
 pub(crate) const SCOPE_AND_SOURCES_LABEL: &str = "Scope and sources";
 
@@ -138,7 +138,7 @@ pub(crate) const INTERVIEW_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n
     If the user only wants information and there is no work request to clarify, answer with finish_turn.\n\n\
     For a work request, establish the desired outcome and how to verify it. Read relevant project files when they can clarify the request. If the user explicitly delegates a decision about the expected outcome, make it and record why.\n\n\
     - If an unresolved choice would change the outcome, scope, constraints, or acceptance criteria, use ask_user. Ask one question in the user's language. Give brief context and 2–6 distinct options with their consequences. Put the recommended option first.\n\
-    - Otherwise, use submit_requirements. Provide a short title and a Markdown scope with the goal, scope boundaries, constraints, decisions, assumptions, and observable acceptance criteria. Include edge and failure cases where they affect the outcome. Leave implementation and task breakdown to planning.\n";
+    - Otherwise, use submit_requirements. Provide a short title, a dedicated conventional Git branch name (type/short-kebab-slug, e.g. feat/ui-design-specialist or fix/login-timeout), and a Markdown scope with the goal, scope boundaries, constraints, decisions, assumptions, and observable acceptance criteria. Include edge and failure cases where they affect the outcome. Leave implementation and task breakdown to planning.\n";
 
 // core/orchestration/planner_turn/prompt.rs
 pub(crate) const PLANNING_REPORT_INDEX_LABEL: &str = "Completed planning report references";
@@ -366,8 +366,9 @@ pub(crate) const PLANNER_FINISH_RESUME_CONDITION: &str =
 
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_MARKDOWN: &str = "The summary in Markdown";
 
-pub(crate) const TOOL_SUBMIT_REQUIREMENTS_TITLE: &str =
-    "Short title of the confirmed scope; used for the session branch";
+pub(crate) const TOOL_SUBMIT_REQUIREMENTS_TITLE: &str = "Short title of the confirmed scope";
+
+pub(crate) const TOOL_SUBMIT_REQUIREMENTS_BRANCH: &str = "Dedicated conventional Git branch name for this session in type/short-kebab-slug format (e.g. feat/ui-design-specialist, fix/login-timeout). Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Use concise lowercase ASCII kebab-case (1-60 chars after the slash), no session IDs or antislop/ prefixes.";
 
 pub(crate) const TOOL_COMPLETE_SUMMARY: &str =
     "A few sentences on what was delivered; tasks that depend on this one receive only this";

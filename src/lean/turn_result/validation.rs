@@ -205,6 +205,41 @@ pub(crate) fn validate_worker_commit_subject(message: &str) -> Result<()> {
     )
 }
 
+pub(crate) fn validate_session_branch_name(branch: &str) -> Result<()> {
+    let trimmed = branch.trim();
+    let Some((kind, slug)) = trimmed.split_once('/') else {
+        return Err(crate::Error::Invalid(
+            "branch: expected conventional branch name in type/short-kebab-slug format (e.g. feat/ui-design-specialist)".into(),
+        ));
+    };
+    let valid_kind = matches!(
+        kind,
+        "feat"
+            | "fix"
+            | "docs"
+            | "style"
+            | "refactor"
+            | "perf"
+            | "test"
+            | "build"
+            | "ci"
+            | "chore"
+            | "revert"
+    );
+    let valid_slug = !slug.is_empty()
+        && slug.len() <= 60
+        && !slug.starts_with('-')
+        && !slug.ends_with('-')
+        && !slug.contains("--")
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    crate::require(
+        trimmed == branch && valid_kind && valid_slug,
+        "branch: expected conventional branch name in type/short-kebab-slug format using lowercase ASCII letters, digits, and single hyphens (1-60 chars after the slash), e.g. feat/ui-design-specialist",
+    )
+}
+
 fn validate_review(report: &str, verdict: &Verdict, spec: &TaskContract) -> Result<()> {
     require(!report.trim().is_empty(), "report: required")?;
     let obligations = crate::lean::tasks::obligations(spec);
