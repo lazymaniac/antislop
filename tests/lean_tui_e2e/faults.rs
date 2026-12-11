@@ -47,7 +47,7 @@ const REFUSAL: &str = "fixture scoped refusal";
 /// The identity of the test's own raw multi-frame connection client, kept
 /// out of frontend identity discovery.
 const RAW_CLIENT: &str = "fault-relay-raw";
-const SEND_KEY: &[u8] = b"\x1b[13;5u";
+pub(crate) const SEND_KEY: &[u8] = b"\x1b[13;5u";
 const DEADLINE: Duration = Duration::from_secs(30);
 
 cases! {
@@ -63,7 +63,7 @@ cases! {
 /// bracket a delayed reply, `Dropped` closes a connection without a reply,
 /// and `Refused` answers a request from the relay without forwarding it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Phase {
+pub(crate) enum Phase {
     Request,
     Upstream,
     Held,
@@ -73,18 +73,18 @@ enum Phase {
 }
 
 #[derive(Debug, Clone)]
-struct Observation {
-    phase: Phase,
-    op: String,
-    client: Option<String>,
+pub(crate) struct Observation {
+    pub(crate) phase: Phase,
+    pub(crate) op: String,
+    pub(crate) client: Option<String>,
     /// The raw request envelope, chunk frames already reassembled.
-    request: Option<Value>,
+    pub(crate) request: Option<Value>,
     /// The raw response frames, chunk frames already reassembled.
     response: Option<Value>,
 }
 
 impl Observation {
-    fn new(
+    pub(crate) fn new(
         phase: Phase,
         op: &str,
         client: Option<&str>,
@@ -110,12 +110,12 @@ impl Observation {
 /// The fault selector matches the parsed envelope: the wire operation plus
 /// the named client identity (and nothing else, by design).
 #[derive(Debug, Clone)]
-struct Selector {
-    op: Option<String>,
-    client: Option<String>,
+pub(crate) struct Selector {
+    pub(crate) op: Option<String>,
+    pub(crate) client: Option<String>,
 }
 
-fn send_from(client: &str) -> Selector {
+pub(crate) fn send_from(client: &str) -> Selector {
     Selector {
         op: Some("send".into()),
         client: Some(client.into()),
@@ -171,8 +171,8 @@ impl Controls {
 /// preserves framing and bytes per connection, forwards multiple framed
 /// exchanges per reusable connection, and reports every request and upstream
 /// result on an observation channel the test polls.
-struct Relay {
-    socket: PathBuf,
+pub(crate) struct Relay {
+    pub(crate) socket: PathBuf,
     upstream: PathBuf,
     daemon_inode: u64,
     relay_inode: u64,
@@ -188,7 +188,7 @@ impl Relay {
     /// Rename the daemon's socket aside and bind the relay at the original
     /// derived path. The daemon's endpoint-restore only rebinds while its
     /// path is missing, so the relay stays the endpoint while installed.
-    fn install(state: &Path) -> Self {
+    pub(crate) fn install(state: &Path) -> Self {
         let socket = antislop::lean::daemon::socket(state);
         let daemon_inode = std::fs::metadata(&socket).expect("daemon socket").ino();
         let upstream = state.join("core.sock.upstream");
@@ -253,7 +253,7 @@ impl Relay {
     /// Stop listening, unbind the relay and rename the daemon's socket back
     /// so the original endpoint owns the path again. The fixture stop then
     /// proves the socket, the state lock and all owned children are gone.
-    fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         if self.restored {
             return;
         }
@@ -296,12 +296,12 @@ impl Relay {
         );
     }
 
-    fn hold_next(&self, selector: Selector) {
+    pub(crate) fn hold_next(&self, selector: Selector) {
         self.assert_endpoint();
         self.controls.lock().unwrap().hold = Some(selector);
     }
 
-    fn drop_next(&self, selector: Selector) {
+    pub(crate) fn drop_next(&self, selector: Selector) {
         self.assert_endpoint();
         self.controls.lock().unwrap().drop = Some(selector);
     }
@@ -311,21 +311,21 @@ impl Relay {
         self.controls.lock().unwrap().refuse = Some((selector, message.to_owned()));
     }
 
-    fn release(&self) {
+    pub(crate) fn release(&self) {
         self.released.store(true, Ordering::SeqCst);
     }
 
-    fn snapshot(&self) -> Vec<Observation> {
+    pub(crate) fn snapshot(&self) -> Vec<Observation> {
         self.observations.lock().unwrap().clone()
     }
 
     /// The observation index a later wait must start after, so a wait never
     /// matches an observation that predates the action being proven.
-    fn mark(&self) -> usize {
+    pub(crate) fn mark(&self) -> usize {
         self.observations.lock().unwrap().len()
     }
 
-    fn wait_from(
+    pub(crate) fn wait_from(
         &self,
         from: usize,
         label: &str,
@@ -364,7 +364,7 @@ impl Relay {
         clients
     }
 
-    fn wait_clients(&self, count: usize) -> Vec<String> {
+    pub(crate) fn wait_clients(&self, count: usize) -> Vec<String> {
         let deadline = Instant::now() + DEADLINE;
         loop {
             let clients = self.named_clients();
@@ -528,24 +528,24 @@ fn read_message(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
 }
 
 /// Launch one real frontend and wait for it to attach visibly.
-fn attach(fixture: &mut Fixture) -> Foreground {
+pub(crate) fn attach(fixture: &mut Fixture) -> Foreground {
     let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
     tui.wait_text("ctrl k");
     tui
 }
 
-fn focus_composer(tui: &mut Foreground) {
+pub(crate) fn focus_composer(tui: &mut Foreground) {
     let (x, y) = tui.wait_text("ctrl k");
     tui.click(x, y);
 }
 
-fn send_from_composer(tui: &mut Foreground, text: &str) {
+pub(crate) fn send_from_composer(tui: &mut Foreground, text: &str) {
     tui.paste(text);
     tui.wait_text(text);
     tui.key(SEND_KEY);
 }
 
-fn is_request<'a>(op: &'a str, client: &'a str) -> impl Fn(&Observation) -> bool + 'a {
+pub(crate) fn is_request<'a>(op: &'a str, client: &'a str) -> impl Fn(&Observation) -> bool + 'a {
     move |observation: &Observation| {
         observation.phase == Phase::Request
             && observation.op == op
@@ -553,7 +553,7 @@ fn is_request<'a>(op: &'a str, client: &'a str) -> impl Fn(&Observation) -> bool
     }
 }
 
-fn is_upstream<'a>(op: &'a str, client: &'a str) -> impl Fn(&Observation) -> bool + 'a {
+pub(crate) fn is_upstream<'a>(op: &'a str, client: &'a str) -> impl Fn(&Observation) -> bool + 'a {
     move |observation: &Observation| {
         observation.phase == Phase::Upstream
             && observation.op == op

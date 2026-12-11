@@ -182,6 +182,15 @@ impl Fixture {
         self.directory.path().join("provider-pids.log").is_file()
     }
 
+    /// The provider process ids the owned launchers recorded so far.
+    pub fn provider_pids(&self) -> Vec<i32> {
+        match std::fs::read_to_string(self.directory.path().join("provider-pids.log")) {
+            Ok(pids) => pids.lines().map(|line| line.parse().unwrap()).collect(),
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+            Err(error) => panic!("read provider ownership log: {error}"),
+        }
+    }
+
     pub fn stop(&mut self) {
         if let Some(mut daemon) = self.daemon.take() {
             common::stop_daemon(&self.client);
