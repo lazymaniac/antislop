@@ -1,0 +1,282 @@
+use super::{Foreground, Keyboard};
+use crate::common;
+use antislop::{
+    config::Config,
+    lean::{
+        Core,
+        content::Content,
+        daemon::{Client, ControlRequest, Request, private_directory, socket},
+        store::Store,
+    },
+};
+use portable_pty::CommandBuilder;
+use rusqlite::{Connection, OpenFlags};
+use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const BIN: &str = env!("CARGO_BIN_EXE_antislop");
+const CONFIG: &str = include_str!("../../../examples/antislop.toml");
+
+pub struct Fixture {
+    daemon: Option<common::ChildGuard>,
+    client: Client,
+    pub conversation: String,
+    pub project: PathBuf,
+    pub state: PathBuf,
+    directory: common::TestDir,
+    launches: usize,
+}
+
+impl Fixture {
+    /// Seed only the initial condition, before the daemon opens the database.
+    pub fn new(seed: impl FnOnce(&Store, &str)) -> Self {
+        Self::configured(|_, _| {}, seed)
+    }
+
+    /// Customize the owned fixture root and project before seeding and launch.
+    pub fn configured(setup: impl FnOnce(&Path, &Path), seed: impl FnOnce(&Store, &str)) -> Self {
+        let directory = common::tempdir();
+        let root = directory.path();
+        let project = root.join("p");
+        let state = root.join("s");
+        for path in [
+            &project,
+            &state,
+            &root.join("c"),
+            &root.join("r"),
+            &root.join("home"),
+        ] {
+            private_directory(path).unwrap();
+        }
+        common::runtime_environment(&project);
+        common::assert_test_socket(&state, &project);
+        common::initialize_git_project(&project);
+        install_provider(root);
+        let config = CONFIG
+            .replace(
+                "binary = \"codex\"",
+                &format!("binary = {:?}", root.join("codex")),
+            )
+            .replace(
+                "binary = \"agy\"",
+                &format!("binary = {:?}", root.join("codex")),
+            );
+        let config_path = project.join("antislop.toml");
+        std::fs::write(&config_path, config).unwrap();
+        setup(root, &project);
+        let core = Core::open(&state, Config::load(&config_path).unwrap()).unwrap();
+        let conversation = core.start(&project).unwrap().id;
+        seed(&core.store, &conversation);
+        drop(core);
+
+        let client = Client::at(&state);
+        let mut fixture = Self {
+            daemon: None,
+            client,
+            conversation,
+            project,
+            state,
+            directory,
+            launches: 0,
+        };
+        fixture.start_daemon();
+        fixture
+    }
+
+    fn start_daemon(&mut self) {
+        let log = std::fs::File::create(self.directory.path().join("daemon.log")).unwrap();
+        let mut command = Command::new(BIN);
+        command
+            .arg("__core")
+            .arg(&self.project)
+            .arg(self.project.join("antislop.toml"))
+            .arg(&self.state)
+            .current_dir(&self.project)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log);
+        for (key, value) in self.environment() {
+            command.env(key, value);
+        }
+        for key in REMOVED_ENV {
+            command.env_remove(key);
+        }
+        self.daemon = Some(common::ChildGuard::new(command.spawn().unwrap()));
+        common::wait_until(
+            "foreground fixture daemon readiness (see daemon.log)",
+            || {
+                let child = self.daemon.as_mut().unwrap();
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "fixture daemon exited; see daemon.log"
+                );
+                let reply = self
+                    .client
+                    .call(&Request::Control(ControlRequest::Identity));
+                reply.is_ok()
+            },
+        );
+    }
+
+    pub fn foreground(&mut self, cols: u16, rows: u16, keyboard: Keyboard) -> Foreground {
+        self.foreground_with(cols, rows, keyboard, |_| {})
+    }
+
+    /// Set per-launch terminal options without changing the test process environment.
+    pub fn foreground_with(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        keyboard: Keyboard,
+        options: impl FnOnce(&mut CommandBuilder),
+    ) -> Foreground {
+        let mut command = CommandBuilder::new(BIN);
+        command.cwd(&self.project);
+        command.args(["chat", "--state"]);
+        command.arg(&self.state);
+        command.args(["--conversation", &self.conversation]);
+        for (key, value) in self.environment() {
+            command.env(key, value);
+        }
+        for key in REMOVED_ENV {
+            command.env_remove(key);
+        }
+        options(&mut command);
+        self.launches += 1;
+        let log = self
+            .directory
+            .path()
+            .join(format!("foreground-{}.log", self.launches));
+        Foreground::spawn(command, cols, rows, keyboard, log)
+    }
+
+    pub fn db(&self) -> Connection {
+        let connection = Connection::open_with_flags(
+            self.state.join("core.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        connection
+            .busy_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        connection
+    }
+
+    pub fn sent_count(&self, text: &str) -> usize {
+        let db = self.db();
+        let content = Content::new(&self.state.join("core.db"));
+        let mut statement = db
+            .prepare("SELECT text FROM messages WHERE conversation_id=?1 AND author='user'")
+            .unwrap();
+        statement
+            .query_map([&self.conversation], |row| content.sql_text(row, 0))
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|message| message == text)
+            .count()
+    }
+
+    pub fn provider_started(&self) -> bool {
+        self.directory.path().join("provider-pids.log").is_file()
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(mut daemon) = self.daemon.take() {
+            common::stop_daemon(&self.client);
+            daemon.stop();
+            assert!(
+                daemon.try_wait().unwrap().is_some(),
+                "daemon was not reaped"
+            );
+            assert!(!socket(&self.state).exists(), "owned socket remains");
+            common::daemon_lock_released_file(
+                &std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(self.state.join("core.lock"))
+                    .unwrap(),
+            )
+            .unwrap();
+            self.assert_providers_reaped();
+        }
+    }
+
+    fn assert_providers_reaped(&self) {
+        let log = self.directory.path().join("provider-pids.log");
+        let pids = match std::fs::read_to_string(log) {
+            Ok(pids) => pids,
+            Err(error) if error.kind() == ErrorKind::NotFound => return,
+            Err(error) => panic!("read provider ownership log: {error}"),
+        };
+        for line in pids.lines() {
+            let pid: libc::pid_t = line.parse().unwrap();
+            assert!(pid > 0);
+            // SAFETY: signal zero only checks whether the logged child still exists.
+            assert_eq!(
+                unsafe { libc::kill(pid, 0) },
+                -1,
+                "provider {pid} remains alive"
+            );
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ESRCH)
+            );
+        }
+    }
+
+    fn environment(&self) -> [(&'static str, PathBuf); 6] {
+        let root = self.directory.path();
+        [
+            ("ANTISLOP_STATE_ROOT", root.join("r")),
+            ("ANTISLOP_CONFIG_DIR", root.join("c")),
+            ("HOME", root.join("home")),
+            ("TERM", "xterm-256color".into()),
+            ("COLORTERM", "truecolor".into()),
+            ("LANG", "en_US.UTF-8".into()),
+        ]
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            if let Some(mut daemon) = self.daemon.take() {
+                common::stop_daemon(&self.client);
+                daemon.stop();
+            }
+        } else {
+            self.stop();
+        }
+    }
+}
+
+const REMOVED_ENV: &[&str] = &[
+    "ANTISLOP_AGENT",
+    "ANTISLOP_MCP_TOKEN",
+    "ANTISLOP_MCP_URL",
+    "ANTISLOP_ASCII",
+    "NO_COLOR",
+    "LC_ALL",
+    "LC_CTYPE",
+];
+
+fn install_provider(root: &Path) {
+    let script = root.join("provider");
+    std::fs::write(&script, r#"#!/usr/bin/env python3
+import json
+print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":"Foreground provider fixture."}}))
+"#).unwrap();
+    common::interactive(&script);
+    let launcher = root.join("codex");
+    std::fs::write(
+        &launcher,
+        r#"#!/bin/sh
+root=$(dirname -- "$0")
+if [ -t 0 ]; then printf '%s\n' "$$" >> "$root/provider-pids.log"; fi
+exec "$root/provider" "$@"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+}

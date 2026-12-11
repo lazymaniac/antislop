@@ -1,0 +1,8 @@
+#![cfg(unix)]
+
+mod common;
+
+#[path = "lean_tui_e2e/harness.rs"]
+mod harness;
+#[path = "lean_tui_e2e/support/mod.rs"]
+mod support;

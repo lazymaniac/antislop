@@ -14,7 +14,9 @@ mod controls;
 mod emulator;
 mod session;
 use controls::Filter;
-use emulator::GraphemeStream;
+// Also used by foreground integration tests, without the provider session or filter.
+#[doc(hidden)]
+pub use emulator::GraphemeStream;
 pub(crate) use session::handles::{buffer, quiet_for, tail};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

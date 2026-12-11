@@ -91,11 +91,20 @@ class ResourcesTest(unittest.TestCase):
         import subprocess
         with resources() as (_, diagnostic, env):
             env['ANTISLOP_TEST_EXTERNAL_CWD'] = '1'
-            code = "import json,os; print(json.dumps(dict(cwd=os.getcwd(),root=os.environ['ANTISLOP_TEST_ROOT'],config=os.environ['ANTISLOP_CONFIG_DIR']))); raise SystemExit(7)"
+            env.update(GIT_DIR='outside/.git', GIT_WORK_TREE='outside', GIT_INDEX_FILE='outside/index')
+            code = """
+import json, os
+print(json.dumps(dict(cwd=os.getcwd(), root=os.environ['ANTISLOP_TEST_ROOT'],
+                      config=os.environ['ANTISLOP_CONFIG_DIR'],
+                      git_selectors=[name for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')
+                                     if name in os.environ])))
+raise SystemExit(7)
+"""
             cmd = [sys.executable, '-B', str(SOURCE / 'tests/support/run_test.py'), sys.executable, '-c', code]
             result = subprocess.run(cmd, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 7, result.stderr)
             values = json.loads(result.stdout)
+            self.assertEqual(values['git_selectors'], [])
             self.assertEqual(values['cwd'], values['root'])
             self.assertTrue(Path(values['config']).is_relative_to(values['root']))
             self.assertFalse(Path(values['root']).exists())
@@ -113,6 +122,42 @@ class ResourcesTest(unittest.TestCase):
                              'daemon lock not released')
         finally:
             shutil.rmtree(active)
+
+    def test_runner_isolates_git_configuration_before_initial_commit(self):
+        import subprocess
+        with resources() as (active, _, env):
+            hooks = active / 'external-hooks'
+            hooks.mkdir()
+            hook = hooks / 'pre-commit'
+            hook.write_text('#!/bin/sh\n: > "$HOOK_MARKER"\n')
+            hook.chmod(0o700)
+            marker = active / 'external-hook-ran'
+            config = active / 'external.gitconfig'
+            config.write_text(f'[core]\n\thooksPath = "{hooks}"\n')
+            # A hostile inherited template: git init copies its hooks into the
+            # fixture and the first commit would execute them. The runner must
+            # replace this with an owned empty template.
+            template = active / 'inherited-template'
+            (template / 'hooks').mkdir(parents=True)
+            template_hook = template / 'hooks' / 'pre-commit'
+            template_hook.write_text('#!/bin/sh\n: >> "$HOOK_MARKER"\n')
+            template_hook.chmod(0o700)
+            env.update(ANTISLOP_TEST_EXTERNAL_CWD='1', HOOK_MARKER=str(marker),
+                       GIT_CONFIG_GLOBAL=str(config), GIT_CONFIG_SYSTEM=str(config),
+                       GIT_TEMPLATE_DIR=str(template))
+            code = """
+import subprocess
+
+subprocess.run(['git', 'init', '-q', 'repo'], check=True)
+subprocess.run(['git', '-C', 'repo', '-c', 'user.name=Fixture',
+                '-c', 'user.email=fixture@example.invalid', 'commit',
+                '--allow-empty', '-qm', 'initial'], check=True)
+"""
+            cmd = [sys.executable, '-B', str(SOURCE / 'tests/support/run_test.py'),
+                   sys.executable, '-c', code]
+            result = subprocess.run(cmd, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertFalse(marker.exists(), f'external Git hook ran: {marker}')
 
     def test_missing_child_cleanup(self):
         with resources() as (active, _, env):

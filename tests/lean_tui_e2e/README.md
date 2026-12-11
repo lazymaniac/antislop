@@ -1,0 +1,16 @@
+# Foreground TUI integration tests
+
+Run `./cargo.sh test --test lean_tui_e2e harness::` through the repository's Cargo runner. Each case owns a short fixture directory, local Git project, state and socket, config, provider executable, daemon, and frontend. The runner clears inherited Git selectors, skips machine and user Git config, and forces an owned empty Git template so inherited template hooks never run in fixtures. It reports the diagnostic path. The fixture retains the daemon log and each frontend's original output, input, and read sizes there.
+
+## Scenario modules
+
+Declare one executable per case variant with `support::cases!` in the relevant surface module. Use a libtest name such as `ui_sh_007_plan_view_q` and the literal `("UI-SH-007", "plan-view-q", plan_view_q)` for the shared runner. The module path and registration name can be selected with `-- --exact`. A failure carries the original case ID and variant. Use `original-cases.txt` as the frozen set of original headings for coverage reconciliation and add new IDs in the surface's unused sequence. Each original case and each required variant needs an executable registration.
+
+## Driver contract
+
+- `Fixture::new` seeds the owned store before starting the daemon and waits for its identity endpoint. Use `Fixture::configured` to install case-specific files or providers before seeding. Both use the same local Git and process ownership.
+- `Fixture::foreground` launches the Cargo-built `antislop chat` in the selected fixture conversation with terminal stdin and zero initial message. `foreground_with` sets per-child terminal environment overrides. Each frontend has its own controlling terminal, input, and raw capture. Keep it scoped inside the fixture's lifetime.
+- `Foreground::wait_text` and `wait_for` advance the interactive session while waiting for a visible condition. Text matching stays on one row and returns a zero-based cell coordinate, so use visible content as the click target. Write keys with `key`, bracketed text with `paste`, SGR reports with `mouse` or `click`, and change the actual PTY window with `resize`. The chosen keyboard mode answers the first flags-and-device-attributes probe explicitly.
+- `Display::cells` exposes the visible cell coordinates, exact grapheme, width and style, including each wide continuation's leading column. `cursor` returns the column, row and visibility. `Display::raw` and `Foreground::assert_output` expose the original protocol bytes, including OSC that the display consumes. `Display::feed` also supports deterministic fragmented replay through the live decoder.
+- Use `Fixture::db` for direct, read-only durable oracles. `sent_count` resolves externalized user message content. Seed setup before launch and drive acceptance actions through the foreground terminal. Assert visible behavior separately from the durable effect.
+- For exit scenarios, `assert_active` checks startup modes and `assert_restored` reaps the frontend and checks exit modes and termios restoration. Use `abort_and_reap` to check the wait status when deliberately abandoning a live frontend. Drop frontend handles to save captures before calling `Fixture::stop`, which checks the socket, daemon lock, and owned provider processes. Cleanup errors fail the test and preserve any panic already in progress.

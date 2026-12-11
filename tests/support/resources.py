@@ -57,9 +57,14 @@ def resources(*, diagnostic_root=None):
             path = active / subdir
             path.mkdir(mode=0o700)
             env[name] = str(path)
+        # git init copies hooks from an inherited template; the whole test
+        # tree gets an empty owned template so fixture commits never execute
+        # inherited hooks. run_test.py re-enforces this in the child launch.
+        template = active / 'git-template'
+        template.mkdir(mode=0o700)
         env.update(ANTISLOP_TEST_ROOT=str(active), ANTISLOP_TEST_DIAGNOSTICS=str(diagnostic),
                    ANTISLOP_SKIP_AGY_BRIDGE_CHECK='1', ANTISLOP_SKIP_GEMINI_SETTINGS_CHECK='1',
-                   PYTHONDONTWRITEBYTECODE='1')
+                   PYTHONDONTWRITEBYTECODE='1', GIT_TEMPLATE_DIR=str(template))
         yield active, diagnostic, env
     except BaseException:
         (diagnostic / 'exception.log').write_text(traceback.format_exc())

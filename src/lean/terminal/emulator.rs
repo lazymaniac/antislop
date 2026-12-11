@@ -9,7 +9,7 @@ use cluster::{ClusterContinuation, Tail, written_position};
 /// last extended cluster across reads and update its cell when a combining
 /// mark or ZWJ continuation arrives, including after a screen was published.
 #[derive(Default)]
-pub(super) struct GraphemeStream {
+pub struct GraphemeStream {
     mode: u8,
     utf8: Vec<u8>,
     tail: Option<Tail>,
@@ -17,7 +17,7 @@ pub(super) struct GraphemeStream {
 }
 
 impl GraphemeStream {
-    pub(super) fn feed(&mut self, term: &mut Terminal, bytes: &[u8]) -> Result<()> {
+    pub fn feed(&mut self, term: &mut Terminal, bytes: &[u8]) -> Result<()> {
         self.sync_dimensions(term);
         let mut index = 0;
         while index < bytes.len() {
