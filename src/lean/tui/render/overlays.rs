@@ -10,7 +10,7 @@ pub(super) fn draw_remaining(
     head: Option<&super::direction::Head>,
 ) {
     draw_selection(app, frame);
-    if editor::draw_editor(app, frame, theme) {
+    if editor::draw_editor(app, frame, theme, head) {
         return;
     }
     if let Some(flow_editor) = &app.flow_editor {

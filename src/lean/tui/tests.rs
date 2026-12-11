@@ -5403,6 +5403,97 @@ fn a_waiting_decision_owns_the_chat_keys_and_blocks_nothing_else() {
     );
 }
 
+/// The configuration editor covers every row it needs, like the flow and
+/// comment editors, so a queued decision must stay indicated on the frame's
+/// last row while it is open — and its Enter answers nothing.
+#[test]
+fn the_queue_is_indicated_while_the_configuration_editor_owns_the_frame() {
+    for (color, ascii) in [(true, false), (false, true)] {
+        let theme = Theme::new(color, ascii);
+        let mut app = test_app();
+        app.config_editor = Some(
+            config::ConfigEditor::new(
+                include_str!("../../../examples/antislop.toml"),
+                "project.toml".into(),
+            )
+            .unwrap(),
+        );
+        app.view.approvals.push(view::PendingApproval {
+            request: "permission".into(),
+            seq: 6,
+            role: "worker:t1".into(),
+            provider: "codex".into(),
+            summary: "Allow?".into(),
+            orchestrator: false,
+            options: vec![("allow".into(), "Allow".into(), "allow".into())],
+        });
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|frame| app.draw_with_theme(frame, &theme))
+            .unwrap();
+        let head = theme.chrome("orchestrator question · 1 of 1 · Allow");
+        assert!(
+            terminal_text(&terminal).contains(&head),
+            "the queued head has to show while the configuration editor is open: color={color} ascii={ascii}"
+        );
+        app.key(key_press(KeyCode::Enter));
+        assert!(
+            app.config_editor
+                .as_ref()
+                .is_some_and(|editor| editor.visible),
+            "the editor's Enter left the configuration editor"
+        );
+        assert_eq!(
+            app.submission(&decision_queue::QueueId::Approval("permission".into())),
+            decision_queue::Submit::Idle,
+            "the editor's Enter answered the approval"
+        );
+    }
+}
+
+/// The recovery consent modal stops above the dock, so the queue's head line
+/// stays visible while integration waits for consent.
+#[test]
+fn the_queue_stays_indicated_while_the_recovery_consent_modal_is_open() {
+    let mut app = test_app();
+    app.view.approvals.push(view::PendingApproval {
+        request: "permission".into(),
+        seq: 6,
+        role: "worker:t1".into(),
+        provider: "codex".into(),
+        summary: "Allow?".into(),
+        orchestrator: false,
+        options: vec![("allow".into(), "Allow".into(), "allow".into())],
+    });
+    app.recovery_consent = Some(consent::RecoveryConsent {
+        plan: "p1".into(),
+        task: "t1".into(),
+        status: "needs_user".into(),
+        target: "project working tree".into(),
+        base: "base123456".into(),
+        result: "result123456".into(),
+        token: "token".into(),
+        require_all: false,
+        files: vec![("src/a.rs".into(), false)],
+        selected: 0,
+        scroll: 0,
+        confirming: false,
+        error: None,
+    });
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let screen = terminal_text(&terminal);
+    assert!(
+        screen.contains("Recovery integration consent"),
+        "the consent modal did not paint: {screen:?}"
+    );
+    let head = Theme::from_env().chrome("orchestrator question · 1 of 1 · Allow");
+    assert!(
+        screen.contains(&head),
+        "the consent modal covered the queue's head line: {screen:?}"
+    );
+}
+
 /// The keys that used to open that surface are free now: they reach the chat
 /// surface they were always competing with, and no overlay opens.
 #[test]

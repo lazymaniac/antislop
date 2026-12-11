@@ -110,9 +110,16 @@ impl RecoveryConsent {
     }
 
     pub fn draw(&self, frame: &mut Frame) {
+        let area = frame.area();
+        self.draw_within(frame, area);
+    }
+
+    /// Draws the consent box inside `area`, which callers with a queued
+    /// decision shrink above the dock so the queue's head line stays visible.
+    pub(in crate::lean::tui) fn draw_within(&self, frame: &mut Frame, area: Rect) {
         let theme = Theme::from_env();
         let separator = theme.chrome("·");
-        let area = centered(frame.area());
+        let area = centered(area);
         frame.render_widget(Clear, area);
         let title = if self.confirming {
             " Confirm recovery integration "

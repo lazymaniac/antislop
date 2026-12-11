@@ -36,12 +36,6 @@ impl App {
         if super::plan_history::draw_plan_history(self, frame, theme) {
             return;
         }
-        if let Some(editor) = self.config_editor.as_ref().filter(|e| e.visible) {
-            self.text_selection = Default::default();
-            editor.draw_themed(frame, theme);
-            super::overlays::draw_foreground(self, frame, theme);
-            return;
-        }
         // One queue head per frame: the footer's height, the dock's rows and the
         // keybar of every surface read the head this frame built, so a long CLI
         // summary costs one format per draw rather than one per surface that
@@ -50,6 +44,23 @@ impl App {
         // formats a decision's text a second time.
         let head = super::direction::Head::docked(self);
         let head = head.as_ref();
+        if let Some(editor) = self.config_editor.as_ref().filter(|e| e.visible) {
+            self.text_selection = Default::default();
+            editor.draw_themed(frame, theme);
+            // The editor covers every row it needs, so a queued decision shows
+            // on the frame's last row, the one sign it waits while editing.
+            if let Some(head) = head {
+                let last = frame.area();
+                super::direction::paint_head_line(
+                    frame,
+                    Rect::new(last.x, last.bottom().saturating_sub(1), last.width, 1),
+                    head,
+                    theme,
+                );
+            }
+            super::overlays::draw_foreground(self, frame, theme);
+            return;
+        }
         super::specialized_screens::draw_secondary_or_main(self, frame, theme, head);
         super::overlays::draw_remaining(self, frame, theme, head);
     }

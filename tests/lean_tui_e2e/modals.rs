@@ -1,0 +1,1066 @@
+//! Modal ownership, arriving decisions and the modal pointer matrix
+//! (UI-MO-001, UI-MO-002, UI-DQ-005 and the UI-MO-005 modal variants).
+//!
+//! Every acceptance action drives the Cargo-built `antislop chat` on its
+//! controlling PTY through [`Foreground`]; frames are decoded from the live
+//! protocol bytes, so hit coordinates are always read from the current
+//! decoded frame. Fixture side effects stay inside the owned store, Git
+//! project and state directories.
+
+use crate::support::{Fixture, Foreground, Keyboard, cases};
+use rusqlite::params;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+cases! {
+    ui_mo_001_help_ownership => ("UI-MO-001", "help-ownership", help_ownership);
+    ui_mo_001_stacked_unwind => ("UI-MO-001", "stacked-unwind", stacked_unwind);
+    ui_mo_001_modal_adapter_matrix => ("UI-MO-001", "modal-adapter-matrix", modal_adapter_matrix);
+    ui_mo_002_arriving_interview_queues_behind_comment_editor => (
+        "UI-MO-002",
+        "arriving-interview-behind-comment-editor",
+        arriving_interview_behind_comment_editor
+    );
+    ui_mo_002_decisions_queue_behind_config_flow_and_consent => (
+        "UI-MO-002",
+        "queue-behind-config-flow-consent",
+        queue_behind_config_flow_and_consent
+    );
+    ui_dq_005_indicator_persists_under_overlay_editors => (
+        "UI-DQ-005",
+        "indicator-under-overlay-editors",
+        indicator_under_overlay_editors
+    );
+    ui_mo_005_modal_pointer_matrix => ("UI-MO-005", "modal-variants", run_pointer_matrix);
+}
+
+/// The AC3 entry point: the frozen filter `modals::pointer_matrix` runs the
+/// registered UI-MO-005 modal variants through all three terminal sizes.
+#[test]
+fn pointer_matrix() {
+    run_pointer_matrix();
+}
+
+// Keys as they arrive on the wire. An Escape byte is never written directly
+// before another character: the parser reads ESC + char as Alt+char, so every
+// Escape goes through `escape`, which settles the frame first.
+const F1: &[u8] = b"\x1b[1P";
+const F8: &[u8] = b"\x1b[19~";
+const ESC: &[u8] = b"\x1b";
+const ENTER: &[u8] = b"\r";
+const DOWN: &[u8] = b"\x1b[B";
+const CTRL_P: &[u8] = b"\x10";
+const CTRL_K: &[u8] = b"\x0b";
+const CTRL_L: &[u8] = b"\x0c";
+const QUIT: &[u8] = b"\x03";
+
+const DRAFT: &str = "dock draft marker";
+const HELP_MARKER: &str = "help ·";
+const PALETTE_MARKER: &str = "Actions";
+const CONFIG_MARKER: &str = "Configuration (project)";
+const EDITOR_MARKER: &str = "Enter send · Alt+Enter newline · Esc cancel";
+const FLOW_MARKER: &str = "Flow Editor";
+const FILTER_MARKER: &str = "Graph filters";
+const UNBLOCK_MARKER: &str = "Task actions";
+const CONSENT_MARKER: &str = "Recovery integration consent";
+const PLAN_MARKER: &str = "Description (v)";
+const HEAD_MARKER: &str = "orchestrator question";
+
+/// Drain the PTY until the decoded frame stops changing for a quiet window.
+/// The window stays shorter than the frontend's one-second elapsed-clock
+/// tick, so a settled frame is observed between ticks even while the app
+/// emits small cosmetic protocol bytes.
+fn settle(tui: &mut Foreground) {
+    let quiet = std::time::Duration::from_millis(400);
+    let mut last_change = std::time::Instant::now();
+    let mut last_text = String::new();
+    tui.wait_for("frame settles", |display| {
+        let now = std::time::Instant::now();
+        let text = display.text();
+        if text != last_text {
+            last_text = text;
+            last_change = now;
+        }
+        now.duration_since(last_change) >= quiet
+    });
+}
+
+/// Press Escape and wait for the frame to settle, never batching it with the
+/// next character byte.
+fn escape(tui: &mut Foreground) {
+    tui.key(ESC);
+    settle(tui);
+}
+
+fn gone(tui: &mut Foreground, needle: &str) {
+    tui.wait_for(&format!("{needle} gone"), |display| {
+        display.find(needle).is_none()
+    });
+}
+
+fn quit(mut tui: Foreground, fixture: &mut Fixture) {
+    tui.key(QUIT);
+    tui.assert_restored();
+    drop(tui);
+    fixture.stop();
+}
+
+fn open_writable(db: &Path) -> rusqlite::Connection {
+    let connection = rusqlite::Connection::open(db).unwrap();
+    connection
+        .busy_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    connection
+}
+
+fn git(project: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(project)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+fn seed_plan(store: &antislop::lean::store::Store, conversation: &str, change_kind: &str) {
+    let spec = json!({
+        "id": "modal-fixture", "title": "Modal fixture task",
+        "goal": "Check the modal surfaces", "kind": "analysis", "change_kind": change_kind,
+    });
+    let tasks = store
+        .add_plan(conversation, std::slice::from_ref(&spec))
+        .unwrap();
+    let plan = &tasks[0].plan_id;
+    store
+        .append_event(
+            conversation,
+            None,
+            Some(plan),
+            "plan_proposed",
+            &json!({"plan": plan, "document": "# Modal plan witness", "tasks": [spec]}),
+        )
+        .unwrap();
+}
+
+fn seed_question(store: &antislop::lean::store::Store, conversation: &str, id: &str) {
+    store
+        .append_event(
+            conversation,
+            None,
+            None,
+            "user_decision_requested",
+            &question_payload(id, "Arrive behind the pointer matrix?", &long_context()),
+        )
+        .unwrap();
+}
+
+fn approval_payload(request: &str, summary: &str) -> Value {
+    json!({
+        "request": request, "role": "worker:modal-fixture", "provider": "codex",
+        "decider": "user", "summary": summary,
+        "options": [
+            {"id": "allow", "label": "Allow", "decision": "allow_once"},
+            {"id": "deny", "label": "Deny", "decision": "deny"}
+        ]
+    })
+}
+
+fn question_payload(id: &str, question: &str, context: &str) -> Value {
+    json!({
+        "id": id, "context": context, "question": question,
+        "options": [{"label": "Allow"}, {"label": "Reject"}]
+    })
+}
+
+fn long_context() -> String {
+    (1..=40)
+        .map(|line| format!("Context line {line} of the arriving interview fixture."))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A fixture with one proposed plan task.
+fn plan_fixture() -> Fixture {
+    Fixture::new(|store, conversation| seed_plan(store, conversation, "none"))
+}
+
+/// A fixture with one proposed plan task and an arriving interview that the
+/// frontend focuses as the decision queue head. The task also sits in
+/// needs_user so the task-actions modal offers its full choice list.
+fn interview_fixture() -> Fixture {
+    Fixture::new(|store, conversation| {
+        seed_plan(store, conversation, "code");
+        store
+            .append_event(
+                conversation,
+                None,
+                None,
+                "task",
+                &json!({
+                    "id": "modal-fixture", "status": "needs_user",
+                    "reason": "manual fix pending integration"
+                }),
+            )
+            .unwrap();
+        seed_question(store, conversation, "pointer-question");
+    })
+}
+
+/// A fixture whose task already carries a reviewed change: a needs_user task
+/// with an approved verdict over two owned Git commits, so the recovery
+/// consent modal loads a real file list from the daemon.
+fn consent_fixture() -> Fixture {
+    let root: std::rc::Rc<RefCell<Option<PathBuf>>> = std::rc::Rc::new(RefCell::new(None));
+    let commits: std::rc::Rc<RefCell<(String, String)>> =
+        std::rc::Rc::new(RefCell::new((String::new(), String::new())));
+    Fixture::configured(
+        {
+            let root = root.clone();
+            let commits = commits.clone();
+            move |owned, project| {
+                *root.borrow_mut() = Some(owned.to_path_buf());
+                let base = git(project, &["rev-parse", "HEAD"]);
+                std::fs::write(project.join("consent-file.txt"), "consent payload\n").unwrap();
+                git(project, &["add", "consent-file.txt"]);
+                git(
+                    project,
+                    &[
+                        "-c",
+                        "user.name=Antislop Test",
+                        "-c",
+                        "user.email=antislop-test@example.invalid",
+                        "commit",
+                        "--quiet",
+                        "-m",
+                        "consent fixture change",
+                    ],
+                );
+                let result = git(project, &["rev-parse", "HEAD"]);
+                *commits.borrow_mut() = (base, result);
+            }
+        },
+        {
+            let root = root.clone();
+            let commits = commits.clone();
+            move |store, conversation| {
+                seed_plan(store, conversation, "code");
+                let (base, result) = commits.borrow().clone();
+                let state = root.borrow().as_ref().unwrap().join("s");
+                let db = open_writable(&state.join("core.db"));
+                db.execute(
+                    "UPDATE tasks SET status='needs_user', round=1, base=?1, result=?2, verdict=?3 \
+                     WHERE conversation_id=?4",
+                    params![
+                        base,
+                        result,
+                        json!({"approved": true, "result": result, "round": 1}).to_string(),
+                        conversation
+                    ],
+                )
+                .unwrap();
+                store
+                    .append_event(
+                        conversation,
+                        None,
+                        None,
+                        "task",
+                        &json!({
+                            "id": "modal-fixture", "status": "needs_user",
+                            "reason": "manual fix pending integration"
+                        }),
+                    )
+                    .unwrap();
+            }
+        },
+    )
+}
+
+/// A writable handle on the owned fixture database, so a test can deliver a
+/// decision while the frontend is running.
+fn writable_db(fixture: &Fixture) -> rusqlite::Connection {
+    open_writable(&fixture.state.join("core.db"))
+}
+
+fn inject_event(db: &rusqlite::Connection, fixture: &Fixture, kind: &str, payload: &Value) {
+    db.execute(
+        "INSERT INTO events(conversation_id,kind,payload,created_ms) \
+         VALUES(?1,?2,?3,CAST(strftime('%s','now') AS INTEGER)*1000)",
+        params![fixture.conversation, kind, payload.to_string()],
+    )
+    .unwrap();
+}
+
+fn event_count(fixture: &Fixture, kind: &str) -> i64 {
+    let db = fixture.db();
+    db.query_row(
+        "SELECT count(*) FROM events WHERE conversation_id=?1 AND kind=?2",
+        params![fixture.conversation, kind],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+/// How many durable user messages carry `needle`, decoded through the owned
+/// content store the same way the fixture's sent-count oracle does.
+fn user_messages_containing(fixture: &Fixture, needle: &str) -> usize {
+    let db = fixture.db();
+    let content = antislop::lean::content::Content::new(&fixture.state.join("core.db"));
+    let mut statement = db
+        .prepare("SELECT text FROM messages WHERE conversation_id=?1 AND author='user'")
+        .unwrap();
+    statement
+        .query_map([&fixture.conversation], |row| content.sql_text(row, 0))
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|message| message.contains(needle))
+        .count()
+}
+
+fn user_message_count(fixture: &Fixture) -> i64 {
+    let db = fixture.db();
+    db.query_row(
+        "SELECT count(*) FROM messages WHERE conversation_id=?1 AND author='user'",
+        params![fixture.conversation],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+/// The y coordinate of a background graph card: a leaked wheel or click would
+/// move it.
+fn background_anchor(tui: &Foreground) -> Option<usize> {
+    tui.display.find("Orchestration").map(|(_, y)| y as usize)
+}
+
+/// Whether a queued decision shows on the frame while an overlay is open.
+fn queue_indicated(tui: &Foreground, waiting: &str) -> bool {
+    tui.display
+        .find(&format!("1 of {waiting}"))
+        .or_else(|| tui.display.find(&format!("? 1/{waiting}")))
+        .is_some()
+}
+
+// ---------------------------------------------------------------------------
+// UI-MO-001 · strict input ownership and stacked modal isolation
+// ---------------------------------------------------------------------------
+
+/// The topmost Help modal exclusively owns keyboard, paste and mouse events:
+/// nothing leaks to the composer, the workbench or the graph, and the layer
+/// underneath keeps its exact draft with functioning input after dismissal.
+fn help_ownership() {
+    let mut fixture = plan_fixture();
+    let mut tui = fixture.foreground(100, 30, Keyboard::Enhanced);
+    tui.wait_text("ctrl k");
+    tui.key(CTRL_K);
+    tui.paste(DRAFT);
+    tui.wait_text(DRAFT);
+    let anchor = background_anchor(&tui);
+
+    tui.key(F1);
+    tui.wait_text(HELP_MARKER);
+    settle(&mut tui);
+
+    // Paste and keys belong to Help alone: no leak into the composer draft,
+    // the workbench or a comment editor.
+    tui.paste("leak-paste");
+    settle(&mut tui);
+    assert!(tui.display.find("leak-paste").is_none());
+    tui.key(b"t");
+    tui.key(b"c");
+    settle(&mut tui);
+    assert!(
+        tui.display.find(HELP_MARKER).is_some(),
+        "Help closed on a key"
+    );
+    assert!(tui.display.find("comment on").is_none());
+
+    // A click and a wheel over the background stay with the modal: it stays
+    // open, and the graph behind it has not moved when Help lifts.
+    tui.click(50, 3);
+    tui.mouse(65, 50, 3, true);
+    settle(&mut tui);
+    assert!(tui.display.find(HELP_MARKER).is_some());
+
+    // The wheel scrolls Help itself from the top: its own rows change and
+    // change back without ever touching the graph.
+    tui.key(b"\x1b[H");
+    settle(&mut tui);
+    let help_rows = tui.display.text();
+    tui.mouse(65, 50, 5, true);
+    tui.mouse(65, 50, 5, true);
+    settle(&mut tui);
+    assert_ne!(
+        tui.display.text(),
+        help_rows,
+        "the wheel never scrolled Help"
+    );
+    assert!(tui.display.find(HELP_MARKER).is_some());
+    tui.mouse(64, 50, 5, true);
+    tui.mouse(64, 50, 5, true);
+    settle(&mut tui);
+    assert_eq!(
+        tui.display.text(),
+        help_rows,
+        "wheeling back did not restore the Help rows"
+    );
+
+    // One Escape closes Help; the restored surface keeps its place, the draft
+    // and working input.
+    escape(&mut tui);
+    gone(&mut tui, HELP_MARKER);
+    assert_eq!(background_anchor(&tui), anchor, "the background moved");
+    tui.paste("-tail");
+    tui.wait_text(&format!("{DRAFT}-tail"));
+    quit(tui, &mut fixture);
+}
+
+/// Config → Command Palette → Help unwind one layer per Escape, keeping the
+/// palette's exact query and the editor's dirty draft.
+fn stacked_unwind() {
+    let mut fixture = plan_fixture();
+    let mut tui = fixture.foreground(100, 30, Keyboard::Enhanced);
+    tui.wait_text("ctrl k");
+
+    tui.key(F8);
+    tui.wait_text(CONFIG_MARKER);
+    // A text key edits the selected field, which makes the editor dirty.
+    tui.key(b"X");
+    settle(&mut tui);
+    assert!(
+        tui.display.text().contains("orchestratorX"),
+        "the config field did not take the edit: {}",
+        tui.display.text()
+    );
+
+    // The palette and Help open over the editor through their deliberate
+    // access routes.
+    tui.key(CTRL_P);
+    tui.wait_text(PALETTE_MARKER);
+    tui.paste("conf");
+    settle(&mut tui);
+    assert!(tui.display.text().contains("conf"), "the query is missing");
+    tui.key(F1);
+    tui.wait_text(HELP_MARKER);
+
+    // Help over Palette over Config unwinds one layer per Escape.
+    escape(&mut tui);
+    gone(&mut tui, HELP_MARKER);
+    assert!(
+        tui.display.find(PALETTE_MARKER).is_some(),
+        "the palette closed with Help"
+    );
+    assert!(tui.display.text().contains("conf"), "the query changed");
+    escape(&mut tui);
+    gone(&mut tui, PALETTE_MARKER);
+    assert!(
+        tui.display.find(CONFIG_MARKER).is_some(),
+        "the config editor closed with the palette"
+    );
+    assert!(
+        tui.display.text().contains("orchestratorX"),
+        "the dirty draft changed: {}",
+        tui.display.text()
+    );
+    escape(&mut tui);
+    gone(&mut tui, CONFIG_MARKER);
+    quit(tui, &mut fixture);
+}
+
+/// Every editable modal owns keys, paste, clicks and wheel: the active target
+/// receives its own events while background routes stay untouched, and Escape
+/// restores the surface below with a working composer.
+fn modal_adapter_matrix() {
+    let mut fixture = consent_fixture();
+    let mut tui = fixture.foreground(100, 30, Keyboard::Enhanced);
+    tui.wait_text("Modal fixture task");
+    if tui.display.find(PLAN_MARKER).is_some() {
+        escape(&mut tui);
+        gone(&mut tui, PLAN_MARKER);
+    }
+    tui.key(CTRL_K);
+    tui.paste(DRAFT);
+    tui.wait_text(DRAFT);
+    // Yield the composer so the graph keys route again; the draft stays and
+    // paste still reaches the chat surface.
+    // The unfocused composer shows its placeholder, so the draft is checked
+    // by refocusing at the end of the run.
+    escape(&mut tui);
+    let anchor = background_anchor(&tui);
+
+    // A modal that accepts paste shows it in its own surface; the others
+    // swallow it. None of them leaks it into the composer draft.
+    for (open, accepts_paste, marker, close) in [
+        (b'c', true, EDITOR_MARKER, "comment editor"),
+        (b'a', false, FLOW_MARKER, "flow editor"),
+        (b'f', false, FILTER_MARKER, "filter menu"),
+    ] {
+        tui.key(&[open]);
+        tui.wait_text(marker);
+        tui.paste("leak-paste");
+        settle(&mut tui);
+        let painted = tui.display.text();
+        assert_eq!(
+            painted.contains("leak-paste"),
+            accepts_paste,
+            "paste routing wrong for the {close}"
+        );
+        // Keys the background would read stay with the modal.
+        tui.key(b"x");
+        settle(&mut tui);
+        assert!(tui.display.find(marker).is_some(), "the {close} closed");
+        // A background click and wheel never reach the graph.
+        if let Some(y) = background_anchor(&tui) {
+            tui.click(50, y as u16);
+        }
+        tui.mouse(65, 50, anchor.unwrap_or(5) as u16, true);
+        settle(&mut tui);
+        // The overlay may cover the anchor; while it is readable it has not
+        // moved.
+        if background_anchor(&tui).is_some() {
+            assert_eq!(
+                background_anchor(&tui),
+                anchor,
+                "the background moved for the {close}"
+            );
+        }
+        assert!(tui.display.find(marker).is_some(), "the {close} lost focus");
+        escape(&mut tui);
+        gone(&mut tui, marker);
+    }
+
+    // The task actions (Recovery) modal and the consent modal above it.
+    tui.key(DOWN);
+    tui.key(b"u");
+    tui.wait_text(UNBLOCK_MARKER);
+    tui.paste("leak-paste");
+    settle(&mut tui);
+    assert!(tui.display.find("leak-paste").is_none());
+    tui.mouse(65, 50, 5, true);
+    settle(&mut tui);
+    assert!(tui.display.find(UNBLOCK_MARKER).is_some());
+    if background_anchor(&tui).is_some() {
+        assert_eq!(background_anchor(&tui), anchor);
+    }
+    escape(&mut tui);
+    gone(&mut tui, UNBLOCK_MARKER);
+
+    tui.key(b"u");
+    tui.wait_text(UNBLOCK_MARKER);
+    tui.key(DOWN);
+    tui.key(ENTER);
+    tui.wait_text(CONSENT_MARKER);
+    tui.paste("leak-paste");
+    settle(&mut tui);
+    assert!(tui.display.find("leak-paste").is_none());
+    tui.mouse(65, 50, 5, true);
+    settle(&mut tui);
+    assert!(tui.display.find(CONSENT_MARKER).is_some());
+    if background_anchor(&tui).is_some() {
+        assert_eq!(background_anchor(&tui), anchor);
+    }
+    escape(&mut tui);
+    gone(&mut tui, CONSENT_MARKER);
+
+    // The composer below kept its exact draft and still works.
+    tui.key(CTRL_K);
+    tui.wait_text(DRAFT);
+    tui.paste("-tail");
+    tui.wait_text(&format!("{DRAFT}-tail"));
+    quit(tui, &mut fixture);
+}
+
+// ---------------------------------------------------------------------------
+// UI-MO-002 · live events arriving while modals are open
+// ---------------------------------------------------------------------------
+
+/// An arriving interview and approval queue safely behind the Comment Editor:
+/// the editor keeps every key, the queue stays indicated, and after closure
+/// the decisions are immediately actionable in arrival order while the
+/// background draft survives.
+fn arriving_interview_behind_comment_editor() {
+    let mut fixture = plan_fixture();
+    let mut tui = fixture.foreground(100, 30, Keyboard::Enhanced);
+    tui.wait_text("Modal fixture task");
+    if tui.display.find(PLAN_MARKER).is_some() {
+        escape(&mut tui);
+        gone(&mut tui, PLAN_MARKER);
+    }
+    tui.key(CTRL_K);
+    tui.paste(DRAFT);
+    tui.wait_text(DRAFT);
+    escape(&mut tui);
+
+    let db = writable_db(&fixture);
+
+    // The Comment Editor opens, then the interview arrives over it, then the
+    // approval joins the wait behind it.
+    tui.key(b"c");
+    tui.wait_text(EDITOR_MARKER);
+    inject_event(
+        &db,
+        &fixture,
+        "user_decision_requested",
+        &question_payload(
+            "modal-question",
+            "Arrive behind the comment editor?",
+            "The interview fixture context.",
+        ),
+    );
+    tui.wait_text("1 of 1");
+    inject_event(
+        &db,
+        &fixture,
+        "approval_requested",
+        &approval_payload("modal-approval", "Arriving approval fixture"),
+    );
+    tui.wait_text("1 of 2");
+    settle(&mut tui);
+    assert!(
+        tui.display.find(EDITOR_MARKER).is_some(),
+        "the interview stole the comment editor"
+    );
+    assert!(
+        queue_indicated(&tui, "2"),
+        "the queue stopped indicating under the editor: {}",
+        tui.display.text()
+    );
+
+    // Typing and pasting stay with the editor, and its Enter sends the
+    // comment without answering anything.
+    tui.paste("typing inside");
+    tui.wait_text("typing inside");
+    tui.key(ENTER);
+    tui.wait_for("the comment left the editor", |display| {
+        display.find(EDITOR_MARKER).is_none()
+    });
+    assert_eq!(
+        event_count(&fixture, "approval_resolved"),
+        0,
+        "the editor's Enter answered the approval"
+    );
+    assert!(queue_indicated(&tui, "2"));
+
+    // After closure the question heads the queue in arrival order, ahead of
+    // the approval, with its own answer form. Enter answers the highlighted
+    // option and posts the answer.
+    tui.wait_text("Arrive behind the comment editor?");
+    tui.wait_text("1 of 2");
+    tui.key(ENTER);
+    tui.wait_for("the question was answered", |display| {
+        display.find("1 of 1").is_some()
+    });
+    assert_eq!(
+        user_messages_containing(&fixture, "Interview answer (modal-question)"),
+        1,
+        "the answer was not sent"
+    );
+    assert_eq!(
+        event_count(&fixture, "approval_resolved"),
+        0,
+        "answering the question touched the approval"
+    );
+    // FIFO: the approval is now the actionable head with its own options.
+    assert!(tui.display.text().contains("Allow"));
+    escape(&mut tui);
+    tui.key(CTRL_K);
+    tui.wait_text(DRAFT);
+    quit(tui, &mut fixture);
+}
+
+/// Approvals and interviews delivered while Config, Flow and the recovery
+/// Consent modal are active: Enter and other input stay with the modal, the
+/// queue keeps indicating underneath, and nothing is answered until the user
+/// reaches the dock.
+fn queue_behind_config_flow_and_consent() {
+    let mut fixture = consent_fixture();
+    let mut tui = fixture.foreground(100, 30, Keyboard::Enhanced);
+    tui.wait_text("Modal fixture task");
+    if tui.display.find(PLAN_MARKER).is_some() {
+        escape(&mut tui);
+        gone(&mut tui, PLAN_MARKER);
+    }
+    let db = writable_db(&fixture);
+    inject_event(
+        &db,
+        &fixture,
+        "approval_requested",
+        &approval_payload("consent-approval", "Consent approval fixture"),
+    );
+    inject_event(
+        &db,
+        &fixture,
+        "user_decision_requested",
+        &question_payload(
+            "consent-question",
+            "Queue behind the consent modal?",
+            "The consent fixture context.",
+        ),
+    );
+    tui.wait_text("1 of 2");
+    escape(&mut tui);
+
+    // Config editor: the indicator stays, keys and Enter change nothing in
+    // the queue.
+    tui.key(F8);
+    tui.wait_text(CONFIG_MARKER);
+    settle(&mut tui);
+    assert!(queue_indicated(&tui, "2"), "config hides the queue");
+    tui.key(b"z");
+    tui.key(ENTER);
+    settle(&mut tui);
+    assert!(tui.display.find(CONFIG_MARKER).is_some());
+    assert!(queue_indicated(&tui, "2"));
+    escape(&mut tui);
+    gone(&mut tui, CONFIG_MARKER);
+
+    // Flow editor over the wait.
+    tui.key(b"a");
+    tui.wait_text(FLOW_MARKER);
+    settle(&mut tui);
+    assert!(queue_indicated(&tui, "2"), "flow hides the queue");
+    tui.key(b"T");
+    settle(&mut tui);
+    assert!(tui.display.find(FLOW_MARKER).is_some());
+    assert!(
+        queue_indicated(&tui, "2"),
+        "the flow editor's keys answered"
+    );
+    escape(&mut tui);
+    gone(&mut tui, FLOW_MARKER);
+
+    // The recovery consent modal, opened from the task's actions.
+    tui.key(DOWN);
+    tui.key(b"u");
+    tui.wait_text(UNBLOCK_MARKER);
+    tui.key(DOWN);
+    tui.key(ENTER);
+    tui.wait_text(CONSENT_MARKER);
+    settle(&mut tui);
+    assert!(
+        queue_indicated(&tui, "2"),
+        "consent hides the queue: {}",
+        tui.display.text()
+    );
+    // Space toggles the file and Enter asks for the review confirmation —
+    // both stay with the modal, and the queue keeps indicating.
+    tui.key(b" ");
+    tui.key(ENTER);
+    settle(&mut tui);
+    assert!(
+        tui.display.find("Confirm recovery integration").is_some(),
+        "the consent modal's Enter left the modal: {}",
+        tui.display.text()
+    );
+    assert!(queue_indicated(&tui, "2"));
+    escape(&mut tui);
+    gone(&mut tui, "Confirm recovery integration");
+    assert!(tui.display.find(CONSENT_MARKER).is_some());
+    escape(&mut tui);
+    gone(&mut tui, CONSENT_MARKER);
+
+    // Nothing was answered while the modals were open.
+    assert_eq!(event_count(&fixture, "approval_resolved"), 0);
+    assert!(queue_indicated(&tui, "2"));
+    assert_eq!(user_message_count(&fixture), 0);
+    quit(tui, &mut fixture);
+}
+
+// ---------------------------------------------------------------------------
+// UI-DQ-005 · the queue indicator persists behind overlays
+// ---------------------------------------------------------------------------
+
+/// While Plan View, the Comment Editor, the Flow Editor and the Config editor
+/// are open over a waiting decision, each keeps its own Enter and keybindings
+/// and the `1 of N` indicator stays on the frame's reserved row.
+fn indicator_under_overlay_editors() {
+    let mut fixture = Fixture::new(|store, conversation| {
+        seed_plan(store, conversation, "none");
+        store
+            .append_event(
+                conversation,
+                None,
+                None,
+                "approval_requested",
+                &approval_payload("dq-approval", "Indicator approval fixture"),
+            )
+            .unwrap();
+        store
+            .append_event(
+                conversation,
+                None,
+                None,
+                "user_decision_requested",
+                &question_payload(
+                    "dq-question",
+                    "Wait behind the editors?",
+                    "The indicator fixture context.",
+                ),
+            )
+            .unwrap();
+    });
+    let mut tui = fixture.foreground(100, 30, Keyboard::Enhanced);
+    tui.wait_text("Modal fixture task");
+
+    // Plan View opens over the wait on its own, or after the decision focus
+    // yields with Ctrl+L.
+    if tui.display.find(PLAN_MARKER).is_none() {
+        escape(&mut tui);
+        tui.key(CTRL_L);
+    }
+    tui.wait_text(PLAN_MARKER);
+    settle(&mut tui);
+    assert!(queue_indicated(&tui, "2"), "plan view hides the queue");
+    tui.key(ENTER);
+    settle(&mut tui);
+    // The review's own Enter may open its comment editor; neither answers.
+    if tui.display.find(EDITOR_MARKER).is_some() {
+        escape(&mut tui);
+        gone(&mut tui, EDITOR_MARKER);
+    }
+    assert!(tui.display.find(PLAN_MARKER).is_some());
+    assert!(queue_indicated(&tui, "2"));
+    assert_eq!(event_count(&fixture, "approval_resolved"), 0);
+    // The review may need one Escape to leave the task pane and one to close.
+    for _ in 0..3 {
+        if tui.display.find(PLAN_MARKER).is_none() {
+            break;
+        }
+        escape(&mut tui);
+    }
+    gone(&mut tui, PLAN_MARKER);
+
+    // The Comment Editor keeps its own Enter: an empty draft sends nothing.
+    escape(&mut tui);
+    tui.key(b"c");
+    tui.wait_text(EDITOR_MARKER);
+    settle(&mut tui);
+    assert!(
+        queue_indicated(&tui, "2"),
+        "the comment editor hides the queue: {}",
+        tui.display.text()
+    );
+    tui.key(ENTER);
+    settle(&mut tui);
+    assert!(tui.display.find(EDITOR_MARKER).is_some());
+    assert_eq!(user_message_count(&fixture), 0);
+    assert!(queue_indicated(&tui, "2"));
+    escape(&mut tui);
+    gone(&mut tui, EDITOR_MARKER);
+
+    // The Flow editor and the Config editor keep the indicator too.
+    tui.key(b"a");
+    tui.wait_text(FLOW_MARKER);
+    settle(&mut tui);
+    assert!(
+        queue_indicated(&tui, "2"),
+        "the flow editor hides the queue"
+    );
+    escape(&mut tui);
+    gone(&mut tui, FLOW_MARKER);
+
+    tui.key(F8);
+    tui.wait_text(CONFIG_MARKER);
+    settle(&mut tui);
+    assert!(queue_indicated(&tui, "2"), "config hides the queue");
+    tui.key(ENTER);
+    settle(&mut tui);
+    assert!(tui.display.find(CONFIG_MARKER).is_some());
+    assert!(queue_indicated(&tui, "2"));
+    escape(&mut tui);
+    gone(&mut tui, CONFIG_MARKER);
+
+    // After a resize the reserved row survives on the smaller frame.
+    tui.resize(80, 24);
+    escape(&mut tui);
+    tui.key(b"c");
+    tui.wait_text(EDITOR_MARKER);
+    settle(&mut tui);
+    assert!(
+        queue_indicated(&tui, "2"),
+        "the queue vanished from the resized frame: {}",
+        tui.display.text()
+    );
+    assert_eq!(event_count(&fixture, "approval_resolved"), 0);
+    quit(tui, &mut fixture);
+}
+
+// ---------------------------------------------------------------------------
+// UI-MO-005 · the modal pointer & wheel matrix
+// ---------------------------------------------------------------------------
+
+/// Wheel over the scrollable Help and Interview surfaces moves only their own
+/// rows; clicks on visible Filter and Unblock rows take exactly that route
+/// with no neighbor action and no stale hit after a resize. Hit coordinates
+/// are always read from the current decoded frame, and each surface is only
+/// exercised when it fits the current terminal.
+fn run_pointer_matrix() {
+    for (cols, rows) in [(160, 50), (80, 24), (40, 12)] {
+        pointer_matrix_at(cols, rows);
+    }
+}
+
+fn pointer_matrix_at(cols: u16, rows: u16) {
+    let mut fixture = interview_fixture();
+    let mut tui = fixture.foreground(cols, rows, Keyboard::Enhanced);
+    tui.wait_text("antislop");
+    settle(&mut tui);
+    if tui.display.find(PLAN_MARKER).is_some() {
+        escape(&mut tui);
+        gone(&mut tui, PLAN_MARKER);
+    }
+    let anchor = background_anchor(&tui);
+
+    // Wheel over Help: its rows scroll and scroll back, the graph never pans.
+    tui.key(F1);
+    tui.wait_text(HELP_MARKER);
+    settle(&mut tui);
+    let help_rows = tui.display.text();
+    // Only the title row says whether the box itself scrolls.
+    let help_scrollable = help_rows
+        .lines()
+        .any(|line| line.contains(HELP_MARKER) && line.contains("↑/↓"));
+    if help_scrollable {
+        for _ in 0..3 {
+            tui.mouse(65, cols / 2, rows / 3, true);
+        }
+        settle(&mut tui);
+        assert_ne!(tui.display.text(), help_rows, "Help did not scroll");
+        for _ in 0..3 {
+            tui.mouse(64, cols / 2, rows / 3, true);
+        }
+        settle(&mut tui);
+        assert_eq!(tui.display.text(), help_rows, "Help did not scroll back");
+    }
+    escape(&mut tui);
+    gone(&mut tui, HELP_MARKER);
+    settle(&mut tui);
+    // With Help lifted the whole background is readable again: the wheel
+    // never panned it.
+    assert_eq!(
+        background_anchor(&tui),
+        anchor,
+        "the Help wheel panned the background at {cols}x{rows}"
+    );
+
+    // Wheel over the Interview dock: its own rows move while the background
+    // offset stays put. The focused head confirms it is the interview. The
+    // dock body only fits the roomier terminals.
+    escape(&mut tui);
+    if rows >= 20 && tui.display.find(HEAD_MARKER).is_some() {
+        let before = tui.display.text();
+        for _ in 0..3 {
+            tui.mouse(65, cols / 2, rows.saturating_sub(5), true);
+        }
+        settle(&mut tui);
+        // Where the body overflows, the wheel scrolls the interview's own
+        // rows and back; where it fits, the wheel stays a no-op.
+        if tui.display.text() != before {
+            assert!(
+                tui.display.find(HEAD_MARKER).is_some(),
+                "the interview wheel closed the interview: {}",
+                tui.display.text()
+            );
+            for _ in 0..3 {
+                tui.mouse(64, cols / 2, rows.saturating_sub(5), true);
+            }
+            settle(&mut tui);
+            assert_eq!(
+                tui.display.text(),
+                before,
+                "the interview did not scroll back"
+            );
+        }
+        // Yield the interview focus so the graph keys work again, then check
+        // the background with the dock clear of the wheel's target.
+        escape(&mut tui);
+        settle(&mut tui);
+        assert_eq!(
+            background_anchor(&tui),
+            anchor,
+            "the interview wheel panned the background at {cols}x{rows}"
+        );
+    }
+
+    // Click a visible Filter row: exactly that toggle flips, its neighbors
+    // do not, and a resize leaves no stale hit behind.
+    tui.key(b"f");
+    settle(&mut tui);
+    if tui.display.find(FILTER_MARKER).is_some() {
+        if let Some((x, y)) = tui.display.find("[ ] 4 supervision") {
+            tui.click(x + 2, y);
+            settle(&mut tui);
+            assert!(
+                tui.display.find("[x] 4 supervision").is_some(),
+                "the supervision filter did not toggle"
+            );
+            assert!(
+                tui.display.find("[x] 3 messages").is_some(),
+                "a neighbor filter flipped with it"
+            );
+            assert!(tui.display.find("[ ] working").is_some());
+        }
+        escape(&mut tui);
+        gone(&mut tui, FILTER_MARKER);
+
+        // A resize re-lays the menu; the row hit is read from the new frame.
+        tui.resize(cols.saturating_sub(20).max(40), rows);
+        tui.key(b"f");
+        settle(&mut tui);
+        if let Some((x, y)) = tui.display.find("[x] 4 supervision") {
+            tui.click(x + 2, y);
+            settle(&mut tui);
+            assert!(
+                tui.display.find("[ ] 4 supervision").is_some(),
+                "the stale hit survived the resize"
+            );
+        }
+        escape(&mut tui);
+        gone(&mut tui, FILTER_MARKER);
+        // The resize re-laid the graph; later background checks read the new
+        // anchor from the current frame.
+    }
+
+    // Click the visible Unblock row: the guidance editor opens for exactly
+    // that choice, and a click on the modal's empty rows chooses nothing.
+    tui.key(DOWN);
+    tui.key(b"u");
+    settle(&mut tui);
+    // Selecting the task and opening the modal may re-lay the graph; the
+    // clicks below are checked against the frame the modal opened on.
+    let anchor = background_anchor(&tui);
+    if tui.display.find(UNBLOCK_MARKER).is_some() {
+        // The hint row inside the box is not a choice: clicking it takes no
+        // route and leaves the modal open.
+        if let Some((x, y)) = tui.display.find("Esc back") {
+            tui.click(x + 2, y);
+            settle(&mut tui);
+            assert!(
+                tui.display.find(UNBLOCK_MARKER).is_some(),
+                "the hint row chose something at {cols}x{rows}:\n{}",
+                tui.display.text()
+            );
+        }
+        if let Some((x, y)) = tui.display.find("Retry with a hint") {
+            tui.click(x + 2, y);
+            settle(&mut tui);
+            assert!(
+                tui.display.find("Hint for this worker").is_some(),
+                "the retry row did not open its guidance editor"
+            );
+            assert_eq!(
+                background_anchor(&tui),
+                anchor,
+                "the background moved at {cols}x{rows}"
+            );
+            escape(&mut tui);
+            gone(&mut tui, "Hint for this worker");
+        }
+    }
+    quit(tui, &mut fixture);
+}

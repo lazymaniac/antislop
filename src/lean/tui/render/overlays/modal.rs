@@ -2,7 +2,22 @@ use super::super::super::*;
 
 pub(super) fn draw_unblock(app: &mut App, frame: &mut Frame) {
     if let Some(consent) = &app.recovery_consent {
-        consent.draw(frame);
+        // A queued decision paints its head below the dock. The consent box
+        // stops above those rows so the queue stays indicated while it is open.
+        let area = frame.area();
+        let reserved = if app.direction_area.is_empty() {
+            0
+        } else {
+            area.bottom().saturating_sub(app.direction_area.y)
+        };
+        if area.height > reserved + 8 {
+            consent.draw_within(
+                frame,
+                Rect::new(area.x, area.y, area.width, area.height - reserved),
+            );
+        } else {
+            consent.draw(frame);
+        }
     } else if let Some(modal) = &mut app.unblock {
         modal.draw(frame);
     }

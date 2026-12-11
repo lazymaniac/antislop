@@ -1,6 +1,11 @@
 use super::super::super::*;
 
-pub(super) fn draw_editor(app: &mut App, frame: &mut Frame, theme: &Theme) -> bool {
+pub(super) fn draw_editor(
+    app: &mut App,
+    frame: &mut Frame,
+    theme: &Theme,
+    head: Option<&super::super::direction::Head>,
+) -> bool {
     let Some(editor) = &app.editor else {
         return false;
     };
@@ -17,6 +22,19 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame, theme: &Theme) -> bo
         .collect();
     let comment_rows = comments.len().min(4);
     let height = (lines.len().clamp(1, 6) + comment_rows + 1).min(9) as u16 + 2;
+    if area.height >= 3
+        && let Some(head) = head
+    {
+        // The editor covers the dock's rows and the footer, so the queued head
+        // keeps the frame's last row: the only sign a decision waits while the
+        // editor is open.
+        super::super::direction::paint_head_line(
+            frame,
+            Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1),
+            head,
+            theme,
+        );
+    }
     if area.height < height + 1 {
         return true;
     }

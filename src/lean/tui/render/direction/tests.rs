@@ -648,7 +648,9 @@ fn a_queued_head_answers_before_the_prompt_to_review_a_plan() {
 }
 
 /// A comment editor owns the dock's rows and Enter, so the queue cannot use
-/// them — but an approval must never become invisible while it is open.
+/// them — but an approval must never become invisible while it is open. At
+/// the roomier heights the editor box covers the footer row the plain queue
+/// indicator would use, so the frame's last row carries it instead.
 #[test]
 fn the_queue_is_still_indicated_while_an_editor_owns_the_dock() {
     for (color, ascii) in [(true, false), (false, true)] {
@@ -659,13 +661,18 @@ fn the_queue_is_still_indicated_while_an_editor_owns_the_dock() {
             target: "task:t1".into(),
             input: InputBuffer::with_text("a comment for the writer"),
         });
-        let terminal = draw(&mut app, 80, 24, &theme);
-        let screen = painted(&terminal);
-        let head = theme.chrome("orchestrator question · 1 of 1 · Allow");
-        assert!(
-            screen.contains(&head),
-            "the queued head has to show while the editor owns the dock: {screen:?}"
-        );
+        // 24 rows leave the head row to the footer; 30 rows inset the body a
+        // row, the editor box covers the footer, and only the frame's last
+        // row still carries the queue.
+        for (width, height) in [(80, 24), (100, 30)] {
+            let terminal = draw(&mut app, width, height, &theme);
+            let screen = painted(&terminal);
+            let head = theme.chrome("orchestrator question · 1 of 1 · Allow");
+            assert!(
+                screen.contains(&head),
+                "the queued head has to show while the editor owns the dock at {width}x{height}: {screen:?}"
+            );
+        }
         // Enter stays with the editor: it sends the comment, and the
         // approval keeps no submit state, so nothing was answered.
         app.key(crossterm::event::KeyEvent::new(
