@@ -2,6 +2,8 @@
 
 mod common;
 
+#[path = "lean_tui_e2e/faults.rs"]
+mod faults;
 #[path = "lean_tui_e2e/harness.rs"]
 mod harness;
 #[path = "lean_tui_e2e/modals.rs"]
