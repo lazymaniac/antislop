@@ -160,6 +160,15 @@ impl TextSelection {
         use crossterm::event::{MouseButton, MouseEventKind};
         let hit = self.hit_test(event.column, event.row);
         match event.kind {
+            // SGR mouse tracking (mode 1006) reports every movement while the
+            // button is held as a fresh press. Extend the running selection
+            // instead of restarting it; a real release always arrives between
+            // distinct clicks, so double-click detection is unaffected.
+            MouseEventKind::Down(button)
+                if button == MouseButton::Left && self.dragging && hit.is_some() =>
+            {
+                self.end = hit;
+            }
             MouseEventKind::Down(MouseButton::Left) => self.mouse_down(hit),
             MouseEventKind::Drag(MouseButton::Left) if self.dragging => {
                 if hit.is_some() {

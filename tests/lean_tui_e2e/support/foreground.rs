@@ -113,6 +113,15 @@ impl Foreground {
         self.display.find(text).unwrap()
     }
 
+    /// Advance frames and PTY reads without sending input, so negative
+    /// assertions can wait for real rendering to happen.
+    pub fn pump_for(&mut self, total: Duration) {
+        let deadline = Instant::now() + total;
+        while Instant::now() < deadline {
+            self.receive(20);
+        }
+    }
+
     pub fn key(&mut self, bytes: &[u8]) {
         self.input.extend_from_slice(bytes);
         self.writer.write_all(bytes).unwrap();

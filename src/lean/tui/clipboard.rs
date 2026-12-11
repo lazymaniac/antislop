@@ -141,7 +141,32 @@ fn validate_size(size: usize, message: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Dedicated environment gate for the e2e suites: when it is set at launch,
+/// the OSC 52 primary write fails exactly once per process before any byte
+/// reaches the terminal, so the real native fallback (fixture `pbcopy` on
+/// macOS, the platform diagnostic elsewhere) can be observed on the ordinary
+/// Ctrl+Y path. Ordinary builds never set it and stay byte-identical.
+const OSC52_FAULT_ENV: &str = "ANTISLOP_E2E_OSC52_FAIL_ONCE";
+static OSC52_FAULT_SPENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn osc52_fault_injected(armed: bool) -> bool {
+    armed && !OSC52_FAULT_SPENT.swap(true, std::sync::atomic::Ordering::SeqCst)
+}
+
 fn write_osc52(writer: &mut impl Write, text: &str) -> io::Result<()> {
+    write_osc52_with_fault(
+        writer,
+        text,
+        std::env::var_os(OSC52_FAULT_ENV).is_some_and(|value| value != "0"),
+    )
+}
+
+fn write_osc52_with_fault(writer: &mut impl Write, text: &str, armed: bool) -> io::Result<()> {
+    if osc52_fault_injected(armed) {
+        return Err(io::Error::other(
+            "OSC 52 write failed (e2e fault injection)",
+        ));
+    }
     writer.write_all(clipboard_sequence(text).as_bytes())?;
     writer.flush()
 }
@@ -340,6 +365,25 @@ mod tests {
         assert!(error.to_string().contains("write failure"));
         assert!(error.to_string().contains("pbcopy unavailable"));
     }
+    #[test]
+    fn fault_injection_is_one_shot_per_process() {
+        let mut sink = Vec::new();
+        let error = write_osc52_with_fault(&mut sink, "x", true).unwrap_err();
+        assert!(error.to_string().contains("e2e fault injection"));
+        assert!(
+            sink.is_empty(),
+            "the injected fault must precede any output"
+        );
+        // Disarmed writers never observe the fault, and a second armed writer
+        // in the same process falls through to the ordinary write.
+        write_osc52_with_fault(&mut sink, "y", false).unwrap();
+        write_osc52_with_fault(&mut sink, "z", true).unwrap();
+        assert_eq!(
+            String::from_utf8(sink).unwrap(),
+            "\x1b]52;c;eQ==\x07\x1b]52;c;eg==\x07"
+        );
+    }
+
     #[test]
     fn osc52_padding_and_sanitization() {
         for (text, encoded) in [

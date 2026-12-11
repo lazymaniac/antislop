@@ -180,6 +180,9 @@ fn assert_split_stream() {
 #[path = "shell.rs"]
 mod shell;
 
+#[path = "editor.rs"]
+mod editor;
+
 #[test]
 fn original_case_contract() {
     let source = include_str!("../../docs/ui-e2e-test-cases.md");
