@@ -35,17 +35,27 @@ pub(super) fn brand(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) -> 
     } else {
         "running"
     };
-    let status = theme.chrome(&format!(
-        "{state} · {}",
-        super::super::flow_editor::format_clock_mm_ss(
-            app.view
-                .session_time
-                .elapsed_ms(crate::lean::store::now_ms())
-        )
-    ));
-    let width = status.width() as u16;
-    let right = (area.width >= width.saturating_add(13))
-        .then(|| Rect::new(area.right() - width, area.y, width, 1));
+    let clock = super::super::flow_editor::format_clock_mm_ss(
+        app.view
+            .session_time
+            .elapsed_ms(crate::lean::store::now_ms()),
+    );
+    let full_status = if app.observer {
+        theme.chrome(&format!("observer · {state} · {clock}"))
+    } else {
+        theme.chrome(&format!("{state} · {clock}"))
+    };
+    let status = if area.width >= (full_status.width() as u16).saturating_add(13) {
+        Some(full_status)
+    } else if app.observer && area.width >= ("observer".len() as u16).saturating_add(13) {
+        Some(theme.chrome("observer"))
+    } else {
+        None
+    };
+    let right = status.as_ref().map(|status| {
+        let width = status.width() as u16;
+        Rect::new(area.right() - width, area.y, width, 1)
+    });
     let left_width = right.map_or(area.width, |right| right.x.saturating_sub(area.x + 2));
     let spans = vec![
         Span::styled("> ", theme.accent()),
@@ -62,8 +72,13 @@ pub(super) fn brand(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) -> 
         Paragraph::new(Line::from(spans)),
         Rect::new(area.x, area.y, left_width, 1),
     );
-    if let Some(right) = right {
-        frame.render_widget(Paragraph::new(status).style(theme.accent()), right);
+    if let (Some(status), Some(right)) = (status, right) {
+        let style = if app.observer {
+            theme.warning()
+        } else {
+            theme.accent()
+        };
+        frame.render_widget(Paragraph::new(status).style(style), right);
     }
     right
 }

@@ -8481,3 +8481,257 @@ fn retained_theme_helpers_remain_public_and_respect_modes() {
         }
     }
 }
+
+fn draw_chrome_header(app: &mut App, width: u16, height: u16) -> (Buffer, String) {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer().clone();
+    let header_y = u16::from(height >= 30);
+    let header: String = (0..width).map(|x| buffer[(x, header_y)].symbol()).collect();
+    (buffer, header)
+}
+
+#[test]
+fn observer_badge_renders_and_clears_in_chrome_header() {
+    const CHILD: &str = "ANTISLOP_OBSERVER_COLOR_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "observer_badge_renders_and_clears_in_chrome_header",
+            ])
+            .env(CHILD, "1")
+            .env("LC_ALL", "en_US.UTF-8")
+            .env_remove("NO_COLOR")
+            .env_remove("ANTISLOP_ASCII")
+            .output()
+            .unwrap();
+        let child = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "{child}");
+        assert!(child.contains("1 passed"), "{child}");
+        return;
+    }
+
+    let theme = Theme::new(true, false);
+    let mut app = App::test_app();
+    app.navigation.screen = Screen::Graph;
+    app.apply_update(Update::Events {
+        conversation: app.conversation.clone(),
+        generation: app.generation,
+        events: vec![],
+        idle: true,
+        observer: true,
+    });
+    assert!(app.observer);
+
+    let (buffer, header) = draw_chrome_header(&mut app, 100, 12);
+    let badge = "observer · ready · 00:00";
+    let start_col = header
+        .find(badge)
+        .unwrap_or_else(|| panic!("expected observer badge in header: {header:?}"));
+    let x_start = header[..start_col].chars().count() as u16;
+    for offset in 0..badge.chars().count() as u16 {
+        let cell = &buffer[(x_start + offset, 0)];
+        assert_eq!(
+            cell.fg,
+            theme.warning().fg.unwrap(),
+            "observer badge cell {offset} should use theme.warning()"
+        );
+    }
+
+    app.apply_update(Update::Events {
+        conversation: app.conversation.clone(),
+        generation: app.generation,
+        events: vec![],
+        idle: true,
+        observer: false,
+    });
+    assert!(!app.observer);
+
+    let (buffer, header) = draw_chrome_header(&mut app, 100, 12);
+    assert!(
+        !header.contains("observer"),
+        "observer prefix must clear when observer=false: {header:?}"
+    );
+    let normal = "ready · 00:00";
+    let start_col = header
+        .find(normal)
+        .unwrap_or_else(|| panic!("expected normal status in header: {header:?}"));
+    let x_start = header[..start_col].chars().count() as u16;
+    for offset in 0..normal.chars().count() as u16 {
+        let cell = &buffer[(x_start + offset, 0)];
+        assert_eq!(
+            cell.fg,
+            theme.accent().fg.unwrap(),
+            "normal status cell {offset} should use theme.accent()"
+        );
+    }
+}
+
+#[test]
+fn observer_badge_compact_width_fallback_in_chrome_header() {
+    let mut app = App::test_app();
+    app.navigation.screen = Screen::Graph;
+    app.observer = true;
+    app.view.idle = true;
+
+    // Width < 40 has zero horizontal inset, so chrome::brand sees area.width == terminal width.
+    // "observer · ready · 00:00" has width 24 -> fits at 24 + 13 = 37.
+    let (_, wide_edge) = draw_chrome_header(&mut app, 37, 12);
+    assert!(
+        wide_edge.contains("observer")
+            && wide_edge.contains("ready")
+            && wide_edge.contains("00:00"),
+        "width 37 should render full observer status: {wide_edge:?}"
+    );
+
+    // Width 36 < 37 falls back to compact "observer" badge (threshold 8 + 13 = 21).
+    let (_, compact_upper) = draw_chrome_header(&mut app, 36, 12);
+    assert!(
+        compact_upper.contains("observer"),
+        "width 36 should fall back to compact observer badge: {compact_upper:?}"
+    );
+    assert!(
+        !compact_upper.contains("ready") && !compact_upper.contains("00:00"),
+        "width 36 compact fallback should omit state/clock: {compact_upper:?}"
+    );
+
+    // Exact compact threshold: "observer".len() + 13 == 21.
+    let (_, compact_lower) = draw_chrome_header(&mut app, 21, 12);
+    assert!(
+        compact_lower.contains("observer"),
+        "width 21 should render compact observer badge: {compact_lower:?}"
+    );
+
+    // Below compact threshold: right status is dropped entirely.
+    let (_, too_narrow) = draw_chrome_header(&mut app, 20, 12);
+    assert!(
+        !too_narrow.contains("observer"),
+        "width 20 should drop observer badge: {too_narrow:?}"
+    );
+}
+
+#[test]
+fn observer_badge_respects_no_color_and_ascii_modes() {
+    const CHILD: &str = "ANTISLOP_OBSERVER_MODES_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        for (no_color, ascii) in [(true, false), (false, true), (true, true)] {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "observer_badge_respects_no_color_and_ascii_modes",
+                ])
+                .env(CHILD, "1")
+                .env("LC_ALL", "en_US.UTF-8")
+                .env_remove("NO_COLOR")
+                .env_remove("ANTISLOP_ASCII");
+            if no_color {
+                command.env("NO_COLOR", "1");
+            }
+            if ascii {
+                command.env("ANTISLOP_ASCII", "1");
+            }
+            let output = command.output().unwrap();
+            let child = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                output.status.success(),
+                "no_color={no_color} ascii={ascii}\n{child}"
+            );
+            assert!(
+                child.contains("1 passed"),
+                "no_color={no_color} ascii={ascii}\n{child}"
+            );
+        }
+        return;
+    }
+
+    let no_color = std::env::var_os("NO_COLOR").is_some();
+    let ascii = std::env::var_os("ANTISLOP_ASCII").is_some();
+
+    let mut app = App::test_app();
+    app.navigation.screen = Screen::Graph;
+    app.observer = true;
+    app.view.idle = true;
+
+    let expected_wide = if ascii {
+        "observer - ready - 00:00"
+    } else {
+        "observer · ready · 00:00"
+    };
+    let (wide_buf, wide_header) = draw_chrome_header(&mut app, 100, 12);
+    let start_col = wide_header
+        .find(expected_wide)
+        .unwrap_or_else(|| panic!("expected {expected_wide:?} in {wide_header:?}"));
+    let x_start = wide_header[..start_col].chars().count() as u16;
+    if no_color {
+        for offset in 0..expected_wide.chars().count() as u16 {
+            let cell = &wide_buf[(x_start + offset, 0)];
+            assert_eq!(
+                cell.fg,
+                Color::Reset,
+                "NO_COLOR wide badge fg must be Reset"
+            );
+            assert_eq!(
+                cell.bg,
+                Color::Reset,
+                "NO_COLOR wide badge bg must be Reset"
+            );
+            assert!(
+                cell.modifier.contains(Modifier::BOLD),
+                "NO_COLOR wide badge must retain BOLD emphasis"
+            );
+        }
+    }
+    if ascii {
+        for x in 0..100 {
+            let symbol = wide_buf[(x, 0)].symbol();
+            assert!(
+                symbol.is_ascii(),
+                "ANTISLOP_ASCII wide chrome cell at x={x} must be 7-bit ASCII, got {symbol:?}"
+            );
+        }
+    }
+
+    let (compact_buf, compact_header) = draw_chrome_header(&mut app, 21, 12);
+    let start_col = compact_header
+        .find("observer")
+        .unwrap_or_else(|| panic!("expected compact observer badge in {compact_header:?}"));
+    let x_start = compact_header[..start_col].chars().count() as u16;
+    if no_color {
+        for offset in 0.."observer".len() as u16 {
+            let cell = &compact_buf[(x_start + offset, 0)];
+            assert_eq!(
+                cell.fg,
+                Color::Reset,
+                "NO_COLOR compact badge fg must be Reset"
+            );
+            assert_eq!(
+                cell.bg,
+                Color::Reset,
+                "NO_COLOR compact badge bg must be Reset"
+            );
+            assert!(
+                cell.modifier.contains(Modifier::BOLD),
+                "NO_COLOR compact badge must retain BOLD emphasis"
+            );
+        }
+    }
+    if ascii {
+        for x in 0..21 {
+            let symbol = compact_buf[(x, 0)].symbol();
+            assert!(
+                symbol.is_ascii(),
+                "ANTISLOP_ASCII compact chrome cell at x={x} must be 7-bit ASCII, got {symbol:?}"
+            );
+        }
+    }
+}
