@@ -864,7 +864,7 @@ fn submit_plan_accepts_generated_gates_before_the_final_report() {
     let plan = serde_json::json!({"tasks": [
         {"id":"t11", "title":"Implement", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement change", "change_kind": "code", "kind":"implementation"},
         {"id":"t12", "title":"Review", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Review change", "change_kind": "none", "kind":"analysis", "depends_on":["t11"]},
-        {"id":"t13", "title":"Report", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report checked results", "change_kind": "none", "kind":"delivery", "depends_on":["t12","quality-refactoring","static-analyzer","integration-gate"]}
+        {"id":"t13", "title":"Report", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report checked results", "change_kind": "none", "kind":"delivery", "depends_on":["t12","code-quality","review-testing","security-performance-audit"]}
     ]});
     let source = std::fs::read_to_string(&codex).unwrap().replace(
         "if \"The plan finished. Results of each task follow.\" in prompt and \"Address the comments supplied for this turn\" not in prompt:",
@@ -893,9 +893,11 @@ fn submit_plan_accepts_generated_gates_before_the_final_report() {
     let tasks = core.store.latest_plan(&conversation.id).unwrap();
     assert!(!tasks.is_empty());
     let position = |id: &str| tasks.iter().position(|task| task.spec["id"] == id).unwrap();
-    assert!(position("t12") < position("quality-refactoring"));
-    assert!(position("quality-refactoring") < position("static-analyzer"));
-    assert!(position("static-analyzer") < position("t13"));
+    assert!(position("t12") < position("code-quality"));
+    assert!(position("code-quality") < position("review-testing"));
+    assert!(position("code-quality") < position("security-performance-audit"));
+    assert!(position("review-testing") < position("t13"));
+    assert!(position("security-performance-audit") < position("t13"));
 }
 
 #[test]

@@ -25,7 +25,7 @@ pub(in crate::lean) fn finalize_team_plan(
     let specs = if team == tasks::Team::Feature {
         tasks::with_feature_gates(specs)
     } else {
-        tasks::with_team_gates(specs, team.gates())
+        tasks::with_team_gates(specs, team)
     };
     if team.options() {
         tasks::with_options(specs)

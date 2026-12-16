@@ -21,50 +21,24 @@ use ratatui::{
 use std::collections::BTreeMap;
 use unicode_width::UnicodeWidthStr;
 
-pub const WORK_KINDS: [WorkKind; 17] = [
+pub const WORK_KINDS: [WorkKind; 14] = [
     WorkKind::Implementation,
-    WorkKind::Refactoring,
+    WorkKind::CodeQuality,
     WorkKind::Testing,
     WorkKind::TestDesign,
-    WorkKind::StaticAnalysis,
     WorkKind::Architecture,
     WorkKind::Requirements,
     WorkKind::Options,
     WorkKind::Planning,
     WorkKind::Dependencies,
-    WorkKind::Security,
-    WorkKind::Performance,
-    WorkKind::Integration,
+    WorkKind::SecurityPerformance,
     WorkKind::Research,
     WorkKind::Writing,
     WorkKind::Analysis,
     WorkKind::Delivery,
 ];
 
-pub fn work_kind_name(kind: WorkKind) -> &'static str {
-    match kind {
-        WorkKind::Orchestration => "orchestration",
-        WorkKind::Context => "context",
-        WorkKind::Requirements => "requirements",
-        WorkKind::Options => "options",
-        WorkKind::Planning => "planning",
-        WorkKind::Architecture => "architecture",
-        WorkKind::Dependencies => "dependencies",
-        WorkKind::Implementation => "implementation",
-        WorkKind::Refactoring => "refactoring",
-        WorkKind::StaticAnalysis => "static_analysis",
-        WorkKind::TestDesign => "test_design",
-        WorkKind::Testing => "testing",
-        WorkKind::Security => "security",
-        WorkKind::Performance => "performance",
-        WorkKind::Integration => "integration",
-        WorkKind::Research => "research",
-        WorkKind::Writing => "writing",
-        WorkKind::Analysis => "analysis",
-        WorkKind::Delivery => "delivery",
-        WorkKind::UiDesign => "ui_design",
-    }
-}
+pub use crate::lean::tasks::work_kind_name;
 
 pub fn parse_work_kind(name: &str) -> WorkKind {
     let normalized = name.trim().to_ascii_lowercase().replace('-', "_");

@@ -435,7 +435,7 @@ mod integration_batch_tests {
         let mut finalizer = producer.clone();
         finalizer.id = "final-integration".into();
         finalizer.title = "Integrate delivered changes".into();
-        finalizer.kind = WorkKind::Integration;
+        finalizer.kind = WorkKind::Implementation;
         finalizer.integration_batch = true;
         finalizer.depends_on = vec![
             "writer".into(),

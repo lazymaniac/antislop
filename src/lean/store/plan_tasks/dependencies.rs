@@ -145,11 +145,13 @@ fn is_closing_task(
 ) -> bool {
     use crate::config::WorkKind;
     spec.kind == WorkKind::Delivery
-        || spec.depends_on.iter().any(|id| {
-            by_id
-                .get(id)
-                .is_some_and(|(_, dependency)| dependency.kind == WorkKind::Integration)
-        })
+        || (!spec.quality_gate
+            && spec.options_for.is_none()
+            && spec.depends_on.iter().any(|id| {
+                by_id
+                    .get(id)
+                    .is_some_and(|(_, dependency)| dependency.quality_gate)
+            }))
 }
 
 fn earlier_checks<'a>(
@@ -194,11 +196,7 @@ fn earlier_check_is_approved(task: &Task, check: &crate::lean::tasks::TaskContra
     use crate::config::WorkKind;
     matches!(
         check.kind,
-        WorkKind::StaticAnalysis
-            | WorkKind::Testing
-            | WorkKind::Security
-            | WorkKind::Performance
-            | WorkKind::Integration
+        WorkKind::CodeQuality | WorkKind::Testing | WorkKind::SecurityPerformance
     ) && check.options_for.is_none()
         && task.status == "approved"
 }

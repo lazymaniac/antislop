@@ -368,7 +368,8 @@ fn delivery_audit_prompt_has_three_sections_and_never_offers_the_reproduction_fi
         &mut Default::default(),
     );
     for required in [
-        "You are the independent delivery auditor",
+        "You are the independent delivery auditor responsible for end-to-end integration and final verification",
+        "Verify end-to-end integration across module boundaries",
         "do not modify, create, delete, or commit project files",
         "What to check:",
         "Missing or unusable inputs:",
@@ -439,7 +440,7 @@ fn no_plan_audit_prompt_names_no_plan_bound_tool() {
 #[test]
 fn a_report_reviewer_checks_semantic_scope_and_disclosed_in_scope_gaps() {
     let audit: TaskContract = serde_json::from_value(serde_json::json!({
-        "id": "audit", "title": "Audit", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "g", "change_kind": "none", "kind": "performance",
+        "id": "audit", "title": "Audit", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "g", "change_kind": "none", "kind": "security_performance",
         "reviewer": {"summary": "f"}}))
     .unwrap();
     let fresh = reviewer_prompt("/p", &audit, "report", None);
@@ -453,7 +454,7 @@ fn a_report_reviewer_checks_semantic_scope_and_disclosed_in_scope_gaps() {
 #[test]
 fn a_later_report_round_preserves_the_severity_of_new_in_scope_defects() {
     let audit: TaskContract = serde_json::from_value(serde_json::json!({
-        "id": "audit", "title": "Audit", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "g", "change_kind": "none", "kind": "security",
+        "id": "audit", "title": "Audit", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "g", "change_kind": "none", "kind": "security_performance",
         "reviewer": {"summary": "f"}}))
     .unwrap();
     let earlier =

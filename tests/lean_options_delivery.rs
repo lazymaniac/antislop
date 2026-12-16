@@ -134,30 +134,23 @@ fn read_only_continuations_preserve_access_without_writer_binding() {
 }
 
 #[test]
-fn a_context_worker_gets_read_only_rules_and_keeps_command_evidence() {
-    let context = |kind: &str| -> TaskContract {
+fn a_read_only_worker_gets_read_only_rules_and_legacy_context_maps_to_analysis() {
+    let task_for = |kind: &str| -> TaskContract {
         serde_json::from_value(json!({
             "id": "scout", "title": "Scout", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Map the project",
             "change_kind": "none", "kind": kind,  "reviewer": {"summary": "Check the map"}}))
         .unwrap()
     };
-    let prompt = tasks::worker_turn_prompt("project", &context("context"), None, "");
-    assert!(prompt.contains("Read-only context task"), "{prompt}");
+    let legacy = task_for("context");
+    let prompt = tasks::worker_turn_prompt("project", &legacy, None, "");
     assert!(
-        prompt.contains("do not modify, create, delete, or commit project files"),
-        "{prompt}"
-    );
-    assert!(
-        prompt.contains("record decisive command outputs with record_evidence"),
-        "{prompt}"
-    );
-    let other = tasks::worker_turn_prompt("project", &context("analysis"), None, "");
-    assert!(
-        other.contains(
+        prompt.contains(
             "Read-only analysis task: do not modify, create, delete, or commit project files."
         ),
-        "{other}"
+        "{prompt}"
     );
+    let other = tasks::worker_turn_prompt("project", &task_for("analysis"), None, "");
+    assert_eq!(prompt, other);
 }
 
 #[test]

@@ -7,7 +7,7 @@ mod resolution;
 pub use model::*;
 
 /// Only configuration format accepted by this build.
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 #[cfg(test)]
 #[path = "config/tests.rs"]
 mod tests;
@@ -44,9 +44,8 @@ impl Config {
     }
 
     pub fn from_toml(source: &str) -> Result<Self> {
-        let mut config: Self =
+        let config: Self =
             toml::from_str(source).map_err(|error| diagnostics::toml_error(source, error))?;
-        config.routing.remove(&WorkKind::Context);
         config.validate()?;
         Ok(config)
     }
@@ -122,16 +121,18 @@ impl Config {
         let route = match self.routing.get(&work_kind) {
             Some(route) => route,
             // Advisory kinds (e.g. ui_design) may have no routing table: an
-            // on-demand consult falls back to the research route's profiles so
-            // no config churn is required. See ADVISORY_PLANNING_KINDS.
-            None if crate::lean::tasks::ADVISORY_PLANNING_KINDS.contains(&work_kind) => {
-                self.routing.get(&WorkKind::Research).ok_or_else(|| {
+            // on-demand consult falls back to the research or analysis route's
+            // profiles so no config churn is required. See ADVISORY_PLANNING_KINDS.
+            None if crate::lean::tasks::ADVISORY_PLANNING_KINDS.contains(&work_kind) => self
+                .routing
+                .get(&WorkKind::Research)
+                .or_else(|| self.routing.get(&WorkKind::Analysis))
+                .ok_or_else(|| {
                     Error::Invalid(
                         "no explicit route for requested work; provider fallback is forbidden"
                             .into(),
                     )
-                })?
-            }
+                })?,
             None => {
                 return Err(Error::Invalid(
                     "no explicit route for requested work; provider fallback is forbidden".into(),

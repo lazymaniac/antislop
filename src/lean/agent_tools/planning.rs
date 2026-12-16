@@ -4,18 +4,17 @@ use super::turn_inputs::ReadFor;
 use super::*;
 use crate::lean::prompts;
 
-/// The forced preparation kinds: the five consultations gated by
+/// The forced preparation kinds: the two consultations gated by
 /// `require_planning_inputs` and collected wave-by-wave by
 /// `collect_planning_reports`. Advisory kinds are deliberately absent.
 fn planning_kinds() -> impl Iterator<Item = WorkKind> {
     tasks::FEATURE_SPECIALISTS
         .iter()
-        .filter(|agent| agent.kind != WorkKind::Delivery)
         .filter(|agent| !tasks::ADVISORY_PLANNING_KINDS.contains(&agent.kind))
         .map(|agent| agent.kind)
 }
 
-/// The kinds `consult_planning` accepts: the forced five plus the advisory
+/// The kinds `consult_planning` accepts: the forced two plus the advisory
 /// kinds the planner may consult at its discretion.
 fn consultable_kinds() -> impl Iterator<Item = WorkKind> {
     planning_kinds().chain(tasks::ADVISORY_PLANNING_KINDS.iter().copied())
@@ -44,9 +43,7 @@ struct Consultation<'a> {
 
 fn prerequisites(kind: WorkKind) -> &'static [WorkKind] {
     match kind {
-        WorkKind::Dependencies => &[WorkKind::Research],
-        WorkKind::Architecture => &[WorkKind::Analysis, WorkKind::Dependencies],
-        WorkKind::TestDesign => &[WorkKind::Analysis, WorkKind::Architecture],
+        WorkKind::Architecture => &[WorkKind::Analysis],
         // Advisory: UI design can run at any time, before any other report.
         WorkKind::UiDesign => &[],
         _ => &[],
@@ -55,11 +52,8 @@ fn prerequisites(kind: WorkKind) -> &'static [WorkKind] {
 
 fn report_requirements(kind: WorkKind) -> Result<&'static str> {
     Ok(match kind {
-        WorkKind::Research => prompts::PLANNING_RESEARCH_REPORT,
         WorkKind::Analysis => prompts::PLANNING_ANALYSIS_REPORT,
-        WorkKind::Dependencies => prompts::PLANNING_DEPENDENCIES_REPORT,
         WorkKind::Architecture => prompts::PLANNING_ARCHITECTURE_REPORT,
-        WorkKind::TestDesign => prompts::PLANNING_TEST_DESIGN_REPORT,
         WorkKind::UiDesign => prompts::PLANNING_UI_DESIGN_REPORT,
         _ => {
             return Err(Error::Invalid(
@@ -135,13 +129,8 @@ fn consultation_prompt(
 
 /// The runtime runs the consultation DAG in waves; every wave's members may
 /// run in parallel because their prerequisites finished in earlier waves.
-fn planning_waves() -> [&'static [WorkKind]; 4] {
-    [
-        &[WorkKind::Research, WorkKind::Analysis],
-        &[WorkKind::Dependencies],
-        &[WorkKind::Architecture],
-        &[WorkKind::TestDesign],
-    ]
+fn planning_waves() -> [&'static [WorkKind]; 2] {
+    [&[WorkKind::Analysis], &[WorkKind::Architecture]]
 }
 
 impl Core {
@@ -783,11 +772,11 @@ mod tests {
             );
         }
         // UI Design is advisory: after the split this loop covers the forced
-        // five only, while the consultable set additionally accepts UiDesign.
+        // two only, while the consultable set additionally accepts UiDesign.
         assert_eq!(
             planning_kinds().count(),
-            5,
-            "the forced set stays at five kinds"
+            2,
+            "the forced set stays at two kinds"
         );
         assert!(consultable_kinds().any(|kind| kind == WorkKind::UiDesign));
         let mut inputs = turn_inputs::TurnInputs::embedded();
@@ -816,34 +805,26 @@ mod tests {
             prompt.contains(prompts::REGIME_LENS_CODE_CHANGE),
             "UI design"
         );
-        // P10-P12 require the prerequisite reports read to completion.
-        for (kind, expected) in [
-            (WorkKind::Dependencies, "Research"),
-            (WorkKind::Architecture, "Analysis and Dependencies"),
-            (WorkKind::TestDesign, "Analysis and Architecture"),
-        ] {
-            let name = tasks::work_kind_name(kind);
-            let mut inputs = turn_inputs::TurnInputs::embedded();
-            let prompt = consultation_prompt(
-                &mut inputs,
-                kind,
-                tasks::Team::Feature,
-                "Preserve drafts",
-                "",
-                None,
-                &[],
-            )
-            .unwrap();
-            assert!(
-                prompt.contains(&format!("prerequisite {expected} report"))
-                    || prompt.contains(&format!("prerequisite {expected} reports")),
-                "{name}: {prompt}"
-            );
-            assert!(
-                prompt.contains("read_planning_result (follow cursor until complete=true)"),
-                "{name}"
-            );
-        }
+        // Architecture requires its prerequisite Analysis report read to completion.
+        let mut inputs = turn_inputs::TurnInputs::embedded();
+        let prompt = consultation_prompt(
+            &mut inputs,
+            WorkKind::Architecture,
+            tasks::Team::Feature,
+            "Preserve drafts",
+            "",
+            None,
+            &[],
+        )
+        .unwrap();
+        assert!(
+            prompt.contains("prerequisite Analysis report"),
+            "architecture: {prompt}"
+        );
+        assert!(
+            prompt.contains("read_planning_result (follow cursor until complete=true)"),
+            "architecture"
+        );
         // Non-empty blocks appear in the fixed order.
         let mut inputs = turn_inputs::TurnInputs::embedded();
         let prompt = consultation_prompt(
@@ -889,7 +870,7 @@ mod tests {
         ] {
             let mut inputs = turn_inputs::TurnInputs::embedded();
             let prompt =
-                consultation_prompt(&mut inputs, WorkKind::Research, team, "Req", "", None, &[])
+                consultation_prompt(&mut inputs, WorkKind::Analysis, team, "Req", "", None, &[])
                     .unwrap();
             assert_eq!(prompt.matches("Regime focus:").count(), 1, "{team:?}");
             assert!(prompt.contains(lens), "{team:?}: {prompt}");
@@ -958,7 +939,7 @@ mod tests {
             &crate::lean::prompt_context::markdown(&old_reports),
         );
         assert!(index.len() < 1024);
-        assert!(previous.len() > 100_000);
+        assert!(previous.len() > 50_000);
         assert!(!index.contains("Established fact"));
         assert!(
             core.store
@@ -1040,7 +1021,7 @@ mod tests {
         // Both a forced kind and the advisory ui_design kind are refused with
         // the same clear error; nothing is scheduled and no CLI starts, so
         // the planner turn cannot stall behind the one serial execution slot.
-        for kind in ["research", "ui_design"] {
+        for kind in ["analysis", "ui_design"] {
             let error = core
                 .agent_tool(
                     &conversation,
@@ -1068,18 +1049,13 @@ mod tests {
     }
 
     #[test]
-    fn parallel_planning_collects_five_reports_in_wave_order_and_reuses_the_cache() {
+    fn parallel_planning_collects_two_reports_in_wave_order_and_reuses_the_cache() {
         let (_dir, core, conversation) = super::super::tests::core();
         assert!(!core.config_snapshot().policy.single_agent);
         let waves: Vec<Vec<WorkKind>> = planning_waves().iter().map(|wave| wave.to_vec()).collect();
         assert_eq!(
             waves,
-            vec![
-                vec![WorkKind::Research, WorkKind::Analysis],
-                vec![WorkKind::Dependencies],
-                vec![WorkKind::Architecture],
-                vec![WorkKind::TestDesign],
-            ]
+            vec![vec![WorkKind::Analysis], vec![WorkKind::Architecture]]
         );
         let requests = prepared_with_report(&core, &conversation, "Parallel wave evidence.");
         let index = core
@@ -1109,7 +1085,7 @@ mod tests {
                 .iter()
                 .filter(|event| event.kind == "planning_consultation")
                 .count(),
-            5,
+            2,
             "collecting twice must not schedule duplicate consultations"
         );
     }
@@ -1126,7 +1102,7 @@ mod tests {
             core.require_planning_inputs(&conversation, &turn.id)
                 .unwrap_err()
                 .to_string()
-                .contains("research")
+                .contains("analysis")
         );
         let requests = prepared(&core, &conversation);
         core.require_planning_inputs(&conversation, &turn.id)
@@ -1169,7 +1145,7 @@ mod tests {
                 .iter()
                 .filter(|e| e.kind == "planning_consultation")
                 .count(),
-            5
+            2
         );
         let plan = core.store.add_plan(&conversation, &[json!({"id":"inspect","title":"Inspect","goal":"Report findings","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Findings are supported"}]})]).unwrap();
         let scope = core
@@ -1234,15 +1210,15 @@ mod tests {
             .start_turn(&conversation, PLANNER, "fixture", 0, None)
             .unwrap();
         let requests = prepared(&core, &conversation);
-        let mut new_research = requests[0].clone();
-        new_research["reference"] = json!(format!("planning:{}", crate::id()));
+        let mut new_analysis = requests[0].clone();
+        new_analysis["reference"] = json!(format!("planning:{}", crate::id()));
         core.store
             .append_event(
                 &conversation,
                 Some(&turn.id),
                 None,
                 "planning_consultation",
-                &new_research,
+                &new_analysis,
             )
             .unwrap();
         let basis = core.planning_basis(&conversation).unwrap();
@@ -1251,24 +1227,18 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
-        for kind in [
-            WorkKind::Dependencies,
-            WorkKind::Architecture,
-            WorkKind::TestDesign,
-        ] {
-            assert!(
-                core.planning_request(&conversation, &basis, kind)
-                    .unwrap()
-                    .is_none()
-            );
-        }
+        assert!(
+            core.planning_request(&conversation, &basis, WorkKind::Architecture)
+                .unwrap()
+                .is_none()
+        );
         let old = core
             .agent_tool(
                 &conversation,
                 PLANNER,
                 &turn.id,
                 "read_planning_result",
-                &json!({"reference":requests[2]["reference"]}),
+                &json!({"reference":requests[1]["reference"]}),
             )
             .unwrap();
         assert_eq!(old["state"], "done");
@@ -1479,7 +1449,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("ui_design") && error.contains("test_design"),
+            error.contains("ui_design") && error.contains("architecture"),
             "{error}"
         );
     }
@@ -1610,7 +1580,7 @@ mod tests {
                     }]
                 }),
             )
-            .expect("the forced five consultations are enough; ui_design stays advisory");
+            .expect("the forced two consultations are enough; ui_design stays advisory");
         assert_eq!(submitted["recorded"], true);
         // No ui_design consultation was ever scheduled.
         let kinds: Vec<String> = core
@@ -1621,7 +1591,7 @@ mod tests {
             .filter(|event| event.kind == "planning_consultation")
             .map(|event| event.payload["kind"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(kinds.len(), 5);
+        assert_eq!(kinds.len(), 2);
         assert!(!kinds.iter().any(|kind| kind == "ui_design"));
     }
 
@@ -1654,7 +1624,7 @@ mod tests {
             PLANNER,
             &turn.id,
             "consult_planning",
-            &json!({"kind":"research"}),
+            &json!({"kind":"analysis"}),
         );
         assert!(consult.is_err());
         assert!(

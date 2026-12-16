@@ -511,7 +511,7 @@ mod tests {
                             !prompt.contains("```json")
                                 && !prompt.contains("antislop activate --binary")
                         );
-                        for (id, text) in crate::lean::risks::for_kind(contract.kind) {
+                        for (id, text) in crate::lean::risks::for_task(&contract) {
                             if reviewer {
                                 assert!(prompt.contains(&id) && prompt.contains(&text));
                             } else {

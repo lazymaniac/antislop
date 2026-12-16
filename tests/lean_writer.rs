@@ -61,7 +61,7 @@ elif "independent Code Reviewer" in prompt:
 elif "independent Task Reviewer" in prompt:
     session = "reviewer"
     answer = "```verdict\n" + json.dumps({"approved": "git diff" in prompt, "findings": []}) + "\n```"
-elif any("Task id: " + g in prompt for g in ("static-analyzer", "review-testing", "quality-refactoring", "security-auditor", "performance-auditor", "integration-gate", "delivery")):
+elif any("Task id: " + g in prompt for g in ("code-quality", "review-testing", "security-performance-audit", "delivery")):
     session = "gate-worker"
     answer = "checks passed"
 else:
@@ -167,7 +167,7 @@ elif "independent Code Reviewer" in prompt:
 elif "independent Task Reviewer" in prompt:
     session = "reviewer"
     answer = "```verdict\n" + json.dumps({{"approved": "git diff" in prompt, "findings": []}}) + "\n```"
-elif any("Task id: " + g in prompt for g in ("static-analyzer", "review-testing", "quality-refactoring", "security-auditor", "performance-auditor", "integration-gate", "delivery")):
+elif any("Task id: " + g in prompt for g in ("code-quality", "review-testing", "security-performance-audit", "delivery")):
     session = "gate-worker"
     answer = "checks passed"
 else:
@@ -590,11 +590,11 @@ fn required_gates_join_plans_that_write() {
         .iter()
         .filter(|kind| *kind != "options" && *kind != "delivery")
         .collect();
-    assert_eq!(plan.len(), 7, "{kinds:?}");
+    assert_eq!(plan.len(), 4, "{kinds:?}");
     let writer = plan[0].spec["id"].clone();
     for gate in &plan[1..] {
-        // The security and performance audits only read.
-        let audit = matches!(gate.spec["kind"].as_str(), Some("security" | "performance"));
+        // The security and performance audit only reads.
+        let audit = gate.spec["kind"].as_str() == Some("security_performance");
         assert_eq!(gate.spec["change_kind"] != "none", !audit);
         assert!(
             gate.spec["depends_on"]
@@ -607,14 +607,7 @@ fn required_gates_join_plans_that_write() {
     }
     assert_eq!(
         kinds[1..],
-        [
-            "refactoring",
-            "static_analysis",
-            "testing",
-            "security",
-            "performance",
-            "integration"
-        ]
+        ["code_quality", "testing", "security_performance"]
     );
 }
 
@@ -634,7 +627,7 @@ fn the_default_pipeline_finishes_every_task_of_a_session() {
     let conversation = run_plan_with_team(&core, &project, antislop::lean::tasks::Team::Feature);
 
     let plan = core.store.latest_plan(&conversation).unwrap();
-    assert!(plan.len() >= 8, "options and gates join the plan");
+    assert!(plan.len() >= 5, "options and gates join the plan");
     let unfinished: Vec<_> = plan
         .iter()
         .filter(|task| task.status != "approved")

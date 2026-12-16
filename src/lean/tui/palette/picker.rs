@@ -39,7 +39,7 @@ fn extended_command_items(view: &View) -> Vec<(String, Action)> {
             Action::Run(Command::SelectTeam(Team::SmallChange)),
         ),
         (
-            "Rigor: feature · specialists + Options + full quality pipeline + Delivery".into(),
+            "Rigor: feature · specialists + Options + full quality pipeline".into(),
             Action::Run(Command::SelectTeam(Team::Feature)),
         ),
         (
@@ -47,7 +47,7 @@ fn extended_command_items(view: &View) -> Vec<(String, Action)> {
             Action::Run(Command::SelectTeam(Team::Refactoring)),
         ),
         (
-            "Rigor: security-fix · security gate + audit".into(),
+            "Rigor: security-fix · code quality + security & performance audit".into(),
             Action::Run(Command::SelectTeam(Team::SecurityFix)),
         ),
         (
@@ -110,17 +110,17 @@ fn rigor_items(view: &View) -> Vec<(String, Action)> {
         (
             Team::Feature,
             "feature",
-            "full ceremony · plan review + quality gates + final audit",
+            "full ceremony · plan review + quality gates + end-to-end & final audit",
         ),
         (
             Team::Refactoring,
             "refactoring",
-            "behavior-preserving · plan review + static analysis + test + audit",
+            "behavior-preserving · plan review + code quality & static analysis + test + audit",
         ),
         (
             Team::SecurityFix,
             "security-fix",
-            "security ceremony · security review + static analysis + test + audit",
+            "security ceremony · code quality + test + security & performance audit",
         ),
         (
             Team::CodeReview,
@@ -178,7 +178,7 @@ fn slash_command_items(view: &View) -> Vec<(String, Action)> {
             Action::Run(Command::SelectTeam(Team::SmallChange)),
         ),
         (
-            "/feature · specialists + full quality pipeline + Delivery".into(),
+            "/feature · specialists + full quality pipeline".into(),
             Action::Run(Command::SelectTeam(Team::Feature)),
         ),
         (
@@ -325,7 +325,7 @@ fn recipient_items(view: &View, dot: &str) -> Vec<(String, Action)> {
             Action::Address("plan-reviewer".into()),
         ),
         (
-            format!("auditor {dot} final auditor"),
+            format!("auditor {dot} end-to-end & final auditor"),
             Action::Address("auditor".into()),
         ),
     ];

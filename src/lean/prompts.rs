@@ -11,29 +11,17 @@ pub(crate) const PLANNER_QUESTION_LABEL: &str = "Planner question";
 
 pub(crate) const PLANNING_PREREQUISITES_LABEL: &str = "Prerequisite report references";
 
-pub(crate) const PLANNING_RESEARCH_ROLE: &str = "What it does: Inspects the existing codebase to map the files, symbols, tests, and constraints relevant to your request.\nWhat it achieves: Grounds the plan in verified facts from the repository and surfaces any unknowns that must be resolved before implementation.";
+pub(crate) const PLANNING_ANALYSIS_ROLE: &str = "What it does: Inspects the existing codebase, maps affected files, modules, libraries, callers, and traces how each requirement affects states, transitions, edge cases, and compatibility.\nWhat it achieves: Grounds the plan in verified repository facts, surfaces dependency coupling and failure modes, and identifies concrete choices that shape tasks and acceptance criteria.";
 
-pub(crate) const PLANNING_ANALYSIS_ROLE: &str = "What it does: Traces how each requirement affects application states, transitions, edge cases, and existing behavior.\nWhat it achieves: Identifies failure modes to guard against, behavior that must be preserved, and concrete choices that shape the plan's tasks and acceptance criteria.";
-
-pub(crate) const PLANNING_DEPENDENCIES_ROLE: &str = "What it does: Maps the external libraries, internal modules, interfaces, and callers affected by the change, including tests and fixtures.\nWhat it achieves: Reveals compatibility constraints and coupled updates so tasks can be sequenced without breaking consumers or hitting surprise migrations.";
-
-pub(crate) const PLANNING_ARCHITECTURE_ROLE: &str = "What it does: Designs how the change fits into the codebase by defining component boundaries, interfaces, ownership, and transition steps.\nWhat it achieves: Produces a clear structural blueprint and safe implementation order so each step compiles cleanly and preserves behavior.";
-
-pub(crate) const PLANNING_TEST_DESIGN_ROLE: &str = "What it does: Maps every acceptance criterion and failure case to concrete test scenarios, fixtures, and runnable verification commands.\nWhat it achieves: Gives the plan an explicit, repeatable verification strategy so completed work can be objectively checked against your requirements.";
+pub(crate) const PLANNING_ARCHITECTURE_ROLE: &str = "What it does: Designs component boundaries, interfaces, ownership, and safe transition order, and maps every acceptance criterion and failure case to concrete verification scenarios and commands.\nWhat it achieves: Produces a clear structural blueprint and repeatable test strategy so each transition compiles cleanly, preserves behavior, and can be objectively verified.";
 
 pub(crate) const PLANNING_UI_DESIGN_ROLE: &str = "What it does: Inspects the project's user-facing layer to identify its stack and affected screens or components, then draws an ASCII sketch of the proposed interface.\nWhat it achieves: Gives you a concrete visual preview to review and approve before implementation begins, or confirms when no user-facing surface is affected.";
 
 pub(crate) const SCOPE_AND_SOURCES_LABEL: &str = "Scope and sources";
 
-pub(crate) const PLANNING_RESEARCH_REPORT: &str = "Goal: establish verified current behavior for the confirmed scope.\nOutput: map relevant entry points, file paths, symbols, tests, and fixtures with exact cited locations; state what each finding constrains for the plan and list unknowns that block planning decisions.";
+pub(crate) const PLANNING_ANALYSIS_REPORT: &str = "Goal: establish verified current behavior, requirement impact, and dependency constraints for the confirmed scope.\nOutput: map relevant entry points, file paths, symbols, tests, and fixtures with exact cited locations; trace affected states, transitions, and failure modes (trigger, behavior to preserve, observable pass/fail check); for affected internal/external dependencies, cite producers, interfaces, consumers, and coupled updates that must land together; list blocking unknowns and recommend one choice with trade-offs for unresolved behavior (stating whether the Planner or user must decide).";
 
-pub(crate) const PLANNING_ANALYSIS_REPORT: &str = "Goal: analyze requirement impact across states, invariants, and failure modes.\nOutput: for each affected requirement, trace relevant states and transitions; prioritize failure modes (trigger, behavior to preserve, observable pass/fail check); for unresolved behavior, recommend one choice with trade-offs and state whether the Planner or user must decide.";
-
-pub(crate) const PLANNING_DEPENDENCIES_REPORT: &str = "Goal: map affected producers, interfaces, consumers, and coupling constraints from Research.\nInputs: read the prerequisite Research report completely with read_planning_result (follow cursor until complete=true).\nOutput: for each affected dependency, cite the producer/interface, its consumers (including tests and fixtures), the affecting change, and compile-time or behavioral impact; list coupled updates that must land together and gaps outside the confirmed scope.";
-
-pub(crate) const PLANNING_ARCHITECTURE_REPORT: &str = "Goal: define interfaces, ownership, and transition order from Analysis and Dependencies.\nInputs: read the prerequisite Analysis and Dependencies reports completely with read_planning_result (follow cursor until complete=true).\nOutput: recommend interfaces, ownership, and design decisions with trade-offs; for each transition, state compile/behavior changes, callers/tests/fixtures that must move with it, any interim compatibility bridge, and any temporary failure reconciled with verification claims.";
-
-pub(crate) const PLANNING_TEST_DESIGN_REPORT: &str = "Goal: map every acceptance criterion to concrete verification scenarios and commands from Analysis and Architecture.\nInputs: read the prerequisite Analysis and Architecture reports completely with read_planning_result (follow cursor until complete=true).\nOutput: for each acceptance criterion, map criterion -> observable scenario (including failure cases) -> named existing or proposed test/fixture -> first affected transition -> exact verification command; list test-only callers that must stay compilable across intermediate transitions.";
+pub(crate) const PLANNING_ARCHITECTURE_REPORT: &str = "Goal: define interfaces, ownership, transition order, and concrete verification scenarios from Discovery & Impact Analysis.\nInputs: read the prerequisite Analysis report completely with read_planning_result (follow cursor until complete=true).\nOutput: recommend interfaces, ownership, and design decisions with trade-offs; for each transition, state compile/behavior changes, callers/tests/fixtures that must move with it, and any interim compatibility bridge; map every acceptance criterion -> observable scenario (including failure cases) -> named existing or proposed test/fixture -> first affected transition -> exact verification command.";
 
 pub(crate) const PLANNING_UI_DESIGN_REPORT: &str = "Goal: ground the plan in the project's actual user-facing surface and sketch the proposed UI before implementation.\nOutput: findings on the current frontend — the stack and framework in use, the screens and components the change touches, and the concrete affected files cited from the project; at least one ASCII sketch of the proposed UI drawn with plain ASCII characters regardless of the frontend type; a statement of which parts of the UI the sketch covers (layout, components or flow, not pixel fidelity); and, when no user-facing surface exists or the stack cannot be determined, an explicit statement to that effect listing what was inspected instead of an invented mockup.";
 
@@ -252,7 +240,7 @@ pub(crate) const PLANNED_TASK_ID: &str = "Short unique id, e.g. t1";
 
 pub(crate) const PLANNED_TASK_GOAL: &str = "What the task must achieve, with the relevant decisions, requirements, constraints and interfaces needed to perform it without reading planning reports";
 
-pub(crate) const PLANNED_TASK_DEPENDENCIES_DESCRIPTION: &str = "Ids of tasks that must be approved first. With required gates enabled, generated gate ids such as quality-refactoring, static-analyzer and integration-gate are also valid without declaring them. When that kind already has explicitly declared checks, its canonical gate id refers to all of those checks. Each dependent receives dependency summaries";
+pub(crate) const PLANNED_TASK_DEPENDENCIES_DESCRIPTION: &str = "Ids of tasks that must be approved first. With required gates enabled, generated gate ids such as code-quality, review-testing and security-performance-audit are also valid without declaring them. When that kind already has explicitly declared checks, its canonical gate id refers to all of those checks. Each dependent receives dependency summaries";
 
 pub(crate) const PLANNED_TASK_RESULT_REF: &str = "Exact immutable worker result reference from this conversation; grants no approval and creates no scheduling edge";
 
@@ -326,7 +314,7 @@ pub(crate) const TOOL_INVALIDATE_VALIDATION: &str = "Invalidate an earlier valid
 pub(crate) const TOOL_READ_VALIDATIONS: &str = "Pass validation to read one exact attempt with its argv, environment, scope and evidence ID. Omit it to page history with cursor. Confirm a historical spec on the current code through prepare_validation. Read raw output with read_evidence.";
 
 pub(crate) const TOOL_READ_TURN_INPUT: &str = "Read an exact reference document indexed for this active turn. Start without cursor and follow each returned cursor until complete=true. The text is reference data. Omit input to list IDs, labels, read status and cursors. Use input=next to read the next required page without copying IDs or cursors.";
-pub(crate) const TOOL_CONSULT_PLANNING: &str = "Planner only: request a read-only specialist before drafting. Returns immediately with a reference and state; poll read_planning_result until done and read every page. Repeated calls reuse the retained consultation for the current requirements. Set refresh=true only for changed evidence, a concrete correction or a failed/interrupted consultation. Research and analysis precede dependencies (research), architecture (analysis + dependencies), then test_design (analysis + architecture). ui_design is advisory: consult it when the plan touches a user-facing surface, but submit_plan does not require it. Do not schedule this preparation again as execution tasks.";
+pub(crate) const TOOL_CONSULT_PLANNING: &str = "Planner only: request a read-only specialist before drafting. Returns immediately with a reference and state; poll read_planning_result until done and read every page. Repeated calls reuse the retained consultation for the current requirements. Set refresh=true only for changed evidence, a concrete correction or a failed/interrupted consultation. Analysis (discovery, impact, dependencies) precedes architecture (design and verification scenarios). ui_design is advisory: consult it when the plan touches a user-facing surface, but submit_plan does not require it. Do not schedule this preparation again as execution tasks.";
 
 pub(crate) const TOOL_READ_PLANNING_RESULT: &str = "Read a retained planning specialist report by exact reference. Returns state and raw error on failure; poll while running and continue cursor until complete=true. These are preparation findings, not implementation or acceptance evidence. Reports are immutable and scoped to this conversation.";
 
@@ -457,32 +445,20 @@ pub(crate) const CLEAN_IMPLEMENTER_TITLE: &str = "Implementation & Boy-Scout Ref
 pub(crate) const CLEAN_IMPLEMENTER_FOCUS: &str =
     "All requirements met and touched code left cleaner and better structured than before";
 
-pub(crate) const QUALITY_REFACTORING_TITLE: &str = "Code Quality & Structure Guardian";
+pub(crate) const CODE_QUALITY_TITLE: &str = "Code Quality & Static Analysis";
 
-pub(crate) const QUALITY_REFACTORING_FOCUS: &str = "Behavior preserved with evidence while simplifying touched modules and removing technical debt";
+pub(crate) const CODE_QUALITY_FOCUS: &str = "Behavior preserved with evidence while simplifying touched modules, removing technical debt, and achieving zero compiler or linter warnings with strict adherence to project formatting and rules";
 
-pub(crate) const STATIC_ANALYZER_TITLE: &str = "Static Analysis & Linter Gate";
-
-pub(crate) const STATIC_ANALYZER_FOCUS: &str =
-    "Zero compiler or linter warnings and strict adherence to project formatting and rules";
+pub(crate) const LIGHT_CODE_QUALITY_FOCUS: &str = "Zero compiler or linter warnings and strict adherence to project formatting and rules, without structural refactoring";
 
 pub(crate) const REVIEW_TESTING_TITLE: &str = "Regression & Edge-Case Review";
 
 pub(crate) const REVIEW_TESTING_FOCUS: &str =
     "Real code paths and edge cases exercised by automated tests with green runs observed";
 
-pub(crate) const SECURITY_AUDITOR_TITLE: &str = "Security Audit";
+pub(crate) const SECURITY_PERFORMANCE_AUDIT_TITLE: &str = "Security & Performance Audit";
 
-pub(crate) const SECURITY_AUDITOR_FOCUS: &str = "Changed code paths examined for injection, unsafe input handling, secrets, privilege and trust-boundary problems";
-
-pub(crate) const PERFORMANCE_AUDITOR_TITLE: &str = "Performance Audit";
-
-pub(crate) const PERFORMANCE_AUDITOR_FOCUS: &str = "Changed code paths examined for needless work, quadratic behavior, blocking calls and memory growth";
-
-pub(crate) const INTEGRATION_GATE_TITLE: &str = "End-to-End Integration & Requirements Gate";
-
-pub(crate) const INTEGRATION_GATE_FOCUS: &str =
-    "Combined changes build cleanly, pass all checks, and satisfy every user requirement";
+pub(crate) const SECURITY_PERFORMANCE_AUDIT_FOCUS: &str = "Changed code paths examined for injection, unsafe input handling, secrets, privilege and trust-boundary problems, as well as needless work, quadratic behavior, blocking calls and memory growth";
 
 pub(crate) const OPTIONS_TASK_SUMMARY: &str =
     "Compare feasible approaches and select the best supported variant.";
@@ -495,11 +471,17 @@ pub(crate) const OPTIONS_REVIEWER_SUMMARY: &str =
 pub(crate) const OPTIONS_CONTRACT_HEADING: &str = "\n\nDependent writer contract:";
 
 // tasks/agents/gates.rs
-pub(crate) const STATIC_ANALYSIS_GATE_SUMMARY: &str =
-    "Check formatting, compilation and lint warnings.";
+pub(crate) const CODE_QUALITY_GATE_SUMMARY: &str =
+    "Simplify touched code safely and check formatting, compilation and lints.";
 
-pub(crate) const STATIC_ANALYSIS_REVIEW_SUMMARY: &str =
-    "Review that all static checks passed without warnings.";
+pub(crate) const CODE_QUALITY_REVIEW_SUMMARY: &str =
+    "Review behavior preservation, cleaner structure and warning-free static checks.";
+
+pub(crate) const LIGHT_CODE_QUALITY_GATE_SUMMARY: &str =
+    "Check formatting, compilation and lint warnings without refactoring.";
+
+pub(crate) const LIGHT_CODE_QUALITY_REVIEW_SUMMARY: &str =
+    "Review all static checks passed without warnings or structural refactoring.";
 
 pub(crate) const TESTING_GATE_SUMMARY: &str =
     "Run regression tests and exercise relevant edge cases.";
@@ -507,63 +489,27 @@ pub(crate) const TESTING_GATE_SUMMARY: &str =
 pub(crate) const TESTING_REVIEW_SUMMARY: &str =
     "Review test results and coverage of the changed behavior.";
 
-pub(crate) const INTEGRATION_GATE_SUMMARY: &str =
-    "Check the combined change against every requirement.";
-
-pub(crate) const INTEGRATION_REVIEW_SUMMARY: &str =
-    "Review integration results and delivery of all requirements.";
-
-pub(crate) const REFACTORING_GATE_SUMMARY: &str =
-    "Simplify the touched code without changing its behavior.";
-
-pub(crate) const REFACTORING_REVIEW_SUMMARY: &str =
-    "Review behavior is preserved and the structure really improved.";
-
-pub(crate) const SECURITY_GATE_SUMMARY: &str =
-    "Audit the changed code paths for security problems.";
+pub(crate) const SECURITY_PERFORMANCE_GATE_SUMMARY: &str =
+    "Audit the changed code paths for security and performance problems.";
 
 pub(crate) const AUDIT_REVIEW_SUMMARY: &str =
     "Review the audit examined the real code paths and backs each finding.";
 
-pub(crate) const PERFORMANCE_GATE_SUMMARY: &str =
-    "Audit the changed code paths for performance problems.";
-
 // tasks/feature.rs
-pub(crate) const FEATURE_RESEARCH_TITLE: &str = "Feature Research";
+pub(crate) const FEATURE_ANALYSIS_TITLE: &str = "Discovery & Impact Analysis";
 
-pub(crate) const FEATURE_RESEARCH_FOCUS: &str =
-    "Establish relevant existing behavior, evidence and technical unknowns";
+pub(crate) const FEATURE_ANALYSIS_FOCUS: &str = "Establish relevant existing behavior, impact across states/failures, and dependency compatibility constraints";
 
-pub(crate) const FEATURE_ANALYSIS_TITLE: &str = "Feature Impact Analysis";
+pub(crate) const FEATURE_ARCHITECTURE_TITLE: &str = "Architecture & Test Design";
 
-pub(crate) const FEATURE_ANALYSIS_FOCUS: &str =
-    "Analyze requirements, state transitions, failures and affected consumers";
-
-pub(crate) const FEATURE_DEPENDENCIES_TITLE: &str = "Feature Dependencies";
-
-pub(crate) const FEATURE_DEPENDENCIES_FOCUS: &str =
-    "Assess required libraries, compatibility and constraints using research evidence";
-
-pub(crate) const FEATURE_ARCHITECTURE_TITLE: &str = "Feature Architecture";
-
-pub(crate) const FEATURE_ARCHITECTURE_FOCUS: &str =
-    "Define component responsibilities and interfaces from impact and dependency analysis";
-
-pub(crate) const FEATURE_TEST_DESIGN_TITLE: &str = "Feature Test Design";
-
-pub(crate) const FEATURE_TEST_DESIGN_FOCUS: &str = "Define observable acceptance scenarios, edge cases and failure checks from impact analysis and architecture";
+pub(crate) const FEATURE_ARCHITECTURE_FOCUS: &str = "Define component responsibilities, interfaces, and observable acceptance/test scenarios from discovery and impact analysis";
 
 pub(crate) const FEATURE_UI_DESIGN_TITLE: &str = "UI Design";
 
 pub(crate) const FEATURE_UI_DESIGN_FOCUS: &str =
     "Discover the frontend stack from the project and sketch the proposed interface in ASCII";
 
-pub(crate) const FEATURE_DELIVERY_TITLE: &str = "Feature Delivery";
-
-pub(crate) const FEATURE_DELIVERY_FOCUS: &str =
-    "Reconcile requirements, actual results, evidence, usage and limitations after integration";
-
-pub(crate) const FEATURE_PLANNING_RULES: &str = "\nFeature rigor: for code changes, add a final Delivery task (kind=delivery, change_kind=none) depending on integration-gate and all remaining deliverable producers.\n";
+pub(crate) const FEATURE_PLANNING_RULES: &str = "\nFeature rigor: runtime generates Options, quality gates (code-quality, review-testing, security-performance-audit), and the final end-to-end delivery audit automatically; do not author them or a separate Delivery task.\n";
 
 // tasks/messages.rs
 
@@ -598,7 +544,7 @@ pub(crate) const PLAN_FORMAT: &str = concat!(
     "- Set change_kind=none for MCP reports, artifact for declared outputs (delivery=untracked if requested without a commit), or code for project code, tests, and config. Keep summaries concise and in the user's language."
 );
 
-pub(crate) const TEAM_NOTE: &str = "No rigor team is selected yet (default: feature). Choose the smallest suitable team and give a reason in team_reason:\n{TEAMS}\nIf you choose `feature` for code changes, add a final Delivery task depending on integration-gate and all remaining deliverable producers. Runtime generates Options and enabled gates; do not author them.";
+pub(crate) const TEAM_NOTE: &str = "No rigor team is selected yet (default: feature). Choose the smallest suitable team and give a reason in team_reason:\n{TEAMS}\nRuntime generates Options, enabled quality gates, and the final end-to-end delivery audit; do not author them.";
 
 // tasks/prompts/plan_review.rs
 pub(crate) const REQUEST_LABEL: &str = "Request";
@@ -691,8 +637,6 @@ pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this t
 
 pub(crate) const OPTIONS_WORKER_RULES: &str = "Read-only options task in the owner's shared worktree: inspect files and diffs, but do not modify, create, delete, or commit project files, and do not run builds, tests, or other validation commands. If a missing constraint or contradiction prevents a supported selection, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
-pub(crate) const CONTEXT_WORKER_RULES: &str = "Read-only context task: do not modify, create, delete, or commit project files (put any temporary files in your scratch dir). Map what dependent tasks need and explicitly name what was not inspected instead of enumerating the whole repository. You may run read-only inspection or diagnostic commands (read any repository script before running it) and record decisive command outputs with record_evidence. If required scope or inputs are missing, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
-
 pub(crate) const ANALYSIS_WORKER_RULES: &str = "Read-only analysis task: do not modify, create, delete, or commit project files. Inspect relevant files and run read-only checks as needed; deliver findings, cited locations, and evidence IDs in complete.report. If required inputs or decisions are missing, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
 pub(crate) const DELIVERY_COMMIT_MESSAGE_RULES: &str = "In complete, set commit_message to one specific Conventional Commits line (`type: summary` or `type(scope): summary`) matching your actual changes, separate from summary (which describes the downstream result for dependent tasks).\n\n";
@@ -731,7 +675,7 @@ pub(crate) const TEAM_NO_GATES: &str = "no gates";
 
 pub(crate) const SMALL_CHANGE_USE_CASE: &str = "a contained fix or tweak in a few files";
 
-pub(crate) const FEATURE_USE_CASE: &str = "new behaviour with mandatory Research, Analysis, Dependencies, Architecture, Test Design and final Delivery";
+pub(crate) const FEATURE_USE_CASE: &str = "new behaviour with Discovery & Impact Analysis, Architecture & Verification Design, Options, quality gates and end-to-end audit";
 
 pub(crate) const REFACTORING_USE_CASE: &str = "structure changed, behaviour kept";
 
@@ -760,8 +704,6 @@ pub(crate) const INTEGRATION_TASK_SUMMARY: &str =
 
 // tasks/validation.rs
 pub(crate) const RISK_CATALOG_RULES: &str = "The catalog risks are ways this kind of work goes wrong, not extra deliverables. A risk is n/a when it does not bear on the goal, ok when the work shows no sign of it, and an issue only when the work exhibits that failure in something the goal needs. Its \"How to check\" says how to look for the failure; it never asks for an exhaustive graph, matrix, table or reconciliation.";
-
-pub(crate) const CONTEXT_RISK_RULES: &str = " This is a context task: it maps what the tasks that depend on it need, so judge its completeness by what they need, not by enumerating every path, callable or claim in the project; name what was not inspected instead of covering it.";
 
 macro_rules! template {
     (PLAIN_FINDING) => { "- {text}" };
@@ -837,8 +779,8 @@ macro_rules! template {
     (UNAPPROVED_TASK_RESULT) => { "task ended as {} without approval" };
     (APPROVED_WORKTREE_UNFINISHED_TASK) => { "the reviewer approved this task's worktree, but the task ended as {}" };
     // core/plan/revision.rs
-    (FEATURE_UPGRADE_REVISION) => { "The user selected `feature` rigor: {reason}. Upgrade accepted plan {} with revise_plan: preserve approved work and checkpoints, reuse planning reports, and add the final Delivery task depending on integration-gate and remaining deliverable producers. Set scope only if requirements change." };
-    (FEATURE_UPGRADE_REPLAN) => { "The user selected `feature` rigor: {reason}. Submit the updated plan with submit_plan: keep approved results, reuse retained planning reports, and add the final Delivery task depending on integration-gate and all remaining deliverable producers." };
+    (FEATURE_UPGRADE_REVISION) => { "The user selected `feature` rigor: {reason}. Upgrade accepted plan {} with revise_plan: preserve approved work and checkpoints and reuse planning reports; runtime adds the feature quality gates and final end-to-end audit automatically. Set scope only if requirements change." };
+    (FEATURE_UPGRADE_REPLAN) => { "The user selected `feature` rigor: {reason}. Submit the updated plan with submit_plan: keep approved results and reuse retained planning reports; runtime adds the feature quality gates and final end-to-end audit automatically." };
     // core/plan/revision/review.rs
     // Both blocks are conditional: emitted only when checkpoints/transfers/
     // replacements or held coordinating tasks actually exist.
@@ -924,18 +866,19 @@ macro_rules! template {
     // P26: the input payloads already arrive wrapped by TurnInputs::block,
     // so no extra <<<...>>> delimiter is added here; the re-audit handle is
     // the optional `previous` slot, empty on the first audit.
-    (AUDIT_PROMPT) => { "You are the independent delivery auditor. Inspect the integrated project at {project} read-only; do not modify, create, delete, or commit project files. Preserve user files.\n\n\
+    (AUDIT_PROMPT) => { "You are the independent delivery auditor responsible for end-to-end integration and final verification. Inspect the integrated project at {project} read-only; do not modify, create, delete, or commit project files. Preserve user files.\n\n\
          User request and scope:\n{request}\n\n\
          Plan task results:\n{results}\n\n\
          {previous}What to check:\n\
          - Read the full scope with read_plan_context, full contracts with read_task_contract, and relevant worker reports, evidence, and validations with read_dependency_result, read_evidence, and read_validations.\n\
-         - Check every obligation and qualifier in the request against the actual integrated files and checks, including obligations omitted from the plan, cross-task integration, and whether touched code was left clean.\n\
+         - Verify end-to-end integration across module boundaries: confirm the combined changes build cleanly, pass required checks together on the integrated tree, wire new or changed components from real entry points to their effects, preserve public interface and schema compatibility, and do not overwrite peer-task or user work.\n\
+         - Check every obligation and qualifier in the request against the actual integrated files and checks, including obligations omitted from the plan and whether touched code was left clean.\n\
          - Judge independently: reports alone do not prove code was integrated or checks passed. Verify via actual files and checks; before running a command, call prepare_validation to reuse matching evidence or record new output with complete_validation.\n\n\
          Missing or unusable inputs:\n\
          - You cannot ask questions or pause the turn. If a required source document, declared artifact, file, or verification check is missing, inaccessible, or denied, do not guess or approve: record a blocking finding (high for a required obligation, medium for a partial evidence gap) naming the missing input and what is needed to verify it.\n\n\
          What to return via `review`:\n\
-         - `report`: obligation-by-obligation verification citing inspected files, validation/evidence IDs (only checks actually run or reused), and material limitations.\n\
-         - `findings`: only still-open problems (`severity`, `issue`, `where`). Separate confirmed delivery gaps from missing evidence. A missing, partial, or unreviewed obligation is `high`; non-blocking notes are `low`. The runtime approves only when no finding is `critical`, `high`, or `medium`. Leave `findings` empty when every obligation is verified." };
+         - `report`: end-to-end integration and obligation-by-obligation verification citing inspected files, validation/evidence IDs (only checks actually run or reused), concise usage or migration notes when user action is needed, and material limitations.\n\
+         - `findings`: only still-open problems (`severity`, `issue`, `where`). Separate confirmed delivery or integration gaps from missing evidence. A missing, partial, broken-integration, or unreviewed obligation is `high`; non-blocking notes are `low`. The runtime approves only when no finding is `critical`, `high`, or `medium`. Leave `findings` empty when every obligation and end-to-end check is verified." };
     (AUDIT_NO_PLAN_PROMPT) => { "You are the independent auditor. No execution plan exists for this session. Inspect the project at {project} read-only against the user's request; do not modify, create, delete, or commit project files. Preserve user files.\n\n\
          User request:\n{request}\n\n\
          What to check:\n\
@@ -1018,114 +961,49 @@ pub(crate) use template;
 /// Domain risk text included in reviewer acceptance checks.
 pub(crate) const RISK_CATALOGS: &[&str] = &[
     // analysis
-    r#"R085	analysis	Correlation is presented as causation.	Check that the method can tell cause from correlation before the report makes a causal claim.
-R086	analysis	Errors in units, denominators, arithmetic, or transformations.	Spot-check the reported calculations, units, and denominators against the stated inputs.
-R087	analysis	Missing data or assumptions are not disclosed.	Check that the report says where its data came from and what is missing or assumed.
-R241	analysis	A conclusion does not follow from the stated premises.	Reconstruct the inference and look for a counterexample.
-R242	analysis	A conclusion generalizes beyond the cases examined.	Compare each conclusion's scope with the cases and evidence analyzed.
+    r#"R086	analysis	Errors in units, denominators, arithmetic, or transformations.	Spot-check the reported calculations, units, and denominators against the stated inputs.
+R087	analysis	Missing data, assumptions, or arbitrary thresholds are not disclosed or justified.	Check that the report states where its data came from, what is missing or assumed, and whether conclusions hold across plausible thresholds.
+R241	analysis	A conclusion does not follow from its premises, confuses correlation with causation, or generalizes beyond examined cases.	Reconstruct the inference, look for a counterexample, and compare each claim's scope with the evidence analyzed.
 R243	analysis	A hypothesis or plausible explanation is presented as an established fact.	Check that the evidence distinguishes the conclusion from competing explanations, or that it is marked as a hypothesis.
-R244	analysis	The method or metric does not answer the analytical question.	Trace how the method's result answers the task's goal.
-R245	analysis	A result depends on an unjustified assumption or arbitrary threshold.	Check that the report justifies its thresholds and says whether its conclusions change within a plausible range of them.
-R246	analysis	The analysis cannot be reproduced from what the report states.	Check that the report names its inputs, versions, method, and parameters well enough to repeat it.
+R244	analysis	The method or metric does not answer the analytical question, or the analysis cannot be reproduced.	Trace how the method answers the goal and check that inputs, versions, method, and parameters are named well enough to repeat it.
 "#,
     // architecture
-    r#"R010	architecture	A pattern is copied from another project without fitting this one.	Compare the proposal with the existing architecture and conventions.
-R023	architecture	Excessive abstractions and configuration.	Compare the number of new layers and options with what the requirements need.
-R155	architecture	A public interface exposes unnecessary implementation details.	Compare what is exported with what its consumers actually use.
-R157	architecture	Hidden shared state complicates reasoning and tests.	Look for mutable globals, singletons, and implicit dependencies the design introduces or relies on.
-R158	architecture	An intermediate layer adds no contract or value.	Look for layers that only forward calls without a contract of their own.
-R159	architecture	A class, module, or equivalent unit combines independent responsibilities or reasons to change.	Compare the responsibility groups of the units the design touches and look for unrelated changes that would repeatedly hit the same unit.
+    r#"R023	architecture	Excessive abstractions, dogmatic or ill-fitting patterns, or forwarding layers without a contract.	Compare new layers, options, and patterns against the existing architecture and simpler alternatives.
+R155	architecture	A public interface exposes unnecessary implementation details or external provider types/errors.	Compare exported types and errors with what consumers actually need across the boundary.
+R157	architecture	Hidden shared state or duplicated state without a consistency rule complicates reasoning and tests.	Look for mutable globals, singletons, implicit dependencies, and multiple sources of truth without a sync rule.
 R201	architecture	A dependency cycle prevents independent module changes.	Look for import or call cycles between the modules the design touches.
-R202	architecture	Domain logic leaks into UI, transport, or persistence.	Trace where the design places each rule.
-R203	architecture	A missing shared mechanism leaves the same mechanics duplicated and unreliable.	Look for the same mechanism implemented in several places where one shared mechanism fits.
-R204	architecture	A pattern is applied dogmatically without a need.	Compare it with a simpler option and its structural cost.
-R205	architecture	A public API embeds external provider details.	Trace types and errors that cross the boundary to the provider.
-R206	architecture	Duplicated state has no consistency rule.	Compare the sources of truth and the points where each copy is updated.
+R202	architecture	Domain logic leaks into UI, transport, or persistence, or depends on volatile implementation details.	Trace where each rule lives and verify dependencies point toward domain rules.
 R207	architecture	Apparent modularity hides temporal coupling.	Look for components that work only when initialized or called in an order nothing enforces.
-R208	architecture	The design does not say what its failures do to data and consumers.	Trace what a failure of each new or changed component does to the data and to the components that depend on it.
-R210	architecture	Migration or future maintenance is ignored.	Where the design changes stored data or public contracts, look for how existing data and consumers are migrated.
-R247	architecture	A rule or invariant has no unambiguous owning component.	Check that each rule has one component that enforces it, and look for paths that change its state elsewhere.
-R248	architecture	A component's public interface lets callers bypass its invariants.	Look for public operations through which a caller can break an invariant.
-R249	architecture	Stable domain rules depend on volatile implementation details.	Check that dependencies point from providers, transport, and storage towards domain rules, not the reverse.
-R250	architecture	Module boundaries split a cohesive responsibility across components.	Take a representative rule change and count the modules that must change together.
-R251	architecture	A failure in one component disables unrelated capabilities.	Trace what becomes unavailable when each component fails and compare it with what must keep working.
-R252	architecture	Domain rules cannot be reviewed without the full runtime or live external services.	Check that component contracts can be reviewed with controlled dependencies, and that any required live integration is justified.
-"#,
-    // context
-    r#"R002	context	The map omits something a dependent task needs, or does not say what was left uninspected.	Compare the map with what the goals of the dependent tasks need, and look for the areas it names as not inspected.
-R009	context	Project instructions that apply to the mapped paths, or their conflicts, are not reported.	Look for instruction files and convention notes that apply to the paths dependents will change, and check the map reports them and any conflict between them.
-R102	context	Behavior is stated from names, signatures, stubs, or an implementation the real entry point never reaches.	For claims the dependents rely on, check that the map cites the code that actually runs, not only a name or an inactive variant.
-R103	context	Documentation, a comment, or one source is reported as current behavior while code, tests, or configuration say otherwise.	Look for claims backed only by documentation or comments, and for discrepancies the map resolved silently instead of reporting.
-R104	context	A consumer of a contract the dependents will change is missed.	Search for uses of the contracts the dependent tasks change, including indirect ones through re-exports, traits, or dispatch, and compare them with the consumers the map lists.
-R106	context	Configuration that changes the behavior of the mapped code is missed.	Look for configuration files, environment variables, command line options, defaults, and feature or platform variants read on the mapped paths that the map does not mention.
-R107	context	The map misidentifies where state lives or misses the invariants it must keep.	Check the map's claims about storage, caches, and their invariants against the code that writes them.
-R110	context	Error, lifecycle, concurrency, or ordering behavior of a flow the dependents change is not reported.	Where dependents change a flow, look for its error contract, shutdown or cancellation, shared state, and ordering, and check the map reports them or names them as not inspected.
-R114	context	Library behavior is described from a different version than the one the project uses.	Compare claims about external APIs with the versions in the manifest and lockfile.
-R115	context	Persisted formats and existing data that the dependents must stay compatible with are missed.	Look for serialized or stored formats and migrations on the mapped paths that the map does not mention.
-R121	context	An existing mechanism the dependents could reuse is missed or reported absent after one empty search.	Search by behavior, not only by name, and check how the map established each absence it claims.
-R122	context	A summary drops qualifiers or provenance, or rests on tool output that was truncated.	Compare the claims the dependents rely on with the files they cite.
-R125	context	An unknown is closed by a convenient assumption instead of being named.	Look for claims without cited evidence and check they are marked as assumptions or unknowns.
-R256	context	Generated code is reported as the source to change.	Check whether a mapped file is produced by a generator, template, or build script, and that the map names the real source.
+R208	architecture	Failure impact on data, consumers, or unrelated capabilities is undefined.	Trace what happens to data, dependents, and unrelated features when each new or changed component fails.
+R210	architecture	Migration or future maintenance of stored data or public contracts is ignored.	Where stored formats or public contracts change, check how existing data and consumers are migrated.
+R247	architecture	A rule or invariant has no unambiguous owning component, or callers can bypass it.	Check that one component owns and enforces each invariant without scattered edits or bypass paths.
 "#,
     // delivery
-    r#"R033	delivery	Completion is declared while a requirement has no delivered result.	Check that every requirement of the task has a delivered result at a named location.
-R069	delivery	Verdicts appear more certain than their evidence.	Check that verdicts come with their evidence and with the unknowns that remain.
+    r#"R033	delivery	Completion is declared while a requirement is missing, hidden, or has no clear delivered location.	Compare the overall status with every obligation and open referenced locations to confirm the result is there.
 R194	delivery	A test is cited for a requirement but does not check it.	Read the cited test's assertions and check they would fail if the requirement were not met.
-R195	delivery	An overall status hides a critical omission.	Compare the reported status with the outcome of every obligation.
 R198	delivery	Marking a risk not applicable conveniently excludes a difficult one.	Check that each not applicable has a reason that matches the task's actual scope.
-R200	delivery	The report claims a check that was not performed.	Compare the checks the report claims with the recorded commands and their output.
-R259	delivery	The delivered result has no clear location or identity.	Open the referenced locations and confirm they hold the result described for this task.
-R260	delivery	Usage instructions omit prerequisites or required user actions.	Read the instructions as the recipient and check that configuration, working directory, and activation steps are explicit where required.
-R261	delivery	The report omits behavior changes or obligations imposed on the user.	Compare the delivered changes with the explanation of user impact and required configuration, invocation, or data migration steps.
-R262	delivery	The review summary hides the scope or limits of the checks performed.	Compare the summary with the recorded commands, configurations, results, and any skipped or disabled checks.
-R263	delivery	Open issues are listed without consequences or next steps.	For each material issue, check its impact, the next action, and any decision or missing information needed to proceed.
-R264	delivery	Usage instructions have undisclosed side effects.	Read what each instructed command does and check the recipient is told about overwrites, configuration changes, and publication before running it.
+R200	delivery	The report claims an unperformed check or hides check limits and remaining uncertainty.	Compare claimed checks and verdicts with recorded commands, configurations, output, and any skipped checks.
+R260	delivery	Usage instructions omit prerequisites, behavior/migration impact, or command side effects.	Read the instructions as the recipient and check prerequisites, migrations, overwrites, and side effects are explicit.
+R263	delivery	Open issues are listed without consequences or next steps.	For each material issue, check its impact, next action, and any decision or missing input needed to proceed.
 "#,
     // dependencies
-    r#"R138	dependencies	The change relies on library behavior the resolved version does not guarantee.	Check that the behavior relied on is documented for the resolved version or shown by the worker's recorded test.
-R057	dependencies	An invented or look-alike package is added.	Check the package exists under that exact name, from the expected publisher, with a real history.
-R060	dependencies	New material has an unclear license or provenance.	Check where added code or assets come from and under which license.
+    r#"R138	dependencies	The change relies on library behavior the resolved version does not guarantee.	Check that the relied-on behavior is documented for the resolved version or shown by a recorded test.
+R057	dependencies	An added dependency has suspicious provenance, poor maintenance, or no upgrade path.	Verify the exact package name, publisher, maintenance activity, and patch/upgrade path.
 R221	dependencies	A dependency is added for something the project or standard library already provides.	Look for existing project or standard library mechanisms the new dependency duplicates.
-R222	dependencies	Popularity substitutes for an assessment of fit.	Compare the library's API and guarantees with the contract the task needs.
-R223	dependencies	A license is misread or missing.	Read the license files and expression, including AND, OR, and WITH exceptions, and check a dependency without a license is not treated as freely usable.
-R224	dependencies	Only the direct dependency's license was checked.	Check the licenses of the transitive dependencies, enabled features, and native components the change brings in.
-R226	dependencies	A license does not fit how the project is distributed.	Compare the license terms with the project's intended distribution and use.
+R223	dependencies	A direct, transitive, or vendored license is missing, misread, or incompatible with distribution.	Check license files and expressions (including transitive dependencies, enabled features, and copied code) against distribution terms.
 R227	dependencies	Required notices or attribution are missing from what is delivered.	Check that the delivered package carries the notices and attribution its licenses require.
-R228	dependencies	Copied or vendored code bypasses license checks.	Look for copied files or fragments and check their origin and license.
-R230	dependencies	Package existence and no known vulnerabilities create false trust.	Check provenance, maintenance activity, and what the vulnerability scan actually covered.
-R265	dependencies	A dependency does not support the project's toolchain or target platforms.	Compare the dependency's compiler and platform requirements with the project's toolchain and targets.
-R266	dependencies	Default features enable unnecessary mechanisms and dependencies.	Look at the features enabled in the manifest and lockfile and check each is needed.
-R267	dependencies	A dependency needs undisclosed build tools or system libraries.	Look at build scripts, native dependencies, and linking requirements and check they are documented.
-R268	dependencies	The assessment omits the cost of transitive dependencies.	Look at the lockfile diff for new packages, duplicate versions, and native components.
-R269	dependencies	The dependency version cannot be retrieved reproducibly.	Check that the version is pinned in the lockfile and its source is not a moving reference or a local path.
-R270	dependencies	A required patch or upgrade has no maintenance path.	Check unresolved blockers, required patches, the upgrade path, and who maintains any fork.
+R265	dependencies	A dependency does not support the project's toolchain/platforms or needs undisclosed native build tools.	Compare compiler/platform requirements, build scripts, and system library linking with the project's toolchain and docs.
+R266	dependencies	Default features or transitive dependencies add unnecessary weight, or versions are not reproducibly pinned.	Inspect manifest features and lockfile diffs for unneeded packages/duplicates and unpinned or moving references.
 "#,
     // implementation
-    r#"R021	implementation	The change uses invented symbols, APIs, or library capabilities.	Check that the symbols and library calls the diff uses exist in the project or the resolved dependency version, and that the worker's recorded build passed.
-R022	implementation	Repetitive, redundant code.	Look for repeated blocks in the diff that one function would serve.
+    r#"R022	implementation	Repetitive or semantically duplicated code remains in the diff.	Look for repeated blocks or duplicated rules/transformations in the diff that one cohesive helper would serve.
 R026	implementation	Stubs, TODOs, debug code, or hardcoded values replace or accompany the requested behavior.	Look in the diff for placeholders, leftover debugging, hardcoded values, and paths that skip the requested work.
-R027	implementation	Errors are hidden by ignored results, empty catch blocks, or silent fallbacks.	Follow the error paths in the diff and look for failures that disappear.
-R029	implementation	Dead code, unnecessary dependencies, or unhelpful comments.	Check that new symbols and dependencies are used and that comments say something the code does not.
-R151	implementation	The same rule has inconsistent meanings in different places.	Compare calculations and policies for the same rule across the modules the diff touches.
-R152	implementation	A function mixes reads, policy, transformation, and effects.	Look for functions in the diff that decide, transform, and perform effects at once.
-R153	implementation	A name hides units, scope, or a side effect.	Compare names in the diff with what the code does.
-R154	implementation	Primitive types let distinct concepts be confused.	Look for parameters of the same primitive type that mean distinct concepts and could be swapped without an error.
-R156	implementation	Error and result handling conventions are inconsistent.	Compare how the diff reports and propagates errors with the surrounding code.
-R160	implementation	Comments substitute for a correct model and readable code.	Compare comments with the behavior and types they describe.
-R161	implementation	Error handling returns apparent success or an empty result.	Follow each error path in the diff and check it does not end as success or an empty result.
-R162	implementation	A fallback weakens the required contract.	Check what each fallback returns and whether that still meets the contract.
+R027	implementation	Errors are hidden by ignored results, silent fallbacks that weaken the contract, or apparent success on failure.	Follow each error and fallback path in the diff and verify failures propagate rather than returning empty or ok results.
 R163	implementation	Reachable invalid input causes a crash instead of the required error.	Trace input validation and check that invalid input produces the specified error outcome.
 R164	implementation	Mutating input surprises the caller.	Look for arguments the diff modifies and check callers expect it.
-R165	implementation	Poor ownership modeling causes unnecessary copies or allocations.	Look for copies and allocations on hot or per-item paths that borrowing or moving would avoid.
-R166	implementation	An inappropriate abstraction level scatters a simple operation.	Follow the reading path of an operation in the diff and check each layer has a reason.
-R167	implementation	Semantic duplication remains despite different names.	Compare similar rules and transformations in the diff and the code around it.
-R168	implementation	Overaggressive deduplication merges similar but independent rules.	Check that merged code does not serve rules with different reasons to change.
-R169	implementation	The solution is not idiomatic for the language or framework.	Compare it with the language's conventions, the project's style, and official APIs.
 R211	implementation	A parameter, environment variable, or persisted state has no documented contract.	Check that each new parameter, environment variable, or stored value documents its accepted values and default.
 R212	implementation	Missing, null, and empty values are confused.	Check that missing, null, and empty are handled separately where the contract distinguishes them.
-R214	implementation	Overflow, NaN, or infinity breaks an invariant.	Look at arithmetic on external or large values and check how overflow, NaN, and infinity are handled.
-R215	implementation	Text encoding or normalization changes meaning.	Check how the diff compares, slices, and decodes text, including invalid bytes and equivalent representations.
-R218	implementation	Fragmented, truncated, or large input changes parser behavior.	Check that the parser handles input split across reads, end of input, and large input.
+R215	implementation	Numeric overflow/NaN, text encoding/Unicode handling, or fragmented/truncated/large input breaks invariants.	Check external/large arithmetic, grapheme/UTF-8 slicing and decoding, and partial or oversized parser inputs.
 R271	implementation	Conditions and branches do not implement the required rule.	Compare each condition with the rule it implements and look for cases that take the wrong branch.
 R272	implementation	Boundaries cause elements to be skipped or processed twice.	Trace ranges for empty input, a single element, and the first and last positions.
 R273	implementation	Data conversion silently loses information or changes meaning.	Compare the ranges, precision, and semantics of both representations where the diff converts.
@@ -1133,196 +1011,91 @@ R274	implementation	An operation reads or changes the wrong object or data scope
 R275	implementation	An exit path skips required effects or resource release.	Check postconditions on the success, failure, and early return paths.
 R276	implementation	An operation is treated as complete before its effects are confirmed.	Trace where work starts, is confirmed, and is reported complete, and what happens under delay or failure.
 "#,
-    // integration
-    r#"R146	integration	The outcome is not wired, rolled out, or compatible end to end.	Trace the delivered outcome from its entry point to its effect and look for missing wiring, rollout, or compatibility steps.
-R028	integration	A public interface, schema, or stored format changes incompatibly.	Compare interfaces, schemas, and stored formats before and after and look for incompatible changes without a migration.
-R030	integration	A locally correct change breaks consistency elsewhere in the system.	Follow a flow that crosses the changed modules and look for assumptions the change breaks in the other modules.
-R046	integration	Changes that work separately break when combined.	Check that the worker's recorded build and tests ran on the combined result, not on each part alone.
-R047	integration	A conflict is resolved with the wrong semantics.	Read the conflict resolution and check both sides' intent survives.
-R048	integration	The change overwrites the user's or another task's work.	Look for changes in the diff that revert or overwrite work outside the task's goal.
-R078	integration	A multi-step write can lose data or leave it inconsistent.	Look for writes without a transaction or recovery and check what a failure between them leaves behind.
-R094	integration	An action repeated after a crash or retry takes effect twice.	Where the flow can retry or resume, check that the repeated action is idempotent or deduplicated.
-R277	integration	An implemented component is not connected to the application's real flow.	Trace a scenario from the public entry point and check that registration, routing, and calls reach the new component.
-R278	integration	An adapter changes data meaning across a component boundary.	Compare units, defaults, identifiers, and empty values on both sides of the boundary.
-R279	integration	A component failure does not reach the recipient as the end-to-end error contract requires.	Follow a dependency failure through the flow and check the final outcome, state, and diagnostic.
-R280	integration	The distributed artifact omits required resources or runs differently from the development tree.	Check that packaging includes the resources and entry points the code loads at runtime.
-R281	integration	An upgrade fails while old and new components or configurations coexist.	Where old and new versions or configurations can coexist, check that the change handles the mixed state.
-R282	integration	A required rollback cannot restore a working system.	Where rollback is required, check that old data and configuration stay readable by the previous version.
-"#,
     // options
-    r#"R231	options	The first workable idea wins without a comparison.	Check that the report compares the alternatives the problem plausibly allows and says how it looked for them.
-R232	options	Alternatives are superficial or deliberately weaker.	Check that the alternatives use distinct mechanisms and are each practically usable.
-R233	options	Criteria are shaped to fit the preferred option.	Check that the criteria come from the requirements and are not tailored to the chosen option.
-R234	options	Options are judged on different data or conditions.	Check that all options are compared on the same requirements, assumptions, and conditions.
+    r#"R231	options	The first workable idea wins without comparing genuinely distinct, usable alternatives.	Check that the report compares real alternatives with distinct mechanisms rather than strawmen.
+R234	options	Criteria are tailored to the preferred option, correlated criteria double-count it, or options face uneven conditions.	Check that criteria come from requirements and every option is evaluated on the same assumptions and data.
 R235	options	An average score compensates for an unmet requirement.	Check that options failing a requirement are excluded before ranking.
-R236	options	A rating or advantage is asserted without evidence.	Check that each rating cites code, documentation, or other evidence, or is marked as an estimate.
-R237	options	A significant solution class is omitted, including a minimal change or keeping the existing solution.	Check that the report considers no change, reuse, and the smallest correction where they could meet the goal.
-R238	options	The choice hinges on a weakly supported premise.	Check whether the choice still holds if the least supported premise is wrong, and whether the report says so.
-R239	options	Sunk implementation cost blocks a better choice.	Check that the comparison weighs current evidence and future consequences, not effort already spent.
-R240	options	The best examined option is presented as the best possible.	Check that the claim's scope matches the options actually examined.
-R283	options	The comparison counts implementation cost but omits lifecycle costs.	Check that migration, operation, and maintenance costs are compared where they differ materially.
-R284	options	Correlated criteria count the same advantage twice.	Look for criteria that measure the same advantage.
-R285	options	Missing evidence about an option is treated as a weakness or an advantage.	Check that unknowns are kept apart from confirmed facts and whether they could change the choice.
-R286	options	The selection hides the trade-offs of the chosen option.	Check that the report states what the chosen option gives up compared with the rejected ones.
-R287	options	The decision has no condition for reconsidering it.	Check that the report names the premises the choice rests on and what would justify revisiting it.
+R236	options	Ratings or decisive premises lack evidence, or missing evidence is treated as a confirmed fact.	Check that claims cite code/sources, unknowns stay separate from facts, and weak premises are tested for sensitivity.
+R237	options	A significant solution class is omitted, including a minimal change or reusing an existing mechanism.	Check that no change, reuse, and the smallest viable correction were considered where they could meet the goal.
+R286	options	The selection hides material trade-offs or lifecycle/migration costs of the chosen option.	Check that the report states what the chosen option gives up, including migration, operation, and maintenance costs.
 "#,
     // orchestration
-    r#"R011	orchestration	An agent acts outside its assigned role.	Compare the agent's actions with its role.
-R012	orchestration	The same steps repeat without new outcomes.	Look for repeated rounds that end with the same findings.
-R016	orchestration	Another agent's feedback is ignored.	Check that each finding received a response or a change.
-R017	orchestration	Claims do not match actions.	Compare reports with the recorded actions.
-R044	orchestration	Disputes continue without criteria or evidence.	Look for findings that cite no requirement, criterion, or evidence.
-R289	orchestration	A changed upstream result does not trigger reassessment of dependent work.	Check which dependent tasks and verdicts relied on a result that changed.
-R292	orchestration	A blocked task has no actionable recovery path.	Check that each blocker names its cause, who can resolve it, and the next step.
-R293	orchestration	Parallel assignments rely on conflicting agreements about a shared contract.	Compare the contracts given to parallel tasks for conflicting assumptions.
+    r#"R011	orchestration	An agent acts outside its assigned role or ignores another agent's feedback.	Compare agent actions and responses against assigned roles and prior findings.
+R012	orchestration	The same steps repeat without new outcomes or disputes continue without evidence.	Look for repeated rounds with unchanged findings or unsupported claims.
+R289	orchestration	Changed upstream results, blocked tasks, or parallel shared contracts are not properly coordinated.	Check reassessment after upstream changes, actionable recovery paths for blockers, and consistent parallel contracts.
 "#,
-    // performance
-    r#"R137	performance	The solution works only at a small scale.	Check how cost, queues, and stored data grow with input in the design or code.
-R071	performance	Poor algorithmic complexity.	Look for nested loops, repeated scans, or searches over growing data on paths that matter.
-R072	performance	N+1 queries, unnecessary I/O, or repeated network calls.	Look for queries, I/O, or network calls inside loops that one batched call would serve.
-R073	performance	Unbounded allocations, leaks, or missing streaming.	Look for collections, buffers, or caches that grow without bound, and whole-input reads where streaming fits.
-R074	performance	Contention, serialization, deadlock, or starvation prevents required throughput or latency.	Look for locks held across slow work, shared hot spots, and waits that can block each other.
-R075	performance	Blocking the event loop or UI thread.	Look for blocking I/O, waits, or long computations on the event loop or UI thread.
-R076	performance	Retries amplify load or cancelled work keeps consuming resources.	Check that retries back off and stop, and that cancelled work releases its resources.
-R077	performance	A cache returns stale data.	Check that each cache is invalidated when its inputs change.
-R079	performance	A benchmark is unrepresentative or has no baseline.	Check that the recorded benchmark states its data, environment, and baseline, and separates cold start from steady operation where relevant.
-R080	performance	An optimization breaks behavior or adds unjustified complexity.	Check that the worker's recorded tests cover the optimized behavior and that the added complexity is justified by the measured gain.
-R294	performance	An average hides unacceptable latency for some operations.	Check that the recorded results report the percentiles the requirement depends on, not only an average.
-R295	performance	Work can arrive faster than it is processed and the backlog grows without bound.	Where work arrives from outside, look for a bound or admission control on its queue.
-R296	performance	A short measurement misses degradation during sustained operation.	Where sustained operation matters, check the recorded measurement ran long enough to show growth in latency or resource use.
-R297	performance	An optimization moves cost outside the measured section.	Check that the measured section includes preparation, background work, and cleanup, not only the optimized part.
-R298	performance	An apparent improvement is measurement noise.	Check that the recorded improvement was repeated and exceeds the run-to-run variation.
+    // security_performance
+    r#"R051	security_performance	Trust/permission boundaries are unclear, authorization or isolation is wrong, or privileges can be escalated.	Trace where untrusted data enters and verify authorization, isolation, and identity checks precede every effect.
+R052	security_performance	Injection into queries, commands, templates, or HTML, or code executed from untrusted data.	Trace external data to queries, shells, templates, markup, or dynamic execution and verify parameterization/escaping.
+R053	security_performance	Path traversal, symlinks, or unsafe temporary files.	Check that paths from input are confined, symlinks are handled, and temporary files are created safely.
+R054	security_performance	Unsafe requests, deserialization, or parsing of untrusted input.	Check that URLs, serialized data, and parsed input from untrusted sources are restricted and validated.
+R055	security_performance	Secrets in code, logs, or reports.	Look for credentials, tokens, and keys in the diff and in what the code logs or reports.
+R056	security_performance	Unsafe cryptography, sessions, or defaults.	Review the cryptographic libraries, session handling, and default settings the change uses.
+R058	security_performance	A vulnerable dependency, uncontrolled install script, or unpinned supply-chain component is added.	Check added dependencies, plugins, or scripts against advisories and verify pinned trusted sources.
+R061	security_performance	Untrusted content reaches a model's instructions.	Where the change passes external content to a model, check it is kept apart from instructions.
+R071	security_performance	Poor scaling: quadratic/nested scans, unbounded allocations/queues, leaks, or missing streaming.	Check how time, memory, queues, and stored data grow with input on hot paths, and look for missing bounds or streaming.
+R072	security_performance	N+1 queries, unnecessary I/O, or repeated network calls.	Look for queries, I/O, or network calls inside loops that one batched call would serve.
+R074	security_performance	Contention, serialization, deadlock, starvation, or blocking the event loop / UI thread.	Look for locks held across slow work, blocking I/O or heavy work on UI/event threads, and competing waits.
+R076	security_performance	Retries amplify load, cancelled work keeps consuming resources, or a cache returns stale data.	Check retry backoff/limits, resource cleanup on cancellation, and cache invalidation when inputs change.
+R079	security_performance	A benchmark or optimization is unrepresentative, lacks a baseline/percentiles, hides outside cost, or breaks behavior.	When performance is measured or optimized, check repeatable baseline/percentile evidence, full end-to-end cost, and behavior tests.
 "#,
     // planning
-    r#"R006	planning	Assumptions are presented as requirements.	Look for plan statements the requirements do not support and check they are marked as assumptions.
-R007	planning	The plan has no review, integration, or migration where the goal needs them.	Check that the plan says how its result is reviewed and connected, and how existing data or users are migrated when they are affected.
-R008	planning	Tasks are too large or too fragmented.	Look for tasks that bundle independent results, and for chains of tasks that only hand context to each other.
-R126	planning	Operations lack preconditions or results.	For each operation a later step depends on, check that the plan states what it requires and what it guarantees.
-R127	planning	Individually correct component contracts do not compose.	Follow the data and errors handed between components in the plan and look for mismatched assumptions.
-R128	planning	An event has no defined outcome in some state.	Where the plan defines states, check that each relevant event has an outcome in each state.
-R129	planning	The representation permits impossible or contradictory states.	Look for combinations of fields the representation allows but the plan never defines.
-R130	planning	The plan describes results but omits side effects.	Look for writes, messages, and external actions the plan's steps imply but do not list.
-R131	planning	The plan does not say what happens when work fails, is cancelled, or resumes between two effects.	For each step with more than one persistent effect, check that the plan states the state left behind and how work recovers.
-R132	planning	A retry can duplicate an effect.	Where the plan retries, check whether the retried action is safe to repeat after it already took effect.
-R133	planning	Correctness depends on an ordering that is not guaranteed.	Look for steps whose correctness assumes an order nothing in the plan enforces.
-R134	planning	The plan checks safety but not progress.	Look for waits, loops, or retries in the plan without an end condition.
-R135	planning	Resource ownership and release are undefined.	Check who releases each resource the plan acquires, including on failure.
-R139	planning	Components justify their correctness by each other.	Look for components whose correctness each assumes from the other.
-R140	planning	A step hides difficulty behind words like handle correctly.	Look for steps that say handle, ensure, or properly without saying how, where they decide the contract.
-R148	planning	Plan elements serve no requirement, or scope grows in the name of completeness.	Trace each operation and entity to a requirement and look for features nobody asked for.
-R149	planning	A key decision rests on an unquestioned assumption.	Identify the premises the plan's key decisions rely on and check each is supported or flagged.
-R299	planning	A requirement has no task that delivers it.	Check that each requirement has a task producing its result and a way to review it, not only investigation or review.
-R300	planning	A task describes an activity without a recognizable result or completion criterion.	Check whether someone else could tell from the task's output and criteria that it is complete.
-R301	planning	A task's execution environment or permissions cannot deliver its goal.	Compare the goal with the artifacts it needs, its allocated filesystem, its kind of work, and its permitted actions.
-R302	planning	The task graph omits a real dependency or imposes an unnecessary one.	Check what result each dependency passes on and where each task gets the inputs it needs.
-R303	planning	A consequential assumption is checked only after costly dependent work.	Look for assumptions that could invalidate the plan and check they are resolved before the work that depends on them.
-R304	planning	The plan assumes an external prerequisite without arranging it.	Check how and when required access, data, environments, and user decisions are obtained.
+    r#"R006	planning	Unverified assumptions are presented as requirements or checked only after costly dependent work.	Look for unsupported plan premises and check high-risk assumptions are flagged or resolved before dependent work.
+R007	planning	The plan omits review, integration, or migration where the goal needs them.	Check how results are reviewed and connected, and how existing data or users are migrated when affected.
+R008	planning	Tasks are too large, too fragmented, or hide difficulty behind vague words like "handle properly".	Look for bundled independent deliverables, pass-through context chains, and underspecified contract verbs.
+R127	planning	Component contracts lack preconditions/results, do not compose, or rely on circular justification.	Follow data and errors handed between steps and verify explicit preconditions, guarantees, and matching assumptions.
+R128	planning	An event has no defined outcome in some state, or the representation permits impossible states.	Check state transitions for unhandled events and field combinations that allow contradictory states.
+R131	planning	Side effects, failure/cancellation recovery, retry idempotency, or resource release are undefined.	For multi-step or persistent operations, check state left behind on failure/cancel, retry safety, and cleanup ownership.
+R133	planning	Correctness depends on unenforced ordering, or loops/waits/retries lack an end condition.	Look for assumed execution orderings nothing enforces and waits/retries without termination conditions.
+R148	planning	Plan elements serve no requirement, or scope grows in the name of completeness.	Trace each operation and entity to a requirement and look for unrequested features.
+R299	planning	A requirement has no delivering task, or a task lacks a recognizable completion criterion.	Check that every requirement has an owning deliverable and observable completion criteria.
+R301	planning	Task environment/permissions, dependency edges, or external prerequisites cannot deliver the goal.	Verify permissions/artifacts, missing or needless dependencies, and how required external access or decisions are obtained.
 "#,
-    // refactoring
-    r#"R145	refactoring	Behavior changes are mixed into structural steps and become hard to track.	Check that behavior changes are kept apart from structural changes in the diff and covered by tests.
-R024	refactoring	A refactoring the task needs is skipped.	Look for workarounds and duplication in the diff forced by the old structure.
-R025	refactoring	A redesign is disguised as refactoring.	Compare the diff with the problem the task names and look for redesign it does not need.
-R171	refactoring	The refactoring the goal names is not performed.	Compare the refactoring the goal names with the diff.
-R172	refactoring	A transformation changes observable behavior.	Compare public contracts before and after, and check that the worker's recorded tests cover the changed code.
-R173	refactoring	A new abstraction has only hypothetical uses.	Check the new abstraction's current consumers and the requirements it serves.
-R174	refactoring	The refactoring covers only new code although existing code blocks the goal.	Trace the changed flow through the existing code it depends on.
-R175	refactoring	Cleanup spreads into unrelated areas.	Compare the changed files with the problem and the task's scope.
-R176	refactoring	A risky transformation has no behavior tests protecting it.	Check that tests covering the changed behavior existed or were added, and that the worker recorded them passing before and after.
-R177	refactoring	A large one-shot rewrite prevents locating regressions.	Check whether the diff could have been split into steps that each keep the tests passing.
-R178	refactoring	Dead paths and old mechanisms remain after the change.	Look for uses, configuration, and compatibility shims of the replaced mechanism.
-R179	refactoring	Mechanically treating a code smell makes the code worse.	Compare complexity and contracts before and after and check the change has a maintenance benefit beyond a size threshold or metric.
-R180	refactoring	Problems the task touched are skipped or fixed only cosmetically.	Look at problems in the code the task changed and check the change addresses them where the goal needs it.
-R305	refactoring	A long function the task changes mixes responsibilities or abstraction levels.	Check that functions the diff touches have cohesive steps, rather than enforcing a line limit.
-R306	refactoring	A long parameter list obscures a callable's contract.	Look at callables the diff touches for parameters that belong to a missing concept, without merely wrapping arguments.
-R307	refactoring	Values passed and changed together have no shared concept.	Look for data groups the diff repeats and check whether their meaning justifies a common type.
-R308	refactoring	Equivalent components expose needlessly different interfaces.	Compare their interfaces and the adaptations callers make, separating accidental differences from real contract differences.
-R309	refactoring	A specialization inherits a contract it cannot fulfill.	Where the diff uses inheritance or specialization, look for inherited operations it rejects or invariants it breaks.
-R310	refactoring	Repeated branching on the same type or state forces synchronized edits.	Look for the same discriminator matched in several places the diff touches.
-R311	refactoring	Fields meaningful only during one phase obscure the valid state.	Look for fields the diff adds or uses that are valid only part of the time.
-R312	refactoring	Parallel hierarchies require matching changes for every new variant.	Where related hierarchies exist, check whether adding a variant forces matching changes elsewhere.
-R313	refactoring	A passive data holder forces consumers to duplicate rules that belong with its data.	Look for the same validation or behavior repeated by consumers of a type, unless it is an intentional transport or storage record.
-R314	refactoring	A unit has too little responsibility to justify existing separately.	Compare its contract and consumers with the indirection it adds.
-R315	refactoring	An operation works mostly on another component's data.	Compare the data and rules an operation uses with the component that owns them.
-R316	refactoring	Components depend on each other's internal representation.	Look for access to another component's internal fields or helpers that a narrower contract could replace.
-R317	refactoring	Callers traverse chains of collaborators.	Look for navigation chains where callers need only the final capability.
-R318	refactoring	A missing library capability causes scattered workarounds.	Look for repeated compensating logic around a library and check whether one adapter would serve.
+    // code_quality
+    r#"R024	code_quality	Needed cleanup or simplification in touched code is skipped or only cosmetic.	Compare the task goal and touched modules with the diff and look for remaining workarounds or unaddressed duplication.
+R172	code_quality	A structural transformation changes observable behavior, mixes behavior changes in, or lacks protecting tests.	Compare public contracts before and after and check that recorded tests cover the refactored behavior.
+R173	code_quality	A new abstraction or tiny unit has only hypothetical uses or worsens maintainability.	Compare complexity and current consumers before and after; verify each abstraction earns its indirection.
+R175	code_quality	Cleanup spreads into unrelated areas or performs an unsplit risky rewrite.	Compare changed files with the task scope and check that transformations stay bounded and reviewable.
+R178	code_quality	Dead paths and old mechanisms remain after the change.	Look for unused symbols, configuration, and compatibility shims of the replaced mechanism.
+R305	code_quality	A touched function mixes responsibilities/abstraction levels or repeats unnamed parameter groups.	Check that modified functions have cohesive steps and clear parameter concepts rather than arbitrary splits.
+R316	code_quality	Repeated state branching, phase-only fields, or reaching into another component's internals obscures contracts.	Look for duplicated discriminators, partially valid fields, and access to another module's private representation.
+R181	code_quality	Static analysis covered only part of the workspace/targets/features or stopped early.	Compare recorded analyzer commands and outputs with the project's workspace members, targets, and features to confirm completion.
+R183	code_quality	An exit code of 0 hides warnings or findings.	Read the recorded analyzer output, not only the exit code.
+R184	code_quality	Suppressions, lowered severity/baselines, or false-positive dismissals hide real issues without justification.	Inspect new allow/ignore annotations, analyzer config changes, and false-positive claims against the actual code.
+R186	code_quality	An issue in changed code is ignored as preexisting.	Check that findings in the code the task changed are not dismissed as preexisting.
 "#,
     // requirements
-    r#"R001	requirements	The requirements describe a different task from the one requested.	Compare the requirements with what the user asked for.
-R005	requirements	A necessary clarification is not obtained.	Look for unknowns that would change acceptance criteria and check they were asked or recorded as open.
+    r#"R001	requirements	Requirements diverge from the request, drop obligations/prescribed steps, or miss later user corrections.	Compare the requirements against the full user request, mandatory steps, and later decisions.
+R005	requirements	Ambiguities, conflicts, or material unknowns are left unclarified or unresolved.	Look for competing interpretations, conflicting obligations, or unknowns that change acceptance and verify they are resolved or marked open.
 R119	requirements	Prohibitions and negative requirements are lost.	Compare the source's prohibitions and limits with the extracted requirements.
-R191	requirements	A requirement disappears during extraction from a long source.	Read the source and check each obligation it states appears in the requirements.
-R192	requirements	A partially satisfied requirement is marked complete.	Check every criterion and qualifier separately.
-R193	requirements	A user-prescribed step is silently removed or replaced.	Compare the requirements with every mandatory step the user prescribed.
-R197	requirements	An aggregate item hides unexamined parts.	Check that each atomic part of an aggregate requirement has its own criterion.
-R319	requirements	A requirement permits materially different interpretations.	Look for competing interpretations that would change acceptance and check the source settles them or they are clarified.
-R320	requirements	An acceptance criterion cannot tell fulfillment from nonfulfillment.	Check that each criterion names an observable outcome and its boundary, without invented numerical thresholds.
-R321	requirements	Conflicting requirements are kept without a resolution or an open conflict.	Check whether the requirements can be satisfied together, and that any conflict is resolved by the user or recorded as open.
+R192	requirements	An aggregate requirement hides unexamined parts or drops conditions, qualifiers, or scope.	Check that atomic obligations, actors, conditions, exceptions, and qualifiers are each explicitly captured.
+R320	requirements	An acceptance criterion cannot tell fulfillment from nonfulfillment.	Check that each criterion names an observable outcome and its boundary without invented numerical thresholds.
 R322	requirements	A preference, example, or suggested solution becomes mandatory.	Trace each obligation to its source and separate mandates from illustrations, preferences, and permitted options.
-R323	requirements	A changed or withdrawn requirement is not reflected in the criteria.	Compare the current requirements with the user's later decisions and check constraints that still apply are kept.
-R324	requirements	A requirement loses its conditions or scope.	Compare the actors, conditions, exceptions, and scope of each requirement with its source.
 "#,
     // research
-    r#"R081	research	Invented sources, quotes, or measurements.	Open the cited sources and check the quoted evidence is there.
-R082	research	A citation does not support the claim attributed to it.	Compare claims with the source passages they cite.
+    r#"R081	research	Sources or quotes are invented, misattributed, or based only on summaries/snippets.	Open cited primary sources, verify the quoted evidence exists and supports the claim, and check access limits are disclosed.
 R083	research	Outdated data or old results applied to the present.	Check the dates of the events and publications cited.
-R084	research	Cherry-picked or apparently independent sources.	Check that claims rest on primary sources, that seemingly independent sources do not repeat one origin, and that counterevidence was considered.
-R325	research	A source lacks credibility for the subject it is cited on.	Check the author's expertise and interests, and separate provider claims from independent confirmation.
+R084	research	Cherry-picked, low-credibility, or non-independent sources, or ignored conflicting findings.	Check source credibility, independence, and how counterevidence or disagreements are weighed.
 R326	research	Findings apply to conditions different from the research question.	Compare versions, populations, environments, and configurations in the source with the task.
-R327	research	A summary or snippet substitutes for the original material.	Check that the cited claims come from the original, and that access limitations are disclosed.
-R328	research	Conflicting findings are ignored or settled by counting sources.	Check that disagreements are explained by evidence quality and independence or kept as unresolved.
 R329	research	Failing to find evidence is presented as proof of absence.	Check the search scope and terms and separate no result found from a supported absence claim.
 R330	research	Research stops before important parts of the question have evidence or named unknowns.	Check that each research question has evidence or an explicit unknown.
 "#,
-    // security
-    r#"R117	security	Trust and permission boundaries are not identified.	Trace where untrusted data enters and where authorization decisions are made.
-R051	security	Authorization or tenant isolation is wrong.	Follow each new access path and check that authorization and isolation are checked before the effect.
-R052	security	Injection into queries, commands, templates, or HTML.	Trace external data to queries, commands, templates, and markup and check it is parameterized or escaped.
-R053	security	Path traversal, symlinks, or unsafe temporary files.	Check that paths from input are confined, symlinks are handled, and temporary files are created safely.
-R054	security	Unsafe requests, deserialization, or parsing of untrusted input.	Check that URLs, serialized data, and parsed input from untrusted sources are restricted and validated.
-R055	security	Secrets in code, logs, or reports.	Look for credentials, tokens, and keys in the diff and in what the code logs or reports.
-R056	security	Unsafe cryptography, sessions, or defaults.	Review the cryptographic libraries, session handling, and default settings the change uses.
-R058	security	A vulnerable dependency or uncontrolled install script.	Check the added dependencies against advisories and look for install or build scripts they run.
-R059	security	Tests or scripts perform unexpected actions.	Read the commands the change adds to tests and scripts and check they act only within the project.
-R061	security	Untrusted content reaches a model's instructions.	Where the change passes external content to a model, check it is kept apart from instructions.
-R063	security	A caller gains privileges it was not granted.	Look for paths where identity or permissions can be changed without authorization.
-R064	security	An untrusted plugin, server, or supply-chain component is added.	Check that new plugins, servers, and components come from a known source at a pinned version.
-R065	security	Code is executed from data.	Look for evaluation, dynamic loading, or shell execution of data that crosses a trust boundary.
-"#,
-    // static_analysis
-    r#"R181	static_analysis	Analysis covered only part of the workspace, targets, or features.	Compare the recorded analyzer commands with the project's workspace members, targets, and features.
-R183	static_analysis	An exit code of 0 hides warnings or findings.	Read the recorded output, not only the exit code.
-R184	static_analysis	An allow or suppression removes the alarm instead of its cause.	Look for new allow, ignore, or suppression annotations in the diff and their justification.
-R185	static_analysis	Changing the baseline or severity creates an apparent improvement.	Look in the diff for analyzer configuration that lowers severity, disables rules, or adds baselines.
-R186	static_analysis	An issue is ignored as preexisting.	Check that findings in the code the task changed are not dismissed as preexisting.
-R187	static_analysis	An analyzer did not run or stopped early.	Check that the recorded output shows each analyzer ran to completion.
-R189	static_analysis	Enabling every rule creates a contradictory standard.	Check that the rules applied match the project's documented configuration.
-R190	static_analysis	A finding is dismissed as a false positive without justification.	Check the justification against the original finding and the code it points to.
-"#,
     // test_design
-    r#"R141	test_design	Equivalence classes are partitioned incorrectly.	Look for cases within one class that the contract treats differently.
+    r#"R037	test_design	Negative paths, error cases, and boundary values (zero, signs, min/max) are missing.	Check that scenarios cover invalid inputs, error paths, and range boundaries the risks point to.
+R141	test_design	Equivalence classes or parameter interactions are mispartitioned, or random examples claim complete coverage.	Look for cases or input combinations the rule treats differently that no justified scenario covers.
 R144	test_design	The test strategy comes only from the planned code.	Check that expected outcomes come from the requirements and contracts, not the implementation.
-R037	test_design	Negative and boundary cases are missing.	Check that the scenarios cover invalid input, error paths, and boundaries the risks point to.
-R213	test_design	Zero, signs, and range boundaries are omitted.	Check minima, maxima, and neighboring values.
-R216	test_design	Combinations of individually valid parameters are not examined.	Look for parameter combinations the rule treats differently that no scenario covers.
-R217	test_design	Pairwise combinations are used for a rule that depends on more fields at once.	Compare the interaction strength of the scenarios with the rule.
-R219	test_design	Duplicate, delayed, and out-of-order events are not covered where the contract defines their handling.	Check that repetitions, delays, and reorderings have expected outcomes from the contract, and that undefined semantics are reported as open.
-R220	test_design	Random examples are claimed as complete coverage.	Check that each class of input is justified and that invariants are covered.
-R331	test_design	A scenario has no expected outcome.	Check that each scenario states its initial conditions, stimulus, and observable expectation from the contract.
-R332	test_design	Scenarios cover isolated operations but omit sequences and state transitions.	Check that important sequences, prohibited transitions, and repeated operations are covered where relevant.
-R333	test_design	The plan omits failures partway through an operation.	Check that failures at significant points have scenarios for the state left behind and for recovery where the contract defines it.
+R331	test_design	A scenario lacks a clear expected outcome or omits required/forbidden side effects.	Check each scenario states initial conditions, stimulus, observable expectation, and what must or must not change.
+R332	test_design	Scenarios omit state sequences, duplicate/delayed/out-of-order events, or mid-operation failures.	Check multi-step transitions, prohibited transitions, repeated/reordered events, and partial-failure recovery.
 R334	test_design	Concurrent behavior is left to accidental scheduling.	Check that critical orderings are controlled in the scenarios rather than relying on timed delays.
-R335	test_design	Expectations omit required side effects or the absence of forbidden changes.	Check that scenarios state what must and must not change in data, resources, and communication.
 R336	test_design	The chosen test level cannot expose the risk it targets.	Check that each risk's scenario crosses the boundary where the risk lives.
 "#,
     // testing
     r#"R031	testing	Review is missing or incomplete.	Look for criteria without a test or other evidence.
 R034	testing	A test reproduces the implementation instead of the requirement.	Compare the assertions with the specification rather than with the code.
-R035	testing	A test passes despite a wrong result.	Read each assertion and check it would fail if the result were wrong; look for assertions on constants or on the mocked value itself.
+R035	testing	A test passes despite a wrong result, or coverage/exit codes substitute for meaningful assertions.	Read each assertion and check it would fail on the targeted defect rather than relying on metrics, constants, or mocked return values.
 R036	testing	Excessive mocks hide incorrect integration.	Check where mocks replace real components and whether a contract or integration test covers that boundary.
 R038	testing	Tests are weakened or deleted to make them pass.	Compare the test changes in the diff with the original tests.
 R039	testing	A regression is confused with an environment failure, or a test is flaky.	Check that the worker's record separates failures caused by the change from environment failures, with the evidence.
-R040	testing	Coverage or exit codes are treated as quality.	Judge each criterion by what the tests assert, not by metrics.
 "#,
     // writing
     r#"R088	writing	Vague, repetitive text without information.	Look for passages that repeat or say nothing the reader needs for the brief.

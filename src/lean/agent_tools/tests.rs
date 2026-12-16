@@ -480,7 +480,7 @@ fn submit_plan_preserves_a_user_selected_small_change_team() {
         .filter(|task| task.quality_gate)
         .map(|task| task.kind)
         .collect();
-    assert_eq!(gates, [WorkKind::StaticAnalysis, WorkKind::Testing]);
+    assert_eq!(gates, [WorkKind::CodeQuality, WorkKind::Testing]);
     let writer = finalized.iter().find(|task| task.id == "writer").unwrap();
     assert_eq!(writer.open_decisions, Some(Vec::new()));
     assert!(finalized.iter().all(|task| task.options_for.is_none()));

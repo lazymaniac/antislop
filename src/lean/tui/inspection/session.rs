@@ -490,7 +490,7 @@ mod tests {
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert!(
             crate::lean::tui::tests::terminal_text(&terminal)
-                .contains("impact-analysis specialist")
+                .contains("Inspects the existing codebase")
         );
 
         app.workbench_select_tab(WorkbenchTab::Conversation);

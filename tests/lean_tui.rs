@@ -7768,13 +7768,7 @@ fn configuration_sparse_routes_and_empty_providers_can_be_restored() {
     let mut doc = include_str!("../examples/antislop.toml")
         .parse::<toml_edit::DocumentMut>()
         .unwrap();
-    for kind in [
-        "orchestration",
-        "context",
-        "requirements",
-        "implementation",
-        "writing",
-    ] {
+    for kind in ["orchestration", "requirements", "implementation", "writing"] {
         doc["routing"].as_table_like_mut().unwrap().remove(kind);
     }
 

@@ -33,7 +33,22 @@ fn toml_diagnostic(message: &str) -> (String, &'static str) {
     {
         (
             "retired policy setting".into(),
-            "remove policy.required_gates and policy.local_options, then set schema_version = 5; the selected rigor defines gates and options",
+            "remove policy.required_gates and policy.local_options, then set schema_version = 6; the selected rigor defines gates and options",
+        )
+    } else if [
+        "unknown variant `context`",
+        "unknown variant `refactoring`",
+        "unknown variant `static_analysis`",
+        "unknown variant `security`",
+        "unknown variant `performance`",
+        "unknown variant `integration`",
+    ]
+    .iter()
+    .any(|prefix| message.starts_with(prefix))
+    {
+        (
+            "retired routing work kind".into(),
+            "merge routing.refactoring and routing.static_analysis into routing.code_quality, merge routing.security and routing.performance into routing.security_performance, remove routing.integration, then set schema_version = 6",
         )
     } else if message.starts_with("unknown field ") {
         (

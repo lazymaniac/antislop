@@ -25,17 +25,10 @@ pub const PREDEFINED_AGENT_POOL: &[PredefinedAgent] = &[
         required_for_code_changes: true,
     },
     PredefinedAgent {
-        id: "quality-refactoring",
-        kind: WorkKind::Refactoring,
-        title: prompts::QUALITY_REFACTORING_TITLE,
-        focus: prompts::QUALITY_REFACTORING_FOCUS,
-        required_for_code_changes: true,
-    },
-    PredefinedAgent {
-        id: "static-analyzer",
-        kind: WorkKind::StaticAnalysis,
-        title: prompts::STATIC_ANALYZER_TITLE,
-        focus: prompts::STATIC_ANALYZER_FOCUS,
+        id: "code-quality",
+        kind: WorkKind::CodeQuality,
+        title: prompts::CODE_QUALITY_TITLE,
+        focus: prompts::CODE_QUALITY_FOCUS,
         required_for_code_changes: true,
     },
     PredefinedAgent {
@@ -46,24 +39,10 @@ pub const PREDEFINED_AGENT_POOL: &[PredefinedAgent] = &[
         required_for_code_changes: true,
     },
     PredefinedAgent {
-        id: "security-auditor",
-        kind: WorkKind::Security,
-        title: prompts::SECURITY_AUDITOR_TITLE,
-        focus: prompts::SECURITY_AUDITOR_FOCUS,
-        required_for_code_changes: true,
-    },
-    PredefinedAgent {
-        id: "performance-auditor",
-        kind: WorkKind::Performance,
-        title: prompts::PERFORMANCE_AUDITOR_TITLE,
-        focus: prompts::PERFORMANCE_AUDITOR_FOCUS,
-        required_for_code_changes: true,
-    },
-    PredefinedAgent {
-        id: "integration-gate",
-        kind: WorkKind::Integration,
-        title: prompts::INTEGRATION_GATE_TITLE,
-        focus: prompts::INTEGRATION_GATE_FOCUS,
+        id: "security-performance-audit",
+        kind: WorkKind::SecurityPerformance,
+        title: prompts::SECURITY_PERFORMANCE_AUDIT_TITLE,
+        focus: prompts::SECURITY_PERFORMANCE_AUDIT_FOCUS,
         required_for_code_changes: true,
     },
 ];
@@ -73,24 +52,16 @@ pub const PREDEFINED_AGENT_POOL: &[PredefinedAgent] = &[
 fn is_gate_kind(kind: WorkKind) -> bool {
     matches!(
         kind,
-        WorkKind::Refactoring
-            | WorkKind::StaticAnalysis
-            | WorkKind::Testing
-            | WorkKind::Security
-            | WorkKind::Performance
-            | WorkKind::Integration
+        WorkKind::CodeQuality | WorkKind::Testing | WorkKind::SecurityPerformance
     )
 }
 
 /// The gate kinds `with_required_agents` appends, in the order the runtime
-/// works through them (see `gate_depends_on`).
-pub const GATE_KINDS: [WorkKind; 6] = [
-    WorkKind::Refactoring,
-    WorkKind::StaticAnalysis,
+/// works through them (see `GatePlan::dependencies`).
+pub const GATE_KINDS: [WorkKind; 3] = [
+    WorkKind::CodeQuality,
     WorkKind::Testing,
-    WorkKind::Security,
-    WorkKind::Performance,
-    WorkKind::Integration,
+    WorkKind::SecurityPerformance,
 ];
 
 /// Returns the required quality gates from `PREDEFINED_AGENT_POOL` that a plan
@@ -177,25 +148,26 @@ fn expand_gate_dependencies(
 }
 
 /// The plan with every missing required quality gate appended, so a plan that
-/// changes code is always statically checked, tested and checked against the
-/// user's requirements, and audited for structure, security and performance.
-/// Refactoring runs first, after all writing tasks, since it changes code the
-/// other gates must judge; static analysis, testing and the read-only audits
-/// run in parallel after it; integration runs last, after them too.
+/// changes code is always checked for structure and static analysis, tested,
+/// and audited for security and performance before the end-to-end final audit.
+/// Code quality & static analysis runs first after all writing tasks, since its
+/// structural cleanup can change code that testing and the security/performance
+/// audit inspect in parallel afterwards.
 /// When authored tasks depend on generated gates, the pipeline is placed after
 /// upstream tasks and before those consumers, rather than after all writers.
 pub fn with_required_agents(tasks: Vec<TaskContract>) -> Vec<TaskContract> {
-    with_team_gates(tasks, &GATE_KINDS)
+    with_team_gates(tasks, Team::Feature)
 }
 
-/// Feature has all six final checks, independent of authored specialist kinds.
+/// Feature has all three final checks, independent of authored specialist kinds.
 pub fn with_feature_gates(mut tasks: Vec<TaskContract>) -> Vec<TaskContract> {
     tasks.retain(|task| !task.quality_gate);
     let required = PREDEFINED_AGENT_POOL
         .iter()
         .filter(|a| GATE_KINDS.contains(&a.kind) && tasks.iter().any(TaskContract::changes_code))
         .collect();
-    let mut gates = GatePlan::new(&mut tasks, required, &GATE_KINDS).after_all_writers(&tasks);
+    let mut gates =
+        GatePlan::new(&mut tasks, required, &GATE_KINDS, false).after_all_writers(&tasks);
     while let Some(task) = gates.next() {
         tasks.push(task);
     }
@@ -203,16 +175,18 @@ pub fn with_feature_gates(mut tasks: Vec<TaskContract>) -> Vec<TaskContract> {
     super::plan::order_graph(tasks.clone()).unwrap_or(tasks)
 }
 
-/// Like [`with_required_agents`], adding only the gates of `team_gates`.
-/// An obsolete final integration checkpoint follows the enabled pipeline instead of losing
-/// its ordering. Unknown checkpoints stay visible for graph validation.
-pub fn with_team_gates(mut tasks: Vec<TaskContract>, team_gates: &[WorkKind]) -> Vec<TaskContract> {
+/// Like [`with_required_agents`], adding only the gates of `team` (with the
+/// lighter static-checks-only scope on `code_quality` for `SmallChange`).
+/// Disabled or retired gate checkpoints follow the enabled pipeline instead of
+/// losing their ordering. Unknown checkpoints stay visible for graph validation.
+pub fn with_team_gates(mut tasks: Vec<TaskContract>, team: Team) -> Vec<TaskContract> {
+    let team_gates = team.gates();
     // Existing options may also be explicit inputs of independent consumers.
     // Keep their identities and edges while the generated gate pipeline refreshes.
     tasks.retain(|task| !task.quality_gate);
     resolve_gate_dependencies(&mut tasks);
     let missing = missing_gates(&tasks, team_gates);
-    let mut gates = GatePlan::new(&mut tasks, missing, team_gates);
+    let mut gates = GatePlan::new(&mut tasks, missing, team_gates, team.light_code_quality());
     while let Some(task) = gates.next() {
         tasks.push(task);
     }

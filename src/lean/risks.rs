@@ -43,6 +43,10 @@ fn risks() -> &'static [Risk] {
     })
 }
 
+/// Static-analysis risk IDs applied to the light `small-change` `code_quality`
+/// gate (which checks formatting, compilation and lints without refactoring).
+const LIGHT_CODE_QUALITY_RISKS: &[&str] = &["R181", "R183", "R184", "R186"];
+
 /// The catalog's risks for one kind of work, as `(id, text)`.
 pub fn for_kind(kind: WorkKind) -> impl Iterator<Item = (String, String)> {
     risks()
@@ -51,29 +55,41 @@ pub fn for_kind(kind: WorkKind) -> impl Iterator<Item = (String, String)> {
         .map(|risk| (risk.id.to_owned(), risk.text.clone()))
 }
 
+/// The catalog's risks for a specific task contract. Light `small-change`
+/// `code_quality` gates receive only the static-analysis subset so reviewers
+/// are not asked to mark refactoring risks `n/a`.
+pub fn for_task(task: &crate::lean::tasks::TaskContract) -> impl Iterator<Item = (String, String)> {
+    let light_static_only = task.kind == WorkKind::CodeQuality
+        && task.quality_gate
+        && task.summary.as_deref() == Some(crate::lean::prompts::LIGHT_CODE_QUALITY_GATE_SUMMARY);
+    let kind = task.kind;
+    risks()
+        .iter()
+        .filter(move |risk| {
+            risk.kind == kind && (!light_static_only || LIGHT_CODE_QUALITY_RISKS.contains(&risk.id))
+        })
+        .map(|risk| (risk.id.to_owned(), risk.text.clone()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    const KINDS: [WorkKind; 19] = {
+    const KINDS: [WorkKind; 15] = {
         use WorkKind::*;
         [
             Orchestration,
-            Context,
             Requirements,
             Options,
             Planning,
             Architecture,
             Dependencies,
             Implementation,
-            Refactoring,
-            StaticAnalysis,
+            CodeQuality,
             TestDesign,
             Testing,
-            Security,
-            Performance,
-            Integration,
+            SecurityPerformance,
             Research,
             Writing,
             Analysis,
@@ -90,5 +106,13 @@ mod tests {
         for kind in KINDS {
             assert!(for_kind(kind).next().is_some(), "{kind:?} has no risks");
         }
+        let light_ids: Vec<_> = risks()
+            .iter()
+            .filter(|risk| {
+                risk.kind == WorkKind::CodeQuality && LIGHT_CODE_QUALITY_RISKS.contains(&risk.id)
+            })
+            .map(|risk| risk.id)
+            .collect();
+        assert_eq!(light_ids, LIGHT_CODE_QUALITY_RISKS);
     }
 }

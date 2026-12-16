@@ -128,7 +128,7 @@ impl WorkUnits {
             result.push(WorkUnit {
                 id: WorkUnitId::FinalAudit,
                 card: AUDITOR.into(),
-                title: "Final audit".into(),
+                title: "End-to-End & Final Audit".into(),
                 task: None,
                 stages: vec![stage(AUDITOR, "Auditor")],
             });

@@ -71,7 +71,6 @@ fn code_review_selection_accepts_only_report_only_review_tasks() {
     forbidden.push(artifact);
     for kind in [
         WorkKind::Implementation,
-        WorkKind::Refactoring,
         WorkKind::Options,
         WorkKind::Writing,
         WorkKind::Delivery,
@@ -130,7 +129,7 @@ fn no_quality_gates_preserves_requested_dependencies_without_gates_options_or_au
         assert!(finalizer.integration_batch);
         assert!(!finalizer.quality_gate && finalizer.options_for.is_none());
         assert_eq!(finalizer.depends_on, ["first", "second"]);
-        assert_eq!(finalizer.kind, WorkKind::Integration);
+        assert_eq!(finalizer.kind, WorkKind::Implementation);
         assert_eq!(
             plan.iter().filter(|task| task.quality_gate).count(),
             0,
@@ -383,13 +382,10 @@ fn explicit_quality_checks_precede_the_final_task_after_finalization() {
     let submitted = json!([
         {"id":"t11", "title":"Implement", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement change", "change_kind": "code", "kind":"implementation"},
         {"id":"t12", "title":"Document", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Document change", "change_kind": "code", "kind":"writing",  "depends_on":["t11"]},
-        {"id":"quality", "title":"Simplify", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Review and simplify change", "change_kind": "code", "kind":"refactoring", "depends_on":["t11","t12"]},
-        {"id":"static", "title":"Lint", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run static checks", "change_kind": "code", "kind":"static_analysis", "depends_on":["quality"]},
+        {"id":"quality", "title":"Simplify & Lint", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Review, simplify change and run static checks", "change_kind": "code", "kind":"code_quality", "depends_on":["t11","t12"]},
         {"id":"tests", "title":"Test", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run regression tests", "change_kind": "code", "kind":"testing", "depends_on":["quality"]},
-        {"id":"security", "title":"Audit security", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Audit changed paths", "change_kind": "none", "kind":"security", "depends_on":["quality"]},
-        {"id":"performance", "title":"Audit performance", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Audit changed paths", "change_kind": "none", "kind":"performance", "depends_on":["quality"]},
-        {"id":"integration", "title":"Integrate", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Check combined results", "change_kind": "code", "kind":"integration", "depends_on":["static","tests","security","performance"]},
-        {"id":"t13", "title":"Summarize", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Summarize checked results", "change_kind": "none", "kind":"analysis", "depends_on":["integration"]}
+        {"id":"audit", "title":"Audit security & performance", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Audit changed paths", "change_kind": "none", "kind":"security_performance", "depends_on":["quality"]},
+        {"id":"t13", "title":"Summarize", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Summarize checked results", "change_kind": "none", "kind":"analysis", "depends_on":["tests","audit"]}
     ]);
     let tasks = tasks::planned_graph(serde_json::from_value(submitted).unwrap()).unwrap();
     {
@@ -397,25 +393,12 @@ fn explicit_quality_checks_precede_the_final_task_after_finalization() {
         tasks::validate(&finalized).unwrap();
         let position = |id: &str| finalized.iter().position(|task| task.id == id).unwrap();
         assert!(position("t12") < position("quality"));
-        assert!(position("quality") < position("static"));
-        assert!(position("static") < position("t13"));
-        assert_eq!(
-            finalized
-                .iter()
-                .filter(|task| task.kind == WorkKind::Refactoring)
-                .count(),
-            1
-        );
-        assert_eq!(
-            finalized
-                .iter()
-                .filter(|task| task.kind == WorkKind::StaticAnalysis)
-                .count(),
-            1
-        );
+        assert!(position("quality") < position("tests"));
+        assert!(position("quality") < position("audit"));
+        assert!(position("tests") < position("t13"));
+        assert!(position("audit") < position("t13"));
         let final_task = &finalized[position("t13")];
-        assert_eq!(final_task.depends_on, ["integration"]);
-        assert!(position("integration") < position("t13"));
+        assert_eq!(final_task.depends_on, ["tests", "audit"]);
         for kind in tasks::GATE_KINDS {
             assert_eq!(finalized.iter().filter(|task| task.kind == kind).count(), 1);
         }
@@ -427,12 +410,34 @@ fn explicit_quality_checks_precede_the_final_task_after_finalization() {
 }
 
 #[test]
-fn small_change_rigor_adds_only_static_analysis_and_testing_gates() {
+fn small_change_rigor_adds_light_code_quality_and_testing_gates_and_legacy_contracts_deserialize() {
     assert!(
         tasks::Team::SmallChange
             .summary()
             .contains("options: before code writers with unresolved decisions")
     );
+    assert!(
+        tasks::Team::SmallChange
+            .summary()
+            .contains("code_quality (static checks)")
+    );
+    for (legacy, expected) in [
+        ("refactoring", WorkKind::CodeQuality),
+        ("static_analysis", WorkKind::CodeQuality),
+        ("security", WorkKind::SecurityPerformance),
+        ("performance", WorkKind::SecurityPerformance),
+        ("integration", WorkKind::CodeQuality),
+    ] {
+        let contract: TaskContract = serde_json::from_value(json!({
+            "id": "legacy",
+            "title": "Legacy stored task",
+            "goal": "Historical contract",
+            "change_kind": "none",
+            "kind": legacy
+        }))
+        .unwrap();
+        assert_eq!(contract.kind, expected, "{legacy}");
+    }
     let writer: TaskContract = serde_json::from_value(json!({
         "id": "writer",
         "title": "Small fix",
@@ -450,7 +455,25 @@ fn small_change_rigor_adds_only_static_analysis_and_testing_gates() {
         .filter(|task| task.quality_gate)
         .map(|task| task.kind)
         .collect();
-    assert_eq!(gates, [WorkKind::StaticAnalysis, WorkKind::Testing]);
+    assert_eq!(gates, [WorkKind::CodeQuality, WorkKind::Testing]);
+    let small_quality = finalized
+        .iter()
+        .find(|task| task.id == "code-quality")
+        .unwrap();
+    assert!(
+        small_quality
+            .goal
+            .contains("without structural refactoring"),
+        "{}",
+        small_quality.goal
+    );
+    let full = finalize_team_plan(vec![writer.clone()], tasks::Team::Refactoring);
+    let full_quality = full.iter().find(|task| task.id == "code-quality").unwrap();
+    assert!(
+        full_quality.goal.contains("simplifying touched modules"),
+        "{}",
+        full_quality.goal
+    );
     for writer in finalized
         .iter()
         .filter(|task| task.changes_code() && !task.quality_gate)
@@ -572,7 +595,7 @@ fn small_change_revision_rebuilds_feature_gates_from_the_selected_team() {
         .filter(|task| task.quality_gate)
         .map(|task| task.kind)
         .collect();
-    assert_eq!(gates, [WorkKind::StaticAnalysis, WorkKind::Testing]);
+    assert_eq!(gates, [WorkKind::CodeQuality, WorkKind::Testing]);
     assert!(
         revised
             .iter()
@@ -584,14 +607,14 @@ fn small_change_revision_rebuilds_feature_gates_from_the_selected_team() {
 fn small_change_report_checkpoint_preserves_producer_and_check_order() {
     let authored: Vec<TaskContract> = serde_json::from_value(json!([
         {"id":"writer","title":"Fix","goal":"Preserve drafts","kind":"implementation","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"Failed sends preserve drafts"}]},
-        {"id":"report","title":"Report","goal":"Report delivered changes and validation","kind":"analysis","change_kind":"none","depends_on":["integration-gate"],"acceptance_criteria":[{"id":"C1","text":"Report the combined result"}]}
+        {"id":"report","title":"Report","goal":"Report delivered changes and validation","kind":"analysis","change_kind":"none","depends_on":["security-performance-audit"],"acceptance_criteria":[{"id":"C1","text":"Report the combined result"}]}
     ])).unwrap();
     for initial_team in [tasks::Team::Feature, tasks::Team::SmallChange] {
         let baseline = finalize_team_plan(authored.clone(), initial_team);
         let plan = finalize_team_plan(baseline, tasks::Team::SmallChange);
         tasks::validate(&plan).unwrap();
         let report = plan.iter().find(|task| task.id == "report").unwrap();
-        assert_eq!(report.depends_on, ["static-analyzer", "review-testing"]);
+        assert_eq!(report.depends_on, ["code-quality", "review-testing"]);
         for dependency in &report.depends_on {
             let gate = plan.iter().find(|task| task.id == *dependency).unwrap();
             assert!(gate.depends_on.contains(&"writer".to_owned()));
@@ -606,17 +629,17 @@ fn small_change_report_checkpoint_preserves_producer_and_check_order() {
 #[test]
 fn a_retargeted_checkpoint_uses_reserved_gate_ids_before_a_code_consumer() {
     let authored: Vec<TaskContract> = serde_json::from_value(json!([
-        {"id":"static-analyzer","title":"Context","goal":"Inspect inputs","kind":"context","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Relevant context is reported"}]},
+        {"id":"code-quality","title":"Context","goal":"Inspect inputs","kind":"context","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Relevant context is reported"}]},
         {"id":"review-testing","title":"Context","goal":"Inspect outputs","kind":"context","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Relevant context is reported"}]},
         {"id":"writer","title":"Producer","goal":"Implement storage","kind":"implementation","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"Storage behavior is delivered"}]},
-        {"id":"consumer","title":"Consumer","goal":"Use validated storage","kind":"implementation","change_kind":"code","depends_on":["integration-gate"],"acceptance_criteria":[{"id":"C1","text":"Use the checked storage interface"}]}
+        {"id":"consumer","title":"Consumer","goal":"Use validated storage","kind":"implementation","change_kind":"code","depends_on":["security-performance-audit"],"acceptance_criteria":[{"id":"C1","text":"Use the checked storage interface"}]}
     ])).unwrap();
     let plan = finalize_team_plan(authored, tasks::Team::SmallChange);
     tasks::validate(&plan).unwrap();
     let consumer = plan.iter().find(|task| task.id == "consumer").unwrap();
     assert_eq!(
         consumer.depends_on,
-        ["static-analyzer-2", "review-testing-2", "consumer-options"]
+        ["code-quality-2", "review-testing-2", "consumer-options"]
     );
     for id in consumer
         .depends_on
@@ -635,30 +658,17 @@ fn generated_gates_can_be_prerequisites_of_authored_tasks() {
     let submitted = json!([
         {"id":"t11", "title":"Implement", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement change", "change_kind": "code", "kind":"implementation"},
         {"id":"t12", "title":"Review", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Review change", "change_kind": "none", "kind":"analysis", "depends_on":["t11"]},
-        {"id":"t13", "title":"Report", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report checked results", "change_kind": "none", "kind":"analysis", "depends_on":["quality-refactoring","static-analyzer"]},
+        {"id":"t13", "title":"Report", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report checked results", "change_kind": "none", "kind":"analysis", "depends_on":["code-quality"]},
         {"id":"t14", "title":"Deliver", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Prepare delivery", "change_kind": "code", "kind":"writing",  "depends_on":["t13"]},
-        {"id":"t15", "title":"Close", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Close delivery", "change_kind": "none", "kind":"analysis", "depends_on":["t14","integration-gate"]}
+        {"id":"t15", "title":"Close", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Close delivery", "change_kind": "none", "kind":"analysis", "depends_on":["t14","review-testing","security-performance-audit"]}
     ]);
     let specs = tasks::planned_graph(serde_json::from_value(submitted).unwrap()).unwrap();
 
     let finalized = tasks::with_options(tasks::with_required_agents(specs));
     tasks::validate(&finalized).unwrap();
     let task = |id: &str| finalized.iter().find(|task| task.id == id).unwrap();
-    assert!(
-        task("quality-refactoring")
-            .depends_on
-            .contains(&"t12".to_owned())
-    );
-    assert!(
-        task("static-analyzer")
-            .depends_on
-            .contains(&"quality-refactoring".to_owned())
-    );
-    assert!(
-        task("t13")
-            .depends_on
-            .contains(&"static-analyzer".to_owned())
-    );
+    assert!(task("code-quality").depends_on.contains(&"t12".to_owned()));
+    assert!(task("t13").depends_on.contains(&"code-quality".to_owned()));
     for gate in finalized.iter().filter(|task| task.quality_gate) {
         assert!(
             !gate
@@ -676,7 +686,7 @@ fn generated_gates_can_be_prerequisites_of_authored_tasks() {
 #[test]
 fn generated_gate_references_do_not_hide_unknown_dependencies() {
     let submitted = json!([
-        {"id":"t1", "title":"Report", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report", "change_kind": "none", "kind":"analysis", "depends_on":["static-analyzer", "typo"]}
+        {"id":"t1", "title":"Report", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report", "change_kind": "none", "kind":"analysis", "depends_on":["code-quality", "typo"]}
     ]);
     assert!(
         tasks::planned_graph(serde_json::from_value(submitted).unwrap())
@@ -692,8 +702,8 @@ fn canonical_gate_references_resolve_to_all_declared_checks_of_that_kind() {
         {"id":"writer", "title":"Implement", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement change", "change_kind": "code", "kind":"implementation"},
         {"id":"tests-a", "title":"Test A", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run tests", "change_kind": "code", "kind":"testing", "depends_on":["writer"]},
         {"id":"tests-b", "title":"Test B", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run tests", "change_kind": "code", "kind":"testing", "depends_on":["writer"]},
-        {"id":"whole-change-validation", "title":"Validate", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Validate whole change", "change_kind": "code", "kind":"integration", "depends_on":["review-testing"], "open_decisions":["Choose how to exercise the two implementations together"]},
-        {"id":"final-report", "title":"Report", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report checks", "change_kind": "none", "kind":"analysis", "depends_on":["integration-gate"]}
+        {"id":"whole-change-validation", "title":"Audit", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Audit whole change", "change_kind": "code", "kind":"security_performance", "depends_on":["review-testing"], "open_decisions":["Choose how to exercise the two implementations together"]},
+        {"id":"final-report", "title":"Report", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report checks", "change_kind": "none", "kind":"analysis", "depends_on":["security-performance-audit"]}
     ]);
     let specs = tasks::planned_graph(serde_json::from_value(submitted).unwrap()).unwrap();
 
@@ -719,7 +729,7 @@ fn canonical_gate_references_resolve_to_all_declared_checks_of_that_kind() {
     assert!(
         !final_plan
             .iter()
-            .any(|task| task.id == "integration-gate" || task.id == "review-testing")
+            .any(|task| task.id == "security-performance-audit" || task.id == "review-testing")
     );
     assert_eq!(
         final_plan,
@@ -781,7 +791,7 @@ fn a_team_runs_only_its_own_gates_and_options() {
         .filter(|spec| spec.quality_gate)
         .map(|spec| spec.kind)
         .collect();
-    assert_eq!(gates, [WorkKind::StaticAnalysis, WorkKind::Testing]);
+    assert_eq!(gates, [WorkKind::CodeQuality, WorkKind::Testing]);
     let options: Vec<_> = small
         .iter()
         .filter(|spec| spec.kind == WorkKind::Options)
@@ -866,38 +876,25 @@ fn code_review_team_round_trips_and_adds_no_code_gates_or_options() {
     for (team, gates) in [
         (
             tasks::Team::SmallChange,
-            vec![WorkKind::StaticAnalysis, WorkKind::Testing],
+            vec![WorkKind::CodeQuality, WorkKind::Testing],
         ),
         (tasks::Team::Feature, tasks::GATE_KINDS.to_vec()),
         (
             tasks::Team::Refactoring,
-            vec![
-                WorkKind::Refactoring,
-                WorkKind::StaticAnalysis,
-                WorkKind::Testing,
-                WorkKind::Integration,
-            ],
+            vec![WorkKind::CodeQuality, WorkKind::Testing],
         ),
-        (
-            tasks::Team::SecurityFix,
-            vec![
-                WorkKind::StaticAnalysis,
-                WorkKind::Testing,
-                WorkKind::Security,
-                WorkKind::Integration,
-            ],
-        ),
+        (tasks::Team::SecurityFix, tasks::GATE_KINDS.to_vec()),
     ] {
         assert_eq!(team.gates(), gates, "{} gates changed", team.name());
     }
 }
 
 #[test]
-fn context_scout_is_not_predefined_or_required_and_legacy_context_tasks_round_trip() {
+fn context_scout_is_not_predefined_and_legacy_context_tasks_migrate_to_analysis() {
     assert!(
         tasks::PREDEFINED_AGENT_POOL
             .iter()
-            .all(|agent| agent.id != "context-scout" && agent.kind != WorkKind::Context)
+            .all(|agent| agent.id != "context-scout")
     );
     assert!(!tasks::team_catalog().contains("context scout"));
     for instructions in [
@@ -917,7 +914,6 @@ fn context_scout_is_not_predefined_or_required_and_legacy_context_tasks_round_tr
     for team in tasks::Team::ALL {
         let plan = finalize_team_plan(vec![writer.clone()], team);
         tasks::validate(&plan).unwrap();
-        assert!(plan.iter().all(|task| task.kind != WorkKind::Context));
         let gates: Vec<_> = plan
             .iter()
             .filter(|task| task.quality_gate)
@@ -930,10 +926,10 @@ fn context_scout_is_not_predefined_or_required_and_legacy_context_tasks_round_tr
         "id": "context", "title": "Context", "goal": "Read existing contracts",
         "change_kind": "none", "kind": "context"
     });
-    let restored: TaskContract = serde_json::from_value(historical.clone()).unwrap();
-    assert_eq!(restored.kind, WorkKind::Context);
+    let restored: TaskContract = serde_json::from_value(historical).unwrap();
+    assert_eq!(restored.kind, WorkKind::Analysis);
     let serialized = serde_json::to_value(&restored).unwrap();
-    assert_eq!(serialized["kind"], historical["kind"]);
+    assert_eq!(serialized["kind"], "analysis");
     assert_eq!(
         serde_json::from_value::<TaskContract>(serialized).unwrap(),
         restored

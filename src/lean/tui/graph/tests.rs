@@ -618,10 +618,7 @@ fn summary_only_search_finds_tasks_and_admin_descriptions_stay_fixed() {
             PLAN_REVIEWER,
             &["Independently checks the", "plan before you see it."],
         ),
-        (
-            AUDITOR,
-            &["Checks the finished work", "delivers your request."],
-        ),
+        (AUDITOR, &["Checks E2E integration and", "final delivery."]),
         (
             super::super::super::COMMENT_ORCHESTRATOR,
             &["Answers your comments and", "acts on them."],
@@ -1106,7 +1103,8 @@ fn a_detour_turns_out_from_under_its_card_with_its_label_in_sight() {
 #[test]
 fn planning_specialist_card_uses_its_role_title() {
     for (kind, title) in [
-        ("analysis", "Feature Impact Analysis"),
+        ("analysis", "Discovery & Impact Analysis"),
+        ("architecture", "Architecture & Test Design"),
         ("ui_design", "UI Design"),
     ] {
         let mut view = View::default();

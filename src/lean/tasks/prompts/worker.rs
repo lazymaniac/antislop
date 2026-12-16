@@ -153,8 +153,6 @@ fn worker_change_rules(task: &TaskContract) -> &'static str {
         ""
     } else if task.kind == WorkKind::Options {
         prompts::OPTIONS_WORKER_RULES
-    } else if task.kind == WorkKind::Context {
-        prompts::CONTEXT_WORKER_RULES
     } else {
         prompts::ANALYSIS_WORKER_RULES
     }

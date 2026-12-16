@@ -242,15 +242,15 @@ fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
             .resolve(WorkKind::Orchestration, RoleKind::Executor)
             .is_err()
     );
-    config.routing.remove(&WorkKind::Context);
+    config.routing.remove(&WorkKind::Requirements);
     assert!(
         config
-            .resolve(WorkKind::Context, RoleKind::Executor)
+            .resolve(WorkKind::Requirements, RoleKind::Executor)
             .is_err()
     );
     assert!(
         config
-            .resolve(WorkKind::Context, RoleKind::Reviewer)
+            .resolve(WorkKind::Requirements, RoleKind::Reviewer)
             .is_err()
     );
 }
@@ -330,11 +330,11 @@ fn required_rigor_routes_are_always_validated() {
     let source = include_str!("../../examples/antislop.toml");
     for kind in [
         WorkKind::Options,
-        WorkKind::Research,
+        WorkKind::Analysis,
         WorkKind::Architecture,
-        WorkKind::TestDesign,
-        WorkKind::Delivery,
+        WorkKind::CodeQuality,
         WorkKind::Testing,
+        WorkKind::SecurityPerformance,
     ] {
         let mut config = Config::from_toml(source).unwrap();
         config.routing.remove(&kind);
@@ -410,20 +410,38 @@ fn the_planner_resolves_the_planning_executor_and_nothing_else() {
 }
 
 #[test]
-fn retired_policy_fields_are_rejected_with_migration_instructions() {
+fn retired_policy_fields_and_routing_kinds_are_rejected_with_migration_instructions() {
     let source = include_str!("../../examples/antislop.toml");
     for field in ["required_gates", "local_options"] {
         let text = source.replace("[policy]", &format!("[policy]\n{field} = false"));
         let error = Config::from_toml(&text).unwrap_err().to_string();
         assert!(
-            error.contains("remove policy.required_gates") && error.contains("schema_version = 5"),
+            error.contains("remove policy.required_gates") && error.contains("schema_version = 6"),
             "{error}"
         );
     }
-    let error = Config::from_toml(&source.replace("schema_version = 5", "schema_version = 4"))
+    for retired in [
+        "refactoring",
+        "static_analysis",
+        "security",
+        "performance",
+        "integration",
+    ] {
+        let text = format!(
+            "{source}\n[routing.{retired}]\nexecutor = \"execution\"\nreviewer = \"review\"\n"
+        );
+        let error = Config::from_toml(&text).unwrap_err().to_string();
+        assert!(
+            error.contains("routing.code_quality")
+                && error.contains("routing.security_performance")
+                && error.contains("schema_version = 6"),
+            "{retired}: {error}"
+        );
+    }
+    let error = Config::from_toml(&source.replace("schema_version = 6", "schema_version = 5"))
         .unwrap_err()
         .to_string();
-    assert!(error.contains("schema_version = 5"), "{error}");
+    assert!(error.contains("schema_version = 6"), "{error}");
 }
 
 #[test]
@@ -460,11 +478,11 @@ fn load_and_resolve_preserve_file_error_context_and_role_selection() {
 
 #[test]
 fn previous_configuration_schemas_are_rejected_without_a_fallback() {
-    for version in [2, 3] {
+    for version in [2, 3, 4, 5] {
         let source = include_str!("../../examples/antislop.toml")
-            .replace("schema_version = 5", &format!("schema_version = {version}"));
+            .replace("schema_version = 6", &format!("schema_version = {version}"));
         let error = Config::from_toml(&source).unwrap_err().to_string();
-        assert!(error.contains("schema_version = 5"), "{error}");
+        assert!(error.contains("schema_version = 6"), "{error}");
     }
 }
 
@@ -490,23 +508,13 @@ fn removed_permission_and_execution_budget_settings_are_rejected() {
 }
 
 #[test]
-fn legacy_context_route_is_removed_before_validation_and_serialization() {
+fn legacy_context_route_is_rejected_with_migration_guidance() {
     let text = format!(
         "{}\n[routing.context]\nexecutor = \"deleted-context-agent\"\nreviewer = \"deleted-reviewer\"\n",
         include_str!("../../examples/antislop.toml")
     );
-    let config = Config::from_toml(&text).unwrap();
-    assert!(!config.routing.contains_key(&WorkKind::Context));
-    assert!(
-        serde_json::to_value(&config).unwrap()["routing"]
-            .get("context")
-            .is_none()
-    );
-    assert!(
-        config
-            .resolve(WorkKind::Requirements, RoleKind::Executor)
-            .is_ok()
-    );
+    let error = Config::from_toml(&text).unwrap_err().to_string();
+    assert!(error.contains("retired routing work kind"), "{error}");
 }
 
 #[test]

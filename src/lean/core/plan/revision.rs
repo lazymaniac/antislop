@@ -546,7 +546,7 @@ impl Core {
         } else if team == tasks::Team::NoQualityGates {
             tasks::finalize_no_quality_gates(merged)
         } else {
-            let specs = tasks::with_team_gates(merged, team.gates());
+            let specs = tasks::with_team_gates(merged, team);
             if team.options() {
                 tasks::with_options(specs)
             } else {
@@ -1607,7 +1607,7 @@ mod tests {
                     .collect::<Vec<_>>(),
             )
             .unwrap();
-        assert_eq!(baseline.len(), 34);
+        assert_eq!(baseline.len(), 31);
         assert_eq!(
             baseline
                 .iter()
@@ -1641,12 +1641,9 @@ mod tests {
                 "v2-readiness",
                 "v2-default-options",
                 "v2-default",
-                "quality-refactoring",
-                "static-analyzer",
+                "code-quality",
                 "review-testing",
-                "security-auditor",
-                "performance-auditor",
-                "integration-gate",
+                "security-performance-audit",
                 "v2-final-record",
             ]
         );
@@ -1723,7 +1720,7 @@ mod tests {
             .unwrap();
         let specs = tasks::with_options(tasks::with_team_gates(
             vec![contract(true, &[])],
-            tasks::Team::Feature.gates(),
+            tasks::Team::Feature,
         ));
         let baseline = core
             .store
@@ -1777,11 +1774,11 @@ mod tests {
                 None,
                 Some(&plan),
                 "plan_proposed",
-                &json!({"plan":plan,"team_version":4}),
+                &json!({"plan":plan,"team_version":5}),
             )
             .unwrap();
-        let error = core.revised_specs(&revision, &baseline).unwrap_err();
-        assert!(error.to_string().contains("delivery"), "{error}");
+        let revised = core.revised_specs(&revision, &baseline).unwrap();
+        assert_eq!(revised, specs);
     }
 
     #[test]
@@ -2065,10 +2062,10 @@ mod tests {
             .plan_id
             .clone();
 
-        // 1. Remove a generated quality gate (`static-analysis`) and verify it is not re-added.
+        // 1. Remove a generated quality gate (`code_quality`) and verify it is not re-added.
         let gate_id = finalized
             .iter()
-            .find(|spec| spec.quality_gate && spec.kind == crate::config::WorkKind::StaticAnalysis)
+            .find(|spec| spec.quality_gate && spec.kind == crate::config::WorkKind::CodeQuality)
             .unwrap()
             .id
             .clone();

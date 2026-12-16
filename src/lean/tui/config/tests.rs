@@ -171,20 +171,17 @@ fn document_patching_preserves_comments_and_reports_invalid_boolean_at_the_field
 }
 
 #[test]
-fn legacy_context_route_is_hidden_and_removed_when_saving_the_draft() {
+fn legacy_context_route_is_rejected_by_config_editor() {
     let source = format!(
         "{}\n# Legacy route\n[routing.context]\nexecutor = \"deleted-agent\"\nreviewer = \"deleted-reviewer\"\n",
         include_str!("../../../../examples/antislop.toml")
     );
-    let mut editor = ConfigEditor::new(&source, "antislop.toml".into()).unwrap();
-    assert!(!editor.fields.iter().any(|field| {
-        field
-            .path
-            .starts_with(&["routing".to_owned(), "context".to_owned()])
-    }));
-    let saved = editor.source().unwrap();
-    assert!(!saved.contains("[routing.context]"));
-    assert!(saved.contains("[routing.requirements]"));
+    let error = ConfigEditor::new(&source, "antislop.toml".into())
+        .expect_err("legacy [routing.context] should be rejected");
+    assert!(
+        error.to_string().contains("retired routing work kind"),
+        "{error}"
+    );
 }
 
 #[test]

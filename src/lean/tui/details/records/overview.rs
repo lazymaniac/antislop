@@ -446,14 +446,7 @@ mod tests {
 
     #[test]
     fn role_brief_explains_what_every_planning_specialist_does_and_achieves() {
-        for kind in [
-            "research",
-            "analysis",
-            "dependencies",
-            "architecture",
-            "test_design",
-            "ui_design",
-        ] {
+        for kind in ["analysis", "architecture", "ui_design"] {
             let details = Details::new(format!("planning-{kind}:consultation"));
             let brief = role_brief(&details, &View::default());
             assert_eq!(

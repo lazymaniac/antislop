@@ -74,8 +74,7 @@ impl ConfigEditor {
         let section = self.addition_section();
         let candidates = match section.as_str() {
             "providers" => kind_names::<ProviderKind>(),
-            "routing" => kind_names::<WorkKind>()
-                .map(|kinds| kinds.into_iter().filter(|kind| kind != "context").collect()),
+            "routing" => kind_names::<WorkKind>(),
             _ => Ok(vec![]),
         };
         let candidates = match candidates {

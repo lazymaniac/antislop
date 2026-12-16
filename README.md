@@ -38,8 +38,8 @@ antislop turns that into a small supervised team:
 - **Rigor levels that fit the work.** Choose how much process a request gets:
   small change, feature, refactoring, security fix, plain code review, research or
   documentation. A feature, for example, adds options analysis, quality gates
-  (refactoring, static analysis, testing, security, performance) and a final
-  integration check.
+  (code quality & static analysis, testing, security & performance audit) and a
+  final end-to-end & delivery audit.
 - **A live canvas of the whole job.** Every orchestration stage, task, worker and
   reviewer stage appears as a card with its state, timing and evidence. Zoom into
   any stage to follow the agent's real terminal, diffs, checks, reports and
@@ -87,9 +87,9 @@ mid-turn.
 
 1. **Scope.** The orchestrator gathers what's missing and asks only for real
    product decisions. The confirmed scope stays attached to the plan.
-2. **Planning.** A planner commissions research, impact analysis, dependency
-   review, architecture and test design, then drafts tasks with goals,
-   dependencies and acceptance criteria.
+2. **Planning.** A planner commissions discovery/impact/dependency analysis and
+   architecture/verification design, then drafts tasks with goals, dependencies
+   and acceptance criteria.
 3. **Plan review.** An independent reviewer checks coverage and dependencies.
    You accept the plan before anything runs; rejected plans are corrected and
    reviewed again.
@@ -100,9 +100,9 @@ mid-turn.
    checks themselves. Findings go back to the worker for correction.
 6. **Integration.** Reviewed changes are merged while preserving your own edits.
    Scope or contract changes get independent review before they move forward.
-7. **Final audit.** One last independent pass checks the integrated result
-   against the scope, the original sources and the task criteria before the
-   request is reported complete.
+7. **End-to-end & final audit.** One last independent pass checks end-to-end
+   integration and verifies the combined result against the scope, the original
+   sources and the task criteria before the request is reported complete.
 
 ## Installation
 
@@ -150,7 +150,7 @@ decisions waiting above it.
 Configuration is a single `antislop.toml` in your project (start from
 [examples/antislop.toml](examples/antislop.toml)). It has four simple parts:
 
-- **`schema_version`** — configuration format version; currently `5`.
+- **`schema_version`** — configuration format version; currently `6`.
 - **`[providers.*]`** — the CLIs antislop may use, e.g. `binary = "codex"`.
 - **`[profiles.*]`** — reusable settings: which provider, optional model, and
   reasoning effort (`low` to `xhigh`). A profile is just settings; the same
@@ -160,7 +160,7 @@ Configuration is a single `antislop.toml` in your project (start from
   session). `[orchestrator].profile` picks the agent that talks to you.
 
 ```toml
-schema_version = 5
+schema_version = 6
 
 [providers.codex]
 binary = "codex"

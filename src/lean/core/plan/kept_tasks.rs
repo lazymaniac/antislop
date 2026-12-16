@@ -190,7 +190,7 @@ mod tests {
             serde_json::from_value(value).unwrap()
         };
         let first = planned(json!([
-            {"id":"map","title":"Map","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Map the code","change_kind": "none", "kind":"context"},
+            {"id":"map","title":"Map","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Map the code","change_kind": "none", "kind":"research"},
             {"id":"build","title":"Build","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Build it","change_kind": "code", "kind":"implementation","depends_on":["map"],"open_decisions":["Choose the persistence approach"]},
             {"id":"later","title":"Later","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Then this","change_kind": "code", "kind":"implementation","depends_on":["build"]}
         ]));
@@ -254,7 +254,6 @@ mod tests {
                 .depends_on
                 .contains(&"feature-architecture".into())
         );
-        assert!(remaining.depends_on.contains(&"feature-test-design".into()));
         assert!(remaining.depends_on.contains(&"after-options".into()));
         // Explicit redo removes the exemption and must restore the full prerequisites.
         assert!(

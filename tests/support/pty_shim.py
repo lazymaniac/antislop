@@ -381,7 +381,7 @@ def planning_inputs(turn, prompt):
         return [read_planning_pages(turn, reference) for reference in references]
 
     reports = []
-    for kind in ("research", "analysis", "dependencies", "architecture", "test_design"):
+    for kind in ("analysis", "architecture"):
         response = rpc("tools/call", {"name":"consult_planning", "arguments":{
             "turn":turn, "kind":kind, "question":"Establish the inputs and checks needed for this scope"}}, 41)["result"]
         if response.get("isError"):

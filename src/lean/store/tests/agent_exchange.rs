@@ -467,15 +467,17 @@ fn a_closing_task_also_receives_the_summaries_of_earlier_checks() {
         .unwrap()
         .id;
     let task = |id: &str, kind: &str, depends: &[&str]| json!({"id":id,"title":id,"acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","change_kind": "none", "kind":kind,"depends_on":depends,"reviewer":{"summary": "f"}});
+    let mut gate = task("gate", "testing", &["audit", "lint", "context"]);
+    gate["quality_gate"] = json!(true);
     let tasks = store
         .add_plan(
             &conversation,
             &[
                 task("writer", "implementation", &[]),
                 task("context", "context", &["writer"]),
-                task("audit", "performance", &["writer"]),
-                task("lint", "static_analysis", &["writer"]),
-                task("gate", "integration", &["audit", "lint", "context"]),
+                task("audit", "security_performance", &["writer"]),
+                task("lint", "code_quality", &["writer"]),
+                gate,
             ],
         )
         .unwrap();

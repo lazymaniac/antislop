@@ -47,7 +47,7 @@ fn options_cover_code_writers_but_exclude_quality_gates_deterministically() {
     let input = with_required_agents(vec![options_test_task("first", true), second]);
     let full = with_options(input.clone());
     assert_eq!(full, with_options(input));
-    assert_eq!(full.len(), 10); // Two authored writers, six gates and two options tasks.
+    assert_eq!(full.len(), 7); // Two authored writers, three gates and two options tasks.
     validate(&full).unwrap(); // Also proves no cycles or forward references.
     assert_eq!(with_options(with_required_agents(full.clone())), full);
     for (index, writer) in full
@@ -168,24 +168,22 @@ fn options_reuse_existing_dependency_and_resolve_id_collisions() {
 #[test]
 fn required_gates_resolve_id_collisions_and_remain_idempotent() {
     let input = vec![
-        options_test_task("quality-refactoring", false),
-        options_test_task("quality-refactoring-2", false),
+        options_test_task("code-quality", false),
+        options_test_task("code-quality-2", false),
         options_test_task("writer", true),
     ];
     let full = with_required_agents(input);
     validate(&full).unwrap();
-    let refactoring = full
+    let code_quality = full
         .iter()
-        .find(|task| task.kind == WorkKind::Refactoring)
+        .find(|task| task.kind == WorkKind::CodeQuality)
         .unwrap();
-    assert_eq!(refactoring.id, "quality-refactoring-3");
-    for task in full.iter().filter(|task| {
-        matches!(
-            task.kind,
-            WorkKind::StaticAnalysis | WorkKind::Testing | WorkKind::Integration
-        )
-    }) {
-        assert!(task.depends_on.contains(&refactoring.id));
+    assert_eq!(code_quality.id, "code-quality-3");
+    for task in full
+        .iter()
+        .filter(|task| matches!(task.kind, WorkKind::Testing | WorkKind::SecurityPerformance))
+    {
+        assert!(task.depends_on.contains(&code_quality.id));
     }
     assert_eq!(with_required_agents(full.clone()), full);
 }
@@ -247,30 +245,55 @@ fn a_code_worker_is_told_to_implement_a_selection_only_when_options_exist() {
 }
 
 #[test]
-fn catalog_risks_are_failures_to_rule_out_and_context_maps_what_dependents_need() {
+fn catalog_risks_are_failures_to_rule_out_and_light_code_quality_uses_static_subset() {
     let mut scout: TaskContract = serde_json::from_value(serde_json::json!({
         "id": "map", "title": "Map", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Map the storage code.",
-        "change_kind": "none", "kind": "context", "reviewer": {"summary": "f"}}))
+        "change_kind": "none", "kind": "analysis", "reviewer": {"summary": "f"}}))
     .unwrap();
     let fresh = reviewer_prompt("project", &scout, "report", None);
     let resumed = reviewer_followup(&scout, "report", None);
     assert!(fresh.contains("not extra deliverables"), "{fresh}");
-    assert!(fresh.contains("what the tasks that depend on it need"));
     assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
     let worker = worker_prompt("project", &scout);
     assert!(!worker.contains("not extra deliverables"));
-    assert!(worker.contains("Map what dependent tasks need"));
-    for (id, risk) in crate::lean::risks::for_kind(scout.kind) {
+    for (id, risk) in crate::lean::risks::for_task(&scout) {
         assert!(!worker.contains(&format!("- {id}:")), "{worker}");
-        let reviewer = reviewer_prompt("project", &scout, "report", None);
-        {
-            assert!(reviewer.contains(&risk), "{reviewer}");
-        }
+        assert!(fresh.contains(&risk), "{fresh}");
     }
     scout.kind = WorkKind::Implementation;
     let reviewer = reviewer_prompt("project", &scout, "report", None);
     assert!(reviewer.contains("not extra deliverables"));
-    assert!(!reviewer.contains("This is a context task"));
+
+    let writer: TaskContract = serde_json::from_value(serde_json::json!({
+        "id": "t1", "title": "Fix bug",
+        "acceptance_criteria":[{"id":"C1","text":"The bug is fixed"}],
+        "goal": "Fix the bug.", "change_kind": "code", "kind": "implementation"
+    }))
+    .unwrap();
+    let small = with_team_gates(vec![writer.clone()], Team::SmallChange);
+    let small_gate = small
+        .iter()
+        .find(|t| t.kind == WorkKind::CodeQuality)
+        .unwrap();
+    let small_ids: Vec<_> = crate::lean::risks::for_task(small_gate)
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(small_ids, ["R181", "R183", "R184", "R186"]);
+    let small_reviewer = reviewer_prompt("project", small_gate, "report", None);
+    assert!(small_reviewer.contains("R181"), "{small_reviewer}");
+    assert!(!small_reviewer.contains("R173"), "{small_reviewer}");
+
+    let feature = with_team_gates(vec![writer], Team::Feature);
+    let full_gate = feature
+        .iter()
+        .find(|t| t.kind == WorkKind::CodeQuality)
+        .unwrap();
+    let full_ids: Vec<_> = crate::lean::risks::for_task(full_gate)
+        .map(|(id, _)| id)
+        .collect();
+    assert!(full_ids.len() > small_ids.len());
+    assert!(full_ids.iter().any(|id| id == "R173"));
+    assert!(full_ids.iter().any(|id| id == "R181"));
 }
 
 #[test]
@@ -280,7 +303,7 @@ fn automatically_added_quality_gates_have_distinct_concise_summaries() {
         "change_kind": "code", "kind": "implementation",  "reviewer": {"summary": "Check the storage change."}}))
     .unwrap();
     let full = with_options(with_required_agents(vec![task]));
-    assert_eq!(full.len(), 8);
+    assert_eq!(full.len(), 5);
     let options = full
         .iter()
         .filter(|task| task.options_for.is_some())
@@ -302,7 +325,11 @@ fn automatically_added_quality_gates_have_distinct_concise_summaries() {
                 .all(|dependency| options.iter().all(|option| option.id != *dependency))
         );
     }
-    for task in full.iter().filter(|task| task.id != "t1") {
+    for task in full
+        .iter()
+        .chain(with_team_gates(vec![full[1].clone()], Team::SmallChange).iter())
+        .filter(|task| task.id != "t1")
+    {
         let summary = task.summary.as_deref().unwrap();
         let reviewer_summary = task.reviewer.summary.as_deref().unwrap();
         assert!(!summary.is_empty() && summary.len() <= 80);
@@ -315,10 +342,10 @@ fn automatically_added_quality_gates_have_distinct_concise_summaries() {
 #[test]
 fn parallel_peers_follow_dependencies() {
     let tasks = submitted(serde_json::json!({"tasks":[
-        {"id":"t1","title":"Context","section":"1. Context","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","change_kind": "none", "kind":"context"},
+        {"id":"t1","title":"Context","section":"1. Context","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","change_kind": "none", "kind":"analysis"},
         {"id":"t2","title":"Mod A","section":"2. Module A","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","depends_on":["t1"],"change_kind": "code", "kind":"implementation"},
         {"id":"t3","title":"Mod B","section":"3. Module B","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","depends_on":["t1"],"change_kind": "code", "kind":"implementation"},
-        {"id":"t4","title":"Mod A2","section":"2. Module A","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","depends_on":["t1"],"change_kind": "code", "kind":"refactoring"}
+        {"id":"t4","title":"Mod A2","section":"2. Module A","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","depends_on":["t1"],"change_kind": "code", "kind":"code_quality"}
     ]}))
     .unwrap();
     let peers = parallel_peers(&tasks);

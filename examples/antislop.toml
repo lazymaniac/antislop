@@ -2,7 +2,7 @@
 # Copy to your project as antislop.toml and adjust binaries and models.
 # Supported CLIs: codex, agy, claude, gemini, opencode, pi. Each task kind names a worker profile
 # and a reviewer profile; every reviewer gets its own session.
-schema_version = 5
+schema_version = 6
 
 # Every writer uses an isolated Git worktree. Reviewed changes are integrated
 # through the runtime; direct writes in the primary checkout are unsupported.
@@ -92,8 +92,8 @@ provider = "agy"
 effort = "high"
 
 # execution: worker settings for producing and checking deliverables:
-# implementation, refactoring, static analysis, test design/execution,
-# integration, research, writing and delivery. Like reasoning, it is an
+# implementation, code quality & static analysis, test design/execution,
+# research, writing and delivery. Like reasoning, it is an
 # executor. Every role has full access; the profile name
 # itself does not grant it. Writers always work in isolated task worktrees.
 [profiles.execution]
@@ -173,15 +173,9 @@ reviewer = "review"
 executor = "execution"
 reviewer = "review"
 
-# refactoring: Improve existing code structure while preserving its behavior.
-# Reviewer checks: Review behavior preservation and concrete simplification rather than cosmetic edits.
-[routing.refactoring]
-executor = "execution"
-reviewer = "review"
-
-# static_analysis: Run project linters, compiler checks and other static analyzers.
-# Reviewer checks: Review actual runs and warnings, including findings hidden by exit code 0 or suppressions.
-[routing.static_analysis]
+# code_quality: Improve code structure while preserving behavior and run project formatters, compiler checks and linters.
+# Reviewer checks: Review behavior preservation, concrete simplification and clean static analyzer runs without warnings or suppressions.
+[routing.code_quality]
 executor = "execution"
 reviewer = "review"
 
@@ -197,22 +191,10 @@ reviewer = "review"
 executor = "execution"
 reviewer = "review"
 
-# security: Examine trust boundaries, relevant threats and security weaknesses.
-# Reviewer checks: Review findings are reproducible and fixes close the issue without new exposure.
-[routing.security]
+# security_performance: Audit trust boundaries, security weaknesses, runtime/memory costs and performance bottlenecks.
+# Reviewer checks: Review findings are reproducible, real code paths were inspected and fixes or benchmarks preserve behavior.
+[routing.security_performance]
 executor = "reasoning"
-reviewer = "review"
-
-# performance: Investigate runtime/memory costs and measure proposed optimizations.
-# Reviewer checks: Review representative benchmarks, a comparable baseline and unchanged behavior.
-[routing.performance]
-executor = "reasoning"
-reviewer = "review"
-
-# integration: Check combined changes together across module boundaries and project checks.
-# Reviewer checks: Review the whole result builds, contracts agree and regressions are covered.
-[routing.integration]
-executor = "execution"
 reviewer = "review"
 
 # research: Investigate external facts, tools or approaches using relevant sources.

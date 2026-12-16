@@ -89,8 +89,8 @@ fn plan_review_options_guidance_excludes_quality_gates() {
         "id":"writer","title":"Writer","goal":"Implement feature","change_kind":"code","kind":"implementation",
         "reviewer":{"summary":"Check feature"}}));
     let mut gate = contract(serde_json::json!({
-        "id":"static-analyzer","title":"Static analyzer","goal":"Run static analysis","change_kind":"code","kind":"static_analysis",
-        "reviewer":{"summary":"Check analysis"}}));
+        "id":"code-quality","title":"Code Quality & Static Analysis","goal":"Run code quality and static checks","change_kind":"code","kind":"code_quality",
+        "reviewer":{"summary":"Check quality and analysis"}}));
     gate.quality_gate = true;
     let plan = [writer.clone(), gate];
 

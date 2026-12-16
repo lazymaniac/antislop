@@ -6,7 +6,7 @@ use crate::{Error, Result, require};
 pub(super) fn validate(config: &Config) -> Result<()> {
     require(
         config.schema_version == super::SCHEMA_VERSION,
-        "schema_version is unsupported; remove policy.required_gates and policy.local_options, then set schema_version = 5",
+        "schema_version is unsupported; merge routing.refactoring and routing.static_analysis into routing.code_quality, merge routing.security and routing.performance into routing.security_performance, remove routing.integration, then set schema_version = 6",
     )?;
     require(
         !config.providers.is_empty(),

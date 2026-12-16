@@ -157,7 +157,7 @@ fn setup(team: Team, root: &Path) -> (String, Daemon, PathBuf, PathBuf, PathBuf)
         );
     let fixture_cli = fixture_cli.replace(
         "answer = 'Inspected files read-only.'",
-        "answer = ('N/A: inspected required-format.txt and the fixture imports; no dependency changes are needed.' if task == 'feature-dependencies' else 'Inspected files read-only.')",
+        "answer = ('N/A: inspected required-format.txt and the fixture imports; no dependency changes are needed.' if task == 'feature-analysis' else 'Inspected files read-only.')",
     );
     assert!(fixture_cli.contains("Fixture artifact for rigor semantics."));
     for executable in [&codex, &agy] {
@@ -272,29 +272,13 @@ fn plan_for(team: Team) -> Value {
     }]});
     if team == Team::Feature {
         let tasks = plan["tasks"].as_array_mut().unwrap();
-        tasks[0]["depends_on"] = serde_json::json!(["feature-architecture", "feature-test-design"]);
+        tasks[0]["depends_on"] = serde_json::json!(["feature-architecture"]);
         for (id, kind, inputs) in [
-            ("feature-research", "research", vec![]),
             ("feature-analysis", "analysis", vec![]),
-            (
-                "feature-dependencies",
-                "dependencies",
-                vec!["feature-research"],
-            ),
             (
                 "feature-architecture",
                 "architecture",
-                vec!["feature-analysis", "feature-dependencies"],
-            ),
-            (
-                "feature-test-design",
-                "test_design",
                 vec!["feature-analysis"],
-            ),
-            (
-                "feature-delivery",
-                "delivery",
-                vec!["integration-gate", "w"],
             ),
         ] {
             tasks.push(serde_json::json!({"id":id,"kind":kind,"title":id,"goal":format!("Assess {kind} for the fixture feature; report evidence or justified N/A"),"change_kind":"none","depends_on":inputs,"acceptance_criteria":[{"id":"C1","text":"Report the scoped assessment or justified N/A"}]}));
@@ -307,17 +291,8 @@ fn plan_for(team: Team) -> Value {
 // assertions can detect drift in the implementation being exercised.
 fn expected_gates(team: Team) -> &'static [&'static str] {
     match team {
-        Team::SmallChange => &["static_analysis", "testing"],
-        Team::Feature => &[
-            "refactoring",
-            "static_analysis",
-            "testing",
-            "security",
-            "performance",
-            "integration",
-        ],
-        Team::Refactoring => &["refactoring", "static_analysis", "testing", "integration"],
-        Team::SecurityFix => &["static_analysis", "testing", "security", "integration"],
+        Team::SmallChange | Team::Refactoring => &["code_quality", "testing"],
+        Team::Feature | Team::SecurityFix => &["code_quality", "testing", "security_performance"],
         Team::CodeReview | Team::NoQualityGates | Team::Research | Team::Document => &[],
     }
 }
@@ -500,7 +475,7 @@ fn all_eight_rigors_drive_real_core_plans_and_direct_execution() {
         if team == Team::NoQualityGates {
             assert!(
                 at_barrier.iter().any(|task| {
-                    task.2["kind"] == "integration"
+                    task.2["integration_batch"] == true
                         && task.2["quality_gate"] != true
                         && task.2["depends_on"]
                             .as_array()
@@ -546,7 +521,7 @@ fn all_eight_rigors_drive_real_core_plans_and_direct_execution() {
         assert!(
             tasks
                 .iter()
-                .filter(|task| task.2["kind"] != "integration")
+                .filter(|task| task.2["integration_batch"] != true)
                 .all(|task| {
                     finalized_events.iter().any(|event| {
                         event["kind"] == "turn_started"
@@ -573,20 +548,18 @@ fn all_eight_rigors_drive_real_core_plans_and_direct_execution() {
         match team {
             Team::SmallChange => {
                 assert!(has_options);
-                assert!(tasks.iter().any(|task| task.2["kind"] == "static_analysis"));
+                assert!(tasks.iter().any(|task| {
+                    task.2["kind"] == "code_quality"
+                        && task.2["goal"]
+                            .as_str()
+                            .is_some_and(|goal| goal.contains("without structural refactoring"))
+                }));
                 assert!(tasks.iter().any(|task| task.2["kind"] == "testing"));
             }
             Team::Feature => {
                 assert!(has_options);
                 assert!(has_quality_gates);
-                for kind in [
-                    "research",
-                    "analysis",
-                    "dependencies",
-                    "architecture",
-                    "test_design",
-                    "delivery",
-                ] {
+                for kind in ["analysis", "architecture"] {
                     assert!(
                         tasks.iter().any(|task| task.2["kind"] == kind),
                         "missing feature {kind}"
@@ -594,29 +567,42 @@ fn all_eight_rigors_drive_real_core_plans_and_direct_execution() {
                 }
                 assert!(tasks.iter().all(|task| !matches!(
                     task.2["kind"].as_str(),
-                    Some("writing" | "requirements")
+                    Some("writing" | "requirements" | "delivery")
                 )));
                 let connection = rusqlite::Connection::open(&database).unwrap();
                 let report: String = connection.query_row(
-                    "SELECT report FROM tasks WHERE plan_id=?1 AND json_extract(spec,'$.id')='feature-dependencies'",
+                    "SELECT report FROM tasks WHERE plan_id=?1 AND json_extract(spec,'$.id')='feature-analysis'",
                     [&plan_id], |row| row.get(0),
                 ).unwrap();
                 let report = antislop::lean::content::Content::new(&database)
                     .decode(&report)
                     .unwrap();
                 assert!(report.contains("N/A:"), "{report}");
-                assert!(tasks.iter().any(|task| task.2["kind"] == "security"));
-                assert!(tasks.iter().any(|task| task.2["kind"] == "integration"));
+                assert!(tasks.iter().any(|task| task.2["kind"] == "code_quality"));
+                assert!(
+                    tasks
+                        .iter()
+                        .any(|task| task.2["kind"] == "security_performance")
+                );
             }
             Team::Refactoring => {
                 assert!(has_options);
-                assert!(tasks.iter().any(|task| task.2["kind"] == "refactoring"));
-                assert!(tasks.iter().any(|task| task.2["kind"] == "integration"));
+                assert!(tasks.iter().any(|task| {
+                    task.2["kind"] == "code_quality"
+                        && task.2["goal"]
+                            .as_str()
+                            .is_some_and(|goal| goal.contains("simplifying touched modules"))
+                }));
+                assert!(tasks.iter().any(|task| task.2["kind"] == "testing"));
             }
             Team::SecurityFix => {
                 assert!(!has_options);
-                assert!(tasks.iter().any(|task| task.2["kind"] == "security"));
-                assert!(tasks.iter().any(|task| task.2["kind"] == "integration"));
+                assert!(tasks.iter().any(|task| task.2["kind"] == "code_quality"));
+                assert!(
+                    tasks
+                        .iter()
+                        .any(|task| task.2["kind"] == "security_performance")
+                );
             }
             Team::CodeReview => {
                 assert!(!has_options && !has_quality_gates);
@@ -629,7 +615,7 @@ fn all_eight_rigors_drive_real_core_plans_and_direct_execution() {
             }
             Team::NoQualityGates => {
                 assert!(!has_options && !has_quality_gates);
-                assert!(tasks.iter().any(|task| task.2["kind"] == "integration"));
+                assert!(tasks.iter().any(|task| task.2["integration_batch"] == true));
                 assert!(tasks.iter().all(|task| task.2["options_for"].is_null()));
             }
             Team::Research | Team::Document => {

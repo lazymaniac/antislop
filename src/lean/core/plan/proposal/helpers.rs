@@ -475,7 +475,7 @@ mod retention_tests {
             .unwrap()
             .id;
         let planned: Vec<PlannedTask> = serde_json::from_value(json!([
-            {"id":"map","title":"Map","goal":"Inspect inputs","kind":"context","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Inputs documented"}]},
+            {"id":"map","title":"Map","goal":"Inspect inputs","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Inputs documented"}]},
             {"id":"build","title":"Build","goal":"Implement behavior","kind":"implementation","change_kind":"code","depends_on":["map"],"acceptance_criteria":[{"id":"C1","text":"Behavior verified"}]}
         ])).unwrap();
         let first = crate::lean::core::plan::proposal::checked_team_plan(

@@ -1,4 +1,4 @@
-schema_version = 5
+schema_version = 6
 
 [policy]
 local_commits = true
@@ -18,7 +18,7 @@ binary = "codex"
 
 [profiles.agent]
 provider = "pi"
-effort = "xhigh"
+effort = "high"
 
 [orchestrator]
 profile = "agent"
@@ -47,11 +47,7 @@ reviewer = "agent"
 executor = "agent"
 reviewer = "agent"
 
-[routing.refactoring]
-executor = "agent"
-reviewer = "agent"
-
-[routing.static_analysis]
+[routing.code_quality]
 executor = "agent"
 reviewer = "agent"
 
@@ -63,15 +59,7 @@ reviewer = "agent"
 executor = "agent"
 reviewer = "agent"
 
-[routing.security]
-executor = "agent"
-reviewer = "agent"
-
-[routing.performance]
-executor = "agent"
-reviewer = "agent"
-
-[routing.integration]
+[routing.security_performance]
 executor = "agent"
 reviewer = "agent"
 

@@ -20,19 +20,14 @@ pub fn obligations(task: &TaskContract) -> Vec<(String, String)> {
             .iter()
             .map(|criterion| (criterion.id.clone(), criterion.text.clone())),
     )
-    .chain(crate::lean::risks::for_kind(task.kind))
+    .chain(crate::lean::risks::for_task(task))
     .collect()
 }
 
 /// How the catalog risks bind: as failures to rule out for this task's goal,
-/// not as deliverables. Read literally, a context task's thirty risks ask for
-/// every graph, matrix and map in the project, and its rounds never end.
-pub(super) fn risks_note(task: &TaskContract) -> String {
-    let mut note = prompts::RISK_CATALOG_RULES.to_owned();
-    if task.kind == crate::config::WorkKind::Context {
-        note.push_str(prompts::CONTEXT_RISK_RULES);
-    }
-    note
+/// not as deliverables.
+pub(super) fn risks_note(_task: &TaskContract) -> String {
+    prompts::RISK_CATALOG_RULES.to_owned()
 }
 
 pub(super) fn obligations_text(obligations: &[(String, String)]) -> String {

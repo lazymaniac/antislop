@@ -313,7 +313,7 @@ fn orchestrator_plan_is_completed_before_each_writer_runs() {
             .collect();
         assert_eq!(tasks::with_options(specs.clone()), specs);
         let input: Vec<TaskContract> = vec![serde_json::from_value(writer("w")).unwrap()];
-        let normalize = |input| tasks::with_options(tasks::with_team_gates(input, team.gates()));
+        let normalize = |input| tasks::with_options(tasks::with_team_gates(input, team));
         assert_eq!(normalize(input.clone()), normalize(input));
         assert!(
             specs
@@ -669,7 +669,7 @@ fn security_fix_needs_no_options_selection() {
         "",
     );
 
-    assert_eq!(stored.len(), 5);
+    assert_eq!(stored.len(), 4);
     let writer_task = stored.iter().find(|task| task.spec["id"] == "w").unwrap();
     assert_eq!(writer_task.status, "approved");
     assert!(
@@ -710,23 +710,28 @@ fn small_change_runs_options_and_its_static_analysis_and_testing_gates_in_core_o
         specs.iter().map(|spec| (spec.id.as_str(), spec)).collect();
     assert_eq!(
         by_id.keys().copied().collect::<Vec<_>>(),
-        ["review-testing", "static-analyzer", "w", "w-options"]
+        ["code-quality", "review-testing", "w", "w-options"]
     );
     assert_eq!(by_id["w"].kind, antislop::config::WorkKind::Implementation);
     assert_eq!(by_id["w-options"].kind, antislop::config::WorkKind::Options);
     assert_eq!(by_id["w-options"].options_for.as_deref(), Some("w"));
     assert_eq!(by_id["w"].depends_on, ["w-options"]);
     assert_eq!(
-        by_id["static-analyzer"].kind,
-        antislop::config::WorkKind::StaticAnalysis
+        by_id["code-quality"].kind,
+        antislop::config::WorkKind::CodeQuality
     );
-    assert_eq!(by_id["static-analyzer"].depends_on, ["w"]);
+    assert_eq!(by_id["code-quality"].depends_on, ["w"]);
+    assert!(
+        by_id["code-quality"]
+            .goal
+            .contains("without structural refactoring")
+    );
     assert_eq!(
         by_id["review-testing"].kind,
         antislop::config::WorkKind::Testing
     );
     assert_eq!(by_id["review-testing"].depends_on, ["w"]);
-    assert!(by_id["static-analyzer"].quality_gate);
+    assert!(by_id["code-quality"].quality_gate);
     assert!(by_id["review-testing"].quality_gate);
     assert!(stored.iter().all(|task| task.status == "approved"));
 
@@ -790,7 +795,7 @@ fn small_change_runs_options_and_its_static_analysis_and_testing_gates_in_core_o
             .unwrap_or_else(|| panic!("missing {status} event for {runtime_id}"))
     };
     assert!(event_position("w-options", "approved") < event_position("w", "working"));
-    for gate in ["static-analyzer", "review-testing"] {
+    for gate in ["code-quality", "review-testing"] {
         assert!(
             event_position("w", "approved") < event_position(gate, "working"),
             "{gate} must wait for the implementation"
@@ -804,16 +809,15 @@ fn small_change_policy_boundaries_match_core_scheduled_graph() {
     let cases = [
         (
             tasks::Team::SmallChange,
-            vec!["w", "w-options", "review-testing", "static-analyzer"],
+            vec!["w", "w-options", "review-testing", "code-quality"],
         ),
         (
             tasks::Team::SecurityFix,
             vec![
                 "w",
+                "code-quality",
                 "review-testing",
-                "static-analyzer",
-                "security-auditor",
-                "integration-gate",
+                "security-performance-audit",
             ],
         ),
     ];

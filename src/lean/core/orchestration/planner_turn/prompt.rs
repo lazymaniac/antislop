@@ -175,9 +175,9 @@ mod tests {
         assert!(
             prompt.contains("Choose the smallest suitable team and give a reason in team_reason:")
         );
-        assert!(
-            prompt.contains("If you choose `feature` for code changes, add a final Delivery task")
-        );
+        assert!(prompt.contains(
+            "Runtime generates Options, enabled quality gates, and the final end-to-end delivery audit; do not author them."
+        ));
     }
 
     #[test]

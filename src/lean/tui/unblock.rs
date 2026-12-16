@@ -110,7 +110,7 @@ impl Unblock {
         Self {
             plan: plan.into(),
             task: super::view::AUDITOR.into(),
-            title: "Final audit".into(),
+            title: "End-to-End & Final Audit".into(),
             status: "stopped".into(),
             reason: reason.into(),
             choices: vec![choice(

@@ -1,11 +1,21 @@
 use super::*;
 use crate::lean::prompts;
 
+/// Retired canonical gate IDs retained so stored plans re-finalized under a
+/// new rigor reconnect consumers to the active gate pipeline cleanly.
+const LEGACY_GATE_IDS: &[&str] = &[
+    "quality-refactoring",
+    "static-analyzer",
+    "security-auditor",
+    "performance-auditor",
+    "integration-gate",
+];
+
 pub(super) struct GatePlan {
     prerequisites: Vec<String>,
     deferred: bool,
-    prior_gates: Vec<String>,
-    refactoring: Option<String>,
+    code_quality: Option<String>,
+    light_code_quality: bool,
 
     ordered: Vec<(&'static PredefinedAgent, String)>,
 }
@@ -15,6 +25,7 @@ impl GatePlan {
         tasks: &mut [TaskContract],
         mut ordered: Vec<&'static PredefinedAgent>,
         team_gates: &[WorkKind],
+        light_code_quality: bool,
     ) -> Self {
         ordered.sort_by_key(|agent| GATE_KINDS.iter().position(|kind| *kind == agent.kind));
         let mut ids = tasks.iter().map(|task| task.id.clone()).collect();
@@ -36,8 +47,8 @@ impl GatePlan {
             } else {
                 writer_ids(tasks)
             },
-            prior_gates: Vec::new(),
-            refactoring: None,
+            code_quality: None,
+            light_code_quality,
 
             ordered,
         }
@@ -54,7 +65,7 @@ impl GatePlan {
         }
         let (agent, id) = self.ordered.remove(0);
         let dependencies = self.dependencies(agent.kind, &id);
-        let description = gate_description(agent);
+        let description = gate_description(agent, self.light_code_quality);
         let mut task = gate_task(agent, id, dependencies, description);
         task.deferred = self.deferred;
         Some(task)
@@ -63,16 +74,17 @@ impl GatePlan {
     fn dependencies(&mut self, kind: WorkKind, id: &str) -> Vec<String> {
         let mut dependencies = self.prerequisites.clone();
         match kind {
-            WorkKind::Integration => dependencies.extend(self.prior_gates.iter().cloned()),
-            WorkKind::Refactoring => self.refactoring = Some(id.to_owned()),
-            _ => dependencies.extend(self.refactoring.iter().cloned()),
+            WorkKind::CodeQuality if !self.light_code_quality => {
+                self.code_quality = Some(id.to_owned());
+            }
+            WorkKind::CodeQuality => {}
+            _ => dependencies.extend(self.code_quality.iter().cloned()),
         }
-        self.prior_gates.push(id.to_owned());
         dependencies
     }
 }
 
-/// Resolve an obsolete final integration checkpoint to the effective checks, using their actual
+/// Resolve disabled or retired gate checkpoints to the effective checks, using their actual
 /// reserved ids so authored name collisions cannot bypass a gate.
 fn retarget_checkpoints(
     tasks: &mut [TaskContract],
@@ -83,6 +95,7 @@ fn retarget_checkpoints(
         .iter()
         .filter(|agent| GATE_KINDS.contains(&agent.kind) && !team_gates.contains(&agent.kind))
         .map(|agent| agent.id)
+        .chain(LEGACY_GATE_IDS.iter().copied())
         .collect();
     let authored: BTreeSet<_> = tasks.iter().map(|task| task.id.clone()).collect();
     let enabled: Vec<_> = tasks
@@ -148,52 +161,53 @@ fn writer_ids(tasks: &[TaskContract]) -> Vec<String> {
 }
 
 struct GateDescription {
+    focus: &'static str,
     summary: &'static str,
     reviewer_summary: &'static str,
     audit: bool,
 }
 
-fn gate_description(agent: &PredefinedAgent) -> GateDescription {
-    let (summary, reviewer_summary) = gate_summaries(agent);
+fn gate_description(agent: &PredefinedAgent, light_code_quality: bool) -> GateDescription {
+    let (focus, summary, reviewer_summary) = gate_summaries(agent, light_code_quality);
     GateDescription {
+        focus,
         summary,
         reviewer_summary,
         audit: is_audit(agent.kind),
     }
 }
 
-fn gate_summaries(agent: &PredefinedAgent) -> (&'static str, &'static str) {
+fn gate_summaries(
+    agent: &PredefinedAgent,
+    light_code_quality: bool,
+) -> (&'static str, &'static str, &'static str) {
     match agent.kind {
-        WorkKind::StaticAnalysis => (
-            prompts::STATIC_ANALYSIS_GATE_SUMMARY,
-            prompts::STATIC_ANALYSIS_REVIEW_SUMMARY,
+        WorkKind::CodeQuality if light_code_quality => (
+            prompts::LIGHT_CODE_QUALITY_FOCUS,
+            prompts::LIGHT_CODE_QUALITY_GATE_SUMMARY,
+            prompts::LIGHT_CODE_QUALITY_REVIEW_SUMMARY,
+        ),
+        WorkKind::CodeQuality => (
+            agent.focus,
+            prompts::CODE_QUALITY_GATE_SUMMARY,
+            prompts::CODE_QUALITY_REVIEW_SUMMARY,
         ),
         WorkKind::Testing => (
+            agent.focus,
             prompts::TESTING_GATE_SUMMARY,
             prompts::TESTING_REVIEW_SUMMARY,
         ),
-        WorkKind::Integration => (
-            prompts::INTEGRATION_GATE_SUMMARY,
-            prompts::INTEGRATION_REVIEW_SUMMARY,
-        ),
-        WorkKind::Refactoring => (
-            prompts::REFACTORING_GATE_SUMMARY,
-            prompts::REFACTORING_REVIEW_SUMMARY,
-        ),
-        WorkKind::Security => (
-            prompts::SECURITY_GATE_SUMMARY,
+        WorkKind::SecurityPerformance => (
+            agent.focus,
+            prompts::SECURITY_PERFORMANCE_GATE_SUMMARY,
             prompts::AUDIT_REVIEW_SUMMARY,
         ),
-        WorkKind::Performance => (
-            prompts::PERFORMANCE_GATE_SUMMARY,
-            prompts::AUDIT_REVIEW_SUMMARY,
-        ),
-        _ => (agent.title, agent.focus),
+        _ => (agent.focus, agent.title, agent.focus),
     }
 }
 
 fn is_audit(kind: WorkKind) -> bool {
-    matches!(kind, WorkKind::Security | WorkKind::Performance)
+    kind == WorkKind::SecurityPerformance
 }
 
 fn gate_task(
@@ -224,7 +238,7 @@ fn gate_task(
         checkout_name: (!description.audit).then(|| crate::lean::tasks::checkout_slug(agent.title)),
         title: agent.title.to_owned(),
         summary: Some(description.summary.to_owned()),
-        goal: gate_goal(agent.focus, description.audit),
+        goal: gate_goal(description.focus, description.audit),
         section: Some("Quality Gates".to_owned()),
 
         depends_on,

@@ -143,9 +143,23 @@ pub struct TaskContract {
     pub depends_on: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub result_inputs: Vec<ResultInput>,
+    #[serde(deserialize_with = "deserialize_stored_work_kind")]
     pub kind: WorkKind,
     #[serde(default)]
     pub reviewer: ReviewerSpec,
+}
+
+fn deserialize_stored_work_kind<'de, D>(deserializer: D) -> std::result::Result<WorkKind, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = String::deserialize(deserializer)?;
+    match raw.as_str() {
+        "context" => Ok(WorkKind::Analysis),
+        "refactoring" | "static_analysis" | "integration" => Ok(WorkKind::CodeQuality),
+        "security" | "performance" => Ok(WorkKind::SecurityPerformance),
+        _ => serde_json::from_value(Value::String(raw)).map_err(serde::de::Error::custom),
+    }
 }
 
 pub(crate) fn valid_checkout_name(name: &str) -> bool {

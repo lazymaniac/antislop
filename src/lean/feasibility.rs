@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn a_sound_plan_has_no_findings() {
         let plan = [
-            task("t1", WorkKind::Context, false, &[]),
+            task("t1", WorkKind::Analysis, false, &[]),
             task("t2", WorkKind::Implementation, true, &["t1"]),
         ];
         assert!(check(&plan).is_empty());
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn a_task_may_not_be_kept_from_reading_the_project() {
-        let mut inventory = task("t1", WorkKind::Context, false, &[]);
+        let mut inventory = task("t1", WorkKind::Analysis, false, &[]);
         for goal in [
             "Use only received source files and directly supplied context. List every file.",
             "Read-only source inspection only: no commands, edits or history retrieval.",
@@ -297,7 +297,7 @@ mod tests {
         let plan = [
             first,
             task("t3", WorkKind::Analysis, false, &["t2"]),
-            task("t4", WorkKind::StaticAnalysis, false, &["t3"]),
+            task("t4", WorkKind::CodeQuality, false, &["t3"]),
         ];
         assert_eq!(rules(&plan), ["waits-for-its-own-dependent"]);
         let mut owner = task("t2", WorkKind::Options, false, &[]);

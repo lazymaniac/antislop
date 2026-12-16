@@ -34,7 +34,7 @@ fn card_text(view: &View, key: &str) -> Option<String> {
         ORCHESTRATOR => Some("Agrees requirements with you and steers the team.".to_owned()),
         crate::lean::PLANNER => Some("Turns agreed requirements into a task plan.".to_owned()),
         PLAN_REVIEWER => Some("Independently checks the plan before you see it.".to_owned()),
-        AUDITOR => Some("Checks the finished work delivers your request.".to_owned()),
+        AUDITOR => Some("Checks E2E integration and final delivery.".to_owned()),
         crate::lean::COMMENT_ORCHESTRATOR => {
             Some("Answers your comments and acts on them.".to_owned())
         }

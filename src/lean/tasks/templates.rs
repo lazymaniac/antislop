@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped when a template's gates or options change, so a recorded choice
 /// says which definition it meant.
-pub const TEAM_VERSION: u32 = 4;
+pub const TEAM_VERSION: u32 = 5;
 
 /// Runtime-owned marker used to specialize workers and reviewers for the
 /// report-only code-review workflow. Planner-authored summaries cannot enable
@@ -86,14 +86,18 @@ impl Team {
     pub fn gates(self) -> &'static [WorkKind] {
         use WorkKind::*;
         match self {
-            Team::SmallChange => &[StaticAnalysis, Testing],
-            Team::Feature => &GATE_KINDS,
-            Team::Refactoring => &[Refactoring, StaticAnalysis, Testing, Integration],
-            Team::SecurityFix => &[StaticAnalysis, Testing, Security, Integration],
+            Team::SmallChange | Team::Refactoring => &[CodeQuality, Testing],
+            Team::Feature | Team::SecurityFix => &GATE_KINDS,
             Team::CodeReview => &[],
             Team::NoQualityGates => &[],
             Team::Research | Team::Document => &[],
         }
+    }
+
+    /// Whether `CodeQuality` runs only compiler, formatter and linter checks
+    /// without structural refactoring.
+    pub fn light_code_quality(self) -> bool {
+        self == Team::SmallChange
     }
 
     /// Whether writers get option tasks (alternatives compared before the
@@ -116,7 +120,13 @@ impl Team {
         } else {
             self.gates()
                 .iter()
-                .map(|kind| super::work_kind_name(*kind))
+                .map(|kind| {
+                    if *kind == WorkKind::CodeQuality && self.light_code_quality() {
+                        "code_quality (static checks)"
+                    } else {
+                        super::work_kind_name(*kind)
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -212,7 +222,7 @@ pub(crate) fn finalize_no_quality_gates(mut specs: Vec<TaskContract>) -> Vec<Tas
         delivery: None,
         result_inputs: Vec::new(),
         depends_on: producers,
-        kind: crate::config::WorkKind::Integration,
+        kind: crate::config::WorkKind::Implementation,
         reviewer: super::ReviewerSpec::default(),
     });
     super::order_graph(specs.clone()).unwrap_or(specs)
