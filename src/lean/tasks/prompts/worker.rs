@@ -166,9 +166,6 @@ pub fn worker_turn_prompt(
     continuation: Option<&str>,
     upstream: &str,
 ) -> String {
-    let mut presented = task.clone();
-    normalize_options_presentation(&mut presented);
-    let task = &presented;
     let (change_rules, binding) = worker_prompt_parts(task);
     let mut prompt = worker_prompt_opening(
         project,

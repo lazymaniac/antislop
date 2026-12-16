@@ -330,35 +330,6 @@ fn options_objective(subject: &str) -> String {
     format!(prompts::template!(OPTIONS_GOAL), subject = subject)
 }
 
-/// Presentation-only compatibility with generated options goals stored before
-/// contracts moved behind MCP. Authored goals and all semantic fields stay exact.
-pub(crate) fn normalize_options_presentation(task: &mut TaskContract) {
-    let Some(subject) = &task.options_for else {
-        return;
-    };
-    let legacy = format!(prompts::template!(LEGACY_OPTIONS_GOAL), subject = subject);
-    let prior = format!(prompts::template!(PRIOR_OPTIONS_GOAL), subject = subject);
-    let current = options_objective(subject);
-    let legacy_embedded = task
-        .goal
-        .split_once(prompts::OPTIONS_OBJECTIVE_MARKER)
-        .is_some_and(|(prefix, json)| {
-            [&legacy, &prior, &current].iter().any(|goal| {
-                goal.split_once(prompts::OPTIONS_CONTRACT_HEADING)
-                    .is_some_and(|(expected, _)| expected == prefix)
-            }) && serde_json::from_str::<Value>(json).is_ok_and(|data| {
-                data["task"] == *subject && data["owner_contract"]["id"] == *subject
-            })
-        });
-    if task.goal == legacy || task.goal == prior || legacy_embedded {
-        task.goal = current;
-    }
-}
-
 pub(crate) fn same_contract(a: &TaskContract, b: &TaskContract) -> bool {
-    let mut a = a.clone();
-    let mut b = b.clone();
-    normalize_options_presentation(&mut a);
-    normalize_options_presentation(&mut b);
     a == b
 }

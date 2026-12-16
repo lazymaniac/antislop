@@ -7,7 +7,6 @@ use crate::lean::prompts;
 pub(in crate::lean) enum TeamOrigin {
     User,
     Planner,
-    Unknown,
 }
 
 impl TeamOrigin {
@@ -15,7 +14,6 @@ impl TeamOrigin {
         match self {
             Self::User => "user",
             Self::Planner => "planner",
-            Self::Unknown => "unknown",
         }
     }
 }
@@ -32,7 +30,6 @@ impl TeamGuidance {
     pub(in crate::lean) fn write_guidance_section(&self, prompt: &mut String) {
         let policy = match self.origin {
             TeamOrigin::User => prompts::USER_SELECTED_TEAM_POLICY,
-            TeamOrigin::Unknown => prompts::LEGACY_TEAM_POLICY,
             TeamOrigin::Planner => prompts::PRESERVE_TEAM_POLICY,
         };
         let metadata = serde_json::json!({
@@ -150,7 +147,6 @@ impl Store {
             .map(|origin| match origin.as_str() {
                 "user" => Ok(TeamOrigin::User),
                 "planner" => Ok(TeamOrigin::Planner),
-                "unknown" => Ok(TeamOrigin::Unknown),
                 _ => Err(Error::Invalid(format!("invalid team origin `{origin}`"))),
             })
             .transpose()
@@ -173,7 +169,6 @@ impl Store {
             let origin = match origin.as_str() {
                 "user" => TeamOrigin::User,
                 "planner" => TeamOrigin::Planner,
-                "unknown" => TeamOrigin::Unknown,
                 _ => return Err(Error::Invalid(format!("invalid team origin `{origin}`"))),
             };
             let team = crate::lean::tasks::Team::parse(&team)?;

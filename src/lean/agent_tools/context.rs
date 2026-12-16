@@ -62,10 +62,6 @@ impl Core {
             {
                 object.remove("planning_inputs");
             }
-            if let Ok(mut contract) = serde_json::from_value::<TaskContract>(spec.clone()) {
-                tasks::normalize_options_presentation(&mut contract);
-                spec["goal"] = json!(contract.goal);
-            }
             crate::lean::prompt_context::markdown(&spec)
         } else {
             format!("{}\n\nPlan document:\n{}\n\nTask index:\n{}", self.plan_scope_context(conversation, &plan)?, self.store.plan_document(conversation, &plan)?.unwrap_or_default(),
@@ -135,9 +131,8 @@ impl Core {
                     "audit_ref: unknown audit in this turn's bound plan and conversation".into(),
                 )
             })?;
-        // Older ordinary audits omitted the report; never substitute an aggregate plan report.
         let report = event.payload["report"].as_str();
-        let text = report.unwrap_or("Legacy audit: the separate auditor report was not retained in this event. The verdict and findings remain available; no aggregate report is substituted.");
+        let text = report.unwrap_or("No separate auditor report was retained in this event. The verdict and findings remain available.");
         let binding = crate::hash(serde_json::to_vec(&(conversation, role, turn, &reference))?);
         let (text, cursor) = page_text(text, &binding, args)?;
         Ok(

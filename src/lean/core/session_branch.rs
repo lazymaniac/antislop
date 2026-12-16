@@ -44,7 +44,6 @@ impl Core {
         }
         let branch_lock = self.locks.turn(conversation, "session-branch");
         let _branches = branch_lock.lock().expect("session branch mutex");
-        let legacy_branch = legacy_session_branch_name(conversation, &project)?;
         let branch_path = self.session_branch_path(conversation);
         let persisted = if branch_path.try_exists()? {
             Some(self.load_session_branch(conversation)?)
@@ -79,30 +78,25 @@ impl Core {
             .map(|lock| lock.lock().expect("session branch project mutex"));
         let branch = if let Some(record) = &persisted {
             record.branch.clone()
+        } else if let Some(branch) = historical_branch {
+            branch
+        } else if worktree.exists() {
+            require(
+                git::worktree_project(&worktree)?.canonicalize()?
+                    == git::worktree_project(&project)?.canonicalize()?,
+                "session integration worktree belongs to a different project",
+            )?;
+            let actual = git::worktree_branch(&worktree)?;
+            require(
+                is_expected_worktree_branch(&actual, conversation, requested_branch.as_deref()),
+                "session integration worktree is on an unexpected branch",
+            )?;
+            actual
+        } else if let Some(requested) = requested_branch {
+            unique_branch_name(&project, &requested, conversation)?
         } else {
-            let legacy_exists = branch_exists(&project, &legacy_branch)?;
-            if let Some(branch) = historical_branch {
-                branch
-            } else if worktree.exists() {
-                require(
-                    git::worktree_project(&worktree)?.canonicalize()?
-                        == git::worktree_project(&project)?.canonicalize()?,
-                    "session integration worktree belongs to a different project",
-                )?;
-                let actual = git::worktree_branch(&worktree)?;
-                require(
-                    is_expected_worktree_branch(&actual, conversation, requested_branch.as_deref()),
-                    "session integration worktree is on an unexpected branch",
-                )?;
-                actual
-            } else if legacy_exists {
-                legacy_branch
-            } else if let Some(requested) = requested_branch {
-                unique_branch_name(&project, &requested, conversation)?
-            } else {
-                let fallback = self.fallback_session_branch_name(conversation)?;
-                unique_branch_name(&project, &fallback, conversation)?
-            }
+            let fallback = self.fallback_session_branch_name(conversation)?;
+            unique_branch_name(&project, &fallback, conversation)?
         };
         let record = persisted.unwrap_or(SessionBranch {
             project: project.to_string_lossy().into_owned(),
@@ -416,33 +410,6 @@ fn session_project(project: &Path) -> Result<PathBuf> {
     Ok(project)
 }
 
-fn legacy_session_branch_name(conversation: &str, project: &Path) -> Result<String> {
-    let label = project
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("project");
-    let id = crate::lean::core::worktree::paths::task_path_component(conversation)?;
-    let label: String = label
-        .chars()
-        .take(80)
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || character == '-' {
-                character.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>()
-        .trim_matches('-')
-        .to_owned();
-    let label = if label.is_empty() {
-        "project".to_owned()
-    } else {
-        label
-    };
-    Ok(format!("antislop/session/{label}-{id}"))
-}
-
 fn sanitize_branch_slug(text: &str) -> String {
     let mut slug = String::new();
     let mut last_dash = false;
@@ -738,7 +705,7 @@ mod tests {
                 &json!({"branch":"main"}),
             )
             .unwrap();
-        let spec: TaskContract = serde_json::from_value(json!({"id":"session-context","title":"Context","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Read source","change_kind":"none","kind":"context"})).unwrap();
+        let spec: TaskContract = serde_json::from_value(json!({"id":"session-context","title":"Context","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Read source","change_kind":"none","kind":"analysis"})).unwrap();
         let mut task = core
             .store
             .add_plan(&conversation.id, &[serde_json::to_value(&spec).unwrap()])
@@ -808,59 +775,54 @@ mod tests {
 
     #[test]
     fn interrupted_session_creation_preserves_tip_and_serializes_recovery() {
-        for removed in [false, true] {
-            let directory = tempfile::tempdir().unwrap();
-            let project = directory.path().join("project");
-            repository(&project, "main");
-            let main = git::head(&project).unwrap();
-            let state = directory.path().join("state");
-            let core = Core::open(&state, config()).unwrap();
-            let conversation = core
-                .store
-                .create_conversation(project.to_str().unwrap())
-                .unwrap();
-            let branch = legacy_session_branch_name(&conversation.id, &project).unwrap();
-            let tree = core.session_worktree_path(&conversation.id);
-            git::add_worktree(&project, &tree, &branch, &main).unwrap();
-            std::fs::write(tree.join("retained.txt"), "retained result\n").unwrap();
-            let tip = git::commit_all(&tree, git::CommitPurpose::TestFixture).unwrap();
-            if removed {
-                git::remove_worktree_keep_branch(&project, &tree).unwrap();
-                git::ok(&project, &["branch", "-m", "main", "user-work"]).unwrap();
-                // A preserved session ref is sufficient even if main was subsequently removed.
-                std::thread::scope(|scope| {
-                    for _ in 0..6 {
-                        scope.spawn(|| {
-                            assert_eq!(
-                                core.session_worktree(&conversation.id, &project).unwrap(),
-                                tree
-                            )
-                        });
-                    }
+        let directory = tempfile::tempdir().unwrap();
+        let project = directory.path().join("project");
+        repository(&project, "main");
+        let main = git::head(&project).unwrap();
+        let state = directory.path().join("state");
+        let core = Core::open(&state, config()).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(project.to_str().unwrap())
+            .unwrap();
+        let branch = format!("antislop/session/{}", conversation.id);
+        let tree = core.session_worktree_path(&conversation.id);
+        git::add_worktree(&project, &tree, &branch, &main).unwrap();
+        std::fs::write(tree.join("retained.txt"), "retained result\n").unwrap();
+        let tip = git::commit_all(&tree, git::CommitPurpose::TestFixture).unwrap();
+        git::ok(&project, &["branch", "-m", "main", "user-work"]).unwrap();
+        // A preserved session worktree is sufficient even if main was subsequently removed.
+        std::thread::scope(|scope| {
+            for _ in 0..6 {
+                scope.spawn(|| {
+                    assert_eq!(
+                        core.session_worktree(&conversation.id, &project).unwrap(),
+                        tree
+                    )
                 });
             }
-            drop(core);
-            let core = Core::open(&state, config()).unwrap();
-            assert_eq!(
-                core.session_worktree(&conversation.id, &project).unwrap(),
-                tree
-            );
-            assert_eq!(git::head(&tree).unwrap(), tip);
-            assert_eq!(
-                std::fs::read_to_string(tree.join("retained.txt")).unwrap(),
-                "retained result\n"
-            );
-            assert_eq!(git::head(&project).unwrap(), main);
-            assert_eq!(
-                core.store
-                    .events_since(&conversation.id, 0, 100)
-                    .unwrap()
-                    .iter()
-                    .filter(|e| e.kind == "session_started")
-                    .count(),
-                1
-            );
-        }
+        });
+        drop(core);
+        let core = Core::open(&state, config()).unwrap();
+        assert_eq!(
+            core.session_worktree(&conversation.id, &project).unwrap(),
+            tree
+        );
+        assert_eq!(git::head(&tree).unwrap(), tip);
+        assert_eq!(
+            std::fs::read_to_string(tree.join("retained.txt")).unwrap(),
+            "retained result\n"
+        );
+        assert_eq!(git::head(&project).unwrap(), main);
+        assert_eq!(
+            core.store
+                .events_since(&conversation.id, 0, 100)
+                .unwrap()
+                .iter()
+                .filter(|e| e.kind == "session_started")
+                .count(),
+            1
+        );
     }
 
     #[test]

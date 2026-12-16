@@ -121,10 +121,7 @@ fn approved_tasks_release_clean_views_and_keep_dirty_and_other_task_views() {
 fn old_generations_are_cleaned_after_execution_without_losing_writer_commits() {
     let (_directory, core, conversation, tasks, commit) = fixture();
     let task = &tasks[0];
-    let old = checkout(&core, task, "g0", &commit);
-    std::fs::write(old.join("result"), "unique result").unwrap();
-    let result = git::commit_all(&old, git::CommitPurpose::TestFixture).unwrap();
-    let dirty = checkout(&core, task, "g1", &commit);
+    let dirty = checkout(&core, task, "observation-g1", &commit);
     std::fs::write(dirty.join("unsaved"), "unsaved").unwrap();
     let stable = core.state.join("worktrees").join(&task.id);
     git::add_worktree(
@@ -135,7 +132,6 @@ fn old_generations_are_cleaned_after_execution_without_losing_writer_commits() {
     )
     .unwrap();
     std::fs::write(stable.join("user-edit"), "preserve across inputs").unwrap();
-    let current = checkout(&core, task, "g2", &commit);
     let old_view = checkout(&core, task, "review-g0-1", &commit);
     let current_view = checkout(&core, task, "observation-g2", &commit);
     let _run = core
@@ -156,25 +152,14 @@ fn old_generations_are_cleaned_after_execution_without_losing_writer_commits() {
     let after = core.store.task_by_id(&task.id).unwrap().unwrap();
     core.cancel_changed_task_inputs(std::slice::from_ref(task), std::slice::from_ref(&after));
     core.drain_worktree_cleanup();
-    assert!(
-        old.exists() && old_view.exists(),
-        "active task directories are retained"
-    );
+    assert!(old_view.exists(), "active task directories are retained");
     core.activity.task_cancels.lock().unwrap().remove(&task.id);
-    drain_until(&core, || !old.exists() && !old_view.exists());
-    assert!(!old.exists() && !old_view.exists());
-    assert!(dirty.exists() && current.exists() && current_view.exists() && stable.exists());
+    drain_until(&core, || !old_view.exists());
+    assert!(!old_view.exists());
+    assert!(dirty.exists() && current_view.exists() && stable.exists());
     assert_eq!(
         std::fs::read_to_string(stable.join("user-edit")).unwrap(),
         "preserve across inputs"
-    );
-    let root = PathBuf::from(core.store.conversation(&conversation).unwrap().project);
-    let branch = format!("antislop/{}-g0", task.id);
-    let restored = core.state.join("restored-writer");
-    git::add_worktree(&root, &restored, &branch, &result).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(restored.join("result")).unwrap(),
-        "unique result"
     );
 }
 
@@ -317,7 +302,7 @@ fn view_cleanup_holds_only_its_checkout_lease_during_external_work() {
 fn deferred_cleanup_reservation_serializes_checkout_reuse_without_graph_locking() {
     let (_directory, core, _conversation, tasks, commit) = fixture();
     let task = &tasks[0];
-    let path = checkout(&core, task, "g0", &commit);
+    let path = checkout(&core, task, "observation-g0", &commit);
     let _run = core
         .store
         .create_scope(
@@ -361,7 +346,7 @@ fn deferred_cleanup_reservation_serializes_checkout_reuse_without_graph_locking(
                 .project,
         ),
         &path,
-        &format!("antislop/{}-g0", task.id),
+        &format!("antislop/{}-observation-g0", task.id),
         &commit,
     )
     .unwrap();
@@ -373,7 +358,14 @@ fn deferred_cleanup_reservation_serializes_checkout_reuse_without_graph_locking(
 fn retired_checkouts_leave_no_ignored_files_behind() {
     let (_directory, core, conversation, tasks, commit) = fixture();
     let mut task = tasks[0].clone();
-    let writer = checkout(&core, &task, "g0", &commit);
+    let writer = core.state.join("worktrees").join(&task.id);
+    git::add_worktree(
+        &PathBuf::from(core.store.conversation(&conversation).unwrap().project),
+        &writer,
+        &format!("antislop/{}", task.id),
+        &commit,
+    )
+    .unwrap();
     let view = checkout(&core, &task, "observation-g0", &commit);
     for path in [&writer, &view] {
         // A tagged build cache, an untagged one and other ignored state.
@@ -408,7 +400,14 @@ fn retired_checkouts_leave_no_ignored_files_behind() {
 fn durable_runtime_survives_checkout_cleanup_and_is_discovered_by_successor() {
     let (_directory, core, conversation, tasks, commit) = fixture();
     let mut source = tasks[0].clone();
-    let writer = checkout(&core, &source, "g0", &commit);
+    let writer = core.state.join("worktrees").join(&source.id);
+    git::add_worktree(
+        &PathBuf::from(core.store.conversation(&conversation).unwrap().project),
+        &writer,
+        &format!("antislop/{}", source.id),
+        &commit,
+    )
+    .unwrap();
     let runtime = crate::lean::core::task::runtime::directory(&core.state, &source).unwrap();
     for file in ["journal", "snapshot", "training.json"] {
         std::fs::write(runtime.join(file), file).unwrap();

@@ -436,7 +436,7 @@ mod tests {
         let task_branch = format!("antislop/{}", retired.id);
         git::add_worktree(&project, &task_path, &task_branch, &original).unwrap();
         std::fs::write(task_path.join("unfinished.txt"), "retained checkpoint").unwrap();
-        let orphan = format!("antislop/{}-g0", retired.id);
+        let orphan = format!("antislop/{}-observation-g0", retired.id);
         git::ok(&project, &["branch", &orphan, &original]).unwrap();
         let scratch = crate::lean::core::plan::helpers::writer_base_scratch(
             &core.state,

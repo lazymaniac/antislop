@@ -1,7 +1,7 @@
 //! Exact prompt inputs live only in the current turn's tool handler.
 use super::dependencies::page_text;
 use crate::lean::prompt_context::{markdown, untrusted};
-use crate::lean::tasks::{TaskContract, normalize_options_presentation};
+use crate::lean::tasks::TaskContract;
 use crate::{Result, invalid, require};
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -109,7 +109,6 @@ impl TurnInputs {
         required: ReadFor,
     ) -> Cow<'a, TaskContract> {
         let mut contract = task.clone();
-        normalize_options_presentation(&mut contract);
         if matches!(required, ReadFor::Work) {
             contract.planning_inputs.clear();
         }

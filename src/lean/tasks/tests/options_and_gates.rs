@@ -236,12 +236,6 @@ fn a_code_worker_is_told_to_implement_a_selection_only_when_options_exist() {
     let with = with_options(vec![writer]);
     assert!(worker_prompt("project", &with[1]).contains("selected_approach"));
     assert!(!worker_prompt("project", &with[0]).contains("read_planning_result"));
-    let mut legacy = with[0].clone();
-    legacy.goal = format!(
-        crate::lean::prompts::template!(LEGACY_OPTIONS_GOAL),
-        subject = with[1].id
-    );
-    assert!(!worker_prompt("project", &legacy).contains("read_planning_result"));
 }
 
 #[test]

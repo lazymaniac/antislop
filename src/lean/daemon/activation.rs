@@ -5,9 +5,6 @@ use crate::lean::{Store, TaskContract, tasks::status as task_status};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 
-const PENDING: &str = "runtime-activation.pending.json";
-const LAST: &str = "runtime-activation.json";
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Resume {
     conversation: String,
@@ -44,7 +41,6 @@ struct Activation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ActivationState {
-    #[serde(alias = "pending")]
     Validating,
     WaitingForIdle,
     Switching,
@@ -100,11 +96,6 @@ pub(in crate::lean) fn status(state: &Path, id: Option<&str>) -> Result<Value> {
         storage::load(&db, id, false)?
     } else {
         None
-    };
-    let operation = if operation.is_none() && id.is_none() {
-        storage::legacy(&state.join(PENDING))?.or(storage::legacy(&state.join(LAST))?)
-    } else {
-        operation
     };
     match operation {
         Some(op) => Ok(serde_json::to_value(op)?),
@@ -424,15 +415,6 @@ fn finish(
 
 pub(in crate::lean) fn recover(core: &Arc<Core>) -> Result<()> {
     validation::recover_processes(core)?;
-    for operation in storage::import(core)? {
-        release_task(
-            core,
-            &operation,
-            operation.state.name(),
-            operation.error.as_deref(),
-        )?;
-        resume(core, operation)?;
-    }
     if let Some(operation) = active(core)?
         && operation.state != ActivationState::Switching
     {

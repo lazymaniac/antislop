@@ -134,23 +134,18 @@ fn read_only_continuations_preserve_access_without_writer_binding() {
 }
 
 #[test]
-fn a_read_only_worker_gets_read_only_rules_and_legacy_context_maps_to_analysis() {
-    let task_for = |kind: &str| -> TaskContract {
-        serde_json::from_value(json!({
-            "id": "scout", "title": "Scout", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Map the project",
-            "change_kind": "none", "kind": kind,  "reviewer": {"summary": "Check the map"}}))
-        .unwrap()
-    };
-    let legacy = task_for("context");
-    let prompt = tasks::worker_turn_prompt("project", &legacy, None, "");
+fn a_read_only_worker_gets_read_only_rules() {
+    let task: TaskContract = serde_json::from_value(json!({
+        "id": "scout", "title": "Scout", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Map the project",
+        "change_kind": "none", "kind": "analysis", "reviewer": {"summary": "Check the map"}}))
+    .unwrap();
+    let prompt = tasks::worker_turn_prompt("project", &task, None, "");
     assert!(
         prompt.contains(
             "Read-only analysis task: do not modify, create, delete, or commit project files."
         ),
         "{prompt}"
     );
-    let other = tasks::worker_turn_prompt("project", &task_for("analysis"), None, "");
-    assert_eq!(prompt, other);
 }
 
 #[test]

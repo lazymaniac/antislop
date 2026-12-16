@@ -32,13 +32,7 @@ impl Core {
         let Some(plan) = plan else { return Ok(None) };
         let handoff = match self.store.plan_report_handoff(conversation, upto)? {
             Some((handoff, false)) if handoff.plan == plan => handoff,
-            Some(_) => return Ok(None),
-            None => {
-                let Some(handoff) = self.legacy_plan_report(conversation, upto, plan)? else {
-                    return Ok(None);
-                };
-                handoff
-            }
+            Some(_) | None => return Ok(None),
         };
         let mut context = PlanReportContext {
             handoff,
@@ -73,61 +67,6 @@ impl Core {
             }
         }
         Ok(Some(context))
-    }
-
-    fn legacy_plan_report(
-        &self,
-        conversation: &str,
-        upto: u64,
-        plan: &str,
-    ) -> Result<Option<store::PlanReportHandoff>> {
-        let reports = self.store.messages_by(conversation, RUNTIME, 0)?;
-        let Some(report) = reports.iter().rev().find(|message| {
-            message.seq <= upto
-                && (message
-                    .text
-                    .starts_with("The plan finished. Results of each task follow.")
-                    || message.text.starts_with("# Code review results"))
-        }) else {
-            return Ok(None);
-        };
-        if !self
-            .store
-            .messages_by(conversation, ORCHESTRATOR, report.seq)?
-            .is_empty()
-        {
-            return Ok(None);
-        }
-        let audit = report
-            .text
-            .lines()
-            .rev()
-            .find_map(|line| {
-                line.strip_prefix("Verdict: ")
-                    .and_then(|line| line.split_once("read_audit audit_ref=audit:"))
-            })
-            .and_then(|(_, reference)| reference.trim_end_matches('.').parse::<u64>().ok())
-            .filter(|seq| *seq > 0);
-        // Old reports did not carry a structured plan binding. The referenced
-        // audit still has to belong to the turn's plan.
-        if let Some(seq) = audit
-            && !self
-                .store
-                .events_since(conversation, seq - 1, 1)?
-                .first()
-                .is_some_and(|event| {
-                    event.seq == seq
-                        && event.kind == "audit"
-                        && event.plan_id.as_deref() == Some(plan)
-                })
-        {
-            return Ok(None);
-        }
-        Ok(Some(store::PlanReportHandoff {
-            message: report.seq,
-            plan: plan.to_owned(),
-            audit,
-        }))
     }
 
     pub(in crate::lean) fn plan_report_for_turn(

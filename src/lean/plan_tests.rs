@@ -410,7 +410,7 @@ fn explicit_quality_checks_precede_the_final_task_after_finalization() {
 }
 
 #[test]
-fn small_change_rigor_adds_light_code_quality_and_testing_gates_and_legacy_contracts_deserialize() {
+fn small_change_rigor_adds_light_code_quality_and_testing_gates() {
     assert!(
         tasks::Team::SmallChange
             .summary()
@@ -421,22 +421,25 @@ fn small_change_rigor_adds_light_code_quality_and_testing_gates_and_legacy_contr
             .summary()
             .contains("code_quality (static checks)")
     );
-    for (legacy, expected) in [
-        ("refactoring", WorkKind::CodeQuality),
-        ("static_analysis", WorkKind::CodeQuality),
-        ("security", WorkKind::SecurityPerformance),
-        ("performance", WorkKind::SecurityPerformance),
-        ("integration", WorkKind::CodeQuality),
+    for retired in [
+        "context",
+        "refactoring",
+        "static_analysis",
+        "security",
+        "performance",
+        "integration",
     ] {
-        let contract: TaskContract = serde_json::from_value(json!({
-            "id": "legacy",
-            "title": "Legacy stored task",
-            "goal": "Historical contract",
-            "change_kind": "none",
-            "kind": legacy
-        }))
-        .unwrap();
-        assert_eq!(contract.kind, expected, "{legacy}");
+        assert!(
+            serde_json::from_value::<TaskContract>(json!({
+                "id": "legacy",
+                "title": "Retired task",
+                "goal": "Historical contract",
+                "change_kind": "none",
+                "kind": retired
+            }))
+            .is_err(),
+            "{retired}"
+        );
     }
     let writer: TaskContract = serde_json::from_value(json!({
         "id": "writer",
@@ -629,8 +632,8 @@ fn small_change_report_checkpoint_preserves_producer_and_check_order() {
 #[test]
 fn a_retargeted_checkpoint_uses_reserved_gate_ids_before_a_code_consumer() {
     let authored: Vec<TaskContract> = serde_json::from_value(json!([
-        {"id":"code-quality","title":"Context","goal":"Inspect inputs","kind":"context","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Relevant context is reported"}]},
-        {"id":"review-testing","title":"Context","goal":"Inspect outputs","kind":"context","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Relevant context is reported"}]},
+        {"id":"code-quality","title":"Context","goal":"Inspect inputs","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Relevant context is reported"}]},
+        {"id":"review-testing","title":"Context","goal":"Inspect outputs","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"Relevant context is reported"}]},
         {"id":"writer","title":"Producer","goal":"Implement storage","kind":"implementation","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"Storage behavior is delivered"}]},
         {"id":"consumer","title":"Consumer","goal":"Use validated storage","kind":"implementation","change_kind":"code","depends_on":["security-performance-audit"],"acceptance_criteria":[{"id":"C1","text":"Use the checked storage interface"}]}
     ])).unwrap();
@@ -890,7 +893,7 @@ fn code_review_team_round_trips_and_adds_no_code_gates_or_options() {
 }
 
 #[test]
-fn context_scout_is_not_predefined_and_legacy_context_tasks_migrate_to_analysis() {
+fn context_scout_is_not_predefined_and_retired_context_kind_is_rejected() {
     assert!(
         tasks::PREDEFINED_AGENT_POOL
             .iter()
@@ -926,12 +929,5 @@ fn context_scout_is_not_predefined_and_legacy_context_tasks_migrate_to_analysis(
         "id": "context", "title": "Context", "goal": "Read existing contracts",
         "change_kind": "none", "kind": "context"
     });
-    let restored: TaskContract = serde_json::from_value(historical).unwrap();
-    assert_eq!(restored.kind, WorkKind::Analysis);
-    let serialized = serde_json::to_value(&restored).unwrap();
-    assert_eq!(serialized["kind"], "analysis");
-    assert_eq!(
-        serde_json::from_value::<TaskContract>(serialized).unwrap(),
-        restored
-    );
+    assert!(serde_json::from_value::<TaskContract>(historical).is_err());
 }

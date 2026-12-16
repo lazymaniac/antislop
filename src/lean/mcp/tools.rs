@@ -601,10 +601,6 @@ fn control_contract(name: &str) -> ToolSpec {
             json!({"reason":{"type":"string","description":prompts::TOOL_REQUEST_REPLAN_REASON},"comment_ids":{"type":"array","items":{"type":"integer"},"description":"IDs of the open execution comments being forwarded."},"audit_ref":{"type":"string","description":"Reference to the rejected audit when forwarding its findings"},"finding_ids":{"type":"array","items":{"type":"integer","minimum":1},"uniqueItems":true,"description":"Finding numbers covered by this request in the referenced audit"}}),
             vec!["turn", "reason"],
         ),
-        _ => (
-            prompts::LEGACY_REVISE_PLAN_TOOL.into(),
-            schema::revision(),
-            vec!["turn", "reason", "tasks", "retire"],
-        ),
+        _ => unreachable!("unknown control tool: {name}"),
     }
 }

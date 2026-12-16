@@ -1,16 +1,6 @@
 use super::*;
 use crate::lean::prompts;
 
-/// Retired canonical gate IDs retained so stored plans re-finalized under a
-/// new rigor reconnect consumers to the active gate pipeline cleanly.
-const LEGACY_GATE_IDS: &[&str] = &[
-    "quality-refactoring",
-    "static-analyzer",
-    "security-auditor",
-    "performance-auditor",
-    "integration-gate",
-];
-
 pub(super) struct GatePlan {
     prerequisites: Vec<String>,
     deferred: bool,
@@ -95,7 +85,6 @@ fn retarget_checkpoints(
         .iter()
         .filter(|agent| GATE_KINDS.contains(&agent.kind) && !team_gates.contains(&agent.kind))
         .map(|agent| agent.id)
-        .chain(LEGACY_GATE_IDS.iter().copied())
         .collect();
     let authored: BTreeSet<_> = tasks.iter().map(|task| task.id.clone()).collect();
     let enabled: Vec<_> = tasks

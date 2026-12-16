@@ -121,7 +121,7 @@ mod tests {
             .create_conversation(dir.path().to_str().unwrap())
             .unwrap()
             .id;
-        let map = json!({"id":"map","title":"Map","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Map the code","change_kind": "none", "kind":"context","reviewer":{"summary": "f"}});
+        let map = json!({"id":"map","title":"Map","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Map the code","change_kind": "none", "kind":"research","reviewer":{"summary": "f"}});
         let options = json!({"id":"build-options","title":"Options","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Compare","change_kind": "none", "kind":"analysis","options_for":"build","reviewer":{"summary": "f"}});
         let build = json!({"id":"build","title":"Build","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Build it","change_kind": "code", "kind":"implementation","depends_on":["map","build-options"],"reviewer":{"summary": "f"}});
         let plan = core.store.add_plan(&id, &[map, options, build]).unwrap()[0]
@@ -133,7 +133,7 @@ mod tests {
             .unwrap();
 
         let note = core.keepable_tasks_note(&id).unwrap().unwrap();
-        assert!(note.contains("- map (context): Map"), "{note}");
+        assert!(note.contains("- map (research): Map"), "{note}");
         assert!(
             note.contains("- build (implementation, change integrated): Build"),
             "{note}"

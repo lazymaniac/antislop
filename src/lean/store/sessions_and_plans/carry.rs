@@ -681,12 +681,6 @@ fn options_owner_current(
 fn same_contract(old: &Value, new: &Value) -> bool {
     let normal = |spec: &Value| {
         let mut spec = spec.clone();
-        if let Ok(mut typed) =
-            serde_json::from_value::<crate::lean::tasks::TaskContract>(spec.clone())
-        {
-            crate::lean::tasks::normalize_options_presentation(&mut typed);
-            spec = serde_json::to_value(typed).expect("contract serializes");
-        }
         if let Some(object) = spec.as_object_mut() {
             for field in [
                 "acceptance_criteria",

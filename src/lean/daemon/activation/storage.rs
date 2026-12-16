@@ -67,51 +67,6 @@ pub(super) fn save(core: &Core, operation: &Activation) -> Result<()> {
     Ok(())
 }
 
-/// Import legacy checkpoints only during startup, never during a status read.
-pub(super) fn import(core: &Core) -> Result<Vec<Activation>> {
-    let mut imported = Vec::new();
-    for name in [LAST, PENDING] {
-        let Some(mut operation) = legacy(&core.state.join(name))? else {
-            continue;
-        };
-        if load(&core.store.db(), Some(&operation.id), false)?.is_none() {
-            if operation.state == ActivationState::Validating {
-                operation.state = ActivationState::Interrupted;
-                operation.error =
-                    Some("legacy activation interrupted; request validation again".into());
-            }
-            operation.generation = operation
-                .task
-                .as_deref()
-                .map(|id| {
-                    core.store
-                        .task_by_id(id)
-                        .map(|t| t.map(|t| t.input_generation))
-                })
-                .transpose()?
-                .flatten();
-            save(core, &operation)?;
-        }
-        if let Some(operation) = load(&core.store.db(), Some(&operation.id), false)? {
-            imported.push(operation);
-        }
-        // A checkpoint cannot reappear as an active operation on a later restart.
-        std::fs::rename(
-            core.state.join(name),
-            core.state.join(format!("{name}.imported")),
-        )?;
-    }
-    Ok(imported)
-}
-
-pub(super) fn legacy(path: &Path) -> Result<Option<Activation>> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.into()),
-    }
-}
-
 pub(super) fn for_task(core: &Core, task: &crate::lean::store::Task) -> Result<Option<Activation>> {
     let db = core.store.db();
     let id: Option<String>=db.query_row("SELECT id FROM runtime_activations WHERE task=?1 AND generation=?2 ORDER BY created_ms DESC,rowid DESC LIMIT 1",params![task.id,task.input_generation],|r|r.get(0)).optional()?;

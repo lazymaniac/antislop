@@ -470,11 +470,10 @@ impl Core {
 #[derive(Clone, Copy)]
 enum CheckoutKind {
     StableWriter,
-    LegacyWriter { generation: i64 },
     ReadOnlyView { generation: i64, round: Option<u32> },
 }
 
-/// Only exact runtime names qualify; generation suffixes are legacy checkouts.
+/// Only exact runtime names qualify.
 fn checkout_kind(name: &str, id: &str) -> Option<CheckoutKind> {
     let suffix = name.strip_prefix(id)?;
     if suffix.is_empty() {
@@ -494,9 +493,7 @@ fn checkout_kind(name: &str, id: &str) -> Option<CheckoutKind> {
             round: Some(round.parse().ok()?),
         });
     }
-    Some(CheckoutKind::LegacyWriter {
-        generation: suffix.strip_prefix('g')?.parse().ok()?,
-    })
+    None
 }
 
 fn checkout_kind_for_task(state: &Path, name: &str, task: &Task) -> Option<CheckoutKind> {
@@ -518,7 +515,6 @@ fn eligible(task: &Task, checkout: CheckoutKind) -> bool {
     );
     match checkout {
         CheckoutKind::StableWriter => settled,
-        CheckoutKind::LegacyWriter { generation } => generation < task.input_generation || settled,
         CheckoutKind::ReadOnlyView { generation, round } => {
             generation < task.input_generation
                 || generation == task.input_generation
