@@ -16,8 +16,23 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const BIN: &str = env!("CARGO_BIN_EXE_antislop");
-const CONFIG: &str = include_str!("../../../examples/antislop.toml");
+pub(super) const BIN: &str = env!("CARGO_BIN_EXE_antislop");
+pub(super) const CONFIG: &str = include_str!("../../../examples/antislop.toml");
+
+#[derive(Clone, Debug)]
+pub struct FixtureOptions {
+    pub git: bool,
+    pub custom_config_toml: Option<String>,
+}
+
+impl Default for FixtureOptions {
+    fn default() -> Self {
+        Self {
+            git: true,
+            custom_config_toml: None,
+        }
+    }
+}
 
 pub struct Fixture {
     daemon: Option<common::ChildGuard>,
@@ -32,11 +47,21 @@ pub struct Fixture {
 impl Fixture {
     /// Seed only the initial condition, before the daemon opens the database.
     pub fn new(seed: impl FnOnce(&Store, &str)) -> Self {
-        Self::configured(|_, _| {}, seed)
+        Self::with_options(FixtureOptions::default(), |_, _| {}, seed)
     }
 
     /// Customize the owned fixture root and project before seeding and launch.
     pub fn configured(setup: impl FnOnce(&Path, &Path), seed: impl FnOnce(&Store, &str)) -> Self {
+        Self::with_options(FixtureOptions::default(), setup, seed)
+    }
+
+    /// Configure workspace options (Git initialization, custom TOML config)
+    /// and customize the owned fixture root/project before seeding and launch.
+    pub fn with_options(
+        options: FixtureOptions,
+        setup: impl FnOnce(&Path, &Path),
+        seed: impl FnOnce(&Store, &str),
+    ) -> Self {
         let directory = common::tempdir();
         let root = directory.path();
         let project = root.join("p");
@@ -52,9 +77,14 @@ impl Fixture {
         }
         common::runtime_environment(&project);
         common::assert_test_socket(&state, &project);
-        common::initialize_git_project(&project);
+        if options.git {
+            common::initialize_git_project(&project);
+        }
         install_provider(root);
-        let config = CONFIG
+        let base_config = options
+            .custom_config_toml
+            .unwrap_or_else(|| CONFIG.to_owned());
+        let config = base_config
             .replace(
                 "binary = \"codex\"",
                 &format!("binary = {:?}", root.join("codex")),
@@ -67,7 +97,15 @@ impl Fixture {
         std::fs::write(&config_path, config).unwrap();
         setup(root, &project);
         let core = Core::open(&state, Config::load(&config_path).unwrap()).unwrap();
-        let conversation = core.start(&project).unwrap().id;
+        let conversation = if options.git {
+            core.start(&project).unwrap().id
+        } else {
+            let canonical = project.canonicalize().unwrap();
+            core.store
+                .create_conversation(&canonical.to_string_lossy())
+                .unwrap()
+                .id
+        };
         seed(&core.store, &conversation);
         drop(core);
 
@@ -85,8 +123,23 @@ impl Fixture {
         fixture
     }
 
+    /// Cleanly stop the current daemon and start a fresh one on the same SQLite state.
+    pub fn restart_daemon(&mut self) {
+        self.stop();
+        self.start_daemon();
+    }
+
+    /// Client connected to this fixture's owned daemon.
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+
     fn start_daemon(&mut self) {
-        let log = std::fs::File::create(self.directory.path().join("daemon.log")).unwrap();
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.directory.path().join("daemon.log"))
+            .unwrap();
         let mut command = Command::new(BIN);
         command
             .arg("__core")
@@ -212,26 +265,7 @@ impl Fixture {
     }
 
     fn assert_providers_reaped(&self) {
-        let log = self.directory.path().join("provider-pids.log");
-        let pids = match std::fs::read_to_string(log) {
-            Ok(pids) => pids,
-            Err(error) if error.kind() == ErrorKind::NotFound => return,
-            Err(error) => panic!("read provider ownership log: {error}"),
-        };
-        for line in pids.lines() {
-            let pid: libc::pid_t = line.parse().unwrap();
-            assert!(pid > 0);
-            // SAFETY: signal zero only checks whether the logged child still exists.
-            assert_eq!(
-                unsafe { libc::kill(pid, 0) },
-                -1,
-                "provider {pid} remains alive"
-            );
-            assert_eq!(
-                std::io::Error::last_os_error().raw_os_error(),
-                Some(libc::ESRCH)
-            );
-        }
+        assert_providers_reaped_in(self.directory.path());
     }
 
     fn environment(&self) -> [(&'static str, PathBuf); 6] {
@@ -244,6 +278,33 @@ impl Fixture {
             ("COLORTERM", "truecolor".into()),
             ("LANG", "en_US.UTF-8".into()),
         ]
+    }
+}
+
+pub(super) fn assert_providers_reaped_in(root: &Path) {
+    let log = root.join("provider-pids.log");
+    let pids = match std::fs::read_to_string(log) {
+        Ok(pids) => pids,
+        Err(error) if error.kind() == ErrorKind::NotFound => return,
+        Err(error) => panic!("read provider ownership log: {error}"),
+    };
+    for line in pids.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let pid: libc::pid_t = trimmed.parse().unwrap();
+        assert!(pid > 0);
+        // SAFETY: signal zero only checks whether the logged child still exists.
+        assert_eq!(
+            unsafe { libc::kill(pid, 0) },
+            -1,
+            "provider {pid} remains alive"
+        );
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
     }
 }
 
@@ -260,7 +321,7 @@ impl Drop for Fixture {
     }
 }
 
-const REMOVED_ENV: &[&str] = &[
+pub(super) const REMOVED_ENV: &[&str] = &[
     "ANTISLOP_AGENT",
     "ANTISLOP_MCP_TOKEN",
     "ANTISLOP_MCP_URL",
@@ -270,7 +331,7 @@ const REMOVED_ENV: &[&str] = &[
     "LC_CTYPE",
 ];
 
-fn install_provider(root: &Path) {
+pub(super) fn install_provider(root: &Path) {
     let script = root.join("provider");
     std::fs::write(&script, r#"#!/usr/bin/env python3
 import json

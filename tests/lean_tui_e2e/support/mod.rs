@@ -1,15 +1,22 @@
 mod display;
 mod fixture;
 mod foreground;
+pub mod helpers;
+mod multi_project;
+pub mod providers;
 
 pub use display::Display;
-pub use fixture::Fixture;
+pub use fixture::{Fixture, FixtureOptions};
 pub use foreground::{Foreground, Keyboard};
+pub use multi_project::MultiProjectFixture;
 
 /// Each declaration produces one libtest registration with an exact case
 /// and variant name. The shared runner supplies the same identity on failure.
 macro_rules! cases {
     ($($(#[$attr:meta])* $name:ident => ($id:literal, $variant:literal, $run:expr);)+) => {
+        #[allow(dead_code)]
+        pub(crate) const REGISTERED_IDS: &[&str] = &[$($id),+];
+
         $(
             $(#[$attr])*
             #[test]
