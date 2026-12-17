@@ -821,7 +821,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             input_area,
             matches!(app.navigation.target, WorkbenchTarget::Session)
                 || app.navigation.screen == Screen::Graph,
-            head.and_then(|head| head.failure.as_deref()),
+            head.and_then(|head| head.failure.as_deref())
+                .or(app.notice.as_deref()),
             theme,
         );
         app.chrome_keys

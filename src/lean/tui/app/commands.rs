@@ -10,7 +10,7 @@ impl App {
             Command::InterviewQuestion => self.open_interview_answer(),
             Command::Plans => self.open_plan_history(),
             Command::Plan => self.open_current_plan(),
-            Command::Reject => self.reject_plan(),
+            Command::Reject => self.open_plan_rejection(),
             Command::Resume => self.resume_plan(),
             Command::Cancel => self.request_cancel(),
             Command::Pause => self.set_paused(true),
@@ -270,23 +270,6 @@ impl App {
         } else {
             self.notice = Some("✗ there is no plan to view".into());
         }
-    }
-
-    fn reject_plan(&mut self) {
-        let Some(plan) = self.view.plan.clone().filter(|_| self.view.plan_proposed()) else {
-            self.notice = Some("✗ there is no plan to reject".into());
-            return;
-        };
-        self.plan_view = None;
-        self.send_command(Some("plan rejected"), |conversation| {
-            Request::Conversation(crate::lean::daemon::ConversationRequest::Reject {
-                conversation,
-                operation_id: Some(crate::id()),
-                plan,
-                reason: None,
-                revision_token: None,
-            })
-        });
     }
 
     pub(super) fn accept_plan(&mut self) {

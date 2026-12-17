@@ -10,10 +10,14 @@ mod delivery_faults;
 mod diff;
 #[path = "lean_tui_e2e/faults.rs"]
 mod faults;
+#[path = "lean_tui_e2e/flow.rs"]
+mod flow;
 #[path = "lean_tui_e2e/harness.rs"]
 mod harness;
 #[path = "lean_tui_e2e/modals.rs"]
 mod modals;
+#[path = "lean_tui_e2e/plan.rs"]
+mod plan;
 #[path = "lean_tui_e2e/recovery.rs"]
 mod recovery;
 #[path = "lean_tui_e2e/support/mod.rs"]

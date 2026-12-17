@@ -81,35 +81,51 @@ pub(super) fn draw(
         .filter_map(|stage| stage.id.0.split_once(':').map(|(_, id)| id))
         .filter_map(|id| view.tasks.iter().find(|task| task.id == id))
         .find_map(|task| task.reason.as_deref());
-    let activity = failure
-        .or_else(|| {
-            view.agents
-                .get(&stage.id.0)
-                .map(|agent| agent.activity.as_str())
-                .filter(|text| !text.is_empty())
-                .or_else(|| {
-                    (unit.card == ORCHESTRATOR)
-                        .then_some(view.activity.as_deref())
-                        .flatten()
-                })
-                .or_else(|| {
-                    unit.task
-                        .as_deref()
-                        .and_then(|id| view.tasks.iter().find(|task| task.id == id))
-                        .map(|task| task.activity.as_str())
-                        .filter(|text| !text.is_empty())
-                })
-        })
-        .unwrap_or(if health == Health::Problem {
-            "cause not reported"
-        } else {
-            "Waiting for work"
-        });
+    let deferred = unit
+        .task
+        .as_deref()
+        .and_then(|id| view.task_meta.get(id))
+        .is_some_and(|meta| meta.deferred);
+    let activity = if let Some(failure) = failure {
+        clean(failure)
+    } else if deferred {
+        theme.chrome("⏸ HELD")
+    } else {
+        view.agents
+            .get(&stage.id.0)
+            .map(|agent| agent.activity.as_str())
+            .filter(|text| !text.is_empty())
+            .or_else(|| {
+                (unit.card == ORCHESTRATOR)
+                    .then_some(view.activity.as_deref())
+                    .flatten()
+            })
+            .or_else(|| {
+                unit.task
+                    .as_deref()
+                    .and_then(|id| view.tasks.iter().find(|task| task.id == id))
+                    .map(|task| task.activity.as_str())
+                    .filter(|text| !text.is_empty())
+            })
+            .map(clean)
+            .unwrap_or_else(|| {
+                if health == Health::Problem {
+                    "cause not reported".into()
+                } else {
+                    "Waiting for work".into()
+                }
+            })
+    };
+    let activity_style = if deferred && failure.is_none() {
+        theme.warning()
+    } else {
+        theme.dim()
+    };
     canvas.text(
         node.x + 2,
         node.y + 4,
-        &theme.fit(&clean(activity), width),
-        fill.patch(theme.dim()),
+        &theme.fit(&activity, width),
+        fill.patch(activity_style),
     );
     let mut x = node.x + 2;
     for stage in &unit.stages {

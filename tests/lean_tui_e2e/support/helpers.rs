@@ -17,6 +17,7 @@ pub const PAGE_UP: &[u8] = b"\x1b[5~";
 pub const PAGE_DOWN: &[u8] = b"\x1b[6~";
 
 pub const F1: &[u8] = b"\x1b[1P";
+pub const F4: &[u8] = b"\x1b[1S";
 pub const F5: &[u8] = b"\x1b[15~";
 pub const F6: &[u8] = b"\x1b[17~";
 pub const F7: &[u8] = b"\x1b[18~";
