@@ -99,6 +99,18 @@ impl App {
             update @ Update::AgentMessage { .. } => self.apply_agent_message(update),
             update @ Update::Config { .. } => self.apply_config(update),
             update @ Update::ModelCandidates { .. } => self.apply_model_candidates(update),
+            Update::ExecutionQueue {
+                conversation,
+                generation,
+                positions,
+            } => {
+                if conversation == self.conversation && generation == self.generation {
+                    self.view.execution_queue = positions
+                        .into_iter()
+                        .map(|(role, position)| (self.view.agent_key(&role), position))
+                        .collect();
+                }
+            }
             update @ Update::Events { .. } => self.apply_events(update),
             update @ Update::Conversation { .. } => self.apply_conversation(update),
             update @ Update::ConversationCreated { .. } => self.apply_conversation_created(update),

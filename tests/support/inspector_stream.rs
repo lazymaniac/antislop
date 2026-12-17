@@ -132,6 +132,8 @@ fn inspector_continuation_and_sanitized_line_boundaries() {
                     width,
                     height: limit,
                     theme: &theme,
+                    skip: 0,
+                    more: false,
                 };
                 preview.text(text, theme.error(), limit);
                 let all = view::clean(text)
@@ -218,6 +220,8 @@ fn inspector_bounds_word_and_indent_lookahead_but_finishes_graphemes_and_control
                 width: 16,
                 height: 2,
                 theme: &theme,
+                skip: 0,
+                more: false,
             };
             VISITED_BYTES.with(|n| n.set(0));
             MATERIALIZED_ROWS.with(|n| n.set(0));
@@ -246,6 +250,8 @@ fn inspector_bounds_word_and_indent_lookahead_but_finishes_graphemes_and_control
                 width: 8,
                 height: 1,
                 theme: &theme,
+                skip: 0,
+                more: false,
             };
             VISITED_BYTES.with(|n| n.set(0));
             preview.text(&text, theme.text(), 1);
@@ -291,4 +297,40 @@ fn inspector_keeps_space_combining_and_accounts_for_plan_presence_scan() {
             assert_eq!(visited, probe);
         }
     }
+}
+
+#[test]
+fn inspector_wheel_reaches_late_goal_rows_without_moving_the_canvas() {
+    use crate::lean::tui::{App, tests::terminal_text};
+    use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut app = App::test_app();
+    app.view.tasks.push(TaskRow {
+        id: "t1".into(),
+        title: "Long task".into(),
+        status: "working".into(),
+        goal: format!("{}\nLast goal row 👩‍💻", "Earlier goal row\n".repeat(29)),
+        ..Default::default()
+    });
+    app.select_work_stage("worker:t1".into());
+    let mut terminal = Terminal::new(TestBackend::new(160, 30)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    assert!(!terminal_text(&terminal).contains("Last goal row"));
+    let area = app.inspector_area;
+    let viewport = app.offset;
+    for _ in 0..40 {
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: area.x,
+            row: area.y + 2,
+            modifiers: KeyModifiers::NONE,
+        });
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+    }
+    assert!(terminal_text(&terminal).contains("Last goal row 👩‍💻"));
+    assert_eq!(app.offset, viewport);
+    assert!(app.inspector_hits.iter().any(|(_, action)| matches!(
+        action, crate::lean::tui::work_units::InspectorAction::Pty(key) if key == "worker:t1"
+    )));
 }

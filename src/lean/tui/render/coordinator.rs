@@ -10,6 +10,7 @@ impl App {
         self.phase_action_command = None;
         self.now_click_targets.clear();
         self.inspector_hits.clear();
+        self.inspector_area = Rect::default();
         self.inspector_messages.area = Rect::default();
         self.chrome_keys.clear();
         self.workbench_tabs.clear();

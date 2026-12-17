@@ -130,6 +130,25 @@ impl App {
             self.workbench_dragging = false;
             return true;
         }
+        if matches!(owner, InputOwner::Navigation | InputOwner::Composer)
+            && matches!(
+                mouse.kind,
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            )
+            && self
+                .inspector_area
+                .contains((mouse.column, mouse.row).into())
+        {
+            let down = mouse.kind == MouseEventKind::ScrollDown;
+            if !self.inspector_messages.area.is_empty() {
+                self.inspector_messages.scroll(down, 3);
+            } else if down && self.inspector_preview_more {
+                self.inspector_preview_offset += 1;
+            } else if !down {
+                self.inspector_preview_offset = self.inspector_preview_offset.saturating_sub(1);
+            }
+            return true;
+        }
         if dock_uncovered
             && matches!(
                 mouse.kind,
@@ -451,15 +470,6 @@ impl App {
             self.text_selection.mouse(mouse);
         }
         match mouse.kind {
-            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                if self
-                    .inspector_messages
-                    .area
-                    .contains((mouse.column, mouse.row).into()) =>
-            {
-                self.inspector_messages
-                    .scroll(mouse.kind == MouseEventKind::ScrollDown, 3);
-            }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
                 if self
                     .graph_card_area

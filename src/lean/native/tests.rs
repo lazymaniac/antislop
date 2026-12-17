@@ -1690,7 +1690,10 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
             .unwrap();
         pi_fixture_handler(&session);
         let cancel = AtomicBool::new(false);
-        let lease = core.execution.enter("first", &cancel).unwrap();
+        let lease = core
+            .execution
+            .enter("first", "pi-life", "worker:task", &cancel)
+            .unwrap();
         let first = session
             .run(
                 &core.native,

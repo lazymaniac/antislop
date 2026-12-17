@@ -382,6 +382,13 @@ impl App {
         let selected = self
             .selected_work_stage()
             .unwrap_or_else(|| unit.active_stage(&self.view).id.0.clone());
+        self.inspector_area = area;
+        let preview_key = (self.conversation.clone(), selected.clone());
+        if self.inspector_preview_key != preview_key {
+            self.inspector_preview_key = preview_key;
+            self.inspector_preview_offset = 0;
+        }
+        self.inspector_preview_more = false;
         let content = area.inner(ratatui::layout::Margin::new(2, 2));
         if content.is_empty() {
             return;
@@ -408,7 +415,7 @@ impl App {
             lines.push(Line::styled(
                 format!(
                     "{} {} {} {}",
-                    theme.status_glyph(state.name()),
+                    graph::stage_glyph(&self.view, &stage.id.0, theme),
                     stage.label,
                     theme.glyphs().dot,
                     state.name(),
@@ -564,14 +571,30 @@ impl App {
         if messages {
             body.resize(body.len() + preview_height, Line::default());
         } else {
-            body.extend(inspector::role_content(
+            let offset = self.inspector_preview_offset;
+            let (mut preview, mut more, top) = inspector::role_window(
                 &self.view,
                 &selected,
                 task,
                 width,
                 preview_height,
                 theme,
-            ));
+                offset,
+            );
+            if top < offset {
+                self.inspector_preview_offset = top;
+                (preview, more, _) = inspector::role_window(
+                    &self.view,
+                    &selected,
+                    task,
+                    width,
+                    preview_height,
+                    theme,
+                    top,
+                );
+            }
+            self.inspector_preview_more = more;
+            body.extend(preview);
         }
         let footer_row = body.len();
         self.inspector_hits.extend(

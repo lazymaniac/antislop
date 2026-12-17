@@ -3154,6 +3154,49 @@ fn queue_orders_every_kind_by_arrival_seq() {
 }
 
 #[test]
+fn question_dock_fits_descriptions_and_scrolls_past_three_quarters() {
+    use crossterm::event::{MouseEvent, MouseEventKind};
+
+    for (height, fits) in [(36, true), (15, false)] {
+        let mut app = App::test_app();
+        let mut question = question_requested(1);
+        question["payload"]["options"][0]["description"] =
+            json!("First description\nSecond description\nThird description");
+        question["payload"]["options"][1]["description"] =
+            json!("Fourth description\nFifth description\nLast description 👩‍💻");
+        apply_page(&mut app, vec![question]);
+        let mut terminal = Terminal::new(TestBackend::new(120, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let painted = terminal_text(&terminal);
+        assert!(app.direction_area.height < height * 3 / 4);
+        assert_eq!(painted.contains("Last description 👩‍💻"), fits);
+        if fits {
+            assert!(painted.contains("First description"));
+            assert!(!painted.contains("PgUp/PgDn / Mouse wheel"));
+        } else {
+            assert!(painted.contains("PgUp/PgDn / Mouse wheel"));
+            for _ in 0..8 {
+                app.mouse(MouseEvent {
+                    kind: MouseEventKind::ScrollDown,
+                    column: app.direction_area.x + 2,
+                    row: app.direction_area.y + 2,
+                    modifiers: KeyModifiers::NONE,
+                });
+                terminal.draw(|frame| app.draw(frame)).unwrap();
+            }
+            assert!(terminal_text(&terminal).contains("Last description 👩‍💻"));
+            for _ in 0..8 {
+                app.key(key(KeyCode::PageUp));
+                terminal.draw(|frame| app.draw(frame)).unwrap();
+            }
+            let painted = terminal_text(&terminal);
+            assert!(painted.contains("Which scope should the team take?"));
+            assert!(!painted.contains("Last description"));
+        }
+    }
+}
+
+#[test]
 fn arriving_prompts_take_input_from_graph_composer_and_workbench_terminal() {
     use crate::lean::tui::{
         input_owner::{InputKind, InputOwner},

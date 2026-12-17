@@ -35,9 +35,6 @@ const HEAD_ROWS: u16 = 3;
 /// Rows an expanded question form needs before its own padding is worth it;
 /// below this it paints compact, because padding would erase the only option.
 const FORM_ROWS: u16 = 5;
-/// Rows a scope-confirmation summary is worth beside its own paragraph, so the
-/// user can read what they are confirming without opening another surface.
-const SCOPE_SUMMARY_ROWS: u16 = 16;
 /// Stands in for an option label no decision offers, so the head line never
 /// reads as a dangling separator.
 const NO_OPTION: &str = "nothing to confirm";
@@ -258,9 +255,6 @@ pub(in crate::lean::tui) struct Head {
     /// The head is a live question whose own answer surface paints the body
     /// under the head line instead of the option rows built here.
     question_body: bool,
-    /// That answer surface is the scope-confirmation summary, which reproduces
-    /// a whole paragraph and so asks for more rows than an option list needs.
-    scope_summary: bool,
     /// What this head claims of the chat surface's keys, read from the same
     /// state the keyboard applies them from. The hint below names these, so it
     /// can never promise a key the head left with the composer, and a frame
@@ -314,7 +308,6 @@ impl Head {
                 )),
                 rows: Vec::new(),
                 question_body: false,
-                scope_summary: false,
                 keys: app.head_keys(true),
                 confirm_key: ("waiting for history", KeyCode::Enter, KeyModifiers::NONE),
                 failure: None,
@@ -396,12 +389,6 @@ impl Head {
             }
             Subject::Completion(_) => return None,
         };
-        // A question's expanded form paints the body, and a scope-confirmation
-        // summary is one whether or not the form was opened for it. Which of
-        // them asks for the rows is the dock's own count; whether the body is
-        // shown at all is the one rule the head's PgUp/PgDn page by.
-        let scope_summary = matches!(head.subject, Subject::Question(_))
-            && app.view.scope_confirmation_summary.is_some();
         let question_body = match head.subject {
             Subject::Question(form) => app.question_body_is_shown(form),
             _ => false,
@@ -466,7 +453,6 @@ impl Head {
             diagnostic,
             rows,
             question_body,
-            scope_summary,
             // What the head claims of the chat keys, and the failure that keeps
             // it waiting: both read here, with the queue already built, so
             // neither the key hint nor the status line asks the queue again.
@@ -588,11 +574,14 @@ fn diagnostic_cap(viewport: Rect) -> u16 {
 
 fn extension_height(app: &App, viewport: Rect, head: Option<&Head>, theme: &Theme) -> u16 {
     let cap = extension_cap(viewport);
-    // An open question's expanded form paints the rows its head lists, so it
-    // needs the same room; only the scope-confirmation summary asks for more,
-    // because it reproduces a paragraph the head line can only name.
-    if head.is_some_and(|head| head.scope_summary) {
-        return SCOPE_SUMMARY_ROWS.min(cap);
+    if head.is_some_and(|head| head.question_body)
+        && let Some(form) = app.live_question()
+    {
+        let budget = max_interview_height(viewport);
+        let keybar = u16::from(budget > 3);
+        let body = budget.saturating_sub(question_input_height(app, viewport) + keybar + 1);
+        let width = super::chrome::inset(viewport).width;
+        return 1 + form.inline_height(width, body < FORM_ROWS, theme).min(body);
     }
     if let Some(head) = head {
         if let Some(diagnostic) = &head.diagnostic {
@@ -624,12 +613,17 @@ fn extension_height(app: &App, viewport: Rect, head: Option<&Head>, theme: &Them
     u16::from(app.view.plan_proposed()).min(cap)
 }
 
-pub(in crate::lean::tui) fn footer_height(
-    app: &App,
-    viewport: Rect,
-    head: Option<&Head>,
-    theme: &Theme,
-) -> u16 {
+pub(super) fn max_interview_height(viewport: Rect) -> u16 {
+    (u32::from(viewport.height) * 3 / 4) as u16
+}
+
+fn question_input_height(app: &App, viewport: Rect) -> u16 {
+    // Leave room for the heading, at least one content row and the shortcut
+    // bar (when it fits), even with a multiline draft on a short terminal.
+    input_height(app, viewport).min(max_interview_height(viewport).saturating_sub(3).max(1))
+}
+
+fn input_height(app: &App, viewport: Rect) -> u16 {
     let lines = if app.interview_visible() {
         app.live_question()
             .map_or(1, |form| form.input.text.lines().take(5).count().max(1))
@@ -642,22 +636,34 @@ pub(in crate::lean::tui) fn footer_height(
     } else {
         app.input.text.lines().take(5).count().max(1)
     };
-    let input = if editing(app) {
+    if editing(app) {
         lines as u16 + 2
     } else if viewport.height < 20 {
         1
     } else {
         3
-    };
-    // A queued decision may take the whole footer, because `draw_main` sizes
-    // the canvas with `Constraint::Min(0)` and an unanswered decision is the
-    // one thing the dock must never drop to fit a graph.
+    }
+}
+
+pub(in crate::lean::tui) fn footer_height(
+    app: &App,
+    viewport: Rect,
+    head: Option<&Head>,
+    theme: &Theme,
+) -> u16 {
+    let extension = extension_height(app, viewport, head, theme);
+    if head.is_some_and(|head| head.question_body) {
+        let budget = max_interview_height(viewport);
+        return (question_input_height(app, viewport) + extension + u16::from(budget > 3))
+            .min(budget);
+    }
+    let input = input_height(app, viewport);
     let budget = if head.is_some() {
         viewport.height
     } else {
         viewport.height.saturating_sub(1).max(1)
     };
-    (input + extension_height(app, viewport, head, theme) + 1).min(budget)
+    (input + extension + 1).min(budget)
 }
 
 /// What a key row calls Enter while a queued decision answers with it. Both the
@@ -791,9 +797,10 @@ pub(in crate::lean::tui) fn reserve_head_row(area: Rect, queued: bool) -> (Rect,
 pub(super) fn dock_areas(area: Rect, head: Option<&Head>) -> (Rect, Rect) {
     // At minimum size, the generic shortcuts yield to the delivery context and
     // the first line of the daemon error.
-    let keybar = head
-        .and_then(|head| head.diagnostic.as_ref())
-        .is_none_or(|diagnostic| diagnostic.minimum_height() + 1 < area.height);
+    let keybar = !head.is_some_and(|head| head.question_body && area.height <= 3)
+        && head
+            .and_then(|head| head.diagnostic.as_ref())
+            .is_none_or(|diagnostic| diagnostic.minimum_height() + 1 < area.height);
     reserve_head_row(area, keybar)
 }
 

@@ -37,6 +37,25 @@ impl Form {
         self.draw_layout(frame, screen, theme, true, compact, focused);
     }
 
+    pub(in crate::lean::tui) fn inline_height(
+        &self,
+        width: u16,
+        compact: bool,
+        theme: &Theme,
+    ) -> u16 {
+        let pad = u16::from(!compact);
+        let width = usize::from(width.saturating_sub(pad + 1).max(1));
+        let rows = self.rows(width, false, theme, true, false).lines.len();
+        let scope = self.scope_cache.borrow_mut().row_count(
+            self.scope_revision,
+            self.scope_summary.as_deref(),
+            width,
+            theme,
+        );
+        let height = rows.saturating_add(scope.saturating_sub(1)) + usize::from(pad * 2);
+        height.min(usize::from(u16::MAX)) as u16
+    }
+
     fn draw_layout(
         &mut self,
         frame: &mut Frame,
@@ -70,7 +89,7 @@ impl Form {
             choices,
         } = self.rows(inner_width, custom, theme, inline, focused);
         let has_scope = self.scope_summary.is_some();
-        let scope_count = self.scope_cache.row_count(
+        let scope_count = self.scope_cache.get_mut().row_count(
             self.scope_revision,
             self.scope_summary.as_deref(),
             inner_width,
@@ -82,7 +101,10 @@ impl Form {
         } else {
             content_box(area, row_count)
         };
-        let viewport = usize::from(area.height.saturating_sub(pad * 2).max(1));
+        let mut viewport = usize::from(area.height.saturating_sub(pad * 2).max(1));
+        if inline && compact && row_count > viewport && viewport > 1 {
+            viewport -= 1;
+        }
         self.scroll_step = viewport.saturating_sub(1).max(1);
         let (cursor_col, cursor_row) = self.input.visual_cursor(inner_width);
         let scope_offset = if has_scope {
@@ -91,7 +113,7 @@ impl Form {
             0
         };
         let (target_start, target_end) = if custom {
-            let target = input_row + cursor_row;
+            let target = input_row + if inline { 0 } else { cursor_row };
             (target + scope_offset, target + scope_offset)
         } else {
             (
@@ -119,7 +141,7 @@ impl Form {
                 }
             }
         }
-        let block = if row_count > viewport {
+        let block = if row_count > viewport && (!inline || area.height > 1) {
             block.title_bottom(format!(
                 " {} | {}-{}/{} ",
                 if !focused {
@@ -142,7 +164,7 @@ impl Form {
                 insertion,
                 count: scope_count,
                 revision: self.scope_revision,
-                cache: &mut self.scope_cache,
+                cache: self.scope_cache.get_mut(),
             },
             scroll..scroll.saturating_add(viewport),
             inner_width,
@@ -1068,21 +1090,21 @@ mod tests {
         };
 
         draw(&mut terminal, &mut form);
-        let first_scans = form.scope_cache.scans;
+        let first_scans = form.scope_cache.get_mut().scans;
         assert!(first_scans >= 2, "initial draw counts and wraps scope");
-        let cached = form.scope_cache.window.as_ref().unwrap();
+        let cached = form.scope_cache.get_mut().window.as_ref().unwrap();
         assert!(cached.rows.len() <= 10, "cached rows stay within viewport");
 
         draw(&mut terminal, &mut form);
-        assert_eq!(form.scope_cache.scans, first_scans);
+        assert_eq!(form.scope_cache.get_mut().scans, first_scans);
 
         form.set_scope_summary(Some(&"changed scope row ".repeat(80)));
         draw(&mut terminal, &mut form);
-        let content_scans = form.scope_cache.scans;
+        let content_scans = form.scope_cache.get_mut().scans;
         assert!(content_scans > first_scans);
 
         terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(32, 12)).unwrap();
         draw(&mut terminal, &mut form);
-        assert!(form.scope_cache.scans > content_scans);
+        assert!(form.scope_cache.get_mut().scans > content_scans);
     }
 }

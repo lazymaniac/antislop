@@ -47,7 +47,12 @@ pub(super) fn draw(
     } else {
         health.name()
     };
-    let state = format!("{} {}", theme.status_glyph(health.name()), label);
+    let glyph = if health == Health::Waiting && view.execution_queue.contains_key(&stage.id.0) {
+        health::stage_glyph(view, &stage.id.0, theme)
+    } else {
+        theme.status_glyph(health.name()).into()
+    };
+    let state = format!("{glyph} {label}");
     let elapsed = super::super::flow_editor::format_clock_mm_ss(unit.elapsed_ms(view));
     let state_width = width.saturating_sub(elapsed.width() + 1);
     canvas.text(
@@ -117,9 +122,13 @@ pub(super) fn draw(
         let label = format!(
             "{} {}  ",
             if health == Health::Working {
-                if theme.ascii { ">" } else { "›" }
+                if theme.ascii {
+                    ">".into()
+                } else {
+                    "›".into()
+                }
             } else {
-                theme.status_glyph(health.name())
+                health::stage_glyph(view, &stage.id.0, theme)
             },
             stage.label.to_lowercase()
         );

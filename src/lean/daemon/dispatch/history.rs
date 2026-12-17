@@ -364,6 +364,7 @@ fn events_result(
         && (after > latest_seq || (oldest_seq > 1 && after < oldest_seq.saturating_sub(1)));
     Ok(json!({
         "events": events,
+        "execution_queue": core.execution.queued_role_ranks(conversation),
         "idle": core.frontend_idle(conversation)?,
         "has_more": has_more,
         "history_unavailable": history_unavailable,

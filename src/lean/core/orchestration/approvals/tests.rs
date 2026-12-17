@@ -104,7 +104,7 @@ fn an_autonomous_approval_goes_to_the_orchestrator_who_may_escalate() {
     let seat = seat(&core, &conversation, "worker:t1");
     let worker = core
         .execution
-        .enter(&seat.turn, &AtomicBool::new(false))
+        .enter(&seat.turn, "test", &seat.turn, &AtomicBool::new(false))
         .unwrap();
     let done = settle(&core, &seat, dialog(COMMAND), true);
     let (request, decider) = open_request(&core, &conversation);
@@ -112,7 +112,12 @@ fn an_autonomous_approval_goes_to_the_orchestrator_who_may_escalate() {
     // Coordination yields while the approval is decided.
     let coordinator = core
         .execution
-        .enter("approval-decider", &AtomicBool::new(false))
+        .enter(
+            "approval-decider",
+            "test",
+            "approval-decider",
+            &AtomicBool::new(false),
+        )
         .unwrap();
     let mut told = None;
     for _ in 0..200 {

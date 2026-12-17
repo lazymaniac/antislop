@@ -18,8 +18,9 @@ struct State {
     waiting: VecDeque<String>,
 }
 
-#[derive(Default)]
 struct Turn {
+    conversation: String,
+    role: String,
     active: bool,
     pauses: usize,
 }
@@ -53,14 +54,28 @@ impl Execution {
         self.changed.notify_all();
     }
 
-    pub(crate) fn enter(self: &Arc<Self>, turn: &str, cancel: &AtomicBool) -> Result<Lease> {
+    pub(crate) fn enter(
+        self: &Arc<Self>,
+        turn: &str,
+        conversation: &str,
+        role: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Lease> {
         {
             let mut state = self.state.lock().map_err(invalid)?;
             crate::require(
                 !state.turns.contains_key(turn),
                 "agent turn already scheduled",
             )?;
-            state.turns.insert(turn.into(), Turn::default());
+            state.turns.insert(
+                turn.into(),
+                Turn {
+                    conversation: conversation.into(),
+                    role: role.into(),
+                    active: false,
+                    pauses: 0,
+                },
+            );
             state.waiting.push_back(turn.into());
         }
         let lease = Lease {
@@ -69,6 +84,21 @@ impl Execution {
         };
         self.acquire(turn, || cancel.load(Ordering::SeqCst))?;
         Ok(lease)
+    }
+
+    pub(crate) fn queued_role_ranks(&self, conversation: &str) -> HashMap<String, usize> {
+        let state = self.state.lock().expect("agent execution mutex");
+        if !state.serial {
+            return HashMap::new();
+        }
+        state
+            .waiting
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (index, &state.turns[id]))
+            .filter(|(_, turn)| turn.conversation == conversation)
+            .map(|(index, turn)| (turn.role.clone(), index + 1))
+            .collect()
     }
 
     fn acquire(&self, turn: &str, cancelled: impl Fn() -> bool) -> Result<()> {

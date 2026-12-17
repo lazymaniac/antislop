@@ -691,6 +691,26 @@ fn health_marks_problems_and_cards_have_no_frame() {
 }
 
 #[test]
+fn single_agent_queue_uses_a_numbered_pause_on_task_cards() {
+    let mut queued = task("t1", &[]);
+    queued.status = "working".into();
+    let mut view = view(vec![queued]);
+    for (ascii, glyph) in [(false, "⏸"), (true, "||")] {
+        let theme = Theme::new(false, ascii);
+        view.execution_queue.insert("worker:t1".into(), 2);
+        assert_eq!(health(&view, "worker:t1"), Health::Waiting);
+        let graph = Graph::new(&view);
+        let mut canvas = Canvas::new(graph.width, graph.height);
+        graph.render_with(&view, &mut canvas, Relations::all(), "worker:t1", &theme, 0);
+        let text = canvas.lines().join("\n");
+        assert!(text.contains(&format!("2 {glyph} waiting")), "{text}");
+        assert!(text.contains(&format!("2 {glyph} worker")), "{text}");
+        view.execution_queue.clear();
+        assert_eq!(health(&view, "worker:t1"), Health::Working);
+    }
+}
+
+#[test]
 fn card_progress_waits_at_top_bounces_while_working_and_finishes_at_bottom() {
     let mut row = task("t1", &[]);
     row.status = "working".into();

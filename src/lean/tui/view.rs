@@ -430,6 +430,7 @@ pub struct View {
     pub conversation_revision_token: Option<String>,
     /// Agent key of each running turn.
     roles: HashMap<String, String>,
+    pub(super) execution_queue: HashMap<String, usize>,
     comment_turns: HashMap<String, Vec<u64>>,
     /// Recipient of each shown message to an agent, by mail id.
     mail: HashMap<u64, String>,
