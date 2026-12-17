@@ -916,11 +916,28 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
         theme.focus_surface()
     };
     frame.render_widget(Block::default().style(fill), input_area);
+    let direct = session
+        && app
+            .input
+            .text
+            .trim()
+            .strip_prefix("/direct")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
     if meta > 0 {
         let buttons = input_area.width >= 45;
         let reserve = if buttons { 20 } else { 0 };
         let label = if status.is_empty() {
-            format!("To: {recipient} {} {mode}", theme.glyphs().dot)
+            let dot = theme.glyphs().dot;
+            if direct {
+                format!("Direct execution {dot} {}", app.view.rigor_label())
+            } else if session {
+                format!(
+                    "To: {recipient} {dot} {mode} {dot} {}",
+                    app.view.rigor_label()
+                )
+            } else {
+                format!("To: {recipient} {dot} {mode}")
+            }
         } else {
             status.clone()
         };

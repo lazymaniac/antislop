@@ -1,5 +1,6 @@
-//! Direction dock, composer editing, paste, history recall and clipboard
-//! scenarios (UI-ED-001, 002, 004, 005, 007).
+//! Direction dock, composer editing, slash commands, rigor selection,
+//! paste, history recall and clipboard scenarios (UI-ED-001, 002, 003, 004,
+//! 005, 007).
 
 use super::*;
 use crate::support::Foreground;
@@ -28,6 +29,12 @@ cases! {
     ui_ed_001_dock_graphemes => ("UI-ED-001", "dock-graphemes", dock_graphemes);
     ui_ed_001_dock_ascii_compact => ("UI-ED-001", "dock-graphemes-ascii-compact", dock_graphemes_ascii_compact);
     ui_ed_002_recipients_delivery => ("UI-ED-002", "recipients-delivery-modes", recipients_delivery);
+    ui_ed_002_live_pty_steer_interrupt => (
+        "UI-ED-002",
+        "live-pty-steer-interrupt",
+        live_pty_steer_interrupt
+    );
+    ui_ed_003_slash_rigor_direct => ("UI-ED-003", "slash-rigor-direct", slash_rigor_direct);
     ui_ed_004_paste_images => ("UI-ED-004", "paste-sanitize-images", paste_images);
     ui_ed_005_history_recall => ("UI-ED-005", "history-recall-restart", history_recall_restart);
     ui_ed_007_selection_copy => ("UI-ED-007", "selection-copy", selection_copy);
@@ -434,6 +441,249 @@ fn recipients_delivery() {
         &mut tui,
         |fixture| mail_count(fixture, "hello crew") == 1,
     );
+    tui.key(b"\x03");
+    tui.assert_restored();
+    drop(tui);
+    fixture.stop();
+}
+
+fn live_pty_steer_interrupt() {
+    let mut fixture = Fixture::configured(
+        |root, _| {
+            providers::install_interactive_pty_provider(root);
+        },
+        |_, _| {},
+    );
+    let root = fixture.state.parent().unwrap().to_path_buf();
+    let events_log = root.join("pty-events.log");
+    let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
+    tui.wait_text("ctrl k");
+    tui.assert_active();
+
+    // Wake the orchestrator so interactive-pty.py is running on a live PTY.
+    focus_composer(&mut tui);
+    tui.key("wake live orchestrator".as_bytes());
+    send_composed(&fixture, &mut tui, "wake live orchestrator");
+    wait_durable(
+        "interactive PTY provider received initial turn prompt",
+        &fixture,
+        &mut tui,
+        |fixture| {
+            fixture.provider_started()
+                && std::fs::read_to_string(&events_log)
+                    .map(|body| body.contains("wake live orchestrator"))
+                    .unwrap_or(false)
+        },
+    );
+
+    // Steer the live running PTY turn via the recipient picker.
+    return_to_dock(&mut tui);
+    focus_composer(&mut tui);
+    tui.key(b"@");
+    tui.wait_text("message recipient");
+    tui.key(b"orchestrator");
+    tui.key(helpers::ENTER);
+    tui.wait_for(
+        "recipient picker closed after selecting orchestrator",
+        |display| display.find("message recipient").is_none(),
+    );
+    tui.key(b"live steer payload");
+    tui.key(CTRL_T);
+    tui.wait_text("To: orchestrator · steer");
+    tui.key(CTRL_ENTER);
+    wait_durable(
+        "live steer payload delivered to running PTY and marked steered",
+        &fixture,
+        &mut tui,
+        |fixture| {
+            let logged = std::fs::read_to_string(&events_log)
+                .map(|body| body.contains("live steer payload"))
+                .unwrap_or(false);
+            logged && steered_mail_count(fixture, "live steer payload") == 1
+        },
+    );
+
+    // Interrupt and steer the live running PTY turn; ESC precedes the steered text.
+    return_to_dock(&mut tui);
+    focus_composer(&mut tui);
+    tui.key(helpers::CTRL_R);
+    tui.wait_text("message recipient");
+    tui.key(b"orchestrator");
+    tui.key(helpers::ENTER);
+    tui.wait_for("recipient picker closed for interrupt", |display| {
+        display.find("message recipient").is_none()
+    });
+    tui.key(b"live interrupt payload");
+    // Session delivery mode is still Steer; one Ctrl+T advances to Interrupt.
+    tui.key(CTRL_T);
+    tui.wait_text("To: orchestrator · interrupt");
+    tui.key(CTRL_ENTER);
+    wait_durable(
+        "live interrupt ESC + payload delivered to running PTY and marked steered",
+        &fixture,
+        &mut tui,
+        |fixture| {
+            let logged = std::fs::read_to_string(&events_log)
+                .map(|body| body.contains("KEY:ESC") && body.contains("live interrupt payload"))
+                .unwrap_or(false);
+            logged && steered_mail_count(fixture, "live interrupt payload") == 1
+        },
+    );
+
+    // Signal the interactive PTY provider to exit cleanly before teardown.
+    std::fs::write(root.join("pty-exit"), "stop").unwrap();
+    tui.key(b"\x03");
+    tui.assert_restored();
+    drop(tui);
+    fixture.stop();
+}
+
+fn steered_mail_count(fixture: &Fixture, text: &str) -> usize {
+    let db = fixture.db();
+    let content = antislop::lean::content::Content::new(&fixture.state.join("core.db"));
+    let mut statement = db
+        .prepare("SELECT text FROM mail WHERE conversation_id=?1 AND delivered_turn IS NOT NULL")
+        .unwrap();
+    statement
+        .query_map([&fixture.conversation], |row| content.sql_text(row, 0))
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|mail| mail == text)
+        .count()
+}
+
+// ---------------------------------------------------------------------------
+// UI-ED-003: Slash Commands & Rigor / Direct Execution Selection
+
+fn latest_team_selected(fixture: &Fixture) -> Option<String> {
+    let db = fixture.db();
+    let payload: String = db
+        .query_row(
+            "SELECT payload FROM events WHERE conversation_id=?1 AND kind='team_selected' ORDER BY seq DESC LIMIT 1",
+            [&fixture.conversation],
+            |row| row.get(0),
+        )
+        .ok()?;
+    let value: serde_json::Value = serde_json::from_str(&payload).ok()?;
+    value["team"].as_str().map(str::to_owned)
+}
+
+fn task_exists(fixture: &Fixture, task_id: &str) -> bool {
+    let db = fixture.db();
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE conversation_id=?1 AND json_extract(spec, '$.id')=?2",
+            rusqlite::params![&fixture.conversation, task_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    count > 0
+}
+
+fn slash_rigor_direct() {
+    let mut fixture = Fixture::new(|store, conversation| {
+        store
+            .append_event(
+                conversation,
+                None,
+                None,
+                "team_selected",
+                &json!({
+                    "team": "security-fix",
+                    "origin": "planner",
+                    "reason": "touches auth boundary"
+                }),
+            )
+            .unwrap();
+    });
+    let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
+    tui.wait_text("ctrl k");
+    tui.assert_active();
+
+    // Focus composer and verify unmatched /nonexistent-command inserts literal text on Enter.
+    focus_composer(&mut tui);
+    tui.key(b"/");
+    tui.wait_text("slash commands (/)");
+    tui.key(b"nonexistent-command");
+    tui.wait_text("Nothing matches the query.");
+    tui.key(helpers::ENTER);
+    tui.wait_for("unmatched slash query inserted literally", |display| {
+        display.find("slash commands (/)").is_none()
+            && composer_line(display).contains("/nonexistent-command")
+    });
+    // Clear the literal draft before opening the slash picker again.
+    tui.key(b"\x15"); // Ctrl+U
+    tui.wait_for("literal slash draft cleared", |display| {
+        display.find("/nonexistent-command").is_none()
+    });
+
+    // Substring filter in `/` picker narrows to `/rigor`, which opens the rigor picker
+    // with the orchestrator recommendation banner visible.
+    tui.key(b"/");
+    tui.wait_text("slash commands (/)");
+    tui.key(b"rig");
+    tui.wait_for("slash picker filtered to /rigor", |display| {
+        display.find("/rigor").is_some() && display.find("/direct").is_none()
+    });
+    tui.key(helpers::ENTER);
+    tui.wait_text("Recommended rigor");
+    tui.wait_text("Orchestrator recommends: security-fix");
+    tui.wait_text("Reason: touches auth boundary");
+
+    // Select the first rigor (`small-change`) from the `/rigor` picker.
+    tui.key(b"small-change");
+    tui.key(helpers::ENTER);
+    wait_durable(
+        "small-change persisted via /rigor",
+        &fixture,
+        &mut tui,
+        |fixture| latest_team_selected(fixture).as_deref() == Some("small-change"),
+    );
+    // Clear the transient status notice so the composer header shows the active rigor.
+    tui.key(RIGHT);
+    tui.wait_text("To: orchestrator · queue · small-change");
+
+    // Cycle and select the remaining 7 rigors via Ctrl+M (all 8 rigors covered).
+    for rigor in [
+        "feature",
+        "refactoring",
+        "security-fix",
+        "code-review",
+        "no-quality-gates",
+        "research",
+        "document",
+    ] {
+        tui.key(helpers::CTRL_M);
+        tui.wait_text("workflow rigor");
+        tui.key(rigor.as_bytes());
+        tui.key(helpers::ENTER);
+        wait_durable(
+            &format!("{rigor} persisted via Ctrl+M"),
+            &fixture,
+            &mut tui,
+            |fixture| latest_team_selected(fixture).as_deref() == Some(rigor),
+        );
+        tui.key(RIGHT);
+        tui.wait_text(&format!("To: orchestrator · queue · {rigor}"));
+    }
+
+    // Select `/direct` from `/` picker, verify `Direct execution · document` header,
+    // and submit a direct request.
+    tui.key(b"/");
+    tui.wait_text("slash commands (/)");
+    tui.key(b"direct");
+    tui.wait_text("/direct");
+    tui.key(helpers::ENTER);
+    tui.key(b"patch readme");
+    tui.wait_text("Direct execution · document");
+    tui.key(CTRL_ENTER);
+    wait_durable(
+        "direct execution created durable direct-1 task",
+        &fixture,
+        &mut tui,
+        |fixture| task_exists(fixture, "direct-1") && fixture.sent_count("patch readme") == 1,
+    );
+
     tui.key(b"\x03");
     tui.assert_restored();
     drop(tui);

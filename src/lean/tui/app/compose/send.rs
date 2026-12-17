@@ -223,6 +223,7 @@ pub(super) fn addressed_deliveries(
     if recipients.is_empty() {
         return Err("no valid recipients for broadcast in current plan".into());
     }
+    let single = recipients.len() == 1;
     recipients
         .into_iter()
         .map(|recipient| {
@@ -253,7 +254,7 @@ pub(super) fn addressed_deliveries(
                 conversation: conversation.into(),
                 plan: view.plan.clone(),
                 recipient: address,
-                operation_id: format!("{operation}:{recipient}"),
+                operation_id: recipient_operation_id(operation, &recipient, single),
                 expected_round: round,
                 expected_run: None,
                 delivery,
@@ -261,6 +262,19 @@ pub(super) fn addressed_deliveries(
             })
         })
         .collect()
+}
+
+fn recipient_operation_id(operation: &str, recipient: &str, single: bool) -> String {
+    if single {
+        return operation.to_owned();
+    }
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(format!("{operation}:{recipient}").as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    uuid::Uuid::from_bytes(bytes).to_string()
 }
 
 pub(super) fn send_addressed_deliveries(

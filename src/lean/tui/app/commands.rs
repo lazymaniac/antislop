@@ -49,7 +49,8 @@ impl App {
         let trimmed = self.input.text.trim().to_owned();
         if trimmed.is_empty() {
             self.input = InputBuffer::with_text("/direct ");
-            self.set_focus(Focus::Chat);
+            self.navigation.focus = NavigationFocus::Composer;
+            self.navigation.background_focus = Focus::Chat;
             self.notice = Some("Enter a command after /direct and press Enter".into());
         } else if trimmed.starts_with("/direct") {
             self.submit();

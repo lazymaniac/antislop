@@ -306,7 +306,7 @@ impl Relay {
         self.controls.lock().unwrap().drop = Some(selector);
     }
 
-    fn refuse_next(&self, selector: Selector, message: &str) {
+    pub(crate) fn refuse_next(&self, selector: Selector, message: &str) {
         self.assert_endpoint();
         self.controls.lock().unwrap().refuse = Some((selector, message.to_owned()));
     }

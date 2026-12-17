@@ -97,6 +97,10 @@ impl App {
             {
                 self.picker = Some(Picker::new(Kind::Recipients));
             } else if key.modifiers.contains(KeyModifiers::CONTROL)
+                && key.code == KeyCode::Char('m')
+            {
+                self.run_workflow(Command::OpenRigorPicker);
+            } else if key.modifiers.contains(KeyModifiers::CONTROL)
                 && key.code == KeyCode::Char('t')
             {
                 use crate::lean::store::Delivery;

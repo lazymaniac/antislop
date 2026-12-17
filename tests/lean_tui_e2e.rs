@@ -2,6 +2,8 @@
 
 mod common;
 
+#[path = "lean_tui_e2e/decision_queue.rs"]
+mod decision_queue;
 #[path = "lean_tui_e2e/delivery_faults.rs"]
 mod delivery_faults;
 #[path = "lean_tui_e2e/faults.rs"]
