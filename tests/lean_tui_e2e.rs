@@ -4,6 +4,8 @@ mod common;
 
 #[path = "lean_tui_e2e/canvas.rs"]
 mod canvas;
+#[path = "lean_tui_e2e/config.rs"]
+mod config;
 #[path = "lean_tui_e2e/decision_queue.rs"]
 mod decision_queue;
 #[path = "lean_tui_e2e/delivery_faults.rs"]
@@ -18,6 +20,8 @@ mod flow;
 mod harness;
 #[path = "lean_tui_e2e/modals.rs"]
 mod modals;
+#[path = "lean_tui_e2e/pickers.rs"]
+mod pickers;
 #[path = "lean_tui_e2e/plan.rs"]
 mod plan;
 #[path = "lean_tui_e2e/recovery.rs"]
