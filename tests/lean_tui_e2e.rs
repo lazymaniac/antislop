@@ -10,5 +10,7 @@ mod faults;
 mod harness;
 #[path = "lean_tui_e2e/modals.rs"]
 mod modals;
+#[path = "lean_tui_e2e/recovery.rs"]
+mod recovery;
 #[path = "lean_tui_e2e/support/mod.rs"]
 mod support;

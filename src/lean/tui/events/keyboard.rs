@@ -560,6 +560,8 @@ impl App {
     fn is_editing(&self) -> bool {
         self.interview_visible()
             || self.input_owner(InputKind::Key) == InputOwner::Decision
+            || self.unblock.is_some()
+            || self.recovery_consent.is_some()
             || self.graph_filters.is_some()
             || self.editor.is_some()
             || self.flow_editor.is_some()
