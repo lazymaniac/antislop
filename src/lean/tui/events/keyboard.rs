@@ -231,13 +231,21 @@ impl App {
                     .filter(|details| details.key != "conversation")
                     .map(|details| details.composer_recipient(&details.key)),
             };
+            let mut unpinned = false;
             self.navigation.update_presentation(|presentation| {
                 let pin =
                     current.filter(|role| presentation.terminal_owner.as_deref() != Some(role));
+                unpinned = pin.is_none();
                 presentation.terminal_owner = pin;
                 presentation.pinned = presentation.terminal_owner.is_some();
                 presentation.native_input = false;
             });
+            if unpinned {
+                for presentation in self.navigation.presentations.values_mut() {
+                    presentation.terminal_owner = None;
+                    presentation.pinned = false;
+                }
+            }
             self.fetch_workbench_sessions();
             return true;
         }
@@ -315,7 +323,11 @@ impl App {
                 return true;
             }
         }
-        if key.code == KeyCode::Tab || key.code == KeyCode::BackTab {
+        if (key.code == KeyCode::Tab || key.code == KeyCode::BackTab)
+            && !(self.navigation.presentation().tab == WorkbenchTab::Diff
+                && self.diff.is_some()
+                && self.navigation.focus == NavigationFocus::WorkbenchContent)
+        {
             let backwards = key.code == KeyCode::BackTab;
             let content_focus = if self.navigation.presentation().tab == WorkbenchTab::Pty {
                 NavigationFocus::WorkbenchTerminal

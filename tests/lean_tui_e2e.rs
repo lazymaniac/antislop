@@ -6,6 +6,8 @@ mod common;
 mod decision_queue;
 #[path = "lean_tui_e2e/delivery_faults.rs"]
 mod delivery_faults;
+#[path = "lean_tui_e2e/diff.rs"]
+mod diff;
 #[path = "lean_tui_e2e/faults.rs"]
 mod faults;
 #[path = "lean_tui_e2e/harness.rs"]
@@ -16,3 +18,5 @@ mod modals;
 mod recovery;
 #[path = "lean_tui_e2e/support/mod.rs"]
 mod support;
+#[path = "lean_tui_e2e/workbench.rs"]
+mod workbench;
