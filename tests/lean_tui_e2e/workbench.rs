@@ -769,7 +769,7 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(CTRL_T);
     tui.wait_text("2 PTY");
     tui.key(b"2");
-    tui.wait_text("PTY-READY");
+    tui.wait_text("TERMINAL FOLLOWS");
 
     // Press `t` to focus live PTY native input.
     tui.key(b"t");
@@ -779,6 +779,11 @@ fn live_pty_key_isolation_pin_and_zoom() {
         cursor_visible,
         "hardware cursor should be visible while native PTY is focused"
     );
+    // The provider's one-shot PTY-READY banner can be scrolled out of the
+    // pane by the long "start pty" turn prompt paste, so prove the live PTY
+    // handle with a fresh paste echo instead (same pattern as modals.rs).
+    tui.paste("pty-live-marker");
+    tui.wait_text("PASTE:pty-live-marker");
 
     // Every key (normal chars, Esc, Ctrl+C, F5, F6, Ctrl+P, Ctrl+X, bracketed paste)
     // must be forwarded exclusively to the CLI — never intercepted by TUI shortcuts.
@@ -1265,11 +1270,16 @@ fn native_input_rejected_recovery_and_retry() {
     tui.key(CTRL_T);
     tui.wait_text("2 PTY");
     tui.key(b"2");
-    tui.wait_text("PTY-READY");
+    tui.wait_text("TERMINAL FOLLOWS");
 
     // Focus live PTY (`t`).
     tui.key(b"t");
     settle(&mut tui);
+    // The startup PTY-READY banner can be buried by the "start pty" turn
+    // prompt paste, so sync on a fresh paste echo that proves the session's
+    // PTY handle is live before killing it.
+    tui.paste("recovery-probe");
+    tui.wait_text("PASTE:recovery-probe");
 
     // Terminate the provider process via sentinel so the daemon rejects incoming PTY input.
     std::fs::write(root_dir.borrow().join("pty-exit"), "1").unwrap();

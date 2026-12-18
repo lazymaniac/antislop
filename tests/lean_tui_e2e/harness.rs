@@ -370,6 +370,85 @@ mod shell;
 #[path = "editor.rs"]
 mod editor;
 
+/// Aggregated `REGISTERED_IDS` emitted by `support::cases!` from every E2E
+/// module. This is the single place the coverage ledger is reconciled.
+fn all_registered_ids() -> Vec<&'static str> {
+    let mut ids = Vec::new();
+    for module_ids in [
+        shell::REGISTERED_IDS,
+        editor::REGISTERED_IDS,
+        super::canvas::REGISTERED_IDS,
+        super::workbench::REGISTERED_IDS,
+        super::diff::REGISTERED_IDS,
+        super::decision_queue::REGISTERED_IDS,
+        super::plan::REGISTERED_IDS,
+        super::flow::REGISTERED_IDS,
+        super::recovery::REGISTERED_IDS,
+        super::pickers::REGISTERED_IDS,
+        super::config::REGISTERED_IDS,
+        super::modals::REGISTERED_IDS,
+        super::faults::REGISTERED_IDS,
+        super::delivery_faults::REGISTERED_IDS,
+    ] {
+        ids.extend(module_ids.iter().copied());
+    }
+    ids
+}
+
+/// The 12 valid surface prefixes for registered E2E case IDs.
+const VALID_SURFACE_PREFIXES: [&str; 12] = [
+    "UI-SH-", "UI-CV-", "UI-WB-", "UI-DF-", "UI-ED-", "UI-DQ-", "UI-PL-", "UI-FL-", "UI-RC-",
+    "UI-PK-", "UI-CF-", "UI-MO-",
+];
+
+#[test]
+fn all_original_cases_registered() {
+    let registered = all_registered_ids();
+
+    // Every frozen baseline case must have at least one compiled executable
+    // test in the aggregated ledger.
+    let frozen: Vec<&str> = ORIGINAL.lines().collect();
+    let missing: Vec<&&str> = frozen
+        .iter()
+        .filter(|id| !registered.contains(id))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "baseline cases without a registered E2E test: {missing:?}"
+    );
+
+    // Every registered `UI-*` ID must use one of the 12 valid surface
+    // prefixes (non-`UI-` identities such as harness contract cases are
+    // outside the surface ledger).
+    let invalid_prefixes: Vec<&&str> = registered
+        .iter()
+        .filter(|id| {
+            id.starts_with("UI-")
+                && !VALID_SURFACE_PREFIXES
+                    .iter()
+                    .any(|prefix| id.starts_with(prefix))
+        })
+        .collect();
+    assert!(
+        invalid_prefixes.is_empty(),
+        "registered IDs with invalid surface prefixes: {invalid_prefixes:?}"
+    );
+
+    // The frozen ledger itself must stay untouched: 70 unique baseline IDs,
+    // reconciled by `original_case_contract` against the case document.
+    assert_eq!(
+        frozen.len(),
+        70,
+        "original-cases.txt must stay frozen at 70 IDs"
+    );
+    let unique: std::collections::BTreeSet<&&str> = frozen.iter().collect();
+    assert_eq!(
+        unique.len(),
+        70,
+        "original-cases.txt must not contain duplicates"
+    );
+}
+
 #[test]
 fn original_case_contract() {
     let source = include_str!("../../docs/ui-e2e-test-cases.md");
