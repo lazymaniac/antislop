@@ -17,15 +17,13 @@ pub(super) fn brand(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) -> 
     if area.is_empty() {
         return None;
     }
+    let active_project = app.projects.get(app.active_project);
+    let project = view::clean_line(active_project.map_or(app.project.as_str(), |p| &p.name));
     let branch = app
         .view
         .session_branch
         .as_deref()
-        .or_else(|| {
-            app.projects
-                .get(app.active_project)
-                .and_then(|project| project.branch.as_deref())
-        })
+        .or_else(|| active_project.and_then(|project| project.branch.as_deref()))
         .map(|branch| theme.clean(branch))
         .unwrap_or_else(|| theme.chrome("—"));
     let state = if app.view.paused {
@@ -57,17 +55,33 @@ pub(super) fn brand(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) -> 
         Rect::new(area.right() - width, area.y, width, 1)
     });
     let left_width = right.map_or(area.width, |right| right.x.saturating_sub(area.x + 2));
-    let spans = vec![
+    let available = usize::from(left_width.saturating_sub(12));
+    // Reserve room for both identities when possible, while short names leave
+    // all remaining space for the other label.
+    let project_width = if available >= 4 {
+        available - 2 - branch.width().min((available - 2) / 2)
+    } else {
+        available
+    };
+    let project = theme.fit(&project, project_width);
+    let branch_width = if project.is_empty() {
+        available
+    } else {
+        available.saturating_sub(project.width() + 2)
+    };
+    let mut spans = vec![
         Span::styled("> ", theme.accent()),
         Span::styled("antislop", theme.text()),
-        Span::styled(
-            format!(
-                "  {}",
-                theme.fit(&branch, usize::from(left_width.saturating_sub(12)))
-            ),
-            theme.dim(),
-        ),
     ];
+    if !project.is_empty() {
+        spans.push(Span::styled(format!("  {project}"), theme.text()));
+    }
+    if branch_width > 0 {
+        spans.push(Span::styled(
+            format!("  {}", theme.fit(&branch, branch_width)),
+            theme.dim(),
+        ));
+    }
     frame.render_widget(
         Paragraph::new(Line::from(spans)),
         Rect::new(area.x, area.y, left_width, 1),

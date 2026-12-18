@@ -167,7 +167,7 @@ fn branch_and_clock() {
     tui.wait_for("project branch and unioned 00:10 clock in header", |d| {
         let text = d.text();
         let first_line = text.lines().next().unwrap_or("");
-        first_line.contains("antislop  main")
+        first_line.contains("antislop  p  main")
             && first_line.contains("00:10")
             && !first_line.contains("00:20")
     });
@@ -212,7 +212,7 @@ fn non_git_fallback() {
         |_, _| {},
     );
     let mut tui = fixture.foreground(80, 24, Keyboard::Enhanced);
-    tui.wait_text("antislop  —");
+    tui.wait_text("antislop  p  —");
     tui.key(b"q");
     tui.assert_restored();
     drop(tui);
@@ -220,7 +220,7 @@ fn non_git_fallback() {
     let mut ascii_tui = fixture.foreground_with(80, 24, Keyboard::Enhanced, |cmd| {
         cmd.env("ANTISLOP_ASCII", "1");
     });
-    ascii_tui.wait_text("antislop  -");
+    ascii_tui.wait_text("antislop  p  -");
     helpers::quit(ascii_tui, &mut fixture);
 }
 
@@ -238,7 +238,7 @@ fn unicode_branch_clip() {
     tui.wait_for("clipped unicode branch with right status", |d| {
         let text = d.text();
         let first_line = text.lines().next().unwrap_or("");
-        first_line.contains("antislop  feature/") && first_line.contains("00:00")
+        first_line.contains("antislop  p  featur") && first_line.contains("00:00")
     });
     helpers::quit(tui, &mut fixture);
 }

@@ -8109,6 +8109,7 @@ fn drawn_header_prefers_projected_session_branch_to_active_project_branch() {
         app.client.clone(),
     );
     assert_eq!(project.branch.as_deref(), Some("feature/repo-branch"));
+    let project_name = project.name.clone();
     app.projects.push(project);
     app.view.apply(&json!({
         "seq": 1,
@@ -8126,7 +8127,9 @@ fn drawn_header_prefers_projected_session_branch_to_active_project_branch() {
     };
     let projected = draw_identity(&mut app);
     assert!(
-        projected.contains("> antislop  feature/session-start"),
+        projected.contains(&format!(
+            "> antislop  {project_name}  feature/session-start"
+        )),
         "{projected}"
     );
     assert!(!projected.contains("feature/repo-branch"), "{projected}");
@@ -8134,7 +8137,7 @@ fn drawn_header_prefers_projected_session_branch_to_active_project_branch() {
     app.view.session_branch = None;
     let fallback = draw_identity(&mut app);
     assert!(
-        fallback.contains("> antislop  feature/repo-branch"),
+        fallback.contains(&format!("> antislop  {project_name}  feature/repo-branch")),
         "{fallback}"
     );
     assert!(!fallback.contains("feature/session-start"), "{fallback}");

@@ -148,6 +148,13 @@ fn switching_projects_keeps_each_ones_conversation_draft_and_daemon() {
     assert_eq!(app.project, "beta");
     assert_ne!(app.conversation, conversation_a);
     assert_eq!(app.input.text, "", "beta starts with an empty draft");
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let identity: String = (0..buffer.area.width)
+        .map(|x| buffer[(x, 1)].symbol())
+        .collect();
+    assert!(identity.contains("> antislop  beta  main"), "{identity:?}");
 
     // Messages go to the daemon of the project on screen.
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
@@ -177,13 +184,12 @@ fn switching_projects_keeps_each_ones_conversation_draft_and_daemon() {
     assert_eq!(app.project, "alpha");
     assert_eq!(app.conversation, conversation_a);
     assert_eq!(app.input.text, "draft in alpha");
-    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();
     let identity: String = (0..buffer.area.width)
         .map(|x| buffer[(x, 1)].symbol())
         .collect();
-    assert!(identity.contains("> antislop  main"), "{identity:?}");
+    assert!(identity.contains("> antislop  alpha  main"), "{identity:?}");
 
     // The conversation picker lists beta's session from its daemon.
     let beta_id = beta_conversations[0]["id"].as_str().unwrap();

@@ -56,8 +56,8 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   2. Run two parallel task agents simultaneously for 10 seconds, then leave the session idle for 10 seconds.
   3. Switch to another session (`Ctrl+O`) and switch back, or restart the TUI and reopen the session.
 - **Expected Design Results:**
-  1. Left header displays `> antislop <branch>` (falling back to cached project branch before session branch exists, or `—` / `-` in ASCII if unavailable).
-  2. Long branch names clip cleanly on grapheme boundaries before colliding with the right-hand status/clock area.
+  1. Left header displays `> antislop <project> <branch>` (falling back to cached project branch before session branch exists, or `—` / `-` in ASCII if unavailable).
+  2. Long project and branch names clip cleanly on grapheme boundaries before colliding with the right-hand status/clock area.
   3. Right header displays `<status> · MM:SS` (`ready`, `running`, or `paused`; switches to `H:MM:SS` once total reaches 1 hour).
   4. The session clock **unions overlapping agent intervals**: 2 concurrent agents running for 10s count as `00:10` (not `00:20`), and idle gaps do not increment the clock.
   5. Reopening or switching back to the session restores the exact accumulated work time from the event log.

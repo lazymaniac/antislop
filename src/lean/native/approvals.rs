@@ -248,16 +248,21 @@ fn agy_tool(lines: &[&str], first: usize, numbered: Numbered) -> Option<Approval
 /// `*_live` fixtures come from Gemini CLI 0.67.0 run through the runtime
 /// against a local fake model API.
 fn gemini(lines: &[&str]) -> Option<Approval> {
-    let rows: Vec<String> = lines
+    // Work inside the current confirmation box. The terminal may also contain
+    // earlier confirmations, and a nested box can contain a command or diff.
+    let bottom = lines.iter().rposition(|line| {
+        let line = line.trim();
+        line.starts_with('╰') && line.ends_with('╯')
+    })?;
+    if lines.len() - bottom - 1 > 3 {
+        return None;
+    }
+    let mut rows: Vec<&str> = lines[..bottom]
         .iter()
-        .map(|line| {
-            line.trim()
-                .trim_start_matches('│')
-                .trim_end_matches('│')
-                .trim()
-                .to_owned()
-        })
+        .rev()
+        .map_while(|line| Some(line.trim().strip_prefix('│')?.strip_suffix('│')?.trim()))
         .collect();
+    rows.reverse();
     let numbered = |row: &str| -> Option<(bool, u32, String)> {
         let (cursor, rest) = match row.strip_prefix('●') {
             Some(rest) => (true, rest.trim_start()),
@@ -270,80 +275,44 @@ fn gemini(lines: &[&str]) -> Option<Approval> {
         let text = rest[digits..].strip_prefix(". ")?;
         Some((cursor, rest[..digits].parse().ok()?, text.trim().to_owned()))
     };
-    let last = rows.iter().rposition(|row| numbered(row).is_some())?;
-    // Only the box's bottom border and a short footer may follow.
-    if rows[last + 1..]
-        .iter()
-        .filter(|row| !row.is_empty() && !row.starts_with('╰'))
-        .count()
-        > 3
-    {
-        return None;
-    }
+    let last = rows.iter().rposition(|row| !row.is_empty())?;
+    numbered(rows[last])?;
     let mut first = last;
-    while first > 0 && numbered(&rows[first - 1]).is_some() {
+    while first > 0 && numbered(rows[first - 1]).is_some() {
         first -= 1;
     }
     let entries: Vec<(bool, u32, String)> = (first..=last)
-        .filter_map(|index| numbered(&rows[index]))
+        .filter_map(|index| numbered(rows[index]))
         .collect();
     let sequential = entries
         .iter()
         .enumerate()
         .all(|(index, (_, number, _))| *number as usize == index + 1);
     let cursor = entries.iter().position(|(marked, _, _)| *marked)?;
-    if entries.len() < 2 || !sequential {
-        return None;
-    }
-    // The trust question is followed by a paragraph before its choices.
-    let trust_at = rows[..first]
-        .iter()
-        .rposition(|row| row == "Do you trust the files in this folder?");
-    let trust = trust_at.is_some();
-    let question_at = match trust_at {
-        Some(at) => at,
-        None => rows[..first].iter().rposition(|row| !row.is_empty())?,
-    };
-    let question = rows[question_at].as_str();
-    // A tool confirmation always ends with the refusal ("No, suggest changes (esc)").
-    if !trust
-        && !entries
-            .last()?
-            .2
-            .to_ascii_lowercase()
-            .starts_with("no, suggest changes")
+    if entries.len() < 2
+        || !sequential
+        || entries.iter().filter(|(marked, _, _)| *marked).count() != 1
     {
         return None;
     }
-    let mcp = question
-        .strip_prefix("Allow execution of MCP tool ")
-        .and_then(|rest| rest.split_once(" from server \""))
-        .map(|(_, server)| server.trim_end_matches("\"?").to_owned());
-    if mcp.is_none()
-        && !trust
-        && !(question.starts_with("Allow execution of [")
-            || question == "Do you want to proceed?"
-            || question == "Apply this change?")
+    let (kind, server) = if entries.first()?.2.starts_with("Trust folder (")
+        && entries.last()?.2 == "Don't trust"
+        && rows[..first].contains(&"Do you trust the files in this folder?")
     {
-        return None;
-    }
-    let kind = if mcp.is_some() {
-        Kind::Mcp
-    } else if trust {
-        Kind::Trust
-    } else if question.starts_with("Allow execution of [Shell]") {
-        Kind::Command
+        (Kind::Trust, None)
     } else {
-        Kind::Other
+        // All tool confirmations have the same one-time and refusal choices.
+        if entries.first()?.2 != "Allow once"
+            || !entries.last()?.2.starts_with("No, suggest changes")
+        {
+            return None;
+        }
+        gemini_tool(&rows[..first])?
     };
-    let from = rows[..question_at]
+    let summary = rows[..first]
         .iter()
-        .rposition(|row| row.starts_with('╭'))
-        .map_or(0, |at| at + 1);
-    let summary = rows[from..=question_at]
-        .iter()
+        .copied()
         .filter(|row| !row.is_empty())
-        .cloned()
         .collect::<Vec<_>>()
         .join("\n");
     let choices = entries
@@ -351,10 +320,55 @@ fn gemini(lines: &[&str]) -> Option<Approval> {
         .enumerate()
         .map(|(position, (_, number, label))| choice(number, label, navigate(cursor, position)))
         .collect();
-    finish(kind, summary, choices).map(|approval| Approval {
-        server: mcp,
-        ..approval
-    })
+    finish(kind, summary, choices).map(|approval| Approval { server, ..approval })
+}
+
+fn gemini_tool(rows: &[&str]) -> Option<(Kind, Option<String>)> {
+    let question_at = rows.iter().rposition(|row| {
+        row.starts_with("Allow execution of ")
+            || row.starts_with("To run [")
+            || matches!(*row, "Do you want to proceed?" | "Apply this change?")
+    })?;
+    // Long MCP tool names wrap, shell redirections add a warning after the
+    // question, and sandbox expansion lists requested access after its question.
+    let question = rows[question_at..]
+        .iter()
+        .copied()
+        .filter(|row| !row.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some(rest) = question.strip_prefix("Allow execution of MCP tool \"") {
+        let (_, server) = rest.split_once("\" from server \"")?;
+        let server = server.strip_suffix("\"?")?;
+        return Some((Kind::Mcp, Some(server.to_owned())));
+    }
+    if let Some(rest) = question.strip_prefix("Allow execution of [") {
+        let (tool, tail) = rest.split_once("]?")?;
+        if tail.is_empty() || tail.starts_with(" Redirection detected.") {
+            return Some((
+                if tool == "Shell" {
+                    Kind::Command
+                } else {
+                    Kind::Other
+                },
+                None,
+            ));
+        }
+    }
+    if let Some(rest) = question.strip_prefix("To run [") {
+        let (_, access) = rest.split_once("], allow access to the following?")?;
+        if [" • Network:", " • Read:", " • Write:"]
+            .iter()
+            .any(|prefix| access.starts_with(prefix))
+        {
+            return Some((Kind::Other, None));
+        }
+    }
+    matches!(
+        question.as_str(),
+        "Do you want to proceed?" | "Apply this change?"
+    )
+    .then_some((Kind::Other, None))
 }
 
 fn codex(lines: &[&str]) -> Option<Approval> {
@@ -859,6 +873,54 @@ mod tests {
         assert_eq!(trust.choices[2].keys, [Key::Down, Key::Down, Key::Enter]);
         // Prose that quotes the question is not a dialog.
         assert!(detect(ProviderKind::Gemini, "Allow execution of [Shell]?\nok").is_none());
+    }
+
+    #[test]
+    fn gemini_tool_confirmations_with_extra_rows() {
+        let redirected = fixture(include_str!(
+            "../../../tests/fixtures/approvals/gemini/shell_redirection_074_live.txt"
+        ));
+        let shell = detect(ProviderKind::Gemini, redirected).unwrap();
+        assert_eq!(shell.kind, Kind::Command);
+        assert!(shell.summary.contains("Redirection detected."));
+        assert!(shell.summary.contains("echo probe > probe.txt"));
+        assert_eq!(shell.choices[0].keys, [Key::Enter]);
+
+        // The sandbox and wrapped MCP layouts follow 0.74.0's ToolConfirmationMessage.
+        let sandbox = fixture(GEMINI_LIVE).replace(
+            "│ Allow execution of [Shell]?",
+            "│ To run [Shell], allow access to the following? │\n│ • Network: All Urls │\n│ • Write: /tmp/probe │\n│ • Read: /tmp/input",
+        );
+        let expansion = detect(ProviderKind::Gemini, &sandbox).unwrap();
+        assert_eq!(expansion.kind, Kind::Other);
+        assert!(expansion.summary.contains("• Write: /tmp/probe"));
+        assert!(expansion.summary.contains("touch /tmp/gem-probe.txt"));
+        assert_eq!(expansion.choices[2].decision, Decision::Deny);
+
+        let wrapped_mcp = fixture(GEMINI_MCP_LIVE)
+            .replace("from server \"probe\"?", "from server │\n│ \"probe\"?");
+        let mcp = detect(ProviderKind::Gemini, &wrapped_mcp).unwrap();
+        assert_eq!(mcp.kind, Kind::Mcp);
+        assert_eq!(mcp.mcp_server(), Some("probe"));
+        assert_eq!(
+            mcp.choices[3].keys,
+            [Key::Down, Key::Down, Key::Down, Key::Enter]
+        );
+
+        let prior_trust = format!("{}\n{}", fixture(GEMINI_TRUST), redirected);
+        assert_eq!(
+            detect(ProviderKind::Gemini, &prior_trust).unwrap().kind,
+            Kind::Command
+        );
+        let incomplete = redirected.replace('╰', " ");
+        assert!(detect(ProviderKind::Gemini, &incomplete).is_none());
+        assert!(
+            detect(
+                ProviderKind::Gemini,
+                "Allow execution of [Shell]?\n● 1. Allow once\n2. No, suggest changes (esc)"
+            )
+            .is_none()
+        );
     }
 
     #[test]

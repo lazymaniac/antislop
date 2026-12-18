@@ -20,7 +20,7 @@ binary = "gemini"
 binary = "opencode"
 
 [providers.pi]
-command = ["omlx", "launch", "pi", "--model", "Qwen4-35B-A3B-oQ4h-mtp"]
+command = ["omlx", "launch", "pi", "--model", "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp"]
 
 [profiles.agent]
 provider = "pi"

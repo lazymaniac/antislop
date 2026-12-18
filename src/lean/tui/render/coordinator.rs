@@ -638,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn session_header_shows_branch_status_and_total_time_without_collisions() {
+    fn session_header_shows_project_branch_status_and_total_time_without_collisions() {
         for width in [40, 80, 160] {
             for ascii in [false, true] {
                 let theme = Theme::new(true, ascii);
@@ -666,7 +666,7 @@ mod tests {
                         .map(|x| terminal.backend().buffer()[(x, 1)].symbol())
                         .collect::<String>()
                 };
-                assert!(row(&terminal).contains("> antislop  main"));
+                assert!(row(&terminal).contains("> antislop  test  main"));
                 assert!(row(&terminal).contains("ready"));
                 assert!(row(&terminal).contains("01:00"));
                 app.view.session_branch = Some(format!("feat/👩‍💻é{}", "-long".repeat(80)));
@@ -677,11 +677,24 @@ mod tests {
                     .draw(|frame| app.draw_with_theme(frame, &theme))
                     .unwrap();
                 let header = row(&terminal);
-                assert!(header.contains("feat/👩‍💻"), "{width}: {header}");
-                assert!(header.contains("é"), "{width}: {header}");
+                assert!(header.contains("> antislop  test  fe"), "{width}: {header}");
+                if width >= 80 {
+                    assert!(header.contains("feat/👩‍💻"), "{width}: {header}");
+                    assert!(header.contains("é"), "{width}: {header}");
+                }
                 assert!(header.contains("paused"), "{header}");
                 assert!(header.contains("01:00"), "{header}");
                 assert!(!header.contains("Canvas") && !header.contains("/ session"));
+
+                app.projects[0].name = format!("👩‍💻é{}", "-project".repeat(80));
+                terminal
+                    .draw(|frame| app.draw_with_theme(frame, &theme))
+                    .unwrap();
+                let header = row(&terminal);
+                assert!(header.contains("> antislop  👩‍💻"), "{width}: {header}");
+                assert!(header.contains("é"), "{width}: {header}");
+                assert!(header.contains("fe"), "{width}: {header}");
+                assert!(header.contains("paused") && header.contains("01:00"));
             }
         }
     }
