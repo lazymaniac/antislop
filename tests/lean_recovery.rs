@@ -155,19 +155,7 @@ print(json.dumps({"event": "result", "result": {"conversation_id": "s", "status"
 
 fn open(dir: &Path) -> std::sync::Arc<Core> {
     let (codex, agy) = fake_clis(dir);
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
-    )
-    .replace(
-        "binary = \"agy\"",
-        &format!("binary = {:?}", agy.to_string_lossy()),
-    );
+    let text = common::fixture_config_toml(&codex, Some(&agy));
     Core::open(&dir.join("state"), Config::from_toml(&text).unwrap()).unwrap()
 }
 

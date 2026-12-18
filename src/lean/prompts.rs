@@ -976,15 +976,6 @@ R200	delivery	The report claims an unperformed check or hides check limits and r
 R260	delivery	Usage instructions omit prerequisites, behavior/migration impact, or command side effects.	Read the instructions as the recipient and check prerequisites, migrations, overwrites, and side effects are explicit.
 R263	delivery	Open issues are listed without consequences or next steps.	For each material issue, check its impact, next action, and any decision or missing input needed to proceed.
 "#,
-    // dependencies
-    r#"R138	dependencies	The change relies on library behavior the resolved version does not guarantee.	Check that the relied-on behavior is documented for the resolved version or shown by a recorded test.
-R057	dependencies	An added dependency has suspicious provenance, poor maintenance, or no upgrade path.	Verify the exact package name, publisher, maintenance activity, and patch/upgrade path.
-R221	dependencies	A dependency is added for something the project or standard library already provides.	Look for existing project or standard library mechanisms the new dependency duplicates.
-R223	dependencies	A direct, transitive, or vendored license is missing, misread, or incompatible with distribution.	Check license files and expressions (including transitive dependencies, enabled features, and copied code) against distribution terms.
-R227	dependencies	Required notices or attribution are missing from what is delivered.	Check that the delivered package carries the notices and attribution its licenses require.
-R265	dependencies	A dependency does not support the project's toolchain/platforms or needs undisclosed native build tools.	Compare compiler/platform requirements, build scripts, and system library linking with the project's toolchain and docs.
-R266	dependencies	Default features or transitive dependencies add unnecessary weight, or versions are not reproducibly pinned.	Inspect manifest features and lockfile diffs for unneeded packages/duplicates and unpinned or moving references.
-"#,
     // implementation
     r#"R022	implementation	Repetitive or semantically duplicated code remains in the diff.	Look for repeated blocks or duplicated rules/transformations in the diff that one cohesive helper would serve.
 R026	implementation	Stubs, TODOs, debug code, or hardcoded values replace or accompany the requested behavior.	Look in the diff for placeholders, leftover debugging, hardcoded values, and paths that skip the requested work.
@@ -1054,14 +1045,6 @@ R183	code_quality	An exit code of 0 hides warnings or findings.	Read the recorde
 R184	code_quality	Suppressions, lowered severity/baselines, or false-positive dismissals hide real issues without justification.	Inspect new allow/ignore annotations, analyzer config changes, and false-positive claims against the actual code.
 R186	code_quality	An issue in changed code is ignored as preexisting.	Check that findings in the code the task changed are not dismissed as preexisting.
 "#,
-    // requirements
-    r#"R001	requirements	Requirements diverge from the request, drop obligations/prescribed steps, or miss later user corrections.	Compare the requirements against the full user request, mandatory steps, and later decisions.
-R005	requirements	Ambiguities, conflicts, or material unknowns are left unclarified or unresolved.	Look for competing interpretations, conflicting obligations, or unknowns that change acceptance and verify they are resolved or marked open.
-R119	requirements	Prohibitions and negative requirements are lost.	Compare the source's prohibitions and limits with the extracted requirements.
-R192	requirements	An aggregate requirement hides unexamined parts or drops conditions, qualifiers, or scope.	Check that atomic obligations, actors, conditions, exceptions, and qualifiers are each explicitly captured.
-R320	requirements	An acceptance criterion cannot tell fulfillment from nonfulfillment.	Check that each criterion names an observable outcome and its boundary without invented numerical thresholds.
-R322	requirements	A preference, example, or suggested solution becomes mandatory.	Trace each obligation to its source and separate mandates from illustrations, preferences, and permitted options.
-"#,
     // research
     r#"R081	research	Sources or quotes are invented, misattributed, or based only on summaries/snippets.	Open cited primary sources, verify the quoted evidence exists and supports the claim, and check access limits are disclosed.
 R083	research	Outdated data or old results applied to the present.	Check the dates of the events and publications cited.
@@ -1069,15 +1052,6 @@ R084	research	Cherry-picked, low-credibility, or non-independent sources, or ign
 R326	research	Findings apply to conditions different from the research question.	Compare versions, populations, environments, and configurations in the source with the task.
 R329	research	Failing to find evidence is presented as proof of absence.	Check the search scope and terms and separate no result found from a supported absence claim.
 R330	research	Research stops before important parts of the question have evidence or named unknowns.	Check that each research question has evidence or an explicit unknown.
-"#,
-    // test_design
-    r#"R037	test_design	Negative paths, error cases, and boundary values (zero, signs, min/max) are missing.	Check that scenarios cover invalid inputs, error paths, and range boundaries the risks point to.
-R141	test_design	Equivalence classes or parameter interactions are mispartitioned, or random examples claim complete coverage.	Look for cases or input combinations the rule treats differently that no justified scenario covers.
-R144	test_design	The test strategy comes only from the planned code.	Check that expected outcomes come from the requirements and contracts, not the implementation.
-R331	test_design	A scenario lacks a clear expected outcome or omits required/forbidden side effects.	Check each scenario states initial conditions, stimulus, observable expectation, and what must or must not change.
-R332	test_design	Scenarios omit state sequences, duplicate/delayed/out-of-order events, or mid-operation failures.	Check multi-step transitions, prohibited transitions, repeated/reordered events, and partial-failure recovery.
-R334	test_design	Concurrent behavior is left to accidental scheduling.	Check that critical orderings are controlled in the scenarios rather than relying on timed delays.
-R336	test_design	The chosen test level cannot expose the risk it targets.	Check that each risk's scenario crosses the boundary where the risk lives.
 "#,
     // testing
     r#"R031	testing	Review is missing or incomplete.	Look for criteria without a test or other evidence.

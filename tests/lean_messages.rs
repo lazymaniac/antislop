@@ -68,19 +68,7 @@ def message(to, kind, text):
              print(json.dumps({{\"event\": \"result\", \"result\": {{\"conversation_id\": session, \"status\": \"SUCCESS\", \"response\": answer, \"usage\": {{}}}}}}))\n"
         ),
     );
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
-    )
-    .replace(
-        "binary = \"agy\"",
-        &format!("binary = {:?}", agy.to_string_lossy()),
-    );
+    let text = common::fixture_config_toml(&codex, Some(&agy));
     let text = replacements
         .iter()
         .fold(text, |text, (from, to)| text.replace(from, to));

@@ -123,9 +123,7 @@ fn run_scenario_with_team(
     for path in [&codex, &agy] {
         common::install_probe_cli(path, include_str!("common/options_cli.py"));
     }
-    let config = include_str!("../examples/antislop.toml")
-        .replace("binary = \"codex\"", &format!("binary = {:?}", codex))
-        .replace("binary = \"agy\"", &format!("binary = {:?}", agy))
+    let config = common::fixture_config_toml(&codex, Some(&agy))
         .replace("local_commits = true", "local_commits = false");
     let core = Core::open(
         &project.join(".antislop"),

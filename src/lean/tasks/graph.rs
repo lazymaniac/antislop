@@ -3,14 +3,11 @@ use super::*;
 pub fn work_kind_name(kind: WorkKind) -> &'static str {
     match kind {
         WorkKind::Orchestration => "orchestration",
-        WorkKind::Requirements => "requirements",
         WorkKind::Options => "options",
         WorkKind::Planning => "planning",
         WorkKind::Architecture => "architecture",
-        WorkKind::Dependencies => "dependencies",
         WorkKind::Implementation => "implementation",
         WorkKind::CodeQuality => "code_quality",
-        WorkKind::TestDesign => "test_design",
         WorkKind::Testing => "testing",
         WorkKind::SecurityPerformance => "security_performance",
         WorkKind::Research => "research",

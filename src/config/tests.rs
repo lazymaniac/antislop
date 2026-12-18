@@ -60,7 +60,7 @@ fn effort_levels_reach_the_cli() {
             let mut config = config.clone();
             let provider_config = config.providers[&ProviderKind::Codex].clone();
             config.providers.insert(provider, provider_config);
-            config.profiles.get_mut("orchestrator").unwrap().provider = provider;
+            config.profiles.get_mut("agent").unwrap().provider = provider;
             let resolved = config
                 .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
                 .unwrap();
@@ -93,26 +93,39 @@ fn the_example_routes_every_kind_to_a_worker_and_a_reviewer() {
     let orchestrator = config
         .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
         .unwrap();
-    assert_eq!(orchestrator.provider, ProviderKind::Codex);
+    assert_eq!(orchestrator.provider, ProviderKind::Agy);
+    assert_eq!(orchestrator.profile, "agent");
     assert_eq!(orchestrator.native_effort.as_deref(), Some("high"));
+    assert_eq!(config.profiles.len(), 1);
+    assert_eq!(config.providers.len(), 6);
+
+    let repo_config = Config::from_toml(include_str!("../../antislop.toml")).unwrap();
+    assert_eq!(repo_config.profiles.len(), 1);
+    assert_eq!(repo_config.providers.len(), 6);
+    assert_eq!(repo_config.orchestrator.profile, "agent");
+    assert_eq!(repo_config.profiles["agent"].provider, ProviderKind::Agy);
+    for route in repo_config.routing.values() {
+        assert_eq!(route.executor, "agent");
+        assert_eq!(route.reviewer, "agent");
+    }
 }
 
 #[test]
 fn profile_command_supports_platform_launchers_for_workers_and_reviewers() {
-    let text = include_str!("../../examples/antislop.toml")
-        .replace(
-            "[profiles.execution]\nprovider = \"agy\"",
-            "[profiles.execution]\nprovider = \"codex\"\ncommand = \"omlx launch codex\"",
+    let text = format!(
+        "{}\n\
+         [profiles.execution]\nprovider = \"codex\"\ncommand = \"omlx launch codex\"\neffort = \"high\"\n\
+         [profiles.review]\nprovider = \"codex\"\ncommand = [\"ollama\", \"launch\", \"codex\"]\neffort = \"medium\"\n",
+        include_str!("../../examples/antislop.toml").replace(
+            "[routing.implementation]\nexecutor = \"agent\"\nreviewer = \"agent\"",
+            "[routing.implementation]\nexecutor = \"execution\"\nreviewer = \"review\"",
         )
-        .replace(
-            "[profiles.review]\nprovider = \"agy\"",
-            "[profiles.review]\nprovider = \"codex\"\ncommand = [\"ollama\", \"launch\", \"codex\"]",
-        );
+    );
     let config = Config::from_toml(&text).unwrap();
     let orchestrator = config
         .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
         .unwrap();
-    assert_eq!(orchestrator.binary, PathBuf::from("codex"));
+    assert_eq!(orchestrator.binary, PathBuf::from("agy"));
     assert!(orchestrator.args.is_empty());
 
     let worker = config
@@ -191,7 +204,7 @@ fn a_route_to_a_missing_profile_is_rejected() {
     let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
     config
         .routing
-        .get_mut(&WorkKind::Requirements)
+        .get_mut(&WorkKind::Research)
         .unwrap()
         .executor = "nobody".into();
     assert!(config.validate().is_err());
@@ -200,7 +213,7 @@ fn a_route_to_a_missing_profile_is_rejected() {
 #[test]
 fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
     let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
-    let mut shared = config.profiles["execution"].clone();
+    let mut shared = config.profiles["agent"].clone();
     shared.provider = ProviderKind::Pi;
     config.providers.insert(
         ProviderKind::Pi,
@@ -242,15 +255,15 @@ fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
             .resolve(WorkKind::Orchestration, RoleKind::Executor)
             .is_err()
     );
-    config.routing.remove(&WorkKind::Requirements);
+    config.routing.remove(&WorkKind::Research);
     assert!(
         config
-            .resolve(WorkKind::Requirements, RoleKind::Executor)
+            .resolve(WorkKind::Research, RoleKind::Executor)
             .is_err()
     );
     assert!(
         config
-            .resolve(WorkKind::Requirements, RoleKind::Reviewer)
+            .resolve(WorkKind::Research, RoleKind::Reviewer)
             .is_err()
     );
 }
@@ -265,17 +278,19 @@ fn assignments_still_require_existing_profiles_and_consistent_orchestration() {
     let mut config = original.clone();
     config
         .routing
-        .get_mut(&WorkKind::Requirements)
+        .get_mut(&WorkKind::Research)
         .unwrap()
         .reviewer = "missing".into();
     assert!(config.validate().is_err());
 
     let mut config = original;
+    let other = config.profiles["agent"].clone();
+    config.profiles.insert("other".into(), other);
     config
         .routing
         .get_mut(&WorkKind::Orchestration)
         .unwrap()
-        .executor = "execution".into();
+        .executor = "other".into();
     let error = config.validate().unwrap_err().to_string();
     assert!(
         error.contains("routing.orchestration.executor must match orchestrator.profile"),
@@ -291,12 +306,9 @@ fn obsolete_configuration_is_rejected_without_echoing_values() {
         ("[providers.codex]", "isolation_levels = [\"read_only\"]"),
         ("[providers.codex]", "managed_home = \"/secret/home\""),
         ("[providers.codex]", "effort_map = { high = \"secret\" }"),
-        ("[profiles.orchestrator]", "native_effort = \"secret\""),
-        (
-            "[profiles.orchestrator]",
-            "work_kinds = [\"orchestration\"]",
-        ),
-        ("[profiles.orchestrator]", "roles = [\"orchestrator\"]"),
+        ("[profiles.agent]", "native_effort = \"secret\""),
+        ("[profiles.agent]", "work_kinds = [\"orchestration\"]"),
+        ("[profiles.agent]", "roles = [\"orchestrator\"]"),
         ("[policy]", "revision = 1"),
         ("[policy]", "local_checks = true"),
         ("[orchestrator]", "review_checks_per_part = 24"),
@@ -362,7 +374,8 @@ fn ui_design_round_trips_through_serde_and_work_kind_names() {
 fn advisory_ui_design_requires_no_routing_entry() {
     // Example-shaped configurations never carried [routing.ui_design]; the
     // advisory exemption keeps them valid across the upgrade.
-    let config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    config.routing.remove(&WorkKind::UiDesign);
     assert!(!config.routing.contains_key(&WorkKind::UiDesign));
     config.validate().unwrap();
     // An on-demand ui_design consult resolves the research route's executor.
@@ -377,19 +390,23 @@ fn advisory_ui_design_requires_no_routing_entry() {
 #[test]
 fn the_planner_resolves_the_planning_executor_and_nothing_else() {
     let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let planner_profile = config.profiles["agent"].clone();
+    config
+        .profiles
+        .insert("planner_profile".into(), planner_profile);
     config
         .routing
         .get_mut(&WorkKind::Planning)
         .unwrap()
-        .executor = "execution".into();
+        .executor = "planner_profile".into();
     let planner = config
         .resolve(WorkKind::Planning, RoleKind::Planner)
         .unwrap();
-    assert_eq!(planner.profile, "execution");
+    assert_eq!(planner.profile, "planner_profile");
     assert_eq!(planner.role, RoleKind::Planner);
     let provider = config.providers[&ProviderKind::Codex].clone();
     config.providers.insert(ProviderKind::Pi, provider);
-    config.profiles.get_mut("execution").unwrap().provider = ProviderKind::Pi;
+    config.profiles.get_mut("planner_profile").unwrap().provider = ProviderKind::Pi;
     assert_eq!(
         config
             .resolve(WorkKind::Planning, RoleKind::Planner)
@@ -450,20 +467,16 @@ fn load_and_resolve_preserve_file_error_context_and_role_selection() {
     let path = fixture.path().join("antislop.toml");
     std::fs::write(&path, include_str!("../../examples/antislop.toml")).unwrap();
     let loaded = Config::load(&path).unwrap();
-    assert_eq!(
-        loaded
-            .resolve(WorkKind::Implementation, RoleKind::Executor)
-            .unwrap()
-            .profile,
-        "execution"
-    );
-    assert_ne!(
-        loaded
-            .resolve(WorkKind::Implementation, RoleKind::Reviewer)
-            .unwrap()
-            .profile,
-        "execution"
-    );
+    let executor = loaded
+        .resolve(WorkKind::Implementation, RoleKind::Executor)
+        .unwrap();
+    assert_eq!(executor.profile, "agent");
+    assert_eq!(executor.role, RoleKind::Executor);
+    let reviewer = loaded
+        .resolve(WorkKind::Implementation, RoleKind::Reviewer)
+        .unwrap();
+    assert_eq!(reviewer.profile, "agent");
+    assert_eq!(reviewer.role, RoleKind::Reviewer);
 
     let invalid = fixture.path().join("invalid.toml");
     std::fs::write(&invalid, "schema_version = [").unwrap();
@@ -519,7 +532,8 @@ fn legacy_context_route_is_rejected_with_migration_guidance() {
 
 #[test]
 fn pi_commands_round_trip_without_reinterpreting_wrapper_tokens() {
-    let example = include_str!("../../examples/antislop.toml").replace("codex", "pi");
+    let example = include_str!("../../examples/antislop.toml")
+        .replace("provider = \"agy\"", "provider = \"pi\"");
     for (command, binary, prefix) in [
         (r#""pi""#, "pi", vec![]),
         (r#""unsloth start pi""#, "unsloth", vec!["start", "pi"]),
@@ -536,8 +550,8 @@ fn pi_commands_round_trip_without_reinterpreting_wrapper_tokens() {
                 1,
             )
             .replace(
-                "[profiles.orchestrator]",
-                "[profiles.orchestrator]\nargs = [\"profile-tail\"]\nmodel = \"provider/model\"",
+                "[profiles.agent]",
+                "[profiles.agent]\nargs = [\"profile-tail\"]\nmodel = \"provider/model\"",
             );
         let config = Config::from_toml(&source).unwrap();
         let directory = tempfile::tempdir().unwrap();
@@ -562,7 +576,8 @@ fn pi_commands_round_trip_without_reinterpreting_wrapper_tokens() {
 
 #[test]
 fn pi_invalid_settings_keep_existing_configuration_diagnostics() {
-    let example = include_str!("../../examples/antislop.toml").replace("codex", "pi");
+    let example = include_str!("../../examples/antislop.toml")
+        .replace("provider = \"agy\"", "provider = \"pi\"");
     for (before, after, expected) in [
         (
             "binary = \"pi\"",
@@ -575,8 +590,8 @@ fn pi_invalid_settings_keep_existing_configuration_diagnostics() {
             "allowed values",
         ),
         (
-            "[profiles.orchestrator]",
-            "[profiles.orchestrator]\nmodel = \"\"",
+            "[profiles.agent]",
+            "[profiles.agent]\nmodel = \"\"",
             "model must be nonempty",
         ),
     ] {

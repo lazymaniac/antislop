@@ -40,19 +40,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{}}}}))
         &dir.join("agy"),
         "#!/usr/bin/env python3\nimport json\nprint(json.dumps({'event':'result','result':{'status':'SUCCESS','response':'ok','usage':{}}}))\n",
     );
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", dir.join("codex").to_string_lossy()),
-    )
-    .replace(
-        "binary = \"agy\"",
-        &format!("binary = {:?}", dir.join("agy").to_string_lossy()),
-    );
+    let text = common::fixture_config_toml(&dir.join("codex"), Some(&dir.join("agy")));
     std::fs::write(dir.join("antislop.toml"), text).unwrap();
     dir.canonicalize().unwrap()
 }

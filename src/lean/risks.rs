@@ -76,18 +76,15 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    const KINDS: [WorkKind; 15] = {
+    const KINDS: [WorkKind; 12] = {
         use WorkKind::*;
         [
             Orchestration,
-            Requirements,
             Options,
             Planning,
             Architecture,
-            Dependencies,
             Implementation,
             CodeQuality,
-            TestDesign,
             Testing,
             SecurityPerformance,
             Research,

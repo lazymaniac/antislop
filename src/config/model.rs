@@ -28,15 +28,12 @@ pub enum Effort {
 #[serde(rename_all = "snake_case")]
 pub enum WorkKind {
     Orchestration, // Coordinates agents, task dependencies, and progress toward the overall goal.
-    Requirements,  // Extracts requirements, acceptance criteria, and contradictions from the brief.
     Options, // Compares realistic alternatives against common criteria and selects an approach.
     Planning, // Breaks the goal into actionable tasks with dependencies and completion criteria.
     Architecture, // Designs how components and interfaces fit the existing project structure.
-    Dependencies, // Evaluates libraries, their maintenance, and dependency license obligations.
     Implementation, // Implements the requested behavior in the project's source files.
     CodeQuality, // Improves code structure while preserving behavior and runs configured static analyzers.
-    TestDesign, // Defines test scenarios covering requirements, likely failures, and interacting inputs.
-    Testing,    // Implements and runs tests that review behavior through meaningful assertions.
+    Testing,     // Implements and runs tests that review behavior through meaningful assertions.
     SecurityPerformance, // Assesses security threats and audits runtime, I/O, and memory performance.
     Research,            // Gathers evidence from sources to answer questions and resolve unknowns.
     Writing, // Produces documentation or other written content consistent with the brief and sources.

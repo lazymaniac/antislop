@@ -164,4 +164,37 @@ pub fn install_probe_cli(path: &Path, source: &str) {
     interactive(path);
 }
 
+/// Adapts `examples/antislop.toml` for integration tests that supply a fake
+/// `codex` CLI for orchestration/planning and an optional fake `agy` CLI for
+/// workers and reviewers.
+pub fn fixture_config_toml(codex: &Path, agy: Option<&Path>) -> String {
+    let mut text = include_str!("../../examples/antislop.toml").replace(
+        "binary = \"codex\"",
+        &format!("binary = {:?}", codex.to_string_lossy()),
+    );
+    if let Some(agy) = agy {
+        text = text.replace(
+            "binary = \"agy\"",
+            &format!("binary = {:?}", agy.to_string_lossy()),
+        );
+        text.push_str("\n[profiles.orchestrator]\nprovider = \"codex\"\neffort = \"high\"\n");
+        text = text
+            .replace(
+                "[orchestrator]\nprofile = \"agent\"",
+                "[orchestrator]\nprofile = \"orchestrator\"",
+            )
+            .replace(
+                "[routing.planning]\nexecutor = \"agent\"",
+                "[routing.planning]\nexecutor = \"orchestrator\"",
+            )
+            .replace(
+                "[routing.orchestration]\nexecutor = \"agent\"",
+                "[routing.orchestration]\nexecutor = \"orchestrator\"",
+            );
+    } else {
+        text = text.replace("provider = \"agy\"", "provider = \"codex\"");
+    }
+    text
+}
+
 include!("../support/fixture_cli.rs");

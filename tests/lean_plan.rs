@@ -112,7 +112,7 @@ fn a_reviewer_started_after_a_live_update_uses_the_new_profile_in_the_same_round
         std::thread::sleep(Duration::from_millis(10));
     }
     let mut updated = initial;
-    updated.profiles.get_mut("review").unwrap().model = Some("live-reviewer-model".into());
+    updated.profiles.get_mut("agent").unwrap().model = Some("live-reviewer-model".into());
     core.replace_config(updated);
     std::fs::write(gate, "continue").unwrap();
     wait_idle(&core, &conversation.id);
@@ -227,19 +227,7 @@ print(json.dumps({"event": "result", "result": {"conversation_id": session, "sta
 }
 
 fn config(codex: &Path, agy: &Path) -> Config {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
-    )
-    .replace(
-        "binary = \"agy\"",
-        &format!("binary = {:?}", agy.to_string_lossy()),
-    );
+    let text = common::fixture_config_toml(codex, Some(agy));
     Config::from_toml(&text).unwrap()
 }
 

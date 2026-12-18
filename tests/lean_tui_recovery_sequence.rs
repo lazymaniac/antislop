@@ -71,14 +71,7 @@ impl Fixture {
         common::interactive(&codex);
         common::interactive(&agy);
         let config = run.join("antislop.toml");
-        let example = fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/antislop.toml"
-        ))
-        .unwrap();
-        let config_text = example
-            .replace("binary = \"codex\"", &format!("binary = {:?}", codex))
-            .replace("binary = \"agy\"", &format!("binary = {:?}", agy));
+        let config_text = common::fixture_config_toml(&codex, Some(&agy));
         fs::write(&config, config_text).unwrap();
 
         let state = run.join("state");

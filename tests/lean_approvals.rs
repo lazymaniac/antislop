@@ -22,15 +22,7 @@ echo '{"type":"turn.completed"}'
 }
 
 fn config(codex: &std::path::Path) -> Config {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
-    );
+    let text = common::fixture_config_toml(codex, None);
     Config::from_toml(&text).unwrap()
 }
 

@@ -21,16 +21,13 @@ use ratatui::{
 use std::collections::BTreeMap;
 use unicode_width::UnicodeWidthStr;
 
-pub const WORK_KINDS: [WorkKind; 14] = [
+pub const WORK_KINDS: [WorkKind; 11] = [
     WorkKind::Implementation,
     WorkKind::CodeQuality,
     WorkKind::Testing,
-    WorkKind::TestDesign,
     WorkKind::Architecture,
-    WorkKind::Requirements,
     WorkKind::Options,
     WorkKind::Planning,
-    WorkKind::Dependencies,
     WorkKind::SecurityPerformance,
     WorkKind::Research,
     WorkKind::Writing,

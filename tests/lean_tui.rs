@@ -6437,11 +6437,11 @@ mod config_editor_acceptance {
     /// Explicit struct literals make additions fail compilation, including fields
     /// serde would otherwise omit. Populate optional values before enumerating
     /// serialized leaves independently of the editor's field construction.
-    fn serialized_config_field_paths() -> BTreeSet<Vec<String>> {
+    fn serialized_config_field_paths(source: &str) -> BTreeSet<Vec<String>> {
         use antislop::config::{
             CommandLine, OrchestratorConfig, Policy, Profile, ProviderConfig, RoleRouting,
         };
-        let config = Config::from_toml(SOURCE).unwrap();
+        let config = Config::from_toml(source).unwrap();
         let fixture = Config {
             schema_version: config.schema_version,
             policy: Policy {
@@ -6524,8 +6524,11 @@ mod config_editor_acceptance {
             std::fs::create_dir_all(&registry).unwrap();
             let local = project.join("antislop.toml");
             let global = registry.join("antislop.toml");
-            std::fs::write(&local, SOURCE).unwrap();
-            std::fs::write(&global, SOURCE).unwrap();
+            let source = format!(
+                "{SOURCE}\n[profiles.secondary]\nprovider = \"codex\"\neffort = \"medium\"\n"
+            );
+            std::fs::write(&local, &source).unwrap();
+            std::fs::write(&global, &source).unwrap();
             let (target, untouched) = if global_active {
                 (&global, &local)
             } else {
@@ -6537,7 +6540,7 @@ mod config_editor_acceptance {
             app.run_workflow(antislop::lean::tui::Command::Config);
             pump(&mut app, &updates);
             let editor = app.config_editor.as_mut().unwrap();
-            let expected_paths = serialized_config_field_paths();
+            let expected_paths = serialized_config_field_paths(&source);
             assert_eq!(
                 editor
                     .fields
@@ -6564,11 +6567,7 @@ mod config_editor_acceptance {
                     ),
                     "model" => (json!("edited-model"), false),
                     _ => (
-                        json!(if old == "reasoning" {
-                            "execution"
-                        } else {
-                            "reasoning"
-                        }),
+                        json!(if old == "agent" { "secondary" } else { "agent" }),
                         false,
                     ),
                 };
@@ -6591,7 +6590,7 @@ mod config_editor_acceptance {
                 let actual = path.iter().fold(&written, |value, key| &value[key]);
                 assert_eq!(actual, &expected, "written value for {path:?}");
             }
-            assert_eq!(std::fs::read_to_string(untouched).unwrap(), SOURCE);
+            assert_eq!(std::fs::read_to_string(untouched).unwrap(), source);
             assert!(!state.join("antislop.toml").exists());
             assert!(
                 std::fs::read_to_string(target)
@@ -6650,7 +6649,7 @@ mod config_editor_acceptance {
             app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
             pump(&mut app, &updates);
             assert!(!Config::load(target).unwrap().profiles.contains_key(&name));
-            assert_eq!(std::fs::read_to_string(untouched).unwrap(), SOURCE);
+            assert_eq!(std::fs::read_to_string(untouched).unwrap(), source);
             assert!(!state.join("antislop.toml").exists());
         }
     }
@@ -6894,15 +6893,17 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         common::interactive(&binary);
         let path = project.join("antislop.toml");
         let mut initial = ConfigEditor::new(SOURCE, path.to_string_lossy().into_owned()).unwrap();
-        for (field, text) in [
+        for (field, text, cycle) in [
             (
                 vec!["providers", "codex", "binary"],
                 binary.to_str().unwrap(),
+                false,
             ),
-            (vec!["profiles", "orchestrator", "model"], "before-save"),
+            (vec!["profiles", "agent", "provider"], "codex", true),
+            (vec!["profiles", "agent", "model"], "before-save", false),
         ] {
             let index = initial.fields.iter().position(|f| f.path == field).unwrap();
-            edit(&mut initial, index, text, false);
+            edit(&mut initial, index, text, cycle);
         }
         std::fs::write(&path, initial.source().unwrap()).unwrap();
         let state = dir.path().join("project/.antislop");
@@ -6951,13 +6952,13 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         let index = editor
             .fields
             .iter()
-            .position(|f| f.path == ["profiles", "orchestrator", "model"])
+            .position(|f| f.path == ["profiles", "agent", "model"])
             .unwrap();
         edit(editor, index, "after-save", false);
         let index = editor
             .fields
             .iter()
-            .position(|f| f.path == ["profiles", "orchestrator", "effort"])
+            .position(|f| f.path == ["profiles", "agent", "effort"])
             .unwrap();
         edit(editor, index, "low", true);
         app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
@@ -6967,7 +6968,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
             "Saved and applied live."
         );
         assert_eq!(
-            Config::load(&path).unwrap().profiles["orchestrator"]
+            Config::load(&path).unwrap().profiles["agent"]
                 .model
                 .as_deref(),
             Some("after-save")
@@ -7025,7 +7026,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
             (
                 vec!["orchestrator", "profile"],
                 "missing",
-                ("profile = \"orchestrator\"", "profile = \"missing\""),
+                ("profile = \"agent\"", "profile = \"missing\""),
             ),
             (
                 vec!["providers", "codex", "command"],
@@ -7641,15 +7642,22 @@ fn vim_details_navigation_isolated_from_search_and_other_commands() {
 #[test]
 fn configuration_provider_and_route_structural_edits_round_trip() {
     use antislop::lean::tui::config::ConfigEditor;
-    for (section, name) in [("providers", "claude"), ("routing", "requirements")] {
+    for (section, name) in [("providers", "claude"), ("routing", "research")] {
         let mut config = include_str!("../examples/antislop.toml")
             .parse::<toml_edit::DocumentMut>()
             .unwrap();
-        if section == "routing" {
+        if section == "providers" {
+            for provider in ["claude", "gemini", "opencode", "pi"] {
+                config["providers"]
+                    .as_table_like_mut()
+                    .unwrap()
+                    .remove(provider);
+            }
+        } else if section == "routing" {
             config["routing"]
                 .as_table_like_mut()
                 .unwrap()
-                .remove("requirements");
+                .remove("research");
         }
         let source = config.to_string();
         let mut editor = ConfigEditor::new(&source, "antislop.toml".into()).unwrap();
@@ -7670,7 +7678,7 @@ fn configuration_provider_and_route_structural_edits_round_trip() {
             assert!(provider.args.is_empty());
             assert!(provider.command.is_none());
         } else {
-            let route = &config.routing[&antislop::config::WorkKind::Requirements];
+            let route = &config.routing[&antislop::config::WorkKind::Research];
             let first_profile = editor
                 .fields
                 .iter()
@@ -7768,7 +7776,7 @@ fn configuration_sparse_routes_and_empty_providers_can_be_restored() {
     let mut doc = include_str!("../examples/antislop.toml")
         .parse::<toml_edit::DocumentMut>()
         .unwrap();
-    for kind in ["orchestration", "requirements", "implementation", "writing"] {
+    for kind in ["orchestration", "research", "implementation", "writing"] {
         doc["routing"].as_table_like_mut().unwrap().remove(kind);
     }
 
@@ -7800,10 +7808,21 @@ fn configuration_kind_picker_includes_every_missing_kind() {
     use std::collections::BTreeSet;
 
     let source = include_str!("../examples/antislop.toml");
-    // The example configures agy and codex. Each other supported provider must
+    let mut provider_doc = source.parse::<toml_edit::DocumentMut>().unwrap();
+    for missing in ["claude", "gemini", "opencode", "pi"] {
+        provider_doc["providers"]
+            .as_table_like_mut()
+            .unwrap()
+            .remove(missing);
+    }
+    let provider_source = provider_doc.to_string();
+    // With only agy and codex configured, each other supported provider must
     // be offered, including the final declared variant, with usable defaults.
-    for (index, name) in ["claude", "gemini", "opencode"].into_iter().enumerate() {
-        let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
+    for (index, name) in ["claude", "gemini", "opencode", "pi"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut editor = ConfigEditor::new(&provider_source, "antislop.toml".into()).unwrap();
         editor.selected = editor
             .fields
             .iter()
@@ -7831,7 +7850,7 @@ fn configuration_kind_picker_includes_every_missing_kind() {
     // offered, including the advisory ui_design kind the config exposes.
     let expected: BTreeSet<String> = [
         "orchestration",
-        "requirements",
+        "research",
         "implementation",
         "writing",
         "ui_design",

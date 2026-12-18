@@ -208,7 +208,7 @@ const KNOWN: [(&str, ProviderKind); 6] = [
 fn initial_config(worker: &str, reviewer: &str) -> Result<String> {
     let template = include_str!("../../examples/antislop.toml");
     let providers_start = template
-        .find("[providers.codex]")
+        .find("[providers.")
         .ok_or_else(|| crate::Error::Invalid("example configuration has no providers".into()))?;
     let providers_end = template
         .find("# Profiles select")
@@ -230,7 +230,9 @@ fn initial_config(worker: &str, reviewer: &str) -> Result<String> {
         &template[..providers_start],
         &template[providers_end..]
     );
+    let separate_reviewer = worker != reviewer;
     let mut profile = "";
+    let mut inserted_review_profile = false;
     for line in body.lines().skip_while(|line| line.starts_with('#')) {
         if let Some(name) = line
             .strip_prefix("[profiles.")
@@ -238,19 +240,21 @@ fn initial_config(worker: &str, reviewer: &str) -> Result<String> {
         {
             profile = name;
         } else if line.starts_with('[') {
+            if separate_reviewer && !profile.is_empty() && !inserted_review_profile {
+                text.push_str(&format!(
+                    "[profiles.review]\nprovider = \"{reviewer}\"\neffort = \"high\"\n\n"
+                ));
+                inserted_review_profile = true;
+            }
             profile = "";
         }
         let line = match line {
             line if !profile.is_empty() && line.starts_with("provider = ") => {
-                let provider = if profile == "review" {
-                    reviewer
-                } else {
-                    worker
-                };
-                format!("provider = \"{provider}\"")
+                format!("provider = \"{worker}\"")
             }
             // Model examples name other providers' models.
             line if !profile.is_empty() && line.starts_with("# model = ") => continue,
+            "reviewer = \"agent\"" if separate_reviewer => "reviewer = \"review\"".to_owned(),
             line => line.to_owned(),
         };
         text.push_str(&line);
@@ -320,25 +324,28 @@ mod tests {
         std::fs::write(&codex, "#!/bin/sh\n").unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let text = include_str!("../../examples/antislop.toml")
-            .replace(
-                "binary = \"codex\"",
-                &format!("binary = {:?}", codex.display().to_string()),
-            )
-            .replace(
-                "binary = \"agy\"",
-                &format!(
-                    "binary = {:?}",
-                    dir.path().join("agy").display().to_string()
-                ),
-            );
+        let text = format!(
+            "{}\n[profiles.working]\nprovider = \"codex\"\neffort = \"high\"\n",
+            include_str!("../../examples/antislop.toml")
+                .replace(
+                    "binary = \"codex\"",
+                    &format!("binary = {:?}", codex.display().to_string()),
+                )
+                .replace(
+                    "binary = \"agy\"",
+                    &format!(
+                        "binary = {:?}",
+                        dir.path().join("agy").display().to_string()
+                    ),
+                )
+        );
         let config = Config::from_toml(&text).unwrap();
         let problems = launch_problems(&config, [WorkKind::Implementation]);
         assert!(!problems.is_empty());
         assert!(
             problems.iter().all(
                 |problem| problem.contains("is not an executable file or on PATH")
-                    && problem.contains("profiles that can be launched: orchestrator")
+                    && problem.contains("profiles that can be launched: working")
             ),
             "{problems:?}"
         );
@@ -373,7 +380,7 @@ mod tests {
     fn pi_direct_and_wrapper_profiles_pass_launch_preflight() {
         let mut config = Config::from_toml(&initial_config("pi", "pi").unwrap()).unwrap();
         config.providers.get_mut(&ProviderKind::Pi).unwrap().binary = "sh".into();
-        assert!(profile_command(&config, "orchestrator").is_ok());
+        assert!(profile_command(&config, "agent").is_ok());
         assert!(preflight(&config).is_ok());
         config.providers.get_mut(&ProviderKind::Pi).unwrap().command =
             Some(crate::config::CommandLine(vec![
@@ -381,7 +388,7 @@ mod tests {
                 "launch".into(),
                 "pi".into(),
             ]));
-        assert!(profile_command(&config, "orchestrator").is_ok());
+        assert!(profile_command(&config, "agent").is_ok());
         assert!(launch_problems(&config, [WorkKind::Implementation]).is_empty());
         assert!(preflight(&config).is_ok());
         config.providers.get_mut(&ProviderKind::Pi).unwrap().command =

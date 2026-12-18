@@ -22,8 +22,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SOURCE: &str = include_str!("../examples/antislop.toml");
-
 struct Daemon {
     child: common::ChildGuard,
     client: Client,
@@ -105,15 +103,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     );
     let codex = fake_cli(run.path(), "codex");
     let agy = fake_cli(run.path(), "agy");
-    let config_text = SOURCE
-        .replace(
-            "binary = \"codex\"",
-            &format!("binary = {:?}", codex.to_string_lossy()),
-        )
-        .replace(
-            "binary = \"agy\"",
-            &format!("binary = {:?}", agy.to_string_lossy()),
-        );
+    let config_text = common::fixture_config_toml(&codex, Some(&agy));
     let config = run.path().join("antislop.toml");
     std::fs::write(&config, config_text).unwrap();
     let core = Core::open(
@@ -638,15 +628,7 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     );
     let codex = fake_cli(run.path(), "codex");
     let agy = fake_cli(run.path(), "agy");
-    let config_text = SOURCE
-        .replace(
-            "binary = \"codex\"",
-            &format!("binary = {:?}", codex.to_string_lossy()),
-        )
-        .replace(
-            "binary = \"agy\"",
-            &format!("binary = {:?}", agy.to_string_lossy()),
-        );
+    let config_text = common::fixture_config_toml(&codex, Some(&agy));
     let config = run.path().join("antislop.toml");
     std::fs::write(&config, config_text).unwrap();
     let core = Core::open(

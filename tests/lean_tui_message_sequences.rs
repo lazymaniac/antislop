@@ -311,16 +311,7 @@ print(json.dumps({'event':'result','result':{'conversation_id':'seq-worker','sta
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         common::interactive(path);
     }
-    let template = include_str!("../examples/antislop.toml");
-    let config = template
-        .replace(
-            "binary = \"codex\"",
-            &format!("binary = {:?}", codex.to_string_lossy()),
-        )
-        .replace(
-            "binary = \"agy\"",
-            &format!("binary = {:?}", agy.to_string_lossy()),
-        );
+    let config = common::fixture_config_toml(&codex, Some(&agy));
     let path = dir.join("antislop.toml");
     std::fs::write(&path, config).unwrap();
     path

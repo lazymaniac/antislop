@@ -195,20 +195,8 @@ print(json.dumps({{"event": "result", "result": {{"conversation_id": session, "s
 
 /// Provider configuration for writer lifecycle fixtures. Rigor selects the pipeline.
 fn config_with(codex: &Path, agy: &Path, change: impl Fn(String) -> String) -> Config {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
-    )
-    .replace(
-        "binary = \"agy\"",
-        &format!("binary = {:?}", agy.to_string_lossy()),
-    )
-    .replace("local_commits = true", "local_commits = false");
+    let text = common::fixture_config_toml(codex, Some(agy))
+        .replace("local_commits = true", "local_commits = false");
     Config::from_toml(&change(text)).unwrap()
 }
 

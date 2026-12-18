@@ -4,17 +4,23 @@ schema_version = 6
 local_commits = true
 single_agent = true
 
-[providers.pi]
-command = ["omlx", "launch", "pi", "--model", "ERNIE-5.5-Flash-Preview-oQ2h-mtp"]
-
 [providers.agy]
-command = ["agy", "--model", "gemini-4-neon-medium"]
+command = ["agy", "--model", "gemini-4-hydrogen-low"]
+
+[providers.codex]
+binary = "codex"
 
 [providers.claude]
 binary = "claude"
 
-[providers.codex]
-binary = "codex"
+[providers.gemini]
+binary = "gemini"
+
+[providers.opencode]
+binary = "opencode"
+
+[providers.pi]
+command = ["omlx", "launch", "pi", "--model", "Qwen4-35B-A3B-oQ4h-mtp"]
 
 [profiles.agent]
 provider = "pi"
@@ -22,10 +28,6 @@ effort = "high"
 
 [orchestrator]
 profile = "agent"
-
-[routing.requirements]
-executor = "agent"
-reviewer = "agent"
 
 [routing.options]
 executor = "agent"
@@ -39,19 +41,11 @@ reviewer = "agent"
 executor = "agent"
 reviewer = "agent"
 
-[routing.dependencies]
-executor = "agent"
-reviewer = "agent"
-
 [routing.implementation]
 executor = "agent"
 reviewer = "agent"
 
 [routing.code_quality]
-executor = "agent"
-reviewer = "agent"
-
-[routing.test_design]
 executor = "agent"
 reviewer = "agent"
 
@@ -76,6 +70,10 @@ executor = "agent"
 reviewer = "agent"
 
 [routing.delivery]
+executor = "agent"
+reviewer = "agent"
+
+[routing.ui_design]
 executor = "agent"
 reviewer = "agent"
 

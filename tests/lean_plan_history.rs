@@ -43,19 +43,7 @@ print(json.dumps({"event": "result", "result": {"conversation_id": "c1", "status
 }
 
 fn test_config(codex: &Path, agy: &Path) -> Config {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
-    )
-    .replace(
-        "binary = \"agy\"",
-        &format!("binary = {:?}", agy.to_string_lossy()),
-    );
+    let text = common::fixture_config_toml(codex, Some(agy));
     Config::from_toml(&text).unwrap()
 }
 
@@ -462,19 +450,7 @@ fn daemon_rejects_foreign_scope_requests() {
     std::fs::create_dir_all(&project_b).unwrap();
     let (codex, agy) = fake_clis(dir.path());
     let config_path = dir.path().join("antislop.toml");
-    let content = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
-    )
-    .replace(
-        "binary = \"agy\"",
-        &format!("binary = {:?}", agy.to_string_lossy()),
-    );
+    let content = common::fixture_config_toml(&codex, Some(&agy));
     std::fs::write(&config_path, content).unwrap();
 
     common::initialize_git_project(&project_a);

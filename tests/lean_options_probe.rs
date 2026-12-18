@@ -157,9 +157,7 @@ else:
         std::fs::write(dir.path().join("w1-report"), report).unwrap();
         common::install_probe_cli(&codex, source);
         common::install_probe_cli(&agy, source);
-        let text = include_str!("../examples/antislop.toml")
-            .replace("binary = \"codex\"", &format!("binary = {:?}", codex))
-            .replace("binary = \"agy\"", &format!("binary = {:?}", agy))
+        let text = common::fixture_config_toml(&codex, Some(&agy))
             .replace("local_commits = true", "local_commits = false");
         let core = Core::open(
             &project.join(".antislop"),

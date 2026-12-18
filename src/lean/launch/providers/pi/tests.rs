@@ -402,10 +402,12 @@ fn unsloth_artifact_maps_only_to_its_expected_pi_provider_and_repo() {
 #[test]
 fn exact_unsloth_start_profile_round_trips_and_resolves_into_launch() {
     use crate::config::{Config, RoleKind, WorkKind};
-    let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/antislop.toml")).replace("codex", "pi").replace(
-        "binary = \"pi\"",
-        "command = ['unsloth', 'start', 'pi', '--model', 'unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL', '--context-length', '200000', '--reasoning', 'auto']",
-    );
+    let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/antislop.toml"))
+        .replace("provider = \"agy\"", "provider = \"pi\"")
+        .replace(
+            "binary = \"pi\"",
+            "command = ['unsloth', 'start', 'pi', '--model', 'unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL', '--context-length', '200000', '--reasoning', 'auto']",
+        );
     let config = Config::from_toml(&source).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");

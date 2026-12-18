@@ -62,19 +62,7 @@ print(json.dumps({"event": "result", "result": {"conversation_id": "worker-1", "
 
 fn write_config(dir: &Path, codex: &Path, agy: &Path) -> PathBuf {
     let config_path = dir.join("antislop.toml");
-    let content = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
-    )
-    .replace(
-        "binary = \"agy\"",
-        &format!("binary = {:?}", agy.to_string_lossy()),
-    );
+    let content = common::fixture_config_toml(codex, Some(agy));
     std::fs::write(&config_path, content).unwrap();
     config_path
 }

@@ -135,7 +135,6 @@ fn is_review_kind(kind: WorkKind) -> bool {
         WorkKind::Analysis
             | WorkKind::Research
             | WorkKind::Architecture
-            | WorkKind::Dependencies
             | WorkKind::CodeQuality
             | WorkKind::Testing
             | WorkKind::SecurityPerformance

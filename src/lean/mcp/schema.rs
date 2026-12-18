@@ -138,15 +138,12 @@ pub(super) fn planned_task() -> Value {
 
 /// The work kinds a planned task may have; orchestration belongs to the
 /// runtime's own role.
-const KINDS: [&str; 14] = [
-    "requirements",
+const KINDS: [&str; 11] = [
     "options",
     "planning",
     "architecture",
-    "dependencies",
     "implementation",
     "code_quality",
-    "test_design",
     "testing",
     "security_performance",
     "research",

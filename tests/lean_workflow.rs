@@ -109,15 +109,7 @@ else:
             .unwrap();
         common::interactive(&script);
     }
-    include_str!("../examples/antislop.toml")
-        .replace(
-            "binary = \"codex\"",
-            &format!("binary = {:?}", dir.join("codex")),
-        )
-        .replace(
-            "binary = \"agy\"",
-            &format!("binary = {:?}", dir.join("agy")),
-        )
+    common::fixture_config_toml(&dir.join("codex"), Some(&dir.join("agy")))
 }
 
 #[test]
@@ -404,8 +396,7 @@ print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':
 print(json.dumps({'type':'turn.completed'}))
 "#).unwrap();
     common::interactive(&script);
-    let source = include_str!("../examples/antislop.toml")
-        .replace("binary = \"codex\"", &format!("binary = {:?}", script));
+    let source = common::fixture_config_toml(&script, None);
     let core = Core::open(
         &dir.path().join("state"),
         Config::from_toml(&source).unwrap(),

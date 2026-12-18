@@ -87,16 +87,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
 }
 
 fn config(codex: &std::path::Path) -> Config {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
-    );
-    Config::from_toml(&text).unwrap()
+    Config::from_toml(&common::fixture_config_toml(codex, None)).unwrap()
 }
 
 fn wait_idle(core: &Core, conversation: &str) {
@@ -985,15 +976,7 @@ fn the_cli_talks_to_one_daemon_that_outlives_it() {
     let codex = fake_codex(dir);
     std::fs::write(
         dir.join("antislop.toml"),
-        std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/antislop.toml"
-        ))
-        .unwrap()
-        .replace(
-            "binary = \"codex\"",
-            &format!("binary = {:?}", codex.to_string_lossy()),
-        ),
+        common::fixture_config_toml(&codex, None),
     )
     .unwrap();
 
@@ -1257,15 +1240,7 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     let project = dir.join("project");
     init_project(&project);
     let codex = fake_codex(dir);
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
-    );
+    let text = common::fixture_config_toml(&codex, None);
     std::fs::write(dir.join("antislop.toml"), &text).unwrap();
     let state = dir.join("state");
     let identity = || {
@@ -1436,15 +1411,7 @@ fn a_daemon_whose_state_is_deleted_leaves() {
     let codex = fake_codex(dir);
     std::fs::write(
         dir.join("antislop.toml"),
-        std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/antislop.toml"
-        ))
-        .unwrap()
-        .replace(
-            "binary = \"codex\"",
-            &format!("binary = {:?}", codex.to_string_lossy()),
-        ),
+        common::fixture_config_toml(&codex, None),
     )
     .unwrap();
     chat(dir, &project, "first");
@@ -1475,19 +1442,7 @@ fn a_daemon_whose_socket_is_removed_serves_it_again() {
     init_project(&project);
     let codex = fake_codex(dir);
     let config = dir.join("antislop.toml");
-    std::fs::write(
-        &config,
-        std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/antislop.toml"
-        ))
-        .unwrap()
-        .replace(
-            "binary = \"codex\"",
-            &format!("binary = {:?}", codex.to_string_lossy()),
-        ),
-    )
-    .unwrap();
+    std::fs::write(&config, common::fixture_config_toml(&codex, None)).unwrap();
     chat(dir, &project, "first");
     let identity = || {
         antislop::lean::daemon::Client::at(&state).call(&antislop::lean::daemon::Request::Control(
@@ -1564,15 +1519,7 @@ fn a_frontend_outlives_a_daemon_killed_mid_turn() {
     let codex = fake_codex(dir);
     std::fs::write(
         dir.join("antislop.toml"),
-        std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/antislop.toml"
-        ))
-        .unwrap()
-        .replace(
-            "binary = \"codex\"",
-            &format!("binary = {:?}", codex.to_string_lossy()),
-        ),
+        common::fixture_config_toml(&codex, None),
     )
     .unwrap();
     common::runtime_environment(&project);
@@ -1822,8 +1769,8 @@ fn next_turn_uses_live_profile_while_running_turn_keeps_its_profile() {
     }
     let running = std::fs::read_to_string(&log).unwrap();
     let mut updated = initial;
-    updated.profiles.get_mut("orchestrator").unwrap().model = Some("live-model".into());
-    updated.profiles.get_mut("orchestrator").unwrap().effort = antislop::config::Effort::Low;
+    updated.profiles.get_mut("agent").unwrap().model = Some("live-model".into());
+    updated.profiles.get_mut("agent").unwrap().effort = antislop::config::Effort::Low;
 
     assert!(!core.is_idle(&conversation.id));
     core.replace_config(updated);
@@ -1990,12 +1937,7 @@ fn runtime_activation_checks_environment_drains_work_and_confirms_the_successor(
     let config = dir.join("antislop.toml");
     std::fs::write(
         &config,
-        std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/antislop.toml"
-        ))
-        .unwrap()
-        .replace("binary = \"codex\"", "binary = \"activation-codex\""),
+        common::fixture_config_toml(std::path::Path::new("activation-codex"), None),
     )
     .unwrap();
     let state = dir.join("state");

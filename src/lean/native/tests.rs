@@ -1024,7 +1024,7 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
             command: None,
         },
     );
-    let profile = config.profiles.get_mut("orchestrator").unwrap();
+    let profile = config.profiles.get_mut("agent").unwrap();
     profile.provider = ProviderKind::Claude;
     profile.binary = Some(binary);
     profile.command = None;

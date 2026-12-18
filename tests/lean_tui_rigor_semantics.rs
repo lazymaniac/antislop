@@ -163,9 +163,7 @@ fn setup(team: Team, root: &Path) -> (String, Daemon, PathBuf, PathBuf, PathBuf)
     for executable in [&codex, &agy] {
         common::install_probe_cli(executable, &fixture_cli);
     }
-    let config_text = include_str!("../examples/antislop.toml")
-        .replace("binary = \"codex\"", &format!("binary = {:?}", codex))
-        .replace("binary = \"agy\"", &format!("binary = {:?}", agy))
+    let config_text = common::fixture_config_toml(&codex, Some(&agy))
         .replace("local_commits = true", "local_commits = false");
     let config_path = root.join("antislop.toml");
     std::fs::write(&config_path, &config_text).unwrap();
@@ -565,10 +563,12 @@ fn all_eight_rigors_drive_real_core_plans_and_direct_execution() {
                         "missing feature {kind}"
                     );
                 }
-                assert!(tasks.iter().all(|task| !matches!(
-                    task.2["kind"].as_str(),
-                    Some("writing" | "requirements" | "delivery")
-                )));
+                assert!(
+                    tasks.iter().all(|task| !matches!(
+                        task.2["kind"].as_str(),
+                        Some("writing" | "delivery")
+                    ))
+                );
                 let connection = rusqlite::Connection::open(&database).unwrap();
                 let report: String = connection.query_row(
                     "SELECT report FROM tasks WHERE plan_id=?1 AND json_extract(spec,'$.id')='feature-analysis'",

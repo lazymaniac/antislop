@@ -541,7 +541,7 @@ fn apply_model_candidates_drops_stale_generation() {
             field.path
                 == [
                     "profiles".to_owned(),
-                    "reasoning".to_owned(),
+                    "agent".to_owned(),
                     "model".to_owned(),
                 ]
         })
@@ -560,7 +560,7 @@ fn apply_model_candidates_drops_stale_generation() {
         .as_ref()
         .unwrap()
         .generation;
-    let profile_path = vec!["profiles".to_owned(), "reasoning".to_owned()];
+    let profile_path = vec!["profiles".to_owned(), "agent".to_owned()];
     let reply =
         |generation: u64, provider: ProviderKind, models: Vec<&str>| Update::ModelCandidates {
             profile_path: profile_path.clone(),

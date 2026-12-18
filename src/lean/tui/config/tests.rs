@@ -188,8 +188,9 @@ fn legacy_context_route_is_rejected_by_config_editor() {
 fn pi_selection_and_wrapper_command_survive_editor_save_and_reload() {
     use crate::config::{ProviderKind, RoleKind, WorkKind};
     assert!(kind_names::<ProviderKind>().unwrap().contains(&"pi".into()));
-    let source = include_str!("../../../../examples/antislop.toml");
-    let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
+    let source = include_str!("../../../../examples/antislop.toml")
+        .replace("[providers.pi]\nbinary = \"pi\"\n", "");
+    let mut editor = ConfigEditor::new(&source, "antislop.toml".into()).unwrap();
     editor.selected = editor
         .fields
         .iter()
@@ -200,7 +201,7 @@ fn pi_selection_and_wrapper_command_survive_editor_save_and_reload() {
     *index = choices.iter().position(|choice| choice == "pi").unwrap();
     editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     for field in &mut editor.fields {
-        if field.path == ["profiles", "orchestrator", "provider"] {
+        if field.path == ["profiles", "agent", "provider"] {
             assert!(field.choices.contains(&"pi".into()));
             field.input = InputBuffer::with_text("pi");
         }
@@ -244,14 +245,15 @@ fn executable_script(directory: &std::path::Path, name: &str, body: &str) -> std
 fn picker_source(directory: &std::path::Path) -> (String, std::path::PathBuf, std::path::PathBuf) {
     let list_a = executable_script(directory, "list-a", "printf 'alpha-model\\nbeta-model\\n'");
     let list_b = executable_script(directory, "list-b", "printf 'omega-model\\nsigma-model\\n'");
-    let source = include_str!("../../../../examples/antislop.toml").replace(
-        "binary = \"agy\"",
-        &format!("binary = \"{}\"", list_a.display()),
-    );
-    let source = format!(
-        "{source}\n[providers.opencode]\nbinary = \"{}\"\n",
-        list_b.display()
-    );
+    let source = include_str!("../../../../examples/antislop.toml")
+        .replace(
+            "binary = \"agy\"",
+            &format!("binary = \"{}\"", list_a.display()),
+        )
+        .replace(
+            "binary = \"opencode\"",
+            &format!("binary = \"{}\"", list_b.display()),
+        );
     (source, list_a, list_b)
 }
 
@@ -275,7 +277,7 @@ fn field_index(editor: &ConfigEditor, path: [&str; 3]) -> usize {
 }
 
 fn model_index(editor: &ConfigEditor) -> usize {
-    field_index(editor, ["profiles", "reasoning", "model"])
+    field_index(editor, ["profiles", "agent", "model"])
 }
 
 /// Spawn the queued fetch through the production path and deliver the reply
@@ -336,7 +338,7 @@ fn provider_change_replaces_model_candidates() {
     let (source, _list_a, _list_b) = picker_source(dir.path());
     let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
     let model = model_index(&editor);
-    let provider = field_index(&editor, ["profiles", "reasoning", "provider"]);
+    let provider = field_index(&editor, ["profiles", "agent", "provider"]);
     editor.selected = model;
     editor.key(ctrl_o());
     let (updates, receiver) = update_channel(4);
@@ -386,7 +388,7 @@ fn picker_confirm_writes_candidate_into_model_input() {
     let saved = editor.source().unwrap();
     let config = Config::from_toml(&saved).unwrap();
     assert_eq!(
-        config.profiles["reasoning"].model.as_deref(),
+        config.profiles["agent"].model.as_deref(),
         Some("beta-model")
     );
 }
@@ -408,13 +410,13 @@ fn picker_dismiss_leaves_typed_model_untouched() {
     let saved = editor.source().unwrap();
     let config = Config::from_toml(&saved).unwrap();
     assert_eq!(
-        config.profiles["reasoning"].model.as_deref(),
+        config.profiles["agent"].model.as_deref(),
         Some("typed-model")
     );
     // Free text and an empty model both stay valid.
     editor.fields[model].input = InputBuffer::new();
     let config = Config::from_toml(&editor.source().unwrap()).unwrap();
-    assert_eq!(config.profiles["reasoning"].model, None);
+    assert_eq!(config.profiles["agent"].model, None);
 }
 
 fn failed_provider_source(directory: &std::path::Path) -> String {
@@ -444,7 +446,7 @@ fn failed_discovery_typed_model_saves_unchanged() {
     let saved = editor.source().unwrap();
     let config = Config::from_toml(&saved).unwrap();
     assert_eq!(
-        config.profiles["reasoning"].model.as_deref(),
+        config.profiles["agent"].model.as_deref(),
         Some("typed-model")
     );
     assert!(
@@ -516,7 +518,7 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
     let source = failed_provider_source(dir.path());
     let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
     let model = model_index(&editor);
-    let provider = field_index(&editor, ["profiles", "reasoning", "provider"]);
+    let provider = field_index(&editor, ["profiles", "agent", "provider"]);
     editor.fields[model].input = InputBuffer::with_text("typed-model");
     editor.selected = model;
     editor.key(ctrl_o());
@@ -552,7 +554,7 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
     assert_eq!(editor.fields[model].input.text, "typed-model");
     let config = Config::from_toml(&editor.source().unwrap()).unwrap();
     assert_eq!(
-        config.profiles["reasoning"].model.as_deref(),
+        config.profiles["agent"].model.as_deref(),
         Some("typed-model")
     );
 }
@@ -561,7 +563,7 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
 fn effort_field_cycles_all_four_levels_in_order() {
     let source = include_str!("../../../../examples/antislop.toml");
     let mut editor = ConfigEditor::new(source, "effort.toml".into()).unwrap();
-    let effort = field_index(&editor, ["profiles", "reasoning", "effort"]);
+    let effort = field_index(&editor, ["profiles", "agent", "effort"]);
     editor.fields[effort].input = InputBuffer::with_text("low");
     editor.selected = effort;
     let mut seen = vec!["low".to_owned()];
@@ -577,14 +579,11 @@ fn effort_field_cycles_all_four_levels_in_order() {
 #[test]
 fn gemini_provider_shows_effort_hint_and_save_succeeds() {
     use ratatui::{Terminal, backend::TestBackend};
-    let source = format!(
-        "{}\n[providers.gemini]\nbinary = \"gemini\"\n",
-        include_str!("../../../../examples/antislop.toml")
-    );
-    let mut editor = ConfigEditor::new(&source, "gemini.toml".into()).unwrap();
-    let provider = field_index(&editor, ["profiles", "reasoning", "provider"]);
+    let source = include_str!("../../../../examples/antislop.toml");
+    let mut editor = ConfigEditor::new(source, "gemini.toml".into()).unwrap();
+    let provider = field_index(&editor, ["profiles", "agent", "provider"]);
     editor.fields[provider].input = InputBuffer::with_text("gemini");
-    let effort = field_index(&editor, ["profiles", "reasoning", "effort"]);
+    let effort = field_index(&editor, ["profiles", "agent", "effort"]);
     editor.selected = effort;
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
     terminal
@@ -602,13 +601,10 @@ fn gemini_provider_shows_effort_hint_and_save_succeeds() {
     let saved = editor.source().unwrap();
     let config = Config::from_toml(&saved).unwrap();
     assert_eq!(
-        config.profiles["reasoning"].provider,
+        config.profiles["agent"].provider,
         crate::config::ProviderKind::Gemini
     );
-    assert_eq!(
-        config.profiles["reasoning"].effort,
-        crate::config::Effort::High
-    );
+    assert_eq!(config.profiles["agent"].effort, crate::config::Effort::High);
 }
 
 #[test]
@@ -639,11 +635,11 @@ fn draft_discovery_target_matches_command_resolution_precedence() {
     };
     let config = Config::from_toml(source).unwrap();
     // Provider binary: the plain case resolves exactly like resolve_command.
-    let target = editor.profile_target("orchestrator").unwrap();
+    let target = editor.profile_target("agent").unwrap();
     assert_eq!(
         resolve_command(
-            &config.providers[&crate::config::ProviderKind::Codex],
-            &config.profiles["orchestrator"]
+            &config.providers[&crate::config::ProviderKind::Agy],
+            &config.profiles["agent"]
         )
         .unwrap(),
         (target.binary, target.args)
@@ -651,17 +647,17 @@ fn draft_discovery_target_matches_command_resolution_precedence() {
     // Provider command + merged args, mirroring the resolution anchor.
     set(
         &mut editor,
-        ["providers", "codex", "command"],
+        ["providers", "agy", "command"],
         r#"["provider-wrapper", "base"]"#,
     );
     set(
         &mut editor,
-        ["providers", "codex", "args"],
+        ["providers", "agy", "args"],
         r#"["provider-arg"]"#,
     );
     set(
         &mut editor,
-        ["profiles", "orchestrator", "args"],
+        ["profiles", "agent", "args"],
         r#"["profile-arg"]"#,
     );
     let provider = ProviderConfig {
@@ -670,14 +666,14 @@ fn draft_discovery_target_matches_command_resolution_precedence() {
         command: Some(CommandLine(vec!["provider-wrapper".into(), "base".into()])),
     };
     let profile = Profile {
-        provider: crate::config::ProviderKind::Codex,
+        provider: crate::config::ProviderKind::Agy,
         binary: None,
         args: vec!["profile-arg".into()],
         command: None,
         model: None,
         effort: Effort::High,
     };
-    let target = editor.profile_target("orchestrator").unwrap();
+    let target = editor.profile_target("agent").unwrap();
     assert_eq!(
         resolve_command(&provider, &profile).unwrap(),
         (target.binary, target.args)
@@ -685,12 +681,12 @@ fn draft_discovery_target_matches_command_resolution_precedence() {
     // Profile binary wins over the provider command.
     set(
         &mut editor,
-        ["profiles", "orchestrator", "binary"],
+        ["profiles", "agent", "binary"],
         "profile-binary",
     );
     let mut profile = profile;
     profile.binary = Some("profile-binary".into());
-    let target = editor.profile_target("orchestrator").unwrap();
+    let target = editor.profile_target("agent").unwrap();
     assert_eq!(
         resolve_command(&provider, &profile).unwrap(),
         (target.binary, target.args)
@@ -698,30 +694,26 @@ fn draft_discovery_target_matches_command_resolution_precedence() {
     // Profile command wins over everything.
     set(
         &mut editor,
-        ["profiles", "orchestrator", "command"],
+        ["profiles", "agent", "command"],
         r#"["profile-wrapper", "command"]"#,
     );
     profile.command = Some(CommandLine(vec![
         "profile-wrapper".into(),
         "command".into(),
     ]));
-    let target = editor.profile_target("orchestrator").unwrap();
+    let target = editor.profile_target("agent").unwrap();
     assert_eq!(
         resolve_command(&provider, &profile).unwrap(),
         (target.binary, target.args)
     );
     // A mid-edit draft degrades to None instead of hard-erroring.
-    set(
-        &mut editor,
-        ["profiles", "orchestrator", "command"],
-        "[\"unclosed",
-    );
+    set(&mut editor, ["profiles", "agent", "command"], "[\"unclosed");
     // Tolerant: whitespace-separated tokens are accepted like CommandLine.
-    assert!(editor.profile_target("orchestrator").is_some());
+    assert!(editor.profile_target("agent").is_some());
     set(
         &mut editor,
-        ["profiles", "reasoning", "provider"],
+        ["profiles", "agent", "provider"],
         "not-a-provider",
     );
-    assert!(editor.profile_target("reasoning").is_none());
+    assert!(editor.profile_target("agent").is_none());
 }

@@ -17,7 +17,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const BIN: &str = env!("CARGO_BIN_EXE_antislop");
-const CONFIG: &str = include_str!("../../../examples/antislop.toml");
 
 pub struct Fixture {
     daemon: Option<common::ChildGuard>,
@@ -54,15 +53,7 @@ impl Fixture {
         common::assert_test_socket(&state, &project);
         common::initialize_git_project(&project);
         install_provider(root);
-        let config = CONFIG
-            .replace(
-                "binary = \"codex\"",
-                &format!("binary = {:?}", root.join("codex")),
-            )
-            .replace(
-                "binary = \"agy\"",
-                &format!("binary = {:?}", root.join("codex")),
-            );
+        let config = common::fixture_config_toml(&root.join("codex"), Some(&root.join("codex")));
         let config_path = project.join("antislop.toml");
         std::fs::write(&config_path, config).unwrap();
         setup(root, &project);

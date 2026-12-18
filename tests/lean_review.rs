@@ -67,19 +67,7 @@ if 'independent plan reviewer' in prompt and os.path.exists(os.path.join(os.path
     while not os.path.exists(os.path.join(root,'plan-only-release')):time.sleep(0.01)
 "#;
     let agy = write("agy", format!("{header}{plan_gate}{agent}\n"));
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/antislop.toml"
-    ))
-    .unwrap()
-    .replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", codex.to_string_lossy()),
-    )
-    .replace(
-        "binary = \"agy\"",
-        &format!("binary = {:?}", agy.to_string_lossy()),
-    );
+    let text = common::fixture_config_toml(&codex, Some(&agy));
     std::fs::create_dir_all(dir.join("project")).unwrap();
     let mut configuration = Config::from_toml(&text).unwrap();
     configuration

@@ -47,10 +47,7 @@ impl NavigationFixture {
         )
         .unwrap();
         let config = project.join("antislop.toml");
-        let content = include_str!("../examples/antislop.toml").replace(
-            "binary = \"codex\"",
-            &format!("binary = {:?}", fixture.to_string_lossy()),
-        );
+        let content = common::fixture_config_toml(&fixture, None);
         std::fs::write(&config, content).unwrap();
         let state = root.join("s");
         std::fs::create_dir_all(&state).unwrap();
@@ -173,15 +170,7 @@ print(json.dumps({"event":"result","result":{"conversation_id":"navigation-worke
             .unwrap();
 
         let config = project.join("antislop.toml");
-        let content = include_str!("../examples/antislop.toml")
-            .replace(
-                "binary = \"codex\"",
-                &format!("binary = {:?}", codex.to_string_lossy()),
-            )
-            .replace(
-                "binary = \"agy\"",
-                &format!("binary = {:?}", agy.to_string_lossy()),
-            );
+        let content = common::fixture_config_toml(&codex, Some(&agy));
         std::fs::write(&config, content).unwrap();
         let state = root.join("state");
         std::fs::create_dir_all(&state).unwrap();
