@@ -52,8 +52,16 @@ struct Rendering {
 
 impl Rendering {
     fn from_environment() -> Self {
+        let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
+        if no_color {
+            // The application owns the NO_COLOR rule: the theme already draws
+            // every chrome cell with default colors. Crossterm would otherwise
+            // strip even the truecolor a live CLI printed inside its PTY panel,
+            // so force its writer to emit the colors the buffer actually holds.
+            crossterm::style::force_color_output(true);
+        }
         Self {
-            no_color: std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()),
+            no_color,
             truecolor: truecolor_terminal(),
         }
     }

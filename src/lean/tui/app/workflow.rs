@@ -18,7 +18,7 @@ impl App {
         }
     }
 
-    fn open_plan_rejection(&mut self) {
+    pub(super) fn open_plan_rejection(&mut self) {
         if let Some(plan) = self.view.plan.clone().filter(|_| self.view.plan_proposed()) {
             self.open_comment_editor(format!("reject:{plan}"));
         } else {

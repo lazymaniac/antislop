@@ -3,10 +3,13 @@ use super::*;
 impl App {
     // The pointer adapter has already dispatched modal-owned events.
     pub(super) fn mouse_click(&mut self, col: u16, row: u16) {
-        if self.click_plan_view(col, row) || self.content_covers_graph() {
+        if self.click_plan_view(col, row)
+            || self.click_diff_line(col, row)
+            || self.click_phase_action(col, row)
+        {
             return;
         }
-        if self.click_phase_action(col, row) {
+        if self.content_covers_graph() {
             return;
         }
         let _ = self.click_now(col, row) || self.click_graph(col, row);
@@ -19,6 +22,16 @@ impl App {
         let action = view.mouse_click(col, row, &self.view);
         self.handle_plan_action(action);
         true
+    }
+
+    fn click_diff_line(&mut self, col: u16, row: u16) -> bool {
+        if self.historical_diff_selected() {
+            return false;
+        }
+        let Some(diff) = &mut self.diff else {
+            return false;
+        };
+        diff.click_line(col, row)
     }
 
     fn content_covers_graph(&self) -> bool {

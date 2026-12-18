@@ -12,10 +12,18 @@ impl App {
         if key
             .modifiers
             .contains(crossterm::event::KeyModifiers::CONTROL)
-            && key.code == KeyCode::Char('x')
         {
-            self.run_workflow(Command::Cancel);
-            return true;
+            match key.code {
+                KeyCode::Char('x') => {
+                    self.run_workflow(Command::Cancel);
+                    return true;
+                }
+                KeyCode::Char('r') => {
+                    self.run_workflow(Command::Resume);
+                    return true;
+                }
+                _ => {}
+            }
         }
         if self.details_close_or_search(key) {
             return true;

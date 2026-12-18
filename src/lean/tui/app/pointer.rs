@@ -372,6 +372,7 @@ impl App {
             self.navigation.focus = NavigationFocus::WorkbenchTerminal;
             self.navigation.update_presentation(|presentation| {
                 presentation.focus = NavigationFocus::WorkbenchTerminal;
+                presentation.native_input = true;
             });
             self.fetch_workbench_sessions();
             if let Some(details) = &mut self.details {
@@ -492,6 +493,22 @@ impl App {
                 if self.over_graph(mouse.column, mouse.row) =>
             {
                 self.scroll_graph(mouse.kind == MouseEventKind::ScrollRight, true);
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if self.help.is_none()
+                    && self.picker.is_none()
+                    && self.editor.is_none()
+                    && !self.interview_visible()
+                    && self.plan_view.is_some() =>
+            {
+                if let Some(view) = &mut self.plan_view {
+                    view.mouse_scroll(
+                        mouse.column,
+                        mouse.row,
+                        mouse.kind == MouseEventKind::ScrollDown,
+                        &self.view,
+                    );
+                }
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 self.mouse_scroll(mouse.kind == MouseEventKind::ScrollDown);

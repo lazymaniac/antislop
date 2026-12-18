@@ -422,6 +422,10 @@ impl App {
             .details
             .as_ref()
             .and_then(|details| details.selected_round);
+        let pinned_owner = (self.details.is_some() && self.navigation.screen == Screen::Workbench)
+            .then(|| self.navigation.presentation())
+            .filter(|presentation| presentation.pinned)
+            .and_then(|presentation| presentation.terminal_owner);
         if self.details.is_some() && self.navigation.screen == Screen::Workbench {
             self.navigation.update_presentation(|presentation| {
                 presentation.focus = previous_focus;
@@ -430,6 +434,12 @@ impl App {
         }
         self.navigation.screen = Screen::Workbench;
         self.navigation.target = target;
+        if let Some(owner) = pinned_owner {
+            self.navigation.update_presentation(|presentation| {
+                presentation.pinned = true;
+                presentation.terminal_owner = Some(owner);
+            });
+        }
         self.follow_workbench_task(&key);
         if !target_initialized {
             let tab = super::super::super::workbench::default_tab(&key, false);

@@ -1,4 +1,7 @@
-use crate::support::{Display, Fixture, Keyboard, cases};
+use crate::support::{
+    Display, Fixture, FixtureOptions, Keyboard, MultiProjectFixture, cases, helpers, providers,
+};
+use antislop::lean::daemon::{Client, ControlRequest, Request, socket};
 use serde_json::json;
 use wezterm_term::{Intensity, Underline, color::ColorAttribute};
 
@@ -14,6 +17,21 @@ mod foreground_contract {
         split_stream => ("foreground-contract", "split-stream", assert_split_stream);
         grapheme_lookup => ("foreground-contract", "grapheme-lookup", assert_grapheme_lookup);
         abandoned_frame => ("foreground-contract", "abandoned-frame", abandon_foreground);
+        non_git_options_and_restart => (
+            "foreground-contract",
+            "non-git-options-and-restart",
+            run_non_git_options_and_restart
+        );
+        multi_project_lifecycle => (
+            "foreground-contract",
+            "multi-project-lifecycle",
+            run_multi_project_lifecycle
+        );
+        provider_installers_contract => (
+            "foreground-contract",
+            "provider-installers-contract",
+            run_provider_installers_contract
+        );
     }
 
     fn assert_grapheme_lookup() {
@@ -103,6 +121,175 @@ mod foreground_contract {
         drop(tui);
         fixture.stop();
     }
+
+    fn run_non_git_options_and_restart() {
+        let custom = include_str!("../../examples/antislop.toml")
+            .replace("local_commits = true", "local_commits = false");
+        let mut fixture = Fixture::with_options(
+            FixtureOptions {
+                git: false,
+                custom_config_toml: Some(custom),
+            },
+            |_, _| {},
+            |store, conversation| {
+                store
+                    .add_message(conversation, "user", "non-git-seed")
+                    .unwrap();
+            },
+        );
+        assert!(
+            !fixture.project.join(".git").exists(),
+            "non-Git fixture must not initialize .git"
+        );
+        let config_text = std::fs::read_to_string(fixture.project.join("antislop.toml")).unwrap();
+        assert!(
+            config_text.contains("local_commits = false"),
+            "custom_config_toml was not written"
+        );
+        let pid_before = fixture
+            .client()
+            .call(&Request::Control(ControlRequest::Identity))
+            .unwrap()["pid"]
+            .as_i64()
+            .expect("daemon pid before restart");
+        assert_eq!(fixture.sent_count("non-git-seed"), 1);
+
+        fixture.restart_daemon();
+
+        let pid_after = fixture
+            .client()
+            .call(&Request::Control(ControlRequest::Identity))
+            .unwrap()["pid"]
+            .as_i64()
+            .expect("daemon pid after restart");
+        assert_ne!(
+            pid_before, pid_after,
+            "restart_daemon must launch a fresh daemon process"
+        );
+        assert_eq!(
+            fixture.sent_count("non-git-seed"),
+            1,
+            "SQLite state must be preserved across restart_daemon"
+        );
+        fixture.stop();
+    }
+
+    fn run_multi_project_lifecycle() {
+        let mut mp = MultiProjectFixture::new();
+        assert_ne!(mp.project_dir(0), mp.project_dir(1));
+        assert_ne!(mp.project_dir(0), mp.unopened_dir());
+        assert!(mp.unopened_dir().join("antislop.toml").is_file());
+
+        let pid0 = mp
+            .client(0)
+            .call(&Request::Control(ControlRequest::Identity))
+            .unwrap()["pid"]
+            .as_i64()
+            .expect("project 0 daemon pid");
+        let pid1 = mp
+            .client(1)
+            .call(&Request::Control(ControlRequest::Identity))
+            .unwrap()["pid"]
+            .as_i64()
+            .expect("project 1 daemon pid");
+        assert_ne!(pid0, pid1, "pre-launched daemons must be distinct");
+
+        let mut tui = mp.foreground(0, 120, 30, Keyboard::Enhanced);
+        tui.wait_text("ctrl k");
+        tui.assert_active();
+
+        // Open the third unopened directory via Ctrl+G, which dynamically
+        // spawns a third daemon under the isolated ANTISLOP_STATE_ROOT.
+        tui.key(helpers::CTRL_G);
+        tui.wait_text("p1");
+        tui.paste(&mp.unopened_dir().display().to_string());
+        tui.key(helpers::ENTER);
+
+        let unopened_state = mp.unopened_state_dir();
+        crate::common::wait_until("unopened_dir daemon dynamically spawned", || {
+            unopened_state.exists()
+                && Client::at(&unopened_state)
+                    .call(&Request::Control(ControlRequest::Identity))
+                    .is_ok()
+        });
+        let pid2 = Client::at(&unopened_state)
+            .call(&Request::Control(ControlRequest::Identity))
+            .unwrap()["pid"]
+            .as_i64()
+            .expect("unopened_dir daemon pid");
+        assert_ne!(pid2, pid0);
+        assert_ne!(pid2, pid1);
+
+        tui.key(helpers::QUIT);
+        tui.assert_restored();
+        drop(tui);
+
+        mp.stop();
+        assert!(
+            !socket(&unopened_state).exists(),
+            "unopened_dir daemon socket must be removed by MultiProjectFixture::stop"
+        );
+    }
+
+    fn run_provider_installers_contract() {
+        // Verify cases! emitted REGISTERED_IDS for this module.
+        assert!(REGISTERED_IDS.contains(&"foreground-contract"));
+
+        let mut fixture = Fixture::configured(
+            |root, _| {
+                let disc_ok = providers::install_discovery_provider(
+                    root,
+                    providers::DiscoveryMode::Success(vec![
+                        "model-alpha".into(),
+                        "model-beta".into(),
+                    ]),
+                );
+                let out = std::process::Command::new(&disc_ok)
+                    .arg("models")
+                    .output()
+                    .unwrap();
+                assert!(out.status.success());
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                assert!(stdout.contains("model-alpha") && stdout.contains("model-beta"));
+
+                let disc_fail = providers::install_discovery_provider(
+                    root,
+                    providers::DiscoveryMode::Failure("synthetic discovery failure".into()),
+                );
+                let out = std::process::Command::new(&disc_fail)
+                    .arg("--list-models")
+                    .output()
+                    .unwrap();
+                assert!(!out.status.success());
+                assert!(
+                    String::from_utf8_lossy(&out.stderr).contains("synthetic discovery failure")
+                );
+
+                // Verify interactive PTY provider logs PID and exits on sentinel.
+                let pty_bin = providers::install_interactive_pty_provider(root);
+                std::fs::write(root.join("pty-exit"), "stop").unwrap();
+                let out = std::process::Command::new(&pty_bin).output().unwrap();
+                assert!(out.status.success());
+                assert!(String::from_utf8_lossy(&out.stdout).contains("PTY-READY"));
+                std::fs::remove_file(root.join("pty-exit")).unwrap();
+
+                // Verify approval and workflow installers produce executable launchers.
+                let approval_bin = providers::install_approval_provider(root);
+                assert!(approval_bin.is_file());
+                let workflow_bin = providers::install_workflow_provider(
+                    root,
+                    r#"print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":"workflow ok"}}))"#,
+                );
+                assert!(workflow_bin.is_file());
+            },
+            |_, _| {},
+        );
+        assert!(
+            fixture.provider_pids().len() >= 3,
+            "discovery and interactive providers must append PIDs to provider-pids.log"
+        );
+        fixture.stop();
+    }
 }
 
 fn assert_split_stream() {
@@ -182,6 +369,85 @@ mod shell;
 
 #[path = "editor.rs"]
 mod editor;
+
+/// Aggregated `REGISTERED_IDS` emitted by `support::cases!` from every E2E
+/// module. This is the single place the coverage ledger is reconciled.
+fn all_registered_ids() -> Vec<&'static str> {
+    let mut ids = Vec::new();
+    for module_ids in [
+        shell::REGISTERED_IDS,
+        editor::REGISTERED_IDS,
+        super::canvas::REGISTERED_IDS,
+        super::workbench::REGISTERED_IDS,
+        super::diff::REGISTERED_IDS,
+        super::decision_queue::REGISTERED_IDS,
+        super::plan::REGISTERED_IDS,
+        super::flow::REGISTERED_IDS,
+        super::recovery::REGISTERED_IDS,
+        super::pickers::REGISTERED_IDS,
+        super::config::REGISTERED_IDS,
+        super::modals::REGISTERED_IDS,
+        super::faults::REGISTERED_IDS,
+        super::delivery_faults::REGISTERED_IDS,
+    ] {
+        ids.extend(module_ids.iter().copied());
+    }
+    ids
+}
+
+/// The 12 valid surface prefixes for registered E2E case IDs.
+const VALID_SURFACE_PREFIXES: [&str; 12] = [
+    "UI-SH-", "UI-CV-", "UI-WB-", "UI-DF-", "UI-ED-", "UI-DQ-", "UI-PL-", "UI-FL-", "UI-RC-",
+    "UI-PK-", "UI-CF-", "UI-MO-",
+];
+
+#[test]
+fn all_original_cases_registered() {
+    let registered = all_registered_ids();
+
+    // Every frozen baseline case must have at least one compiled executable
+    // test in the aggregated ledger.
+    let frozen: Vec<&str> = ORIGINAL.lines().collect();
+    let missing: Vec<&&str> = frozen
+        .iter()
+        .filter(|id| !registered.contains(id))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "baseline cases without a registered E2E test: {missing:?}"
+    );
+
+    // Every registered `UI-*` ID must use one of the 12 valid surface
+    // prefixes (non-`UI-` identities such as harness contract cases are
+    // outside the surface ledger).
+    let invalid_prefixes: Vec<&&str> = registered
+        .iter()
+        .filter(|id| {
+            id.starts_with("UI-")
+                && !VALID_SURFACE_PREFIXES
+                    .iter()
+                    .any(|prefix| id.starts_with(prefix))
+        })
+        .collect();
+    assert!(
+        invalid_prefixes.is_empty(),
+        "registered IDs with invalid surface prefixes: {invalid_prefixes:?}"
+    );
+
+    // The frozen ledger itself must stay untouched: 70 unique baseline IDs,
+    // reconciled by `original_case_contract` against the case document.
+    assert_eq!(
+        frozen.len(),
+        70,
+        "original-cases.txt must stay frozen at 70 IDs"
+    );
+    let unique: std::collections::BTreeSet<&&str> = frozen.iter().collect();
+    assert_eq!(
+        unique.len(),
+        70,
+        "original-cases.txt must not contain duplicates"
+    );
+}
 
 #[test]
 fn original_case_contract() {

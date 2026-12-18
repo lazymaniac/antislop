@@ -97,6 +97,10 @@ impl App {
             {
                 self.picker = Some(Picker::new(Kind::Recipients));
             } else if key.modifiers.contains(KeyModifiers::CONTROL)
+                && key.code == KeyCode::Char('m')
+            {
+                self.run_workflow(Command::OpenRigorPicker);
+            } else if key.modifiers.contains(KeyModifiers::CONTROL)
                 && key.code == KeyCode::Char('t')
             {
                 use crate::lean::store::Delivery;
@@ -218,6 +222,25 @@ impl App {
             self.schedule_output_document_fetch();
             return true;
         }
+        if !control && !alt && key.code == KeyCode::Char('s') {
+            self.navigation.update_presentation(|presentation| {
+                presentation.split = !presentation.split;
+                presentation.zoomed = false;
+                if !presentation.split {
+                    presentation.native_input = false;
+                    presentation.focus = NavigationFocus::WorkbenchContent;
+                }
+            });
+            if self.navigation.presentation().split {
+                self.fetch_workbench_sessions();
+            } else {
+                self.navigation.focus = NavigationFocus::WorkbenchContent;
+                if let Some(details) = &mut self.details {
+                    details.native_focus = false;
+                }
+            }
+            return true;
+        }
         if !control && !alt && key.code == KeyCode::Char('p') {
             let current = match &self.navigation.target {
                 WorkbenchTarget::Agent(_) => Some(self.workbench_terminal_owner()),
@@ -227,13 +250,21 @@ impl App {
                     .filter(|details| details.key != "conversation")
                     .map(|details| details.composer_recipient(&details.key)),
             };
+            let mut unpinned = false;
             self.navigation.update_presentation(|presentation| {
                 let pin =
                     current.filter(|role| presentation.terminal_owner.as_deref() != Some(role));
+                unpinned = pin.is_none();
                 presentation.terminal_owner = pin;
                 presentation.pinned = presentation.terminal_owner.is_some();
                 presentation.native_input = false;
             });
+            if unpinned {
+                for presentation in self.navigation.presentations.values_mut() {
+                    presentation.terminal_owner = None;
+                    presentation.pinned = false;
+                }
+            }
             self.fetch_workbench_sessions();
             return true;
         }
@@ -311,7 +342,11 @@ impl App {
                 return true;
             }
         }
-        if key.code == KeyCode::Tab || key.code == KeyCode::BackTab {
+        if (key.code == KeyCode::Tab || key.code == KeyCode::BackTab)
+            && !(self.navigation.presentation().tab == WorkbenchTab::Diff
+                && self.diff.is_some()
+                && self.navigation.focus == NavigationFocus::WorkbenchContent)
+        {
             let backwards = key.code == KeyCode::BackTab;
             let content_focus = if self.navigation.presentation().tab == WorkbenchTab::Pty {
                 NavigationFocus::WorkbenchTerminal
@@ -560,6 +595,8 @@ impl App {
     fn is_editing(&self) -> bool {
         self.interview_visible()
             || self.input_owner(InputKind::Key) == InputOwner::Decision
+            || self.unblock.is_some()
+            || self.recovery_consent.is_some()
             || self.graph_filters.is_some()
             || self.editor.is_some()
             || self.flow_editor.is_some()
@@ -903,6 +940,7 @@ impl App {
             KeyCode::F(8) => self.run_workflow(Command::Config),
             KeyCode::Char('g') if control => self.open_projects_picker(),
             KeyCode::Char('x') if control => self.run_workflow(Command::Cancel),
+            KeyCode::Char('r') if control => self.run_workflow(Command::Resume),
             _ => return false,
         }
         true

@@ -98,6 +98,10 @@ fn extended_command_items(view: &View) -> Vec<(String, Action)> {
             "Plan: accept proposed plan and start execution · /accept".into(),
             Action::Run(Command::AcceptPlan),
         ),
+        (
+            "Plans: browse plan history · F4 / h".into(),
+            Action::Run(Command::Plans),
+        ),
     ]);
     items
 }
@@ -236,6 +240,10 @@ fn slash_command_items(view: &View) -> Vec<(String, Action)> {
         (
             "/plan · open current plan document (Ctrl+L)".into(),
             Action::Run(Command::Plan),
+        ),
+        (
+            "/plans · browse plan history (F4 / h)".into(),
+            Action::Run(Command::Plans),
         ),
         (
             "/accept · accept proposed plan and start execution".into(),

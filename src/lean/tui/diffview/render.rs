@@ -104,7 +104,7 @@ impl DiffView {
         let target = format!("diff:{}:{}", self.task, file.path);
         let comments = lines::file_comments(view, &target);
         let width = usize::from(area.width);
-        let (rows, cursor_row) = lines::diff_rows(lines::DiffRows {
+        let (rows, row_lines, cursor_row) = lines::diff_rows(lines::DiffRows {
             file,
             comments: &comments,
             task: &self.task,
@@ -116,15 +116,22 @@ impl DiffView {
             width,
             theme,
         });
-        let (rows, cursor_row, area) = if compact && file_count > 1 {
+        let (rows, row_lines, cursor_row, area) = if compact && file_count > 1 {
             let [title, body] =
                 Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
             frame.render_widget(rows[0].clone(), title);
             self.file_picker = Some(FilePicker::Button(title));
-            (&rows[1..], cursor_row.saturating_sub(1), body)
+            (
+                &rows[1..],
+                &row_lines[1..],
+                cursor_row.saturating_sub(1),
+                body,
+            )
         } else {
-            (rows.as_slice(), cursor_row, area)
+            (rows.as_slice(), row_lines.as_slice(), cursor_row, area)
         };
+        self.lines_area = Some(area);
+        self.row_lines = row_lines.to_vec();
         let height = usize::from(area.height);
         self.scroll = lines::scroll_to_cursor(self.scroll, cursor_row, rows.len(), height);
         let end = (self.scroll + height).min(rows.len());

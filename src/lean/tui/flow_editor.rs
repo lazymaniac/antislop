@@ -1064,7 +1064,7 @@ pub fn toggle_dependency_edge_revision(
         .plan
         .clone()
         .ok_or_else(|| "No active plan w tej konwersacji.".to_owned())?;
-    let base_revision = view.plan_head_revision.max(1);
+    let base_revision = view.plan_head_revision;
     let from_row = view
         .tasks
         .iter()
