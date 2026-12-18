@@ -13,7 +13,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 | **Viewport Geometries** | **Wide:** `160×50`, `120×40`, `120×30` · **Standard:** `80×24` · **Compact:** `40×12` · **Minimum:** `12×5` · **Below-Minimum:** `11×5`, `12×4` · **Breakpoints:** `119↔120` (inspector/sidebar), `89↔90` (diff/narrow sidebar), `29↔30` (vertical PTY split) |
 | **Visual / Accessibility Modes** | **Truecolor** (`COLORTERM=truecolor` or `ANTISLOP_TRUECOLOR=1`) · **256-Color Indexed** (no truecolor env) · **Monochrome** (`NO_COLOR=1`) · **Plain ASCII** (`ANTISLOP_ASCII=1` or non-UTF-8 locale) |
 | **Keyboard Protocol** | **Enhanced** (terminal disambiguates `Enter` vs `Ctrl+Enter`) · **Degraded / Legacy** (terminal cannot distinguish `Ctrl+Enter`, uses `Ctrl+S` to send draft when queue holds `Enter`) |
-| **Approval Policy** | **Supervised** (default per conversation; user answers escalated CLI approvals) · **Autonomous** (orchestrator answers CLI approvals unless escalated) |
+| **Approval Policy** | **Supervised** (default per conversation; user answers escalated CLI approvals) · **Autonomous** (orchestrator answers concurrent CLI approvals unless escalated; one-time automatic approvals in single-agent mode) · **Automatic** (runtime selects recognized one-time permissions) |
 | **Concurrency Policy** | **Unrestricted** (default; parallel agents) · **Single-Agent** (`policy.single_agent = true`; queued roles yielding for coordination) |
 | **Execution Mode / Rigor** | **Standard Rigors** (`small-change`, `feature`, `refactoring`, `security-fix`, `code-review`, `no-quality-gates`, `research`, `document`) · **Direct Execution** (`/direct`) |
 | **Client Ownership** | **Active Controller** (exclusive write lease) · **Observer** (read-only until explicit `Take control`) |
@@ -629,12 +629,12 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   6. Switching sessions isolates Decision 2 and the draft per conversation; returning restores both.
 
 ### `UI-DQ-002`: Approval Policy Switching & Header Waiting Count vs. Queue Position
-- **Component / Surface:** Approval Mode (`Supervised` vs `Autonomous`) & Header Badge
+- **Component / Surface:** Approval Mode (`Supervised`, `Autonomous`, `Automatic`) & Header Badge
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24` (`identity.width ≥ 60` vs `< 60`).
 - **Preconditions:** Active session with a CLI approval dialog held by the orchestrator (in `Autonomous` mode) AND one user-facing question in the queue.
 - **User Actions:**
-  1. Open Command Palette (`Ctrl+P`) and switch between `Approvals Autonomous` and `Approvals Supervised`.
+  1. Open Command Palette (`Ctrl+P`) and switch between `Approvals Autonomous`, `Approvals Automatic` and `Approvals Supervised`.
   2. Observe the top-right header waiting badge (`N decisions waiting`) alongside the dock's queue head (`1 of M`).
 - **Expected Design Results:**
   1. Switching approval mode updates the conversation's policy cleanly without restarting running agents.

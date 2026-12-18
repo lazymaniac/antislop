@@ -24,6 +24,7 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
         [
             Action::Run(Command::ApprovalsSupervised),
             Action::Run(Command::ApprovalsAutonomous),
+            Action::Run(Command::ApprovalsAutomatic),
             Action::Run(Command::ConversationDetails),
             Action::Run(Command::TakeControl),
             Action::Run(Command::Projects),
@@ -31,7 +32,7 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
             Action::Run(Command::NewConversation),
         ]
     );
-    assert_eq!(COMMANDS.len(), 7);
+    assert_eq!(COMMANDS.len(), 8);
     assert!(
         Help::Chat
             .lines_for_width(100)
@@ -365,8 +366,8 @@ fn picker_at_60x12_keeps_selected_item_visible_with_compact_command_list() {
     let items = picker.items(&view);
     assert_eq!(
         items.len(),
-        7,
-        "All seven navigation commands remain available"
+        COMMANDS.len(),
+        "All core commands remain available"
     );
 
     // Select the last item.

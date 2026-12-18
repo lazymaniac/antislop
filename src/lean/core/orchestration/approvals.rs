@@ -1,6 +1,7 @@
 //! Approval dialogs of agent CLIs. The CLI asks; the runtime turns the dialog
 //! into a question that the user answers, or, in an autonomous conversation,
-//! that the orchestrator decides, and the chosen key goes back to the CLI.
+//! that the orchestrator decides (or the runtime answers once in automatic mode).
+//! The chosen key goes back to the CLI.
 use crate::lean::native::approvals::{self, Approval, Decision, Kind, Verdict};
 use crate::lean::prompts;
 use crate::lean::{Core, store};
@@ -60,6 +61,37 @@ fn automatic_choice(seat: &ApprovalSeat, approval: &Approval) -> Option<String> 
     .flatten()
 }
 
+fn automatic_approval_mode(mode: &str, single_agent: bool) -> bool {
+    mode == store::AUTOMATIC || single_agent && mode == store::AUTONOMOUS
+}
+
+/// Select only a known one-time permission. Trust and remembered permissions
+/// have effects beyond the pending operation and need their own decision.
+fn one_time_choice(approval: &Approval) -> Option<String> {
+    if approval.kind == Kind::Trust {
+        return None;
+    }
+    approval
+        .choices
+        .iter()
+        .find(|choice| {
+            choice.decision == Decision::Allow
+                && matches!(
+                    choice.label.to_ascii_lowercase().as_str(),
+                    "yes"
+                        | "yes, proceed"
+                        | "yes, run command"
+                        | "yes, allow tool call"
+                        | "yes, accept this change"
+                        | "yes, allow access"
+                        | "allow"
+                        | "allow once"
+                        | "proceed"
+                )
+        })
+        .map(|choice| choice.id.clone())
+}
+
 /// Trust dialogs currently expose only the target path in `Approval.summary`.
 /// Reject multiline/relative summaries because they do not identify one
 /// unambiguous filesystem target.
@@ -111,7 +143,14 @@ impl Core {
         shown: &dyn Fn() -> bool,
     ) -> Result<Verdict> {
         let conversation = &seat.conversation;
-        if let Some(choice) = automatic_choice(seat, approval) {
+        let single_agent = self.config_snapshot().policy.single_agent;
+        let mut choice = automatic_choice(seat, approval);
+        if choice.is_none()
+            && automatic_approval_mode(&self.store.approval_mode(conversation)?, single_agent)
+        {
+            choice = one_time_choice(approval);
+        }
+        if let Some(choice) = choice {
             self.store.append_event(
                 conversation,
                 Some(&seat.turn),
@@ -121,7 +160,7 @@ impl Core {
             )?;
             return Ok(Verdict::Choose(choice));
         }
-        let suspension = (!self.config_snapshot().policy.single_agent)
+        let suspension = (!single_agent)
             .then(|| self.execution.suspend(&seat.turn))
             .flatten();
         let outcome = self.wait_for_approval(seat, approval, cancel, shown);
@@ -194,6 +233,30 @@ impl Core {
                 self.store
                     .close_approval(conversation, &request, "answered in the terminal")?;
                 return Ok(Verdict::AnsweredInTerminal);
+            }
+            if let Some(choice) = one_time_choice(approval)
+                && automatic_approval_mode(
+                    &self.store.approval_mode(conversation)?,
+                    self.config_snapshot().policy.single_agent,
+                )
+            {
+                // The user may enable automatic approvals while the dialog is open.
+                match self
+                    .store
+                    .answer_approval(conversation, &request, &choice, "runtime")
+                {
+                    Ok(()) => return Ok(Verdict::Choose(choice)),
+                    Err(error) => {
+                        if self.store.approval_state(&request)?.0 == "open"
+                            && automatic_approval_mode(
+                                &self.store.approval_mode(conversation)?,
+                                self.config_snapshot().policy.single_agent,
+                            )
+                        {
+                            return Err(error);
+                        }
+                    }
+                }
             }
             std::thread::sleep(Duration::from_millis(100));
         }

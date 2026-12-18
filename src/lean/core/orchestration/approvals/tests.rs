@@ -180,6 +180,70 @@ fn an_autonomous_approval_goes_to_the_orchestrator_who_may_escalate() {
 }
 
 #[test]
+fn automatic_approvals_choose_once_even_when_mode_changes_during_a_dialog() {
+    for (single_agent, mode) in [
+        (true, "autonomous"),
+        (false, "automatic"),
+        (true, "automatic"),
+    ] {
+        let (_directory, core, conversation) = setup();
+        let mut config = (*core.config_snapshot()).clone();
+        config.policy.single_agent = single_agent;
+        core.replace_config(config);
+        let seat = seat(&core, &conversation, "worker:t1");
+        let done = settle(&core, &seat, dialog(COMMAND), true);
+        let (request, decider) = open_request(&core, &conversation);
+        assert_eq!(decider, "user");
+        assert!(done.try_recv().is_err());
+
+        core.set_approval_mode(&conversation, mode).unwrap();
+        let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(verdict.unwrap(), Verdict::Choose("1".into()));
+        let state = core.store.approval_state(&request).unwrap();
+        assert_eq!(state.0, "answered");
+        assert_eq!(state.1.as_deref(), Some("1"));
+        let resolved = core.store.events_since(&conversation, 0, 100).unwrap();
+        assert!(
+            resolved
+                .iter()
+                .any(|event| event.kind == "approval_resolved" && event.payload["by"] == "runtime")
+        );
+
+        let seat = self::seat(&core, &conversation, "orchestrator");
+        let done = settle(&core, &seat, dialog(COMMAND), true);
+        let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(verdict.unwrap(), Verdict::Choose("1".into()));
+        let asked = core.store.events_since(&conversation, 0, 100).unwrap();
+        assert_eq!(
+            asked
+                .iter()
+                .filter(|event| event.kind == "approval_requested")
+                .count(),
+            1
+        );
+        assert!(asked.iter().any(|event| event.kind == "approval_auto"));
+
+        // Neither session-wide nor persistent permission is a one-time choice.
+        let mut persistent_only = dialog(COMMAND);
+        persistent_only.choices.remove(0);
+        persistent_only.choices[0].label = "Allow for this session".into();
+        persistent_only.choices[0].decision = Decision::Allow;
+        assert!(one_time_choice(&dialog(TRUST)).is_none());
+        let done = settle(&core, &seat, persistent_only, true);
+        let (request, decider) = open_request(&core, &conversation);
+        assert_eq!(decider, "user");
+        core.answer_approval(&conversation, &request, "4").unwrap();
+        assert_eq!(
+            done.recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .0
+                .unwrap(),
+            Verdict::Choose("4".into())
+        );
+    }
+}
+
+#[test]
 fn planning_dependencies_and_the_deciding_roles_ask_the_user() {
     for role in [
         crate::lean::PLANNER,
@@ -271,6 +335,12 @@ fn trusting_a_directory_the_runtime_allocated_is_answered_without_asking() {
         .query_row("SELECT count(*) FROM approvals", [], |row| row.get(0))
         .unwrap();
     assert_eq!(asked, 0);
+
+    let codex = include_str!("../../../../../tests/fixtures/approvals/codex/trust.txt");
+    let codex = approvals::detect(ProviderKind::Codex, codex.split_once('\n').unwrap().1).unwrap();
+    seat.directories = vec![seat.directories[0].with_file_name("codex")];
+    assert_eq!(automatic_choice(&seat, &codex).as_deref(), Some("1"));
+
     // Any other directory is a decision for the user.
     seat.directories = vec![PathBuf::from("/somewhere/else")];
     let done = settle(&core, &seat, approval, true);

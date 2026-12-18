@@ -361,7 +361,8 @@ operations! {
         paused: bool,
     },
     // Sets who decides the approval dialogs of the conversation's agents:
-    // `supervised` (the user) or `autonomous` (the orchestrator).
+    // `supervised` (the user), `autonomous` (the orchestrator when concurrent),
+    // or `automatic` (one-time permission from the runtime).
     regular Conversation(ConversationRequest) SetApprovalMode {
         conversation: String,
         mode: String,

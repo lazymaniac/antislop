@@ -191,6 +191,12 @@ the actions menu, edit fields, validate and apply without leaving your session.
 The rigor level and execution mode (concurrent, or one agent at a time for local
 model backends) are edited there too.
 
+The command palette offers supervised, autonomous and automatic approvals.
+Autonomous mode delegates CLI decisions to the orchestrator during concurrent
+execution. Automatic mode selects recognized one-time permissions directly,
+which autonomous mode also does with `policy.single_agent = true`. Other dialogs
+follow the existing approval flow, including trust of runtime-allocated directories.
+
 Older configurations are never rewritten automatically; the launcher tells you
 what to change. A short guide for running antislop through Pi, optionally with
 local models via Unsloth, lives in [docs/pi-and-local-models.md](docs/pi-and-local-models.md).

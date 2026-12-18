@@ -21,6 +21,22 @@ impl Store {
         let migration =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         migration.execute_batch(include_str!("carry_indexes.sql"))?;
+        let approval_modes_schema: String = migration.query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='approval_modes' AND type='table'",
+            [],
+            |row| row.get(0),
+        )?;
+        if !approval_modes_schema.contains("'automatic'") {
+            // SQLite cannot widen an existing CHECK constraint in place.
+            migration.execute_batch(
+                "ALTER TABLE approval_modes RENAME TO previous_approval_modes;
+                 CREATE TABLE approval_modes(
+                   conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
+                   mode TEXT NOT NULL CHECK(mode IN ('supervised','autonomous','automatic')));
+                 INSERT INTO approval_modes SELECT conversation_id,mode FROM previous_approval_modes;
+                 DROP TABLE previous_approval_modes;",
+            )?;
+        }
         migration.commit()?;
         connection.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",

@@ -29,6 +29,7 @@ pub enum Command {
     TaskActions,
     ApprovalsSupervised,
     ApprovalsAutonomous,
+    ApprovalsAutomatic,
     TakeControl,
     SelectTeam(crate::lean::tasks::Team),
     OpenRigorPicker,
@@ -43,7 +44,7 @@ pub enum Command {
     LinkTask,
 }
 
-pub(super) const COMMANDS: [(Command, &str); 7] = [
+pub(super) const COMMANDS: [(Command, &str); 8] = [
     (
         Command::ApprovalsSupervised,
         "Approvals: you decide what agents may do",
@@ -51,6 +52,10 @@ pub(super) const COMMANDS: [(Command, &str); 7] = [
     (
         Command::ApprovalsAutonomous,
         "Approvals: the orchestrator decides, you can overrule",
+    ),
+    (
+        Command::ApprovalsAutomatic,
+        "Approvals: automatic one-time permissions",
     ),
     (
         Command::ConversationDetails,

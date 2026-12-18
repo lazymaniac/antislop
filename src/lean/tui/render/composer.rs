@@ -132,3 +132,20 @@ pub(super) fn draw_panel(frame: &mut Frame, area: Rect, panel: Panel<'_>, theme:
     }
     editor
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composer_panel_stays_centered_and_bounded_on_wide_workbenches() {
+        assert_eq!(
+            centered_area(Rect::new(0, 0, 120, 12)),
+            Rect::new(18, 0, 84, 12)
+        );
+        assert_eq!(
+            centered_area(Rect::new(3, 2, 11, 5)),
+            Rect::new(3, 2, 11, 5)
+        );
+    }
+}

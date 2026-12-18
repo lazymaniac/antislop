@@ -82,5 +82,5 @@ pub(super) fn on_approval_mode_changed(
     _key: String,
     _turn: &str,
 ) {
-    view.autonomous = payload["mode"] == "autonomous";
+    view.autonomous = matches!(payload["mode"].as_str(), Some("autonomous" | "automatic"));
 }

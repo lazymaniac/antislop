@@ -52,6 +52,7 @@ impl TeamGuidance {
 
 pub(in crate::lean) const SUPERVISED: &str = "supervised";
 pub(in crate::lean) const AUTONOMOUS: &str = "autonomous";
+pub(in crate::lean) const AUTOMATIC: &str = "automatic";
 
 /// A dialog waiting for a decision.
 #[derive(Debug, Clone)]
@@ -82,8 +83,8 @@ impl Store {
 
     pub(in crate::lean) fn set_approval_mode(&self, conversation: &str, mode: &str) -> Result<()> {
         crate::require(
-            matches!(mode, SUPERVISED | AUTONOMOUS),
-            "mode must be supervised or autonomous",
+            matches!(mode, SUPERVISED | AUTONOMOUS | AUTOMATIC),
+            "mode must be supervised, autonomous or automatic",
         )?;
         self.conversation(conversation)?;
         self.db().execute(
@@ -307,8 +308,8 @@ impl Store {
     }
 
     /// Records the decision. `by` must own the open approval; a user may
-    /// override an orchestrator-owned approval. Same-actor retries of the
-    /// same decision are idempotent.
+    /// override an orchestrator-owned approval. The runtime can answer in
+    /// automatic approval modes. Same-actor retries are idempotent.
     pub(in crate::lean) fn answer_approval(
         &self,
         conversation: &str,
@@ -317,8 +318,8 @@ impl Store {
         by: &str,
     ) -> Result<()> {
         crate::require(
-            matches!(by, "user" | "orchestrator"),
-            "approval answerer must be user or orchestrator",
+            matches!(by, "user" | "orchestrator" | "runtime"),
+            "approval answerer must be user, orchestrator or runtime",
         )?;
         let (state, previous, previous_by, options): (String, Option<String>, Option<String>, String) = self
             .db()
@@ -363,7 +364,7 @@ impl Store {
                 // concurrent escalation therefore cannot be bypassed by a
                 // stale orchestrator decision. The user retains override.
                 let changed = self.db().execute(
-                    "UPDATE approvals SET state='answered',choice=?3,answered_by=?4 WHERE id=?1 AND conversation_id=?2 AND state='open' AND (decider=?4 OR ?4='user')",
+                    "UPDATE approvals SET state='answered',choice=?3,answered_by=?4 WHERE id=?1 AND conversation_id=?2 AND state='open' AND (decider=?4 OR ?4='user' OR (?4='runtime' AND EXISTS (SELECT 1 FROM approval_modes WHERE conversation_id=?2 AND mode IN ('autonomous','automatic'))))",
                     params![id, conversation, choice, by],
                 )?;
                 crate::require(

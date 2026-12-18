@@ -72,10 +72,10 @@ cases! {
         "per-target-and-conversation-state-isolation",
         per_target_and_conversation_state_isolation
     );
-    ui_wb_010_session_completion_overview_and_phase_action_cta => (
+    ui_wb_010_session_completion_overview_and_plan_review_dock => (
         "UI-WB-010",
-        "session-completion-overview-and-phase-action-cta",
-        session_completion_overview_and_phase_action_cta
+        "session-completion-overview-and-plan-review-dock",
+        session_completion_overview_and_plan_review_dock
     );
     ui_wb_011_taskinfo_cause_waiting_on_and_round_zero => (
         "UI-WB-011",
@@ -1446,7 +1446,7 @@ fn per_target_and_conversation_state_isolation() {
     quit(tui, &mut fixture);
 }
 
-fn session_completion_overview_and_phase_action_cta() {
+fn session_completion_overview_and_plan_review_dock() {
     // Part A: Session Workbench completion view (`render/specialized_summary.rs` & `render/specialized_overview.rs`).
     {
         let mut fixture = Fixture::new(|store, conversation| {
@@ -1475,7 +1475,7 @@ fn session_completion_overview_and_phase_action_cta() {
         quit(tui, &mut fixture);
     }
 
-    // Part B: Phase-action CTA button click in Session Workbench Conversation (`render/chat.rs`).
+    // Part B: Plan review from the Session Workbench direction dock.
     {
         let mut fixture = Fixture::new(|store, conversation| {
             let spec = json!({
@@ -1506,16 +1506,19 @@ fn session_completion_overview_and_phase_action_cta() {
         });
         let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
         tui.wait_text("Plan CTA Witness");
-        // Close the auto-opened Plan View so we can click the phase-action CTA button from Session Workbench.
+        // Close the auto-opened Plan View to return to the Workbench.
         escape(&mut tui);
         gone(&mut tui, "Plan CTA Witness");
-        // Open Session Workbench (Ctrl+T) and switch to Conversation (`3`), which renders `draw_chat` + `draw_phase_action`.
+        // Open Session Workbench (Ctrl+T) and switch to Conversation (`3`).
         tui.key(CTRL_T);
         tui.wait_text("3 Conversation");
         tui.key(b"3");
-        let (bx, by) = tui.wait_text("Review & accept proposed plan");
+        settle(&mut tui);
+        let (bx, by) = tui.wait_text("Review plan · Ctrl+L");
+        gone(&mut tui, "Review & accept proposed plan");
+        gone(&mut tui, "Attachments · drop or paste image");
         tui.click(bx, by);
-        // Clicking the phase-action CTA button opens Plan View!
+        // The dock opens the proposed plan.
         tui.wait_text("Plan CTA Witness");
         escape(&mut tui);
         quit(tui, &mut fixture);

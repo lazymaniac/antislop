@@ -415,7 +415,7 @@ pub struct View {
     pub audit_error: Option<String>,
     /// The user paused new plan work.
     pub paused: bool,
-    /// The orchestrator decides the agents' approval dialogs.
+    /// CLI approvals are handled autonomously where possible.
     pub autonomous: bool,
     /// Approval dialogs of agent CLIs that wait for a decision.
     pub approvals: Vec<PendingApproval>,

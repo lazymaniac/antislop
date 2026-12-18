@@ -129,6 +129,33 @@ fn an_agent_waits_for_the_users_answer_and_gets_the_chosen_key() {
 }
 
 #[test]
+fn an_automatic_cli_gets_the_one_time_key_without_a_user_request() {
+    for (single_agent, mode) in [(true, "autonomous"), (false, "automatic")] {
+        let dir = common::tempdir();
+        common::initialize_git_project(dir.path());
+        let codex = fake_codex(dir.path());
+        let mut dialog = codex.as_os_str().to_owned();
+        dialog.push(".dialog.turn");
+        std::fs::write(&dialog, codex_dialog()).unwrap();
+        let mut keys = codex.as_os_str().to_owned();
+        keys.push(".keys");
+        let mut config = config(&codex);
+        config.policy.single_agent = single_agent;
+        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let conversation = core.start(dir.path()).unwrap();
+        core.set_approval_mode(&conversation.id, mode).unwrap();
+        core.send(&conversation.id, "Original request").unwrap();
+        wait_idle(&core, &conversation.id);
+
+        assert_eq!(std::fs::read(&keys).unwrap(), b"y");
+        assert!(events_of(&core, &conversation.id, "approval_requested").is_empty());
+        let automatic = events_of(&core, &conversation.id, "approval_auto");
+        assert_eq!(automatic.len(), 1);
+        assert_eq!(automatic[0]["choice"], "1");
+    }
+}
+
+#[test]
 fn the_mode_of_a_conversation_is_kept_and_announced() {
     let dir = common::tempdir();
     common::initialize_git_project(dir.path());

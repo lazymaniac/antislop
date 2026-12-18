@@ -6,8 +6,6 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn draw_with_theme(&mut self, frame: &mut Frame, theme: &Theme) {
-        self.phase_action_area = None;
-        self.phase_action_command = None;
         self.now_click_targets.clear();
         self.inspector_hits.clear();
         self.inspector_area = Rect::default();
@@ -132,6 +130,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn session_conversation_uses_only_the_direction_dock_for_input_and_decisions() {
+        let mut app = App::test_app();
+        app.open_details("conversation".into());
+        app.workbench_select_tab(WorkbenchTab::Conversation);
+        app.key(event::KeyEvent::new(
+            KeyCode::Char('k'),
+            KeyModifiers::CONTROL,
+        ));
+        app.input = InputBuffer::with_text("Retained draft 👩‍💻é");
+        app.view.idle = false;
+        app.view.activity = Some("Orchestrator is working".into());
+        app.view.apply(
+            &serde_json::json!({"seq":1, "kind":"user_decision_requested", "payload":{
+            "id":"scope", "question":"Which scope?", "context":"Choose the scope.",
+            "options":[{"label":"Small"},{"label":"Full"}]}}),
+        );
+        let theme = Theme::new(true, false);
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal
+            .draw(|frame| app.draw_with_theme(frame, &theme))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let screen: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+        assert_eq!(screen.matches("Retained draft").count(), 1);
+        assert!(!screen.contains("Answer scope question"));
+        assert!(!screen.contains("Attachments · drop or paste image"));
+        assert!(!app.direction_choices.is_empty());
+        assert!(
+            app.direction_input_area
+                .contains(terminal.get_cursor_position().unwrap())
+        );
+        let (_, content) = workbench::tab_strip_and_body(app.workbench_areas);
+        assert_eq!(app.text_area.unwrap().bottom(), content.bottom() - 1);
+        app.key(event::KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
+        assert_eq!(app.input.text, "Retained draft 👩‍💻é!");
     }
 
     #[test]

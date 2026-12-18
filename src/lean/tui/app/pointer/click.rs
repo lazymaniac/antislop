@@ -3,10 +3,7 @@ use super::*;
 impl App {
     // The pointer adapter has already dispatched modal-owned events.
     pub(super) fn mouse_click(&mut self, col: u16, row: u16) {
-        if self.click_plan_view(col, row)
-            || self.click_diff_line(col, row)
-            || self.click_phase_action(col, row)
-        {
+        if self.click_plan_view(col, row) || self.click_diff_line(col, row) {
             return;
         }
         if self.content_covers_graph() {
@@ -36,31 +33,6 @@ impl App {
 
     fn content_covers_graph(&self) -> bool {
         self.diff.is_some() || self.details.is_some()
-    }
-
-    fn click_phase_action(&mut self, col: u16, row: u16) -> bool {
-        if !self
-            .phase_action_area
-            .is_some_and(|area| area.contains((col, row).into()))
-        {
-            return false;
-        }
-        if let Some(command) = self.phase_action_command {
-            if command == Command::TaskActions
-                && let Some(stopped) = self
-                    .view
-                    .tasks
-                    .iter()
-                    .find(|t| matches!(t.status.as_str(), "failed" | "needs_user"))
-                    .map(|t| t.id.clone())
-            {
-                self.selected = format!("worker:{stopped}");
-                self.open_unblock(Some(stopped));
-            } else {
-                self.run_workflow(command);
-            }
-        }
-        true
     }
 
     fn click_graph(&mut self, col: u16, row: u16) -> bool {

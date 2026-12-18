@@ -84,6 +84,36 @@ fn current_schema_initializes_and_reopens_without_removed_columns() {
 }
 
 #[test]
+fn adding_automatic_approval_mode_preserves_existing_conversations_and_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.db");
+    let store = Store::open(&path).unwrap();
+    let conversation = store.create_conversation("project").unwrap();
+    store
+        .db()
+        .execute_batch(
+            "DROP TABLE approval_modes;
+         CREATE TABLE approval_modes(
+           conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
+           mode TEXT NOT NULL CHECK(mode IN ('supervised','autonomous')));",
+        )
+        .unwrap();
+    store
+        .set_approval_mode(&conversation.id, "autonomous")
+        .unwrap();
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.approval_mode(&conversation.id).unwrap(), "autonomous");
+    store
+        .set_approval_mode(&conversation.id, "automatic")
+        .unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.approval_mode(&conversation.id).unwrap(), "automatic");
+}
+
+#[test]
 fn comment_operation_retries_return_the_same_persisted_comment() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();

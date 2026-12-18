@@ -385,16 +385,30 @@ fn codex(lines: &[&str]) -> Option<Approval> {
     } else {
         Kind::Other
     };
-    let from = match kind {
-        Kind::Trust => question.saturating_sub(2),
-        Kind::Mcp => question,
-        _ => question + 1,
+    let folder = (kind == Kind::Trust)
+        .then(|| {
+            lines[..question]
+                .iter()
+                .rposition(|line| line.trim() == "Folder access")
+        })
+        .flatten();
+    let summary = if let Some(folder) = folder {
+        lines[folder + 1..question]
+            .iter()
+            .map(|line| line.trim())
+            .collect::<String>()
+    } else {
+        let from = match kind {
+            Kind::Trust => question.saturating_sub(2),
+            Kind::Mcp => question,
+            _ => question + 1,
+        };
+        lines[from..first]
+            .iter()
+            .map(|line| line.trim())
+            .collect::<Vec<_>>()
+            .join("\n")
     };
-    let summary = lines[from..first]
-        .iter()
-        .map(|line| line.trim())
-        .collect::<Vec<_>>()
-        .join("\n");
     let choices = numbered
         .into_iter()
         .enumerate()
@@ -907,7 +921,10 @@ mod tests {
     fn codex_trust_dialog_moves_the_cursor() {
         let approval = detect(ProviderKind::Codex, fixture(CODEX_TRUST)).expect("dialog");
         assert_eq!(approval.kind, Kind::Trust);
-        assert!(approval.summary.contains("/scratchpad/work/co"));
+        assert_eq!(
+            approval.summary,
+            "/private/tmp/claude-501/-Users-sebastian-workspace-architect/e7c1fb6e-229f-4b4d-a487-d28e922fb074/scratchpad/work/codex"
+        );
         assert_eq!(
             labels(&approval),
             ["Trust and continue", "Back to Agent Command Center"]

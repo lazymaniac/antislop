@@ -3921,7 +3921,7 @@ fn the_chat_shows_that_the_orchestrator_is_sending_then_thinking() {
 }
 
 #[test]
-fn a_stopped_step_can_be_unblocked_from_a_key_a_command_and_the_header() {
+fn a_stopped_step_can_be_unblocked_from_a_key_or_command() {
     let mut app = test_app();
     app.view.plan = Some("p1".into());
     let task = |id: &str, status: &str| view::TaskRow {
@@ -3973,13 +3973,6 @@ fn a_stopped_step_can_be_unblocked_from_a_key_a_command_and_the_header() {
         "unblock:retry_with_guidance:p1:t4"
     );
     app.editor = None;
-
-    assert_eq!(
-        app.phase_action().map(|(_, command)| command),
-        Some(Command::TaskActions)
-    );
-    app.view.tasks.retain(|t| t.status == "approved");
-    assert!(app.phase_action().is_none());
 }
 
 #[test]
@@ -4237,7 +4230,6 @@ fn a_cancelled_final_audit_is_recoverable_from_u_with_all_tasks_approved() {
     }
     assert!(app.view.plan_resumable());
     assert_eq!(app.view.stage(), view::Stage::Blocked);
-    assert_eq!(app.phase_action().unwrap().1, Command::TaskActions);
     app.set_focus(Focus::Graph);
     app.selected = ORCHESTRATOR.into();
     app.key(key_press(KeyCode::Char('u')));

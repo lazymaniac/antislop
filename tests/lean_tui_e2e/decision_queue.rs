@@ -304,6 +304,19 @@ fn autonomous_vs_supervised_counts() {
         |fixture| approval_mode(fixture).as_deref() == Some("autonomous"),
     );
 
+    // Automatic is also available for concurrent execution.
+    tui.key(helpers::CTRL_P);
+    tui.wait_text("Actions");
+    tui.key(b"automatic one-time");
+    tui.wait_text("Approvals: automatic one-time permissions");
+    tui.key(helpers::ENTER);
+    wait_durable(
+        "approval mode switched to automatic",
+        &fixture,
+        &mut tui,
+        |fixture| approval_mode(fixture).as_deref() == Some("automatic"),
+    );
+
     // Switch approval mode back to Supervised via Command Palette (Ctrl+P).
     tui.key(helpers::CTRL_P);
     tui.wait_text("Actions");
