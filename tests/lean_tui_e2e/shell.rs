@@ -248,6 +248,20 @@ fn assert_brand_position(tui: &mut crate::support::Foreground, x: u16, y: u16) {
     tui.wait_for("brand header inset", |d| d.find("antislop") == Some((x, y)));
 }
 
+/// Resize, then let the window-size change fully settle before the test's
+/// next resize or key. This test walks twelve window sizes in quick succession;
+/// under parallel load a SIGWINCH from the test's own burst can still be in
+/// flight when the next interaction lands, and crossterm 0.29's event loop is
+/// fragile around undigested SIGWINCH (macOS: `event::poll` can stall in the
+/// mio/kevent loop and the frozen frame loop then swallows queued keys — the
+/// open upstream defect behind the UI-SH-003 resize flake). The pump removes
+/// that incidental test-induced signal interleaving; every breakpoint assertion
+/// itself stays exactly as documented.
+fn resize_settled(tui: &mut crate::support::Foreground, cols: u16, rows: u16) {
+    tui.resize(cols, rows);
+    tui.pump_for(std::time::Duration::from_millis(250));
+}
+
 fn min_viewport_guard() {
     let mut fixture = Fixture::new(|store, conversation| {
         // Selectable transcript text for the drag-selection witness; the
@@ -386,7 +400,7 @@ fn responsive_breakpoints() {
     tui.wait_for("120x30 Canvas Inspector side pane", |d| {
         d.text().contains("No messages yet.") && d.text().contains("Breakpoint task")
     });
-    tui.resize(119, 30);
+    resize_settled(&mut tui, 119, 30);
     tui.wait_for("119x30 Canvas Inspector collapsed", |d| {
         d.text().contains("Breakpoint task") && !d.text().contains("No messages yet.")
     });
@@ -399,25 +413,25 @@ fn responsive_breakpoints() {
 
     // 100 <-> 99 and 40 <-> 39 tighten the horizontal inset (2 -> 1 -> 0
     // columns); 30 <-> 29 drops the one-row vertical inset on Canvas.
-    tui.resize(100, 30);
+    resize_settled(&mut tui, 100, 30);
     assert_brand_position(&mut tui, 4, 1);
-    tui.resize(99, 30);
+    resize_settled(&mut tui, 99, 30);
     assert_brand_position(&mut tui, 3, 1);
-    tui.resize(100, 29);
+    resize_settled(&mut tui, 100, 29);
     assert_brand_position(&mut tui, 4, 0);
-    tui.resize(40, 30);
+    resize_settled(&mut tui, 40, 30);
     assert_brand_position(&mut tui, 3, 1);
-    tui.resize(39, 30);
+    resize_settled(&mut tui, 39, 30);
     assert_brand_position(&mut tui, 2, 1);
 
     // Workbench sidebar: side-by-side at 120, collapsed at 119 unless
     // requested; a requested list stays side-by-side down to 90 and becomes a
     // full-width overlay below 90. The workbench header carries the same
     // 30 <-> 29 vertical inset.
-    tui.resize(120, 30);
+    resize_settled(&mut tui, 120, 30);
     tui.key(helpers::CTRL_T);
     tui.wait_text("SESSION TASKS");
-    tui.resize(119, 30);
+    resize_settled(&mut tui, 119, 30);
     tui.wait_for("119x30 Workbench sidebar collapsed", |d| {
         !d.text().contains("SESSION TASKS")
     });
@@ -425,12 +439,12 @@ fn responsive_breakpoints() {
     tui.wait_for("119x30 requested sidebar side-by-side", |d| {
         d.text().contains("SESSION TASKS") && d.text().contains("Summary")
     });
-    tui.resize(89, 30);
+    resize_settled(&mut tui, 89, 30);
     tui.wait_for("89x30 full-width sidebar overlay", |d| {
         d.text().contains("SESSION TASKS") && !d.text().contains("Summary")
     });
     assert_brand_position(&mut tui, 3, 1);
-    tui.resize(89, 29);
+    resize_settled(&mut tui, 89, 29);
     assert_brand_position(&mut tui, 3, 0);
     tui.wait_text("SESSION TASKS");
     tui.key(helpers::ESC);
@@ -457,6 +471,10 @@ fn responsive_breakpoints() {
     pty_tui.wait_text("2 PTY");
     pty_tui.key(b"2");
     pty_tui.wait_text("PTY-READY");
+    // These two resizes deliberately skip the settle pump above: PTY-READY is
+    // one-shot session output, and a pump gives the session's task prompt time
+    // to flow past it, so a later wait would search for a banner that has
+    // already scrolled out of the terminal tail.
     pty_tui.resize(120, 29);
     pty_tui.wait_text("PTY-READY");
     pty_tui.resize(120, 30);

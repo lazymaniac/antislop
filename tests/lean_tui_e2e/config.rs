@@ -204,6 +204,11 @@ fn ui_cf_002() {
         on_disk.contains("[profiles.new-profile-1]"),
         "the added profile must serialize cleanly on save"
     );
+    // The daemon writes the file before its reply reaches the editor, and the
+    // editor drops every key while that reply is pending. The saved status is
+    // set together with the pending flag, so waiting for it is the only sound
+    // point to send the next navigation keys.
+    fg.wait_text("Saved and applied live.");
 
     // Navigate to the baseline routing.orchestration entry: from the routing
     // section start (alphabetical), orchestration is the eighth table.

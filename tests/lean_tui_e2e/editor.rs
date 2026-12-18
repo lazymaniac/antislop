@@ -99,20 +99,30 @@ fn send_composed(fixture: &Fixture, tui: &mut Foreground, text: &str) {
 
 /// A durable send wakes the orchestrator and the frontend follows the live
 /// session into the workbench. Esc and Ctrl+] walk it back to the dock so the
-/// next composer interaction lands on the conversation surface.
+/// next composer interaction lands on the conversation surface. The send's
+/// SendResult update opens that workbench on the frontend's own schedule, so
+/// a transition still in flight can land after the dock check below and leave
+/// the test on the workbench while it believes it is at the dock; the next
+/// keys would then route through the workbench instead of the composer (a
+/// Ctrl+R there takes the global Resume shortcut, not the recipient picker).
+/// A short settle window before accepting the dock absorbs that transition.
 fn return_to_dock(tui: &mut Foreground) {
+    let workbench_visible = |tui: &Foreground| {
+        tui.display.find("focus terminal").is_some() || tui.display.find("tab panes").is_some()
+    };
     for _ in 0..4 {
-        let workbench =
-            tui.display.find("focus terminal").is_some() || tui.display.find("tab panes").is_some();
-        if !workbench {
-            return;
+        if !workbench_visible(tui) {
+            tui.pump_for(std::time::Duration::from_millis(300));
+            if !workbench_visible(tui) {
+                return;
+            }
         }
         tui.key(b"\x1d"); // Ctrl+] leaves a focused native CLI input
         tui.key(b"\x1b"); // Esc returns from the workbench
         tui.pump_for(std::time::Duration::from_millis(200));
     }
     assert!(
-        tui.display.find("focus terminal").is_none() && tui.display.find("tab panes").is_none(),
+        !workbench_visible(tui),
         "workbench did not return to the dock; screen:\n{}",
         tui.display.text()
     );
@@ -504,6 +514,7 @@ fn live_pty_steer_interrupt() {
     );
 
     // Interrupt and steer the live running PTY turn; ESC precedes the steered text.
+    // return_to_dock settles the steer send's asynchronous workbench transition.
     return_to_dock(&mut tui);
     focus_composer(&mut tui);
     tui.key(helpers::CTRL_R);
