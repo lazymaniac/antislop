@@ -44,7 +44,7 @@ pub struct Form {
     scope_summary: Option<String>,
     scope_revision: u64,
     scope_source_revision: Option<u64>,
-    scope_cache: ScopeCache,
+    scope_cache: std::cell::RefCell<ScopeCache>,
     pub selected: usize,
     pub input: InputBuffer,
     pub visible: bool,
@@ -69,7 +69,7 @@ impl Form {
             scope_summary: None,
             scope_revision: 0,
             scope_source_revision: None,
-            scope_cache: ScopeCache::default(),
+            scope_cache: Default::default(),
             selected: 0,
             input: InputBuffer::new(),
             visible: true,
@@ -102,7 +102,7 @@ impl Form {
         if self.scope_summary.as_deref() != summary {
             self.scope_summary = summary.map(str::to_owned);
             self.scope_revision = self.scope_revision.wrapping_add(1);
-            self.scope_cache.clear_layout();
+            self.scope_cache.get_mut().clear_layout();
             self.scroll = 0;
             self.manual_scroll = summary.is_some();
         }

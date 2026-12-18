@@ -56,7 +56,9 @@ fn enter_execution(
 ) -> Result<crate::lean::core::execution::Lease> {
     loop {
         setup::wait_until_resumed(core, state.conversation, &state.role, cancel)?;
-        let lease = core.execution.enter(&state.turn.id, cancel)?;
+        let lease =
+            core.execution
+                .enter(&state.turn.id, state.conversation, &state.role, cancel)?;
         if ORCHESTRATION_ROLES.contains(&state.role.as_str())
             || state.role == PLAN_REVIEWER
             || !core.store.paused(state.conversation)?

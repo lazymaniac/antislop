@@ -66,6 +66,15 @@ fn draw_interview(app: &mut App, frame: &mut Frame, theme: &Theme) {
     } else {
         app.chat_area
     };
+    let height = area
+        .height
+        .min(super::direction::max_interview_height(frame.area()));
+    let area = Rect::new(
+        area.x,
+        area.y + (area.height - height) / 2,
+        area.width,
+        height,
+    );
     if let Some(form) = app.interview_forms.get_mut(&app.conversation) {
         form.draw(frame, area, theme);
     }

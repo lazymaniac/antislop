@@ -218,9 +218,11 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"Continuati
 echo '{"type":"turn.completed"}'
 "#).unwrap();
     fixture_cli::interactive(&executor);
-    let config = include_str!("../../../../examples/antislop.toml").replace(
-        "binary = \"codex\"",
-        &format!("binary = {:?}", executor.to_str().unwrap()),
-    );
+    let config = include_str!("../../../../examples/antislop.toml")
+        .replace("provider = \"agy\"", "provider = \"codex\"")
+        .replace(
+            "binary = \"codex\"",
+            &format!("binary = {:?}", executor.to_str().unwrap()),
+        );
     std::fs::write(directory.join("fixture.toml"), config).unwrap();
 }

@@ -32,6 +32,8 @@ pub struct DiffView {
     files_hidden: bool,
     scroll: usize,
     file_picker: Option<FilePicker>,
+    lines_area: Option<Rect>,
+    row_lines: Vec<Option<usize>>,
     pub reviewer: Option<ReviewerProfile>,
 }
 
@@ -55,6 +57,8 @@ impl DiffView {
             files_hidden: false,
             scroll: 0,
             file_picker: None,
+            lines_area: None,
+            row_lines: Vec::new(),
             reviewer: None,
         }
     }
@@ -108,6 +112,8 @@ impl DiffView {
 
     pub(in crate::lean::tui) fn clear_file_picker(&mut self) {
         self.file_picker = None;
+        self.lines_area = None;
+        self.row_lines.clear();
     }
 
     pub(in crate::lean::tui) fn file_pointer(&mut self, mouse: MouseEvent) -> bool {
@@ -127,6 +133,7 @@ impl DiffView {
                     }
                     _ => return false,
                 }
+                return true;
             }
             Some(FilePicker::Button(area))
                 if area.contains(position)
@@ -135,8 +142,39 @@ impl DiffView {
                 self.on_files = true;
                 self.files_hidden = false;
                 self.clear_file_picker();
+                return true;
             }
-            _ => return false,
+            _ => {}
+        }
+        if let Some(area) = self.lines_area
+            && area.contains(position)
+            && matches!(
+                mouse.kind,
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            )
+        {
+            self.on_files = false;
+            self.move_selection(if mouse.kind == MouseEventKind::ScrollDown {
+                crossterm::event::KeyCode::Down
+            } else {
+                crossterm::event::KeyCode::Up
+            });
+            return true;
+        }
+        false
+    }
+
+    pub(in crate::lean::tui) fn click_line(&mut self, col: u16, row: u16) -> bool {
+        let Some(area) = self.lines_area else {
+            return false;
+        };
+        if !area.contains((col, row).into()) {
+            return false;
+        }
+        self.on_files = false;
+        let rel_y = usize::from(row.saturating_sub(area.y));
+        if let Some(Some(index)) = self.row_lines.get(self.scroll + rel_y) {
+            self.line = (*index).min(self.lines_in_file().saturating_sub(1));
         }
         true
     }

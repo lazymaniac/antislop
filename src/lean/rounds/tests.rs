@@ -332,6 +332,7 @@ echo '{"type":"turn.completed"}'
         .config_snapshot()
         .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
         .unwrap();
+    profile.provider = crate::config::ProviderKind::Codex;
     profile.binary = script;
     profile.args = vec!["--fake-cli".into()];
     for (round, expected) in [(2, true), (3, false)] {

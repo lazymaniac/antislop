@@ -46,10 +46,7 @@ echo '{"type":"turn.completed"}'
                 "binary = \"codex\"",
                 &format!("binary = {:?}", script.to_str().unwrap()),
             )
-            .replace(
-                "[profiles.execution]\nprovider = \"agy\"",
-                "[profiles.execution]\nprovider = \"codex\"",
-            ),
+            .replace("provider = \"agy\"", "provider = \"codex\""),
     )
     .unwrap();
     Core::open(&directory.path().join("state"), config).unwrap()

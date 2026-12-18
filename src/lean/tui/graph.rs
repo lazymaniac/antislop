@@ -290,6 +290,7 @@ mod nodes;
 mod routing;
 
 pub use canvas::Canvas;
+pub(super) use health::stage_glyph;
 pub use health::{Health, health, mark, providers};
 #[cfg(test)]
 #[path = "graph/tests.rs"]

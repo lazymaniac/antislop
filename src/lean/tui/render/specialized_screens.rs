@@ -344,7 +344,8 @@ fn draw_workbench_list(
         };
         let label = if row.stage {
             let health = crate::lean::tui::graph::health(view, &row.key);
-            let status = if row.key == owner
+            let status = if !view.execution_queue.contains_key(&row.key)
+                && row.key == owner
                 && view.agents.get(&row.key).is_some_and(|agent| agent.running)
             {
                 "live PTY"
@@ -354,7 +355,7 @@ fn draw_workbench_list(
             let marker = if current { theme.glyphs().to } else { " " };
             let left = format!(
                 "{marker} {} {}",
-                theme.status_glyph(health.name()),
+                crate::lean::tui::graph::stage_glyph(view, &row.key, theme),
                 row.label.trim_start()
             );
             let gap = usize::from(area.width.saturating_sub(1)).saturating_sub(

@@ -36,11 +36,12 @@ pub(super) struct DiffRows<'a> {
     pub(super) theme: &'a Theme,
 }
 
-pub(super) fn diff_rows(input: DiffRows<'_>) -> (Vec<Line<'static>>, usize) {
+pub(super) fn diff_rows(input: DiffRows<'_>) -> (Vec<Line<'static>>, Vec<Option<usize>>, usize) {
     let target = format!("diff:{}:{}", input.task, input.file.path);
     let mut rows = diff_file_prefix(input, &target);
-    let cursor_row = append_diff_lines(&mut rows, input, &target);
-    (rows, cursor_row)
+    let mut row_lines = vec![None; rows.len()];
+    let cursor_row = append_diff_lines(&mut rows, &mut row_lines, input, &target);
+    (rows, row_lines, cursor_row)
 }
 
 fn diff_file_prefix(input: DiffRows<'_>, target: &str) -> Vec<Line<'static>> {
@@ -71,7 +72,12 @@ fn diff_file_prefix(input: DiffRows<'_>, target: &str) -> Vec<Line<'static>> {
     rows
 }
 
-fn append_diff_lines(rows: &mut Vec<Line<'static>>, input: DiffRows<'_>, target: &str) -> usize {
+fn append_diff_lines(
+    rows: &mut Vec<Line<'static>>,
+    row_lines: &mut Vec<Option<usize>>,
+    input: DiffRows<'_>,
+    target: &str,
+) -> usize {
     let DiffRows {
         file,
         comments,
@@ -86,13 +92,11 @@ fn append_diff_lines(rows: &mut Vec<Line<'static>>, input: DiffRows<'_>, target:
         if index == selected_line && !on_files {
             cursor_row = rows.len();
         }
-        rows.extend(diff_line(
-            line,
-            index == selected_line && !on_files,
-            width,
-            theme,
-        ));
+        let rendered = diff_line(line, index == selected_line && !on_files, width, theme);
+        row_lines.resize(row_lines.len() + rendered.len(), Some(index));
+        rows.extend(rendered);
         if let Some(key) = comment_target(target, line) {
+            let before = rows.len();
             append_comments(
                 rows,
                 comments
@@ -101,6 +105,7 @@ fn append_diff_lines(rows: &mut Vec<Line<'static>>, input: DiffRows<'_>, target:
                     .filter(|comment| comment.target == key),
                 theme,
             );
+            row_lines.resize(row_lines.len() + rows.len().saturating_sub(before), None);
         }
     }
     cursor_row

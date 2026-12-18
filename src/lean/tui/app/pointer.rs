@@ -130,6 +130,25 @@ impl App {
             self.workbench_dragging = false;
             return true;
         }
+        if matches!(owner, InputOwner::Navigation | InputOwner::Composer)
+            && matches!(
+                mouse.kind,
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            )
+            && self
+                .inspector_area
+                .contains((mouse.column, mouse.row).into())
+        {
+            let down = mouse.kind == MouseEventKind::ScrollDown;
+            if !self.inspector_messages.area.is_empty() {
+                self.inspector_messages.scroll(down, 3);
+            } else if down && self.inspector_preview_more {
+                self.inspector_preview_offset += 1;
+            } else if !down {
+                self.inspector_preview_offset = self.inspector_preview_offset.saturating_sub(1);
+            }
+            return true;
+        }
         if dock_uncovered
             && matches!(
                 mouse.kind,
@@ -353,6 +372,7 @@ impl App {
             self.navigation.focus = NavigationFocus::WorkbenchTerminal;
             self.navigation.update_presentation(|presentation| {
                 presentation.focus = NavigationFocus::WorkbenchTerminal;
+                presentation.native_input = true;
             });
             self.fetch_workbench_sessions();
             if let Some(details) = &mut self.details {
@@ -453,15 +473,6 @@ impl App {
         match mouse.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
                 if self
-                    .inspector_messages
-                    .area
-                    .contains((mouse.column, mouse.row).into()) =>
-            {
-                self.inspector_messages
-                    .scroll(mouse.kind == MouseEventKind::ScrollDown, 3);
-            }
-            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                if self
                     .graph_card_area
                     .is_some_and(|area| area.contains((mouse.column, mouse.row).into())) =>
             {
@@ -482,6 +493,22 @@ impl App {
                 if self.over_graph(mouse.column, mouse.row) =>
             {
                 self.scroll_graph(mouse.kind == MouseEventKind::ScrollRight, true);
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if self.help.is_none()
+                    && self.picker.is_none()
+                    && self.editor.is_none()
+                    && !self.interview_visible()
+                    && self.plan_view.is_some() =>
+            {
+                if let Some(view) = &mut self.plan_view {
+                    view.mouse_scroll(
+                        mouse.column,
+                        mouse.row,
+                        mouse.kind == MouseEventKind::ScrollDown,
+                        &self.view,
+                    );
+                }
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 self.mouse_scroll(mouse.kind == MouseEventKind::ScrollDown);

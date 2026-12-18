@@ -249,8 +249,13 @@ impl View {
 
     /// Whether the plan ended with tasks that can run again.
     pub fn plan_resumable(&self) -> bool {
+        let settled_or_idle_queued =
+            |status: &str| status::finished(status) || (self.idle && status == status::QUEUED);
         self.audit_retryable()
-            || (self.tasks.iter().all(|task| status::finished(&task.status))
+            || (self
+                .tasks
+                .iter()
+                .all(|task| settled_or_idle_queued(&task.status))
                 && self.tasks.iter().any(|task| {
                     matches!(
                         task.status.as_str(),
@@ -260,7 +265,7 @@ impl View {
                             | "needs_user"
                             | "skipped"
                             | "waiting"
-                    )
+                    ) || (self.idle && task.status == status::QUEUED)
                 }))
     }
 

@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 
 pub(super) struct Poller {
     pub(super) client: Client,
@@ -13,6 +14,7 @@ pub(super) struct Poller {
 struct HistoryCursor {
     after: u64,
     wait_ms: u64,
+    queue: HashMap<String, usize>,
 }
 
 impl Poller {
@@ -37,8 +39,25 @@ impl Poller {
                 wait_ms: cursor.wait_ms,
             },
         ));
+        let queue: Option<HashMap<String, usize>> = result.as_ref().ok().map(|reply| {
+            serde_json::from_value(reply["execution_queue"].clone()).unwrap_or_default()
+        });
+        let previous_after = cursor.after;
         let update = self.make_update(result, cursor);
-        self.publish(update)
+        if !self.publish(update) {
+            return false;
+        }
+        if let Some(positions) = queue.filter(|positions| {
+            *positions != cursor.queue || (!positions.is_empty() && cursor.after != previous_after)
+        }) {
+            cursor.queue = positions.clone();
+            return self.publish(Update::ExecutionQueue {
+                conversation: self.conversation.clone(),
+                generation: self.generation,
+                positions,
+            });
+        }
+        true
     }
 
     fn publish(&self, update: Update) -> bool {
@@ -74,7 +93,7 @@ impl Poller {
         let previous_bound = self.history_bound.fetch_max(latest_seq, Ordering::SeqCst);
         let history_pending = has_more || cursor.after < previous_bound.max(latest_seq);
         cursor.wait_ms = if events.is_empty() && !history_pending {
-            10_000
+            1_000
         } else {
             0
         };

@@ -7,7 +7,8 @@ thread_local! {
     static PLAN_PROBE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub(super) fn role_content(
+#[cfg(test)]
+fn role_content(
     view: &View,
     key: &str,
     task: Option<&TaskRow>,
@@ -15,14 +16,28 @@ pub(super) fn role_content(
     height: usize,
     theme: &Theme,
 ) -> Vec<Line<'static>> {
+    role_window(view, key, task, width, height, theme, 0).0
+}
+
+pub(super) fn role_window(
+    view: &View,
+    key: &str,
+    task: Option<&TaskRow>,
+    width: usize,
+    height: usize,
+    theme: &Theme,
+    offset: usize,
+) -> (Vec<Line<'static>>, bool, usize) {
     if width == 0 || height == 0 {
-        return Vec::new();
+        return (Vec::new(), false, offset);
     }
     let mut preview = Preview {
         lines: Vec::new(),
         width,
         height,
         theme,
+        skip: offset,
+        more: false,
     };
     match key {
         ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR => preview.messages(view, key),
@@ -32,11 +47,11 @@ pub(super) fn role_content(
             if key == AUDITOR
                 && let Some(error) = &view.audit_error
             {
-                preview.text(error, theme.error(), height);
+                preview.text(error, theme.error(), usize::MAX);
             } else if let Some(review) = view.reviews.get(key).filter(|lines| !lines.is_empty()) {
                 for line in review {
-                    preview.text(line, theme.text(), height);
-                    if preview.remaining() == 0 {
+                    preview.text(line, theme.text(), usize::MAX);
+                    if preview.more {
                         break;
                     }
                 }
@@ -49,7 +64,12 @@ pub(super) fn role_content(
             None => preview.messages(view, key),
         },
     }
-    preview.lines
+    let top = if preview.more {
+        offset
+    } else {
+        (offset - preview.skip + preview.lines.len()).saturating_sub(height)
+    };
+    (preview.lines, preview.more, top)
 }
 
 struct Preview<'a> {
@@ -57,6 +77,8 @@ struct Preview<'a> {
     width: usize,
     height: usize,
     theme: &'a Theme,
+    skip: usize,
+    more: bool,
 }
 
 impl Preview<'_> {
@@ -78,7 +100,6 @@ impl Preview<'_> {
         style: Style,
         limit: usize,
     ) {
-        let limit = limit.min(self.remaining());
         if limit == 0 || self.width == 0 {
             return;
         }
@@ -87,13 +108,19 @@ impl Preview<'_> {
             self.width,
             crate::lean::tui::theme::Paragraphs::Lines,
         );
+        let skipped = rows.by_ref().take(self.skip.min(limit)).count();
+        self.skip -= skipped;
+        let limit = limit - skipped;
+        let remaining = self.remaining();
         let start = self.lines.len();
         self.lines.extend(
             rows.by_ref()
-                .take(limit)
+                .take(limit.min(remaining))
                 .map(|line| Line::styled(line, style)),
         );
-        if rows.has_more() && self.lines.len() > start {
+        let truncated = rows.has_more();
+        self.more |= truncated && limit > remaining;
+        if truncated && self.lines.len() > start {
             let last = self.lines.last_mut().unwrap();
             let marker = match self.width {
                 1 => ".",
@@ -143,15 +170,12 @@ impl Preview<'_> {
         } else {
             "Current plan"
         });
-        if self.remaining() == 0 {
-            return;
-        }
         if document.chars().any(|c| {
             #[cfg(test)]
             PLAN_PROBE_BYTES.with(|count| count.set(count.get() + c.len_utf8()));
             !c.is_whitespace()
         }) {
-            self.text(document, self.theme.text(), self.remaining());
+            self.text(document, self.theme.text(), usize::MAX);
         } else if !view.tasks.is_empty() {
             for task in &view.tasks {
                 self.fragments(
@@ -159,7 +183,7 @@ impl Preview<'_> {
                     self.theme.text(),
                     2,
                 );
-                if self.remaining() == 0 {
+                if self.more {
                     break;
                 }
             }
@@ -173,14 +197,18 @@ impl Preview<'_> {
         self.text(
             &view::task_goal(&task.kind, &task.title, &task.goal, None),
             self.theme.text(),
-            self.remaining(),
+            usize::MAX,
         );
         if let Some(meta) = view.task_meta.get(&task.id) {
             for criterion in &meta.acceptance_criteria {
-                self.fragments(["- ", criterion.text.as_str()], self.theme.dim(), 2);
-                if self.remaining() == 0 {
+                if self.more {
                     break;
                 }
+                self.fragments(
+                    ["- ", criterion.text.as_str()],
+                    self.theme.dim(),
+                    usize::MAX,
+                );
             }
         }
     }

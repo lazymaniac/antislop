@@ -34,7 +34,17 @@ impl Health {
     }
 }
 
+pub(in crate::lean::tui) fn stage_glyph(view: &View, key: &str, theme: &Theme) -> String {
+    view.execution_queue.get(key).map_or_else(
+        || theme.status_glyph(health(view, key).name()).into(),
+        |position| format!("{position} {}", if theme.ascii { "||" } else { "⏸" }),
+    )
+}
+
 pub fn health(view: &View, key: &str) -> Health {
+    if view.execution_queue.contains_key(key) {
+        return Health::Waiting;
+    }
     match task_card(view, key) {
         Some((task, Role::Worker)) => worker_health(view, task),
         Some((task, Role::Reviewer)) => reviewer_health(view, task),

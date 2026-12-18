@@ -78,6 +78,11 @@ pub enum Update {
         generation: u64,
         result: std::result::Result<Vec<String>, String>,
     },
+    ExecutionQueue {
+        conversation: String,
+        generation: u64,
+        positions: std::collections::HashMap<String, usize>,
+    },
     Events {
         conversation: String,
         generation: u64,

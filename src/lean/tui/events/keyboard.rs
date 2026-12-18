@@ -222,6 +222,25 @@ impl App {
             self.schedule_output_document_fetch();
             return true;
         }
+        if !control && !alt && key.code == KeyCode::Char('s') {
+            self.navigation.update_presentation(|presentation| {
+                presentation.split = !presentation.split;
+                presentation.zoomed = false;
+                if !presentation.split {
+                    presentation.native_input = false;
+                    presentation.focus = NavigationFocus::WorkbenchContent;
+                }
+            });
+            if self.navigation.presentation().split {
+                self.fetch_workbench_sessions();
+            } else {
+                self.navigation.focus = NavigationFocus::WorkbenchContent;
+                if let Some(details) = &mut self.details {
+                    details.native_focus = false;
+                }
+            }
+            return true;
+        }
         if !control && !alt && key.code == KeyCode::Char('p') {
             let current = match &self.navigation.target {
                 WorkbenchTarget::Agent(_) => Some(self.workbench_terminal_owner()),
@@ -921,6 +940,7 @@ impl App {
             KeyCode::F(8) => self.run_workflow(Command::Config),
             KeyCode::Char('g') if control => self.open_projects_picker(),
             KeyCode::Char('x') if control => self.run_workflow(Command::Cancel),
+            KeyCode::Char('r') if control => self.run_workflow(Command::Resume),
             _ => return false,
         }
         true

@@ -213,6 +213,28 @@ impl PlanView {
         }
     }
 
+    /// Handle mouse wheel scroll at `(col, row)`, targeting only the hovered pane.
+    pub fn mouse_scroll(&mut self, col: u16, row: u16, down: bool, view: &View) {
+        let pos = ratatui::layout::Position::new(col, row);
+        let code = if down { KeyCode::Down } else { KeyCode::Up };
+        if self.task_area.contains(pos) && !view.tasks.is_empty() {
+            self.graph_focused = true;
+            let _ = self.graph_key(KeyEvent::new(code, KeyModifiers::NONE), view);
+            return;
+        }
+        if self.doc_area.contains(pos) {
+            self.graph_focused = false;
+            let max_cursor = self.description_lines(view).len().saturating_sub(1);
+            self.cursor = if down {
+                (self.cursor + 1).min(max_cursor)
+            } else {
+                self.cursor.saturating_sub(1)
+            };
+            return;
+        }
+        self.key(KeyEvent::new(code, KeyModifiers::NONE), view);
+    }
+
     /// Handle mouse click at `(col, row)`.
     pub fn mouse_click(&mut self, col: u16, row: u16, view: &View) -> PlanAction {
         let state = self.action_state(view);
