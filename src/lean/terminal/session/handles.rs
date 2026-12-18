@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::config::ProviderKind;
 use native::approvals;
 
 impl Core {
@@ -21,7 +22,7 @@ impl Core {
         native.check_alive()?;
         native.touch();
         let mut terminal = native.terminal.lock().map_err(invalid)?;
-        terminal.attach(columns, rows)
+        terminal.attach(columns, rows, native.spec.provider)
     }
     pub fn terminal_read(
         &self,
@@ -36,7 +37,7 @@ impl Core {
             .ok_or_else(|| invalid("native session ended"))?;
         native.touch();
         let mut terminal = native.terminal.lock().map_err(invalid)?;
-        terminal.snapshot(handle, Some(after))
+        terminal.snapshot(handle, Some(after), native.spec.provider)
     }
     pub fn terminal_input(
         &self,
@@ -67,12 +68,12 @@ impl Core {
             .native
             .get(conversation, role)?
             .ok_or_else(|| invalid("native session ended"))?;
-        let terminal = native.terminal.lock().map_err(invalid)?;
+        let mut terminal = native.terminal.lock().map_err(invalid)?;
         require(
             terminal.handles.contains_key(handle),
             "unknown or detached terminal handle",
         )?;
-        terminal.resize(columns, rows)
+        terminal.resize(columns, rows, native.spec.provider)
     }
     pub fn terminal_detach(&self, conversation: &str, role: &str, handle: &str) -> Result<()> {
         if let Some(native) = self.native.get(conversation, role)? {
@@ -90,8 +91,8 @@ impl Core {
 
 impl Session {
     /// Adds a view handle and fits the terminal to the view.
-    fn attach(&mut self, columns: u16, rows: u16) -> Result<Screen> {
-        self.resize(columns, rows)?;
+    fn attach(&mut self, columns: u16, rows: u16, provider: ProviderKind) -> Result<Screen> {
+        self.resize(columns, rows, provider)?;
         self.handles
             .retain(|_, handle| handle.seen.elapsed() < std::time::Duration::from_secs(30));
         require(
@@ -107,20 +108,37 @@ impl Session {
                 seen: std::time::Instant::now(),
             },
         );
-        self.snapshot(&handle, None)?
+        self.snapshot(&handle, None, provider)?
             .ok_or_else(|| invalid("terminal has no screen"))
     }
 
-    fn resize(&self, columns: u16, rows: u16) -> Result<()> {
+    fn resize(&mut self, columns: u16, rows: u16, provider: ProviderKind) -> Result<()> {
+        self.pending_resize = Some((columns, rows));
+        self.apply_pending_resize(provider)
+    }
+
+    pub(super) fn apply_pending_resize(&mut self, provider: ProviderKind) -> Result<()> {
+        let Some((columns, rows)) = self.pending_resize else {
+            return Ok(());
+        };
         let dimensions = size(columns, rows)?;
         let mut state = self.state.lock().map_err(invalid)?;
         if state.term.get_size() != dimensions {
+            // Showing the approval dock makes the PTY viewport smaller. Resizing
+            // the live CLI now could reflow or erase the dialog, making the
+            // runtime withdraw the question and the viewport grow again.
+            // Keep the dialog intact until it is answered; the next read will
+            // apply the latest requested dimensions once it has disappeared.
+            if approvals::detect(provider, &screen_text(&state, native::APPROVAL_LINES)).is_some() {
+                return Ok(());
+            }
             self.master
                 .resize(pty_size(columns, rows))
                 .map_err(invalid)?;
             state.term.resize(dimensions);
             state.revision = state.revision.wrapping_add(1);
         }
+        self.pending_resize = None;
         Ok(())
     }
 

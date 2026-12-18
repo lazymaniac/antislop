@@ -26,6 +26,7 @@ impl Session {
             child: pty.child,
             state,
             handles: HashMap::new(),
+            pending_resize: None,
             registration: pty.registration,
             marker: pty.marker,
         })

@@ -93,6 +93,7 @@ pub struct Session {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     state: Arc<Mutex<State>>,
     handles: HashMap<String, Handle>,
+    pending_resize: Option<(u16, u16)>,
     registration: Option<(std::sync::Weak<Core>, u32)>,
     /// Tags the CLI and everything it starts; see `process_tree`.
     marker: String,

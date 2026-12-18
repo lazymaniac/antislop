@@ -84,10 +84,33 @@ fn an_agent_waits_for_the_users_answer_and_gets_the_chosen_key() {
     assert_eq!(request["decider"], "user");
     assert!(request["summary"].as_str().unwrap().contains("touch"));
     assert_eq!(request["options"][0]["decision"], "allow");
+    let screen = core
+        .terminal_open(&conversation.id, "orchestrator", 120, 40, false)
+        .unwrap();
+    // The approval dock takes rows away from the PTY. Also simulate opening
+    // the PTY tab again at a different size while the dialog is still open.
+    core.terminal_resize(&conversation.id, "orchestrator", &screen.handle, 120, 6)
+        .unwrap();
+    let smaller = core
+        .terminal_open(&conversation.id, "orchestrator", 80, 8, false)
+        .unwrap();
+    assert_eq!((smaller.columns, smaller.rows), (120, 40));
+    core.terminal_detach(&conversation.id, "orchestrator", &screen.handle)
+        .unwrap();
     // Nothing is pressed while the user has not answered.
     std::thread::sleep(Duration::from_millis(500));
     assert!(!std::path::Path::new(&keys).exists());
     assert!(!core.is_idle(&conversation.id));
+    let waiting = core
+        .terminal_read(&conversation.id, "orchestrator", &smaller.handle, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!((waiting.columns, waiting.rows), (120, 40));
+    assert_eq!(
+        events_of(&core, &conversation.id, "approval_requested").len(),
+        1
+    );
+    assert!(events_of(&core, &conversation.id, "approval_resolved").is_empty());
 
     core.answer_approval(&conversation.id, request["request"].as_str().unwrap(), "1")
         .unwrap();
@@ -98,6 +121,11 @@ fn an_agent_waits_for_the_users_answer_and_gets_the_chosen_key() {
     assert_eq!(resolved.len(), 1, "{resolved:?}");
     assert_eq!(resolved[0]["state"], "answered");
     assert_eq!(resolved[0]["by"], "user");
+    let resized = core
+        .terminal_read(&conversation.id, "orchestrator", &smaller.handle, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!((resized.columns, resized.rows), (80, 8));
 }
 
 #[test]

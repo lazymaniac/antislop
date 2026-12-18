@@ -1,7 +1,17 @@
 use super::super::*;
 use crate::lean::process_tree;
 impl Session {
-    pub(super) fn snapshot(&mut self, handle: &str, after: Option<u64>) -> Result<Option<Screen>> {
+    pub(super) fn snapshot(
+        &mut self,
+        handle: &str,
+        after: Option<u64>,
+        provider: crate::config::ProviderKind,
+    ) -> Result<Option<Screen>> {
+        require(
+            self.handles.contains_key(handle),
+            "unknown or detached terminal handle",
+        )?;
+        self.apply_pending_resize(provider)?;
         let handle_state = self
             .handles
             .get_mut(handle)
