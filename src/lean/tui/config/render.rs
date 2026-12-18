@@ -171,7 +171,9 @@ impl ConfigEditor {
 
     /// The model picker overlay: the discovered candidates, the discovery
     /// state, and its own navigation keys. Never edits the field directly;
-    /// confirming writes the candidate into it.
+    /// confirming writes the candidate into it. A listing that fell back to
+    /// the catalog renders the raw failure, the source line and the catalog
+    /// candidates together — the status never hides the candidate list.
     fn draw_model_picker(&self, frame: &mut Frame, theme: &Theme) {
         let area = frame.area();
         if area.width < 40 || area.height < 9 {
@@ -192,8 +194,20 @@ impl ConfigEditor {
                         super::super::sanitize_line(error),
                         theme.error(),
                     ));
-                } else if state.candidates.is_empty() {
-                    lines.push(Line::raw("No models reported by the provider CLI."));
+                }
+                let source = match (&state.source, &state.status) {
+                    (crate::config::ListingSource::Live, _) => "Source: provider CLI",
+                    (_, Some(_)) => "Source: built-in catalog (live listing failed)",
+                    (_, None) => "Source: built-in catalog",
+                };
+                lines.push(Line::styled(source, theme.dim()));
+                if state.candidates.is_empty() {
+                    // Defensive only: after the catalog fallback every kind
+                    // has at least one candidate, so this branch is reached
+                    // only when nothing failed and nothing listed.
+                    if state.status.is_none() {
+                        lines.push(Line::raw("No models reported by the provider CLI."));
+                    }
                 } else {
                     let selected = self
                         .model_picker

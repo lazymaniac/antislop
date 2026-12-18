@@ -28,8 +28,7 @@ pub struct ConfigEditor {
     /// overlay whose payload is section-addition specific.
     pub(in crate::lean::tui) model_picker: Option<ModelPicker>,
     /// Per-editor-session cache keyed by provider and binary.
-    pub(super) model_cache:
-        BTreeMap<(ProviderKind, PathBuf), std::result::Result<Vec<String>, String>>,
+    pub(super) model_cache: BTreeMap<(ProviderKind, PathBuf), crate::config::ModelListing>,
     /// Last resolved discovery target; a change re-fetches only after the
     /// picker was opened once, never per keystroke.
     pub(super) discovery_target: Option<DiscoveryTarget>,
@@ -53,6 +52,9 @@ pub(in crate::lean::tui) struct DiscoveryState {
     pub(in crate::lean::tui) provider: ProviderKind,
     pub(in crate::lean::tui) binary: PathBuf,
     pub(in crate::lean::tui) candidates: Vec<String>,
+    /// Where `candidates` came from: the provider CLI or the built-in
+    /// catalog fallback.
+    pub(in crate::lean::tui) source: crate::config::ListingSource,
     /// The raw failure reason of the last fetch, for the status surface.
     pub(in crate::lean::tui) status: Option<String>,
     pub(in crate::lean::tui) inflight: bool,

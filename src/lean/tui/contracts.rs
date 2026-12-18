@@ -69,14 +69,16 @@ pub enum Update {
         save: bool,
         reply: std::result::Result<Value, String>,
     },
-    /// Models discovered through a profile's provider CLI. A reply whose
-    /// generation moved on, whose profile entry changed or whose provider
-    /// was switched is dropped before it reaches the editor.
+    /// Models discovered for a profile's provider: a live CLI listing or the
+    /// built-in catalog fallback, with the raw failure reason when the live
+    /// path did not produce it. A reply whose generation moved on, whose
+    /// profile entry changed or whose provider was switched is dropped
+    /// before it reaches the editor.
     ModelCandidates {
         profile_path: Vec<String>,
         provider: crate::config::ProviderKind,
         generation: u64,
-        result: std::result::Result<Vec<String>, String>,
+        result: crate::config::ModelListing,
     },
     ExecutionQueue {
         conversation: String,

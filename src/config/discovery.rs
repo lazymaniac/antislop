@@ -1,17 +1,43 @@
-//! Model listing through provider CLIs under bounded execution.
+//! Model listing through provider CLIs under bounded execution, with a
+//! built-in catalog fallback.
 //!
 //! Discovery never adds an Antislop model API and never writes into a CLI's
 //! own configuration files: it launches the configured command with no
 //! permission, sandbox or approval flags, waits with a deadline, and kills
 //! the child (and every process it tagged through the environment) on
-//! expiry. `Err` carries the raw failure reason for the configuration
-//! editor to surface verbatim.
+//! expiry. A live listing that fails, parses empty, or belongs to a kind
+//! without a confirmed listing (codex, claude) falls back to the compiled-in
+//! [`catalog_models`](super::catalog::catalog_models); `ModelListing::failure`
+//! carries the raw failure reason verbatim for the configuration editor to
+//! surface.
 
 use super::ProviderKind;
+use super::catalog::catalog_models;
 use crate::lean::process_tree;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+
+/// Where a resolved listing came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListingSource {
+    /// Parsed from a successful provider CLI listing.
+    Live,
+    /// The compiled-in curated catalog.
+    Catalog,
+}
+
+/// One resolved model listing: the candidates, where they came from, and the
+/// raw failure reason when the live path did not produce them.
+#[derive(Debug, Clone)]
+pub struct ModelListing {
+    pub models: Vec<String>,
+    pub source: ListingSource,
+    /// Raw verbatim CLI stderr/exit/timeout text when a live listing failed
+    /// or parsed empty; None when the catalog is primary (codex/claude) or
+    /// the live listing succeeded.
+    pub failure: Option<String>,
+}
 
 /// Wait budget for one discovery invocation before the child is killed.
 pub(crate) const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -19,26 +45,49 @@ pub(crate) const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 /// Poll interval while waiting for the listing command to exit.
 const POLL: Duration = Duration::from_millis(20);
 
-/// Lists the models the profile's provider CLI reports for `command`.
+/// The catalog candidates as owned model ids.
+fn catalog_listing(provider: &ProviderKind) -> Vec<String> {
+    catalog_models(provider)
+        .iter()
+        .map(|model| (*model).to_owned())
+        .collect()
+}
+
+/// Lists the models for the profile's provider: the live CLI listing where
+/// one is confirmed and succeeds, the built-in catalog otherwise.
 ///
 /// `extra_args` are the resolved launch arguments; each provider adapter
-/// appends its own listing subcommand after them. A kind whose listing
-/// mechanism cannot be confirmed degrades to `Err` so the editor keeps free
-/// text.
+/// appends its own listing subcommand after them. Codex and Claude offer no
+/// confirmed non-interactive listing and resolve straight to the catalog;
+/// a live listing that fails or parses empty falls back to it, with the raw
+/// failure reason in [`ModelListing::failure`].
 pub(crate) fn discover_models(
     provider: &ProviderKind,
     command: &Path,
     extra_args: &[String],
     timeout: Duration,
-) -> std::result::Result<Vec<String>, String> {
-    let Some(list_args) = list_args(provider) else {
-        return Err(format!(
-            "no model listing for {}; type the model manually",
-            provider_name(provider)
-        ));
+) -> ModelListing {
+    let list_args: &'static [&'static str] = match provider {
+        // `agy models` prints the slug table documented in examples; the
+        // OpenCode, Gemini and Pi listing commands were probed read-only
+        // against the installed CLIs.
+        ProviderKind::Agy | ProviderKind::Opencode => &["models"],
+        ProviderKind::Gemini | ProviderKind::Pi => &["--list-models"],
+        ProviderKind::Codex | ProviderKind::Claude => {
+            return ModelListing {
+                models: catalog_listing(provider),
+                source: ListingSource::Catalog,
+                failure: None,
+            };
+        }
+    };
+    let fallback = |failure: String| ModelListing {
+        models: catalog_listing(provider),
+        source: ListingSource::Catalog,
+        failure: Some(failure),
     };
     let marker = process_tree::marker(&state_hint());
-    let mut child = Command::new(command)
+    let mut child = match Command::new(command)
         .args(extra_args)
         .args(list_args)
         .env(process_tree::MARKER, &marker)
@@ -46,35 +95,49 @@ pub(crate) fn discover_models(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("{}: {error}", command.display()))?;
+    {
+        Ok(child) => child,
+        Err(error) => return fallback(format!("{}: {error}", command.display())),
+    };
     let pid = child.id() as i32;
-    match wait_with_timeout(&mut child, timeout, pid, &marker)? {
-        Wait::Exited(status) if status.success() => {
+    let waited = wait_with_timeout(&mut child, timeout, pid, &marker);
+    match waited {
+        Ok(Wait::Exited(status)) if status.success() => {
             let mut stdout = String::new();
             if let Some(mut pipe) = child.stdout.take() {
                 use std::io::Read;
                 let _ = pipe.read_to_string(&mut stdout);
             }
-            Ok(parse_listing(provider, &stdout))
+            let models = parse_listing(provider, &stdout);
+            if models.is_empty() {
+                fallback("No models reported by the provider CLI.".into())
+            } else {
+                ModelListing {
+                    models,
+                    source: ListingSource::Live,
+                    failure: None,
+                }
+            }
         }
-        Wait::Exited(status) => {
+        Ok(Wait::Exited(status)) => {
             let mut stderr = String::new();
             if let Some(mut pipe) = child.stderr.take() {
                 use std::io::Read;
                 let _ = pipe.read_to_string(&mut stderr);
             }
             let reason = stderr.trim();
-            Err(if reason.is_empty() {
+            fallback(if reason.is_empty() {
                 format!("{} exited with {status}", command.display())
             } else {
                 reason.to_owned()
             })
         }
-        Wait::TimedOut => Err(format!(
+        Ok(Wait::TimedOut) => fallback(format!(
             "{} timed out after {}s; the provider CLI was killed",
             command.display(),
             timeout.as_secs()
         )),
+        Err(error) => fallback(error),
     }
 }
 
@@ -105,30 +168,6 @@ fn wait_with_timeout(
             return Ok(Wait::TimedOut);
         }
         std::thread::sleep(POLL);
-    }
-}
-
-/// The listing subcommand confirmed for each provider kind. Codex and Claude
-/// offer no confirmed non-interactive listing, so they degrade to free text.
-fn list_args(provider: &ProviderKind) -> Option<&'static [&'static str]> {
-    match provider {
-        // `agy models` prints the slug table documented in examples; the
-        // OpenCode, Gemini and Pi listing commands were probed read-only
-        // against the installed CLIs.
-        ProviderKind::Agy | ProviderKind::Opencode => Some(&["models"]),
-        ProviderKind::Gemini | ProviderKind::Pi => Some(&["--list-models"]),
-        ProviderKind::Codex | ProviderKind::Claude => None,
-    }
-}
-
-fn provider_name(provider: &ProviderKind) -> &'static str {
-    match provider {
-        ProviderKind::Agy => "agy",
-        ProviderKind::Codex => "codex",
-        ProviderKind::Claude => "claude",
-        ProviderKind::Gemini => "gemini",
-        ProviderKind::Opencode => "opencode",
-        ProviderKind::Pi => "pi",
     }
 }
 

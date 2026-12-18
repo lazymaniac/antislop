@@ -566,7 +566,11 @@ fn apply_model_candidates_drops_stale_generation() {
             profile_path: profile_path.clone(),
             provider,
             generation,
-            result: Ok(models.into_iter().map(str::to_owned).collect()),
+            result: crate::config::ModelListing {
+                models: models.into_iter().map(str::to_owned).collect(),
+                source: crate::config::ListingSource::Live,
+                failure: None,
+            },
         };
     // An out-of-order reply from an older or later generation changes nothing.
     app.apply_update(reply(generation + 1, ProviderKind::Agy, vec!["stale"]));

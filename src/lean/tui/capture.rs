@@ -1362,14 +1362,23 @@ fn apply_fixture(app: &mut App, id: &str) {
             if id == "config-model-picker" {
                 editor.capture_discovery(
                     true,
+                    crate::config::ListingSource::Live,
                     vec!["capture-model-one".into(), "capture-model-two".into()],
                     None,
                 );
             }
             if id == "config-discovery-error" {
+                // A failed live listing falls back to the built-in catalog:
+                // the fixture carries the raw failure AND non-empty catalog
+                // candidates so the capture contract pins the composite
+                // rendering (failure + source line + candidate list).
                 editor.capture_discovery(
-                    false,
-                    vec![],
+                    true,
+                    crate::config::ListingSource::Catalog,
+                    crate::config::catalog_models(&crate::config::ProviderKind::Agy)
+                        .iter()
+                        .map(|model| (*model).to_owned())
+                        .collect(),
                     Some("discovery failed: RAW provider listing error".into()),
                 );
             }

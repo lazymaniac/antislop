@@ -472,6 +472,16 @@ fn failed_discovery_shows_raw_error_and_save_still_works() {
         "{}",
         editor.status
     );
+    // ...and the failed live listing falls back to the catalog, so the
+    // candidate list is never empty.
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().source,
+        crate::config::ListingSource::Catalog
+    );
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().candidates,
+        crate::config::catalog_models(&crate::config::ProviderKind::Agy)
+    );
     // ...and a field error keeps its status-line precedence, unclobbered by
     // the discovery note: the drawn line shows the field error.
     editor.fields[model].error = Some("field error".into());
@@ -549,13 +559,113 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
     else {
         panic!("discovery delivered a different update");
     };
-    assert!(result.is_err());
+    assert_eq!(result.source, crate::config::ListingSource::Catalog);
+    assert_eq!(
+        result.models,
+        crate::config::catalog_models(&crate::config::ProviderKind::Agy)
+    );
+    assert!(
+        result
+            .failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains("listing exploded")),
+        "{:?}",
+        result.failure
+    );
     editor.deliver_model_candidates(profile_path, provider, generation, result);
     assert_eq!(editor.fields[model].input.text, "typed-model");
     let config = Config::from_toml(&editor.source().unwrap()).unwrap();
     assert_eq!(
         config.profiles["agent"].model.as_deref(),
         Some("typed-model")
+    );
+}
+
+#[test]
+fn failed_catalog_listing_renders_reason_source_and_candidates_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = failed_provider_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(4);
+    run_discovery(&mut editor, &updates, &receiver);
+    let discovery = editor.discovery.as_ref().unwrap();
+    assert_eq!(discovery.source, crate::config::ListingSource::Catalog);
+    assert!(!discovery.candidates.is_empty());
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+    terminal
+        .draw(|frame| editor.draw_with_theme(frame, &Theme::from_env(), None))
+        .unwrap();
+    let text: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    // The raw failure, the catalog source line AND the catalog candidates all
+    // render together: the status never replaces the candidate list.
+    assert!(text.contains("listing exploded"), "{text}");
+    assert!(
+        text.contains("Source: built-in catalog (live listing failed)"),
+        "{text}"
+    );
+    for candidate in crate::config::catalog_models(&crate::config::ProviderKind::Agy) {
+        assert!(
+            text.contains(candidate),
+            "missing candidate {candidate}: {text}"
+        );
+    }
+}
+
+#[test]
+fn ctrl_o_on_codex_profile_opens_picker_with_catalog_models() {
+    ctrl_o_opens_picker_with_catalog_models("codex", crate::config::ProviderKind::Codex);
+}
+
+#[test]
+fn ctrl_o_on_claude_profile_opens_picker_with_catalog_models() {
+    ctrl_o_opens_picker_with_catalog_models("claude", crate::config::ProviderKind::Claude);
+}
+
+/// Ctrl+O on a catalog-primary provider opens the picker listing the
+/// catalog's models without spawning anything: the dead-end "no model
+/// listing" note is gone, and a catalog listing carries no failure line.
+fn ctrl_o_opens_picker_with_catalog_models(
+    provider_text: &str,
+    provider: crate::config::ProviderKind,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _list_a, _list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    let provider_field = field_index(&editor, ["profiles", "agent", "provider"]);
+    editor.fields[provider_field].input = InputBuffer::with_text(provider_text);
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(4);
+    run_discovery(&mut editor, &updates, &receiver);
+    assert!(
+        editor.model_picker.is_some(),
+        "Ctrl+O opened the picker: status={} target={:?}",
+        editor.status,
+        editor.discovery_target
+    );
+    let discovery = editor.discovery.as_ref().unwrap();
+    assert_eq!(discovery.source, crate::config::ListingSource::Catalog);
+    assert_eq!(
+        discovery.status, None,
+        "a catalog listing has no failure line"
+    );
+    assert_eq!(
+        discovery.candidates,
+        crate::config::catalog_models(&provider)
+    );
+    assert!(
+        editor.fields[model].input.text.is_empty(),
+        "discovery must not write into the input"
     );
 }
 

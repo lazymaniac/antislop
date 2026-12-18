@@ -428,16 +428,21 @@ fn ui_cf_003() {
     fg.wait_text("profiles.alpha.model = model-alpha");
     fg.key(CTRL_O);
     fg.wait_text("discovery-failed-err");
-    // The failed listing is cached as a failure: reopening reports the raw
-    // error without opening the picker again.
+    // The failed live listing falls back to the built-in catalog (the profile
+    // provider is opencode at this point): the open picker carries the raw
+    // stderr line, the catalog source line AND the catalog candidates
+    // together — the status never hides the list.
+    fg.wait_text("Source: built-in catalog (live listing failed)");
+    fg.wait_text("opencode/big-pickle");
     fg.key(ESC);
     fg.wait_text("Model picker closed; the model field is unchanged.");
+    // Reopening serves the cached fallback: the picker opens again with the
+    // raw failure, the catalog source line and the catalog candidates.
     fg.key(CTRL_O);
     fg.wait_text("discovery-failed-err");
-    assert!(
-        fg.display.find("Enter pick").is_none(),
-        "a cached failure must not reopen the picker"
-    );
+    fg.wait_text("Enter pick");
+    fg.wait_text("Source: built-in catalog (live listing failed)");
+    fg.wait_text("opencode/big-pickle");
     // The model field kept the value confirmed from the first listing; the
     // failed and stale listings never wrote into it.
     fg.wait_text("profiles.alpha.model = model-alpha");

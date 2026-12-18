@@ -644,46 +644,45 @@ fn discovery_parses_cli_output() {
         "agy-models",
         "printf 'alpha-one\\tAlpha One\\nbeta-two\\tBeta Two\\n\\n'",
     );
-    assert_eq!(
-        super::discovery::discover_models(&ProviderKind::Agy, &agy, &[], discovery_timeout())
-            .unwrap(),
-        ["alpha-one", "beta-two"]
-    );
+    let listing =
+        super::discovery::discover_models(&ProviderKind::Agy, &agy, &[], discovery_timeout());
+    assert_eq!(listing.models, ["alpha-one", "beta-two"]);
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.failure, None);
     let plain = discovery_script(
         dir.path(),
         "plain-models",
         "printf 'opencode/one\\nopencode/two\\n'",
     );
-    assert_eq!(
-        super::discovery::discover_models(
-            &ProviderKind::Opencode,
-            &plain,
-            &[],
-            discovery_timeout()
-        )
-        .unwrap(),
-        ["opencode/one", "opencode/two"]
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Opencode,
+        &plain,
+        &[],
+        discovery_timeout(),
     );
+    assert_eq!(listing.models, ["opencode/one", "opencode/two"]);
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.failure, None);
     let gemini = discovery_script(
         dir.path(),
         "gemini-models",
         "printf 'Available Models:\\n\\nauto (Auto)\\n  Description: picks a model\\ngemini-2.5-pro (gemini-2.5-pro)\\n'",
     );
-    assert_eq!(
-        super::discovery::discover_models(&ProviderKind::Gemini, &gemini, &[], discovery_timeout())
-            .unwrap(),
-        ["auto", "gemini-2.5-pro"]
-    );
+    let listing =
+        super::discovery::discover_models(&ProviderKind::Gemini, &gemini, &[], discovery_timeout());
+    assert_eq!(listing.models, ["auto", "gemini-2.5-pro"]);
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.failure, None);
     let pi = discovery_script(
         dir.path(),
         "pi-models",
         "printf 'provider  model  context\\nomlx      mlx-community--Qwen4  1.0M\\n'",
     );
-    assert_eq!(
-        super::discovery::discover_models(&ProviderKind::Pi, &pi, &[], discovery_timeout())
-            .unwrap(),
-        ["omlx/mlx-community--Qwen4"]
-    );
+    let listing =
+        super::discovery::discover_models(&ProviderKind::Pi, &pi, &[], discovery_timeout());
+    assert_eq!(listing.models, ["omlx/mlx-community--Qwen4"]);
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.failure, None);
 }
 
 #[test]
@@ -694,35 +693,149 @@ fn discovery_reports_raw_cli_error() {
         "broken-models",
         "echo listing exploded >&2; exit 1",
     );
-    let error =
-        super::discovery::discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout())
-            .unwrap_err();
-    assert!(error.contains("listing exploded"), "{error}");
+    let listing =
+        super::discovery::discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout());
+    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert_eq!(
+        listing.failure.as_deref(),
+        Some("listing exploded"),
+        "the raw stderr reason reaches the caller verbatim"
+    );
+    assert_eq!(
+        listing.models,
+        super::catalog::catalog_models(&ProviderKind::Agy)
+    );
     let missing = dir.path().join("definitely-missing-binary");
-    let error =
-        super::discovery::discover_models(&ProviderKind::Agy, &missing, &[], discovery_timeout())
-            .unwrap_err();
-    assert!(error.contains("definitely-missing-binary"), "{error}");
+    let listing =
+        super::discovery::discover_models(&ProviderKind::Agy, &missing, &[], discovery_timeout());
+    assert!(
+        listing
+            .failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains("definitely-missing-binary")),
+        "{:?}",
+        listing.failure
+    );
+    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert!(!listing.models.is_empty());
 }
 
 #[test]
-fn discovery_degrades_for_unimplemented_provider() {
-    let error = super::discovery::discover_models(
-        &ProviderKind::Codex,
-        Path::new("/nonexistent"),
-        &[],
-        discovery_timeout(),
-    )
-    .unwrap_err();
-    assert!(error.contains("no model listing for codex"), "{error}");
-    let error = super::discovery::discover_models(
-        &ProviderKind::Claude,
-        Path::new("/nonexistent"),
-        &[],
-        discovery_timeout(),
-    )
-    .unwrap_err();
-    assert!(error.contains("no model listing for claude"), "{error}");
+fn discovery_empty_listing_falls_back_to_catalog_with_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = discovery_script(dir.path(), "empty-models", "printf ''");
+    let listing =
+        super::discovery::discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout());
+    assert_eq!(
+        listing.failure.as_deref(),
+        Some("No models reported by the provider CLI."),
+        "the empty-listing note keeps its exact wording"
+    );
+    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert_eq!(
+        listing.models,
+        super::catalog::catalog_models(&ProviderKind::Agy)
+    );
+}
+
+#[test]
+fn catalog_covers_every_provider_kind_latest_first() {
+    assert_eq!(super::catalog::CATALOG_VERSION, 1);
+    // The pinned latest-first content probed during planning; the pin fails
+    // if an entry rotates out, is blanked or is reordered.
+    let expected: &[(ProviderKind, &[&str])] = &[
+        (
+            ProviderKind::Claude,
+            &[
+                "fable",
+                "claude-fable-5-2",
+                "opus",
+                "claude-opus-5-5",
+                "sonnet",
+                "claude-sonnet-5-5",
+                "haiku",
+                "claude-haiku-5-5",
+            ],
+        ),
+        (
+            ProviderKind::Codex,
+            &[
+                "gpt-6.3-astra",
+                "gpt-6.2-sol",
+                "gpt-6.2-astra",
+                "gpt-6.1-sol",
+                "gpt-6.1-terra",
+                "gpt-6-astra",
+                "gpt-6-sol",
+                "gpt-6-luna",
+            ],
+        ),
+        (
+            ProviderKind::Gemini,
+            &[
+                "gemini-3.5-flash",
+                "gemini-3.1-flash-lite",
+                "gemini-2.5-pro",
+                "auto",
+            ],
+        ),
+        (
+            ProviderKind::Agy,
+            &[
+                "gemini-4-neon-xhigh",
+                "gemini-4-neon-high",
+                "gemini-4-carbon-high",
+                "gemini-4-hydrogen-high",
+                "gemini-pro-orchestrator-neon",
+                "claude-opus-5-5-high",
+                "claude-sonnet-5-5-high",
+            ],
+        ),
+        (
+            ProviderKind::Opencode,
+            &["opencode/big-pickle", "colibri/glm-5.3"],
+        ),
+        (ProviderKind::Pi, &["omlx/Qwen4-35B-A3B-oQ4h-mtp"]),
+    ];
+    assert_eq!(expected.len(), 6, "every provider kind must be pinned");
+    for (kind, models) in expected {
+        let catalog = super::catalog::catalog_models(kind);
+        assert_eq!(catalog, *models, "{kind:?} catalog is not the pinned list");
+        assert!(!catalog.is_empty(), "{kind:?} catalog must not be empty");
+        for model in catalog {
+            assert!(
+                !model.trim().is_empty() && !model.contains(char::is_whitespace),
+                "{kind:?} catalog carries the blank or multi-word id {model:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn discover_models_returns_catalog_for_codex_and_claude_without_spawning() {
+    // A nonexistent binary path: a spawn attempt could only produce a
+    // failure note, so the clean catalog result proves no spawn happened.
+    for (kind, expected) in [
+        (
+            ProviderKind::Codex,
+            super::catalog::catalog_models(&ProviderKind::Codex),
+        ),
+        (
+            ProviderKind::Claude,
+            super::catalog::catalog_models(&ProviderKind::Claude),
+        ),
+    ] {
+        let listing = super::discovery::discover_models(
+            &kind,
+            Path::new("/nonexistent"),
+            &[],
+            discovery_timeout(),
+        );
+        assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+        assert_eq!(listing.failure, None, "{kind:?} must not report a failure");
+        assert_eq!(listing.models, expected, "{kind:?} must list the catalog");
+        assert!(!listing.models.is_empty());
+    }
 }
 
 #[test]
@@ -743,14 +856,19 @@ fn discovery_kills_on_timeout() {
         ),
     );
     let start = Instant::now();
-    let error = super::discovery::discover_models(
+    let listing = super::discovery::discover_models(
         &ProviderKind::Agy,
         &script,
         &[],
         std::time::Duration::from_secs(1),
-    )
-    .unwrap_err();
+    );
+    let error = listing.failure.unwrap_or_default();
     assert!(error.contains("timed out"), "{error}");
+    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert_eq!(
+        listing.models,
+        super::catalog::catalog_models(&ProviderKind::Agy)
+    );
     assert!(start.elapsed() < std::time::Duration::from_secs(10));
     // The child ran tagged with the process_tree marker its descendants inherit.
     let tag = std::fs::read_to_string(&tag).unwrap();

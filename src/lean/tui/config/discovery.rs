@@ -85,8 +85,8 @@ impl ConfigEditor {
     }
 
     /// Ctrl+O on a model field: open the picker for the entry's provider
-    /// listing. A cached failure is a no-op with the raw note; a mid-edit
-    /// draft cannot resolve and says so.
+    /// listing. A cached listing — live or the catalog fallback — reopens
+    /// with its raw failure note; a mid-edit draft cannot resolve and says so.
     pub(in crate::lean::tui) fn open_model_picker(&mut self) {
         let Some(field) = self.fields.get(self.selected) else {
             return;
@@ -105,30 +105,27 @@ impl ConfigEditor {
             .model_cache
             .get(&(target.provider, target.binary.clone()))
             .cloned();
-        match cached {
-            Some(Ok(candidates)) if !candidates.is_empty() => {
-                let generation = self.next_discovery_generation();
-                self.discovery = Some(DiscoveryState {
-                    generation,
-                    profile_path: profile_path.clone(),
-                    provider: target.provider,
-                    binary: target.binary.clone(),
-                    candidates,
-                    status: None,
-                    inflight: false,
-                });
-                self.discovery_target = Some(target);
-                self.model_picker = Some(ModelPicker {
-                    profile_path,
-                    selected: 0,
-                });
-                return;
-            }
-            Some(Err(error)) => {
-                self.status = error;
-                return;
-            }
-            _ => {}
+        // After the catalog fallback an empty candidate list is impossible
+        // for every provider kind (the catalog tests pin non-empty per kind);
+        // the empty branch stays defensive only.
+        if let Some(cached) = cached.filter(|listing| !listing.models.is_empty()) {
+            let generation = self.next_discovery_generation();
+            self.discovery = Some(DiscoveryState {
+                generation,
+                profile_path: profile_path.clone(),
+                provider: target.provider,
+                binary: target.binary.clone(),
+                candidates: cached.models,
+                source: cached.source,
+                status: cached.failure,
+                inflight: false,
+            });
+            self.discovery_target = Some(target);
+            self.model_picker = Some(ModelPicker {
+                profile_path,
+                selected: 0,
+            });
+            return;
         }
         self.model_picker = Some(ModelPicker {
             profile_path: profile_path.clone(),
@@ -188,6 +185,7 @@ impl ConfigEditor {
             provider: target.provider,
             binary: target.binary.clone(),
             candidates: vec![],
+            source: crate::config::ListingSource::Live,
             status: None,
             inflight: true,
         });
@@ -210,7 +208,7 @@ impl ConfigEditor {
         profile_path: Vec<String>,
         provider: ProviderKind,
         generation: u64,
-        result: std::result::Result<Vec<String>, String>,
+        listing: crate::config::ModelListing,
     ) -> bool {
         let Some(discovery) = self.discovery.as_ref() else {
             return false;
@@ -239,28 +237,18 @@ impl ConfigEditor {
             return false;
         }
         let binary = discovery.binary.clone();
-        self.model_cache.insert((provider, binary), result.clone());
+        self.model_cache.insert((provider, binary), listing.clone());
         let discovery = self.discovery.as_mut().expect("checked above");
         discovery.inflight = false;
-        match result {
-            Ok(candidates) => {
-                discovery.candidates = candidates;
-                discovery.status = None;
-            }
-            Err(error) => {
-                discovery.candidates = vec![];
-                discovery.status = Some(error);
-            }
-        }
+        discovery.candidates = listing.models;
+        discovery.source = listing.source;
+        discovery.status = listing.failure;
         if self.model_picker.is_some() {
             let discovery = self.discovery.as_ref().expect("just set");
-            self.status = discovery.status.clone().unwrap_or_else(|| {
-                if discovery.candidates.is_empty() {
-                    "No models reported by the provider CLI.".into()
-                } else {
-                    String::new()
-                }
-            });
+            // Defensive only: the config crate synthesizes the empty-listing
+            // note into `failure`, so a picked-up listing never arrives here
+            // with neither candidates nor a reason.
+            self.status = discovery.status.clone().unwrap_or_default();
             if let Some(picker) = &mut self.model_picker {
                 picker.selected = picker
                     .selected
@@ -276,6 +264,7 @@ impl ConfigEditor {
     pub(in crate::lean::tui) fn capture_discovery(
         &mut self,
         open_picker: bool,
+        source: crate::config::ListingSource,
         candidates: Vec<String>,
         status: Option<String>,
     ) {
@@ -297,6 +286,7 @@ impl ConfigEditor {
             provider: ProviderKind::Agy,
             binary: PathBuf::from("capture"),
             candidates,
+            source,
             status,
             inflight: false,
         });

@@ -1,5 +1,6 @@
 //! Explicit routing and workspace policy for the lean runtime.
 
+mod catalog;
 mod diagnostics;
 mod discovery;
 mod model;
@@ -17,7 +18,10 @@ use crate::{Error, Result, require};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+pub(crate) use catalog::catalog_models;
 pub(crate) use discovery::{DISCOVERY_TIMEOUT, discover_models};
+pub use discovery::{ListingSource, ModelListing};
 pub(crate) use resolution::resolve_command;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
