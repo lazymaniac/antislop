@@ -103,7 +103,9 @@ fn the_example_routes_every_kind_to_a_worker_and_a_reviewer() {
     assert_eq!(repo_config.profiles.len(), 1);
     assert_eq!(repo_config.providers.len(), 6);
     assert_eq!(repo_config.orchestrator.profile, "agent");
-    assert_eq!(repo_config.profiles["agent"].provider, ProviderKind::Agy);
+    // The repo config's agent profile moved to the pi provider in the agent
+    // graph simplification (096225c76); the pin follows the committed config.
+    assert_eq!(repo_config.profiles["agent"].provider, ProviderKind::Pi);
     for route in repo_config.routing.values() {
         assert_eq!(route.executor, "agent");
         assert_eq!(route.reviewer, "agent");
