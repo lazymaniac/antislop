@@ -14,6 +14,7 @@ cases! {
     ui_sh_007_plan_view_q => ("UI-SH-007", "plan-view-q", plan_view_q);
     ui_sh_008_keybar_chords_and_click => ("UI-SH-008", "keybar-chords-and-click", keybar_chords_and_click);
     ui_sh_009_outcome_and_observer_badge => ("UI-SH-009", "outcome-and-observer-badge", outcome_and_observer_badge);
+    sigwinch_burst_frame_loop_progress => ("foreground-contract", "sigwinch-burst-progress", run_sigwinch_burst_progress);
 }
 
 fn top_level_q() {
@@ -260,6 +261,57 @@ fn assert_brand_position(tui: &mut crate::support::Foreground, x: u16, y: u16) {
 fn resize_settled(tui: &mut crate::support::Foreground, cols: u16, rows: u16) {
     tui.resize(cols, rows);
     tui.pump_for(std::time::Duration::from_millis(250));
+}
+
+/// The macOS SIGWINCH input livelock that `resize_settled` above only papers
+/// over. After a burst of window-size changes, crossterm 0.29's default mio
+/// event source can stop delivering tty readiness: the frame loop keeps
+/// cycling inside `handle_events -> event::poll` (99% of samples in the
+/// mio/kevent SIGNAL_TOKEN path, no frame progress, ~2% CPU) while queued
+/// key bytes sit unread in the tty until some later keystroke shakes the
+/// loop loose. This is the failure mode the product event path must make
+/// impossible; it flaked ui_sh_003 in 25-50% of full runs under parallel
+/// load before the fix.
+///
+/// The test drives resize bursts with input queued with no settle, so a
+/// SIGWINCH burst is in flight exactly when the key bytes land — the
+/// interleaving that starves the mio signal path. Every burst's marker must
+/// render inside the bounded wait deadline, proving the frame loop kept
+/// processing input; without the product fix this manifests the stall as a
+/// marker-wait timeout with the input log showing the bytes never consumed.
+fn run_sigwinch_burst_progress() {
+    let mut fixture = Fixture::new(|_, _| {});
+    let mut tui = fixture.foreground(120, 30, Keyboard::Enhanced);
+    tui.wait_text("ctrl k");
+    tui.assert_active();
+    // Focus the composer so bracketed paste lands in the chat input buffer
+    // regardless of which surface owns focus at launch.
+    let composer = tui.wait_text("Give direction");
+    tui.click(composer.0.saturating_add(4), composer.1);
+    tui.wait_for("composer focused", |display| {
+        display.find("enter send").is_some()
+    });
+
+    for round in 0..16 {
+        // Two back-to-back resizes with no settle, then input queued
+        // immediately: the SIGWINCH from the resizes is still in flight
+        // when the Ctrl+B and paste bytes land in the tty.
+        tui.resize(119, 30);
+        tui.resize(120, 30);
+        tui.key(b"\x02");
+        let marker = format!("burst-{round:02}");
+        tui.paste(&marker);
+        tui.wait_text(&marker);
+        // Clear the composer so each round's witness stays a single short
+        // line: accumulated markers would eventually wrap or scroll and the
+        // newest marker could split across composer lines.
+        tui.key(&vec![0x7f; marker.len()]);
+    }
+
+    tui.key(b"\x03");
+    tui.assert_restored();
+    drop(tui);
+    fixture.stop();
 }
 
 fn min_viewport_guard() {

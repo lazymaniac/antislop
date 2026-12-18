@@ -78,6 +78,30 @@ fn wait_durable(
     }
 }
 
+/// Dismiss the transient "workflow rigor updated" notice so the composer
+/// header shows the active rigor. The notice is delivered asynchronously
+/// from the request thread (`App::request`), so under load it can land
+/// *after* the first Right key already dismissed it and cover the header
+/// again; a single Right then waits out the full deadline on a notice that
+/// is already gone from the app's perspective. Retry the dismissal (Right
+/// is inert in the empty composer) until the header is really rendered.
+fn rigor_header(tui: &mut Foreground, rigor: &str) {
+    let want = format!("To: orchestrator · queue · {rigor}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        tui.key(RIGHT);
+        tui.pump_for(std::time::Duration::from_millis(200));
+        if tui.display.find(&want).is_some() {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "composer header for {rigor} never rendered; screen:\n{}",
+            tui.display.text()
+        );
+    }
+}
+
 fn focus_composer(tui: &mut Foreground) {
     tui.key(CTRL_K);
     tui.wait_text("enter send");
@@ -651,8 +675,7 @@ fn slash_rigor_direct() {
         |fixture| latest_team_selected(fixture).as_deref() == Some("small-change"),
     );
     // Clear the transient status notice so the composer header shows the active rigor.
-    tui.key(RIGHT);
-    tui.wait_text("To: orchestrator · queue · small-change");
+    rigor_header(&mut tui, "small-change");
 
     // Cycle and select the remaining 7 rigors via Ctrl+M (all 8 rigors covered).
     for rigor in [
@@ -674,8 +697,7 @@ fn slash_rigor_direct() {
             &mut tui,
             |fixture| latest_team_selected(fixture).as_deref() == Some(rigor),
         );
-        tui.key(RIGHT);
-        tui.wait_text(&format!("To: orchestrator · queue · {rigor}"));
+        rigor_header(&mut tui, rigor);
     }
 
     // Select `/direct` from `/` picker, verify `Direct execution · document` header,
