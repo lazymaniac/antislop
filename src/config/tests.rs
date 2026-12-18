@@ -213,6 +213,75 @@ fn a_route_to_a_missing_profile_is_rejected() {
 }
 
 #[test]
+fn validation_issues_have_precise_paths_and_the_wrapper_remains_compatible() {
+    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    config
+        .providers
+        .get_mut(&ProviderKind::Codex)
+        .unwrap()
+        .binary = PathBuf::from("");
+    config.profiles.get_mut("agent").unwrap().model = Some(" \n".into());
+    config
+        .routing
+        .get_mut(&WorkKind::Research)
+        .unwrap()
+        .reviewer = "missing-reviewer".into();
+
+    let issues = config.validation_issues();
+    let has_issue = |path: &[&str], message: &str| {
+        issues.iter().any(|issue| {
+            issue
+                .path
+                .iter()
+                .map(String::as_str)
+                .eq(path.iter().copied())
+                && issue.message.contains(message)
+        })
+    };
+    assert!(has_issue(
+        &["providers", "codex", "binary"],
+        "provider binary must be a nonempty Unicode path"
+    ));
+    assert!(has_issue(
+        &["profiles", "agent", "model"],
+        "model must be nonempty"
+    ));
+    assert!(has_issue(
+        &["routing", "research", "reviewer"],
+        "routing.research.reviewer refers to a missing profile"
+    ));
+
+    let detailed = config.validate_with_issues().unwrap_err();
+    assert_eq!(detailed, issues);
+    let compatibility = config.validate().unwrap_err().to_string();
+    assert_eq!(compatibility, issues[0].message);
+    assert!(compatibility.contains("provider binary"));
+}
+
+#[test]
+fn validation_issues_locate_missing_sections_and_routes() {
+    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    config.providers.clear();
+    config.profiles.clear();
+    config.routing.remove(&WorkKind::Options);
+    config.routing.remove(&WorkKind::Planning);
+
+    let issues = config.validation_issues();
+    for path in [
+        vec!["providers"],
+        vec!["profiles"],
+        vec!["routing", "options"],
+        vec!["routing", "planning"],
+    ] {
+        let path = path.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        assert!(
+            issues.iter().any(|issue| issue.path == path),
+            "missing section issue for {path:?} in {issues:?}"
+        );
+    }
+}
+
+#[test]
 fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
     let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
     let mut shared = config.profiles["agent"].clone();

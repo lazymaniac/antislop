@@ -12,7 +12,8 @@ pub const SCHEMA_VERSION: u32 = 6;
 #[cfg(test)]
 #[path = "config/tests.rs"]
 mod tests;
-mod validation;
+pub mod validation;
+pub use validation::{ConfigValidationIssue, ValidationIssue};
 
 use crate::{Error, Result, require};
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,23 @@ impl Config {
         Ok(config)
     }
 
+    /// Return every independent semantic issue with its canonical TOML path.
+    pub fn validation_issues(&self) -> Vec<ValidationIssue> {
+        validation::issues(self)
+    }
+
+    /// Detailed validation result for frontends that need to associate issues
+    /// with fields or sections.  The list is empty for a valid configuration.
+    pub fn validate_with_issues(&self) -> std::result::Result<(), Vec<ValidationIssue>> {
+        let issues = self.validation_issues();
+        if issues.is_empty() {
+            Ok(())
+        } else {
+            Err(issues)
+        }
+    }
+
+    /// Compatibility wrapper retained for runtime and existing callers.
     pub fn validate(&self) -> Result<()> {
         validation::validate(self)
     }

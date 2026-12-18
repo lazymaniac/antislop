@@ -22,6 +22,77 @@ fn kind_names_reports_other_deserialization_errors() {
 }
 
 #[test]
+fn panel_descriptors_cover_fields_empty_sections_and_application_metadata() {
+    use std::path::Path;
+
+    let source = include_str!("../../../../examples/antislop.toml");
+    let editor = ConfigEditor::new(source, "project.toml".into()).unwrap();
+    let panel = editor.panel_with_global(Some(Path::new("/global/antislop.toml")));
+    assert_eq!(panel.origin, Origin::Project);
+    assert_eq!(panel.path, "project.toml");
+
+    let expected = editor
+        .fields
+        .iter()
+        .map(|field| field.path.clone())
+        .collect::<Vec<_>>();
+    let actual = panel
+        .editable_fields()
+        .map(|field| field.path().to_vec())
+        .collect::<Vec<_>>();
+    assert_eq!(actual.len(), expected.len());
+    for path in &expected {
+        assert_eq!(
+            actual.iter().filter(|candidate| *candidate == path).count(),
+            1,
+            "field path must occur exactly once: {path:?}"
+        );
+    }
+    for path in [
+        vec!["providers", "codex", "command"],
+        vec!["profiles", "agent", "model"],
+        vec!["routing", "options", "executor"],
+        vec!["routing", "options", "reviewer"],
+    ] {
+        let path = path.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        assert!(
+            actual.contains(&path),
+            "missing optional/routing leaf {path:?}"
+        );
+    }
+    assert_eq!(panel.section("providers").unwrap().label, "Providers");
+    assert!(panel.section("routing").unwrap().advanced);
+    assert!(
+        panel
+            .fields()
+            .any(|field| field.label == "Model override" && field.advanced)
+    );
+
+    let schema = FieldKey(vec!["schema_version".into()]);
+    let application = panel.application_field(&schema).unwrap();
+    assert!(!application.editable);
+    assert_eq!(application.managed_by, "application");
+    assert!(panel.editable_fields().all(|field| field.key != schema));
+
+    let mut empty = ConfigEditor::new(source, "empty.toml".into()).unwrap();
+    empty.fields.clear();
+    let empty_panel = empty.panel_with_global(None);
+    for name in ["providers", "profiles", "routing"] {
+        let section = empty_panel.section(name).unwrap();
+        assert!(section.empty, "known empty section {name} is missing");
+        assert!(section.fields.is_empty());
+    }
+
+    let global = ConfigEditor::new(source, "/global/antislop.toml".into()).unwrap();
+    assert_eq!(
+        global
+            .panel_with_global(Some(Path::new("/global/antislop.toml")))
+            .origin,
+        Origin::Global
+    );
+}
+
+#[test]
 fn all_fields_round_trip_and_invalid_values_stay_in_draft() {
     let source = include_str!("../../../../examples/antislop.toml");
     let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
