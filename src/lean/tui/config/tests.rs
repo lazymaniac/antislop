@@ -26,10 +26,13 @@ fn panel_descriptors_cover_fields_empty_sections_and_application_metadata() {
     use std::path::Path;
 
     let source = include_str!("../../../../examples/antislop.toml");
-    let editor = ConfigEditor::new(source, "project.toml".into()).unwrap();
-    let panel = editor.panel_with_global(Some(Path::new("/global/antislop.toml")));
+    let editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
+    let panel = editor.panel_with_locations(
+        Some(Path::new("/global/antislop.toml")),
+        Some(Path::new("/project")),
+    );
     assert_eq!(panel.origin, Origin::Project);
-    assert_eq!(panel.path, "project.toml");
+    assert_eq!(panel.path, "/project/antislop.toml");
 
     let expected = editor
         .fields
@@ -65,7 +68,7 @@ fn panel_descriptors_cover_fields_empty_sections_and_application_metadata() {
     assert!(
         panel
             .fields()
-            .any(|field| field.label == "Model override" && field.advanced)
+            .any(|field| field.label.ends_with("Model override") && field.advanced)
     );
 
     let schema = FieldKey(vec!["schema_version".into()]);
@@ -90,6 +93,105 @@ fn panel_descriptors_cover_fields_empty_sections_and_application_metadata() {
             .origin,
         Origin::Global
     );
+    let custom = ConfigEditor::new(source, "/tmp/custom.toml".into()).unwrap();
+    assert_eq!(
+        custom
+            .panel_with_locations(None, Some(Path::new("/project")))
+            .origin,
+        Origin::Custom
+    );
+    let unknown = ConfigEditor::new(source, "relative.toml".into()).unwrap();
+    assert_eq!(
+        unknown
+            .panel_with_locations(None, Some(Path::new("/project")))
+            .origin,
+        Origin::Unknown
+    );
+}
+
+#[test]
+fn relative_paths_are_unknown_even_when_they_canonicalize_to_the_project_file() {
+    let cwd = std::env::current_dir().unwrap();
+    let temp = tempfile::tempdir_in(&cwd).unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let config = project.join("antislop.toml");
+    std::fs::write(&config, include_str!("../../../../examples/antislop.toml")).unwrap();
+    let relative = config.strip_prefix(&cwd).unwrap();
+    assert!(!relative.is_absolute());
+    let absolute = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        config.to_string_lossy().into_owned(),
+    )
+    .unwrap();
+    assert_eq!(
+        absolute.panel_with_locations(None, Some(&project)).origin,
+        Origin::Project
+    );
+    let relative_editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        relative.to_string_lossy().into_owned(),
+    )
+    .unwrap();
+    assert_eq!(
+        relative_editor
+            .panel_with_locations(None, Some(&project))
+            .origin,
+        Origin::Unknown
+    );
+}
+
+#[test]
+fn absolute_noncanonical_paths_do_not_inherit_a_known_origin() {
+    let cwd = std::env::current_dir().unwrap();
+    let temp = tempfile::tempdir_in(&cwd).unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let config = project.join("antislop.toml");
+    std::fs::write(&config, include_str!("../../../../examples/antislop.toml")).unwrap();
+    let canonical = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        config.to_string_lossy().into_owned(),
+    )
+    .unwrap();
+
+    let noncanonical_paths = [
+        project.join("..").join("project").join("antislop.toml"),
+        std::path::PathBuf::from(format!("{}/./antislop.toml", project.display())),
+        std::path::PathBuf::from(format!("{}//antislop.toml", project.display())),
+    ];
+    for noncanonical in noncanonical_paths {
+        assert!(noncanonical.is_absolute());
+        let editor = ConfigEditor::new(
+            include_str!("../../../../examples/antislop.toml"),
+            noncanonical.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+        assert_eq!(
+            editor.panel_with_locations(None, Some(&project)).origin,
+            Origin::Custom
+        );
+        assert_eq!(
+            canonical
+                .panel_with_locations(Some(&noncanonical), None)
+                .origin,
+            Origin::Custom
+        );
+    }
+
+    let noncanonical_projects = [
+        project.join("..").join("project"),
+        std::path::PathBuf::from(format!("{}/.", project.display())),
+        std::path::PathBuf::from(format!("{}//", project.display())),
+    ];
+    for noncanonical_project in noncanonical_projects {
+        assert_eq!(
+            canonical
+                .panel_with_locations(None, Some(&noncanonical_project))
+                .origin,
+            Origin::Custom
+        );
+    }
 }
 
 #[test]
@@ -171,15 +273,23 @@ fn sections_navigate_without_changing_the_configuration_draft() {
 #[test]
 fn d3_configuration_screen_shows_sections_fields_errors_and_actions() {
     use ratatui::{Terminal, backend::TestBackend};
+    use std::path::Path;
     let mut editor = ConfigEditor::new(
         include_str!("../../../../examples/antislop.toml"),
-        "project.toml".into(),
+        "/project/antislop.toml".into(),
     )
     .unwrap();
     editor.fields[editor.selected].error = Some("invalid value".into());
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
     terminal
-        .draw(|frame| editor.draw_with_theme(frame, &Theme::from_env(), None))
+        .draw(|frame| {
+            editor.draw_with_theme_for_project(
+                frame,
+                &Theme::from_env(),
+                None,
+                Some(Path::new("/project")),
+            )
+        })
         .unwrap();
     let text: String = terminal
         .backend()
@@ -188,12 +298,152 @@ fn d3_configuration_screen_shows_sections_fields_errors_and_actions() {
         .iter()
         .map(|cell| cell.symbol())
         .collect();
-    assert!(text.contains("Configuration (project): project.toml"));
-    assert!(text.contains("providers"));
-    assert!(text.contains("profiles"));
+    assert!(text.contains("Configuration (project): /project/antislop.toml"));
+    assert!(text.contains("Providers"));
+    assert!(text.contains("Profiles"));
+    assert!(text.contains("Orchestrator profile"));
     assert!(text.contains("ERROR: invalid value"));
+    assert!(!text.contains("orchestrator.profile ="));
     assert!(text.contains("Ctrl+S save/apply"));
     assert!(text.contains("Ctrl+R refresh"));
+}
+
+fn render_config(
+    editor: &ConfigEditor,
+    width: u16,
+    height: u16,
+) -> (ratatui::Terminal<ratatui::backend::TestBackend>, String) {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| {
+            editor.draw_with_theme_for_project(
+                frame,
+                &Theme::from_env(),
+                None,
+                Some(std::path::Path::new("/project")),
+            )
+        })
+        .unwrap();
+    let text = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    (terminal, text)
+}
+
+#[test]
+fn friendly_cards_show_origin_labels_and_no_raw_dotted_rows() {
+    let source = include_str!("../../../../examples/antislop.toml");
+    let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
+    let (_, text) = render_config(&editor, 160, 40);
+    assert!(text.contains("Configuration (project): /project/antislop.toml"));
+    for label in ["Orchestrator", "Policy", "Profiles", "Providers", "Routing"] {
+        assert!(
+            text.contains(label),
+            "missing friendly section {label}: {text}"
+        );
+    }
+
+    editor.selected = editor
+        .fields
+        .iter()
+        .position(|field| field.path == ["policy", "local_commits"])
+        .unwrap();
+    let (_, text) = render_config(&editor, 160, 40);
+    for label in [
+        "Policy",
+        "Local commits",
+        "Single agent",
+        "[ On ]",
+        "[ Off ]",
+    ] {
+        assert!(
+            text.contains(label),
+            "missing friendly policy control {label}: {text}"
+        );
+    }
+    assert!(!text.contains("policy.local_commits ="));
+    assert!(!text.contains("policy.single_agent ="));
+
+    let global = ConfigEditor::new(source, "/global/antislop.toml".into()).unwrap();
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
+    terminal
+        .draw(|frame| {
+            global.draw_with_theme_for_project(
+                frame,
+                &Theme::from_env(),
+                Some(std::path::Path::new("/global/antislop.toml")),
+                Some(std::path::Path::new("/project")),
+            )
+        })
+        .unwrap();
+    let text: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(text.contains("Configuration (global): /global/antislop.toml"));
+
+    let custom = ConfigEditor::new(source, "/tmp/custom.toml".into()).unwrap();
+    let (_, text) = render_config(&custom, 160, 40);
+    assert!(text.contains("Configuration (custom): /tmp/custom.toml"));
+    let unknown = ConfigEditor::new(source, "relative.toml".into()).unwrap();
+    let (_, text) = render_config(&unknown, 160, 40);
+    assert!(text.contains("Configuration (unknown): relative.toml"));
+}
+
+#[test]
+fn friendly_panel_walks_every_leaf_through_the_viewport() {
+    let source = include_str!("../../../../examples/antislop.toml");
+    let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
+    let mut labels = std::collections::BTreeSet::new();
+    for index in 0..editor.fields.len() {
+        editor.selected = index;
+        let (mut terminal, text) = render_config(&editor, 120, 40);
+        let panel = editor.panel_with_locations(None, Some(std::path::Path::new("/project")));
+        let descriptor = panel
+            .fields()
+            .find(|descriptor| descriptor.field.path == editor.fields[index].path)
+            .unwrap();
+        assert!(
+            text.contains(&descriptor.label),
+            "leaf {:?} is not reachable with label {:?}: {text}",
+            descriptor.path(),
+            descriptor.label
+        );
+        assert!(
+            terminal.get_cursor_position().is_ok(),
+            "leaf {:?} has no viewport cursor",
+            descriptor.path()
+        );
+        assert!(
+            !text.contains(&format!("{} = ", descriptor.key.dotted())),
+            "raw dotted row remains for {:?}: {text}",
+            descriptor.path()
+        );
+        labels.insert(descriptor.label.clone());
+    }
+    for label in [
+        "Provider binary",
+        "Provider arguments",
+        "Provider command override",
+        "Binary override",
+        "Profile arguments",
+        "Profile command override",
+        "Executor profile",
+        "Reviewer profile",
+    ] {
+        assert!(
+            labels.iter().any(|candidate| candidate.ends_with(label)),
+            "missing advanced/routing control {label}"
+        );
+    }
 }
 
 #[test]
@@ -217,6 +467,60 @@ fn selected_long_field_keeps_its_cursor_segment_visible() {
         .collect();
     assert!(row.contains("xxx"));
 }
+#[test]
+fn decorated_controls_project_the_cursor_in_display_coordinates() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let source = include_str!("../../../../examples/antislop.toml");
+    let cases: &[(&[&str], &str, &str, usize)] = &[
+        (&["policy", "local_commits"], "false", "[ Off ]", 5),
+        (&["profiles", "agent", "effort"], "high", "[ High ]", 6),
+        (&["orchestrator", "profile"], "agent", "[ agent ]", 7),
+        (&["profiles", "agent", "provider"], "", "[ (choose) ]", 2),
+        (&["profiles", "agent", "effort"], "ß", "[ SS ]", 4),
+    ];
+    for &(path, raw, displayed, expected_offset) in cases {
+        let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
+        let index = editor
+            .fields
+            .iter()
+            .position(|field| {
+                field
+                    .path
+                    .iter()
+                    .map(String::as_str)
+                    .eq(path.iter().copied())
+            })
+            .unwrap();
+        editor.selected = index;
+        editor.fields[index].input = InputBuffer::with_text(raw);
+        let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        terminal
+            .draw(|frame| {
+                editor.draw_with_theme_for_project(
+                    frame,
+                    &Theme::from_env(),
+                    None,
+                    Some(std::path::Path::new("/project")),
+                )
+            })
+            .unwrap();
+        let (x, y) = terminal.get_cursor_position().unwrap().into();
+        let row: String = (0..160)
+            .map(|column| terminal.backend().buffer()[(column, y)].symbol())
+            .collect();
+        let value_start = row
+            .find(displayed)
+            .unwrap_or_else(|| panic!("missing displayed control {displayed:?} on row {row:?}"));
+        let cursor = usize::from(x);
+        assert_eq!(
+            cursor,
+            value_start + expected_offset,
+            "wrong cursor for {path:?} raw={raw:?}: row={row:?}, cursor={cursor}"
+        );
+        assert_ne!(row.as_bytes().get(cursor), Some(&b']'));
+    }
+}
+
 #[test]
 fn document_patching_preserves_comments_and_reports_invalid_boolean_at_the_field() {
     let source = include_str!("../../../../examples/antislop.toml").replace(

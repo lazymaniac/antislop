@@ -248,22 +248,35 @@ impl ConfigEditor {
             KeyCode::Esc => self.visible = false,
             KeyCode::Left if key.modifiers == KeyModifiers::SHIFT => self.select_section(false),
             KeyCode::Right if key.modifiers == KeyModifiers::SHIFT => self.select_section(true),
-            KeyCode::Up | KeyCode::BackTab => self.selected = self.selected.saturating_sub(1),
-            KeyCode::Down | KeyCode::Tab => {
-                self.selected = (self.selected + 1).min(self.fields.len() - 1)
-            }
+            KeyCode::Up | KeyCode::BackTab => self.move_selection(false),
+            KeyCode::Down | KeyCode::Tab => self.move_selection(true),
             code => self.edit_field(code, control),
         }
     }
 
+    fn move_selection(&mut self, forward: bool) {
+        let order = self.presentation_field_indices();
+        if order.is_empty() {
+            return;
+        }
+        let current = order
+            .iter()
+            .position(|index| *index == self.selected)
+            .unwrap_or(0);
+        self.selected = if forward {
+            order[(current + 1).min(order.len() - 1)]
+        } else {
+            order[current.saturating_sub(1)]
+        };
+    }
+
     fn select_section(&mut self, forward: bool) {
+        let order = self.presentation_field_indices();
         let mut sections = Vec::new();
-        for field in &self.fields {
-            if !sections
-                .iter()
-                .any(|section: &String| section == &field.path[0])
-            {
-                sections.push(field.path[0].clone());
+        for index in &order {
+            let section = self.fields[*index].path[0].clone();
+            if !sections.contains(&section) {
+                sections.push(section);
             }
         }
         if sections.len() < 2 {
@@ -280,24 +293,24 @@ impl ConfigEditor {
             (position + sections.len() - 1) % sections.len()
         };
         let target = &sections[next];
-        if let Some(index) = self
-            .fields
+        if let Some(index) = order
             .iter()
-            .position(|field| field.path[0] == *target)
+            .copied()
+            .find(|index| self.fields[*index].path[0] == *target)
         {
             self.selected = index;
         }
     }
 
     fn edit_field(&mut self, code: KeyCode, control: bool) {
+        let choices = self.choices_for(&self.fields[self.selected]);
         let field = &mut self.fields[self.selected];
-        if code == KeyCode::Enter && !field.choices.is_empty() {
-            let next = field
-                .choices
+        if code == KeyCode::Enter && !choices.is_empty() {
+            let next = choices
                 .iter()
                 .position(|v| *v == field.input.text)
-                .map_or(0, |i| (i + 1) % field.choices.len());
-            field.input = InputBuffer::with_text(&field.choices[next]);
+                .map_or(0, |i| (i + 1) % choices.len());
+            field.input = InputBuffer::with_text(&choices[next]);
             return;
         }
         match code {

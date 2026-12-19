@@ -43,9 +43,14 @@ impl App {
         // formats a decision's text a second time.
         let head = super::direction::Head::docked(self);
         let head = head.as_ref();
+        let config_project = self
+            .projects
+            .get(self.active_project)
+            .map(|project| project.path.clone())
+            .unwrap_or_else(|| std::path::PathBuf::from(&self.project));
         if let Some(editor) = self.config_editor.as_ref().filter(|e| e.visible) {
             self.text_selection = Default::default();
-            editor.draw_themed(frame, theme);
+            editor.draw_themed_for_project(frame, theme, Some(&config_project));
             // The editor covers every row it needs, so a queued decision shows
             // on the frame's last row, the one sign it waits while editing.
             if let Some(head) = head {

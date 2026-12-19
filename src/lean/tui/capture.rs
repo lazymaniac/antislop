@@ -1343,14 +1343,20 @@ fn apply_fixture(app: &mut App, id: &str) {
         | "config-waiting"
         | "config-model-picker"
         | "config-discovery-error" => {
+            app.project = "/capture/project".into();
             let mut editor = config::ConfigEditor::new(
                 include_str!("../../../examples/antislop.toml"),
-                "fixture.toml".into(),
+                "/capture/project/antislop.toml".into(),
             )
             .expect("config fixture parses");
             if id == "config-error" {
-                let field = editor.fields.first_mut().expect("config has fields");
-                field.error = Some("Fixture validation error".into());
+                let index = editor
+                    .fields
+                    .iter()
+                    .position(|field| field.path == ["policy", "local_commits"])
+                    .expect("policy fixture field");
+                editor.selected = index;
+                editor.fields[index].error = Some("Fixture validation error".into());
             }
             if id == "config-empty" {
                 // An unsaved draft with no provider/profile entries still has scalar settings.
@@ -1856,7 +1862,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "conversation-compact" => "workbench-tab-conversation",
         "checks-compact" => "workbench-tab-checks",
         "diff-compact" => "workbench-tab-diff",
-        "config-compact" => return Some("Config:"),
+        "config-compact" => return Some("Config"),
         _ => id,
     };
     Some(match id {
@@ -1896,10 +1902,12 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "diff-error" => "Error loading changes",
         "diff-no-history" => "No historical diff is retained",
         "summary-waiting" => "Implement the requested change",
-        "config-ordinary" => "Configuration",
-        "config-empty" => "Configuration",
+        "config-ordinary" => "Orchestrator",
+        "config-empty" => "No provider",
+        "config-error" => "Policy",
         "config-waiting" => "Applying...",
-        "config-model-picker" => "Models",
+        "config-model-picker" => "Models for",
+        "config-discovery-error" => "discovery failed",
         "decision-queue-no-options" => "nothing to confirm",
         // The queue position the head line keeps when it cuts the label: in
         // words wherever the row has room for them, in the short form the
@@ -2328,7 +2336,9 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             "history_loading":app.plan_history.as_ref().map(|browser|browser.loading),
             "history_total":app.plan_history.as_ref().map(|browser|browser.total),
             "config_pending":app.config_editor.as_ref().map(|editor|editor.pending),
-            "config_entry_fields":app.config_editor.as_ref().map(|editor|editor.fields.iter().filter(|field|matches!(field.path[0].as_str(),"providers"|"profiles")).count())},
+            "config_entry_fields":app.config_editor.as_ref().map(|editor|editor.fields.iter().filter(|field|matches!(field.path[0].as_str(),"providers"|"profiles")).count()),
+            "config_editable_leaves":app.config_editor.as_ref().map(|editor|editor.fields.len()),
+            "config_sections":app.config_editor.as_ref().map(|editor|editor.panel().sections.len())},
         "identity":{"screen":format!("{:?}",app.navigation.screen),"target":format!("{:?}",app.navigation.target),
             "details_key":app.details.as_ref().map(|details| details.key.as_str()),
             "details_tab":app.details.as_ref().map(|details| details.tab),

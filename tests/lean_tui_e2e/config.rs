@@ -1,14 +1,13 @@
 //! Configuration Editor and Model Discovery E2E cases (UI-CF-001..004).
 //!
-//! Field indices below come from the ConfigEditor's alphabetical flattening
-//! of the parsed TOML (`serde_json` sorts object keys); each navigation is
-//! anchored on rendered field text so a drift fails loudly.
+//! Navigation is anchored on friendly rendered labels and the actual cursor
+//! row, so presentation changes cannot silently hide a stale raw-path wait.
 
 use crate::support::helpers::{
     BACKSPACE, CTRL_O, CTRL_R, CTRL_S, DOWN, ENTER, ESC, F8, UP, settle,
 };
 use crate::support::providers::{DiscoveryMode, install_discovery_provider};
-use crate::support::{Fixture, FixtureOptions, Keyboard, cases};
+use crate::support::{Fixture, FixtureOptions, Foreground, Keyboard, cases};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -111,6 +110,34 @@ fn wait_for_file(fixture: &Fixture, needles: &[&str]) -> String {
     }
 }
 
+/// Navigate by the friendly control label and its actual cursor row.  This
+/// avoids coupling UI behavior to alphabetical flattening or raw TOML paths.
+fn navigate_to(fg: &mut Foreground, label: &str) {
+    for _ in 0..100 {
+        if let Some((_, row)) = fg.display.find(label)
+            && fg.display.cursor().1 == i64::from(row)
+        {
+            return;
+        }
+        fg.key(DOWN);
+        settle(fg);
+    }
+    panic!("could not navigate to friendly control {label:?}");
+}
+
+fn navigate_to_back(fg: &mut Foreground, label: &str) {
+    for _ in 0..100 {
+        if let Some((_, row)) = fg.display.find(label)
+            && fg.display.cursor().1 == i64::from(row)
+        {
+            return;
+        }
+        fg.key(UP);
+        settle(fg);
+    }
+    panic!("could not navigate backward to friendly control {label:?}");
+}
+
 fn ui_cf_001() {
     let mut fixture = custom_fixture();
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
@@ -119,45 +146,44 @@ fn ui_cf_001() {
     // Open the Config Editor (F8) and check the section list.
     fg.key(F8);
     fg.wait_text("Configuration (project)");
-    fg.wait_text("> orchestrator (1)");
+    fg.wait_text("> Orchestrator (1)");
 
     // Field navigation into policy; cycle a boolean choice field.
     fg.key(DOWN);
-    fg.wait_text("> policy (2)");
-    fg.wait_text("policy: 2 fields");
+    fg.wait_text("> Policy (2)");
+    fg.wait_text("Local commits");
     fg.key(ENTER);
-    fg.wait_text("policy.local_commits = false");
+    fg.wait_text("[ Off ]");
 
     // Section navigation with Shift+Right/Shift+Left.
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("> profiles (6)");
+    fg.wait_text("> Profiles (6)");
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("> providers (3)");
+    fg.wait_text("> Providers (3)");
     fg.key(SHIFT_LEFT);
     fg.key(SHIFT_LEFT);
-    fg.wait_text("> policy (2)");
+    fg.wait_text("> Policy (2)");
     fg.key(SHIFT_LEFT);
-    fg.wait_text("> orchestrator (1)");
+    fg.wait_text("> Orchestrator (1)");
 
-    // Navigate to profiles.default.effort and observe the Gemini advisory.
-    for _ in 0..6 {
-        fg.key(DOWN);
-    }
+    // Navigate to the default profile's effort control and observe the
+    // Gemini advisory.
+    navigate_to(&mut fg, "default: Reasoning effort choice");
     fg.wait_text("Gemini CLI has no effort control; it is ignored.");
 
     // Cycle the effort choice field: high -> xhigh -> low -> medium -> high.
     fg.key(ENTER);
-    fg.wait_text("profiles.default.effort = xhigh");
+    fg.wait_text("[ Xhigh ]");
     fg.key(ENTER);
-    fg.wait_text("profiles.default.effort = low");
+    fg.wait_text("[ Low ]");
     fg.key(ENTER);
-    fg.wait_text("profiles.default.effort = medium");
+    fg.wait_text("[ Medium ]");
     fg.key(ENTER);
-    fg.wait_text("profiles.default.effort = high");
+    fg.wait_text("[ High ]");
 
     // Dirty the model field, hide with Esc, and reopen: the dirty draft is
     // retained rather than reloaded from disk.
-    fg.key(DOWN);
+    navigate_to(&mut fg, "default: Model override");
     fg.key(BACKSPACE);
     fg.wait_for("model field dirtied", |display| {
         display.find("gemini-2.5-pro").is_none()
@@ -195,7 +221,7 @@ fn ui_cf_002() {
     // Adding a profile with Ctrl+N appends the entry immediately.
     fg.key(SHIFT_RIGHT);
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("> profiles (24)");
+    fg.wait_text("> Profiles (6)");
     fg.key(CTRL_N_BYTE);
     fg.wait_text("new-profile-1");
     fg.key(CTRL_S);
@@ -210,19 +236,15 @@ fn ui_cf_002() {
     // point to send the next navigation keys.
     fg.wait_text("Saved and applied live.");
 
-    // Navigate to the baseline routing.orchestration entry: from the routing
-    // section start (alphabetical), orchestration is the eighth table.
+    // Navigate to the baseline orchestration route by its friendly control.
     fg.key(SHIFT_RIGHT);
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("> routing (30)");
-    for _ in 0..14 {
-        fg.key(DOWN);
-    }
-    fg.wait_text("routing.orchestration.executor");
+    fg.wait_text("> Routing (26)");
+    navigate_to(&mut fg, "Orchestration: Executor profile");
 
     // Deleting the entry removes it from the field list...
     fg.key(CTRL_D_BYTE);
-    fg.wait_text("> routing (28)");
+    fg.wait_text("> Routing (24)");
 
     // ...but saving is rejected by the baseline routing.orchestration guard,
     // and the file on disk keeps the entry.
@@ -339,13 +361,13 @@ fn ui_cf_003() {
     fg.key(F8);
     fg.wait_text("Configuration (project)");
 
-    // Navigate to profiles.alpha.model (field 7) and run discovery (Ctrl+O).
-    for _ in 0..7 {
-        fg.key(DOWN);
-    }
-    fg.wait_text("profiles.alpha.model = base-model");
+    // Navigate to the alpha model control and run discovery (Ctrl+O).
+    fg.key(SHIFT_RIGHT);
+    fg.key(SHIFT_RIGHT);
+    navigate_to(&mut fg, "alpha: Model override");
+    fg.wait_text("base-model");
     fg.key(CTRL_O);
-    fg.wait_text("Models for profiles.alpha");
+    fg.wait_text("Models for alpha profile");
     fg.wait_text("model-alpha");
     fg.wait_text("model-beta");
     let calls_after_success = fixture.provider_pids().len();
@@ -357,13 +379,14 @@ fn ui_cf_003() {
     // Confirming a candidate writes it into the model field.
     fg.key(ENTER);
     fg.wait_for("picker closed after pick", |display| {
-        display.find("Models for profiles.alpha").is_none()
+        display.find("Models for alpha profile").is_none()
     });
-    fg.wait_text("profiles.alpha.model = model-alpha");
+    fg.wait_text("alpha: Model override");
+    fg.wait_text("model-alpha");
 
     // Reopening uses the cache: no redundant provider invocation.
     fg.key(CTRL_O);
-    fg.wait_text("Models for profiles.alpha");
+    fg.wait_text("Models for alpha profile");
     fg.wait_text("model-alpha");
     fg.pump_for(Duration::from_millis(1500));
     assert_eq!(
@@ -386,12 +409,12 @@ fn ui_cf_003() {
             vec!["slow-model (slow)".into()],
         ),
     );
-    fg.key(DOWN);
-    fg.wait_text("profiles.alpha.provider = gemini");
+    navigate_to_back(&mut fg, "alpha: Provider choice");
+    fg.wait_text("[ gemini ]");
     fg.key(ENTER);
-    fg.wait_text("profiles.alpha.provider = opencode");
-    fg.key(UP);
-    fg.wait_text("profiles.alpha.model = model-alpha");
+    fg.wait_text("[ opencode ]");
+    navigate_to(&mut fg, "alpha: Model override");
+    fg.wait_text("model-alpha");
     install_discovery_provider(
         &root,
         DiscoveryMode::Success(vec!["fresh-model (fresh)".into()]),
@@ -417,15 +440,11 @@ fn ui_cf_003() {
     )
     .unwrap();
     set_executable(&failing);
-    for _ in 0..3 {
-        fg.key(UP);
-    }
-    fg.wait_text("profiles.alpha.binary =");
+    navigate_to_back(&mut fg, "alpha: Binary override");
+    fg.wait_text("(not set)");
     fg.key(b"./failing-cli");
-    for _ in 0..3 {
-        fg.key(DOWN);
-    }
-    fg.wait_text("profiles.alpha.model = model-alpha");
+    navigate_to(&mut fg, "alpha: Model override");
+    fg.wait_text("model-alpha");
     fg.key(CTRL_O);
     fg.wait_text("discovery-failed-err");
     // The failed live listing falls back to the built-in catalog (the profile
@@ -445,7 +464,8 @@ fn ui_cf_003() {
     fg.wait_text("opencode/big-pickle");
     // The model field kept the value confirmed from the first listing; the
     // failed and stale listings never wrote into it.
-    fg.wait_text("profiles.alpha.model = model-alpha");
+    fg.wait_text("alpha: Model override");
+    fg.wait_text("model-alpha");
 }
 
 fn ui_cf_004() {
@@ -459,19 +479,16 @@ fn ui_cf_004() {
 
     // Dirty an early field with an invalid boolean, then a routing field with
     // an unknown profile reference, leaving the cursor on the routing field.
-    fg.key(DOWN);
-    fg.key(DOWN);
+    navigate_to(&mut fg, "Single agent");
     fg.key(b"tru");
-    for _ in 0..20 {
-        fg.key(DOWN);
-    }
-    fg.wait_text("routing.orchestration.executor = default");
+    navigate_to(&mut fg, "Orchestration: Executor profile");
+    fg.wait_text("[ default ]");
     fg.key(END);
     for _ in 0..7 {
         fg.key(BACKSPACE);
     }
     fg.key(b"ghost");
-    fg.wait_text("routing.orchestration.executor = ghost");
+    fg.wait_text("[ ghost ]");
 
     // Ctrl+S fails validation: the cursor jumps to the first errored field
     // and the blocked save leaves the file untouched.
@@ -503,23 +520,22 @@ fn ui_cf_004() {
     // Repair the draft into a valid state (still dirty) so the next Ctrl+S
     // reaches the external-conflict guard instead of validation. The jump
     // left the selection on the errored field.
-    fg.wait_text("policy.single_agent = falsetru");
+    fg.wait_text("Single agent");
+    fg.wait_text("[ falsetru ]");
     fg.key(END);
     for _ in 0..8 {
         fg.key(BACKSPACE);
     }
     fg.key(b"true");
-    fg.wait_text("policy.single_agent = true");
-    for _ in 0..20 {
-        fg.key(DOWN);
-    }
-    fg.wait_text("routing.orchestration.executor = ghost");
+    fg.wait_text("[ On ]");
+    navigate_to(&mut fg, "Orchestration: Executor profile");
+    fg.wait_text("[ ghost ]");
     fg.key(END);
     for _ in 0..5 {
         fg.key(BACKSPACE);
     }
     fg.key(b"default");
-    fg.wait_text("routing.orchestration.executor = default");
+    fg.wait_text("[ default ]");
 
     // External modification blocks Ctrl+S without overwriting the file.
     std::fs::write(
@@ -545,7 +561,8 @@ fn ui_cf_004() {
     fg.wait_for("reload replaces the draft", |display| {
         display.find("ERROR:").is_none()
     });
-    fg.wait_text("orchestrator.profile = default");
+    fg.wait_text("Orchestrator profile");
+    fg.wait_text("[ default ]");
     settle(&mut fg);
     let after = std::fs::read_to_string(&config_path).unwrap();
     assert!(

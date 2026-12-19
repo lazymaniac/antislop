@@ -6688,8 +6688,18 @@ mod config_editor_acceptance {
                 .unwrap();
             edit(&mut editor, index, "invalid-boolean", false);
             assert!(editor.source().is_none());
+            let project = path.parent().unwrap();
             let mut terminal = Terminal::new(TestBackend::new(160, 16)).unwrap();
-            terminal.draw(|frame| editor.draw(frame)).unwrap();
+            terminal
+                .draw(|frame| {
+                    editor.draw_with_theme_for_project(
+                        frame,
+                        &Theme::from_env(),
+                        Some(&global),
+                        Some(project),
+                    )
+                })
+                .unwrap();
             let buffer = terminal.backend().buffer();
             let text: String = buffer.content.iter().map(|c| c.symbol()).collect();
             assert!(text.contains(if is_global {
@@ -6698,7 +6708,10 @@ mod config_editor_acceptance {
                 "Configuration (project):"
             }));
             assert!(text.contains("Running turns finish with their old profile."));
-            assert!(text.contains("policy.local_commits = invalid-boolean ERROR:"));
+            assert!(text.contains("Local commits"));
+            assert!(text.contains("invalid-boolean"));
+            assert!(text.contains("ERROR:"));
+            assert!(!text.contains("policy.local_commits ="));
             assert!(
                 buffer
                     .content

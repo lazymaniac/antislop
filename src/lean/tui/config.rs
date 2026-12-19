@@ -12,7 +12,6 @@ use crate::config::{Config, ProviderKind, WorkKind};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
-    text::Line,
     widgets::{Clear, Paragraph},
 };
 use serde_json::Value;

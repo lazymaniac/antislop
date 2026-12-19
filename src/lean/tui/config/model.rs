@@ -82,6 +82,24 @@ impl Field {
         self.path[0] == section && self.path[1] == name
     }
 
+    pub(super) fn is_profile_reference(&self) -> bool {
+        let Some(section) = self.path.first().map(String::as_str) else {
+            return false;
+        };
+        let Some(leaf) = self.path.last().map(String::as_str) else {
+            return false;
+        };
+        (section == "orchestrator" && leaf == "profile")
+            || (section == "routing" && matches!(leaf, "executor" | "reviewer"))
+    }
+
+    pub(super) fn is_boolean(&self) -> bool {
+        matches!(
+            self.path.last().map(String::as_str),
+            Some("local_commits" | "single_agent")
+        )
+    }
+
     pub(super) fn value(&self) -> Result<Value, String> {
         let text = &self.input.text;
         let key = self.path.last().ok_or("Missing field path")?.as_str();
@@ -231,6 +249,25 @@ impl ConfigEditor {
             .iter()
             .map(|f| (f.path.clone(), f.input.text.clone()))
             .collect()
+    }
+
+    /// Profile references are hybrid controls: Enter cycles configured
+    /// profiles, while ordinary text editing still permits a custom reference
+    /// so validation can report an unknown name without replacing the draft.
+    pub(super) fn choices_for(&self, field: &Field) -> Vec<String> {
+        if field.is_profile_reference() {
+            self.fields
+                .iter()
+                .filter(|candidate| {
+                    candidate.path.len() == 3
+                        && candidate.path[0] == "profiles"
+                        && candidate.path[2] == "provider"
+                })
+                .map(|candidate| candidate.path[1].clone())
+                .collect()
+        } else {
+            field.choices.clone()
+        }
     }
 
     pub fn is_dirty(&self) -> bool {

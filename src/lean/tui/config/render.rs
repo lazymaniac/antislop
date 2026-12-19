@@ -1,6 +1,48 @@
 use super::*;
-use ratatui::{layout::Rect, text::Span};
+use ratatui::{
+    layout::Rect,
+    text::{Line, Span},
+};
+use std::path::Path;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ControlKind {
+    Boolean,
+    Choice,
+    ProfileReference,
+    Text,
+}
+
+#[derive(Clone, Copy)]
+struct CursorPlacement {
+    column: u16,
+}
+
+/// A displayed control value and the byte cursor within that displayed value.
+/// Keeping the cursor in display coordinates is important: brackets,
+/// placeholders, capitalization, and Unicode all change raw-input offsets.
+struct ControlValue {
+    text: String,
+    cursor: usize,
+}
+
+struct RenderRow {
+    line: Line<'static>,
+    field: Option<usize>,
+    cursor: Option<CursorPlacement>,
+}
+
+impl RenderRow {
+    fn text(line: Line<'static>) -> Self {
+        Self {
+            line,
+            field: None,
+            cursor: None,
+        }
+    }
+}
 
 impl ConfigEditor {
     pub fn draw(&self, frame: &mut Frame) {
@@ -8,14 +50,20 @@ impl ConfigEditor {
     }
 
     pub(in crate::lean::tui) fn draw_themed(&self, frame: &mut Frame, theme: &Theme) {
-        self.draw_with_theme(
-            frame,
-            theme,
-            crate::lean::paths::config_dir()
-                .ok()
-                .map(|p| p.join("antislop.toml"))
-                .as_deref(),
-        );
+        let project = std::env::current_dir().ok();
+        self.draw_themed_for_project(frame, theme, project.as_deref());
+    }
+
+    pub(in crate::lean::tui) fn draw_themed_for_project(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        project: Option<&Path>,
+    ) {
+        let global = crate::lean::paths::config_dir()
+            .ok()
+            .map(|directory| directory.join("antislop.toml"));
+        self.draw_with_locations(frame, theme, global.as_deref(), project);
     }
 
     pub fn draw_with_theme(
@@ -23,6 +71,29 @@ impl ConfigEditor {
         frame: &mut Frame,
         theme: &Theme,
         global: Option<&std::path::Path>,
+    ) {
+        let project = std::env::current_dir().ok();
+        self.draw_with_locations(frame, theme, global, project.as_deref());
+    }
+
+    /// Render with an explicit project context.  This is useful for embedders
+    /// and tests which do not want to infer an origin from the process cwd.
+    pub fn draw_with_theme_for_project(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        global: Option<&Path>,
+        project: Option<&Path>,
+    ) {
+        self.draw_with_locations(frame, theme, global, project);
+    }
+
+    fn draw_with_locations(
+        &self,
+        frame: &mut Frame,
+        theme: &Theme,
+        global: Option<&Path>,
+        project: Option<&Path>,
     ) {
         let area = frame.area();
         if area.width < 12 || area.height < 5 {
@@ -33,95 +104,105 @@ impl ConfigEditor {
             ratatui::widgets::Block::default().style(theme.overlay()),
             area,
         );
+        let panel = self.panel_with_locations(global, project);
         if area.width < 40 || area.height < 9 {
-            self.draw_compact(frame, area, theme);
+            self.draw_compact(frame, area, theme, &panel);
             return;
         }
-        let panel = super::super::panel_area(area, 84);
+        // The generic centered panel reserves four rows vertically.  On a
+        // short or narrow terminal that can leave no configuration content
+        // at all, so use the available viewport directly in that case.
+        let panel_area = if area.height < 16 || area.width < 60 {
+            area
+        } else {
+            super::super::panel_area(area, 84)
+        };
         frame.render_widget(
             ratatui::widgets::Block::default().style(theme.panel()),
-            panel,
+            panel_area,
         );
-        let origin = if global == Some(std::path::Path::new(&self.path)) {
-            "global"
-        } else {
-            "project"
-        };
-        let title = Line::styled(
-            theme.clean(&format!("Configuration ({origin}): {}", self.path)),
-            theme.title(),
-        );
-        let footer_y = panel.bottom().saturating_sub(2);
-        let content_y = (panel.y + 2).min(footer_y);
+        let title = Line::styled(theme.clean(&panel.title()), theme.title());
+        let footer_y = panel_area.bottom().saturating_sub(2);
+        let content_y = (panel_area.y + 2).min(footer_y);
         let content_height = footer_y.saturating_sub(content_y);
-        let left_width = (panel.width / 4)
+        let left_width = (panel_area.width / 4)
             .clamp(14, 24)
-            .min(panel.width.saturating_sub(1));
-        let left = Rect::new(panel.x, content_y, left_width, content_height);
+            .min(panel_area.width.saturating_sub(1));
+        let left = Rect::new(panel_area.x, content_y, left_width, content_height);
         let right = Rect::new(
-            left.right().saturating_add(1).min(panel.right()),
+            left.right().saturating_add(1).min(panel_area.right()),
             content_y,
-            panel.right().saturating_sub(left.right().saturating_add(1)),
+            panel_area
+                .right()
+                .saturating_sub(left.right().saturating_add(1)),
             content_height,
         );
         frame.render_widget(
             Paragraph::new(vec![title]),
-            Rect::new(panel.x, panel.y, panel.width, 1),
+            Rect::new(panel_area.x, panel_area.y, panel_area.width, 1),
         );
         frame.render_widget(
             Paragraph::new(Line::raw("Running turns finish with their old profile.")),
-            Rect::new(panel.x, panel.y.saturating_add(1), panel.width, 1),
+            Rect::new(
+                panel_area.x,
+                panel_area.y.saturating_add(1),
+                panel_area.width,
+                1,
+            ),
         );
 
-        let sections = self.sections();
         let active = self
             .fields
             .get(self.selected)
-            .map(|field| field.path[0].as_str());
-        let section_rows: Vec<Line<'static>> = sections
+            .map(|field| field.path[0].clone());
+        let section_rows: Vec<Line<'static>> = panel
+            .sections
             .iter()
-            .map(|(name, count)| {
-                let selected = Some(name.as_str()) == active;
+            .map(|section| {
+                let selected = active.as_deref() == Some(section.key.as_str());
                 let style = if selected {
                     theme.selected()
                 } else {
                     theme.text()
                 };
-                let label = format!("{} {} ({count})", if selected { ">" } else { " " }, name);
+                let label = format!(
+                    "{} {} ({})",
+                    if selected { ">" } else { " " },
+                    section.label,
+                    section.fields.len()
+                );
                 Line::styled(super::super::sanitize_line(&label), style)
             })
             .collect();
         frame.render_widget(Paragraph::new(section_rows), left);
 
-        let active_fields: Vec<(usize, &Field)> = self
-            .fields
+        let active_section = active
+            .as_deref()
+            .and_then(|name| panel.section(name))
+            .or_else(|| panel.sections.first());
+        let rows = active_section
+            .map(|section| self.section_rows(section, theme, usize::from(right.width)))
+            .unwrap_or_default();
+        let selected_row = rows
             .iter()
-            .enumerate()
-            .filter(|(_, field)| Some(field.path[0].as_str()) == active)
-            .collect();
-        let selected_local = active_fields
-            .iter()
-            .position(|(index, _)| *index == self.selected)
+            .position(|row| row.field == Some(self.selected))
             .unwrap_or(0);
-        let viewport = usize::from(right.height.saturating_sub(1));
-        let start = selected_local.saturating_sub(viewport.saturating_sub(1));
-        let mut lines = Vec::new();
-        if let Some(name) = active {
-            lines.push(Line::styled(
-                format!("{name}: {} fields", active_fields.len()),
-                theme.accent(),
-            ));
+        let viewport = usize::from(right.height);
+        let start = selected_row.saturating_sub(viewport.saturating_sub(1));
+        let mut visible = Vec::new();
+        let mut cursor = None;
+        for (offset, row) in rows.iter().skip(start).take(viewport).enumerate() {
+            if row.field == Some(self.selected)
+                && let Some(placement) = row.cursor
+            {
+                cursor = Some((
+                    right.x.saturating_add(placement.column),
+                    right.y.saturating_add(offset as u16),
+                ));
+            }
+            visible.push(row.line.clone());
         }
-        lines.extend(
-            active_fields
-                .iter()
-                .skip(start)
-                .take(viewport)
-                .map(|(index, field)| {
-                    self.field_line(*index, field, theme, usize::from(right.width))
-                }),
-        );
-        frame.render_widget(Paragraph::new(lines), right);
+        frame.render_widget(Paragraph::new(visible), right);
 
         let status = self.status_line();
         let actions = if self.pending {
@@ -143,29 +224,169 @@ impl ConfigEditor {
                 )]),
             ]),
             Rect::new(
-                panel.x,
+                panel_area.x,
                 footer_y,
-                panel.width,
-                panel.bottom().saturating_sub(footer_y),
+                panel_area.width,
+                panel_area.bottom().saturating_sub(footer_y),
             ),
         );
         if self.model_picker.is_some() {
             self.draw_model_picker(frame, theme);
-        } else if let Some((_, field)) = active_fields
-            .iter()
-            .find(|(index, _)| *index == self.selected)
-            && let Some(y) = self.field_cursor_row(right, selected_local, start, field)
-        {
-            let width = usize::from(right.width);
-            let prefix = format!("{} = ", field.path.join("."));
-            let prefix_width = prefix.width().min(width);
-            let (column, _) = field
-                .input
-                .visual_cursor(width.saturating_sub(prefix_width).max(1));
-            frame.set_cursor_position((
-                right.x + (prefix_width + usize::from(column)).min(width.saturating_sub(1)) as u16,
-                y,
-            ));
+        } else if let Some((x, y)) = cursor {
+            frame.set_cursor_position((x, y));
+        }
+    }
+
+    /// Build the friendly card rows for one section.  Every descriptor is
+    /// emitted exactly once; grouping is presentation only and never changes
+    /// the editor's canonical field order or draft values.
+    fn section_rows(&self, section: &Section<'_>, theme: &Theme, width: usize) -> Vec<RenderRow> {
+        let mut rows = vec![
+            RenderRow::text(Line::styled(section.label.clone(), theme.accent())),
+            RenderRow::text(Line::styled(
+                fit(theme, &section.description, width),
+                theme.dim(),
+            )),
+        ];
+        if section.empty {
+            rows.push(RenderRow::text(Line::styled(
+                fit(
+                    theme,
+                    "No entries in this card. Ctrl+N can add one when supported.",
+                    width,
+                ),
+                theme.dim(),
+            )));
+            return rows;
+        }
+
+        let mut current_entry = None;
+        let mut current_group = None;
+        for (entry, group, descriptor) in section.grouped_fields() {
+            if current_entry != entry {
+                if let Some(entry) = entry {
+                    let title = match section.key.as_str() {
+                        "profiles" => format!("{entry} profile"),
+                        "providers" => format!("{entry} provider"),
+                        "routing" => format!("{} route", super::view::friendly_name(entry)),
+                        _ => entry.to_owned(),
+                    };
+                    rows.push(RenderRow::text(Line::styled(
+                        fit(theme, &title, width),
+                        theme.card_header(),
+                    )));
+                }
+                current_entry = entry;
+                current_group = None;
+            }
+            if current_group != Some(group) {
+                if group == Group::Advanced {
+                    let heading = match section.key.as_str() {
+                        "routing" => "Executor and reviewer profiles",
+                        "profiles" | "providers" => "Advanced launch settings",
+                        _ => "Advanced settings",
+                    };
+                    rows.push(RenderRow::text(Line::styled(
+                        fit(theme, heading, width),
+                        theme.dim(),
+                    )));
+                }
+                current_group = Some(group);
+            }
+            let index = self
+                .fields
+                .iter()
+                .position(|field| field.path == descriptor.path())
+                .expect("panel descriptor belongs to the editor");
+            rows.push(self.field_row(descriptor, index, theme, width));
+            rows.push(RenderRow::text(Line::styled(
+                fit(theme, &format!("  {}", descriptor.description), width),
+                theme.dim(),
+            )));
+        }
+        rows
+    }
+
+    fn field_row(
+        &self,
+        descriptor: &FieldDescriptor<'_>,
+        index: usize,
+        theme: &Theme,
+        width: usize,
+    ) -> RenderRow {
+        let field = descriptor.field;
+        let kind = control_kind(field);
+        let label = if kind == ControlKind::Choice {
+            format!("{} choice", descriptor.label)
+        } else {
+            descriptor.label.clone()
+        };
+        let prefix = format!("{label}  ");
+        let prefix_width = prefix.width().min(width);
+        let value_width = width.saturating_sub(prefix_width).max(1);
+        let value = control_value(field, kind);
+        let selected = index == self.selected;
+        let mut displayed_input = InputBuffer::with_text(value.text.clone());
+        displayed_input.cursor = value.cursor;
+        let layout = super::super::editor::compute_visual_lines(&value.text, value_width);
+        let (mut column, mut row) = if selected {
+            displayed_input.visual_cursor_from_lines(&layout)
+        } else {
+            (0, 0)
+        };
+        if selected && kind != ControlKind::Text && row > 0 {
+            // At an exact soft-wrap boundary, InputBuffer chooses the next
+            // line.  For a decorated control the next line can contain only
+            // the trailing space/bracket; keep the cursor on the editable
+            // segment immediately before that decoration instead.
+            let current = &layout[row];
+            let previous = &layout[row - 1];
+            let at_boundary = displayed_input.cursor == current.start_byte
+                && previous.end_byte == current.start_byte;
+            let trailing_decoration = value.text[current.start_byte..]
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_whitespace() || character == ']');
+            if at_boundary && trailing_decoration {
+                column = previous.width;
+                row -= 1;
+            }
+        }
+        let lines = super::super::visual_text_lines(&value.text, value_width);
+        let shown = if selected {
+            lines
+                .get(row)
+                .or_else(|| lines.last())
+                .map(String::as_str)
+                .unwrap_or_default()
+        } else {
+            value.text.as_str()
+        };
+        let error = field
+            .error
+            .as_ref()
+            .map(|error| format!(" ERROR: {error}"))
+            .unwrap_or_default();
+        let text = format!("{prefix}{shown}{error}");
+        let style = if field.error.is_some() {
+            theme.error()
+        } else if selected {
+            theme.selected()
+        } else {
+            theme.text()
+        };
+        let cursor = selected.then(|| {
+            // `column` already includes brackets, placeholders, and wrapping
+            // because it was projected from the displayed control value.
+            let column = prefix_width + usize::from(column);
+            CursorPlacement {
+                column: column.min(width.saturating_sub(1)) as u16,
+            }
+        });
+        RenderRow {
+            line: Line::styled(fit(theme, &text, width), style),
+            field: Some(index),
+            cursor,
         }
     }
 
@@ -182,9 +403,13 @@ impl ConfigEditor {
         let target = self
             .model_picker
             .as_ref()
-            .map(|picker| picker.profile_path.join("."))
-            .unwrap_or_default();
-        let mut lines = vec![Line::styled(format!("Models for {target}"), theme.title())];
+            .and_then(|picker| picker.profile_path.get(1))
+            .cloned()
+            .unwrap_or_else(|| "unknown".into());
+        let mut lines = vec![Line::styled(
+            format!("Models for {target} profile"),
+            theme.title(),
+        )];
         let discovery = self.discovery.as_ref();
         match discovery {
             Some(state) if state.inflight => lines.push(Line::raw("Discovering models...")),
@@ -202,9 +427,6 @@ impl ConfigEditor {
                 };
                 lines.push(Line::styled(source, theme.dim()));
                 if state.candidates.is_empty() {
-                    // Defensive only: after the catalog fallback every kind
-                    // has at least one candidate, so this branch is reached
-                    // only when nothing failed and nothing listed.
                     if state.status.is_none() {
                         lines.push(Line::raw("No models reported by the provider CLI."));
                     }
@@ -263,9 +485,11 @@ impl ConfigEditor {
         );
     }
 
-    fn draw_compact(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
-        let field = &self.fields[self.selected];
-        let title = format!("Config: {}", self.path);
+    fn draw_compact(&self, frame: &mut Frame, area: Rect, theme: &Theme, panel: &Panel<'_>) {
+        let Some(field) = self.fields.get(self.selected) else {
+            return;
+        };
+        let title = format!("Config ({}): {}", panel.origin.label(), self.path);
         frame.render_widget(
             Paragraph::new(Line::styled(
                 fit(theme, &title, usize::from(area.width)),
@@ -273,13 +497,19 @@ impl ConfigEditor {
             )),
             Rect::new(area.x, area.y, area.width, 1),
         );
-        if area.height > 1 {
-            let (value, column) = selected_field_line(field, usize::from(area.width));
+        if area.height > 1
+            && let Some(descriptor) = panel
+                .fields()
+                .find(|descriptor| descriptor.field.path == field.path)
+        {
+            let row = self.field_row(descriptor, self.selected, theme, usize::from(area.width));
             frame.render_widget(
-                Paragraph::new(Line::styled(theme.clean(&value), theme.selected())),
+                Paragraph::new(vec![row.line]),
                 Rect::new(area.x, area.y + 1, area.width, 1),
             );
-            frame.set_cursor_position((area.x + column.min(area.width - 1), area.y + 1));
+            if let Some(cursor) = row.cursor {
+                frame.set_cursor_position((area.x.saturating_add(cursor.column), area.y + 1));
+            }
         }
         if area.height > 3 {
             let status = self.status_line();
@@ -300,64 +530,13 @@ impl ConfigEditor {
         }
     }
 
-    fn sections(&self) -> Vec<(String, usize)> {
-        let mut sections: Vec<(String, usize)> = Vec::new();
-        for field in &self.fields {
-            let name = field.path[0].clone();
-            if let Some((_, count)) = sections.iter_mut().find(|(section, _)| *section == name) {
-                *count += 1;
-            } else {
-                sections.push((name, 1));
-            }
-        }
-        sections
-    }
-
-    fn field_line(
-        &self,
-        index: usize,
-        field: &Field,
-        theme: &Theme,
-        width: usize,
-    ) -> Line<'static> {
-        if index == self.selected {
-            let (label, _) = selected_field_line(field, width);
-            return Line::styled(theme.clean(&label), theme.selected());
-        }
-        let error = field
-            .error
-            .as_ref()
-            .map(|error| format!(" ERROR: {error}"))
-            .unwrap_or_default();
-        let label = format!("{} = {}{error}", field.path.join("."), field.input.text);
-        let style = if index == self.selected {
-            theme.selected()
-        } else if field.error.is_some() {
-            theme.error()
-        } else {
-            theme.text()
-        };
-        Line::styled(fit(theme, &label, width), style)
-    }
-
-    fn field_cursor_row(
-        &self,
-        area: Rect,
-        selected: usize,
-        start: usize,
-        _field: &Field,
-    ) -> Option<u16> {
-        let row = selected.saturating_sub(start);
-        (row < usize::from(area.height)).then_some(area.y + row as u16 + 1)
-    }
-
     fn status_line(&self) -> String {
         let mut line = if self.adding.is_some() {
             self.status.clone()
         } else {
-            self.fields[self.selected]
-                .error
-                .clone()
+            self.fields
+                .get(self.selected)
+                .and_then(|field| field.error.clone())
                 .unwrap_or_else(|| self.status.clone())
         };
         // A Gemini entry has no native effort control; the hint is advisory
@@ -385,24 +564,99 @@ impl ConfigEditor {
     }
 }
 
-fn fit(theme: &Theme, text: &str, width: usize) -> String {
-    theme.fit(&theme.clean(text), width)
+fn control_kind(field: &Field) -> ControlKind {
+    if field.is_boolean() {
+        ControlKind::Boolean
+    } else if field.is_profile_reference() {
+        ControlKind::ProfileReference
+    } else if !field.choices.is_empty() {
+        ControlKind::Choice
+    } else {
+        ControlKind::Text
+    }
 }
 
-fn selected_field_line(field: &Field, width: usize) -> (String, u16) {
-    let prefix = format!("{} = ", field.path.join("."));
-    let prefix_width = prefix.width().min(width);
-    let value_width = width.saturating_sub(prefix_width).max(1);
-    let (column, row) = field.input.visual_cursor(value_width);
-    let lines = super::super::visual_text_lines(&field.input.text, value_width);
-    let value = lines.get(row).map(String::as_str).unwrap_or_default();
-    let error = field
-        .error
-        .as_ref()
-        .map(|error| format!(" ERROR: {error}"))
-        .unwrap_or_default();
-    (
-        format!("{prefix}{value}{error}"),
-        (prefix_width + usize::from(column)).min(width.saturating_sub(1)) as u16,
-    )
+fn control_value(field: &Field, kind: ControlKind) -> ControlValue {
+    let raw = field.input.text.as_str();
+    let raw_cursor = grapheme_cursor(raw, field.input.cursor);
+    let (value, value_cursor) = match kind {
+        ControlKind::Boolean if raw == "true" => replaced_value("On", raw, raw_cursor),
+        ControlKind::Boolean if raw == "false" => replaced_value("Off", raw, raw_cursor),
+        ControlKind::Choice if raw.is_empty() => ("(choose)".into(), 0),
+        ControlKind::Choice if field.path.last().is_some_and(|leaf| leaf == "effort") => {
+            capitalized_value(raw, raw_cursor)
+        }
+        ControlKind::Choice | ControlKind::ProfileReference | ControlKind::Text
+            if raw.is_empty() =>
+        {
+            ("(not set)".into(), 0)
+        }
+        _ => (raw.into(), raw_cursor),
+    };
+    if kind == ControlKind::Text {
+        ControlValue {
+            text: value,
+            cursor: value_cursor,
+        }
+    } else {
+        ControlValue {
+            text: format!("[ {value} ]"),
+            // `[ ` is two ASCII columns/bytes before the displayed value.
+            cursor: value_cursor + 2,
+        }
+    }
+}
+
+/// Project a cursor through a whole-value label such as `true` -> `On`.
+/// The raw and displayed values need not have the same length, so use their
+/// grapheme positions rather than adding a fixed bracket offset.
+fn replaced_value(replacement: &str, raw: &str, raw_cursor: usize) -> (String, usize) {
+    let raw_count = raw.graphemes(true).count();
+    let replacement_count = replacement.graphemes(true).count();
+    let raw_index = raw[..raw_cursor].graphemes(true).count();
+    let replacement_index = raw_index
+        .saturating_mul(replacement_count)
+        .checked_div(raw_count)
+        .unwrap_or(0);
+    let cursor = replacement
+        .grapheme_indices(true)
+        .map(|(index, _)| index)
+        .nth(replacement_index)
+        .unwrap_or(replacement.len());
+    (replacement.into(), cursor)
+}
+
+/// Capitalize the first scalar while retaining a cursor mapping for the rest
+/// of the UTF-8 input.  Uppercase mappings may expand (for example, a scalar
+/// can become multiple chars), hence the explicit offset calculation.
+fn capitalized_value(raw: &str, raw_cursor: usize) -> (String, usize) {
+    let Some(first) = raw.chars().next() else {
+        return (String::new(), 0);
+    };
+    let first_len = first.len_utf8();
+    let uppercase = first.to_uppercase().collect::<String>();
+    let mut value = uppercase.clone();
+    value.push_str(&raw[first_len..]);
+    let cursor = if raw_cursor == 0 {
+        0
+    } else if raw_cursor <= first_len {
+        uppercase.len()
+    } else {
+        uppercase.len() + raw_cursor - first_len
+    };
+    (value, cursor)
+}
+
+/// InputBuffer normally maintains grapheme boundaries.  Clamp defensively
+/// before slicing so a malformed/test-supplied cursor cannot panic rendering.
+fn grapheme_cursor(text: &str, cursor: usize) -> usize {
+    let cursor = cursor.min(text.len());
+    text.grapheme_indices(true)
+        .map(|(index, _)| index)
+        .find(|index| *index >= cursor)
+        .unwrap_or(text.len())
+}
+
+fn fit(theme: &Theme, text: &str, width: usize) -> String {
+    theme.fit(&theme.clean(text), width)
 }

@@ -6,7 +6,7 @@
 
 use super::{ConfigEditor, Field};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// Canonical configuration path used as a stable identity for a field.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -61,6 +61,12 @@ impl std::fmt::Display for FieldKey {
 pub enum Origin {
     Global,
     Project,
+    /// An explicit path which is neither the global nor the active project's
+    /// canonical configuration.  Never guess that such a file is a project
+    /// file just because it has a different name.
+    Custom,
+    /// A relative or otherwise unclassifiable path.
+    Unknown,
 }
 
 impl Origin {
@@ -68,6 +74,8 @@ impl Origin {
         match self {
             Self::Global => "global",
             Self::Project => "project",
+            Self::Custom => "custom",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -89,6 +97,7 @@ pub type FieldGroup = Group;
 pub struct FieldDescriptor<'a> {
     pub key: FieldKey,
     pub label: String,
+    pub description: String,
     /// The provider, profile, or routing entry name, when this is an entry
     /// field.  It borrows the canonical path rather than copying draft text.
     pub entry: Option<&'a str>,
@@ -122,6 +131,7 @@ pub type FieldView<'a> = FieldDescriptor<'a>;
 pub struct Section<'a> {
     pub key: String,
     pub label: String,
+    pub description: String,
     pub group: Group,
     pub advanced: bool,
     pub empty: bool,
@@ -131,6 +141,41 @@ pub struct Section<'a> {
 impl<'a> Section<'a> {
     pub fn field(&self, key: &FieldKey) -> Option<&FieldDescriptor<'a>> {
         self.fields.iter().find(|field| &field.key == key)
+    }
+
+    /// Fields in the same entry/primary/advanced order used by the renderer.
+    /// The editor uses this projection for navigation without changing its
+    /// canonical field indices or draft storage.
+    pub(super) fn grouped_fields<'s>(
+        &'s self,
+    ) -> Vec<(Option<&'a str>, Group, &'s FieldDescriptor<'a>)> {
+        let has_entries = self.fields.iter().any(|field| field.entry.is_some());
+        let entries: Vec<Option<&'a str>> = if has_entries {
+            let mut names = Vec::new();
+            for field in &self.fields {
+                if let Some(entry) = field.entry
+                    && !names.contains(&entry)
+                {
+                    names.push(entry);
+                }
+            }
+            names.into_iter().map(Some).collect()
+        } else {
+            vec![None]
+        };
+        let mut grouped = Vec::new();
+        for entry in entries {
+            for group in [Group::Primary, Group::Advanced] {
+                for field in self.fields.iter().filter(|field| {
+                    field.entry == entry
+                        && ((group == Group::Primary && !field.advanced)
+                            || (group == Group::Advanced && field.advanced))
+                }) {
+                    grouped.push((entry, group, field));
+                }
+            }
+        }
+        grouped
     }
 }
 
@@ -193,17 +238,23 @@ impl ConfigEditor {
         let global = crate::lean::paths::config_dir()
             .ok()
             .map(|directory| directory.join("antislop.toml"));
-        self.panel_with_global(global.as_deref())
+        let project = std::env::current_dir().ok();
+        self.panel_with_locations(global.as_deref(), project.as_deref())
     }
 
     /// Deterministic variant for renderers and tests that already know the
-    /// global configuration path.
+    /// global configuration path.  The current directory is the project
+    /// context when no explicit project is supplied.
     pub fn panel_with_global(&self, global: Option<&Path>) -> Panel<'_> {
-        let origin = if global == Some(Path::new(&self.path)) {
-            Origin::Global
-        } else {
-            Origin::Project
-        };
+        let project = std::env::current_dir().ok();
+        self.panel_with_locations(global, project.as_deref())
+    }
+
+    /// Project the editor using both canonical configuration locations.
+    /// Paths outside those locations are deliberately labelled custom or
+    /// unknown instead of being guessed to be project configuration.
+    pub fn panel_with_locations(&self, global: Option<&Path>, project: Option<&Path>) -> Panel<'_> {
+        let origin = config_origin(&self.path, global, project);
         let mut section_names = vec![
             "orchestrator".to_owned(),
             "policy".to_owned(),
@@ -239,12 +290,13 @@ impl ConfigEditor {
                     })
                     .map(|field| field_descriptor(field))
                     .collect::<Vec<_>>();
-                let (label, group) = section_metadata(&name);
+                let (label, description, group) = section_metadata(&name);
                 Section {
                     empty: fields.is_empty(),
                     advanced: group == Group::Advanced,
                     key: name,
                     label,
+                    description,
                     group,
                     fields,
                 }
@@ -269,11 +321,37 @@ impl ConfigEditor {
     pub fn view(&self) -> Panel<'_> {
         self.panel()
     }
+
+    /// Stable field indices in rendered card order.  This is presentation
+    /// metadata only; `fields` remains the authoritative draft collection.
+    pub(super) fn presentation_field_indices(&self) -> Vec<usize> {
+        let panel = self.panel_with_locations(None, None);
+        let mut indices = Vec::new();
+        for section in &panel.sections {
+            for (_, _, descriptor) in section.grouped_fields() {
+                indices.push(
+                    self.fields
+                        .iter()
+                        .position(|field| field.path == descriptor.path())
+                        .expect("panel descriptor belongs to the editor"),
+                );
+            }
+        }
+        indices
+    }
 }
 
 fn field_descriptor(field: &Field) -> FieldDescriptor<'_> {
     let section = field.path.first().map(String::as_str).unwrap_or_default();
     let leaf = field.path.last().map(String::as_str).unwrap_or_default();
+    let base_label = field_label(section, leaf);
+    let label = if section == "routing" && field.path.len() > 2 {
+        format!("{}: {base_label}", friendly_name(&field.path[1]))
+    } else if matches!(section, "profiles" | "providers") && field.path.len() > 2 {
+        format!("{}: {base_label}", field.path[1])
+    } else {
+        base_label
+    };
     let group = if section == "routing"
         || matches!(leaf, "command" | "model")
         || section == "profiles" && leaf == "binary"
@@ -285,7 +363,8 @@ fn field_descriptor(field: &Field) -> FieldDescriptor<'_> {
     };
     FieldDescriptor {
         key: FieldKey::from(field),
-        label: field_label(section, leaf),
+        label,
+        description: field_description(section, leaf),
         entry: (matches!(section, "providers" | "profiles" | "routing") && field.path.len() > 2)
             .then(|| field.path[1].as_str()),
         field,
@@ -295,16 +374,42 @@ fn field_descriptor(field: &Field) -> FieldDescriptor<'_> {
     }
 }
 
-fn section_metadata(name: &str) -> (String, Group) {
-    let (label, group) = match name {
-        "orchestrator" => ("Orchestrator", Group::Primary),
-        "policy" => ("Policy", Group::Primary),
-        "profiles" => ("Profiles", Group::Primary),
-        "providers" => ("Providers", Group::Primary),
-        "routing" => ("Routing", Group::Advanced),
-        _ => return (friendly_name(name), Group::Primary),
+fn section_metadata(name: &str) -> (String, String, Group) {
+    let (label, description, group) = match name {
+        "orchestrator" => (
+            "Orchestrator",
+            "Profile used to coordinate this conversation.",
+            Group::Primary,
+        ),
+        "policy" => (
+            "Policy",
+            "Delivery and agent execution policy.",
+            Group::Primary,
+        ),
+        "profiles" => (
+            "Profiles",
+            "Reusable provider, model, and launch settings.",
+            Group::Primary,
+        ),
+        "providers" => (
+            "Providers",
+            "CLI binaries and provider launch overrides.",
+            Group::Primary,
+        ),
+        "routing" => (
+            "Routing",
+            "Executor and independent reviewer profiles for each work kind.",
+            Group::Advanced,
+        ),
+        _ => {
+            return (
+                friendly_name(name),
+                "Additional configuration settings.".into(),
+                Group::Primary,
+            );
+        }
     };
-    (label.into(), group)
+    (label.into(), description.into(), group)
 }
 
 fn field_label(section: &str, leaf: &str) -> String {
@@ -327,7 +432,88 @@ fn field_label(section: &str, leaf: &str) -> String {
     }
 }
 
-fn friendly_name(name: &str) -> String {
+fn field_description(section: &str, leaf: &str) -> String {
+    let description = match (section, leaf) {
+        ("orchestrator", "profile") => "Choose a configured profile or type a profile name.",
+        ("policy", "local_commits") => {
+            "On/Off for local delivery commits; Enter cycles the choice."
+        }
+        ("policy", "single_agent") => {
+            "On/Off for sequential local agent roles; Enter cycles the choice."
+        }
+        ("providers", "binary") => "Executable used to launch this provider.",
+        ("providers", "args") => "Default arguments passed to this provider.",
+        ("providers", "command") => {
+            "Optional complete command override; empty uses normal resolution."
+        }
+        ("profiles", "provider") => "Choose a provider; Enter cycles the available choices.",
+        ("profiles", "binary") => "Optional executable override; empty uses the provider default.",
+        ("profiles", "args") => "Additional arguments merged into the launch command.",
+        ("profiles", "command") => {
+            "Optional complete command override; empty uses normal resolution."
+        }
+        ("profiles", "model") => "Optional model override; Ctrl+O discovers provider models.",
+        ("profiles", "effort") => "Choose low, medium, high, or xhigh; Enter cycles the choices.",
+        ("routing", "executor") => {
+            "Choose the profile that executes this work, or type a profile name."
+        }
+        ("routing", "reviewer") => {
+            "Choose the independent reviewing profile, or type a profile name."
+        }
+        _ => "Edit this setting; the canonical TOML draft is preserved on save.",
+    };
+    description.into()
+}
+
+fn config_origin(path: &str, global: Option<&Path>, project: Option<&Path>) -> Origin {
+    let path = Path::new(path);
+    // A relative path has no stable project/global identity.  In particular,
+    // do not canonicalize it against the process cwd: an existing relative
+    // path can otherwise be mistaken for the active project's file.
+    if !path.is_absolute() {
+        return Origin::Unknown;
+    }
+    // Canonicalization must not turn a noncanonical absolute spelling into a
+    // project or global origin.  Such a path is explicitly custom instead.
+    if !is_canonical_absolute(path) {
+        return Origin::Custom;
+    }
+    if global.is_some_and(|candidate| same_path(path, candidate)) {
+        Origin::Global
+    } else if project.is_some_and(|directory| {
+        is_canonical_absolute(directory) && same_path(path, &directory.join("antislop.toml"))
+    }) {
+        Origin::Project
+    } else {
+        Origin::Custom
+    }
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    // Do not canonicalize or compare normalized components here: an absolute
+    // spelling with dot segments or repeated separators must not become an
+    // alias for a known project or global configuration file.
+    is_canonical_absolute(left)
+        && is_canonical_absolute(right)
+        && left.as_os_str() == right.as_os_str()
+}
+
+fn is_canonical_absolute(path: &Path) -> bool {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
+    {
+        return false;
+    }
+    // Components normalize away `.` and repeated separators.  Compare the
+    // original OS spelling as well, since Path equality alone would hide those
+    // noncanonical spellings.
+    let normalized = path.components().collect::<std::path::PathBuf>();
+    path.as_os_str() == normalized.as_os_str()
+}
+
+pub(super) fn friendly_name(name: &str) -> String {
     let friendly = name.replace('_', " ");
     let mut characters = friendly.chars();
     match characters.next() {
