@@ -537,6 +537,9 @@ impl App {
             }
             return Some(true);
         }
+        if self.input_owner(InputKind::Key) != InputOwner::History {
+            return None;
+        }
         let browser = self.plan_history.as_mut()?;
         let was_loading = browser.loading;
         if !browser.key(key) {

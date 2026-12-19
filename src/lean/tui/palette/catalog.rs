@@ -120,6 +120,7 @@ pub struct Picker {
     pub query: String,
     pub selected: usize,
     pub conversations: Vec<ConversationItem>,
+    pub(in crate::lean::tui) current_conversation: Option<Action>,
     pub projects: Vec<ProjectItem>,
     pub confirm_delete: bool,
     pub delete_target: Option<ConversationItem>,

@@ -377,7 +377,7 @@ fn delivery_audit_prompt_has_three_sections_and_never_offers_the_reproduction_fi
         "read_plan_context",
         "read_task_contract",
         "read_dependency_result",
-        "prepare_validation",
+        "record_evidence",
     ] {
         assert!(prompt.contains(required), "missing {required}: {prompt}");
     }

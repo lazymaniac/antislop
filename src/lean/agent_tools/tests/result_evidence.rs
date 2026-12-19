@@ -198,18 +198,6 @@ fn old_input_report_and_raw_evidence_survive_amendment_replan_and_reopen() {
             core.agent_tool(&conversation, &role, &next.id, "read_evidence", &args)
                 .is_err()
         );
-        if reviewer {
-            assert!(
-                core.agent_tool(
-                    &conversation,
-                    &role,
-                    &reader.id,
-                    "record_evidence",
-                    &json!({"label":"forbidden","text":"x"})
-                )
-                .is_err()
-            );
-        }
     }
     let reopened = store::Store::open(&core.state.join("core.db")).unwrap();
     let evidence = reopened.evidence(&conversation, id).unwrap();

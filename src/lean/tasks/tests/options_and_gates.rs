@@ -213,7 +213,7 @@ fn options_choice_is_binding_in_prompts_without_silent_reopening() {
         assert!(!fresh.contains("selected_approach"), "{fresh}");
         assert!(!resumed.contains("selected_approach"), "{resumed}");
         assert!(fresh.contains("Quality-gate review"), "{fresh}");
-        assert!(fresh.contains("validation receipts"), "{fresh}");
+        assert!(fresh.contains("recorded evidence"), "{fresh}");
     }
 }
 

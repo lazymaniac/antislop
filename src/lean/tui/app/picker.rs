@@ -1,4 +1,20 @@
+use super::super::palette::Action;
 use super::super::*;
+
+fn conversation_subject(branch: Option<&str>, goal: &str, id: &str, dot: &str) -> String {
+    if let Some((_, slug)) = branch.and_then(|branch| branch.split_once('/'))
+        && !slug.is_empty()
+        && !slug.contains('/')
+    {
+        return view::clean_line(&slug.replace('-', " "));
+    }
+    let goal = goal.split_whitespace().collect::<Vec<_>>().join(" ");
+    if goal.is_empty() {
+        format!("New session {dot} {id}")
+    } else {
+        view::clean_line(&goal)
+    }
+}
 
 fn conversation_title(value: &Value, id: &str, current: bool) -> String {
     let status = value["status"].as_str().unwrap_or("idle");
@@ -6,34 +22,74 @@ fn conversation_title(value: &Value, id: &str, current: bool) -> String {
         Some(error) => format!("{status}: {}", view::clean_line(error)),
         None => status.to_owned(),
     };
-    let mark = if current { " (current)" } else { "" };
+    let mark = if current { "(current) " } else { "" };
     let total = value["tasks_total"].as_u64().unwrap_or(0);
-    let goal = value["goal"]
-        .as_str()
-        .unwrap_or_default()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let subject = if goal.is_empty() {
-        format!("New session · {id}")
-    } else {
-        goal
-    };
+    let subject = conversation_subject(
+        value["branch"].as_str(),
+        value["goal"].as_str().unwrap_or_default(),
+        id,
+        "·",
+    );
     if total == 0 {
-        format!("{subject}{mark} · {status}")
+        format!("{mark}{subject} · {status}")
     } else {
         let done = value["tasks_done"].as_u64().unwrap_or(0);
-        format!("{subject}{mark} · {status} · {done}/{total} tasks")
+        format!("{mark}{subject} · {status} · {done}/{total} tasks")
     }
 }
 
 impl App {
+    pub(in crate::lean::tui) fn session_subject(&self, dot: &str) -> String {
+        let conversation = self.projects.get(self.active_project).and_then(|project| {
+            project
+                .conversations
+                .iter()
+                .find(|item| item["id"] == self.conversation)
+        });
+        let branch = self
+            .view
+            .session_branch
+            .as_deref()
+            .or_else(|| conversation.and_then(|item| item["branch"].as_str()));
+        let goal = conversation
+            .and_then(|item| item["goal"].as_str())
+            .filter(|goal| !goal.trim().is_empty())
+            .or_else(|| {
+                self.view
+                    .messages
+                    .iter()
+                    .find(|message| message.kind == "user" && !message.text.trim().is_empty())
+                    .map(|message| message.text.as_str())
+            })
+            .unwrap_or_default();
+        conversation_subject(branch, goal, &self.conversation, dot)
+    }
+
+    fn is_active_conversation(&self, id: &str, project: &str) -> bool {
+        id == self.conversation
+            && self
+                .projects
+                .get(self.active_project)
+                .is_none_or(|active| active.path.to_string_lossy() == project)
+    }
+
     pub fn open_conversation_picker(&mut self) {
         let mut items = Vec::new();
         self.append_project_conversations(&mut items, true);
         self.append_saved_conversations(&mut items);
         self.ensure_active_conversation(&mut items);
         let mut picker = Picker::new(Kind::Conversations);
+        if let Some((index, item)) = items
+            .iter()
+            .enumerate()
+            .find(|(_, item)| self.is_active_conversation(&item.id, &item.project))
+        {
+            picker.selected = index;
+            picker.current_conversation = Some(Action::SwitchConversation {
+                id: item.id.clone(),
+                project: item.project.clone(),
+            });
+        }
         picker.conversations = items;
         picker.status = Some("Loading sessions...".into());
         self.picker = Some(picker);
@@ -88,7 +144,15 @@ impl App {
         self.append_project_conversations(&mut items, false);
         self.append_saved_conversations(&mut items);
         self.ensure_active_conversation(&mut items);
+        let current = items
+            .iter()
+            .find(|item| self.is_active_conversation(&item.id, &item.project))
+            .map(|item| Action::SwitchConversation {
+                id: item.id.clone(),
+                project: item.project.clone(),
+            });
         let picker = self.picker.as_mut().unwrap();
+        picker.current_conversation = current;
         picker.set_conversations(items, &self.view);
         if !picker.delete_target.as_ref().is_some_and(|target| {
             self.conversation_deletions
@@ -140,7 +204,7 @@ impl App {
             return None;
         }
         Some(palette::ConversationItem {
-            title: conversation_title(value, &id, id == self.conversation),
+            title: conversation_title(value, &id, self.is_active_conversation(&id, &project)),
             project,
             id,
         })
@@ -172,7 +236,11 @@ impl App {
                     continue;
                 }
                 items.push(palette::ConversationItem {
-                    title: conversation_title(conversation, id, id == self.conversation),
+                    title: conversation_title(
+                        conversation,
+                        id,
+                        index == self.active_project && id == self.conversation,
+                    ),
                     project: project.path.to_string_lossy().into_owned(),
                     id: id.to_owned(),
                 });
@@ -184,7 +252,7 @@ impl App {
         for id in self.conversation_states.keys() {
             if !items.iter().any(|item| &item.id == id) {
                 let mark = if id == &self.conversation {
-                    " (current)"
+                    "(current) "
                 } else {
                     ""
                 };
@@ -200,14 +268,18 @@ impl App {
                                 .map(|project| project.path.to_string_lossy().into_owned())
                         })
                         .unwrap_or_else(|| self.project.clone()),
-                    title: format!("{id}{mark} · saved state"),
+                    title: format!("{mark}{id} · saved state"),
                 });
             }
         }
     }
 
     fn ensure_active_conversation(&self, items: &mut Vec<palette::ConversationItem>) {
-        if !self.conversation.is_empty() && !items.iter().any(|item| item.id == self.conversation) {
+        if !self.conversation.is_empty()
+            && !items
+                .iter()
+                .any(|item| self.is_active_conversation(&item.id, &item.project))
+        {
             items.insert(
                 0,
                 palette::ConversationItem {
@@ -217,7 +289,7 @@ impl App {
                         .get(self.active_project)
                         .map(|project| project.path.to_string_lossy().into_owned())
                         .unwrap_or_else(|| self.project.clone()),
-                    title: format!("{} (current) · active", self.conversation),
+                    title: format!("(current) {} · active", self.session_subject("·")),
                 },
             );
         }
@@ -268,7 +340,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn conversation_picker_uses_goal_and_a_clear_empty_goal_fallback() {
+    fn conversation_picker_uses_branch_slug_and_goal_fallback() {
+        assert_eq!(
+            conversation_title(
+                &serde_json::json!({"branch":"feat/session-deletion","goal":"Add session deletion","status":"done"}),
+                "session-id",
+                false,
+            ),
+            "session deletion · done"
+        );
+        assert_eq!(
+            conversation_title(
+                &serde_json::json!({"branch":"fix/session-deletion-2","goal":"Fix session deletion","status":"idle"}),
+                "session-id",
+                true,
+            ),
+            "(current) session deletion 2 · idle"
+        );
         let named = conversation_title(
             &serde_json::json!({"acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"  Add   session deletion ","status":"done"}),
             "session-id",

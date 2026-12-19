@@ -202,6 +202,42 @@ fn direct_and_all_eight_rigors_are_selectable_from_composer_and_palette() {
 }
 
 #[test]
+fn rigor_picker_offers_only_compatible_choices_for_an_unfinished_plan() {
+    use crate::lean::tasks::{ChangeKind, Team};
+
+    let mut view = View::default();
+    view.plan = Some("plan".into());
+    view.tasks.push(crate::lean::tui::view::TaskRow {
+        id: "writer".into(),
+        kind: "implementation".into(),
+        change_kind: ChangeKind::Code,
+        status: "proposed".into(),
+        ..Default::default()
+    });
+    let picker = Picker::new(Kind::Rigor);
+    let actions = |view: &View| {
+        picker
+            .items(view)
+            .into_iter()
+            .map(|(_, action)| action)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        actions(&view),
+        [
+            Team::SmallChange,
+            Team::Feature,
+            Team::Refactoring,
+            Team::SecurityFix,
+            Team::NoQualityGates
+        ]
+        .map(|team| Action::Run(Command::SelectTeam(team)))
+    );
+    view.tasks[0].status = "approved".into();
+    assert_eq!(actions(&view).len(), Team::ALL.len());
+}
+
+#[test]
 fn the_conversation_is_searched_newest_first() {
     let mut view = View::default();
     for (seq, text) in [(1, "plan importu"), (2, "inne"), (3, "Import gotowy")] {

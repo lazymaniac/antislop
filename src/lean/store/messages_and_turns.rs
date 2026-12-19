@@ -211,7 +211,6 @@ impl Store {
             "UPDATE turns SET status=?2,error=?3,finished_ms=?4 WHERE id=?1",
             params![turn, status.as_str(), error, now_ms()],
         )?;
-        super::validations::interrupt_validation_claims(&tx, Some(turn))?;
         tx.commit()?;
         Ok(())
     }

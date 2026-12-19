@@ -11,6 +11,7 @@ impl App {
         self.inspector_area = Rect::default();
         self.inspector_messages.area = Rect::default();
         self.chrome_keys.clear();
+        self.brand_actions.clear();
         self.workbench_tabs.clear();
         if let Some(diff) = &mut self.diff {
             diff.clear_file_picker();
@@ -33,6 +34,7 @@ impl App {
         self.sync_native_views();
         self.sync_rigor_recommendation();
         if super::plan_history::draw_plan_history(self, frame, theme) {
+            super::overlays::draw_foreground(self, frame, theme);
             return;
         }
         // One queue head per frame: the footer's height, the dock's rows and the
@@ -700,6 +702,69 @@ mod tests {
     }
 
     #[test]
+    fn header_links_open_pickers_and_current_session_stays_underlined() {
+        let mut app = App::test_app();
+        app.conversation = "active".into();
+        app.view.team = Some(crate::lean::tasks::Team::SmallChange);
+        app.projects.push(workspace::ProjectConn {
+            path: "test".into(),
+            name: "Project 👩‍💻é".into(),
+            client: app.client.clone(),
+            branch: Some("main".into()),
+            conversations: vec![
+                serde_json::json!({"id":"other", "goal":"Other session"}),
+                serde_json::json!({"id":"active", "goal":"Active session 👩‍💻é"}),
+            ],
+        });
+        app.input = InputBuffer::with_text("unsent draft");
+        let theme = Theme::new(false, false);
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        for (command, kind, label) in [
+            (Command::Projects, Kind::Projects, "Project 👩‍💻é"),
+            (Command::OpenRigorPicker, Kind::Rigor, "small-change"),
+            (
+                Command::SwitchConversation,
+                Kind::Conversations,
+                "Active session 👩‍💻é",
+            ),
+        ] {
+            terminal
+                .draw(|frame| app.draw_with_theme(frame, &theme))
+                .unwrap();
+            let hit = app
+                .brand_actions
+                .iter()
+                .find(|(_, action)| *action == command)
+                .unwrap()
+                .0;
+            let displayed = (hit.x..hit.right())
+                .map(|x| terminal.backend().buffer()[(x, hit.y)].symbol())
+                .collect::<String>();
+            assert_eq!(displayed.replace("👩‍💻 ", "👩‍💻"), label);
+            app.mouse(event::MouseEvent {
+                kind: event::MouseEventKind::Down(event::MouseButton::Left),
+                column: hit.x,
+                row: hit.y,
+                modifiers: KeyModifiers::NONE,
+            });
+            assert_eq!(app.picker.as_ref().unwrap().kind, kind);
+            if kind == Kind::Conversations {
+                assert_eq!(app.picker.as_ref().unwrap().selected, 1);
+                app.key(event::KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+                terminal
+                    .draw(|frame| app.draw_with_theme(frame, &theme))
+                    .unwrap();
+                let buffer = terminal.backend().buffer();
+                assert!(buffer.content.iter().any(
+                    |cell| cell.symbol() == "(" && cell.modifier.contains(Modifier::UNDERLINED)
+                ));
+            }
+            app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            assert_eq!(app.input.text, "unsent draft");
+        }
+    }
+
+    #[test]
     fn approved_reference_spacing_and_surfaces_at_160_by_50() {
         let theme = Theme::new(true, false);
         let mut app = App::test_app();
@@ -736,7 +801,12 @@ mod tests {
             .draw(|frame| app.draw_with_theme(frame, &theme))
             .unwrap();
         let areas = app.workbench_areas;
-        assert_eq!(areas.header.height, 1);
+        assert_eq!(areas.header.height, 2);
+        let buffer = terminal.backend().buffer();
+        assert!(
+            (areas.header.x..areas.header.right())
+                .all(|x| buffer[(x, areas.header.bottom() - 1)].symbol() == " ")
+        );
         assert_eq!(areas.content.y, areas.header.bottom());
         assert_eq!(areas.list.width, 30);
         assert_eq!(areas.content.x, 35);

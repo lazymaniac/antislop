@@ -323,9 +323,7 @@ mod tests {
             "ask the orchestrator with `ask` and end with `wait_for_answer` if the answer is pending."
         ));
         assert!(normal.contains("end with `report_blocker` and name the resume condition."));
-        assert!(normal.contains(
-            "record evidence (`prepare_validation`/`complete_validation` or `record_evidence`)."
-        ));
+        assert!(normal.contains("record evidence with `record_evidence`."));
         assert!(normal.contains(
             "End with `complete`, reporting how each conflicting file was reconciled and citing the check evidence."
         ));

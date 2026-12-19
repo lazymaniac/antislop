@@ -70,12 +70,12 @@ pub(super) fn selection() -> Value {
 /// derives the verdict.
 pub(super) fn review() -> Value {
     let check = object(
-        json!({"status":{"enum":["ok","issue","blocked","n/a"]},"note":{"type":"string","description":prompts::REVIEW_NOTE},"validation":{"type":"string","description":"Passing validation receipt required for a criterion that inherited a reproduced finding through a plan revision."}}),
+        json!({"status":{"enum":["ok","issue","blocked","n/a"]},"note":{"type":"string","description":prompts::REVIEW_NOTE},"evidence":{"type":"string","description":"Evidence id required for a criterion that inherited a reproduced finding through a plan revision."}}),
         &["status", "note"],
     );
     let scenario = object(
-        json!({"scenario":{"type":"string"},"validation":{"type":"string"}}),
-        &["scenario", "validation"],
+        json!({"scenario":{"type":"string"},"evidence":{"type":"string"}}),
+        &["scenario", "evidence"],
     );
     let finding = object(
         json!({"reproduction":scenario.clone(),"check":{"type":"string","description":prompts::REVIEW_CHECK},"severity":{"enum":["critical","high","medium","low"],"description":prompts::REVIEW_SEVERITY},"issue":{"type":"string"},"where":{"type":"string","description":prompts::REVIEW_WHERE}}),
@@ -86,7 +86,7 @@ pub(super) fn review() -> Value {
         "checks":{"type":"object","additionalProperties":check,"description":prompts::REVIEW_CHECKS},
         "findings":{"type":"array","items":finding},
         "carry_findings":{"type":"array","items":object(json!({"id":{"type":"string"},"where":{"type":"string"}}), &["id"]),"description":"Retain an open finding by exact ID from previous_review. An optional corrected location keeps its identity and original evidence."},
-        "resolution_evidence":{"type":"object","additionalProperties":scenario,"description":"For each resolved blocking reproduction, map its finding ID to the same scenario and a passing validation on the reviewed tree (matching the reproduction command unless that validation was invalidated via invalidate_validation)."},
+        "resolution_evidence":{"type":"object","additionalProperties":scenario,"description":"For each resolved blocking reproduction, map its finding ID to the same scenario and new evidence (record_evidence) showing the reproduction no longer fails."},
         "resolved":{"type":"array","items":{"type":"string"},"description":prompts::REVIEW_RESOLVED_DESCRIPTION}
     })
 }
@@ -186,11 +186,7 @@ pub(super) fn plan_witness() -> Value {
         object(json!({
             "kind":{"enum":["search"]},"commit":commit,"pattern":{"type":"string"},
             "paths":{"type":"array","items":{"type":"string"}},"expected":expected,"expected_files":expected
-        }), &["kind","commit","pattern"]),
-        object(json!({
-            "kind":{"enum":["test_filter"]},"commit":commit,"discovery":{"type":"string"},
-            "selector":{"type":"string"},"exact":{"type":"boolean"},"expected":expected
-        }), &["kind","commit","discovery","selector"])
+        }), &["kind","commit","pattern"])
     ]})
 }
 

@@ -816,6 +816,3 @@ fn answer_delivery_commits_while_integration_is_held_and_rejects_a_closed_caller
 
 #[path = "tests/context.rs"]
 mod context;
-
-#[path = "tests/validations.rs"]
-mod validations;

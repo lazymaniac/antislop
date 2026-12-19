@@ -64,7 +64,6 @@ mod tests {
             for (name, allowed) in [
                 ("read_planning_result", reports),
                 ("get_images", images),
-                ("read_validations", false),
             ] {
                 let (_, response) = post(
                     &gateway,
@@ -277,9 +276,9 @@ mod role_tests {
         for (role, expected) in [
             (
                 "worker:task",
-                vec!["complete", "select", "report_blocker", "ask", "wait_for_answer", "read_dependency_result", "get_images", "record_evidence", "read_evidence", "current_turn", "read_task_contract", "read_turn_input", "prepare_validation", "complete_validation", "invalidate_validation", "read_validations"],
+                vec!["complete", "select", "report_blocker", "ask", "wait_for_answer", "read_dependency_result", "get_images", "record_evidence", "read_evidence", "current_turn", "read_task_contract", "read_turn_input"],
             ),
-            ("reviewer:task", vec!["review", "ask", "wait_for_answer", "read_dependency_result", "read_planning_result", "get_images", "read_evidence", "current_turn", "read_task_contract", "read_turn_input", "prepare_validation", "complete_validation", "invalidate_validation", "read_validations"]),
+            ("reviewer:task", vec!["review", "ask", "wait_for_answer", "read_dependency_result", "read_planning_result", "get_images", "read_evidence", "current_turn", "read_task_contract", "read_turn_input", "record_evidence"]),
         ] {
             let tools = tool_list(role);
             let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
@@ -335,7 +334,7 @@ mod role_tests {
                 vec!["review", "read_plan_context", "read_audit", "read_dependency_result", "read_planning_result", "get_images", "read_evidence", "current_turn", "read_task_contract"]
             } else if reviewer.starts_with("code-review:") {
                 // P25: the on-demand code reviewer trims read_planning_result
-                // and read_audit; the four validation tools stay.
+                // and read_audit; record_evidence stays.
                 vec!["review", "get_images", "read_dependency_result", "read_evidence", "current_turn", "read_plan_context", "read_task_contract"]
             } else {
                 vec!["review", "get_images", "read_dependency_result", "read_planning_result", "read_evidence", "current_turn", "read_plan_context", "read_task_contract", "read_audit"]
@@ -343,7 +342,7 @@ mod role_tests {
             if reviewer == "plan-reviewer" {
                 expected.push("inspect_plan_witness");
             }
-            expected.extend(["read_turn_input", "prepare_validation", "complete_validation", "invalidate_validation", "read_validations"]);
+            expected.extend(["read_turn_input", "record_evidence"]);
             assert_eq!(
                 allowed_tools(reviewer),
                 expected,
@@ -577,11 +576,6 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
         let list = scoped_tool_list(&State { role: "worker:t".into(), contract: Some(task.clone()), ..State::default() });
         assert!(list.iter().any(|entry|entry["name"]==tool));
         assert!(!list.iter().any(|entry|entry["name"]==other));
-        if kind == crate::config::WorkKind::Options {
-            for gone in ["prepare_validation","complete_validation","invalidate_validation","read_validations"] {
-                assert!(!list.iter().any(|entry|entry["name"]==gone), "{gone}");
-            }
-        }
     }
     // The completion schema forces a commit message only when the task delivers.
     task.kind = crate::config::WorkKind::Analysis;
@@ -595,7 +589,7 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     assert_eq!(contract_tool["inputSchema"]["required"], json!([]));
     assert_eq!(contract_tool["inputSchema"]["properties"]["turn"]["type"], json!("string"));
     let imaging = scoped_tool_list(&State { role: "worker:t".into(), contract: Some(task.clone()), images: true, ..State::default() });
-    for name in ["read_dependency_result","read_task_contract","get_images","read_validations"] {
+    for name in ["read_dependency_result","read_task_contract","get_images","read_evidence"] {
         let tool = imaging.iter().find(|entry|entry["name"]==name).unwrap();
         assert!(!tool["inputSchema"]["required"].as_array().unwrap().iter().any(|entry|entry=="turn"), "{name}");
     }
@@ -668,9 +662,6 @@ fn result_footer_matches_the_gateway_tool_scope() {
         }
         for tool in &tools {
             assert!(gateway.tool_names().contains(tool));
-        }
-        if role == "worker:t" && kind == crate::config::WorkKind::Options {
-            assert!(!gateway.tool_names().contains(&"prepare_validation"), "{role}");
         }
     }
     let reminder = gateway.reminder(None, "t1").unwrap();
@@ -750,10 +741,7 @@ fn auditor_tools_follow_the_plan_and_prior_audit_state() {
         "read_evidence",
         "current_turn",
         "read_turn_input",
-        "prepare_validation",
-        "complete_validation",
-        "invalidate_validation",
-        "read_validations",
+        "record_evidence",
     ] {
         assert!(no_plan.contains(&required), "{no_plan:?}");
     }

@@ -97,7 +97,7 @@ fn checked_team_plan_preserving(
     }
 }
 
-fn validate_code_review_plan(
+pub(in crate::lean) fn validate_code_review_plan(
     specs: &[TaskContract],
 ) -> std::result::Result<&[TaskContract], String> {
     for task in specs {

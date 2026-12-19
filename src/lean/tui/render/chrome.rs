@@ -13,7 +13,7 @@ pub(in crate::lean::tui) fn inset(area: Rect) -> Rect {
     ))
 }
 
-pub(super) fn brand(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) -> Option<Rect> {
+pub(super) fn brand(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) -> Option<Rect> {
     if area.is_empty() {
         return None;
     }
@@ -54,7 +54,57 @@ pub(super) fn brand(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) -> 
         let width = status.width() as u16;
         Rect::new(area.right() - width, area.y, width, 1)
     });
-    let left_width = right.map_or(area.width, |right| right.x.saturating_sub(area.x + 2));
+    let mut left_width = right.map_or(area.width, |right| right.x.saturating_sub(area.x + 2));
+    let session = theme.clean(&app.session_subject(theme.glyphs().dot));
+    let rigor = theme.chrome(app.view.rigor_label());
+    let labels_width = rigor.width() + session.width() + 2;
+    let inline_width = usize::from(left_width.saturating_sub(36));
+    let labels_area = if area.height > 2 {
+        let reserved = if app.decisions_waiting() > 0 && area.width >= 60 {
+            22
+        } else {
+            0
+        };
+        let width = labels_width.min(usize::from(area.width.saturating_sub(reserved))) as u16;
+        Some(Rect::new(
+            area.right() - reserved - width,
+            area.y + 1,
+            width,
+            1,
+        ))
+    } else if inline_width >= 18 {
+        let width = labels_width.min(inline_width) as u16;
+        let x = area.x + left_width - width;
+        left_width = left_width.saturating_sub(width + 2);
+        Some(Rect::new(x, area.y, width, 1))
+    } else {
+        None
+    };
+    if let Some(labels_area) = labels_area.filter(|area| area.width >= 5) {
+        let available = usize::from(labels_area.width - 2);
+        let rigor_width = rigor
+            .width()
+            .min(available - session.width().min(available / 2));
+        let rigor = theme.fit(&rigor, rigor_width);
+        let session = theme.fit(&session, available.saturating_sub(rigor.width()));
+        let rigor_area = Rect::new(labels_area.x, labels_area.y, rigor.width() as u16, 1);
+        let session_area = Rect::new(
+            rigor_area.right() + 2,
+            labels_area.y,
+            session.width() as u16,
+            1,
+        );
+        for (label, hit, command) in [
+            (rigor, rigor_area, Command::OpenRigorPicker),
+            (session, session_area, Command::SwitchConversation),
+        ] {
+            frame.render_widget(
+                Paragraph::new(label).style(theme.text().add_modifier(Modifier::UNDERLINED)),
+                hit,
+            );
+            app.brand_actions.push((hit, command));
+        }
+    }
     let available = usize::from(left_width.saturating_sub(12));
     // Reserve room for both identities when possible, while short names leave
     // all remaining space for the other label.
@@ -74,7 +124,15 @@ pub(super) fn brand(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) -> 
         Span::styled("antislop", theme.text()),
     ];
     if !project.is_empty() {
-        spans.push(Span::styled(format!("  {project}"), theme.text()));
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(
+            project.clone(),
+            theme.text().add_modifier(Modifier::UNDERLINED),
+        ));
+        app.brand_actions.push((
+            Rect::new(area.x + 12, area.y, project.width() as u16, 1),
+            Command::Projects,
+        ));
     }
     if branch_width > 0 {
         spans.push(Span::styled(
@@ -165,10 +223,12 @@ pub(super) fn keybar(
 }
 
 /// Keep live and historical plans in the same application shell as Canvas.
-pub(super) fn branded_area(app: &App, frame: &mut Frame, theme: &Theme) -> Rect {
+pub(super) fn branded_area(app: &mut App, frame: &mut Frame, theme: &Theme) -> Rect {
     let screen = frame.area();
     let body = inset(screen);
-    let height = if body.height >= 25 {
+    let height = if body.height >= 10 && body.width < 88 {
+        3
+    } else if body.height >= 25 {
         2
     } else {
         u16::from(body.height >= 10)

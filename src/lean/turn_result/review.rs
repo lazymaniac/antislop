@@ -187,8 +187,8 @@ fn record_finding(
             "reproduction: requires a task check",
         )?;
         require(
-            !reproduction.scenario.trim().is_empty() && !reproduction.validation.trim().is_empty(),
-            "reproduction: provide a stable scenario and its failing validation receipt",
+            !reproduction.scenario.trim().is_empty() && !reproduction.evidence.trim().is_empty(),
+            "reproduction: provide a stable scenario and the evidence id showing the failure",
         )?;
         if finding.severity == "low" {
             entry["severity"] = "medium".into();

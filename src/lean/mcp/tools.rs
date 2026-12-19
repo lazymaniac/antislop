@@ -21,13 +21,9 @@ pub(crate) fn allowed_tools(role: &str) -> Vec<&'static str> {
     if names.contains(&"current_turn")
         && !role.starts_with("planning-")
         && !matches!(role, "orchestrator" | "comment-orchestrator" | "planner")
+        && !names.contains(&"record_evidence")
     {
-        names.extend([
-            "prepare_validation",
-            "complete_validation",
-            "invalidate_validation",
-            "read_validations",
-        ]);
+        names.push("record_evidence");
     }
     names
 }
@@ -133,15 +129,8 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
     {
         names.retain(|name| {
             if task.kind == crate::config::WorkKind::Options {
-                // Options tasks work read-only and never run validation.
-                *name != "complete"
-                    && !matches!(
-                        *name,
-                        "prepare_validation"
-                            | "complete_validation"
-                            | "invalidate_validation"
-                            | "read_validations"
-                    )
+                // Options tasks work read-only: reviewers record no evidence.
+                *name != "complete" && !(reviewer && *name == "record_evidence")
             } else {
                 *name != "select"
             }
@@ -393,26 +382,6 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
             prompts::TOOL_READ_AUDIT.into(),
             json!({"audit_ref":{"type":"string"},"cursor":{"type":"string"}}),
             vec!["turn", "audit_ref"],
-        ),
-        "prepare_validation" => (
-            prompts::TOOL_PREPARE_VALIDATION.into(),
-            json!({"command":{"type":"array","minItems":1,"items":{"type":"string"},"description":prompts::VALIDATION_COMMAND_DESCRIPTION},"directory":{"type":"string","description":prompts::TOOL_PREPARE_VALIDATION_DIRECTORY},"scope":{"type":"string","description":prompts::TOOL_PREPARE_VALIDATION_SCOPE},"environment":{"type":"string","description":prompts::TOOL_PREPARE_VALIDATION_ENVIRONMENT},"kind":{"enum":["test","inspection","discovery"],"description":"Classify execution, inspection, or test enumeration. Cargo test infers its kind."},"expected_exit_code":{"type":"integer","description":"Inspection exit to assert, default 0. For example grep exit 1 asserts absence."}}),
-            vec!["turn", "command", "scope", "environment"],
-        ),
-        "complete_validation" => (
-            prompts::TOOL_COMPLETE_VALIDATION.into(),
-            json!({"validation":{"type":"string"},"exit_code":{"type":"integer"},"output":{"type":"string"},"problems":{"type":"array","items":{"type":"string"}},"limitations":{"type":"array","items":{"type":"string"}},"tests_executed":{"type":"integer","minimum":0}}),
-            vec!["turn", "validation", "exit_code", "output", "problems"],
-        ),
-        "invalidate_validation" => (
-            prompts::TOOL_INVALIDATE_VALIDATION.into(),
-            json!({"validation":{"type":"string"},"reason":{"type":"string"}}),
-            vec!["turn", "validation", "reason"],
-        ),
-        "read_validations" => (
-            prompts::TOOL_READ_VALIDATIONS.into(),
-            json!({"validation":{"type":"string","description":"Exact validation ID from the prompt or history."},"cursor":{"type":"string"}}),
-            vec!["turn"],
         ),
         "consult_planning" => (
             prompts::TOOL_CONSULT_PLANNING.into(),

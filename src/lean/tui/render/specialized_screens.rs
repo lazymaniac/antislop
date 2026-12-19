@@ -471,17 +471,16 @@ impl App {
         let body = super::chrome::inset(area);
         self.chat_area = body;
         let spacious = body.height >= 25;
-        let outcome = self
-            .view
-            .session_action_outcome()
-            .filter(|_| body.height >= 10);
+        let has_outcome = body.height >= 10 && self.view.session_action_outcome().is_some();
         let [identity, outcome_row, canvas, dock] = Layout::vertical([
-            Constraint::Length(if spacious {
+            Constraint::Length(if body.height >= 10 && body.width < 88 {
+                3
+            } else if spacious {
                 2
             } else {
                 u16::from(body.height >= 10)
             }),
-            Constraint::Length(u16::from(outcome.is_some())),
+            Constraint::Length(u16::from(has_outcome)),
             Constraint::Min(0),
             Constraint::Length(super::direction::footer_height(self, area, head, theme)),
         ])
@@ -499,7 +498,7 @@ impl App {
                 Rect::new(identity.right().saturating_sub(22), identity.y + 1, 22, 1),
             );
         }
-        if let Some((title, text, tone)) = outcome {
+        if has_outcome && let Some((title, text, tone)) = self.view.session_action_outcome() {
             let line = format!("{} · {}", title, view::clean_line(text));
             frame.render_widget(
                 Paragraph::new(theme.fit(&theme.chrome(&line), usize::from(outcome_row.width)))

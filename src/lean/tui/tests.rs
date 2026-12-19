@@ -3137,11 +3137,6 @@ fn ac_resp_app_draw_picker_visible_and_reversed_at_60x12() {
     let mut app = test_app();
     let mut picker = Picker::new(Kind::Commands);
     let items = picker.items(&app.view);
-    assert_eq!(
-        items.len(),
-        7,
-        "The command palette includes project and session navigation"
-    );
     picker.selected = items.len() - 1;
     app.picker = Some(picker);
 
@@ -3409,6 +3404,7 @@ fn the_plan_opens_from_every_panel_and_rejecting_asks_for_a_reason() {
     assert_eq!(app.input.text, "x");
 
     app.view.session_branch = Some("feature/plan-ui".into());
+    assert_eq!(app.session_subject("·"), "plan ui");
     let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let text = terminal_text(&terminal);

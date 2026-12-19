@@ -295,7 +295,6 @@ fn coordination_tool(tool: &str) -> bool {
         "ask"
             | "consult_planning"
             | "read_planning_result"
-            | "prepare_validation"
             | "revise_plan"
             | "request_replan"
             | "resume_task"
@@ -404,6 +403,13 @@ fn run_cli(
             }
         }
         if !should_retry(&prepared.native, &result, cancel) {
+            // The result is recorded, so the CLI would only keep generating
+            // a closing message. Workers and reviewers start each round on a
+            // fresh conversation, so end the process now; the provider
+            // session stays recorded for a same-round resume.
+            if result.is_ok() && !crate::lean::ORCHESTRATION_ROLES.contains(&state.role.as_str()) {
+                core.native.retire_role(state.conversation, &state.role)?;
+            }
             return result;
         }
         attempts = attempts.saturating_add(1);

@@ -2,8 +2,6 @@ use super::*;
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::prompts;
 
-const VALIDATION_REUSE: &str = prompts::VALIDATION_REUSE;
-
 pub(super) fn prepare_prompt(
     core: &Core,
     state: &TurnState<'_>,
@@ -40,31 +38,6 @@ pub(super) fn prepare_prompt(
     }
     if task_role(&state.role).is_some() && core.config_snapshot().policy.single_agent {
         context.section(prompts::EXECUTION_MODE_LABEL, prompts::SINGLE_AGENT_POLICY);
-    }
-    if crate::lean::mcp::allowed_tools(&state.role).contains(&"prepare_validation")
-        && !matches!(
-            state.role.as_str(),
-            ORCHESTRATOR | COMMENT_ORCHESTRATOR | PLANNER
-        )
-        && !state
-            .profile
-            .as_ref()
-            .is_ok_and(|profile| profile.work_kind == WorkKind::Options)
-    {
-        context.section(prompts::VALIDATION_REUSE_LABEL, VALIDATION_REUSE);
-        let index = core.store.recent_validation_summaries(state.conversation)?;
-        if !index.is_empty() {
-            context.section(
-                prompts::PRIOR_VALIDATIONS_LABEL,
-                format!(
-                    prompts::template!(PRIOR_VALIDATION_INDEX),
-                    crate::lean::prompt_context::untrusted(
-                        prompts::VALIDATION_INDEX_LABEL,
-                        &crate::lean::prompt_context::markdown(&index)
-                    )
-                ),
-            );
-        }
     }
     context.section(prompts::INBOX_LABEL, inbox_text(state));
     let mut assignment = prompt(session, inputs);
@@ -112,11 +85,10 @@ pub(super) fn prepare_prompt(
 /// Sections whose body is stable per conversation or task; a resumed session
 /// may skip them when it already received the identical rendering. Dynamic
 /// sections are excluded because identical bodies can encode different input.
-const REPEATED_IDENTITY_SECTIONS: [&str; 5] = [
+const REPEATED_IDENTITY_SECTIONS: [&str; 4] = [
     prompts::REVIEW_ONLY_LABEL,
     prompts::READ_ONLY_COORDINATION_LABEL,
     prompts::EXECUTION_MODE_LABEL,
-    prompts::VALIDATION_REUSE_LABEL,
     prompts::ALLOCATION_LABEL,
 ];
 

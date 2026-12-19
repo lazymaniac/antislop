@@ -13,14 +13,6 @@ enum Witness {
         expected: Option<usize>,
         expected_files: Option<usize>,
     },
-    TestFilter {
-        commit: String,
-        discovery: String,
-        selector: String,
-        #[serde(default)]
-        exact: bool,
-        expected: Option<usize>,
-    },
 }
 
 impl Core {
@@ -39,7 +31,6 @@ impl Core {
         )?;
         let project = self.store.conversation(conversation)?.project;
         self.measure_witness(
-            conversation,
             Path::new(&project),
             serde_json::from_value(args["witness"].clone())?,
         )
@@ -58,17 +49,12 @@ impl Core {
         witnesses
             .into_iter()
             .map(|witness| {
-                let expected = match &witness {
-                    Witness::Search { expected, .. } | Witness::TestFilter { expected, .. } => {
-                        expected
-                    }
-                };
+                let Witness::Search { expected, .. } = &witness;
                 require(
                     expected.is_some(),
                     "revision witness requires the expected match count",
                 )?;
-                let mut result =
-                    self.measure_witness(conversation, Path::new(&project), witness)?;
+                let mut result = self.measure_witness(Path::new(&project), witness)?;
                 // Review needs the exact expression, counts and commit. Large inventories stay pageable via Git.
                 result
                     .as_object_mut()
@@ -79,15 +65,8 @@ impl Core {
             .collect()
     }
 
-    fn measure_witness(
-        &self,
-        conversation: &str,
-        project: &Path,
-        witness: Witness,
-    ) -> Result<Value> {
-        let commit = match &witness {
-            Witness::Search { commit, .. } | Witness::TestFilter { commit, .. } => commit,
-        };
+    fn measure_witness(&self, project: &Path, witness: Witness) -> Result<Value> {
+        let Witness::Search { commit, .. } = &witness;
         require(
             matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit()),
             "commit: supply the full immutable Git commit id",
@@ -151,59 +130,6 @@ impl Core {
                 Ok(
                     json!({"kind":"search","commit":commit,"pattern":pattern,"paths":paths,
                     "matches":lines,"files":files.len(),"samples":samples}),
-                )
-            }
-            Witness::TestFilter {
-                discovery,
-                selector,
-                exact,
-                expected,
-                ..
-            } => {
-                require(
-                    !selector.trim().is_empty(),
-                    "selector: supply the libtest filter",
-                )?;
-                let run = self.store.validation(conversation, &discovery)?;
-                let tree = git::ok(
-                    project,
-                    &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
-                )?;
-                require(
-                    run.status == "passed"
-                        && run.tree.as_deref() == Some(&tree)
-                        && run.spec.kind == Some(store::ValidationKind::Discovery)
-                        && run.spec.command.iter().any(|arg| arg == "--list"),
-                    "discovery: use a passing --list receipt for the named commit's exact tree",
-                )?;
-                let id = run
-                    .evidence
-                    .as_deref()
-                    .ok_or_else(|| crate::invalid("discovery evidence is missing"))?;
-                let text = self
-                    .store
-                    .evidence_text(&self.store.evidence(conversation, id)?)?;
-                let (_, body) = text
-                    .split_once("\n\nObservation: ")
-                    .and_then(|(_, tail)| tail.split_once("\n\n"))
-                    .ok_or_else(|| {
-                        crate::invalid("discovery receipt has no retained raw output")
-                    })?;
-                let matches: Vec<_> = body
-                    .lines()
-                    .filter_map(|line| line.strip_suffix(": test"))
-                    .filter(|name| {
-                        if exact {
-                            *name == selector
-                        } else {
-                            name.contains(&selector)
-                        }
-                    })
-                    .collect();
-                match_count(expected, matches.len(), "selected tests")?;
-                Ok(
-                    json!({"kind":"test_filter","commit":commit,"discovery":discovery,"selector":selector,
-                    "exact":exact,"matches":matches.len(),"samples":matches.iter().take(32).collect::<Vec<_>>() }),
                 )
             }
         }

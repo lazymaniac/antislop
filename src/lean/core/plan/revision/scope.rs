@@ -546,7 +546,7 @@ mod tests {
             "severity": "medium",
             "issue": "Flaky failure",
             "where": "file.rs",
-            "reproduction": {"scenario": "repro", "validation": "v1"}
+            "reproduction": {"scenario": "repro", "evidence": "v1"}
         }]);
         let first_review = record_review(&core, &baseline[0], open_finding.clone());
 
@@ -615,7 +615,7 @@ mod tests {
             "severity": "medium",
             "issue": "Another failure",
             "where": "file.rs",
-            "reproduction": {"scenario": "repro 2", "validation": "v2"}
+            "reproduction": {"scenario": "repro 2", "evidence": "v2"}
         }]);
         let third_review = record_review(&core, &baseline2[0], another_finding);
         let mut updated_t2_v3: TaskContract =

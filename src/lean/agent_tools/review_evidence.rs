@@ -108,17 +108,17 @@ impl Core {
         if current.is_empty() && previous.is_empty() && transferred.is_empty() {
             return Ok(());
         }
-        let context = self
-            .store
-            .run_context(conversation, turn)?
-            .ok_or_else(|| crate::invalid("review evidence requires a recorded checkout"))?;
-        let root = PathBuf::from(git::ok(&context.cwd, &["rev-parse", "--show-toplevel"])?);
-        let tree = super::validations::validation_tree(&root, true)?
-            .ok_or_else(|| crate::invalid("review evidence requires a verifiable Git tree"))?;
         for criterion in transferred {
-            let validation = verdict.coverage.get(&criterion).and_then(|check| check["validation"].as_str())
-                .ok_or_else(|| crate::invalid(format!("checks.{criterion}.validation: attach the passing receipt for the transferred scenario")))?;
-            self.check_review_validation(conversation, turn, &tree, validation, "passed")?;
+            let evidence = verdict
+                .coverage
+                .get(&criterion)
+                .and_then(|check| check["evidence"].as_str())
+                .ok_or_else(|| {
+                    crate::invalid(format!(
+                        "checks.{criterion}.evidence: attach the evidence id for the transferred scenario"
+                    ))
+                })?;
+            self.authorized_evidence(conversation, evidence)?;
         }
         for (id, proof) in &current {
             require(
@@ -128,7 +128,7 @@ impl Core {
             if previous.get(id) == Some(proof) {
                 continue;
             }
-            self.check_review_validation(conversation, turn, &tree, &proof.validation, "failed")?;
+            self.authorized_evidence(conversation, &proof.evidence)?;
         }
         for (id, reproduction) in previous {
             if current.get(id) == Some(&reproduction) {
@@ -146,84 +146,23 @@ impl Core {
                 )?;
                 continue;
             }
-            let earlier = self
-                .store
-                .validation(conversation, &reproduction.validation)?;
-            let invalidated = earlier.status == "invalidated";
-            if invalidated
-                && let Some(replacement) = current.get(id)
-                && replacement.scenario == reproduction.scenario
-                && self
-                    .store
-                    .validation_is_newer(&replacement.validation, &earlier.id)?
-            {
-                continue;
-            }
             let fixed = verdict.resolution_evidence.get(id).ok_or_else(|| crate::invalid(format!(
-                "finding {id} ({}): keep the reproduction open with carry_findings using its exact ID, or provide resolution_evidence with a new passing run",
+                "finding {id} ({}): keep the reproduction open with carry_findings using its exact ID, or provide resolution_evidence with new evidence",
                 reproduction.scenario
             )))?;
             require(
                 fixed.scenario == reproduction.scenario,
                 &format!("finding {id}: rerun the same reproduction scenario"),
             )?;
-            let passing = self.check_review_validation(
-                conversation,
-                turn,
-                &tree,
-                &fixed.validation,
-                "passed",
+            require(
+                fixed.evidence != reproduction.evidence,
+                &format!(
+                    "finding {id}: resolution_evidence must cite new evidence, not the reproduction's"
+                ),
             )?;
-            let newer = self.store.validation_is_newer(&passing.id, &earlier.id)?;
-            if invalidated {
-                require(
-                    newer || passing.tree != earlier.tree,
-                    &format!(
-                        "finding {id}: invalidated reproduction requires a newer passing run (or a passing run on the changed reviewed tree) for the same scenario"
-                    ),
-                )?;
-            } else {
-                require(
-                    passing.spec.command == earlier.spec.command
-                        && passing.spec.directory == earlier.spec.directory
-                        && passing.spec.expected_exit_code == earlier.spec.expected_exit_code
-                        && (earlier.spec.kind.is_none() || passing.spec.kind == earlier.spec.kind)
-                        && (newer || passing.tree != earlier.tree),
-                    &format!(
-                        "finding {id}: require a passing run on the reviewed tree with the same command, directory and expected exit (newer than {} when on the same tree); if the original reproduction command itself is defective, call invalidate_validation on {} and supply a corrected passing run",
-                        earlier.id, earlier.id
-                    ),
-                )?;
-            }
+            self.authorized_evidence(conversation, &fixed.evidence)?;
         }
         Ok(())
-    }
-
-    fn check_review_validation(
-        &self,
-        conversation: &str,
-        turn: &str,
-        tree: &str,
-        validation: &str,
-        status: &str,
-    ) -> Result<store::ValidationRun> {
-        let run = self.store.validation(conversation, validation)?;
-        require(
-            run.status == status
-                && run.tree.as_deref() == Some(tree)
-                && run.observation.is_some()
-                && self.store.validation_available_to_turn(&run, turn)?,
-            &format!(
-                "validation {validation}: require a {status} observation on the reviewed tree, run in this turn or explicitly reused"
-            ),
-        )?;
-        let evidence = run
-            .evidence
-            .as_deref()
-            .ok_or_else(|| crate::invalid("validation evidence was not retained"))?;
-        self.store
-            .evidence_text(&self.store.evidence(conversation, evidence)?)?;
-        Ok(run)
     }
 }
 

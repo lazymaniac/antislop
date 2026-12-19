@@ -233,17 +233,27 @@ impl Core {
             .filter(|task| task.status == status::APPROVED)
             .count();
         let paused = self.store.paused(&conversation.id).unwrap_or(false);
-        let (status, status_error) =
+        let (mut status, mut status_error) =
             match self.conversation_status(&conversation.id, paused, &tasks, &active_plan) {
                 Ok(status) => (status, None),
                 Err(error) => ("failed".into(), Some(error.to_string())),
             };
+        let branch = match self.persisted_session_branch(&conversation.id) {
+            Ok(Some(branch)) => Some(branch),
+            Ok(None) => self.store.session_branch_name(&conversation.id)?,
+            Err(error) => {
+                status = "failed".into();
+                status_error.get_or_insert_with(|| error.to_string());
+                self.store.session_branch_name(&conversation.id)?
+            }
+        };
         let revision_token = self
             .conversation_revision_token(&conversation.id)
             .unwrap_or_default();
         Ok(ConversationSummary {
             id: conversation.id.clone(),
             goal: self.store.conversation_goal(&conversation.id)?,
+            branch,
             project: conversation.project.clone(),
             created_ms: conversation.created_ms,
             status,

@@ -109,6 +109,19 @@ fn extended_command_items(view: &View) -> Vec<(String, Action)> {
 fn rigor_items(view: &View) -> Vec<(String, Action)> {
     use crate::lean::tasks::Team;
     let current = view.team;
+    let contracts = if view.plan.is_some()
+        && view
+            .tasks
+            .iter()
+            .any(|task| super::super::flow_editor::is_unfinished_task(&task.status))
+    {
+        view.tasks
+            .iter()
+            .map(|task| super::super::flow_editor::contract_from_view(view, task))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let entries = [
         (Team::SmallChange, "small-change", "light ceremony"),
         (
@@ -149,6 +162,15 @@ fn rigor_items(view: &View) -> Vec<(String, Action)> {
     ];
     entries
         .into_iter()
+        .filter(|(team, _, _)| {
+            current == Some(*team)
+                || (team.misfit(&contracts).is_none()
+                    && (*team != Team::CodeReview
+                        || crate::lean::core::plan::proposal::validate_code_review_plan(
+                            &contracts,
+                        )
+                        .is_ok()))
+        })
         .map(|(team, name, desc)| {
             let mark = if current == Some(team) {
                 " (current)"
@@ -379,6 +401,7 @@ impl Picker {
             query: String::new(),
             selected: 0,
             conversations: Vec::new(),
+            current_conversation: None,
             projects: Vec::new(),
             confirm_delete: false,
             delete_target: None,
@@ -574,17 +597,7 @@ impl Picker {
                 theme.dim(),
             ));
         }
-        append_visible_items(
-            &mut lines,
-            items,
-            self.selected,
-            layout,
-            theme,
-            matches!(
-                self.kind,
-                Kind::Commands | Kind::Rigor | Kind::SlashCommands
-            ),
-        );
+        self.append_visible_items(&mut lines, items, layout, theme);
         lines.push(Line::styled(
             truncate(
                 &theme.chrome("↑/↓ move · Enter select · Esc close"),
@@ -607,6 +620,46 @@ impl Picker {
             layout.box_area.y + layout.header_rows as u16,
         ));
     }
+    fn append_visible_items(
+        &self,
+        lines: &mut Vec<Line<'static>>,
+        items: &[(String, Action)],
+        layout: PickerLayout,
+        theme: &Theme,
+    ) {
+        let chrome = matches!(
+            self.kind,
+            Kind::Commands | Kind::Rigor | Kind::SlashCommands
+        );
+        for (index, (label, action)) in items
+            .iter()
+            .enumerate()
+            .skip(layout.start)
+            .take(layout.visible_rows)
+        {
+            let label = if chrome {
+                theme.chrome(label)
+            } else {
+                label.clone()
+            };
+            let label = theme.fit(&label, layout.inner);
+            let padding = layout.inner.saturating_sub(label.width());
+            let style = if index == self.selected {
+                theme.selected()
+            } else {
+                theme.text()
+            };
+            let label_style = if self.current_conversation.as_ref() == Some(action) {
+                style.add_modifier(ratatui::style::Modifier::UNDERLINED)
+            } else {
+                style
+            };
+            lines.push(Line::from(vec![
+                ratatui::text::Span::styled(label, label_style),
+                ratatui::text::Span::styled(" ".repeat(padding), style),
+            ]));
+        }
+    }
 }
 
 fn empty_message(kind: Kind, query_empty: bool) -> &'static str {
@@ -622,37 +675,6 @@ fn empty_message(kind: Kind, query_empty: bool) -> &'static str {
         Kind::Projects => "No other projects yet: type a directory path (/…, ~/…).",
         Kind::SlashCommands => "No slash commands matching query.",
         Kind::Rigor => "No rigor levels matching query.",
-    }
-}
-
-fn append_visible_items(
-    lines: &mut Vec<Line<'static>>,
-    items: &[(String, Action)],
-    selected: usize,
-    layout: PickerLayout,
-    theme: &Theme,
-    chrome: bool,
-) {
-    for (index, (label, _)) in items
-        .iter()
-        .enumerate()
-        .skip(layout.start)
-        .take(layout.visible_rows)
-    {
-        let label = if chrome {
-            theme.chrome(label)
-        } else {
-            label.clone()
-        };
-        let label = theme.fit(&label, layout.inner);
-        let padding = layout.inner.saturating_sub(label.width());
-        let line = format!("{label}{}", " ".repeat(padding));
-        let style = if index == selected {
-            theme.selected()
-        } else {
-            theme.text()
-        };
-        lines.push(Line::styled(line, style));
     }
 }
 

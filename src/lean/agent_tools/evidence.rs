@@ -11,10 +11,6 @@ impl Core {
         args: &Value,
     ) -> Result<Value> {
         if tool == "record_evidence" {
-            require(
-                task_role(role).is_some_and(|(_, reviewer)| !reviewer),
-                "only task workers may record execution evidence",
-            )?;
             let label = required_text(args, "label")?;
             let text = required_text(args, "text")?;
             return Ok(
@@ -29,7 +25,7 @@ impl Core {
         Ok(json!({"evidence":reference,"text":text,"complete":cursor.is_none(),"cursor":cursor}))
     }
 
-    fn authorized_evidence(
+    pub(super) fn authorized_evidence(
         &self,
         conversation: &str,
         id: &str,

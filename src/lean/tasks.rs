@@ -229,7 +229,7 @@ pub struct Verdict {
 #[serde(deny_unknown_fields)]
 pub struct ScenarioEvidence {
     pub scenario: String,
-    pub validation: String,
+    pub evidence: String,
 }
 
 pub mod status {

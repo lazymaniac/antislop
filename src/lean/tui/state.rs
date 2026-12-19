@@ -133,6 +133,7 @@ pub struct App {
     /// Whether the graph inspector is shown when the terminal meets its minimum size.
     pub graph_inspector_visible: bool,
     pub chrome_keys: Vec<(Rect, KeyCode, KeyModifiers)>,
+    pub(super) brand_actions: Vec<(Rect, Command)>,
     pub(super) workbench_tabs: Vec<(Rect, WorkbenchTab)>,
     pub direction_actions: Option<(Rect, Rect)>,
     pub direction_area: Rect,
@@ -306,6 +307,7 @@ macro_rules! initial_app {
             graph_tab: 0,
             graph_inspector_visible: true,
             chrome_keys: Vec::new(),
+            brand_actions: Vec::new(),
             workbench_tabs: Vec::new(),
             direction_actions: None,
             direction_area: Rect::default(),

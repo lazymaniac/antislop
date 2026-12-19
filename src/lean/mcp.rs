@@ -10,9 +10,8 @@ pub(crate) use gateway::Gateway;
 #[cfg(test)]
 use gateway::TOOL;
 pub(crate) use gateway::{CANCELLED, Handler, ProtocolObserver, SERVER};
-pub(crate) use tools::allowed_tools;
 #[cfg(test)]
-use tools::tool_list;
+use tools::{allowed_tools, tool_list};
 pub use transport::bridge;
 
 #[cfg(test)]

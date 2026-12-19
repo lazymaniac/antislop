@@ -67,6 +67,8 @@ pub(crate) fn task_role(key: &str) -> Option<(&str, bool)> {
 pub struct ConversationSummary {
     pub id: String,
     pub goal: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     pub project: String,
     pub created_ms: i64,
     pub status: String,

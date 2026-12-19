@@ -593,6 +593,19 @@ mod tests {
         let third_branch = core.create_session_branch(&third.id, &project).unwrap();
         assert_eq!(third_branch, "feat/ui-design-specialist-3");
 
+        let summaries = core.conversations().unwrap();
+        for (conversation, branch) in [
+            (first, first_branch),
+            (second, second_branch),
+            (third, third_branch),
+        ] {
+            let summary = summaries
+                .iter()
+                .find(|row| row.id == conversation.id)
+                .unwrap();
+            assert_eq!(summary.branch.as_deref(), Some(branch.as_str()));
+        }
+
         assert!(
             crate::lean::turn_result::validate_session_branch_name("fix/login-timeout").is_ok()
         );

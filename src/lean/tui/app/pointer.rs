@@ -126,6 +126,17 @@ impl App {
                 | InputOwner::Interview
                 | InputOwner::Decision
         );
+        if (dock_uncovered || matches!(owner, InputOwner::Plan | InputOwner::History))
+            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && let Some((_, command)) = self
+                .brand_actions
+                .iter()
+                .find(|(rect, _)| rect.contains((mouse.column, mouse.row).into()))
+                .copied()
+        {
+            self.run_workflow(command);
+            return true;
+        }
         if !dock_uncovered && self.handle_modal_mouse(mouse) {
             self.workbench_dragging = false;
             return true;

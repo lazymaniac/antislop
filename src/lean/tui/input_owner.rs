@@ -39,12 +39,12 @@ pub(super) enum InputOwner {
 impl App {
     pub(super) fn input_owner(&self, kind: InputKind) -> InputOwner {
         use InputOwner::*;
-        if self.plan_history.is_some() {
-            History
-        } else if self.help.is_some() {
+        if self.help.is_some() {
             Help
         } else if self.picker.is_some() {
             Picker
+        } else if self.plan_history.is_some() {
+            History
         } else if self
             .config_editor
             .as_ref()
