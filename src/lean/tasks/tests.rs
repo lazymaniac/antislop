@@ -34,5 +34,7 @@ mod parsing_and_validation;
 mod plans_and_messages;
 #[path = "tests/requirements_and_graph.rs"]
 mod requirements_and_graph;
+#[path = "tests/task_review_obligations.rs"]
+mod task_review_obligations;
 #[path = "tests/verdicts_and_bounds.rs"]
 mod verdicts_and_bounds;
