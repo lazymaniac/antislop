@@ -41,56 +41,102 @@ impl std::error::Error for ValidationIssue {}
 
 pub type ConfigValidationIssue = ValidationIssue;
 
-/// Collect all independent semantic problems in deterministic config order.
-pub(crate) fn issues(config: &Config) -> Vec<ValidationIssue> {
-    let mut issues = Vec::new();
+/// How many entries of each section the traversal visited.  The fail-fast
+/// mode stops at the first issue, so these counts prove that later sections
+/// were not traversed when an earlier one already failed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct VisitCounts {
+    pub providers: usize,
+    pub profiles: usize,
+    pub routing: usize,
+    pub gate_routes: usize,
+}
+
+/// One shared traversal behind both the fail-fast and the full collection.
+/// `fail_fast` stops the traversal at the first recorded issue; the full
+/// mode keeps collecting every independent issue in deterministic order.
+struct Collector {
+    issues: Vec<ValidationIssue>,
+    fail_fast: bool,
+    counts: VisitCounts,
+}
+
+impl Collector {
+    fn stopped(&self) -> bool {
+        self.fail_fast && !self.issues.is_empty()
+    }
+
+    fn push(&mut self, path: Vec<String>, message: impl Into<String>) {
+        if self.stopped() {
+            return;
+        }
+        self.issues.push(ValidationIssue::new(path, message));
+    }
+}
+
+pub(crate) fn collect_with_counts(
+    config: &Config,
+    fail_fast: bool,
+) -> (Vec<ValidationIssue>, VisitCounts) {
+    let mut collector = Collector {
+        issues: Vec::new(),
+        fail_fast,
+        counts: VisitCounts::default(),
+    };
     if config.schema_version != super::SCHEMA_VERSION {
-        push(
-            &mut issues,
+        collector.push(
             vec!["schema_version".into()],
             "schema_version is unsupported; merge routing.refactoring and routing.static_analysis into routing.code_quality, merge routing.security and routing.performance into routing.security_performance, remove routing.integration, then set schema_version = 6",
         );
     }
-    if config.providers.is_empty() {
-        push(
-            &mut issues,
+    if !collector.stopped() && config.providers.is_empty() {
+        collector.push(
             vec!["providers".into()],
             "providers is empty; add a [providers.<name>] table with a binary or command",
         );
     }
-    if config.profiles.is_empty() {
-        push(
-            &mut issues,
+    if !collector.stopped() && config.profiles.is_empty() {
+        collector.push(
             vec!["profiles".into()],
             "profiles is empty; add a [profiles.<name>] table with provider and effort",
         );
     }
-    validate_providers(config, &mut issues);
-    validate_profiles(config, &mut issues);
-    validate_routing(config, &mut issues);
-    issues
+    if !collector.stopped() {
+        validate_providers(config, &mut collector);
+    }
+    if !collector.stopped() {
+        validate_profiles(config, &mut collector);
+    }
+    if !collector.stopped() {
+        validate_routing(config, &mut collector);
+    }
+    (collector.issues, collector.counts)
+}
+
+/// Collect all independent semantic problems in deterministic config order.
+pub(crate) fn issues(config: &Config) -> Vec<ValidationIssue> {
+    collect_with_counts(config, false).0
 }
 
 /// Compatibility wrapper: existing callers still receive the first error as
 /// `Error::Invalid`, while new callers can request the complete issue list.
 pub(super) fn validate(config: &Config) -> Result<()> {
-    match issues(config).into_iter().next() {
+    match collect_with_counts(config, true).0.into_iter().next() {
         Some(issue) => Err(Error::Invalid(issue.message)),
         None => Ok(()),
     }
 }
 
-fn push(issues: &mut Vec<ValidationIssue>, path: Vec<String>, message: impl Into<String>) {
-    issues.push(ValidationIssue::new(path, message));
-}
-
-fn validate_providers(config: &Config, issues: &mut Vec<ValidationIssue>) {
+fn validate_providers(config: &Config, collector: &mut Collector) {
     for (name, provider) in &config.providers {
+        if collector.stopped() {
+            return;
+        }
+        collector.counts.providers += 1;
         let key = provider_key(name);
         if let Some(cmd) = &provider.command {
             if !command_tokens_valid(cmd.0.as_slice()) {
-                push(
-                    issues,
+                collector.push(
                     vec!["providers".into(), key.clone(), "command".into()],
                     format!(
                         "providers.{name:?}: provider command tokens must be nonempty without control characters; replace the invalid command tokens"
@@ -98,17 +144,15 @@ fn validate_providers(config: &Config, issues: &mut Vec<ValidationIssue>) {
                 );
             }
         } else if !path_valid(&provider.binary) {
-            push(
-                issues,
+            collector.push(
                 vec!["providers".into(), key.clone(), "binary".into()],
                 format!(
                     "providers.{name:?}: provider binary must be a nonempty Unicode path without control characters; replace the invalid binary"
                 ),
             );
         }
-        if !provider.args.iter().all(|arg| nonempty_text(arg)) {
-            push(
-                issues,
+        if !collector.stopped() && !provider.args.iter().all(|arg| nonempty_text(arg)) {
+            collector.push(
                 vec!["providers".into(), key, "args".into()],
                 format!(
                     "providers.{name:?}: provider args must be nonempty and contain no control characters; replace the invalid args"
@@ -118,9 +162,13 @@ fn validate_providers(config: &Config, issues: &mut Vec<ValidationIssue>) {
     }
 }
 
-fn validate_profiles(config: &Config, issues: &mut Vec<ValidationIssue>) {
+fn validate_profiles(config: &Config, collector: &mut Collector) {
     for (name, profile) in &config.profiles {
-        validate_profile(config, name, profile, issues);
+        if collector.stopped() {
+            return;
+        }
+        collector.counts.profiles += 1;
+        validate_profile(config, name, profile, collector);
     }
 }
 
@@ -128,16 +176,18 @@ fn validate_profile(
     config: &Config,
     name: &str,
     profile: &super::Profile,
-    issues: &mut Vec<ValidationIssue>,
+    collector: &mut Collector,
 ) {
     if !identifier(name) {
-        push(
-            issues,
+        collector.push(
             vec!["profiles".into(), name.into()],
             format!(
                 "profiles.{name:?}: profile name is invalid; rename it using only letters, digits, underscores or hyphens"
             ),
         );
+    }
+    if collector.stopped() {
+        return;
     }
 
     if profile
@@ -145,53 +195,60 @@ fn validate_profile(
         .as_ref()
         .is_some_and(|model| !nonempty_text(model))
     {
-        push(
-            issues,
+        collector.push(
             vec!["profiles".into(), name.into(), "model".into()],
             format!(
                 "profiles.{name:?}: model must be nonempty and contain no control characters; set a valid model name or remove model"
             ),
         );
     }
+    if collector.stopped() {
+        return;
+    }
     let profile_binary_valid = profile
         .binary
         .as_ref()
         .is_none_or(|binary| path_valid(binary));
     if !profile_binary_valid {
-        push(
-            issues,
+        collector.push(
             vec!["profiles".into(), name.into(), "binary".into()],
             format!(
                 "profiles.{name:?}: binary must be a nonempty Unicode path without control characters; replace binary with a valid executable path"
             ),
         );
     }
+    if collector.stopped() {
+        return;
+    }
     let profile_command_valid = profile
         .command
         .as_ref()
         .is_none_or(|command| command_tokens_valid(command.0.as_slice()));
     if !profile_command_valid {
-        push(
-            issues,
+        collector.push(
             vec!["profiles".into(), name.into(), "command".into()],
             format!(
                 "profiles.{name:?}: command tokens must be nonempty without control characters; provide an executable followed by valid arguments"
             ),
         );
     }
+    if collector.stopped() {
+        return;
+    }
     if !profile.args.iter().all(|arg| nonempty_text(arg)) {
-        push(
-            issues,
+        collector.push(
             vec!["profiles".into(), name.into(), "args".into()],
             format!(
                 "profiles.{name:?}: args must be nonempty and contain no control characters; remove or replace invalid arguments"
             ),
         );
     }
+    if collector.stopped() {
+        return;
+    }
 
     let Some(provider) = config.providers.get(&profile.provider) else {
-        push(
-            issues,
+        collector.push(
             vec!["profiles".into(), name.into(), "provider".into()],
             format!(
                 "profiles.{name:?}.provider: profile refers to an unconfigured provider; \
@@ -240,46 +297,63 @@ fn validate_profile(
         ]
     };
     match resolve_command(provider, profile) {
-        Ok((binary, _)) if !path_valid(&binary) => push(
-            issues,
+        Ok((binary, _)) if !path_valid(&binary) => collector.push(
             selected_path,
             "resolved profile binary must be a nonempty Unicode path without control characters",
         ),
         Ok(_) => {}
-        Err(error) => push(issues, selected_path, error.to_string()),
+        Err(error) => collector.push(selected_path, error.to_string()),
     }
 }
 
-fn validate_routing(config: &Config, issues: &mut Vec<ValidationIssue>) {
+fn validate_routing(config: &Config, collector: &mut Collector) {
     require_profile(
         config,
-        issues,
+        collector,
         vec!["orchestrator".into(), "profile".into()],
         &config.orchestrator.profile,
     );
+    if collector.stopped() {
+        return;
+    }
     for (kind, route) in &config.routing {
+        if collector.stopped() {
+            return;
+        }
+        collector.counts.routing += 1;
         let kind_name = crate::lean::tasks::work_kind_name(*kind).to_owned();
         if *kind == WorkKind::Orchestration && route.executor != config.orchestrator.profile {
-            push(
-                issues,
+            collector.push(
                 vec!["routing".into(), kind_name.clone(), "executor".into()],
                 "routing.orchestration.executor must match orchestrator.profile; set both fields to the same configured profile",
             );
         }
+        if collector.stopped() {
+            return;
+        }
         require_profile(
             config,
-            issues,
+            collector,
             vec!["routing".into(), kind_name.clone(), "executor".into()],
             &route.executor,
         );
+        if collector.stopped() {
+            return;
+        }
         require_profile(
             config,
-            issues,
+            collector,
             vec!["routing".into(), kind_name, "reviewer".into()],
             &route.reviewer,
         );
     }
+    if collector.stopped() {
+        return;
+    }
     for kind in [WorkKind::Options, WorkKind::Planning] {
+        if collector.stopped() {
+            return;
+        }
         if !config.routing.contains_key(&kind) {
             let kind_name = crate::lean::tasks::work_kind_name(kind).to_owned();
             let message = if kind == WorkKind::Options {
@@ -288,13 +362,15 @@ fn validate_routing(config: &Config, issues: &mut Vec<ValidationIssue>) {
             } else {
                 "routing.planning is required: the planner drafts every plan with its executor profile"
             };
-            push(issues, vec!["routing".into(), kind_name], message);
+            collector.push(vec!["routing".into(), kind_name], message);
         }
     }
-    require_gate_routes(config, issues);
+    if !collector.stopped() {
+        require_gate_routes(config, collector);
+    }
 }
 
-fn require_gate_routes(config: &Config, issues: &mut Vec<ValidationIssue>) {
+fn require_gate_routes(config: &Config, collector: &mut Collector) {
     for kind in crate::lean::tasks::GATE_KINDS
         .into_iter()
         .chain(
@@ -306,9 +382,12 @@ fn require_gate_routes(config: &Config, issues: &mut Vec<ValidationIssue>) {
         // require a `[routing.<kind>]` table in existing user configurations.
         .filter(|kind| !crate::lean::tasks::ADVISORY_PLANNING_KINDS.contains(kind))
     {
+        if collector.stopped() {
+            return;
+        }
+        collector.counts.gate_routes += 1;
         if !config.routing.contains_key(&kind) {
-            push(
-                issues,
+            collector.push(
                 vec![
                     "routing".into(),
                     crate::lean::tasks::work_kind_name(kind).to_owned(),
@@ -322,16 +401,10 @@ fn require_gate_routes(config: &Config, issues: &mut Vec<ValidationIssue>) {
     }
 }
 
-fn require_profile(
-    config: &Config,
-    issues: &mut Vec<ValidationIssue>,
-    path: Vec<String>,
-    name: &str,
-) {
+fn require_profile(config: &Config, collector: &mut Collector, path: Vec<String>, name: &str) {
     if !config.profiles.contains_key(name) {
         let dotted = path.join(".");
-        push(
-            issues,
+        collector.push(
             path,
             format!(
                 "{dotted} refers to a missing profile; set it to a name defined in [profiles.<name>]"

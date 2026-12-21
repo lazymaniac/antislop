@@ -56,6 +56,9 @@ impl App {
             // including section-level issues which have no leaf of their own.
             return;
         };
+        // Store the exact submitted TOML so the reply is verified against
+        // this payload instead of re-emitting (and re-diagnosing) the draft.
+        editor.pending_source = Some(toml.clone());
         editor.pending = true;
         editor.status = "Applying...".into();
         let expected_revision = crate::hash(&editor.base_source);

@@ -18,7 +18,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub use model::{ConfigEditor, DiscoveryFetch, DiscoveryTarget, Field};
+pub use model::{ConfigEditor, DIAGNOSTIC_HISTORY_LIMIT, DiscoveryFetch, DiscoveryTarget, Field};
 pub use view::{
     ApplicationField, ConfigOrigin, FieldDescriptor, FieldKey, FieldView, Group, Origin, Panel,
     PanelDescriptor, Section, SectionDescriptor,
@@ -231,7 +231,7 @@ const CONFLICT_PREFIX: &str = "Conflict: ";
 /// editor API. Child config modules use this helper for rendering and draft
 /// emission; the state module reuses `source()` to apply the same rule. The
 /// prefix marks a latched diagnostic in `status`, avoiding another editor field.
-fn conflict_status(editor: &ConfigEditor) -> String {
+pub(super) fn conflict_status(editor: &ConfigEditor) -> String {
     const GUIDANCE: &str =
         "Configuration changed externally. Ctrl+R: reload and discard this draft.";
     let diagnostic = editor.status.as_str();

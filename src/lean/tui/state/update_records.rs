@@ -98,6 +98,7 @@ impl App {
         } else {
             self.config_drafts.get_mut(project)
         };
+        let had_editor = editor.is_some();
         if let Some(editor) = editor {
             let preserve = editor.preserve_on_reply;
             let external_conflict = reply
@@ -105,7 +106,8 @@ impl App {
                 .err()
                 .is_some_and(|error| is_external_config_error(error));
             editor.pending = false;
-            let status = save_config(editor, reply);
+            let submitted = editor.pending_source.take();
+            let status = save_config(editor, submitted, reply.clone());
             if preserve {
                 // The request is finished even when Escape hid the panel. Do
                 // not let a later ordinary refresh mistake this for a new
@@ -124,9 +126,30 @@ impl App {
             if status != "Saved and applied live."
                 && !status.starts_with("Applied live with warnings:")
             {
-                self.notice = Some(status);
+                // A failure belongs to the owning draft. Only the active
+                // project surfaces it globally, bare; a background failure
+                // stays on its own editor (or, with no editor, is labelled
+                // with its owner) so it never reads as the active project's.
+                if active {
+                    self.notice = Some(status);
+                }
+                // Inactive failures stay on the owning draft; the active
+                // project's notice is left untouched.
             }
+        } else if !active
+            && !had_editor
+            && let Err(error) = reply
+        {
+            self.notice = Some(format!("{}: {error}", self.config_owner_label(project)));
         }
+    }
+
+    fn config_owner_label(&self, project: &str) -> String {
+        self.projects
+            .iter()
+            .find(|owner| owner.client.state_dir() == std::path::Path::new(project))
+            .map(|owner| owner.name.clone())
+            .unwrap_or_else(|| project.to_owned())
     }
 
     fn refresh_config(
@@ -169,13 +192,20 @@ impl App {
         } else {
             self.config_drafts.get_mut(project)
         };
+        let had_editor = editor.is_some();
         if let Some(editor) = editor {
             editor.pending = false;
             editor.reload_requested = false;
             editor.preserve_on_reply = false;
             record_config_request_error(editor, error.clone());
         }
-        self.notice = Some(error);
+        if active {
+            self.notice = Some(error);
+        } else if !had_editor {
+            self.notice = Some(format!("{}: {error}", self.config_owner_label(project)));
+        }
+        // An inactive failure with an owning draft stays on that draft;
+        // the active project's notice is left untouched.
     }
 
     pub(super) fn apply_conversation(&mut self, update: Update) {
@@ -297,18 +327,17 @@ const CONFLICT_PREFIX: &str = "Conflict: ";
 
 fn latch_conflict(editor: &mut config::ConfigEditor, error: String) {
     editor.conflict = true;
-    let existing = editor.status.clone();
-    let mut status = if existing.starts_with(CONFLICT_PREFIX) {
-        existing
-    } else if existing.is_empty() {
+    // Retain the raw reason in the bounded history and recompose `status`
+    // from it, so repeated distinct conflict/reload errors cannot grow the
+    // status string without bound. The latched conflict flag (not the
+    // string) is what preserves recovery guidance after later edits.
+    editor.push_diagnostic_history(&error);
+    let history = editor.diagnostic_history_text();
+    editor.status = if history.is_empty() {
         format!("{CONFLICT_PREFIX}{error}")
     } else {
-        format!("{CONFLICT_PREFIX}{existing}")
+        format!("{CONFLICT_PREFIX}{history}")
     };
-    if !status.contains(&error) {
-        status.push_str(&format!(" | {error}"));
-    }
-    editor.status = status;
     // `source` takes its conflict branch and composes the same recovery
     // surface used by the renderer without changing any draft field.
     let _ = editor.source();
@@ -331,9 +360,10 @@ fn is_external_config_error(error: &str) -> bool {
 
 fn save_config(
     editor: &mut config::ConfigEditor,
+    submitted: Option<String>,
     reply: std::result::Result<Value, String>,
 ) -> String {
-    match reply.and_then(|value| apply_saved_config(editor, value.clone())) {
+    match reply.and_then(|value| apply_saved_config(editor, submitted, value.clone())) {
         Ok(value)
             if value["warnings"]
                 .as_array()
@@ -348,6 +378,7 @@ fn save_config(
 
 fn apply_saved_config(
     editor: &mut config::ConfigEditor,
+    submitted: Option<String>,
     value: Value,
 ) -> std::result::Result<Value, String> {
     // Parse the reply before looking at the current draft so a malformed
@@ -357,13 +388,17 @@ fn apply_saved_config(
     if saved.path != editor.path {
         return Err("Configuration reply refers to a different file".into());
     }
-    // The pending latch prevents ordinary editing while a save is in flight,
-    // so the current emitted draft is the exact requested payload. Re-emitting
-    // also covers direct update delivery in tests and embedders.
-    let requested = editor.source().ok_or_else(|| {
-        "Invalid configuration reply: cannot verify SetConfig TOML without the requested draft"
-            .to_owned()
-    })?;
+    // Verify the echo against the exact TOML stored when the save was
+    // issued; re-emitting would re-run draft validation and mutate field
+    // diagnostics. Direct update delivery in tests and embedders has no
+    // stored payload, so fall back to emitting the current draft there.
+    let requested = match submitted {
+        Some(toml) => toml,
+        None => editor.source().ok_or_else(|| {
+            "Invalid configuration reply: cannot verify SetConfig TOML without the requested draft"
+                .to_owned()
+        })?,
+    };
     if saved.base_source != requested {
         return Err(
             "Invalid configuration reply: SetConfig TOML mismatch; reply differs from the requested draft"

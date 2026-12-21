@@ -282,6 +282,76 @@ fn validation_issues_locate_missing_sections_and_routes() {
 }
 
 #[test]
+fn fail_fast_validation_stops_at_the_first_issue_and_matches_full_collection() {
+    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    // Several independent failures, in traversal order: provider binary,
+    // profile model, then a routing reviewer.
+    config
+        .providers
+        .get_mut(&ProviderKind::Codex)
+        .unwrap()
+        .binary = PathBuf::from("");
+    config
+        .providers
+        .get_mut(&ProviderKind::Claude)
+        .unwrap()
+        .binary = PathBuf::from("");
+    config.profiles.get_mut("agent").unwrap().model = Some(" \n".into());
+    config
+        .routing
+        .get_mut(&WorkKind::Research)
+        .unwrap()
+        .reviewer = "missing-reviewer".into();
+
+    let (first, counts) = crate::config::validation::collect_with_counts(&config, true);
+    assert_eq!(
+        first.len(),
+        1,
+        "fail-fast collects exactly one issue: {first:?}"
+    );
+    assert_eq!(first[0].path.len(), 3);
+    assert_eq!(first[0].path[0], "providers");
+    assert_eq!(first[0].path[2], "binary");
+    assert!(
+        first[0].message.contains("provider binary"),
+        "{}",
+        first[0].message
+    );
+    // A provider failed before the remaining providers, so no profile,
+    // routing or gate-route entry was visited.
+    assert!(counts.providers < config.providers.len(), "{counts:?}");
+    assert_eq!(counts.profiles, 0, "{counts:?}");
+    assert_eq!(counts.routing, 0, "{counts:?}");
+    assert_eq!(counts.gate_routes, 0, "{counts:?}");
+    // The compatibility wrapper returns the same first error.
+    assert_eq!(config.validate().unwrap_err().to_string(), first[0].message);
+
+    // Full collection visits everything and preserves deterministic order.
+    let (all, full_counts) = crate::config::validation::collect_with_counts(&config, false);
+    assert!(all.len() >= 4, "{all:?}");
+    assert_eq!(all[0], first[0]);
+    assert_eq!(full_counts.providers, config.providers.len());
+    assert_eq!(full_counts.profiles, config.profiles.len());
+    assert_eq!(full_counts.routing, config.routing.len());
+    assert!(full_counts.gate_routes > 0);
+    assert_eq!(all, config.validation_issues());
+}
+
+#[test]
+fn fail_fast_validation_skips_later_sections_for_a_schema_failure() {
+    let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    config.schema_version = 5;
+    config.providers.clear();
+    let (first, counts) = crate::config::validation::collect_with_counts(&config, true);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].path, vec!["schema_version"]);
+    assert_eq!(counts, crate::config::validation::VisitCounts::default());
+    let all = config.validation_issues();
+    assert_eq!(all[0], first[0]);
+    assert!(all.len() > 1);
+}
+
+#[test]
 fn routing_assigns_a_shared_profile_to_different_work_kinds_and_roles() {
     let mut config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
     let mut shared = config.profiles["agent"].clone();

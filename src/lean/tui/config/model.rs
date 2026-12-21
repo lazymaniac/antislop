@@ -1,5 +1,10 @@
 use super::*;
 
+/// Maximum distinct raw diagnostics retained per draft. Rendering and
+/// reload/conflict failures keep the current reason actionable without
+/// accumulating one unbounded string per distinct error.
+pub const DIAGNOSTIC_HISTORY_LIMIT: usize = 4;
+
 #[derive(Debug)]
 pub struct Field {
     pub path: Vec<String>,
@@ -25,6 +30,15 @@ pub struct ConfigEditor {
     /// reply replace the unsaved fields. The reply still clears `pending`.
     pub(in crate::lean::tui) preserve_on_reply: bool,
     pub base_source: String,
+    /// The exact TOML submitted for the in-flight save, stored when the save
+    /// is issued so the reply can be verified against it without
+    /// re-emitting (or mutating diagnostics on) the draft.
+    pub(in crate::lean::tui) pending_source: Option<String>,
+    /// Bounded history of distinct raw diagnostics (render, reload and
+    /// conflict failures). `status` carries only the current reason or a
+    /// bounded join of this history; older distinct errors never grow it
+    /// without bound.
+    pub(in crate::lean::tui) diagnostic_history: std::collections::VecDeque<String>,
     pub(in crate::lean::tui) baseline: BTreeMap<Vec<String>, String>,
     /// Structured draft diagnostics. Field errors remain available for the
     /// existing renderer and for callers which only need a leaf diagnostic.
@@ -235,6 +249,8 @@ impl ConfigEditor {
             reload_requested: false,
             preserve_on_reply: false,
             base_source: source.into(),
+            pending_source: None,
+            diagnostic_history: std::collections::VecDeque::new(),
             baseline: BTreeMap::new(),
             issues: vec![],
             section_errors: BTreeMap::new(),
@@ -388,8 +404,32 @@ impl ConfigEditor {
         self.conflict = false;
         self.reload_requested = false;
         self.preserve_on_reply = false;
+        self.pending_source = None;
+        self.diagnostic_history.clear();
         self.issues.clear();
         self.section_errors.clear();
+    }
+
+    /// Retain one distinct raw diagnostic in the bounded history. The
+    /// current `status` is recomposed from the history by the caller, so
+    /// repeatedly supplying distinct errors cannot grow it without bound.
+    pub(in crate::lean::tui) fn push_diagnostic_history(&mut self, message: &str) {
+        if message.is_empty() || self.diagnostic_history.iter().any(|entry| entry == message) {
+            return;
+        }
+        self.diagnostic_history.push_back(message.to_owned());
+        while self.diagnostic_history.len() > DIAGNOSTIC_HISTORY_LIMIT {
+            self.diagnostic_history.pop_front();
+        }
+    }
+
+    /// Bounded join of the retained diagnostics, oldest first.
+    pub(in crate::lean::tui) fn diagnostic_history_text(&self) -> String {
+        self.diagnostic_history
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" | ")
     }
 
     fn clear_validation(&mut self) {
@@ -445,7 +485,7 @@ impl ConfigEditor {
                 // A leaf parse error is more precise than a secondary serde
                 // error caused by the neutral validation placeholder.
                 if self.issues.is_empty() {
-                    self.record_issue(issue);
+                    self.record_issues(vec![issue]);
                 }
             }
         }
@@ -500,78 +540,109 @@ impl ConfigEditor {
     }
 
     fn record_issues(&mut self, issues: Vec<crate::config::ValidationIssue>) {
-        for issue in issues {
-            self.record_issue(issue);
-        }
-    }
-
-    fn record_issue(&mut self, issue: crate::config::ValidationIssue) {
-        if self.issues.contains(&issue) {
-            return;
-        }
-        let path = issue.path.clone();
-        let message = issue.message.clone();
-        let exact = self.fields.iter().position(|field| field.path == path);
-        self.issues.push(issue);
-        if let Some(index) = exact {
-            // Several semantic checks can legitimately reject the same leaf
-            // (for example an orchestration mismatch and a missing profile).
-            // Keep every raw message instead of silently dropping all but the
-            // first one from the field-oriented error surface.
-            append_diagnostic(
-                self.fields[index].error.get_or_insert_with(String::new),
-                &message,
-            );
-            return;
-        }
-        if !path.is_empty() {
-            append_diagnostic(
-                self.section_errors.entry(path.clone()).or_default(),
-                &message,
-            );
-        }
-        // Keep a leaf-level diagnostic for structural issues as well. The
-        // structured path remains authoritative for focusing and rendering;
-        // the proxy simply makes the existing field-error surface useful.
-        if let Some(index) = self.proxy_field_index(&path) {
-            append_diagnostic(
-                self.fields[index].error.get_or_insert_with(String::new),
-                &message,
-            );
-        }
-    }
-
-    fn proxy_field_index(&self, path: &[String]) -> Option<usize> {
-        let in_section = |field: &Field| {
-            path.first()
-                .is_some_and(|section| field.path.first() == Some(section))
-        };
-        let in_entry = |field: &Field| {
-            path.len() > 1 && field.path.len() >= path.len() && field.path.starts_with(path)
-        };
-        self.fields
+        // Build the field/section/entry index once for the whole
+        // validation pass; per-issue rescans would make diagnostics
+        // quadratic on large drafts. Duplicates are tracked once, in a set,
+        // while distinct issues on the same field are all retained.
+        let index = FieldIndex::build(&self.fields);
+        let mut seen: std::collections::HashSet<(Vec<String>, String)> = self
+            .issues
             .iter()
-            .position(in_entry)
-            .or_else(|| self.fields.iter().position(in_section))
+            .map(|issue| (issue.path.clone(), issue.message.clone()))
+            .collect();
+        for issue in issues {
+            if !seen.insert((issue.path.clone(), issue.message.clone())) {
+                continue;
+            }
+            let path = issue.path.clone();
+            let message = issue.message.clone();
+            self.issues.push(issue);
+            if let Some(field) = index.exact(&path) {
+                // Several semantic checks can legitimately reject the same
+                // leaf (for example an orchestration mismatch and a missing
+                // profile). Keep every raw message instead of silently
+                // dropping all but the first one from the field-oriented
+                // error surface.
+                append_diagnostic(
+                    self.fields[field].error.get_or_insert_with(String::new),
+                    &message,
+                );
+                continue;
+            }
+            if !path.is_empty() {
+                append_diagnostic(
+                    self.section_errors.entry(path.clone()).or_default(),
+                    &message,
+                );
+            }
+            // Keep a leaf-level diagnostic for structural issues as well.
+            // The structured path remains authoritative for focusing and
+            // rendering; the proxy simply makes the existing field-error
+            // surface useful.
+            if let Some(field) = index.proxy(&path) {
+                append_diagnostic(
+                    self.fields[field].error.get_or_insert_with(String::new),
+                    &message,
+                );
+            }
+        }
     }
 
     fn focus_first_issue(&mut self) {
         let Some(issue) = self.issues.first().cloned() else {
             return;
         };
-        if let Some(index) = self
-            .fields
-            .iter()
-            .position(|field| field.path == issue.path)
-            .or_else(|| self.proxy_field_index(&issue.path))
+        let index = FieldIndex::build(&self.fields);
+        if let Some(field) = index
+            .exact(&issue.path)
+            .or_else(|| index.proxy(&issue.path))
         {
-            self.selected = index;
+            self.selected = field;
             self.selected_section = None;
             return;
         }
         if let Some(section) = issue.path.first() {
             // The proxy lookup already considered every field in this card.
             self.focus_empty_card(section.clone());
+        }
+    }
+}
+
+/// One-pass index over draft fields: exact leaf paths and the first field
+/// under each path prefix (entry or section). Built once per validation so
+/// issue association does not rescan the field list for every issue.
+struct FieldIndex {
+    exact: std::collections::HashMap<Vec<String>, usize>,
+    prefix: std::collections::HashMap<Vec<String>, usize>,
+}
+
+impl FieldIndex {
+    fn build(fields: &[Field]) -> Self {
+        let mut exact = std::collections::HashMap::new();
+        let mut prefix = std::collections::HashMap::new();
+        for (position, field) in fields.iter().enumerate() {
+            exact.entry(field.path.clone()).or_insert(position);
+            for length in 1..=field.path.len() {
+                prefix
+                    .entry(field.path[..length].to_vec())
+                    .or_insert(position);
+            }
+        }
+        Self { exact, prefix }
+    }
+
+    fn exact(&self, path: &[String]) -> Option<usize> {
+        self.exact.get(path).copied()
+    }
+
+    /// First field at or under `path` for entry paths, else first field in
+    /// the section; mirrors the previous per-issue proxy scan.
+    fn proxy(&self, path: &[String]) -> Option<usize> {
+        if path.len() > 1 {
+            self.prefix.get(path).copied()
+        } else {
+            path.first()
+                .and_then(|section| self.prefix.get(std::slice::from_ref(section)).copied())
         }
     }
 }

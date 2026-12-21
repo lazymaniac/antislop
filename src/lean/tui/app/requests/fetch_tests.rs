@@ -678,3 +678,84 @@ fn apply_model_candidates_routes_to_background_project_draft() {
     );
     assert!(app.config_editor.as_ref().unwrap().discovery.is_none());
 }
+
+fn config_editor_for_test() -> crate::lean::tui::config::ConfigEditor {
+    crate::lean::tui::config::ConfigEditor::new(
+        include_str!("../../../../../examples/antislop.toml"),
+        "antislop.toml".into(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn inactive_config_failures_stay_on_the_owning_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
+    let mut background = config_editor_for_test();
+    let index = background
+        .fields
+        .iter()
+        .position(|field| field.path == ["policy", "local_commits"])
+        .unwrap();
+    background.fields[index].input = InputBuffer::with_text("false");
+    let background_inputs = background.inputs();
+    let background_key = "background-project".to_owned();
+    app.config_drafts.insert(background_key.clone(), background);
+    app.config_editor = Some(config_editor_for_test());
+    app.notice = Some("active notice".into());
+
+    // Load failure for the inactive project: raw reason on its own draft,
+    // active notice and active draft untouched.
+    app.apply_update(Update::Config {
+        project: background_key.clone(),
+        save: false,
+        reply: Err("background load exploded".into()),
+    });
+    let background = &app.config_drafts[&background_key];
+    assert_eq!(background.status, "background load exploded");
+    assert_eq!(background.inputs(), background_inputs, "draft preserved");
+    assert_eq!(app.notice.as_deref(), Some("active notice"));
+    assert_eq!(app.config_editor.as_ref().unwrap().status, "");
+
+    // Save failure for the inactive project likewise stays on its draft.
+    app.apply_update(Update::Config {
+        project: background_key.clone(),
+        save: true,
+        reply: Err("background save exploded".into()),
+    });
+    assert_eq!(
+        app.config_drafts[&background_key].status,
+        "background save exploded"
+    );
+    assert_eq!(app.notice.as_deref(), Some("active notice"));
+
+    // An active failure still surfaces globally, bare.
+    let active = app.client.state_dir().to_string_lossy().into_owned();
+    app.apply_update(Update::Config {
+        project: active,
+        save: false,
+        reply: Err("active load exploded".into()),
+    });
+    assert_eq!(app.notice.as_deref(), Some("active load exploded"));
+    assert_eq!(
+        app.config_editor.as_ref().unwrap().status,
+        "active load exploded"
+    );
+}
+
+#[test]
+fn inactive_config_failure_without_a_draft_is_labelled_with_its_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
+    app.config_editor = Some(config_editor_for_test());
+    app.apply_update(Update::Config {
+        project: "background-project".into(),
+        save: false,
+        reply: Err("orphan load exploded".into()),
+    });
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("background-project: orphan load exploded")
+    );
+    assert_eq!(app.config_editor.as_ref().unwrap().status, "");
+}
