@@ -22,6 +22,7 @@ impl Store {
         let mut result = self.round_record_or_current(task, round)?;
         self.hydrate_round_fields(&mut result, references)?;
         self.attach_round_execution(task, round, references, &mut result)?;
+        self.attach_obligations(task, round, &mut result)?;
         Ok(result)
     }
 
@@ -107,6 +108,52 @@ impl Store {
             result["messages"] = self.load_round_messages(task, round)?.into();
         }
         Ok(())
+    }
+
+    /// Attach the obligation/selected-risk projection for the round's
+    /// saved spec and retained input generation, alongside `checks` and
+    /// `verdict`. Pinned rounds use the generation's retained selection
+    /// and legacy rounds the shipped defaults for the saved spec; a
+    /// missing required pin or corrupt metadata is an error. Rounds
+    /// whose record carries no parseable contract (unavailable history)
+    /// keep no projection.
+    fn attach_obligations(&self, task: &str, round: u32, result: &mut Value) -> Result<()> {
+        let Ok(contract) =
+            serde_json::from_value::<crate::lean::tasks::TaskContract>(result["spec"].clone())
+        else {
+            return Ok(());
+        };
+        let generation = self.round_input_generation(task, round, result)?;
+        result["obligations"] = self.obligation_projection(task, generation, &contract)?;
+        Ok(())
+    }
+
+    fn round_input_generation(&self, task: &str, round: u32, result: &Value) -> Result<i64> {
+        if let Some(generation) = result["input_generation"].as_i64() {
+            return Ok(generation);
+        }
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT DISTINCT i.generation FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs i ON i.turn_id=t.id WHERE s.task_id=?1 AND s.round=?2 AND t.role='reviewer:'||?1 ORDER BY i.generation",
+        )?;
+        let generations: Vec<i64> = statement
+            .query_map(params![task, round], |row| row.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        match generations.as_slice() {
+            [generation] => Ok(*generation),
+            [] => {
+                let current = self.task_by_id(task)?;
+                match current {
+                    Some(current) if current.round == round => Ok(current.input_generation),
+                    _ => Err(Error::Invalid(format!(
+                        "round {round} of task {task} has no recorded input generation for its obligation projection"
+                    ))),
+                }
+            }
+            _ => Err(Error::Invalid(format!(
+                "round {round} of task {task} spans multiple input generations {generations:?}; its obligation projection is ambiguous"
+            ))),
+        }
     }
 
     fn load_round_messages(&self, task: &str, round: u32) -> Result<Vec<Value>> {

@@ -436,6 +436,253 @@ mod round_tests {
             receipt["mail"]
         );
     }
+
+    #[test]
+    fn historical_checks_use_retained_catalog() {
+        use crate::lean::store::ReviewRiskSelection;
+        let sel = |id: &str, text: &str| ReviewRiskSelection::new(id, text);
+        let spec = |id: &str, goal: &str, criteria: &str| {
+            serde_json::json!({
+                "id": id, "title": id,
+                "acceptance_criteria": [{"id": "C1", "text": criteria}],
+                "goal": goal, "change_kind": "none", "kind": "analysis"
+            })
+        };
+        let verdict = |ids: &[&str]| {
+            let mut coverage = serde_json::Map::new();
+            for id in ids {
+                coverage.insert(
+                    (*id).into(),
+                    serde_json::json!({"status": "ok", "note": format!("checked {id}")}),
+                );
+            }
+            serde_json::json!({"approved": true, "round": 1, "result": "result", "coverage": coverage, "findings": []})
+        };
+        let obligation_ids = |value: &Value| -> Vec<String> {
+            value["obligations"]
+                .as_array()
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .map(|entry| entry["id"].as_str().unwrap_or_default().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core.db");
+        let store = Store::open(&path).unwrap();
+        let conversation = store.create_conversation("project").unwrap();
+
+        // Review A: pinned custom/edited risks for generation 0.
+        let mut task = store
+            .add_plan(&conversation.id, &[spec("a-task", "A goal", "A criteria")])
+            .unwrap()
+            .remove(0);
+        let a_risks = vec![
+            sel("R900", "Original A risk. How to check: inspect A"),
+            sel("R901", "Second A risk. How to check: read A"),
+        ];
+        store
+            .get_or_pin_review_risks(&task.id, 0, 0, &a_risks)
+            .unwrap();
+        task.round = 1;
+        task.status = "approved".into();
+        task.report = Some("A report".into());
+        task.base = Some("base-a".into());
+        task.result = Some("result-a".into());
+        task.verdict = Some(verdict(&["goal", "C1", "R900", "R901"]));
+        store.update_task(&task).unwrap();
+        store
+            .set_check(&task.id, 1, "R900", "settled", Some("ok"), "A evidence")
+            .unwrap();
+        store
+            .set_check(
+                &task.id,
+                1,
+                "C1",
+                "settled",
+                Some("ok"),
+                "A criteria evidence",
+            )
+            .unwrap();
+
+        // Generation 1 with Config B risks and a new saved spec.
+        store
+            .db()
+            .execute(
+                "UPDATE task_inputs SET generation=1 WHERE task_id=?1",
+                [&task.id],
+            )
+            .unwrap();
+        store
+            .get_or_pin_review_risks(
+                &task.id,
+                1,
+                1,
+                &[sel("R999", "Config B risk. How to check: inspect B")],
+            )
+            .unwrap();
+        task.input_generation = 1;
+        task.spec = spec("a-task", "B goal", "B criteria");
+        task.round = 2;
+        task.report = Some("B report".into());
+        task.verdict = Some(verdict(&["goal", "C1", "R999"]));
+        store.update_task(&task).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+
+        // Old round keeps A ids, exact text, saved goal/criteria, notes and counts.
+        let old = store.task_round(&task.id, 1).unwrap();
+        assert_eq!(old["spec"]["goal"], "A goal");
+        assert_eq!(old["spec"]["acceptance_criteria"][0]["text"], "A criteria");
+        assert_eq!(obligation_ids(&old), ["goal", "C1", "R900", "R901"]);
+        assert_eq!(
+            old["obligations"][2]["text"],
+            "Original A risk. How to check: inspect A"
+        );
+        assert_eq!(
+            old["obligations"][3]["text"],
+            "Second A risk. How to check: read A"
+        );
+        assert_eq!(old["checks"].as_array().unwrap().len(), 2);
+        assert_eq!(old["verdict"]["coverage"]["R900"]["note"], "checked R900");
+        // Current round uses the generation-1 pin.
+        let current = store.task_round(&task.id, 2).unwrap();
+        assert_eq!(current["spec"]["goal"], "B goal");
+        assert_eq!(obligation_ids(&current), ["goal", "C1", "R999"]);
+        assert_eq!(
+            current["obligations"][2]["text"],
+            "Config B risk. How to check: inspect B"
+        );
+
+        // Explicit empty pin remains only goal and criteria.
+        let mut empty = store
+            .add_plan(
+                &conversation.id,
+                &[spec("empty-task", "Empty goal", "Empty criteria")],
+            )
+            .unwrap()
+            .remove(0);
+        store.get_or_pin_review_risks(&empty.id, 0, 0, &[]).unwrap();
+        empty.round = 1;
+        empty.status = "approved".into();
+        empty.verdict = Some(verdict(&["goal", "C1"]));
+        store.update_task(&empty).unwrap();
+        assert_eq!(
+            obligation_ids(&store.task_round(&empty.id, 1).unwrap()),
+            ["goal", "C1"]
+        );
+
+        // Genuine legacy review: shipped defaults for the saved spec.
+        let mut legacy = store
+            .add_plan(
+                &conversation.id,
+                &[spec("legacy-task", "Legacy goal", "Legacy criteria")],
+            )
+            .unwrap()
+            .remove(0);
+        let legacy_turn = store
+            .start_turn(
+                &conversation.id,
+                &format!("reviewer:{}", legacy.id),
+                "fixture",
+                0,
+                Some(&legacy.plan_id),
+            )
+            .unwrap();
+        store
+            .finish_turn(&legacy_turn.id, TurnStatus::Done, None)
+            .unwrap();
+        legacy.round = 1;
+        legacy.status = "approved".into();
+        legacy.verdict = Some(verdict(&["goal", "C1"]));
+        store.update_task(&legacy).unwrap();
+        let legacy_round = store.task_round(&legacy.id, 1).unwrap();
+        let contract: crate::lean::tasks::TaskContract =
+            serde_json::from_value(legacy_round["spec"].clone()).unwrap();
+        assert_eq!(
+            obligation_ids(&legacy_round),
+            crate::lean::tasks::obligations(&contract)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        );
+        assert!(!obligation_ids(&legacy_round).contains(&"R900".to_owned()));
+
+        // Unavailable history stays unavailable, with no projection.
+        let unavailable = store
+            .add_plan(
+                &conversation.id,
+                &[spec("unavailable-task", "U goal", "U criteria")],
+            )
+            .unwrap()
+            .remove(0);
+        store
+            .db()
+            .execute("UPDATE tasks SET round=5 WHERE id=?1", [&unavailable.id])
+            .unwrap();
+        let _turn = store
+            .start_turn(
+                &conversation.id,
+                &format!("worker:{}", unavailable.id),
+                "fixture",
+                0,
+                Some(&unavailable.plan_id),
+            )
+            .unwrap();
+        store
+            .db()
+            .execute("UPDATE tasks SET round=1 WHERE id=?1", [&unavailable.id])
+            .unwrap();
+        let unavailable_round = store.task_round(&unavailable.id, 5).unwrap();
+        assert_eq!(unavailable_round["history_unavailable"], true);
+        assert!(unavailable_round.get("obligations").is_none());
+
+        // Deleting a marked generation's pin payload surfaces failure,
+        // never default or Config B text.
+        let mut marked = store
+            .add_plan(
+                &conversation.id,
+                &[spec("marked-task", "Marked goal", "Marked criteria")],
+            )
+            .unwrap()
+            .remove(0);
+        store
+            .get_or_pin_review_risks(
+                &marked.id,
+                0,
+                0,
+                &[sel("R900", "Marked A risk. How to check: inspect")],
+            )
+            .unwrap();
+        let _marked_turn = store
+            .start_review_turn_marked(
+                &conversation.id,
+                &marked.id,
+                "fixture",
+                0,
+                Some(&marked.plan_id),
+                0,
+            )
+            .unwrap();
+        marked.round = 1;
+        marked.status = "approved".into();
+        marked.verdict = Some(verdict(&["goal", "C1", "R900"]));
+        store.update_task(&marked).unwrap();
+        assert_eq!(
+            obligation_ids(&store.task_round(&marked.id, 1).unwrap()),
+            ["goal", "C1", "R900"]
+        );
+        store
+            .db()
+            .execute(
+                "DELETE FROM task_review_risks WHERE task_id=?1 AND generation=0",
+                [&marked.id],
+            )
+            .unwrap();
+        assert!(store.task_round(&marked.id, 1).is_err());
+    }
 }
 
 #[cfg(test)]

@@ -111,25 +111,87 @@ fn reviewer_task(extra: Value) -> Value {
 
 #[test]
 fn checks_show_live_progress_before_any_verdict() {
-    let task = reviewer_task(serde_json::json!({"checks": [
+    let task = reviewer_task(serde_json::json!({
+        "obligations": [
+            {"id": "goal", "text": "The goal is met: g"},
+            {"id": "C1", "text": "The task goal is verified"},
+            {"id": "R900", "text": "Custom edited risk. How to check: inspect the edit"},
+            {"id": "R901", "text": "Another pinned risk. How to check: read the source"}
+        ],
+        "checks": [
         {"id": "goal", "state": "settled", "status": "ok", "note": "a.rs:3"},
         {"id": "C1", "state": "checking", "status": null, "note": ""},
+        {"id": "R900", "state": "checking", "status": null, "note": ""},
     ]}));
     let rows = check_rows(&task);
+    // Daemon-provided projection, in order, with exact rendered text;
+    // shipped-default risks that were removed from the pin are absent.
+    assert_eq!(
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        ["goal", "C1", "R900", "R901"]
+    );
+    assert_eq!(
+        rows[2].text,
+        "Custom edited risk. How to check: inspect the edit"
+    );
+    assert_eq!(
+        rows[3].text,
+        "Another pinned risk. How to check: read the source"
+    );
     assert_eq!(rows[0].state, "settled");
     assert_eq!(rows[0].note.as_deref(), Some("a.rs:3"));
     assert_eq!(rows[1].state, "checking");
-    assert_eq!(rows[2].state, "pending");
+    assert_eq!(rows[2].state, "checking");
+    assert_eq!(rows[3].state, "pending");
 }
 
 #[test]
 fn checks_fall_back_to_the_verdict_and_flag_what_it_skipped() {
-    let task = reviewer_task(serde_json::json!({"verdict": {"coverage": {
-            "goal": {"status": "issue", "note": "broken"}}}}));
+    let task = reviewer_task(serde_json::json!({
+    "obligations": [
+        {"id": "goal", "text": "The goal is met: g"},
+        {"id": "C1", "text": "The task goal is verified"},
+        {"id": "R900", "text": "Custom edited risk. How to check: inspect the edit"},
+        {"id": "R901", "text": "Another pinned risk. How to check: read the source"}
+    ],
+    "verdict": {"coverage": {
+        "goal": {"status": "issue", "note": "broken"},
+        "R900": {"status": "ok", "note": "checked"}
+    }}}));
     let rows = check_rows(&task);
     assert_eq!(rows[0].status.as_deref(), Some("issue"));
     assert_eq!(rows[0].note.as_deref(), Some("broken"));
     assert_eq!(rows[1].state, "unaccounted");
+    assert_eq!(rows[2].state, "settled");
+    assert_eq!(rows[2].status.as_deref(), Some("ok"));
+    assert_eq!(rows[2].note.as_deref(), Some("checked"));
+    assert_eq!(
+        rows[2].text,
+        "Custom edited risk. How to check: inspect the edit"
+    );
+    assert_eq!(rows[3].state, "unaccounted");
+    // Removed shipped defaults are not rebuilt from local defaults.
+    assert!(
+        rows.iter()
+            .all(|row| row.id == "goal" || row.id == "C1" || row.id.starts_with("R9")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn checks_with_explicit_empty_pinned_risks_show_only_goal_and_criteria() {
+    let task = reviewer_task(serde_json::json!({
+        "obligations": [
+            {"id": "goal", "text": "The goal is met: g"},
+            {"id": "C1", "text": "The task goal is verified"}
+        ]
+    }));
+    let rows = check_rows(&task);
+    assert_eq!(
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        ["goal", "C1"]
+    );
+    assert!(rows.iter().all(|row| row.state == "pending"));
 }
 
 use ratatui::Terminal;

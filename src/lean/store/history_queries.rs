@@ -143,6 +143,7 @@ impl Store {
                 .transpose()?,
             freshness_token: None,
             checks: None,
+            obligations: None,
         })
     }
 

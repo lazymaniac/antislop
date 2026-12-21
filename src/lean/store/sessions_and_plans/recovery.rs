@@ -190,6 +190,7 @@ fn proposed_task(plan_id: &str, spec: &Value) -> Task {
         feedback: None,
         freshness_token: None,
         checks: None,
+        obligations: None,
     }
 }
 

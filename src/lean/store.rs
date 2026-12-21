@@ -260,6 +260,11 @@ pub struct Task {
     /// read for a frontend, never stored on the task row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<Value>,
+    /// Ordered obligation/selected-risk projection (`id`, `text`) for the
+    /// task's input generation, alongside `checks` and `verdict`. Filled
+    /// when a task is read for a frontend, never stored on the task row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obligations: Option<Value>,
 }
 
 impl Task {

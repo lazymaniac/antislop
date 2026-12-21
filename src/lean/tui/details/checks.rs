@@ -26,7 +26,34 @@ pub fn check_rows(stored: &Value) -> Vec<CheckRow> {
         &spec.goal,
         spec.summary.as_deref(),
     );
-    obligations(&spec)
+    // Render from the daemon-provided projection when present, in its
+    // order and with its exact rendered text (pinned/legacy/unreviewed
+    // selection already resolved server-side). Only a response with no
+    // projection at all (old-format fixtures) falls back to the local
+    // shipped-default composition; a present but malformed projection
+    // shows nothing rather than rebuilding against local defaults.
+    let projected: Option<Vec<(String, String)>> = match stored.get("obligations") {
+        Some(entries) => match entries.as_array() {
+            Some(entries) => {
+                let mut pairs = Vec::with_capacity(entries.len());
+                for entry in entries {
+                    match (entry["id"].as_str(), entry["text"].as_str()) {
+                        (Some(id), Some(text)) => pairs.push((id.to_owned(), text.to_owned())),
+                        _ => return Vec::new(),
+                    }
+                }
+                Some(pairs)
+            }
+            None => return Vec::new(),
+        },
+        None => None,
+    };
+    let pairs = match projected {
+        Some(pairs) if !pairs.is_empty() => pairs,
+        Some(_) => return Vec::new(),
+        None => obligations(&spec),
+    };
+    pairs
         .into_iter()
         .map(|(id, text)| {
             let text = if id == crate::lean::tasks::GOAL_CHECK {

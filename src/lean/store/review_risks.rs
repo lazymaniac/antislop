@@ -529,6 +529,40 @@ impl Store {
         binding_from_db(&db, &task, generation)
     }
 
+    /// Ordered obligation/selected-risk projection for one generation of
+    /// `task`, composed with `obligations_for` against the supplied (saved)
+    /// contract. Pinned generations use the retained selection exactly;
+    /// genuine legacy and genuinely unreviewed generations use the
+    /// shipped-default preview selection for the saved contract. A missing
+    /// required pin or corrupt binding metadata is an error, never a
+    /// rebuild against the default or the active project configuration.
+    /// Returns a JSON array of `{id, text}` in obligation order.
+    pub fn obligation_projection(
+        &self,
+        task: &str,
+        generation: i64,
+        contract: &crate::lean::tasks::TaskContract,
+    ) -> Result<Value> {
+        let selected: Vec<(String, String)> = match self.review_risk_binding(task, generation)? {
+            ReviewRiskBinding::Pinned(risks) => {
+                risks.into_iter().map(|risk| (risk.id, risk.text)).collect()
+            }
+            // Legacy derivations and the unreviewed preview both use the
+            // named shipped-default selection, computed from the saved
+            // contract so goal/criteria and light-gate filtering match
+            // the round being inspected.
+            ReviewRiskBinding::Legacy(_) | ReviewRiskBinding::Unreviewed => {
+                crate::lean::risks::default_for_task(contract)
+            }
+        };
+        Ok(serde_json::to_value(
+            crate::lean::tasks::obligations_for(contract, selected)
+                .into_iter()
+                .map(|(id, text)| serde_json::json!({"id": id, "text": text}))
+                .collect::<Vec<_>>(),
+        )?)
+    }
+
     /// Shared marked-turn registration: guards the expected generation,
     /// resolves or requires the pin, then writes `turns`, `turn_inputs` /
     /// `turn_scopes` and the turn binding marker in this transaction.
