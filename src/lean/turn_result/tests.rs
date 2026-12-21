@@ -231,6 +231,62 @@ mod tests {
     }
 
     #[test]
+    fn reviewer_admission_requires_the_scoped_h_checks_and_links_issues() {
+        let spec = task();
+        let obligations = crate::lean::tasks::task_review_obligations(&spec, "reviewer:local").unwrap();
+        let checks: serde_json::Map<String, serde_json::Value> = obligations
+            .iter()
+            .map(|(id, _)| (id.clone(), json!({"status": "ok", "note": format!("inspected {id}")})))
+            .collect();
+        let clean = task_tool_result("review", &json!({"report": "Reviewed", "checks": checks.clone(), "findings": []})).unwrap();
+        clean.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        // A non-reviewer role keeps the authored list and rejects H keys.
+        assert!(clean.validate_task_for_role(&spec, "worker:local").is_err());
+
+        let mut missing = checks.clone();
+        missing.remove("H003");
+        let incomplete = task_tool_result("review", &json!({"report": "Reviewed", "checks": missing, "findings": []})).unwrap();
+        assert!(incomplete.validate_task_for_role(&spec, "reviewer:local").is_err());
+
+        let mut violating = checks.clone();
+        violating["H002"] = json!({"status": "issue", "note": "src/lib.rs:4 added a trailing space"});
+        let unlinked = task_tool_result("review", &json!({"report": "Reviewed", "checks": violating.clone(), "findings": []})).unwrap();
+        assert!(unlinked.validate_task_for_role(&spec, "reviewer:local").is_err());
+        let linked = task_tool_result("review", &json!({"report": "Reviewed", "checks": violating, "findings": [{"check": "H002", "severity": "high", "issue": "H002: src/lib.rs:4 has a trailing space", "where": "src/lib.rs:4"}]} )).unwrap();
+        linked.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        assert!(matches!(linked, TurnResult::Review { verdict, .. } if !verdict.approved));
+    }
+
+    #[test]
+    fn hygiene_issues_need_linked_findings_and_reasoned_na_admits() {
+        let spec = task();
+        let obligations = crate::lean::tasks::task_review_obligations(&spec, "reviewer:local").unwrap();
+        let base: serde_json::Map<String, serde_json::Value> = obligations
+            .iter()
+            .map(|(id, _)| (id.clone(), json!({"status": "ok", "note": format!("inspected {id} in the diff and checkout")})))
+            .collect();
+        for (id, note, where_) in [
+            ("H001", "src/lib.rs:12 added an unnecessary fully qualified import", "src/lib.rs:12"),
+            ("H003", "debug-scratch.rs left in the worker checkout", "debug-scratch.rs"),
+            ("H004", "src/lib.rs:20 new code only makes sense with its comment", "src/lib.rs:20"),
+        ] {
+            let mut checks = base.clone();
+            checks[id] = json!({"status": "issue", "note": note});
+            let unlinked = task_tool_result("review", &json!({"report": "Reviewed", "checks": checks.clone(), "findings": []})).unwrap();
+            assert!(unlinked.validate_task_for_role(&spec, "reviewer:local").is_err(), "{id} unlinked issue must be rejected");
+            let linked = task_tool_result("review", &json!({"report": "Reviewed", "checks": checks, "findings": [{"check": id, "severity": "high", "issue": format!("{id}: {note}"), "where": where_}]} )).unwrap();
+            linked.validate_task_for_role(&spec, "reviewer:local").unwrap();
+            assert!(matches!(linked, TurnResult::Review { verdict, .. } if !verdict.approved), "{id} linked issue must not approve");
+        }
+        // A reasoned n/a (binary-only change) is admitted with no word matching.
+        let mut checks = base.clone();
+        checks["H002"] = json!({"status": "n/a", "note": "only assets/logo.bin changed; no text lines added"});
+        let na = task_tool_result("review", &json!({"report": "Reviewed", "checks": checks, "findings": []})).unwrap();
+        na.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        assert!(matches!(na, TurnResult::Review { verdict, .. } if verdict.approved));
+    }
+
+    #[test]
     fn the_runtime_names_a_question_by_its_content() {
         let args = json!({"context": "Scope decides the work.", "question": "Which scope?",
             "options": [{"label": "Small", "description": "Sooner"}, {"label": "Full"}]});
@@ -288,138 +344,6 @@ mod tests {
             TurnResult::parse_turn_review(&encoded).unwrap().0.as_str(),
             "Scope: src/lib.rs. Verdict: no confirmed findings."
         );
-    }
-
-    #[test]
-    fn hygiene_coverage_requires_citations_and_blocks_unsettled_h_checks() {
-        let spec = task();
-        let obligations =
-            crate::lean::tasks::task_review_obligations(&spec, "reviewer:local").unwrap();
-        assert!(obligations.iter().any(|(id, _)| id == "H001"));
-        let checks: serde_json::Map<String, serde_json::Value> = obligations
-            .iter()
-            .map(|(id, _)| {
-                if id.starts_with('H') {
-                    (
-                        id.clone(),
-                        json!({"status": "ok", "note": format!("inspected input-1 diff {id} src/lib.rs:1"), "evidence": "input-1"}),
-                    )
-                } else {
-                    (id.clone(), json!({"status": "ok", "note": "checked"}))
-                }
-            })
-            .collect();
-        let valid = task_tool_result(
-            "review",
-            &json!({"report": "Reviewed", "checks": checks.clone(), "findings": []}),
-        )
-        .unwrap();
-        valid
-            .validate_task_with_obligations(&spec, true, &obligations)
-            .unwrap();
-
-        let mut missing = checks.clone();
-        missing.remove("H001");
-        let result = task_tool_result(
-            "review",
-            &json!({"report": "Reviewed", "checks": missing, "findings": []}),
-        )
-        .unwrap();
-        assert!(result
-            .validate_task_with_obligations(&spec, true, &obligations)
-            .is_err());
-
-        let mut unknown = checks.clone();
-        unknown.insert("X9".into(), json!({"status": "ok", "note": "invented"}));
-        let result = task_tool_result(
-            "review",
-            &json!({"report": "Reviewed", "checks": unknown, "findings": []}),
-        )
-        .unwrap();
-        assert!(result
-            .validate_task_with_obligations(&spec, true, &obligations)
-            .is_err());
-
-        let mut empty_note = checks.clone();
-        empty_note["H002"] = json!({"status": "ok", "note": "", "evidence": "input-1"});
-        // The tool itself refuses an empty note; either refusal is a rejection.
-        assert!(task_tool_result(
-            "review",
-            &json!({"report": "Reviewed", "checks": empty_note, "findings": []}),
-        )
-        .is_err());
-
-        let mut no_citation = checks.clone();
-        no_citation["H003"] = json!({"status": "ok", "note": "looked clean"});
-        let result = task_tool_result(
-            "review",
-            &json!({"report": "Reviewed", "checks": no_citation, "findings": []}),
-        )
-        .unwrap();
-        assert!(result
-            .validate_task_with_obligations(&spec, true, &obligations)
-            .is_err());
-
-        let mut invalid_na = checks.clone();
-        invalid_na["H004"] =
-            json!({"status": "n/a", "note": "input-1 checked", "evidence": "input-1"});
-        let result = task_tool_result(
-            "review",
-            &json!({"report": "Reviewed", "checks": invalid_na, "findings": []}),
-        )
-        .unwrap();
-        assert!(result
-            .validate_task_with_obligations(&spec, true, &obligations)
-            .is_err());
-
-        let mut valid_na = checks.clone();
-        valid_na["H004"] = json!({"status": "n/a", "note": "input-1 diff shows no new code", "evidence": "input-1"});
-        let result = task_tool_result(
-            "review",
-            &json!({"report": "Reviewed", "checks": valid_na, "findings": []}),
-        )
-        .unwrap();
-        result
-            .validate_task_with_obligations(&spec, true, &obligations)
-            .unwrap();
-
-        let mut issue_no_finding = checks.clone();
-        issue_no_finding["H001"] =
-            json!({"status": "issue", "note": "input-1 diff src/lib.rs:2", "evidence": "input-1"});
-        let result = task_tool_result(
-            "review",
-            &json!({"report": "Reviewed", "checks": issue_no_finding, "findings": []}),
-        )
-        .unwrap();
-        assert!(result
-            .validate_task_with_obligations(&spec, true, &obligations)
-            .is_err());
-
-        let mut issue = checks.clone();
-        issue["H001"] =
-            json!({"status": "issue", "note": "input-1 diff src/lib.rs:2", "evidence": "input-1"});
-        let result = task_tool_result(
-            "review",
-            &json!({"report": "Reviewed", "checks": issue, "findings": [{"check": "H001", "severity": "high", "issue": "H001 unnecessary qualified import", "where": "src/lib.rs:2"}]}),
-        )
-        .unwrap();
-        result
-            .validate_task_with_obligations(&spec, true, &obligations)
-            .unwrap();
-        assert!(!matches!(result, TurnResult::Review { verdict, .. } if verdict.approved));
-
-        let mut blocked = checks.clone();
-        blocked["H002"] =
-            json!({"status": "blocked", "note": "input-1 diff unreadable", "evidence": "input-1"});
-        let result = task_tool_result(
-            "review",
-            &json!({"report": "Reviewed", "checks": blocked, "findings": []}),
-        )
-        .unwrap();
-        result
-            .validate_task_with_obligations(&spec, true, &obligations)
-            .unwrap();
-        assert!(!matches!(result, TurnResult::Review { verdict, .. } if verdict.approved));
     }
 
     #[test]

@@ -50,27 +50,13 @@ pub(super) fn run(mut input: ReviewRound<'_>) -> Result<Option<Verdict>> {
             .stop_task(input.conversation, input.task, input.reviewer, input.cancel)?;
         return Ok(None);
     };
-    let verdict = parse_verdict(
+    parse_verdict(
         input.core,
         input.conversation,
         input.task,
         answer,
         input.report,
-    )?;
-    if let Some(verdict) = &verdict {
-        let reviewer_turn = input
-            .core
-            .store
-            .last_turn(input.conversation, input.reviewer)?
-            .ok_or_else(|| Error::Invalid("review evidence: reviewer turn disappeared".into()))?;
-        input.core.check_hygiene_review_evidence(
-            input.conversation,
-            &reviewer_turn.id,
-            input.task,
-            verdict,
-        )?;
-    }
-    Ok(verdict)
+    )
 }
 
 fn request_review(input: &mut ReviewRound<'_>) -> Result<Option<String>> {
@@ -152,15 +138,15 @@ fn parse_verdict(
     }
 }
 
-pub(in crate::lean) fn record_checks(
+pub(super) fn record_checks(
     core: &Core,
     conversation: &str,
     task: &Task,
     spec: &TaskContract,
     verdict: &Verdict,
 ) -> Result<()> {
-    let obligations =
-        tasks::task_review_obligations_for_turn(task, spec, &format!("reviewer:{}", task.id))?;
+    let obligations = tasks::task_review_obligations(spec, &format!("reviewer:{}", task.id))
+        .unwrap_or_else(|_| tasks::obligations(spec));
     for (id, _) in &obligations {
         record_one(core, conversation, task, verdict, id);
     }
@@ -201,7 +187,7 @@ pub(super) fn save_verdict(mut input: VerdictSave<'_>) -> Result<()> {
         input.changes,
         input.summary_effect,
         input.repairs,
-    )?;
+    );
     if input.spec.kind == WorkKind::Options && input.verdict.approved {
         let result = input.core.store.completed_task_output(input.task)?;
         let selection: turn_result::Selection =
@@ -218,13 +204,6 @@ pub(super) fn save_verdict(mut input: VerdictSave<'_>) -> Result<()> {
         });
     }
     input.core.store.update_task(input.task)?;
-    if input.verdict.approved {
-        input.core.store.retain_task_review_generation(
-            &input.task.id,
-            input.task.input_generation,
-            "approved-task-review",
-        )?;
-    }
     Ok(())
 }
 
@@ -247,9 +226,9 @@ fn set_feedback(
     changes: Option<&str>,
     summary_effect: Option<(String, bool)>,
     repairs: u64,
-) -> Result<()> {
-    let obligations =
-        tasks::task_review_obligations_for_turn(task, spec, &format!("reviewer:{}", task.id))?;
+) {
+    let obligations = tasks::task_review_obligations(spec, &format!("reviewer:{}", task.id))
+        .unwrap_or_else(|_| tasks::obligations(spec));
     let effect = summary_effect
         .or_else(|| changes.map(|change| (change.to_owned(), false)))
         .or_else(|| (!spec.change_kind.has_delivery()).then(|| tasks::report_effect(report)));
@@ -269,5 +248,4 @@ fn set_feedback(
     if repairs > 0 {
         task.feedback.as_mut().expect("round feedback")["integration_repairs"] = json!(repairs);
     }
-    Ok(())
 }

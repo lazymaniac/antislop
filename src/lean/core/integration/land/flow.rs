@@ -43,16 +43,6 @@ impl<'a> Integration<'a> {
         if result == base {
             return self.finish_no_changes();
         }
-        // Revalidate before squash/apply mutates Git: a stored approved
-        // verdict for this exact head must still carry current H001–H004
-        // bundle coverage, and an unparseable stored verdict fails closed.
-        // Verdict-less direct integrations keep their old path.
-        {
-            let mut task = self.task.clone();
-            task.result = Some(result.clone());
-            self.core
-                .validate_stored_hygiene_verdict(&task, self.spec)?;
-        }
         let change = self.create_change(&base)?;
         let outcome = self.apply_change(&base, &change)?;
         if matches!(

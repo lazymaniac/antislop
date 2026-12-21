@@ -8,12 +8,6 @@ pub(super) fn apply(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
             .is_some_and(|v| v["approved"] == true),
         "independent review must approve the current result before integration",
     )?;
-    // Later revalidation before any Git mutation: a legacy approved verdict
-    // without current H001–H004 bundle coverage cannot integrate, even when
-    // the early dispatch guard was bypassed by a restart or direct call.
-    // The raw approved==true check above passes on unparseable verdicts,
-    // so parse failure must fail here instead of skipping validation.
-    core.validate_stored_hygiene_verdict(&work.task, &work.spec)?;
     if manual_snapshot_current(work) {
         return integrate_manual_snapshot(core, work);
     }

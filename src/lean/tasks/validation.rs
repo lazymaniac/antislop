@@ -1,47 +1,92 @@
 use super::*;
 use crate::lean::prompts;
-use crate::lean::store::Task;
 
 /// The id of the obligation to meet the task's own goal.
 pub const GOAL_CHECK: &str = "goal";
 
-/// Stable ids for the runtime-owned hygiene obligations. These ids are
-/// reserved in authored acceptance criteria so a verdict cannot have two
-/// different obligations under one coverage key.
+/// Stable ids for the hygiene obligations appended to independent code
+/// reviews. Reserved in authored acceptance criteria so a verdict cannot
+/// have two different obligations under one coverage key.
 pub const HYGIENE_OBLIGATION_IDS: [&str; 4] = ["H001", "H002", "H003", "H004"];
-
-const HYGIENE_EVIDENCE_RULE: &str = "Evidence contract: every H status (ok, issue, blocked, or n/a) needs a nonempty evidence-backed note/citation to the runtime bundle and an exact review-input ID, or the bundle ID with a diff/range, file:line/path; an ordinary evidence ID, agent_evidence, or task.feedback is not authoritative; missing, unreadable, or stale evidence is `blocked`. A violation needs status `issue` and an H-linked blocking finding with file/location that prevents approval.";
 
 const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 4] = [
     (
         "H001",
-        "minimal imports: inspect the actual imports/diff, not just the worker's report; flag unnecessary fully qualified imports and allow one only for a real naming conflict or ambiguity; preserving existing style and avoiding unrelated import rewrites do not excuse a style-only qualified import",
+        "Minimal imports: inspect the actual imports and diff, not just the worker's report; flag an unnecessary fully qualified import and allow one only for a genuine naming conflict or ambiguity; preserving existing style and avoiding unrelated import rewrites do not excuse a style-only qualified import",
     ),
     (
         "H002",
-        "clean whitespace: inspect added/changed text lines for spaces/tabs on otherwise empty lines and trailing spaces/tabs; exclude binary files and unrelated pre-existing violations",
+        "Clean whitespace: inspect added or changed text lines for space/tab-only blank lines and trailing spaces or tabs; exclude binary files and unrelated pre-existing violations",
     ),
     (
         "H003",
-        "cleanup: remove task-created scratch/helper artifacts (one-off scripts, temporary files, logs, caches) from both the delivered commit and the worker worktree; preserve intentional source, tests, fixtures, declared outputs, required project files, and user/baseline files",
+        "Cleanup: remove task-created scratch, helper, temporary, log and cache artifacts from both the delivered commit and the worker checkout; preserve intentional source, tests, fixtures, declared outputs, required project files, and user or baseline files",
     ),
     (
         "H004",
-        "clarity/comments: new implementation code must be self-explanatory and must not depend on comments; do not add or require explanatory comments, and do not delete unrelated existing comments",
+        "Clarity: new implementation code must be self-explanatory and must not depend on explanatory comments; do not add or require explanatory comments, and do not delete unrelated existing comments",
     ),
 ];
 
-/// Whether an id belongs to the runtime-owned hygiene set.
+/// Whether an id belongs to the hygiene set.
 pub fn is_hygiene_obligation_id(id: &str) -> bool {
     HYGIENE_OBLIGATION_IDS.contains(&id)
 }
 
+/// The four hygiene obligations, in stable order.
+pub fn hygiene_obligations() -> Vec<(String, String)> {
+    HYGIENE_OBLIGATION_TEXT
+        .iter()
+        .map(|(id, text)| ((*id).to_owned(), (*text).to_owned()))
+        .collect()
+}
+
+/// Whether this is an independent task review that owes the hygiene checks:
+/// a `reviewer:` turn for a code-changing task that is not an Options task,
+/// an Options owner, an Options-prerequisite dependent, a report-only
+/// review, or an integration batch. Other review roles (plain `code-review`,
+/// `auditor`, `plan-reviewer`) keep the authored list.
+pub fn task_review_applies(task: &TaskContract, role: &str) -> bool {
+    role.strip_prefix("reviewer:").is_some()
+        && !task.integration_batch
+        && !is_report_only_review_task(task)
+        && task.changes_code()
+        && task.kind != WorkKind::Options
+        && task.options_for.is_none()
+        && !super::worker::has_options_prerequisite(task)
+}
+
+/// Obligations for a task-review turn: the authored goal, criteria and
+/// risks in their existing order, plus exactly H001–H004 when the review
+/// applies. An authored criterion colliding with a reserved H id is an
+/// error rather than a silent rename or overwrite.
+pub fn task_review_obligations(
+    task: &TaskContract,
+    role: &str,
+) -> crate::Result<Vec<(String, String)>> {
+    if let Some(criterion) = task
+        .acceptance_criteria
+        .iter()
+        .find(|criterion| is_hygiene_obligation_id(&criterion.id))
+    {
+        return Err(crate::Error::Invalid(format!(
+            "task {}: acceptance criterion {} collides with reserved hygiene obligation {}",
+            task.id, criterion.id, criterion.id
+        )));
+    }
+    let mut result = obligations(task);
+    if task_review_applies(task, role) {
+        result.extend(hygiene_obligations());
+    }
+    Ok(result)
+}
+
 /// What a task's reviewer must account for in its verdict, with ids: the
 /// task's goal (`goal`), each acceptance criterion assigned to it (by its
-/// task-local id) and its kind's share of the risk catalog (`R001`…). This is
-/// the authored compatibility bridge: it deliberately does not add runtime
-/// hygiene checks. Use [`task_review_obligations`] for an applicable
-/// independent task-review turn.
+/// task-local id) and its kind's share of the risk catalog (`R001`…). Nothing
+/// else: no generated risks and no checks the runtime adds on its own.
+/// Authored compatibility list; use [`task_review_obligations`] for an
+/// independent code review.
 pub fn obligations(task: &TaskContract) -> Vec<(String, String)> {
     std::iter::once((
         GOAL_CHECK.to_owned(),
@@ -54,138 +99,6 @@ pub fn obligations(task: &TaskContract) -> Vec<(String, String)> {
     )
     .chain(crate::lean::risks::for_task(task))
     .collect()
-}
-
-/// Whether this is the independent task-reviewer turn that owes the scoped
-/// hygiene checks. Other review roles, options-related work, report-only
-/// reviews, integration batches, and non-code tasks retain authored
-/// obligations only.
-pub fn task_review_applies(task: &TaskContract, role: &str) -> bool {
-    task_review_applies_inner(task, role, None)
-}
-
-/// The runtime role uses the database task UUID, while a contract's authored
-/// id is its human-facing id. Accept the exact runtime binding as well as the
-/// contract-only form used by focused obligation tests.
-pub fn task_review_applies_for_task(task: &Task, spec: &TaskContract, role: &str) -> bool {
-    task_review_applies_inner(spec, role, Some(task.id.as_str()))
-}
-
-/// Whether a task is options-related: an Options task, a task owned by an
-/// options task, or a task depending on an options prerequisite. Mirrors the
-/// options exemptions in [`task_review_applies_inner`].
-pub fn is_options_related(task: &TaskContract) -> bool {
-    task.kind == WorkKind::Options
-        || task.options_for.is_some()
-        || worker::has_options_prerequisite(task)
-}
-
-fn task_review_applies_inner(task: &TaskContract, role: &str, database_id: Option<&str>) -> bool {
-    let authored = role.strip_prefix("reviewer:") == Some(task.id.as_str());
-    let runtime = database_id
-        .and_then(|id| role.strip_prefix("reviewer:").map(|role| role == id))
-        .unwrap_or(false);
-    (authored || runtime)
-        && !task.integration_batch
-        && !is_report_only_review_task(task)
-        && task.changes_code()
-        && task.kind != WorkKind::Options
-        && task.options_for.is_none()
-        && !worker::has_options_prerequisite(task)
-}
-
-/// The four runtime-owned checks, with the same evidence rule used by the
-/// obligation and MCP-schema paths.
-pub fn hygiene_obligations() -> Vec<(String, String)> {
-    HYGIENE_OBLIGATION_TEXT
-        .iter()
-        .map(|(id, text)| ((*id).to_owned(), format!("{text}. {HYGIENE_EVIDENCE_RULE}")))
-        .collect()
-}
-
-pub fn hygiene_obligations_text() -> String {
-    obligations_text(&hygiene_obligations())
-}
-
-/// Obligations for a task-review turn. Authored goal, criteria, and risks keep
-/// their existing order; applicable independent code reviews append exactly
-/// H001–H004. A legacy authored collision is an error instead of being renamed
-/// or silently overwritten in the verdict's coverage map.
-pub fn task_review_obligations(task: &TaskContract, role: &str) -> Result<Vec<(String, String)>> {
-    task_review_obligations_inner(task, role, None)
-}
-
-/// Obligations for a task-review turn when the runtime already knows, from
-/// the database task, that a hygiene bundle was captured for this reviewer.
-/// This is the contract-only form of [`task_review_obligations_for_task`]
-/// used by the MCP schema, whose state carries a contract but not a database
-/// task: `captured` is that applicability decision, and it never widens it
-/// to options, report-only, plan, plain, non-code or integration reviews.
-pub fn task_review_obligations_with_captured_hygiene(
-    task: &TaskContract,
-    captured: bool,
-) -> Result<Vec<(String, String)>> {
-    reject_reserved_hygiene_collisions(task)?;
-    let mut result = obligations(task);
-    if captured {
-        result.extend(hygiene_obligations());
-    }
-    Ok(result)
-}
-
-pub fn task_review_obligations_for_task(
-    task: &Task,
-    spec: &TaskContract,
-    role: &str,
-) -> Result<Vec<(String, String)>> {
-    task_review_obligations_inner(spec, role, Some(task.id.as_str()))
-}
-
-/// The obligations actually rendered for a task-review turn. H checks are
-/// added only after a result exists and the reviewer prompt has a runtime
-/// bundle to cite; early/legacy turns retain the authored contract.
-pub fn task_review_obligations_for_turn(
-    task: &Task,
-    spec: &TaskContract,
-    role: &str,
-) -> Result<Vec<(String, String)>> {
-    let obligations = task_review_obligations_for_task(task, spec, role)?;
-    if task.round > 0 && task.result.is_some() {
-        return Ok(obligations);
-    }
-    Ok(obligations
-        .into_iter()
-        .filter(|(id, _)| !is_hygiene_obligation_id(id))
-        .collect())
-}
-
-fn task_review_obligations_inner(
-    task: &TaskContract,
-    role: &str,
-    database_id: Option<&str>,
-) -> Result<Vec<(String, String)>> {
-    reject_reserved_hygiene_collisions(task)?;
-    let mut result = obligations(task);
-    if task_review_applies_inner(task, role, database_id) {
-        // Keep the evidence rule in each returned text so the obligation is
-        // self-contained rather than relying on a prompt or schema change.
-        result.extend(hygiene_obligations());
-    }
-    Ok(result)
-}
-
-fn reject_reserved_hygiene_collisions(task: &TaskContract) -> Result<()> {
-    if let Some(criterion) = task
-        .acceptance_criteria
-        .iter()
-        .find(|criterion| is_hygiene_obligation_id(&criterion.id))
-    {
-        return Err(Error::Invalid(format!(
-            "task {}: acceptance criterion {} collides with reserved hygiene obligation {}; contract revision is required, so this review is blocked",
-            task.id, criterion.id, criterion.id
-        )));
-    }
-    Ok(())
 }
 
 /// How the catalog risks bind: as failures to rule out for this task's goal,
@@ -318,40 +231,4 @@ pub fn check_comments_text(comments: &[(String, String)]) -> String {
         prompts::template!(CHECK_COMMENTS),
         crate::lean::prompt_context::untrusted("User check comments", &list.join("\n"))
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn contract(id: &str, kind: &str, depends_on: &[&str]) -> TaskContract {
-        serde_json::from_value(serde_json::json!({
-            "id": id, "title": "t", "goal": "g", "kind": kind,
-            "change_kind": "code",
-            "acceptance_criteria": [],
-            "depends_on": depends_on,
-            "reviewer": {"summary": "r"}
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn options_related_covers_prerequisite_dependencies() {
-        assert!(is_options_related(&contract(
-            "impl",
-            "implementation",
-            &["impl-options"]
-        )));
-        assert!(is_options_related(&contract(
-            "impl",
-            "implementation",
-            &["impl-options-2"]
-        )));
-        assert!(is_options_related(&contract("opts", "options", &[])));
-        assert!(!is_options_related(&contract(
-            "plain",
-            "implementation",
-            &["other"]
-        )));
-    }
 }

@@ -109,26 +109,10 @@ def selection_args(selection):
     return args
 
 
-def hygiene_evidence_for(prompt, check):
-    """The exact review-input id for an H check, from the prompt's runtime
-    hygiene bundle. `finish` has already read every required input before
-    this runs; this only cites the ids the prompt registered."""
-    labels = {"H001": "imports", "H002": "whitespace", "H003": "inventory", "H004": "context"}
-    label = labels.get(check)
-    if label:
-        match = re.search(r"task review hygiene [^\n]*\b" + label + r"\b[^\n]*read_turn_input with input=(input-\d+)", prompt)
-        if match:
-            return match.group(1)
-    match = re.search(r"task review hygiene [^\n]*read_turn_input with input=(input-\d+)", prompt)
-    return match.group(1) if match else ""
-
-
 def review_args(text, verdict, prompt):
     """`review` arguments from a fixture's verdict. The runtime derives the
-    approval, so a rejection without a blocking finding gets one. H checks
-    cite the runtime hygiene inputs the prompt registered (already read by
-    `finish`); their findings keep their H check and severity, never remapped
-    to `goal` or a legacy V id and never downgraded."""
+    approval, so a rejection without a blocking finding gets one, and an
+    approval keeps only findings that do not block."""
     tools = rpc("tools/list", {}, 20)["result"]["tools"]
     review = next(tool for tool in tools if tool["name"] == "review")
     allowed = review["inputSchema"]["properties"]["checks"]["required"]
@@ -136,50 +120,29 @@ def review_args(text, verdict, prompt):
     # an empty coverage means to skip them.
     coverage = verdict.get("coverage")
     if coverage is None:
-        coverage = {}
-        for key in allowed:
-            if key.startswith("H"):
-                evidence = hygiene_evidence_for(prompt, key)
-                coverage[key] = {"status": "ok", "note": f"inspected {evidence} diff {key} fixture:1", "evidence": evidence} if evidence else {"status": "blocked", "note": "no runtime hygiene input was registered", "evidence": ""}
-            else:
-                coverage[key] = {"status": "ok", "note": "Fixture source inspection"}
+        coverage = {key: {"status": "ok", "note": "Fixture source inspection"} for key in allowed}
     coverage = {key: value for key, value in coverage.items() if key in allowed}
-    for key, value in coverage.items():
-        if key.startswith("H") and isinstance(value, dict):
-            evidence = value.get("evidence") or hygiene_evidence_for(prompt, key)
-            if evidence:
-                value["evidence"] = evidence
-                note = value.get("note") or ""
-                if evidence not in note:
-                    value["note"] = f"{note} {evidence} diff {key} fixture:1".strip()
-            if value.get("status") == "n/a" and "no new code" not in value.get("note", ""):
-                value["note"] = value.get("note", "") + " diff: no new code"
     findings = []
     for finding in verdict.get("findings", []):
         if not isinstance(finding, dict):
             continue
         check = finding.get("check")
-        # Only a finding with no check at all falls back to the goal, the
-        # one check every task has. A named check — H001–H004 included — is
-        # preserved exactly, so validation rejects unknown ids instead of
-        # the shim silently relabelling them.
-        if not check:
+        # Fixtures written for the earlier V1–V6 checks still name them; the
+        # goal is the one check every task has.
+        if check not in allowed:
             check = "goal"
-        issue = finding.get("issue") or "Fixture finding"
-        where = finding.get("where") or "fixture source"
-        if check.startswith("H"):
-            if check not in issue:
-                issue = f"{check}: {issue}"
-            if ":" not in where and "/" not in where:
-                where = f"{where}:1"
         findings.append({
             "check": check,
             "severity": finding.get("severity") or "high",
-            "issue": issue,
-            "where": where,
+            "issue": finding.get("issue") or "Fixture finding",
+            "where": finding.get("where") or "fixture source",
         })
     blocking = ("critical", "high", "medium")
-    if not verdict.get("approved"):
+    if verdict.get("approved"):
+        for finding in findings:
+            if finding["severity"] in blocking:
+                finding["severity"] = "low"
+    else:
         settled = all(c.get("status") in ("ok", "n/a") for c in coverage.values())
         if settled and not any(f["severity"] in blocking for f in findings):
             if "goal" in coverage:
@@ -191,11 +154,6 @@ def review_args(text, verdict, prompt):
             check = coverage.get(finding["check"])
             if finding["severity"] in blocking and (check is None or check.get("status") in ("ok", "n/a")):
                 coverage[finding["check"]] = {"status": "issue", "note": finding["issue"]}
-                if finding["check"].startswith("H"):
-                    evidence = hygiene_evidence_for(prompt, finding["check"])
-                    if evidence:
-                        coverage[finding["check"]]["evidence"] = evidence
-                        coverage[finding["check"]]["note"] = f"{finding['issue']} {evidence} diff {finding['check']} {finding['where']}"
     return {"report": text, "checks": coverage, "findings": findings}
 
 

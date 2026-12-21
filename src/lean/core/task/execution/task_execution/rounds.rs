@@ -43,8 +43,7 @@ impl Execution<'_> {
         else {
             return Ok(None);
         };
-        let changes = worker::commit_round_with_evidence(
-            self.core,
+        let changes = worker::commit_round(
             self.task,
             &self.spec,
             self.worktree.as_deref(),
@@ -172,8 +171,8 @@ impl Execution<'_> {
         finished: FinishedWorker,
         started: std::time::SystemTime,
     ) -> Result<bool> {
-        let obligations =
-            tasks::task_review_obligations_for_turn(self.task, &self.spec, &self.reviewer)?;
+        let obligations = tasks::task_review_obligations(&self.spec, &self.reviewer)
+            .unwrap_or_else(|_| tasks::obligations(&self.spec));
         let incomplete = !tasks::unaccounted(&verdict, &obligations).is_empty();
         tasks::settle(
             &mut verdict,
@@ -249,22 +248,6 @@ impl Execution<'_> {
     }
 
     fn approve_round(&mut self) -> Result<()> {
-        // Revalidate before any landing mutation: the just-saved approved
-        // verdict must still be current-H-backed for the task's result.
-        // An unparseable stored verdict fails closed here too.
-        if let Err(error) = self
-            .core
-            .validate_stored_hygiene_verdict(self.task, &self.spec)
-        {
-            return self.core.stop(
-                self.conversation,
-                self.task,
-                status::NEEDS_USER,
-                Some(&format!(
-                    "approved verdict failed current H001-H004 revalidation: {error}"
-                )),
-            );
-        }
         if self.spec.changes_code()
             && !self.spec.integration_batch
             && self.core.store.team(self.conversation)? == tasks::Team::NoQualityGates

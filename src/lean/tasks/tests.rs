@@ -26,6 +26,8 @@ fn submitted(plan: serde_json::Value) -> crate::Result<Vec<TaskContract>> {
 mod card_outcomes;
 #[path = "tests/coverage.rs"]
 mod coverage;
+#[path = "tests/hygiene_obligations.rs"]
+mod hygiene_obligations;
 #[path = "tests/options_and_gates.rs"]
 mod options_and_gates;
 #[path = "tests/parsing_and_validation.rs"]
@@ -34,7 +36,5 @@ mod parsing_and_validation;
 mod plans_and_messages;
 #[path = "tests/requirements_and_graph.rs"]
 mod requirements_and_graph;
-#[path = "tests/task_review_obligations.rs"]
-mod task_review_obligations;
 #[path = "tests/verdicts_and_bounds.rs"]
 mod verdicts_and_bounds;

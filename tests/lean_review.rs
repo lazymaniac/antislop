@@ -20,13 +20,7 @@ def cover(answer):
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
-    hygiene = re.findall(r"task review hygiene [^\n]*read_turn_input with input=(input-\d+)", prompt)
-    labels = {"H001": "imports", "H002": "whitespace", "H003": "inventory", "H004": "context"}
-    def evidence_for(check):
-        label = labels.get(check)
-        match = re.search(r"task review hygiene [^\n]*\b" + (label or "manifest") + r"\b[^\n]*read_turn_input with input=(input-\d+)", prompt) if label else None
-        return match.group(1) if match else (hygiene[0] if hygiene else "")
-    data["coverage"] = {i: ({"status": "ok", "note": f"inspected {evidence_for(i)} diff {i} fixture:1", "evidence": evidence_for(i)} if i.startswith("H") and evidence_for(i) else {"status": "ok", "note": "checked"}) for i in ids}
+    data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 def say(session, answer, covered=True):
     if covered:

@@ -14,13 +14,7 @@ pub(super) fn apply(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     let review = prepare_review(core, work)?;
     update_review_state(work, &review)?;
     let fixed = git::changed_files(&work.project, &review.base, &review.snapshot)?;
-    work.task.feedback = Some(feedback(
-        &work.task,
-        &review,
-        &work.spec,
-        &fixed,
-        work.task.round,
-    )?);
+    work.task.feedback = Some(feedback(&review, &work.spec, &fixed, work.task.round));
     if review.verdict.approved {
         finish::approve(core, work, &review, &fixed)
     } else {
@@ -35,12 +29,6 @@ fn await_consent(
     fixed: &[String],
 ) -> Result<()> {
     super::ensure_current(core, work)?;
-    // Later revalidation (not the dispatch guard): the fresh verdict must
-    // still be current-H-backed for the snapshot it approved before any
-    // status/result mutation is persisted.
-    if review.verdict.approved {
-        core.validate_current_hygiene_verdict(&work.task, &work.spec, &review.verdict)?;
-    }
     work.spec.validate_change_paths(fixed)?;
     work.task.result = Some(review.snapshot.clone());
     work.task.status = status::NEEDS_USER.into();
@@ -64,7 +52,6 @@ fn persist_manual(
     let _graph = core.locks.graph();
     let _integration = core.locks.integration();
     super::ensure_current(core, work)?;
-    core.validate_stored_hygiene_verdict(&work.task, &work.spec)?;
     core.store.update_task(&work.task)?;
     core.announce_task(&work.req.conversation, &work.task, findings);
     manual_event(core, work, notice, snapshot, findings)?;
@@ -90,44 +77,18 @@ fn manual_event(
 }
 
 fn prepare_review(core: &Core, work: &mut RecoveryWork) -> Result<ManualReview> {
-    let base = match work.task.base.clone() {
-        Some(base) => base,
-        None if git::is_clean(&work.project) => git::head(&work.project)?,
-        None => {
-            return Err(Error::Invalid(
-                "manual recovery has no recorded base; refusing to reconstruct provenance from a dirty state"
-                    .into(),
-            ))
-        }
-    };
+    let snapshot = git::snapshot(&work.project, git::CommitPurpose::ConflictSnapshot)?;
+    let base = work
+        .task
+        .base
+        .clone()
+        .unwrap_or_else(|| git::head(&work.project).unwrap_or_default());
+    let stat = git::diff_stat(&work.project, &base, &snapshot)?;
+    let changes = tasks::changes_text(&base, &snapshot, &stat);
     work.task.round += 1;
     work.task.verdict = None;
     work.task.base = Some(base.clone());
-    // The manual snapshot is itself a commit caller. Capture the initial and
-    // pending state before snapshot(), then bind the exact snapshot immediately
-    // after it, before reviewer_setup can attach or mutate a review worktree.
-    crate::lean::core::task::hygiene_evidence::manual_baseline(
-        core,
-        &work.task,
-        &work.spec,
-        &work.project,
-    )?;
-    crate::lean::core::task::hygiene_evidence::pre_commit(
-        core,
-        &work.task,
-        &work.spec,
-        &work.project,
-    )?;
-    let snapshot = git::snapshot(&work.project, git::CommitPurpose::ConflictSnapshot)?;
     work.task.result = Some(snapshot.clone());
-    crate::lean::core::task::hygiene_evidence::post_commit(
-        core,
-        &work.task,
-        &work.spec,
-        &work.project,
-    )?;
-    let stat = git::diff_stat(&work.project, &base, &snapshot)?;
-    let changes = tasks::changes_text(&base, &snapshot, &stat);
     {
         let _graph = core.locks.graph();
         let _integration = core.locks.integration();
@@ -135,41 +96,15 @@ fn prepare_review(core: &Core, work: &mut RecoveryWork) -> Result<ManualReview> 
         core.set_status(&work.req.conversation, &mut work.task, status::REVIEWING)?;
     }
     let verdict = run_reviewer(core, work, &snapshot, &changes)?;
-    let reviewer_turn = core
-        .store
-        .last_turn(
-            &work.req.conversation,
-            &format!("reviewer:{}", work.task.id),
-        )?
-        .ok_or_else(|| {
-            Error::Invalid("review evidence: manual reviewer turn disappeared".into())
-        })?;
-    core.check_hygiene_review_evidence(
-        &work.req.conversation,
-        &reviewer_turn.id,
-        &work.task,
-        &verdict,
-    )?;
-    let obligations = tasks::task_review_obligations_for_turn(
-        &work.task,
-        &work.spec,
-        &format!("reviewer:{}", work.task.id),
-    )?;
+    let obligations =
+        tasks::task_review_obligations(&work.spec, &format!("reviewer:{}", work.task.id))
+            .unwrap_or_else(|_| tasks::obligations(&work.spec));
     let mut verdict = verdict;
     tasks::settle(
         &mut verdict,
         &obligations,
         !work.spec.change_kind.has_delivery(),
     );
-    // Record the same scoped check rows (including H001–H004) as the
-    // normal review path, so manual feedback and TUI rows stay in sync.
-    crate::lean::core::task::execution::task_execution::review::record_checks(
-        core,
-        &work.req.conversation,
-        &work.task,
-        &work.spec,
-        &verdict,
-    )?;
     Ok(ManualReview {
         snapshot,
         base,
@@ -222,12 +157,6 @@ fn reviewer_setup<'a>(
     work: &'a RecoveryWork,
     snapshot: &str,
 ) -> Result<(TurnSetup<'a>, String)> {
-    crate::lean::core::task::hygiene_evidence::ensure_manual_provenance(
-        core,
-        &work.task,
-        &work.spec,
-        &work.project,
-    )?;
     let reviewer = format!("reviewer:{}", work.task.id);
     let reviewdir = crate::lean::core::worktree::paths::worktree_path(&core.state, &work.task)?;
     let branch = crate::lean::core::worktree::paths::branch(&work.task)?;
@@ -749,20 +678,17 @@ fn update_review_state(work: &mut RecoveryWork, review: &ManualReview) -> Result
 }
 
 fn feedback(
-    task: &Task,
     review: &ManualReview,
     spec: &TaskContract,
     fixed: &[String],
     round: u32,
-) -> Result<serde_json::Value> {
+) -> serde_json::Value {
     let (effect, effect_cut) = tasks::effect(&review.stat, fixed);
-    let obligations =
-        tasks::task_review_obligations_for_turn(task, spec, &format!("reviewer:{}", task.id))?;
-    Ok(
-        json!({ "round": round, "effect": effect, "effect_cut": effect_cut,
+    let obligations = tasks::task_review_obligations(spec, &format!("reviewer:{}", spec.id))
+        .unwrap_or_else(|_| tasks::obligations(spec));
+    json!({ "round": round, "effect": effect, "effect_cut": effect_cut,
         "coverage": tasks::coverage(&review.verdict, &obligations),
-        "manual_snapshot": { "result": review.snapshot, "round": round } }),
-    )
+        "manual_snapshot": { "result": review.snapshot, "round": round } })
 }
 
 #[cfg(test)]

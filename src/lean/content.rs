@@ -298,35 +298,6 @@ impl Content {
         }
     }
 
-    /// Remove one known, unreferenced content body without scanning or
-    /// invalidating unrelated nested content references. The publisher lease
-    /// has the same race protection as the general collector.
-    pub(in crate::lean) fn remove(&self, reference: &Reference) -> Result<bool> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let path = self.path(reference)?;
-        let file = match std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error.into()),
-        };
-        require(
-            file.metadata()?.len() == reference.bytes,
-            "content size changed during pruning",
-        )?;
-        if staging::try_exclusive_lease(&file).is_err() {
-            return Ok(false);
-        }
-        match std::fs::remove_file(&path) {
-            Ok(()) => Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error.into()),
-        }
-    }
-
     /// Removes unreferenced content unless an active publisher holds its file lease.
     pub fn remove_unreferenced(&self, db: &mut rusqlite::Connection) -> Result<usize> {
         if !self.directory.exists() {

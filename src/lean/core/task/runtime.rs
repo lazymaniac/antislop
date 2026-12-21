@@ -212,22 +212,25 @@ fn newest_modification(path: &Path) -> Option<(std::time::SystemTime, u64)> {
     Some((newest, bytes))
 }
 
-/// Worker reports/results and worker-owned evidence can cite runtime files
-/// once a round settles. Reviewer verdicts and task feedback are deliberately
-/// excluded: reviewers are read-only, and their citations are not proof that
-/// task scratch should survive a sweep.
+/// Everything that can cite a task's runtime files once a round settles: the
+/// round's report and verdict, the contracts, reports and verdicts of the
+/// plan's tasks, and the task's evidence for its current inputs.
 pub(in crate::lean) fn citations(
     core: &Core,
     task: &Task,
     report: &str,
-    _verdict: &str,
+    verdict: &str,
 ) -> Result<String> {
-    let mut text = format!("{report}\n");
+    let mut text = format!("{report}\n{verdict}\n");
     for other in core.store.plan(&task.plan_id)? {
         text.push_str(&other.spec.to_string());
         text.push('\n');
         for part in [&other.report, &other.result].into_iter().flatten() {
             text.push_str(part);
+            text.push('\n');
+        }
+        for part in [&other.verdict, &other.feedback].into_iter().flatten() {
+            text.push_str(&part.to_string());
             text.push('\n');
         }
     }
@@ -352,59 +355,6 @@ mod tests {
         let sweep = sweep_uncited(state, "task-0001", "", cutoff).unwrap();
         assert!(sweep.removed.is_empty());
         assert!(run.exists());
-    }
-
-    #[test]
-    fn hygiene_evidence_reviewer_citations_do_not_preserve_scratch() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&dir.path().join("state"), config).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(dir.path().to_str().unwrap())
-            .unwrap()
-            .id;
-        let spec = json!({
-            "id":"t2","title":"Evidence","acceptance_criteria":[{"id":"C1","text":"Verify"}],
-            "goal":"Capture evidence","kind":"analysis","change_kind":"none"
-        });
-        let plan = core.store.add_plan(&conversation, &[spec]).unwrap();
-        let mut task = plan.into_iter().next().unwrap();
-        let component = crate::lean::core::worktree::paths::task_path_component(&task.id).unwrap();
-        let scratch = core
-            .state
-            .join("task-state")
-            .join(component)
-            .join("g0/reviewer-cited/journal");
-        write(&scratch);
-        let cited = scratch.to_string_lossy().into_owned();
-        task.verdict = Some(json!({"finding": cited}));
-        task.feedback = Some(json!({"coverage": {"H001": {"evidence": cited}}}));
-        core.store.update_task(&task).unwrap();
-
-        let text = citations(
-            &core,
-            &task,
-            "worker report without a scratch citation",
-            &format!("reviewer cites {cited}"),
-        )
-        .unwrap();
-        assert!(
-            !text.contains(&cited),
-            "reviewer citation became sweep proof: {text}"
-        );
-        let sweep = sweep_uncited(
-            &core.state,
-            &task.id,
-            &text,
-            std::time::SystemTime::now() + std::time::Duration::from_secs(5),
-        )
-        .unwrap();
-        assert!(sweep.errors.is_empty(), "{:?}", sweep.errors);
-        assert!(
-            !scratch.exists(),
-            "reviewer citation preserved task scratch"
-        );
     }
 
     #[test]

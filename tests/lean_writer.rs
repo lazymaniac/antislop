@@ -48,13 +48,7 @@ def cover(answer):
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
-    hygiene = re.findall(r"task review hygiene [^\n]*read_turn_input with input=(input-\d+)", prompt)
-    labels = {"H001": "imports", "H002": "whitespace", "H003": "inventory", "H004": "context"}
-    def evidence_for(check):
-        label = labels.get(check)
-        match = re.search(r"task review hygiene [^\n]*\b" + (label or "manifest") + r"\b[^\n]*read_turn_input with input=(input-\d+)", prompt) if label else None
-        return match.group(1) if match else (hygiene[0] if hygiene else "")
-    data["coverage"] = {i: ({"status": "ok", "note": f"inspected {evidence_for(i)} diff {i} hello.txt:1", "evidence": evidence_for(i)} if i.startswith("H") and evidence_for(i) else {"status": "ok", "note": "checked", "evidence": evidence_for(i)}) for i in ids}
+    data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
 if any(marker in prompt for marker in REVIEW):
@@ -160,9 +154,7 @@ def cover(answer):
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
-    hygiene = re.findall(r"task review hygiene [^\n]*read_turn_input with input=(input-\d+)", prompt)
-    evidence = hygiene[0] if hygiene else ""
-    data["coverage"] = {{i: ({{"status": "ok", "note": f"inspected {{evidence}} diff {{i}} hello.txt:1", "evidence": evidence}} if i.startswith("H") and evidence else {{"status": "ok", "note": "checked", "evidence": ""}}) for i in ids}}
+    data["coverage"] = {{i: {{"status": "ok", "note": "checked"}} for i in ids}}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
 if any(marker in prompt for marker in REVIEW):
@@ -2218,234 +2210,6 @@ fn integration_repair_delivers_options_and_refuses_a_silent_variant_switch() {
     assert!(prompt.contains("options can be re-evaluated"));
 }
 
-#[test]
-fn hygiene_evidence_normal_commit_binds_the_reviewer_bundle() {
-    let dir = tempfile::tempdir().unwrap();
-    let project = project(dir.path());
-    let (codex, agy) = fake_clis(dir.path());
-    for script in [&codex, &agy] {
-        let text = std::fs::read_to_string(script).unwrap();
-        std::fs::write(
-            script,
-            text.replace(
-                "\"open_decisions\": [\"Choose greeting format\"]",
-                "\"open_decisions\": []",
-            ),
-        )
-        .unwrap();
-    }
-    let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
-    let conversation = run_plan(&core, &project);
-    let task = original_tasks(&core, &conversation)
-        .into_iter()
-        .find(|task| task.spec["id"] == "t1")
-        .expect("writer task");
-    assert_eq!(task.status, "approved");
-    let db = rusqlite::Connection::open(project.join(".antislop/core.db")).unwrap();
-    let (remaining_result, turn): (String, String) = db
-        .query_row(
-            "SELECT result,reviewer_turn FROM task_review_evidence
-             WHERE task_id=?1 AND phase='remaining'",
-            [&task.id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    let post_result: String = db
-        .query_row(
-            "SELECT result FROM task_review_evidence
-             WHERE task_id=?1 AND kind='capture' AND phase='post_commit'",
-            [&task.id],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(remaining_result, post_result);
-    for phase in ["baseline", "pre_commit", "post_commit", "remaining"] {
-        let count: i64 = db
-            .query_row(
-                "SELECT count(*) FROM task_review_evidence
-                 WHERE task_id=?1 AND kind='capture' AND phase=?2",
-                rusqlite::params![task.id, phase],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(count, 1, "missing {phase}");
-    }
-    for phase in ["baseline", "pre_commit"] {
-        let (stored_result, reviewer): (Option<String>, Option<String>) = db
-            .query_row(
-                "SELECT result,reviewer_turn FROM task_review_evidence
-                 WHERE task_id=?1 AND kind='capture' AND phase=?2",
-                rusqlite::params![task.id, phase],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        assert!(
-            stored_result.is_none() && reviewer.is_none(),
-            "early row has future binding"
-        );
-    }
-    let records: i64 = db
-        .query_row(
-            "SELECT count(*) FROM task_review_evidence_inputs WHERE turn_id=?1",
-            [&turn],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert!(records > 0 && records <= 64, "attached records: {records}");
-    let mut statement = db
-        .prepare("SELECT check_id FROM checks WHERE task_id=?1")
-        .unwrap();
-    let checks: Vec<String> = statement
-        .query_map([&task.id], |row| row.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    for id in ["H001", "H002", "H003", "H004"] {
-        assert!(checks.iter().any(|check| check == id), "missing check {id}");
-    }
-}
-
-#[test]
-fn hygiene_legacy_approved_verdict_cannot_land() {
-    let dir = tempfile::tempdir().unwrap();
-    let project = project(dir.path());
-    let state = dir.path().join("state");
-    let base = antislop::lean::git::head(&project).unwrap();
-    let config = Config::from_toml(include_str!("../examples/antislop.toml")).unwrap();
-    let core = Core::open(&state, config.clone()).unwrap();
-    let conversation = support::fixture_conversation(&core, &project).unwrap();
-    let run = core
-        .store
-        .create_scope(&conversation.id, "Create a result file")
-        .unwrap();
-    let spec: antislop::lean::tasks::TaskContract = serde_json::from_value(serde_json::json!({
-        "id":"writer", "title":"Write file", "goal":"Create result.txt",
-        "acceptance_criteria":[{"id":"C1","text":"The file exists"}],
-        "kind":"implementation", "change_kind":"code",
-        "reviewer":{"summary":"file content"}
-    }))
-    .unwrap();
-    let mut task = core
-        .store
-        .add_plan(&conversation.id, &[serde_json::to_value(&spec).unwrap()])
-        .unwrap()
-        .remove(0);
-    core.store
-        .bind_plan_scope(&conversation.id, &task.plan_id, &run.id)
-        .unwrap();
-    let worktree = dir.path().join("writer");
-    antislop::lean::git::add_worktree(&project, &worktree, "test-writer", &base).unwrap();
-    std::fs::write(worktree.join("result.txt"), "approved result\n").unwrap();
-    let result =
-        antislop::lean::git::commit_all(&worktree, antislop::lean::git::CommitPurpose::TaskResult)
-            .unwrap();
-    task.status = "needs_user".into();
-    task.round = 1;
-    task.base = Some(base.clone());
-    task.result = Some(result.clone());
-    // Legacy approved verdict: approved, but no H001–H004 coverage and no
-    // runtime bundle. Consent integration must fail before Git is mutated.
-    task.verdict = Some(serde_json::json!({"approved": true, "findings": [], "coverage": {}}));
-    core.store.update_task(&task).unwrap();
-    let project_head_before = antislop::lean::git::head(&project).unwrap();
-    let token = core
-        .task_freshness_token(&conversation.id, &task.plan_id, &task.id)
-        .unwrap();
-    let error = core
-        .recover_task(antislop::lean::TaskRecoveryRequest {
-            conversation: conversation.id.clone(),
-            plan: task.plan_id.clone(),
-            task: task.id.clone(),
-            action: antislop::lean::RecoveryAction::IntegrateWithConsent,
-            consent_files: Some(vec!["result.txt".into()]),
-            freshness_token: token,
-            message: None,
-        })
-        .unwrap_err();
-    assert!(error.to_string().contains("H001"), "{error}");
-    let after = core.task_unscoped(&task.plan_id, &task.id).unwrap();
-    assert_eq!(
-        after.status, "needs_user",
-        "legacy verdict must not approve"
-    );
-    assert!(!project.join("result.txt").exists(), "nothing may land");
-    assert_eq!(
-        antislop::lean::git::head(&project).unwrap(),
-        project_head_before
-    );
-}
-
-#[test]
-fn hygiene_unparseable_approved_verdict_cannot_land() {
-    let dir = tempfile::tempdir().unwrap();
-    let project = project(dir.path());
-    let state = dir.path().join("state");
-    let base = antislop::lean::git::head(&project).unwrap();
-    let config = Config::from_toml(include_str!("../examples/antislop.toml")).unwrap();
-    let core = Core::open(&state, config.clone()).unwrap();
-    let conversation = support::fixture_conversation(&core, &project).unwrap();
-    let run = core
-        .store
-        .create_scope(&conversation.id, "Create a result file")
-        .unwrap();
-    let spec: antislop::lean::tasks::TaskContract = serde_json::from_value(serde_json::json!({
-        "id":"writer", "title":"Write file", "goal":"Create result.txt",
-        "acceptance_criteria":[{"id":"C1","text":"The file exists"}],
-        "kind":"implementation", "change_kind":"code",
-        "reviewer":{"summary":"file content"}
-    }))
-    .unwrap();
-    let mut task = core
-        .store
-        .add_plan(&conversation.id, &[serde_json::to_value(&spec).unwrap()])
-        .unwrap()
-        .remove(0);
-    core.store
-        .bind_plan_scope(&conversation.id, &task.plan_id, &run.id)
-        .unwrap();
-    let worktree = dir.path().join("writer");
-    antislop::lean::git::add_worktree(&project, &worktree, "test-writer", &base).unwrap();
-    std::fs::write(worktree.join("result.txt"), "approved result\n").unwrap();
-    let result =
-        antislop::lean::git::commit_all(&worktree, antislop::lean::git::CommitPurpose::TaskResult)
-            .unwrap();
-    task.status = "needs_user".into();
-    task.round = 1;
-    task.base = Some(base.clone());
-    task.result = Some(result.clone());
-    // Malformed verdict claiming approval: raw approved is not a boolean,
-    // so the verdict cannot deserialize. Consent integration must fail
-    // closed before Git is mutated instead of skipping validation.
-    task.verdict = Some(serde_json::json!({"approved": "yes", "findings": []}));
-    core.store.update_task(&task).unwrap();
-    let project_head_before = antislop::lean::git::head(&project).unwrap();
-    let token = core
-        .task_freshness_token(&conversation.id, &task.plan_id, &task.id)
-        .unwrap();
-    let error = core
-        .recover_task(antislop::lean::TaskRecoveryRequest {
-            conversation: conversation.id.clone(),
-            plan: task.plan_id.clone(),
-            task: task.id.clone(),
-            action: antislop::lean::RecoveryAction::IntegrateWithConsent,
-            consent_files: Some(vec!["result.txt".into()]),
-            freshness_token: token,
-            message: None,
-        })
-        .unwrap_err();
-    assert!(error.to_string().contains("H001"), "{error}");
-    let after = core.task_unscoped(&task.plan_id, &task.id).unwrap();
-    assert_eq!(
-        after.status, "needs_user",
-        "malformed verdict must not approve"
-    );
-    assert!(!project.join("result.txt").exists(), "nothing may land");
-    assert_eq!(
-        antislop::lean::git::head(&project).unwrap(),
-        project_head_before
-    );
-}
-
 fn card(core: &Core, conversation: &str, spec_id: &str) -> (Value, Value) {
     let task = core
         .store
@@ -2489,8 +2253,8 @@ fn read_only_clis(dir: &std::path::Path) -> (std::path::PathBuf, std::path::Path
     let script = std::fs::read_to_string(&agy)
         .unwrap()
         .replace(
-            r#"data["coverage"] = {i: ({"status": "ok", "note": f"inspected {evidence_for(i)} diff {i} hello.txt:1", "evidence": evidence_for(i)} if i.startswith("H") and evidence_for(i) else {"status": "ok", "note": "checked", "evidence": evidence_for(i)}) for i in ids}"#,
-            r#"data["coverage"] = {i: {"status": "ok", "note": "checked", "evidence": evidence_for(i)} for i in ids}
+            r#"data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}"#,
+            r#"data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
     data["coverage"]["X9"] = {"status": "ok", "note": "invented"}
     data["coverage"][next(i for i in ids if i.startswith("R"))] = {"status": "n/a", "note": "no build here"}"#,
         )

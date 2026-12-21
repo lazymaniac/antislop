@@ -14,8 +14,6 @@ pub(super) struct Repair<'a> {
     cancel: &'a AtomicBool,
     base: String,
     attempts: u64,
-    evidence_task: Task,
-    repair_changed_files: Vec<String>,
 }
 
 pub(super) struct RepairParts<'a> {
@@ -35,13 +33,6 @@ impl<'a> Repair<'a> {
     pub(super) fn new(parts: RepairParts<'a>) -> Self {
         let attempts = repair_count(parts.task) + 1;
         let base = parts.task.base.as_deref().unwrap_or_default().to_owned();
-        let mut evidence_task = (*parts.task).clone();
-        evidence_task.round += 1;
-        evidence_task.base = Some(parts.onto.to_owned());
-        // Early repair rows never require the original result or the future
-        // transplant result. The live task keeps its original result until the
-        // repair is successfully transplanted.
-        evidence_task.result = None;
         Self {
             core: parts.core,
             conversation: parts.conversation,
@@ -55,23 +46,10 @@ impl<'a> Repair<'a> {
             cancel: parts.cancel,
             base,
             attempts,
-            evidence_task,
-            repair_changed_files: Vec::new(),
         }
     }
 
     pub(super) fn run(&mut self) -> Result<()> {
-        // The scheduler advances the live round when it queues the independent
-        // review. Capture that next round here without changing the live round,
-        // base, or original result during the repair worker turn. The evidence
-        // clone already names the snapshot onto which the repair will transplant;
-        // the live base is advanced only by a successful transplant.
-        crate::lean::core::task::hygiene_evidence::repair_baseline(
-            self.core,
-            &self.evidence_task,
-            self.spec,
-            self.worktree,
-        )?;
         let Some(report) = self.request_repair()? else {
             return self.stop_repair();
         };
@@ -107,7 +85,10 @@ impl<'a> Repair<'a> {
                 report,
                 resume_condition,
             } => {
-                self.task.result = Some(self.commit_checkpoint()?);
+                self.task.result = Some(git::commit_all(
+                    self.worktree,
+                    git::CommitPurpose::Checkpoint,
+                )?);
                 self.task.report = Some(format!("{report}\n\nResume when: {resume_condition}"));
                 self.task.verdict = None;
                 self.core.stop(
@@ -129,7 +110,10 @@ impl<'a> Repair<'a> {
     }
 
     fn wait_for_repair_input(&mut self, request: String, checkpoint: String) -> Result<()> {
-        self.task.result = Some(self.commit_checkpoint()?);
+        self.task.result = Some(git::commit_all(
+            self.worktree,
+            git::CommitPurpose::Checkpoint,
+        )?);
         let branch =
             crate::lean::core::worktree::paths::worktree_branch(&self.core.state, self.task)?;
         crate::lean::core::task::feedback_helpers::land(
@@ -145,24 +129,6 @@ impl<'a> Repair<'a> {
         self.task.verdict = None;
         self.core
             .wait_for_question(self.conversation, self.task, &request, false)
-    }
-
-    fn commit_checkpoint(&mut self) -> Result<String> {
-        crate::lean::core::task::hygiene_evidence::pre_commit(
-            self.core,
-            &self.evidence_task,
-            self.spec,
-            self.worktree,
-        )?;
-        let result = git::commit_all(self.worktree, git::CommitPurpose::Checkpoint)?;
-        self.evidence_task.result = Some(result.clone());
-        crate::lean::core::task::hygiene_evidence::post_commit(
-            self.core,
-            &self.evidence_task,
-            self.spec,
-            self.worktree,
-        )?;
-        Ok(result)
     }
 
     fn record_attempt(&mut self) {
@@ -239,51 +205,19 @@ impl<'a> Repair<'a> {
         feedback.insert("integration_repairs".into(), json!(self.attempts));
         self.task.feedback = Some(serde_json::Value::Object(feedback));
         self.core.store.update_task(self.task)?;
-        crate::lean::core::task::hygiene_evidence::pre_commit(
-            self.core,
-            &self.evidence_task,
-            self.spec,
-            self.worktree,
-        )?;
         let result = git::transplant_repair(
             self.worktree,
             &self.base,
             self.onto,
             git::CommitPurpose::Repair,
         )?;
-        // Propagate git errors: defaulting to an empty list would let
-        // queue_review resume the batch without independent review.
-        self.repair_changed_files = git::changed_files(self.worktree, self.onto, &result)?;
         self.task.base = Some(self.onto.to_owned());
-        self.task.result = Some(result.clone());
-        self.evidence_task.result = Some(result);
-        crate::lean::core::task::hygiene_evidence::post_commit(
-            self.core,
-            &self.evidence_task,
-            self.spec,
-            self.worktree,
-        )?;
+        self.task.result = Some(result);
         self.core.store.update_task(self.task)
     }
 
     fn queue_review(&mut self) -> Result<()> {
         if self.spec.integration_batch {
-            // A batch repair that introduces code changes needs independent
-            // review before the batch continues; options-related repairs
-            // keep their existing path. With no reviewer queued for batch
-            // repairs, block instead of landing unreviewed code.
-            // Options-related repairs (Options tasks, options-owned tasks,
-            // and tasks with an options prerequisite) keep their path.
-            let options_related = crate::lean::tasks::is_options_related(self.spec);
-            if self.spec.changes_code() && !options_related && !self.repair_changed_files.is_empty()
-            {
-                return self.core.stop(
-                    self.conversation,
-                    self.task,
-                    status::NEEDS_USER,
-                    Some("batch conflict repair introduced code changes; independent review is required before batch integration continues"),
-                );
-            }
             return self
                 .core
                 .set_status(self.conversation, self.task, status::WORKING);
@@ -470,16 +404,6 @@ mod tests {
             "resume_condition": "The orchestrator must answer which greeting to keep.",
         })
         .to_string();
-        // The production entry point establishes this baseline in `run`
-        // before asking the worker for a report. The direct checkpoint test
-        // must set up the same provenance precondition explicitly.
-        crate::lean::core::task::hygiene_evidence::repair_baseline(
-            &core,
-            &repair.evidence_task,
-            &spec,
-            &worktree,
-        )
-        .unwrap();
         repair.finish_repair_report(blocked).unwrap();
 
         assert_eq!(task.status, status::COORDINATING);

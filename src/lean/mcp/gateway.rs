@@ -108,8 +108,6 @@ pub(super) struct State {
     pub(super) planner_revision: bool,
     pub(super) plan_running: bool,
     pub(super) contract: Option<crate::lean::tasks::TaskContract>,
-    /// The runtime has captured the H001–H004 bundle for this task reviewer.
-    pub(super) hygiene_evidence: bool,
     /// The turn a terminal call ended and that call, so a repeat is
     /// acknowledged instead of refused.
     pub(super) receipt: Option<(String, Value)>,
@@ -302,11 +300,6 @@ impl Gateway {
         contract: crate::lean::tasks::TaskContract,
     ) -> Result<()> {
         self.shared.state.lock().map_err(invalid)?.contract = Some(contract);
-        Ok(())
-    }
-
-    pub(crate) fn set_hygiene_evidence(&self, captured: bool) -> Result<()> {
-        self.shared.state.lock().map_err(invalid)?.hygiene_evidence = captured;
         Ok(())
     }
 

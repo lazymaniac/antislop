@@ -87,14 +87,6 @@ impl Core {
         let mut work = prepare::load(self, req, actor)?;
         work.cancel = operation.cancel.clone();
         operation.bind_task(&work.task.id);
-        // The sole early dispatch guard: only review/integrate actions are
-        // checked here, immediately after load and before actions::apply.
-        // A fresh manual snapshot (no approved verdict yet) proceeds to its
-        // snapshot setup; an existing approved verdict that is legacy,
-        // missing, or stale for the current H001–H004 bundle fails here,
-        // before prepare_review, git::snapshot, or any round/result/status
-        // or review-worktree mutation. Every other action is untouched.
-        guard_review_integrate_revalidation(self, &work)?;
         {
             let _graph = self.locks.graph();
             let _integration = self.locks.integration();
@@ -160,20 +152,6 @@ impl Core {
         }
         response::build(self, work)
     }
-}
-
-fn guard_review_integrate_revalidation(core: &Core, work: &RecoveryWork) -> Result<()> {
-    if !matches!(
-        work.req.action,
-        RecoveryAction::ReviewManualSnapshot | RecoveryAction::IntegrateWithConsent
-    ) {
-        return Ok(());
-    }
-    // A stored verdict that is approved but unparseable, legacy, or stale
-    // fails here before any mutation; a fresh request with no verdict (or
-    // a non-approved one, which prepare_review replaces) proceeds.
-    core.validate_stored_hygiene_verdict(&work.task, &work.spec)?;
-    Ok(())
 }
 
 fn ensure_current(core: &Core, work: &RecoveryWork) -> Result<()> {

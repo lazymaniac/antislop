@@ -7,11 +7,6 @@ pub(super) fn approve(
     review: &ManualReview,
     fixed: &[String],
 ) -> Result<()> {
-    // Later revalidation before the consent mutation: only a verdict that
-    // is still current-H-backed for this snapshot may reach await_consent.
-    if review.verdict.approved {
-        core.validate_current_hygiene_verdict(&work.task, &work.spec, &review.verdict)?;
-    }
     super::await_consent(core, work, review, fixed)
 }
 

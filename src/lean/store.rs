@@ -37,13 +37,8 @@ mod continuations;
 pub(in crate::lean) mod dependency_results;
 #[path = "store/evidence.rs"]
 mod evidence;
-#[path = "store/review_evidence.rs"]
-mod review_evidence;
 pub(in crate::lean) use artifacts::ArtifactReceipt;
 pub(in crate::lean) use evidence::{EvidenceReference, MAX_RESULT_EVIDENCE};
-pub(in crate::lean) use review_evidence::{
-    MAX_REVIEW_SECTION_BYTES, ReviewBundle, ReviewCapture, ReviewRow, ReviewSection,
-};
 #[path = "store/answer_waits.rs"]
 mod answer_waits;
 #[path = "store/plan_reviews.rs"]

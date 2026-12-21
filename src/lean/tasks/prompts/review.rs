@@ -249,17 +249,6 @@ pub fn reviewer_followup(task: &TaskContract, report: &str, changes: Option<&str
     render_reviewer_followup(task, &report, changes, "")
 }
 
-/// Obligations for an initial or follow-up task review: the authored set,
-/// plus H001–H004 only for an independent code review. The contract-only
-/// constructor cannot see a database task, so it matches the authored task
-/// id; runtime admission re-derives the same set from the database task.
-/// A reserved authored collision falls back to the authored set here and is
-/// rejected at admission, never silently renamed.
-fn review_obligations(task: &TaskContract) -> Vec<(String, String)> {
-    task_review_obligations(task, &format!("reviewer:{}", task.id))
-        .unwrap_or_else(|_| obligations(task))
-}
-
 fn render_reviewer_followup(
     task: &TaskContract,
     report: &str,
@@ -275,6 +264,14 @@ fn render_reviewer_followup(
         COVERAGE_FORMAT = COVERAGE_FORMAT,
         blocker = prompts::REVIEWER_BLOCKER_GUIDANCE
     )
+}
+
+/// Obligations for an initial or follow-up independent task review; the
+/// authored list alone for a reserved-id collision, which plan validation
+/// rejects. Plain `code_review_prompt` keeps the authored list.
+fn review_obligations(task: &TaskContract) -> Vec<(String, String)> {
+    task_review_obligations(task, &format!("reviewer:{}", task.id))
+        .unwrap_or_else(|_| obligations(task))
 }
 
 /// A code review the user asked for on a writer's change.

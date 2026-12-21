@@ -82,57 +82,7 @@ fn save_checkpoint(task: &mut Task, spec: &TaskContract, worktree: Option<&Path>
     Ok(())
 }
 
-#[cfg(test)]
 pub(in crate::lean) fn commit_round(
-    task: &mut Task,
-    spec: &TaskContract,
-    worktree: Option<&Path>,
-    round: u32,
-    report: &str,
-    summary: &str,
-    commit_message: &str,
-) -> Result<Option<String>> {
-    commit_round_inner(
-        None,
-        task,
-        spec,
-        worktree,
-        round,
-        report,
-        summary,
-        commit_message,
-    )
-}
-
-/// The production caller supplies the runtime store so the commit is bracketed
-/// by immutable pre/post captures. The compatibility wrapper above remains for
-/// focused Git/unit tests that do not own a Core.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::lean) fn commit_round_with_evidence(
-    core: &Core,
-    task: &mut Task,
-    spec: &TaskContract,
-    worktree: Option<&Path>,
-    round: u32,
-    report: &str,
-    summary: &str,
-    commit_message: &str,
-) -> Result<Option<String>> {
-    commit_round_inner(
-        Some(core),
-        task,
-        spec,
-        worktree,
-        round,
-        report,
-        summary,
-        commit_message,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn commit_round_inner(
-    core: Option<&Core>,
     task: &mut Task,
     spec: &TaskContract,
     worktree: Option<&Path>,
@@ -146,53 +96,12 @@ fn commit_round_inner(
         return Ok(None);
     };
     turn_result::validate_worker_commit_subject(commit_message)?;
-    // A reviewer recheck can call the commit path again with the same result
-    // and an already-clean checkout. Reuse the immutable phase rows instead of
-    // trying to replace the original pending capture with a clean snapshot.
-    let previous_result = task.result.clone();
-    let (pre_missing, post_missing) = if let Some(core) = core {
-        (
-            core.store
-                .task_review_capture_for_phase(
-                    &task.id,
-                    task.input_generation,
-                    task.round,
-                    "pre_commit",
-                    None,
-                )?
-                .is_empty(),
-            core.store
-                .task_review_capture_for_phase(
-                    &task.id,
-                    task.input_generation,
-                    task.round,
-                    "post_commit",
-                    None,
-                )?
-                .is_empty(),
-        )
-    } else {
-        (false, false)
-    };
-    let needs_pre_capture =
-        core.is_some() && (previous_result.is_none() || !git::is_clean(path) || pre_missing);
-    if let Some(core) = core
-        && needs_pre_capture
-    {
-        crate::lean::core::task::hygiene_evidence::pre_commit(core, task, spec, path)?;
-    }
     let result = if spec.change_kind() == tasks::ChangeKind::Artifact {
         git::commit_artifacts_with_message(path, &spec.outputs, commit_message, true)?
     } else {
         git::commit_all_with_message(path, commit_message)?
     };
-    let result_changed = previous_result.as_deref() != Some(result.as_str());
     task.result = Some(result.clone());
-    if let Some(core) = core
-        && (needs_pre_capture || result_changed || post_missing)
-    {
-        crate::lean::core::task::hygiene_evidence::post_commit(core, task, spec, path)?;
-    }
     let stat = git::diff_stat(path, base, &result)?;
     let files = git::changed_files(path, base, &result)?;
     let _effect = tasks::bound_cut(summary, tasks::EFFECT_LIMIT);

@@ -35,53 +35,7 @@ def _fixture_audit_response(answer):
     dispositions = [{'id': number, 'status': 'blocked', 'reason': 'The fixture reported the audit gap.'}
                     for number in range(1, len(findings or []) + 1)]
     return answer.rstrip() + '\n\n' + _fixture_block('audit_response', {'audit_ref': reference.group(1), 'findings': dispositions})
-_fixture_hygiene_read = False
-def _fixture_read_required_inputs():
-    global _fixture_hygiene_read
-    if _fixture_hygiene_read:
-        return
-    _fixture_hygiene_read = True
-    for _ in range(10000):
-        page = _fixture_tool('read_turn_input', input='next')
-        if page.get('all_required_complete'):
-            return
-    raise RuntimeError('turn inputs never completed')
-def _fixture_hygiene_evidence(check):
-    labels = {'H001': 'imports', 'H002': 'whitespace', 'H003': 'inventory', 'H004': 'context'}
-    label = labels.get(check)
-    if label:
-        match = _lr.search(r'task review hygiene [^\n]*\b' + label + r'\b[^\n]*read_turn_input with input=(input-\d+)', _fixture_prompt)
-        if match:
-            return match.group(1)
-    match = _lr.search(r'task review hygiene [^\n]*read_turn_input with input=(input-\d+)', _fixture_prompt)
-    return match.group(1) if match else ''
-def _fixture_hygiene_verdict(answer):
-    if 'task review hygiene' not in _fixture_prompt or '```verdict' not in answer:
-        return answer
-    match = _lr.search(r'```verdict\s*\n(.*?)```', answer, _lr.S)
-    if not match:
-        return answer
-    try:
-        data = json.loads(match.group(1))
-    except ValueError:
-        return answer
-    coverage = data.get('coverage')
-    if not isinstance(coverage, dict) or not any(key.startswith('H') for key in coverage):
-        return answer
-    _fixture_read_required_inputs()
-    for check, entry in coverage.items():
-        if not check.startswith('H') or not isinstance(entry, dict):
-            continue
-        evidence = entry.get('evidence') or _fixture_hygiene_evidence(check)
-        if evidence:
-            entry['evidence'] = evidence
-            if evidence not in entry.get('note', ''):
-                entry['note'] = f"{entry.get('note', '')} {evidence} diff {check} fixture:1".strip()
-        if entry.get('status') == 'n/a' and 'no new code' not in entry.get('note', ''):
-            entry['note'] = entry.get('note', '') + ' diff: no new code'
-    return answer[:match.start()] + _fixture_block('verdict', data) + answer[match.end():]
 def _fixture_answer(answer):
-    answer = _fixture_hygiene_verdict(answer)
     answer = _fixture_audit_response(answer)
     match = _lr.search(r'```plan\s*\n(.*?)\n```',answer,_lr.S)
     if match:

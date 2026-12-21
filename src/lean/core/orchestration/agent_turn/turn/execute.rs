@@ -35,13 +35,9 @@ fn execute_profile(
     let _execution = enter_execution(core, state, cancel)?;
     check_task_inputs(core, &state.role)?;
     check_retained_inputs(core, state)?;
-    let mut inputs = TurnInputs::default();
-    // Capture and validate a reviewer bundle before preparing/resuming the
-    // native session. Missing provenance therefore fails before any review
-    // worktree/session mutation; prompt rendering reuses these exact inputs.
-    prepare_review_evidence(core, state, &mut inputs)?;
     let mut prepared = prepare_agent(core, state, profile)?;
     announce_execution_started(state, events)?;
+    let mut inputs = TurnInputs::default();
     let text = prompt::prepare_prompt(core, state, &prepared.spec, prompt, &mut inputs)?;
     events.prompt_bytes.set(Some(text.len()));
     check_task_inputs(core, &state.role)?;
@@ -77,39 +73,6 @@ fn enter_execution(
 
 fn clone_error(error: &Error) -> Error {
     Error::Invalid(error.to_string())
-}
-
-fn prepare_review_evidence(
-    core: &Core,
-    state: &TurnState<'_>,
-    inputs: &mut TurnInputs,
-) -> Result<()> {
-    let Some((id, reviewer)) = task_role(&state.role) else {
-        return Ok(());
-    };
-    if !reviewer {
-        return Ok(());
-    }
-    let task = core
-        .store
-        .task_by_id(id)?
-        .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
-    let contract: TaskContract = serde_json::from_value(task.spec.clone())?;
-    if task.round == 0
-        || task.result.is_none()
-        || !crate::lean::tasks::task_review_applies_for_task(&task, &contract, &state.role)
-    {
-        return Ok(());
-    }
-    crate::lean::core::task::hygiene_evidence::remaining(
-        core,
-        &task,
-        &contract,
-        &state.cwd,
-        &state.turn.id,
-        inputs,
-    )
-    .map(|_| ())
 }
 
 fn prepare_agent(
