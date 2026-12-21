@@ -474,10 +474,7 @@ impl ConfigEditor {
                 format!("Invalid configuration draft: {error}"),
             )
         })?;
-        let mut issues = match config.validate_with_issues() {
-            Ok(()) => Vec::new(),
-            Err(issues) => issues,
-        };
+        let mut issues = config.validation_issues();
         if self.removes_orchestration() {
             issues.insert(
                 0,
@@ -573,16 +570,8 @@ impl ConfigEditor {
             return;
         }
         if let Some(section) = issue.path.first() {
-            if let Some(index) = self
-                .fields
-                .iter()
-                .position(|field| field.path.first() == Some(section))
-            {
-                self.selected = index;
-                self.selected_section = None;
-            } else {
-                self.focus_empty_card(section.clone());
-            }
+            // The proxy lookup already considered every field in this card.
+            self.focus_empty_card(section.clone());
         }
     }
 }

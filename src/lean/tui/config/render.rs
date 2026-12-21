@@ -455,7 +455,8 @@ impl ConfigEditor {
                     // Bounded window: the overlay height is capped by the
                     // terminal, so scroll the list to keep the selection
                     // visible instead of clipping it off the bottom.
-                    let reserved = lines.len() + 2; // header rows + footer + borders
+                    let inset = if compact { 0 } else { 2 };
+                    let reserved = lines.len() + 1 + inset;
                     let visible = usize::from(area.height).saturating_sub(reserved).max(1);
                     let start = selected
                         .saturating_sub(visible.saturating_sub(1))
@@ -515,15 +516,17 @@ impl ConfigEditor {
             ratatui::widgets::Block::default().style(theme.overlay()),
             rect,
         );
-        frame.render_widget(
-            Paragraph::new(lines),
-            ratatui::layout::Rect {
+        let content = if compact {
+            rect
+        } else {
+            Rect {
                 x: rect.x + 1,
                 y: rect.y + 1,
                 width: rect.width.saturating_sub(2),
                 height: rect.height.saturating_sub(2),
-            },
-        );
+            }
+        };
+        frame.render_widget(Paragraph::new(lines), content);
     }
 
     /// Compact pager: title, a section pager row, a bounded field window
@@ -569,10 +572,7 @@ impl ConfigEditor {
                 .unwrap_or_default();
             // Wrap the selected field's error below its row; the window
             // below scrolls to the field, carrying its error lines with it
-            // at any viewport height. Insert ascending: each insert grows
-            // the vector by one, so `index + 1 + offset` is always a valid
-            // insertion point (descending order would exceed `len` for
-            // late fields whose row is near the end of the section).
+            // at any viewport height.
             let mut error_line_count = 0usize;
             if self.selected_section.is_none()
                 && let Some(field) = self.fields.get(self.selected)
@@ -581,12 +581,12 @@ impl ConfigEditor {
             {
                 let wrapped = super::super::visual_text_lines(error, width);
                 error_line_count = wrapped.len();
-                for (offset, line) in wrapped.iter().enumerate() {
-                    rows.insert(
-                        index + 1 + offset,
-                        RenderRow::text(Line::styled(fit(theme, line, width), theme.error())),
-                    );
-                }
+                rows.splice(
+                    index + 1..index + 1,
+                    wrapped.iter().map(|line| {
+                        RenderRow::text(Line::styled(fit(theme, line, width), theme.error()))
+                    }),
+                );
             }
             let selected_row = rows
                 .iter()

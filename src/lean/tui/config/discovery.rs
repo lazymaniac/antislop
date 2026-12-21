@@ -3,6 +3,7 @@
 
 use super::model::{DiscoveryFetch, DiscoveryState, DiscoveryTarget, ModelPicker};
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 impl ConfigEditor {
     /// The selected profile entry's resolved launch target, applying the
@@ -106,7 +107,7 @@ impl ConfigEditor {
         // for every provider kind (the catalog tests pin non-empty per kind);
         // the empty branch stays defensive only.
         if let Some(cached) = cached.filter(|listing| !listing.models.is_empty()) {
-            let generation = self.next_discovery_generation();
+            let generation = next_discovery_generation();
             self.discovery = Some(DiscoveryState {
                 generation,
                 profile_path: profile_path.clone(),
@@ -137,13 +138,6 @@ impl ConfigEditor {
     /// back through [`ConfigEditor::deliver_model_candidates`].
     pub(in crate::lean::tui) fn take_discovery_fetch(&mut self) -> Option<DiscoveryFetch> {
         self.discovery_queue.take()
-    }
-
-    /// A generation that outranks any reply still in flight.
-    fn next_discovery_generation(&self) -> u64 {
-        self.discovery
-            .as_ref()
-            .map_or(1, |state| state.generation + 1)
     }
 
     /// Re-fetch when the resolved target for the discovered profile moved
@@ -177,7 +171,7 @@ impl ConfigEditor {
     }
 
     fn queue_discovery(&mut self, target: DiscoveryTarget, profile_path: Vec<String>) {
-        let generation = self.next_discovery_generation();
+        let generation = next_discovery_generation();
         self.discovery = Some(DiscoveryState {
             generation,
             profile_path: profile_path.clone(),
@@ -297,6 +291,12 @@ impl ConfigEditor {
             inflight: false,
         });
     }
+}
+
+/// Generations stay unique even when a refresh replaces the entire editor.
+fn next_discovery_generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// A draft provider name, which the field holds unquoted.

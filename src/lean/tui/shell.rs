@@ -177,12 +177,8 @@ fn handle_draw_result<E: std::fmt::Display>(
             Ok(())
         }
         Err(error) => {
-            let raw = error.to_string();
-            app.rendering_error = Some(raw.clone());
-            app.notice = Some(append_rendering_error(app.notice.take(), &raw));
-            if let Some(editor) = app.config_editor.as_mut() {
-                editor.status = append_rendering_error(Some(editor.status.clone()), &raw);
-            }
+            app.rendering_error = Some(error.to_string());
+            show_rendering_error(app);
             // A draw failure is not a reason to terminate the event loop or
             // discard the current editor. The next iteration can draw again.
             Ok(())

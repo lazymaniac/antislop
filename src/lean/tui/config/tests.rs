@@ -1414,6 +1414,29 @@ fn stale_provider_reply_is_dropped_and_refetch_replaces_it() {
 }
 
 #[test]
+fn discovery_reply_from_before_reload_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut editor, updates, receiver, _, _) = open_inflight_picker(&dir);
+    let (profile_path, target, editor_path, generation, result) =
+        inflight_reply(&mut editor, &updates, &receiver);
+    editor.reload_requested = true;
+    editor.refresh(ConfigEditor::new(&editor.base_source, editor.path.clone()).unwrap());
+    editor.selected = model_index(&editor);
+    editor.open_model_picker();
+
+    assert!(!editor.deliver_model_candidates(
+        profile_path,
+        target,
+        &editor_path,
+        generation,
+        result
+    ));
+    assert!(editor.discovery.as_ref().unwrap().inflight);
+    run_discovery(&mut editor, &updates, &receiver);
+    assert!(!editor.discovery.as_ref().unwrap().inflight);
+}
+
+#[test]
 fn stale_binary_reply_is_dropped_and_refetch_replaces_it() {
     let dir = tempfile::tempdir().unwrap();
     let (editor, updates, receiver, _list_a, list_b) = open_inflight_picker(&dir);
@@ -1744,4 +1767,16 @@ fn compact_model_picker_is_a_bounded_full_area_viewport() {
             "picker did not scroll at {width}x{height}: {text}"
         );
     }
+
+    let state = editor.discovery.as_mut().unwrap();
+    state.source = crate::config::ListingSource::Catalog;
+    state.status = Some("raw listing error".into());
+    let (_, text) = render_config(&editor, 12, 5);
+    assert!(text.contains("raw listing"), "{text}");
+    assert!(text.contains("Source:"), "{text}");
+    assert!(
+        text.contains("> candidat"),
+        "selected fallback model hidden: {text}"
+    );
+    assert!(text.contains("Up/Down"), "picker controls hidden: {text}");
 }

@@ -29,10 +29,6 @@ impl ValidationIssue {
             message: message.into(),
         }
     }
-
-    pub fn dotted_path(&self) -> String {
-        self.path.join(".")
-    }
 }
 
 impl fmt::Display for ValidationIssue {
