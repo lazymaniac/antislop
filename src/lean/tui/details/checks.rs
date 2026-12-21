@@ -51,7 +51,10 @@ pub fn check_rows(stored: &Value) -> Vec<CheckRow> {
     let pairs = match projected {
         Some(pairs) if !pairs.is_empty() => pairs,
         Some(_) => return Vec::new(),
-        None => obligations(&spec),
+        // Legacy fixture fallback: explicitly named shipped defaults.
+        None => {
+            crate::lean::tasks::obligations_for(&spec, crate::lean::risks::default_for_task(&spec))
+        }
     };
     pairs
         .into_iter()

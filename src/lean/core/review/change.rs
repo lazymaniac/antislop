@@ -39,12 +39,9 @@ impl Core {
         let task = self.task_unscoped(plan, id)?;
         let spec = serde_json::from_value(task.spec.clone())?;
         // Capture the ordered selected risks now, so later project edits
-        // cannot change this request. This checkpoint explicitly uses the
-        // shipped-default selector (with the WorkKind/light filtering in
-        // `default_for_task`); review-binding will change this site to
-        // `effective_for_task` from the current project's Config snapshot
-        // at simultaneous activation.
-        let selected_risks = crate::lean::risks::default_for_task(&spec);
+        // cannot change this request: the effective selection from the
+        // active project's Config snapshot, with WorkKind/light filtering.
+        let selected_risks = crate::lean::risks::effective_for_task(&self.config_snapshot(), &spec);
         let (dir, base, result) = self.change(conversation, &task)?;
         let comments = review_comments(&self.store, conversation, plan, id)?;
         let cancel = self.reserve_review(conversation)?;
@@ -241,6 +238,7 @@ fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
         add_dirs: vec![],
 
         upto_message: 0,
+        review_selection: None,
     }
 }
 
@@ -376,6 +374,23 @@ mod tests {
         );
         assert!(prompt.contains("- R900: New problem How to check: New detection"));
         assert!(!prompt.contains("- R022:"), "{prompt:.200}");
+    }
+
+    #[test]
+    fn empty_kind_request_has_goal_and_criteria_only() {
+        let spec = TaskContract {
+            kind: WorkKind::UiDesign,
+            ..review_spec("Design the empty view".into())
+        };
+        let work = review_work(spec, vec![]);
+        let mut inputs = TurnInputs::default();
+        let prompt = review_prompt(&work, &mut inputs);
+        assert!(prompt.contains("Design the empty view"), "{prompt:.200}");
+        assert!(
+            prompt.contains("C4: Drafts remain recoverable"),
+            "{prompt:.200}"
+        );
+        assert!(!prompt.contains("- R"), "{prompt:.200}");
     }
 
     #[test]

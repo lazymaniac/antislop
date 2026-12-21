@@ -1,7 +1,7 @@
 //! Full-screen details of one agent or conversation: what it was asked,
 //! its session history, deliverables, obligations, and comments.
 
-use super::super::tasks::{TaskContract, obligations, status};
+use super::super::tasks::{TaskContract, status};
 use super::taskinfo;
 use super::theme::Theme;
 use super::view::{View, agent_name, dim, duration, status_label, wrap};

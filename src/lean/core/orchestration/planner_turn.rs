@@ -297,6 +297,7 @@ fn planner_setup<'a>(context: &PlannerTurnContext<'a>) -> TurnSetup<'a> {
         add_dirs: vec![],
 
         upto_message: context.upto,
+        review_selection: None,
     }
 }
 

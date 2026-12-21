@@ -7,9 +7,10 @@ pub fn reviewer_prompt(
     task: &TaskContract,
     report: &str,
     changes: Option<&str>,
+    selected_risks: &[(String, String)],
 ) -> String {
     let report = crate::lean::prompt_context::untrusted(prompts::WORKER_REPORT_LABEL, report);
-    render_reviewer_prompt(project, task, &report, changes, "")
+    render_reviewer_prompt(project, task, &report, changes, "", selected_risks)
 }
 
 fn render_reviewer_prompt(
@@ -18,10 +19,11 @@ fn render_reviewer_prompt(
     report: &str,
     changes: Option<&str>,
     check_comments: &str,
+    selected_risks: &[(String, String)],
 ) -> String {
     let task_context = reviewer_task_context(task);
     let blocker = prompts::REVIEWER_BLOCKER_GUIDANCE;
-    let obligations = obligations_text(&obligations(task));
+    let obligations = obligations_text(&obligations_for(task, selected_risks));
     let binding = reviewer_binding(task);
     let risks = risks_note(task);
     let artifact_note = if task.change_kind() == ChangeKind::Artifact {
@@ -98,6 +100,7 @@ fn reviewer_task_context(task: &TaskContract) -> String {
 /// Resumed reviewers need the same current dependency evidence as new sessions.
 /// `earlier` holds the previous round's findings, whose fixes the reviewer
 /// confirms by id.
+#[allow(clippy::too_many_arguments)]
 pub fn reviewer_turn_prompt(
     project: &str,
     task: &TaskContract,
@@ -106,6 +109,7 @@ pub fn reviewer_turn_prompt(
     fresh: bool,
     upstream: &str,
     earlier: &[Value],
+    selected_risks: &[(String, String)],
 ) -> String {
     reviewer_result_prompt(
         project,
@@ -117,6 +121,7 @@ pub fn reviewer_turn_prompt(
         earlier,
         "",
         &mut TurnInputs::embedded(),
+        selected_risks,
     )
 }
 
@@ -168,7 +173,11 @@ pub(crate) fn reviewer_result_prompt(
     earlier: &[Value],
     check_comments: &str,
     inputs: &mut TurnInputs,
+    selected_risks: &[(String, String)],
 ) -> String {
+    // Obligations are composed from the original contract before
+    // `task_contract` may offload it and drop the goal and criteria.
+    let original = task.clone();
     let task = inputs.task_contract(task, ReadFor::Review);
     let label = if fresh {
         prompts::WORKER_REPORT_LABEL
@@ -192,9 +201,16 @@ pub(crate) fn reviewer_result_prompt(
         ),
     };
     let prompt = if fresh {
-        render_reviewer_prompt(project, &task, &report, changes, check_comments)
+        render_reviewer_prompt(
+            project,
+            &original,
+            &report,
+            changes,
+            check_comments,
+            selected_risks,
+        )
     } else {
-        render_reviewer_followup(&task, &report, changes, check_comments)
+        render_reviewer_followup(&original, &report, changes, check_comments, selected_risks)
     };
     prompt + &earlier_findings(earlier, inputs) + upstream
 }
@@ -243,10 +259,15 @@ fn format_earlier_finding(finding: &Value) -> String {
     )
 }
 
-pub fn reviewer_followup(task: &TaskContract, report: &str, changes: Option<&str>) -> String {
+pub fn reviewer_followup(
+    task: &TaskContract,
+    report: &str,
+    changes: Option<&str>,
+    selected_risks: &[(String, String)],
+) -> String {
     let report =
         crate::lean::prompt_context::untrusted(prompts::UPDATED_WORKER_REPORT_LABEL, report);
-    render_reviewer_followup(task, &report, changes, "")
+    render_reviewer_followup(task, &report, changes, "", selected_risks)
 }
 
 fn render_reviewer_followup(
@@ -254,13 +275,14 @@ fn render_reviewer_followup(
     report: &str,
     changes: Option<&str>,
     check_comments: &str,
+    selected_risks: &[(String, String)],
 ) -> String {
     format!(
         prompts::template!(REVIEWER_FOLLOWUP),
         report = report,
         changes = change_note(changes),
         check_comments = check_comments.to_owned(),
-        obligations = obligations_text(&obligations(task)),
+        obligations = obligations_text(&obligations_for(task, selected_risks)),
         COVERAGE_FORMAT = COVERAGE_FORMAT,
         blocker = prompts::REVIEWER_BLOCKER_GUIDANCE
     )

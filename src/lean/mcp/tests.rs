@@ -614,9 +614,43 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     assert!(schema["properties"]["goal"].is_object());
     assert!(schema["properties"]["C1"].is_object());
     assert!(schema["properties"]["C1"].get("description").is_none());
-    let ids = crate::lean::tasks::obligations(&task).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    let ids = crate::lean::tasks::obligations_for(&task, crate::lean::risks::default_for_task(&task)).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
     assert_eq!(review["inputSchema"]["properties"]["findings"]["items"]["properties"]["check"]["enum"], json!(ids));
-    assert_eq!(schema["required"].as_array().unwrap().len(),crate::lean::tasks::obligations(&task).len());
+    assert_eq!(schema["required"].as_array().unwrap().len(),crate::lean::tasks::obligations_for(&task, crate::lean::risks::default_for_task(&task)).len());
+    // A pinned selection replaces the defaults exactly: a custom id and
+    // an edited known id are required, other-domain ids are not.
+    let pinned = vec![
+        ("R9001".to_owned(), "Custom edited risk. How to check: inspect".to_owned()),
+        ("R086".to_owned(), "Edited problem. How to check: edited detection".to_owned()),
+    ];
+    let list = scoped_tool_list(&State {
+        role: "reviewer:t".into(),
+        contract: Some(task.clone()),
+        review_selection: Some(pinned.clone()),
+        ..State::default()
+    });
+    let review = list.iter().find(|entry| entry["name"] == "review").unwrap();
+    let schema = &review["inputSchema"]["properties"]["checks"];
+    assert_eq!(schema["required"], json!(["goal", "C1", "R9001", "R086"]));
+    assert!(schema["properties"]["R9001"].is_object());
+    assert!(schema["properties"]["R086"].is_object());
+    assert!(schema["properties"].get("R001").is_none());
+    assert_eq!(
+        review["inputSchema"]["properties"]["findings"]["items"]["properties"]["check"]["enum"],
+        json!(["goal", "C1", "R9001", "R086"])
+    );
+    // An explicit empty pin requires only goal and authored criteria.
+    let list = scoped_tool_list(&State {
+        role: "reviewer:t".into(),
+        contract: Some(task.clone()),
+        review_selection: Some(vec![]),
+        ..State::default()
+    });
+    let review = list.iter().find(|entry| entry["name"] == "review").unwrap();
+    assert_eq!(
+        review["inputSchema"]["properties"]["checks"]["required"],
+        json!(["goal", "C1"])
+    );
 }
 
 #[test]

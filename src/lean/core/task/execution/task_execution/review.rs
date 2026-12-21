@@ -29,6 +29,7 @@ struct ReviewTurn<'a> {
     upstream: &'a str,
     findings: &'a [serde_json::Value],
     user_checks: String,
+    selected_risks: Vec<(String, String)>,
 }
 
 pub(super) struct VerdictSave<'a> {
@@ -40,26 +41,35 @@ pub(super) struct VerdictSave<'a> {
     pub changes: Option<&'a str>,
     pub summary_effect: Option<(String, bool)>,
     pub repairs: u64,
+    pub selected_risks: Vec<(String, String)>,
 }
 
-pub(super) fn run(mut input: ReviewRound<'_>) -> Result<Option<Verdict>> {
-    let answer = request_review(&mut input)?;
+#[allow(clippy::type_complexity)]
+pub(super) fn run(mut input: ReviewRound<'_>) -> Result<(Option<Verdict>, Vec<(String, String)>)> {
+    // Pin (or reuse) this generation's selection before the reviewer
+    // launches, from the active project Config on first registration.
+    let selected_risks = input.core.pin_review_risks(input.task, input.spec)?;
+    let answer = request_review(&mut input, &selected_risks)?;
     let Some(answer) = answer else {
         input
             .core
             .stop_task(input.conversation, input.task, input.reviewer, input.cancel)?;
-        return Ok(None);
+        return Ok((None, selected_risks));
     };
-    parse_verdict(
+    let verdict = parse_verdict(
         input.core,
         input.conversation,
         input.task,
         answer,
         input.report,
-    )
+    )?;
+    Ok((verdict, selected_risks))
 }
 
-fn request_review(input: &mut ReviewRound<'_>) -> Result<Option<String>> {
+fn request_review(
+    input: &mut ReviewRound<'_>,
+    selected_risks: &[(String, String)],
+) -> Result<Option<String>> {
     input
         .core
         .set_status(input.conversation, input.task, status::REVIEWING)?;
@@ -73,6 +83,7 @@ fn request_review(input: &mut ReviewRound<'_>) -> Result<Option<String>> {
             .resolve(input.spec.kind, RoleKind::Reviewer),
         input.workdir,
         input.add_dirs.to_vec(),
+        selected_risks.to_vec(),
     );
     let checks = input
         .core
@@ -94,6 +105,7 @@ fn request_review(input: &mut ReviewRound<'_>) -> Result<Option<String>> {
         upstream: input.upstream,
         findings: input.findings,
         user_checks: checks,
+        selected_risks: selected_risks.to_vec(),
     })
 }
 
@@ -112,6 +124,7 @@ fn run_review_turn(input: ReviewTurn<'_>) -> Result<Option<String>> {
                 input.findings,
                 &input.user_checks,
                 inputs,
+                &input.selected_risks,
             )
         })
 }
@@ -144,8 +157,9 @@ pub(super) fn record_checks(
     task: &Task,
     spec: &TaskContract,
     verdict: &Verdict,
+    selected_risks: &[(String, String)],
 ) -> Result<()> {
-    let obligations = tasks::obligations(spec);
+    let obligations = tasks::obligations_for(spec, selected_risks);
     for (id, _) in &obligations {
         record_one(core, conversation, task, verdict, id);
     }
@@ -186,6 +200,7 @@ pub(super) fn save_verdict(mut input: VerdictSave<'_>) -> Result<()> {
         input.changes,
         input.summary_effect,
         input.repairs,
+        &input.selected_risks,
     );
     if input.spec.kind == WorkKind::Options && input.verdict.approved {
         let result = input.core.store.completed_task_output(input.task)?;
@@ -217,6 +232,7 @@ fn stamp_verdict(task: &Task, verdict: &mut Verdict) {
     *verdict = serde_json::from_value(value).expect("stamped verdict deserializes");
 }
 
+#[allow(clippy::too_many_arguments)]
 fn set_feedback(
     task: &mut Task,
     spec: &TaskContract,
@@ -225,8 +241,9 @@ fn set_feedback(
     changes: Option<&str>,
     summary_effect: Option<(String, bool)>,
     repairs: u64,
+    selected_risks: &[(String, String)],
 ) {
-    let obligations = tasks::obligations(spec);
+    let obligations = tasks::obligations_for(spec, selected_risks);
     let effect = summary_effect
         .or_else(|| changes.map(|change| (change.to_owned(), false)))
         .or_else(|| (!spec.change_kind.has_delivery()).then(|| tasks::report_effect(report)));

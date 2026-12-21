@@ -7,6 +7,7 @@ pub(in crate::lean) fn build<'a>(
     profile: Result<ResolvedProfile>,
     cwd: &Path,
     add_dirs: Vec<PathBuf>,
+    review_selection: Vec<(String, String)>,
 ) -> TurnSetup<'a> {
     TurnSetup {
         session_policy: SessionPolicy::TaskRound {
@@ -21,5 +22,6 @@ pub(in crate::lean) fn build<'a>(
         add_dirs,
 
         upto_message: 0,
+        review_selection: Some(review_selection),
     }
 }

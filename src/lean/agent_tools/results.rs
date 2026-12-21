@@ -96,7 +96,32 @@ impl Core {
                 .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
             self.store.assert_task_inputs(&task)?;
             let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
-            result.validate_task(&spec, reviewer)?;
+            if reviewer && matches!(result, TurnResult::Review { .. }) {
+                // Accept only a result bound to this exact turn, task
+                // and generation: the risk-retention binding must be
+                // pinned (or legacy-derived for a genuine pre-activation
+                // generation). A missing/corrupt pin, a stale generation
+                // or an unregistered reviewer turn rejects completion;
+                // no default or live-catalog reconstruction occurs.
+                let selected: Vec<(String, String)> = match self
+                    .store
+                    .review_risk_binding_for_turn(turn)?
+                {
+                    store::ReviewRiskBinding::Pinned(risks)
+                    | store::ReviewRiskBinding::Legacy(risks) => {
+                        risks.into_iter().map(|risk| (risk.id, risk.text)).collect()
+                    }
+                    store::ReviewRiskBinding::Unreviewed => {
+                        return Err(Error::Invalid(format!(
+                            "reviewer turn {turn} for task {} generation {} has no pinned review risk binding; register it with the risk-retention turn API before accepting its result",
+                            task.id, task.input_generation
+                        )));
+                    }
+                };
+                result.validate_task_with_selection(&spec, reviewer, Some(&selected))?;
+            } else {
+                result.validate_task(&spec, reviewer)?;
+            }
             if reviewer && let TurnResult::Review { verdict, .. } = result {
                 self.check_review_evidence(conversation, turn, &task, &spec, verdict)?;
             }

@@ -62,10 +62,37 @@ impl Core {
         Ok(task)
     }
 
+    /// Pin the reviewer's risk selection for `task`'s current input
+    /// generation from the active project `Config`, or return the
+    /// selection already pinned for that generation. First insertion
+    /// wins; legacy-reviewed generations pin their shipped defaults.
+    /// The pin is durable before any reviewer launch.
+    pub(in crate::lean) fn pin_review_risks(
+        &self,
+        task: &Task,
+        spec: &crate::lean::tasks::TaskContract,
+    ) -> Result<Vec<(String, String)>> {
+        let candidate: Vec<crate::lean::store::ReviewRiskSelection> =
+            crate::lean::risks::effective_for_task(&self.config_snapshot(), spec)
+                .into_iter()
+                .map(|(id, text)| crate::lean::store::ReviewRiskSelection::new(id, text))
+                .collect();
+        Ok(self
+            .store
+            .get_or_pin_review_risks(
+                &task.id,
+                task.input_generation,
+                task.input_generation,
+                &candidate,
+            )?
+            .into_iter()
+            .map(|risk| (risk.id, risk.text))
+            .collect())
+    }
+
     /// Attach the generation-scoped obligation projection for the task's
-    /// current input generation. Genuinely unreviewed tasks keep the
-    /// named shipped-default preview selection (review-binding owns
-    /// switching this site to the active project `Config`); pinned and
+    /// current input generation. Genuinely unreviewed tasks preview the
+    /// effective selection from the active project `Config`; pinned and
     /// legacy generations use their retained/default selection. A missing
     /// required pin or corrupt metadata is an error. Specs that do not
     /// parse as a contract carry no projection, preserving read access
@@ -76,11 +103,26 @@ impl Core {
         else {
             return Ok(());
         };
-        task.obligations = Some(self.store.obligation_projection(
-            &task.id,
-            task.input_generation,
-            &contract,
-        )?);
+        task.obligations = Some(
+            match self
+                .store
+                .review_risk_binding(&task.id, task.input_generation)?
+            {
+                crate::lean::store::ReviewRiskBinding::Unreviewed => serde_json::to_value(
+                    crate::lean::tasks::obligations_for(
+                        &contract,
+                        crate::lean::risks::effective_for_task(&self.config_snapshot(), &contract),
+                    )
+                    .into_iter()
+                    .map(|(id, text)| serde_json::json!({"id": id, "text": text}))
+                    .collect::<Vec<_>>(),
+                )?,
+                _ => {
+                    self.store
+                        .obligation_projection(&task.id, task.input_generation, &contract)?
+                }
+            },
+        );
         Ok(())
     }
 
@@ -287,17 +329,20 @@ mod tests {
             .unwrap();
         let (proj, empty) = (&plan[0], &plan[1]);
 
-        // Genuinely unreviewed: shipped defaults, not R999.
+        // Genuinely unreviewed: the effective project selection, R999.
         let preview = core.task_checks(&plan[0].plan_id, "proj").unwrap();
-        assert!(!obligation_ids(&preview).contains(&"R999".to_owned()));
+        assert!(obligation_ids(&preview).contains(&"R999".to_owned()));
         let contract: crate::lean::tasks::TaskContract =
             serde_json::from_value(preview.spec.clone()).unwrap();
         assert_eq!(
             obligation_ids(&preview),
-            crate::lean::tasks::obligations(&contract)
-                .into_iter()
-                .map(|(id, _)| id)
-                .collect::<Vec<_>>()
+            crate::lean::tasks::obligations_for(
+                &contract,
+                crate::lean::risks::effective_for_task(&core.config_snapshot(), &contract)
+            )
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
         );
         assert_eq!(
             obligation_ids(&core.task(&plan[0].plan_id, "proj").unwrap()),
@@ -341,5 +386,95 @@ mod tests {
             .unwrap();
         assert!(core.task_checks(&plan[0].plan_id, "proj").is_err());
         assert!(core.task(&plan[0].plan_id, "proj").is_err());
+    }
+
+    #[test]
+    fn marked_generation_with_missing_pin_rejects_turn_registration_and_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let config =
+            crate::config::Config::from_toml(include_str!("../../../../examples/antislop.toml"))
+                .unwrap();
+        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(dir.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        let plan = core
+            .store
+            .add_plan(&conversation, &[spec("marked")])
+            .unwrap();
+        let task = &plan[0];
+        let pinned = vec![ReviewRiskSelection::new(
+            "R9001",
+            "Custom. How to check: inspect",
+        )];
+        core.store
+            .get_or_pin_review_risks(&task.id, 0, 0, &pinned)
+            .unwrap();
+        let turn = core
+            .store
+            .start_review_turn_marked(
+                &conversation,
+                &task.id,
+                "fixture",
+                0,
+                Some(&task.plan_id),
+                0,
+            )
+            .unwrap();
+        // Remove only the pin payload; the generation and turn markers
+        // survive, so every consumer must error, never rebuild.
+        core.store
+            .db()
+            .execute(
+                "DELETE FROM task_review_risks WHERE task_id=?1 AND generation=0",
+                [&task.id],
+            )
+            .unwrap();
+        assert!(
+            core.store
+                .review_risk_binding_for_turn(&turn.id)
+                .unwrap_err()
+                .to_string()
+                .contains("pin is missing")
+        );
+        assert!(
+            core.store
+                .start_review_turn_marked(
+                    &conversation,
+                    &task.id,
+                    "fixture",
+                    0,
+                    Some(&task.plan_id),
+                    0,
+                )
+                .is_err()
+        );
+        assert!(core.task_checks(&task.plan_id, "marked").is_err());
+        // A genuine legacy unmarked generation still derives defaults.
+        let legacy = core
+            .store
+            .add_plan(&conversation, &[spec("legacy")])
+            .unwrap()
+            .remove(0);
+        let legacy_turn = core
+            .store
+            .start_turn(
+                &conversation,
+                &format!("reviewer:{}", legacy.id),
+                "fixture",
+                0,
+                Some(&legacy.plan_id),
+            )
+            .unwrap();
+        let binding = core
+            .store
+            .review_risk_binding_for_turn(&legacy_turn.id)
+            .unwrap();
+        assert!(!matches!(
+            binding,
+            crate::lean::store::ReviewRiskBinding::Unreviewed
+        ));
     }
 }

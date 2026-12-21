@@ -297,6 +297,7 @@ echo '{"type":"turn.completed"}'
                     add_dirs: vec![],
 
                     upto_message: 0,
+                    review_selection: None,
                 };
                 assert_eq!(
                     core.turn(setup, &AtomicBool::new(false), |_, _| "Do the task".into())
@@ -598,6 +599,7 @@ fn execute(
 
             profile: Ok(profile),
             upto_message: 0,
+            review_selection: None,
         },
         &AtomicBool::new(false),
         // Production identity markers live in the Assignment opening; the

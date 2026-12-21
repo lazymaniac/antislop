@@ -23,12 +23,12 @@ impl Execution<'_> {
         if crate::lean::daemon::activation::gate_approval(self.core, self.task)? {
             return Ok(false);
         }
-        let Some(verdict) =
-            self.review_round(round, state, &finished.report, finished.changes.as_deref())?
-        else {
+        let (verdict, selected_risks) =
+            self.review_round(round, state, &finished.report, finished.changes.as_deref())?;
+        let Some(verdict) = verdict else {
             return Ok(false);
         };
-        self.settle_round(state, verdict, finished, started)
+        self.settle_round(state, verdict, finished, started, &selected_risks)
     }
 
     fn finish_worker_report(&mut self, round: u32, raw: String) -> Result<Option<FinishedWorker>> {
@@ -140,13 +140,14 @@ impl Execution<'_> {
         })
     }
 
+    #[allow(clippy::type_complexity)]
     fn review_round(
         &mut self,
         round: u32,
         state: &RoundState,
         report: &str,
         changes: Option<&str>,
-    ) -> Result<Option<Verdict>> {
+    ) -> Result<(Option<Verdict>, Vec<(String, String)>)> {
         review::run(review::ReviewRound {
             core: self.core,
             conversation: self.conversation,
@@ -170,8 +171,9 @@ impl Execution<'_> {
         mut verdict: Verdict,
         finished: FinishedWorker,
         started: std::time::SystemTime,
+        selected_risks: &[(String, String)],
     ) -> Result<bool> {
-        let obligations = tasks::obligations(&self.spec);
+        let obligations = tasks::obligations_for(&self.spec, selected_risks);
         let incomplete = !tasks::unaccounted(&verdict, &obligations).is_empty();
         tasks::settle(
             &mut verdict,
@@ -179,7 +181,7 @@ impl Execution<'_> {
             !self.spec.change_kind.has_delivery(),
         );
         let report = finished.report.clone();
-        self.save_round_verdict(&verdict, finished)?;
+        self.save_round_verdict(&verdict, finished, selected_risks)?;
         self.sweep_runtime(&report, &verdict, started);
         if incomplete {
             return self.incomplete();
@@ -191,8 +193,20 @@ impl Execution<'_> {
         self.update_progress(state, verdict)
     }
 
-    fn save_round_verdict(&mut self, verdict: &Verdict, finished: FinishedWorker) -> Result<()> {
-        review::record_checks(self.core, self.conversation, self.task, &self.spec, verdict)?;
+    fn save_round_verdict(
+        &mut self,
+        verdict: &Verdict,
+        finished: FinishedWorker,
+        selected_risks: &[(String, String)],
+    ) -> Result<()> {
+        review::record_checks(
+            self.core,
+            self.conversation,
+            self.task,
+            &self.spec,
+            verdict,
+            selected_risks,
+        )?;
         review::save_verdict(review::VerdictSave {
             core: self.core,
             task: self.task,
@@ -202,6 +216,7 @@ impl Execution<'_> {
             changes: finished.changes.as_deref(),
             summary_effect: Some(finished.summary),
             repairs: self.integration_repairs,
+            selected_risks: selected_risks.to_vec(),
         })
     }
 

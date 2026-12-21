@@ -443,6 +443,7 @@ mod tests {
                                         session.introduce(),
                                         "",
                                         &[],
+                                        &crate::lean::risks::default_for_task(&contract),
                                     )
                                 } else {
                                     tasks::worker_turn_prompt(
@@ -483,7 +484,7 @@ mod tests {
                             !prompt.contains("```json")
                                 && !prompt.contains("antislop activate --binary")
                         );
-                        for (id, text) in crate::lean::risks::for_task(&contract) {
+                        for (id, text) in crate::lean::risks::default_for_task(&contract) {
                             if reviewer {
                                 assert!(prompt.contains(&id) && prompt.contains(&text));
                             } else {

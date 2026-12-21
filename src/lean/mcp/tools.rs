@@ -222,7 +222,16 @@ pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
     {
         let checks = &mut review["inputSchema"]["properties"]["checks"];
         let check_schema = checks["additionalProperties"].clone();
-        let obligations = crate::lean::tasks::obligations(task);
+        // The pinned selection for this turn's generation; without a
+        // registered binding (legacy fixtures only) fall back to the
+        // explicitly named shipped defaults.
+        let obligations = match &state.review_selection {
+            Some(selected) => crate::lean::tasks::obligations_for(task, selected),
+            None => crate::lean::tasks::obligations_for(
+                task,
+                crate::lean::risks::default_for_task(task),
+            ),
+        };
         checks["properties"] = obligations
             .iter()
             .map(|(id, _)| (id.clone(), check_schema.clone()))

@@ -1,9 +1,9 @@
 //! Selection and rendering of reviewer risks.
 //!
-//! The shipped rows live in `src/config/review_risks.toml`. Project overrides
-//! are deliberately explicit at this checkpoint: production callers use the
-//! `default_*`/`for_*` compatibility selectors until review-binding activates
-//! the active project configuration.
+//! The shipped rows live in `src/config/review_risks.toml`. Production
+//! reviewer paths select with `effective_for_task` from the active project
+//! `Config` and pin the result per task input generation; `default_*` is
+//! retained only for legacy interpretation and test fixtures.
 
 use crate::config::{Config, RiskCheck, WorkKind};
 use crate::lean::tasks::TaskContract;
@@ -78,16 +78,6 @@ pub fn default_for_task(task: &TaskContract) -> Vec<(String, String)> {
             .unwrap_or_default(),
         task,
     )
-}
-
-/// Default-only compatibility adapter for existing kind consumers.
-pub fn for_kind(kind: WorkKind) -> impl Iterator<Item = (String, String)> {
-    default_for_kind(kind).into_iter()
-}
-
-/// Default-only compatibility adapter for existing task consumers.
-pub fn for_task(task: &TaskContract) -> impl Iterator<Item = (String, String)> {
-    default_for_task(task).into_iter()
 }
 
 #[cfg(test)]
@@ -237,9 +227,12 @@ mod tests {
             ["goal", "C1", "R181", "R900", "R183"]
         );
         assert!(
-            crate::lean::tasks::obligations(&ordinary)
-                .iter()
-                .all(|(id, _)| id != "R900")
+            crate::lean::tasks::obligations_for(
+                &ordinary,
+                crate::lean::risks::default_for_task(&ordinary)
+            )
+            .iter()
+            .all(|(id, _)| id != "R900")
         );
 
         let mut light = ordinary.clone();
@@ -260,32 +253,39 @@ mod tests {
             ["R181", "R183", "R184", "R186"]
         );
         assert_eq!(
-            crate::lean::tasks::obligations(&light)
-                .iter()
-                .map(|(id, _)| id.as_str())
-                .collect::<Vec<_>>(),
+            crate::lean::tasks::obligations_for(
+                &light,
+                crate::lean::risks::default_for_task(&light)
+            )
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
             ["goal", "C1", "R181", "R183", "R184", "R186"]
         );
 
-        // The task reviewer is intentionally still default-only in this
-        // checkpoint, even though a valid replacement Config exists.
-        // `code_review_prompt` takes its list explicitly; this fixture
-        // passes the same shipped-default selection the production
-        // request captures at preparation until review-binding.
-        let independent =
-            crate::lean::tasks::reviewer_prompt("project", &light, "worker report", None);
-        assert!(independent.contains("R184"), "{independent}");
-        assert!(independent.contains("R186"), "{independent}");
+        // With the effective light selection, the reviewer sees the
+        // edited shipped id and the custom ordinary id is filtered
+        // out of the light gate; the shipped-default selection still
+        // shows the four static-analysis ids for legacy fixtures.
+        let independent = crate::lean::tasks::reviewer_prompt(
+            "project",
+            &light,
+            "worker report",
+            None,
+            &effective_for_task(&config, &light),
+        );
+        assert!(independent.contains("Edited static"), "{independent}");
         assert!(!independent.contains("Custom ordinary"), "{independent}");
+        assert!(!independent.contains("R184"), "{independent}");
         let code_review = crate::lean::tasks::code_review_prompt(
             "project",
             &light,
             "base",
             Some("result"),
             &[],
-            &default_for_task(&light),
+            &effective_for_task(&config, &light),
         );
-        assert!(code_review.contains("R184"), "{code_review}");
+        assert!(code_review.contains("Edited static"), "{code_review}");
         assert!(!code_review.contains("Custom ordinary"), "{code_review}");
     }
 }

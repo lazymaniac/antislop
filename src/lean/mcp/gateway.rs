@@ -108,6 +108,9 @@ pub(super) struct State {
     pub(super) planner_revision: bool,
     pub(super) plan_running: bool,
     pub(super) contract: Option<crate::lean::tasks::TaskContract>,
+    /// Pinned reviewer risk selection for the current reviewer turn;
+    /// the `review` schema is built from it, never from live defaults.
+    pub(super) review_selection: Option<Vec<(String, String)>>,
     /// The turn a terminal call ended and that call, so a repeat is
     /// acknowledged instead of refused.
     pub(super) receipt: Option<(String, Value)>,
@@ -300,6 +303,19 @@ impl Gateway {
         contract: crate::lean::tasks::TaskContract,
     ) -> Result<()> {
         self.shared.state.lock().map_err(invalid)?.contract = Some(contract);
+        Ok(())
+    }
+
+    /// Records the pinned reviewer risk selection for the current turn,
+    /// so the `review` schema requires exactly those checks.
+    pub(crate) fn set_review_selection(&self, selection: Vec<(String, String)>) -> Result<()> {
+        self.shared.state.lock().map_err(invalid)?.review_selection = Some(selection);
+        Ok(())
+    }
+
+    /// Clears any reviewer selection for a non-reviewer turn.
+    pub(crate) fn clear_review_selection(&self) -> Result<()> {
+        self.shared.state.lock().map_err(invalid)?.review_selection = None;
         Ok(())
     }
 

@@ -1422,6 +1422,22 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
         .unwrap();
     wait_idle(&core, &conversation);
     let before = core.task(&plan, "t1").unwrap();
+    // Publish catalog B before the independent request: the request
+    // captures B (custom and edited ids, removed defaults gone), while
+    // the task's A-pinned verdict and pin stay untouched.
+    {
+        let mut parsed = Config::from_toml(&format!(
+            "{}\n[[review_risks.implementation]]\nid = \"R9001\"\nproblem = \"Independent custom problem\"\ndetect = \"Independent custom detection\"\n[[review_risks.implementation]]\nid = \"R022\"\nproblem = \"Edited independent problem\"\ndetect = \"Edited independent detection\"\n",
+            include_str!("../examples/antislop.toml")
+        ))
+        .unwrap();
+        let current = core.config_snapshot();
+        parsed.providers = current.providers.clone();
+        parsed.profiles = current.profiles.clone();
+        parsed.routing = current.routing.clone();
+        parsed.orchestrator = current.orchestrator.clone();
+        core.replace_config(parsed);
+    }
     core.review_change(&conversation, &plan, "t1").unwrap();
     assert!(
         core.review_change(&conversation, &plan, "t1").is_err(),
@@ -1455,12 +1471,15 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
         .unwrap();
     let prompt = review["args"].to_string();
     assert!(prompt.contains("add a name") && prompt.contains("line 1 of hello.txt"));
-    // Before activation the request captures the shipped defaults for
-    // the implementation kind, and the completion event persists that
-    // exact ordered list; the prompt carried the same ids.
+    // The request captured catalog B, and the completion event persists
+    // that exact ordered list; the prompt carried the same ids.
     let selected = reviews[1]["selected_risks"].as_array().unwrap();
-    assert_eq!(selected.len(), 14);
-    assert_eq!(selected[0]["id"], "R022");
+    assert_eq!(selected.len(), 2);
+    assert_eq!(selected[0]["id"], "R9001");
+    assert_eq!(selected[1]["id"], "R022");
+    assert!(prompt.contains("Independent custom problem"));
+    assert!(prompt.contains("Edited independent problem"));
+    assert!(!prompt.contains("- R023:"));
     for entry in selected {
         let id = entry["id"].as_str().unwrap();
         assert!(
@@ -1488,6 +1507,18 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
     );
     // The review never changes the task's pin, verdict or source.
     let after = core.task(&plan, "t1").unwrap();
+    assert_eq!(after.verdict, before.verdict);
+    let pinned_ids: Vec<String> = after
+        .obligations
+        .as_ref()
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(!pinned_ids.contains(&"R9001".to_owned()), "{pinned_ids:?}");
+    assert!(pinned_ids.contains(&"R022".to_owned()), "{pinned_ids:?}");
     assert_eq!(after.status, before.status);
     assert_eq!(after.base, before.base);
     assert_eq!(after.result, before.result);
@@ -1544,7 +1575,10 @@ fn an_applied_change_gives_its_card_the_effect_and_the_full_coverage() {
     // the common checks and the kind's checklist — all answered ok.
     let spec: antislop::lean::tasks::TaskContract =
         serde_json::from_value(task.spec.clone()).unwrap();
-    let obligations = antislop::lean::tasks::obligations(&spec);
+    let obligations = antislop::lean::tasks::obligations_for(
+        &spec,
+        antislop::lean::risks::default_for_task(&spec),
+    );
     assert_eq!(feedback["coverage"]["total"], obligations.len());
     assert_eq!(
         feedback["coverage"]["ok"].as_u64().unwrap()
@@ -1921,7 +1955,10 @@ fn a_read_only_card_says_not_applicable_and_counts_only_real_obligations() {
     assert_eq!(feedback["effect"], "README read; 3 notes filed");
     let spec: antislop::lean::tasks::TaskContract =
         serde_json::from_value(task.spec.clone()).unwrap();
-    let obligations = antislop::lean::tasks::obligations(&spec);
+    let obligations = antislop::lean::tasks::obligations_for(
+        &spec,
+        antislop::lean::risks::default_for_task(&spec),
+    );
     assert_eq!(feedback["coverage"]["total"], obligations.len());
     // The invented id is counted nowhere; a domain risk that does not apply
     // to a read-only report is marked n/a and still approves.

@@ -99,6 +99,75 @@ mod tests {
         )
         .unwrap();
         assert!(result.validate_task(&task(), true).is_err());
+        // With an explicit pinned selection, a complete verdict over
+        // exactly goal + criteria + the pinned ids validates, while a
+        // verdict over the shipped defaults (or with an extra/unknown
+        // check, a missing note, or an issue without a blocking
+        // finding) is rejected.
+        let pinned = vec![
+            ("R9001".to_owned(), "Custom risk. How to check: inspect".to_owned()),
+            ("R086".to_owned(), "Edited risk. How to check: edited".to_owned()),
+        ];
+        let mut verdict = json!({"approved": true, "findings": [], "coverage": {
+            "goal": {"status": "ok", "note": "goal checked"},
+            "C1": {"status": "ok", "note": "criteria checked"},
+            "R9001": {"status": "ok", "note": "custom checked"},
+            "R086": {"status": "ok", "note": "edited checked"}
+        }});
+        let result: TurnResult = serde_json::from_value(json!({
+            "type": "review", "report": "Reviewed", "verdict": verdict
+        }))
+        .unwrap();
+        result
+            .validate_task_with_selection(&task(), true, Some(&pinned))
+            .unwrap();
+        assert!(result.validate_task(&task(), true).is_err());
+        // Extra unknown check.
+        verdict["coverage"]["R001"] = json!({"status": "ok", "note": "not selected"});
+        let result: TurnResult = serde_json::from_value(json!({
+            "type": "review", "report": "Reviewed", "verdict": verdict
+        }))
+        .unwrap();
+        assert!(result
+            .validate_task_with_selection(&task(), true, Some(&pinned))
+            .is_err());
+        // Missing note on a pinned check.
+        let mut verdict = json!({"approved": true, "findings": [], "coverage": {
+            "goal": {"status": "ok", "note": "goal checked"},
+            "C1": {"status": "ok", "note": "criteria checked"},
+            "R9001": {"status": "ok"},
+            "R086": {"status": "ok", "note": "edited checked"}
+        }});
+        let result: TurnResult = serde_json::from_value(json!({
+            "type": "review", "report": "Reviewed", "verdict": verdict
+        }))
+        .unwrap();
+        assert!(result
+            .validate_task_with_selection(&task(), true, Some(&pinned))
+            .is_err());
+        // Issue whose only finding is low is inconsistent.
+        verdict["coverage"]["R9001"] = json!({"status": "issue", "note": "bad"});
+        verdict["approved"] = json!(false);
+        verdict["findings"] = json!([{"id": "f1", "check": "R9001", "severity": "low", "issue": "advice", "where": "x"}]);
+        let result: TurnResult = serde_json::from_value(json!({
+            "type": "review", "report": "Reviewed", "verdict": verdict
+        }))
+        .unwrap();
+        assert!(result
+            .validate_task_with_selection(&task(), true, Some(&pinned))
+            .is_err());
+        // An explicit empty pin requires only goal and authored criteria.
+        let result: TurnResult = serde_json::from_value(json!({
+            "type": "review", "report": "Reviewed",
+            "verdict": {"approved": true, "findings": [], "coverage": {
+                "goal": {"status": "ok", "note": "goal checked"},
+                "C1": {"status": "ok", "note": "criteria checked"}
+            }}
+        }))
+        .unwrap();
+        result
+            .validate_task_with_selection(&task(), true, Some(&[]))
+            .unwrap();
     }
 
     #[test]
@@ -214,7 +283,7 @@ mod tests {
         let mut spec = task();
         spec.kind = crate::config::WorkKind::Options;
         spec.change_kind = crate::lean::tasks::ChangeKind::None;
-        let checks: serde_json::Map<String, serde_json::Value> = crate::lean::tasks::obligations(&spec)
+        let checks: serde_json::Map<String, serde_json::Value> = crate::lean::tasks::obligations_for(&spec, crate::lean::risks::default_for_task(&spec))
             .into_iter().map(|(id, _)| (id, json!({"status":"ok","note":"Selection satisfies this obligation"}))).collect();
         let mut args = json!({"report":"Chosen approach is feasible; a regression test can confirm its premise.","checks":checks,"findings":[{"check":"goal","severity":"low","issue":"Optional test recommendation","where":"rationale"}]});
         let accepted = task_tool_result("review", &args).unwrap();

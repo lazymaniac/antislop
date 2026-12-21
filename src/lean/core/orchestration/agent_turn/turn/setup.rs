@@ -20,13 +20,7 @@ pub(super) fn begin<'a>(core: &Core, setup: TurnSetup<'a>) -> Result<TurnState<'
     let (inbox, history_mail) =
         pending_inbox(core, start.conversation, &start.role, start.upto_message)?;
     let comments = pending_comments(core, start.conversation, &start.role, start.upto_message)?;
-    let turn = core.store.start_turn(
-        start.conversation,
-        &start.role,
-        &start.provider,
-        start.upto_message,
-        start.plan_id.as_deref(),
-    )?;
+    let turn = register_turn(core, &start)?;
     attribute_inbox(core, start.conversation, &inbox, &turn.id)?;
     Ok(start.finish(turn, inbox, history_mail, comments))
 }
@@ -43,6 +37,63 @@ struct TurnStart<'a> {
     upto_message: u64,
     provider: String,
     resume: Option<String>,
+    review_selection: Option<Vec<(String, String)>>,
+}
+
+/// Register a turn, pinning a reviewer generation before launch.
+/// Reviewer turns use the exact risk-retention registration API: a
+/// supplied selection pins (first insertion wins, legacy generations
+/// pin shipped defaults); without one, an already-pinned generation
+/// is required and a legacy-reviewed generation is upgraded. A
+/// missing/corrupt pin or a stale generation errors here, before any
+/// native CLI connects.
+fn register_turn(core: &Core, start: &TurnStart<'_>) -> Result<store::Turn> {
+    let Some((task_id, reviewer)) = task_role(&start.role) else {
+        return core.store.start_turn(
+            start.conversation,
+            &start.role,
+            &start.provider,
+            start.upto_message,
+            start.plan_id.as_deref(),
+        );
+    };
+    if !reviewer {
+        return core.store.start_turn(
+            start.conversation,
+            &start.role,
+            &start.provider,
+            start.upto_message,
+            start.plan_id.as_deref(),
+        );
+    }
+    let task = core
+        .store
+        .task_by_id(task_id)?
+        .ok_or_else(|| Error::Invalid(format!("task {task_id} no longer exists")))?;
+    let expected_generation = task.input_generation;
+    // A supplied selection (pinned by the caller before launch) wins;
+    // otherwise select from the active project Config here, before any
+    // native CLI connects. First insertion wins for the generation.
+    let selection = match &start.review_selection {
+        Some(selection) => selection.clone(),
+        None => {
+            let spec: crate::lean::tasks::TaskContract = serde_json::from_value(task.spec.clone())?;
+            crate::lean::risks::effective_for_task(&core.config_snapshot(), &spec)
+        }
+    };
+    let candidate: Vec<store::ReviewRiskSelection> = selection
+        .into_iter()
+        .map(|(id, text)| store::ReviewRiskSelection::new(id, text))
+        .collect();
+    core.store.start_review_turn(
+        start.conversation,
+        task_id,
+        &start.provider,
+        start.upto_message,
+        start.plan_id.as_deref(),
+        expected_generation,
+        &candidate,
+    )
 }
 
 impl<'a> TurnStart<'a> {
@@ -62,6 +113,7 @@ impl<'a> TurnStart<'a> {
             upto_message: parts.upto_message,
             provider,
             resume,
+            review_selection: parts.review_selection,
         })
     }
 
@@ -163,6 +215,7 @@ struct SetupParts<'a> {
     add_dirs: Vec<PathBuf>,
 
     upto_message: u64,
+    review_selection: Option<Vec<(String, String)>>,
 }
 
 impl<'a> SetupParts<'a> {
@@ -177,6 +230,7 @@ impl<'a> SetupParts<'a> {
             add_dirs,
 
             upto_message,
+            review_selection,
         } = setup;
         Self {
             session_policy,
@@ -188,6 +242,7 @@ impl<'a> SetupParts<'a> {
             add_dirs,
 
             upto_message,
+            review_selection,
         }
     }
 }

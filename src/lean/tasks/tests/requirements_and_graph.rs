@@ -355,7 +355,7 @@ fn worker_continuations_keep_current_findings_first_and_the_full_goal_once() {
         assert!(prompt.contains("Task acceptance criteria:"));
         assert!(!prompt.contains("Your reviewer will check:"));
         assert!(!prompt.contains("read_planning_result"));
-        for (id, risk) in crate::lean::risks::for_kind(task.kind) {
+        for (id, risk) in crate::lean::risks::default_for_kind(task.kind) {
             assert!(!prompt.contains(&format!("- {id}:")), "{prompt}");
             assert!(!prompt.contains(&risk), "{prompt}");
         }
@@ -368,6 +368,9 @@ fn worker_continuations_keep_current_findings_first_and_the_full_goal_once() {
             assert!(prompt.find(finding).unwrap() < goal_pos);
         }
         assert!(prompt.find("DEPENDENCY HISTORY").unwrap() < prompt.find("In complete,").unwrap());
-        assert_eq!(obligations(&task)[0].1, format!("The goal is met: {goal}"));
+        assert_eq!(
+            obligations_for(&task, crate::lean::risks::default_for_task(&task))[0].1,
+            format!("The goal is met: {goal}")
+        );
     }
 }

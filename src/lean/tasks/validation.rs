@@ -9,13 +9,10 @@ pub const GOAL_CHECK: &str = "goal";
 /// task's goal (`goal`), each acceptance criterion assigned to it (by its
 /// task-local id) and its kind's share of the risk catalog (`R001`…). Nothing
 /// else: no generated risks and no checks the runtime adds on its own.
-pub fn obligations(task: &TaskContract) -> Vec<(String, String)> {
-    obligations_for(task, crate::lean::risks::default_for_task(task))
-}
-
 /// Compose the goal, authored criteria, and an explicitly selected risk list.
-/// Keeping selection separate lets review-binding choose the active project
-/// catalog without changing the default-only production adapters.
+/// Callers own selection: the pinned generation selection for task reviews,
+/// the effective project catalog for fresh previews and independent
+/// requests, and the named shipped defaults only for legacy interpretation.
 pub fn obligations_for<I>(task: &TaskContract, selected_risks: I) -> Vec<(String, String)>
 where
     I: IntoIterator,

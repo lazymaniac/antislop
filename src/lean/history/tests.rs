@@ -603,10 +603,13 @@ mod round_tests {
             serde_json::from_value(legacy_round["spec"].clone()).unwrap();
         assert_eq!(
             obligation_ids(&legacy_round),
-            crate::lean::tasks::obligations(&contract)
-                .into_iter()
-                .map(|(id, _)| id)
-                .collect::<Vec<_>>()
+            crate::lean::tasks::obligations_for(
+                &contract,
+                crate::lean::risks::default_for_task(&contract)
+            )
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
         );
         assert!(!obligation_ids(&legacy_round).contains(&"R900".to_owned()));
 
