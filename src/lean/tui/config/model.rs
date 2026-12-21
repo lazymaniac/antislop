@@ -40,8 +40,10 @@ pub struct ConfigEditor {
     /// The open model picker overlay, distinct from the section `adding`
     /// overlay whose payload is section-addition specific.
     pub(in crate::lean::tui) model_picker: Option<ModelPicker>,
-    /// Per-editor-session cache keyed by provider and binary.
-    pub(super) model_cache: BTreeMap<(ProviderKind, PathBuf), crate::config::ModelListing>,
+    /// Per-editor-session cache keyed by the full resolved target
+    /// (provider, binary and merged args), so a listing fetched for one
+    /// command is never reused for another.
+    pub(super) model_cache: BTreeMap<DiscoveryTarget, crate::config::ModelListing>,
     /// Last resolved discovery target; a change re-fetches only after the
     /// picker was opened once, never per keystroke.
     pub(super) discovery_target: Option<DiscoveryTarget>,
@@ -51,8 +53,8 @@ pub struct ConfigEditor {
 
 /// A profile entry's resolved launch target, following
 /// `crate::config::resolve_command` precedence over draft text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::lean::tui) struct DiscoveryTarget {
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DiscoveryTarget {
     pub provider: ProviderKind,
     pub binary: PathBuf,
     pub args: Vec<String>,
@@ -64,6 +66,9 @@ pub(in crate::lean::tui) struct DiscoveryState {
     pub(in crate::lean::tui) profile_path: Vec<String>,
     pub(in crate::lean::tui) provider: ProviderKind,
     pub(in crate::lean::tui) binary: PathBuf,
+    /// Merged launch args the listing was fetched with; part of the
+    /// reply guard, not just the cache key.
+    pub(in crate::lean::tui) args: Vec<String>,
     pub(in crate::lean::tui) candidates: Vec<String>,
     /// Where `candidates` came from: the provider CLI or the built-in
     /// catalog fallback.
@@ -83,6 +88,11 @@ pub(in crate::lean::tui) struct ModelPicker {
 /// models and label the reply.
 #[derive(Debug, Clone)]
 pub struct DiscoveryFetch {
+    /// State-directory identity of the owning project, filled in by the
+    /// frontend when the fetch is spawned; empty in editor-only tests.
+    pub project: String,
+    /// Config file path of the owning editor, captured at queue time.
+    pub editor_path: String,
     pub profile_path: Vec<String>,
     pub provider: ProviderKind,
     pub binary: PathBuf,

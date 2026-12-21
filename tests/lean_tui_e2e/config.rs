@@ -456,7 +456,7 @@ fn ui_cf_003() {
     let failing = fixture.project.join("failing-cli");
     std::fs::write(
         &failing,
-        "#!/bin/sh\necho discovery-failed-err >&2\nexit 1\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$$\" >> \"$(dirname -- \"$0\")/../provider-pids.log\"\necho discovery-failed-err >&2\nexit 1\n",
     )
     .unwrap();
     set_executable(&failing);
@@ -485,6 +485,29 @@ fn ui_cf_003() {
     // The overlay intentionally occludes part of the underlying card. Close
     // it before checking the friendly model control: the cached failed and
     // stale listings must not have changed the confirmed model draft.
+    fg.key(ESC);
+    fg.wait_text("Model picker closed; the model field is unchanged.");
+    fg.wait_text("alpha: Model override");
+    fg.wait_text("model-alpha");
+
+    // Changing only the profile args targets a different command, so the
+    // cached failing listing must not be served: reopening re-invokes the
+    // CLI (now logged) and the raw failure still shows without moving the
+    // confirmed model.
+    let calls_before_args = fixture.provider_pids().len();
+    navigate_to_back(&mut fg, "alpha: Profile arguments");
+    fg.key(END);
+    fg.key(BACKSPACE);
+    fg.key(BACKSPACE);
+    fg.key(b"[\"--extra\"]");
+    navigate_to(&mut fg, "alpha: Model override");
+    fg.wait_text("model-alpha");
+    fg.key(CTRL_O);
+    fg.wait_text("discovery-failed-err");
+    assert!(
+        fixture.provider_pids().len() > calls_before_args,
+        "an args change must invalidate the cached listing and re-invoke"
+    );
     fg.key(ESC);
     fg.wait_text("Model picker closed; the model field is unchanged.");
     fg.wait_text("alpha: Model override");

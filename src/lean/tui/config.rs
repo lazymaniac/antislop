@@ -18,7 +18,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub use model::{ConfigEditor, DiscoveryFetch, Field};
+pub use model::{ConfigEditor, DiscoveryFetch, DiscoveryTarget, Field};
 pub use view::{
     ApplicationField, ConfigOrigin, FieldDescriptor, FieldKey, FieldView, Group, Origin, Panel,
     PanelDescriptor, Section, SectionDescriptor,
@@ -254,8 +254,12 @@ pub fn spawn_discovery_fetch(fetch: DiscoveryFetch, updates: UpdateSender) {
             crate::config::DISCOVERY_TIMEOUT,
         );
         let _ = updates.send(Update::ModelCandidates {
+            project: fetch.project,
+            editor_path: fetch.editor_path,
             profile_path: fetch.profile_path,
             provider: fetch.provider,
+            binary: fetch.binary,
+            args: fetch.args,
             generation: fetch.generation,
             result,
         });

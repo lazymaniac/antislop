@@ -797,15 +797,76 @@ fn run_discovery(
     spawn_discovery_fetch(fetch, updates.clone());
     let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
     let Update::ModelCandidates {
+        editor_path,
         profile_path,
         provider,
+        binary,
+        args,
         generation,
         result,
+        ..
     } = update
     else {
         panic!("discovery delivered a different update");
     };
-    assert!(editor.deliver_model_candidates(profile_path, provider, generation, result));
+    assert!(editor.deliver_model_candidates(
+        profile_path,
+        super::model::DiscoveryTarget {
+            provider,
+            binary,
+            args
+        },
+        &editor_path,
+        generation,
+        result
+    ));
+}
+
+/// Spawn the queued fetch and hand back its raw reply, without delivering
+/// it, so a test can mutate the draft target before the reply lands.
+fn inflight_reply(
+    editor: &mut ConfigEditor,
+    updates: &crate::lean::tui::UpdateSender,
+    receiver: &crate::lean::tui::UpdateReceiver,
+) -> (
+    Vec<String>,
+    super::model::DiscoveryTarget,
+    String,
+    u64,
+    crate::config::ModelListing,
+) {
+    let fetch = editor.take_discovery_fetch().expect("a queued fetch");
+    spawn_discovery_fetch(fetch, updates.clone());
+    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let Update::ModelCandidates {
+        editor_path,
+        profile_path,
+        provider,
+        binary,
+        args,
+        generation,
+        result,
+        ..
+    } = update
+    else {
+        panic!("discovery delivered a different update");
+    };
+    (
+        profile_path,
+        super::model::DiscoveryTarget {
+            provider,
+            binary,
+            args,
+        },
+        editor_path,
+        generation,
+        result,
+    )
+}
+
+fn set_field(editor: &mut ConfigEditor, path: [&str; 3], text: &str) {
+    let index = field_index(editor, path);
+    editor.fields[index].input = InputBuffer::with_text(text);
 }
 
 #[test]
@@ -1089,10 +1150,14 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
     spawn_discovery_fetch(fetch, updates.clone());
     let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
     let Update::ModelCandidates {
+        editor_path,
         profile_path,
         provider,
+        binary,
+        args,
         generation,
         result,
+        ..
     } = update
     else {
         panic!("discovery delivered a different update");
@@ -1110,7 +1175,17 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
         "{:?}",
         result.failure
     );
-    editor.deliver_model_candidates(profile_path, provider, generation, result);
+    editor.deliver_model_candidates(
+        profile_path,
+        super::model::DiscoveryTarget {
+            provider,
+            binary,
+            args,
+        },
+        &editor_path,
+        generation,
+        result,
+    );
     assert_eq!(editor.fields[model].input.text, "typed-model");
     let config = Config::from_toml(&editor.source().unwrap()).unwrap();
     assert_eq!(
@@ -1270,6 +1345,158 @@ fn picker_confirm_does_not_refresh_base_source() {
     assert_eq!(editor.fields[model].input.text, "alpha-model");
     assert_eq!(editor.base_source, base, "confirm keeps the save guard");
     assert!(editor.is_dirty());
+}
+
+fn open_inflight_picker(
+    dir: &tempfile::TempDir,
+) -> (
+    ConfigEditor,
+    crate::lean::tui::UpdateSender,
+    crate::lean::tui::UpdateReceiver,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let (source, list_a, list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    editor.fields[model].input = InputBuffer::with_text("typed-model");
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(4);
+    (editor, updates, receiver, list_a, list_b)
+}
+
+/// A reply fetched for the old target must be dropped once the draft
+/// resolves to a different one; the next navigation re-fetches and the
+/// fresh listing lands without touching the typed model.
+fn assert_stale_reply_then_refetch(
+    mut editor: ConfigEditor,
+    updates: &crate::lean::tui::UpdateSender,
+    receiver: &crate::lean::tui::UpdateReceiver,
+    mutate: impl FnOnce(&mut ConfigEditor, &std::path::PathBuf),
+    list_b: &std::path::PathBuf,
+    expected: &[&str],
+) -> ConfigEditor {
+    let (profile_path, target, editor_path, generation, result) =
+        inflight_reply(&mut editor, updates, receiver);
+    mutate(&mut editor, list_b);
+    assert!(
+        !editor.deliver_model_candidates(profile_path, target, &editor_path, generation, result),
+        "stale reply must be dropped"
+    );
+    assert!(editor.discovery.as_ref().unwrap().candidates.is_empty());
+    assert_eq!(
+        editor.fields[model_index(&editor)].input.text,
+        "typed-model"
+    );
+    editor.refetch_after_navigation(false);
+    run_discovery(&mut editor, updates, receiver);
+    assert_eq!(editor.discovery.as_ref().unwrap().candidates, expected);
+    assert_eq!(
+        editor.fields[model_index(&editor)].input.text,
+        "typed-model"
+    );
+    editor
+}
+
+#[test]
+fn stale_provider_reply_is_dropped_and_refetch_replaces_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (editor, updates, receiver, _list_a, list_b) = open_inflight_picker(&dir);
+    assert_stale_reply_then_refetch(
+        editor,
+        &updates,
+        &receiver,
+        |editor, _| set_field(editor, ["profiles", "agent", "provider"], "opencode"),
+        &list_b,
+        &["omega-model", "sigma-model"],
+    );
+}
+
+#[test]
+fn stale_binary_reply_is_dropped_and_refetch_replaces_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (editor, updates, receiver, _list_a, list_b) = open_inflight_picker(&dir);
+    let list_b_text = list_b.display().to_string();
+    assert_stale_reply_then_refetch(
+        editor,
+        &updates,
+        &receiver,
+        move |editor, _| set_field(editor, ["profiles", "agent", "binary"], &list_b_text),
+        &list_b,
+        &["omega-model", "sigma-model"],
+    );
+}
+
+#[test]
+fn stale_command_reply_is_dropped_and_refetch_replaces_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (editor, updates, receiver, _list_a, list_b) = open_inflight_picker(&dir);
+    let command = format!(r#"["{}", "extra"]"#, list_b.display());
+    assert_stale_reply_then_refetch(
+        editor,
+        &updates,
+        &receiver,
+        move |editor, _| set_field(editor, ["profiles", "agent", "command"], &command),
+        &list_b,
+        &["omega-model", "sigma-model"],
+    );
+}
+
+#[test]
+fn stale_args_reply_is_dropped_and_args_do_not_share_the_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let (editor, updates, receiver, _list_a, list_b) = open_inflight_picker(&dir);
+    let mut editor = assert_stale_reply_then_refetch(
+        editor,
+        &updates,
+        &receiver,
+        |editor, _| set_field(editor, ["profiles", "agent", "args"], r#"["--changed"]"#),
+        &list_b,
+        &["alpha-model", "beta-model"],
+    );
+    // A different args vector must not hit the listing cached for the
+    // previous one: reopening queues a fresh fetch instead of serving it.
+    set_field(&mut editor, ["profiles", "agent", "args"], r#"["--other"]"#);
+    editor.selected = model_index(&editor);
+    editor.open_model_picker();
+    assert!(editor.discovery.as_ref().unwrap().inflight);
+    assert!(editor.take_discovery_fetch().is_some());
+}
+
+#[test]
+fn long_candidate_list_scrolls_keeping_selection_visible() {
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "picker.toml".into(),
+    )
+    .unwrap();
+    editor.capture_discovery(
+        true,
+        crate::config::ListingSource::Live,
+        (0..20).map(|i| format!("candidate-{i:02}")).collect(),
+        None,
+    );
+    for _ in 0..15 {
+        editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    }
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
+    terminal
+        .draw(|frame| editor.draw_with_theme(frame, &Theme::from_env(), None))
+        .unwrap();
+    let text: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        text.contains("candidate-15"),
+        "selection must stay visible: {text}"
+    );
+    assert!(!text.contains("candidate-00"), "list must scroll: {text}");
+    assert!(text.contains("Source: provider CLI"), "{text}");
 }
 
 #[test]

@@ -26,7 +26,10 @@ impl App {
             // The picker's fetch runs outside the editor: fields keep
             // editing while the listing runs, and the reply returns as an
             // Update the staleness guard checks.
-            if let Some(fetch) = editor.take_discovery_fetch() {
+            if let Some(mut fetch) = editor.take_discovery_fetch() {
+                // Tag the fetch with the owning project's identity so its
+                // reply routes back here even after a project switch.
+                fetch.project = self.client.state_dir().to_string_lossy().into_owned();
                 config::spawn_discovery_fetch(fetch, self.updates.clone());
             }
         }

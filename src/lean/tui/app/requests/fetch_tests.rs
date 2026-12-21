@@ -563,8 +563,12 @@ fn apply_model_candidates_drops_stale_generation() {
     let profile_path = vec!["profiles".to_owned(), "agent".to_owned()];
     let reply =
         |generation: u64, provider: ProviderKind, models: Vec<&str>| Update::ModelCandidates {
+            project: dir.path().to_string_lossy().into_owned(),
+            editor_path: "antislop.toml".into(),
             profile_path: profile_path.clone(),
             provider,
+            binary: std::path::PathBuf::from("agy"),
+            args: vec![],
             generation,
             result: crate::config::ModelListing {
                 models: models.into_iter().map(str::to_owned).collect(),
@@ -593,4 +597,84 @@ fn apply_model_candidates_drops_stale_generation() {
         editor.fields[model].input.text, "",
         "a reply never writes into the field"
     );
+}
+
+#[test]
+fn apply_model_candidates_routes_to_background_project_draft() {
+    use crate::config::ProviderKind;
+    use crate::lean::tui::config::ConfigEditor;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
+    // The editor that started the fetch was for a project since switched
+    // away from; it now lives in `config_drafts` under its project key.
+    let mut background = ConfigEditor::new(
+        include_str!("../../../../../examples/antislop.toml"),
+        "antislop.toml".into(),
+    )
+    .unwrap();
+    let model = background
+        .fields
+        .iter()
+        .position(|field| {
+            field.path
+                == [
+                    "profiles".to_owned(),
+                    "agent".to_owned(),
+                    "model".to_owned(),
+                ]
+        })
+        .unwrap();
+    background.selected = model;
+    background.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let generation = background.discovery.as_ref().unwrap().generation;
+    let background_key = "background-project".to_owned();
+    app.config_drafts.insert(background_key.clone(), background);
+    // A different editor is active for the current project.
+    app.config_editor = Some(
+        ConfigEditor::new(
+            include_str!("../../../../../examples/antislop.toml"),
+            "antislop.toml".into(),
+        )
+        .unwrap(),
+    );
+    let reply = |generation: u64, args: Vec<String>, models: Vec<&str>| Update::ModelCandidates {
+        project: background_key.clone(),
+        editor_path: "antislop.toml".into(),
+        profile_path: vec!["profiles".to_owned(), "agent".to_owned()],
+        provider: ProviderKind::Agy,
+        binary: std::path::PathBuf::from("agy"),
+        args,
+        generation,
+        result: crate::config::ModelListing {
+            models: models.into_iter().map(str::to_owned).collect(),
+            source: crate::config::ListingSource::Live,
+            failure: None,
+        },
+    };
+    // Args drift: the reply belongs to a different command and is dropped.
+    app.apply_update(reply(generation, vec!["--other".into()], vec!["stale"]));
+    assert!(
+        app.config_drafts[&background_key]
+            .discovery
+            .as_ref()
+            .unwrap()
+            .candidates
+            .is_empty()
+    );
+    // The matching reply lands in the background draft, not the active one.
+    app.apply_update(reply(generation, vec![], vec!["background-model"]));
+    assert_eq!(
+        app.config_drafts[&background_key]
+            .discovery
+            .as_ref()
+            .unwrap()
+            .candidates,
+        ["background-model"]
+    );
+    assert_eq!(
+        app.config_editor.as_ref().unwrap().fields[model].input.text,
+        ""
+    );
+    assert!(app.config_editor.as_ref().unwrap().discovery.is_none());
 }

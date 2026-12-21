@@ -46,22 +46,45 @@ impl App {
         }
     }
 
-    /// A discovery reply for the active editor; stale generations and
-    /// switched providers are dropped inside the editor itself.
+    /// A discovery reply routed by project identity: the active editor, or
+    /// the background draft stored for a project switched away from, so a
+    /// fetch started before a project switch still lands in its own editor.
+    /// Stale generations and provider/binary/command/args drift are dropped
+    /// inside the editor itself.
     pub(in crate::lean::tui) fn apply_model_candidates(&mut self, update: Update) {
         let Update::ModelCandidates {
+            project,
+            editor_path,
             profile_path,
             provider,
+            binary,
+            args,
             generation,
             result,
         } = update
         else {
             unreachable!("update routed to wrong handler");
         };
-        let Some(editor) = self.config_editor.as_mut() else {
+        let active = project == self.client.state_dir().to_string_lossy();
+        let editor = if active {
+            self.config_editor.as_mut()
+        } else {
+            self.config_drafts.get_mut(&project)
+        };
+        let Some(editor) = editor else {
             return;
         };
-        editor.deliver_model_candidates(profile_path, provider, generation, result);
+        editor.deliver_model_candidates(
+            profile_path,
+            config::DiscoveryTarget {
+                provider,
+                binary,
+                args,
+            },
+            &editor_path,
+            generation,
+            result,
+        );
     }
 
     fn apply_config_save(

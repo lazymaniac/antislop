@@ -71,12 +71,19 @@ pub enum Update {
     },
     /// Models discovered for a profile's provider: a live CLI listing or the
     /// built-in catalog fallback, with the raw failure reason when the live
-    /// path did not produce it. A reply whose generation moved on, whose
-    /// profile entry changed or whose provider was switched is dropped
-    /// before it reaches the editor.
+    /// path did not produce it. Tagged with the owning project's
+    /// state-directory identity and the editor's config path so a reply
+    /// reaches the active or background per-project editor, never the wrong
+    /// one. A reply whose generation moved on, whose profile entry changed
+    /// or whose provider, binary, command or args drifted is dropped before
+    /// it reaches the editor.
     ModelCandidates {
+        project: String,
+        editor_path: String,
         profile_path: Vec<String>,
         provider: crate::config::ProviderKind,
+        binary: std::path::PathBuf,
+        args: Vec<String>,
         generation: u64,
         result: crate::config::ModelListing,
     },

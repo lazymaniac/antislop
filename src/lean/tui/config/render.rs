@@ -448,7 +448,21 @@ impl ConfigEditor {
                         .model_picker
                         .as_ref()
                         .map_or(0, |picker| picker.selected);
-                    for (index, candidate) in state.candidates.iter().enumerate() {
+                    // Bounded window: the overlay height is capped by the
+                    // terminal, so scroll the list to keep the selection
+                    // visible instead of clipping it off the bottom.
+                    let reserved = lines.len() + 2; // header rows + footer + borders
+                    let visible = usize::from(area.height).saturating_sub(reserved).max(1);
+                    let start = selected
+                        .saturating_sub(visible.saturating_sub(1))
+                        .min(state.candidates.len().saturating_sub(visible));
+                    for (index, candidate) in state
+                        .candidates
+                        .iter()
+                        .enumerate()
+                        .skip(start)
+                        .take(visible)
+                    {
                         let marker = if index == selected { ">" } else { " " };
                         let style = if index == selected {
                             theme.selected()

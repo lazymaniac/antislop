@@ -101,10 +101,7 @@ impl ConfigEditor {
                 "Cannot discover models: complete the profile and provider fields first.".into();
             return;
         };
-        let cached = self
-            .model_cache
-            .get(&(target.provider, target.binary.clone()))
-            .cloned();
+        let cached = self.model_cache.get(&target).cloned();
         // After the catalog fallback an empty candidate list is impossible
         // for every provider kind (the catalog tests pin non-empty per kind);
         // the empty branch stays defensive only.
@@ -115,6 +112,7 @@ impl ConfigEditor {
                 profile_path: profile_path.clone(),
                 provider: target.provider,
                 binary: target.binary.clone(),
+                args: target.args.clone(),
                 candidates: cached.models,
                 source: cached.source,
                 status: cached.failure,
@@ -148,23 +146,24 @@ impl ConfigEditor {
             .map_or(1, |state| state.generation + 1)
     }
 
-    /// Re-fetch when the provider or binary field moved away from the last
-    /// fetched target. Only after the picker ran once, and never on plain
-    /// text insertion, so typing never spawns a listing per keystroke.
+    /// Re-fetch when the resolved target for the discovered profile moved
+    /// away from the last fetched one — provider, binary, command or args,
+    /// whether edited on the profile or its provider entry. Only after the
+    /// picker ran once, and never on plain text insertion, so typing never
+    /// spawns a listing per keystroke; the first navigation key after an
+    /// edit picks up the change.
     pub(in crate::lean::tui) fn refetch_after_navigation(&mut self, text_edit: bool) {
         if text_edit || self.discovery_target.is_none() {
             return;
         }
-        let Some(field) = self.fields.get(self.selected) else {
+        let Some(name) = self
+            .discovery
+            .as_ref()
+            .and_then(|state| state.profile_path.get(1))
+            .cloned()
+        else {
             return;
         };
-        if field.path[0] != "profiles" || field.path.len() != 3 {
-            return;
-        }
-        if !matches!(field.path[2].as_str(), "provider" | "binary") {
-            return;
-        }
-        let name = field.path[1].clone();
         let Some(target) = self.profile_target(&name) else {
             return;
         };
@@ -184,6 +183,7 @@ impl ConfigEditor {
             profile_path: profile_path.clone(),
             provider: target.provider,
             binary: target.binary.clone(),
+            args: target.args.clone(),
             candidates: vec![],
             source: crate::config::ListingSource::Live,
             status: None,
@@ -191,6 +191,10 @@ impl ConfigEditor {
         });
         self.discovery_target = Some(target.clone());
         self.discovery_queue = Some(DiscoveryFetch {
+            // The frontend fills `project` at spawn; the editor identity
+            // is its config file path, fixed for the fetch's lifetime.
+            project: String::new(),
+            editor_path: self.path.clone(),
             profile_path,
             provider: target.provider,
             binary: target.binary,
@@ -200,44 +204,45 @@ impl ConfigEditor {
     }
 
     /// Apply one discovery reply. Returns false — leaving text, picker and
-    /// status untouched — for a stale generation, a moved profile entry or a
-    /// switched provider. Results land in the cache and the open picker;
-    /// they never write into a field's input.
+    /// status untouched — for a stale generation, a moved profile entry, a
+    /// reply from another editor, or any target drift: the reply's
+    /// provider/binary/args must match both the in-flight state and the
+    /// target the draft resolves to now (so a provider, binary, command or
+    /// args edit made while the listing ran discards it). Results land in
+    /// the cache under the full target and in the open picker; they never
+    /// write into a field's input.
     pub(in crate::lean::tui) fn deliver_model_candidates(
         &mut self,
         profile_path: Vec<String>,
-        provider: ProviderKind,
+        target: DiscoveryTarget,
+        editor_path: &str,
         generation: u64,
         listing: crate::config::ModelListing,
     ) -> bool {
+        if !editor_path.is_empty() && editor_path != self.path {
+            return false;
+        }
         let Some(discovery) = self.discovery.as_ref() else {
             return false;
         };
-        if discovery.generation != generation
-            || discovery.profile_path != profile_path
-            || discovery.provider != provider
-        {
+        if discovery.generation != generation || discovery.profile_path != profile_path {
             return false;
         }
-        let name = discovery.profile_path.get(1).cloned();
-        let Some(name) = name else {
+        let in_flight = DiscoveryTarget {
+            provider: discovery.provider,
+            binary: discovery.binary.clone(),
+            args: discovery.args.clone(),
+        };
+        if in_flight != target {
+            return false;
+        }
+        let Some(name) = discovery.profile_path.get(1).cloned() else {
             return false;
         };
-        let current_provider = self
-            .fields
-            .iter()
-            .find(|field| {
-                field.path.len() == 3
-                    && field.path[0] == "profiles"
-                    && field.path[1] == name
-                    && field.path[2] == "provider"
-            })
-            .map(|field| field.input.text.clone());
-        if current_provider.as_deref().and_then(provider_from_text) != Some(provider) {
+        if self.profile_target(&name).as_ref() != Some(&target) {
             return false;
         }
-        let binary = discovery.binary.clone();
-        self.model_cache.insert((provider, binary), listing.clone());
+        self.model_cache.insert(target, listing.clone());
         let discovery = self.discovery.as_mut().expect("checked above");
         discovery.inflight = false;
         discovery.candidates = listing.models;
@@ -285,6 +290,7 @@ impl ConfigEditor {
             profile_path,
             provider: ProviderKind::Agy,
             binary: PathBuf::from("capture"),
+            args: vec![],
             candidates,
             source,
             status,
