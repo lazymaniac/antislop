@@ -252,6 +252,11 @@ pub fn spawn_discovery_fetch(fetch: DiscoveryFetch, updates: UpdateSender) {
             &fetch.binary,
             &fetch.args,
             crate::config::DISCOVERY_TIMEOUT,
+            if fetch.workspace.as_os_str().is_empty() {
+                None
+            } else {
+                Some(&fetch.workspace)
+            },
         );
         let _ = updates.send(Update::ModelCandidates {
             project: fetch.project,
@@ -260,6 +265,7 @@ pub fn spawn_discovery_fetch(fetch: DiscoveryFetch, updates: UpdateSender) {
             provider: fetch.provider,
             binary: fetch.binary,
             args: fetch.args,
+            workspace: fetch.workspace,
             generation: fetch.generation,
             result,
         });

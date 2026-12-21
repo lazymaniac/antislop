@@ -420,11 +420,28 @@ fn provider_key(name: &ProviderKind) -> String {
         .unwrap_or_else(|| format!("{name:?}"))
 }
 
-fn command_tokens_valid(tokens: &[String]) -> bool {
+pub(crate) fn command_tokens_valid(tokens: &[String]) -> bool {
     !tokens.is_empty() && tokens.iter().all(|arg| nonempty_text(arg))
 }
 
-fn path_valid(path: &std::path::Path) -> bool {
+pub(crate) fn string_list_valid(tokens: &[String]) -> bool {
+    tokens.iter().all(|arg| nonempty_text(arg))
+}
+
+/// Parse a draft `args`/`command` field exactly as the editor emits it:
+/// a JSON array of strings. An empty field means no tokens (the editor's
+/// empty `args`/`command` representation); any other text that is not a
+/// JSON string array is rejected rather than split on whitespace, so a
+/// mid-edit or malformed draft can never resolve through a permissive
+/// fallback.
+pub(crate) fn string_array_from_text(text: &str) -> Option<Vec<String>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    serde_json::from_str::<Vec<String>>(text).ok()
+}
+
+pub(crate) fn path_valid(path: &std::path::Path) -> bool {
     path.to_str().is_some_and(nonempty_text)
 }
 
@@ -435,6 +452,6 @@ fn identifier(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn nonempty_text(value: &str) -> bool {
+pub(crate) fn nonempty_text(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
 }

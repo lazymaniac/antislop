@@ -786,7 +786,7 @@ fn discovery_parses_cli_output() {
         "printf 'alpha-one\\tAlpha One\\nbeta-two\\tBeta Two\\n\\n'",
     );
     let listing =
-        super::discovery::discover_models(&ProviderKind::Agy, &agy, &[], discovery_timeout());
+        super::discovery::discover_models(&ProviderKind::Agy, &agy, &[], discovery_timeout(), None);
     assert_eq!(listing.models, ["alpha-one", "beta-two"]);
     assert_eq!(listing.source, super::discovery::ListingSource::Live);
     assert_eq!(listing.failure, None);
@@ -800,6 +800,7 @@ fn discovery_parses_cli_output() {
         &plain,
         &[],
         discovery_timeout(),
+        None,
     );
     assert_eq!(listing.models, ["opencode/one", "opencode/two"]);
     assert_eq!(listing.source, super::discovery::ListingSource::Live);
@@ -809,8 +810,13 @@ fn discovery_parses_cli_output() {
         "gemini-models",
         "printf 'Available Models:\\n\\nauto (Auto)\\n  Description: picks a model\\ngemini-2.5-pro (gemini-2.5-pro)\\n'",
     );
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Gemini, &gemini, &[], discovery_timeout());
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Gemini,
+        &gemini,
+        &[],
+        discovery_timeout(),
+        None,
+    );
     assert_eq!(listing.models, ["auto", "gemini-2.5-pro"]);
     assert_eq!(listing.source, super::discovery::ListingSource::Live);
     assert_eq!(listing.failure, None);
@@ -820,7 +826,7 @@ fn discovery_parses_cli_output() {
         "printf 'provider  model  context\\nomlx      mlx-community--Qwen4  1.0M\\n'",
     );
     let listing =
-        super::discovery::discover_models(&ProviderKind::Pi, &pi, &[], discovery_timeout());
+        super::discovery::discover_models(&ProviderKind::Pi, &pi, &[], discovery_timeout(), None);
     assert_eq!(listing.models, ["omlx/mlx-community--Qwen4"]);
     assert_eq!(listing.source, super::discovery::ListingSource::Live);
     assert_eq!(listing.failure, None);
@@ -834,8 +840,13 @@ fn discovery_reports_raw_cli_error() {
         "broken-models",
         "echo listing exploded >&2; exit 1",
     );
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout());
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        discovery_timeout(),
+        None,
+    );
     assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
     assert_eq!(
         listing.failure.as_deref(),
@@ -847,8 +858,13 @@ fn discovery_reports_raw_cli_error() {
         super::catalog::catalog_models(&ProviderKind::Agy)
     );
     let missing = dir.path().join("definitely-missing-binary");
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Agy, &missing, &[], discovery_timeout());
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        &missing,
+        &[],
+        discovery_timeout(),
+        None,
+    );
     assert!(
         listing
             .failure
@@ -865,8 +881,13 @@ fn discovery_reports_raw_cli_error() {
 fn discovery_empty_listing_falls_back_to_catalog_with_reason() {
     let dir = tempfile::tempdir().unwrap();
     let script = discovery_script(dir.path(), "empty-models", "printf ''");
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout());
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        discovery_timeout(),
+        None,
+    );
     assert_eq!(
         listing.failure.as_deref(),
         Some("No models reported by the provider CLI."),
@@ -877,6 +898,32 @@ fn discovery_empty_listing_falls_back_to_catalog_with_reason() {
         listing.models,
         super::catalog::catalog_models(&ProviderKind::Agy)
     );
+}
+
+#[test]
+fn discovery_resolves_relative_binary_against_owner_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    discovery_script(dir.path(), "owner-only-wrapper", "printf 'owner-model\\n'");
+    // With the owner directory the relative name launches; without it the
+    // process cwd (the test crate, which has no such file) cannot find it.
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        Path::new("owner-only-wrapper"),
+        &[],
+        discovery_timeout(),
+        Some(dir.path()),
+    );
+    assert_eq!(listing.models, ["owner-model"]);
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        Path::new("owner-only-wrapper"),
+        &[],
+        discovery_timeout(),
+        None,
+    );
+    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert!(listing.failure.is_some());
 }
 
 #[test]
@@ -971,6 +1018,7 @@ fn discover_models_returns_catalog_for_codex_and_claude_without_spawning() {
             Path::new("/nonexistent"),
             &[],
             discovery_timeout(),
+            None,
         );
         assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
         assert_eq!(listing.failure, None, "{kind:?} must not report a failure");
@@ -1002,6 +1050,7 @@ fn discovery_kills_on_timeout() {
         &script,
         &[],
         std::time::Duration::from_secs(1),
+        None,
     );
     let error = listing.failure.unwrap_or_default();
     assert!(error.contains("timed out"), "{error}");

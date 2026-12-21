@@ -22,6 +22,17 @@ impl App {
         } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
             self.save_config();
         } else if let Some(editor) = self.config_editor.as_mut() {
+            // Sync the canonical owning project directory before any
+            // discovery resolution, so a fetch launched from a frontend
+            // started in another project (or with a global config path)
+            // still runs in the project whose editor is on screen.
+            if let Some(owner) = self
+                .projects
+                .get(self.active_project)
+                .map(|project| project.path.clone())
+            {
+                editor.set_owner_directory(&owner);
+            }
             editor.key(key);
             // The picker's fetch runs outside the editor: fields keep
             // editing while the listing runs, and the reply returns as an

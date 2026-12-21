@@ -802,6 +802,7 @@ fn run_discovery(
         provider,
         binary,
         args,
+        workspace,
         generation,
         result,
         ..
@@ -814,7 +815,8 @@ fn run_discovery(
         super::model::DiscoveryTarget {
             provider,
             binary,
-            args
+            args,
+            workspace,
         },
         &editor_path,
         generation,
@@ -844,6 +846,7 @@ fn inflight_reply(
         provider,
         binary,
         args,
+        workspace,
         generation,
         result,
         ..
@@ -857,6 +860,7 @@ fn inflight_reply(
             provider,
             binary,
             args,
+            workspace,
         },
         editor_path,
         generation,
@@ -1155,6 +1159,7 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
         provider,
         binary,
         args,
+        workspace,
         generation,
         result,
         ..
@@ -1181,6 +1186,7 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
             provider,
             binary,
             args,
+            workspace,
         },
         &editor_path,
         generation,
@@ -1604,10 +1610,17 @@ fn draft_discovery_target_matches_command_resolution_precedence() {
         resolve_command(&provider, &profile).unwrap(),
         (target.binary, target.args)
     );
-    // A mid-edit draft degrades to None instead of hard-erroring.
+    // A mid-edit draft degrades to None instead of hard-erroring, and a
+    // whitespace-separated command is not a JSON array: no permissive
+    // fallback may resolve it.
     set(&mut editor, ["profiles", "agent", "command"], "[\"unclosed");
-    // Tolerant: whitespace-separated tokens are accepted like CommandLine.
-    assert!(editor.profile_target("agent").is_some());
+    assert!(editor.profile_target("agent").is_none());
+    set(
+        &mut editor,
+        ["profiles", "agent", "command"],
+        "profile-wrapper command",
+    );
+    assert!(editor.profile_target("agent").is_none());
     set(
         &mut editor,
         ["profiles", "agent", "provider"],
@@ -2030,4 +2043,202 @@ fn presentation_order_scales_linearly_and_stays_correct_after_edits() {
         Some("profiles")
     );
     assert_eq!(editor.presentation_stops().len(), editor.fields.len());
+}
+
+fn logging_wrapper(
+    directory: &std::path::Path,
+    name: &str,
+    log: &std::path::Path,
+    model: &str,
+) -> std::path::PathBuf {
+    executable_script(
+        directory,
+        name,
+        &format!(
+            "printf 'invoked\\n' >> {}\nprintf '%s\\n' {}",
+            log.display(),
+            model
+        ),
+    )
+}
+
+fn log_count(path: &std::path::Path) -> usize {
+    std::fs::read_to_string(path)
+        .map(|text| text.lines().count())
+        .unwrap_or(0)
+}
+
+fn relative_wrapper_source() -> String {
+    include_str!("../../../../examples/antislop.toml")
+        .replace("binary = \"agy\"", "binary = \"wrapper\"")
+}
+
+#[test]
+fn discovery_uses_owner_directory_for_relative_binary_and_cache_is_owner_scoped() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    executable_script(a.path(), "wrapper", "printf 'a-model\\n'");
+    executable_script(b.path(), "wrapper", "printf 'b-model\\n'");
+    let source = relative_wrapper_source();
+    // The same global config path for both owners: the config file's
+    // directory must not decide where the relative binary runs.
+    let mut editor = ConfigEditor::new(&source, "/global/antislop.toml".into()).unwrap();
+    editor.set_owner_directory(a.path());
+    let model = model_index(&editor);
+    editor.fields[model].input = InputBuffer::with_text("typed-model");
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(4);
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().candidates,
+        ["a-model"],
+        "owner A must return A's wrapper model; status={:?} target={:?} owner={:?}",
+        editor.discovery.as_ref().unwrap().status,
+        editor.discovery_target,
+        editor.owner_directory,
+    );
+    assert_eq!(editor.fields[model].input.text, "typed-model");
+    // Switching owner re-fetches instead of serving A's cached listing.
+    editor.set_owner_directory(b.path());
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(ctrl_o());
+    assert!(
+        editor.discovery.as_ref().unwrap().inflight,
+        "owner change must not hit the A cache"
+    );
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(editor.discovery.as_ref().unwrap().candidates, ["b-model"]);
+    assert_eq!(
+        editor.fields[model].input.text, "typed-model",
+        "typed model stays until Enter"
+    );
+    editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(editor.fields[model].input.text, "b-model");
+}
+
+#[test]
+fn invalid_discovery_targets_queue_no_fetch_and_invoke_no_wrapper() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("invocations.log");
+    let wrapper = logging_wrapper(dir.path(), "wrapper", &log, "logged-model");
+    let base = include_str!("../../../../examples/antislop.toml").replace(
+        "binary = \"agy\"",
+        &format!("binary = \"{}\"", wrapper.display()),
+    );
+    let cases: &[(&[&str; 3], &str)] = &[
+        (&["profiles", "agent", "command"], "[]"),
+        (&["profiles", "agent", "command"], r#"[""]"#),
+        (&["profiles", "agent", "command"], r#"["wrapper", ""]"#),
+        (
+            &["profiles", "agent", "command"],
+            "[\"wrapper\", \"bad\u{1}\"]",
+        ),
+        (&["profiles", "agent", "command"], r#"["unclosed"#),
+        (&["profiles", "agent", "command"], "wrapper arg"),
+        (&["profiles", "agent", "command"], r#"["wrapper", 42]"#),
+        (&["profiles", "agent", "args"], r#"[""]"#),
+        (&["profiles", "agent", "args"], r#"["ok", ""]"#),
+        (&["profiles", "agent", "args"], "[\"ok\", \"bad\u{1}\"]"),
+        (&["profiles", "agent", "args"], r#"["unclosed"#),
+        (&["profiles", "agent", "args"], "--flag"),
+        (&["profiles", "agent", "binary"], "bad\u{1}"),
+        (&["profiles", "agent", "binary"], "   "),
+        (&["providers", "agy", "binary"], "bad\u{1}"),
+        (&["providers", "agy", "command"], r#"["unclosed"#),
+        (&["providers", "agy", "args"], r#"[""]"#),
+    ];
+    for (path, text) in cases {
+        let mut editor = ConfigEditor::new(&base, "picker.toml".into()).unwrap();
+        let model = model_index(&editor);
+        editor.fields[model].input = InputBuffer::with_text("typed-model");
+        set_field(&mut editor, **path, text);
+        editor.selected = model;
+        editor.key(ctrl_o());
+        assert!(
+            editor.take_discovery_fetch().is_none(),
+            "invalid {path:?}={text:?} must queue no fetch"
+        );
+        assert!(
+            editor.model_picker.is_none(),
+            "invalid target opened a picker"
+        );
+        assert_eq!(editor.fields[model].input.text, "typed-model");
+        assert!(
+            editor.status.contains("Cannot discover models"),
+            "invalid {path:?}: status={}",
+            editor.status
+        );
+        assert_eq!(
+            log_count(&log),
+            0,
+            "invalid {path:?}={text:?} invoked the wrapper"
+        );
+    }
+    // A valid explicit profile command resolves even when the unused
+    // provider args are malformed: validation follows the selected launch.
+    let mut editor = ConfigEditor::new(&base, "picker.toml".into()).unwrap();
+    set_field(&mut editor, ["providers", "agy", "args"], r#"["unclosed"#);
+    set_field(
+        &mut editor,
+        ["profiles", "agent", "command"],
+        r#"["profile-wrapper", "x"]"#,
+    );
+    let target = editor.profile_target("agent").unwrap();
+    assert_eq!(target.binary, std::path::PathBuf::from("profile-wrapper"));
+    assert_eq!(target.args, ["x"]);
+}
+
+#[test]
+fn invalid_target_after_valid_change_queues_nothing_on_navigation_or_dismissal() {
+    let dir = tempfile::tempdir().unwrap();
+    let log_a = dir.path().join("a.log");
+    let log_b = dir.path().join("b.log");
+    let wrapper_a = logging_wrapper(dir.path(), "wrapper-a", &log_a, "a-model");
+    let wrapper_b = logging_wrapper(dir.path(), "wrapper-b", &log_b, "b-model");
+    let source = include_str!("../../../../examples/antislop.toml").replace(
+        "binary = \"agy\"",
+        &format!("binary = \"{}\"", wrapper_a.display()),
+    );
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let model = model_index(&editor);
+    editor.fields[model].input = InputBuffer::with_text("typed-model");
+    editor.selected = model;
+    editor.key(ctrl_o());
+    let (updates, receiver) = update_channel(8);
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(log_count(&log_a), 1);
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(
+        editor.take_discovery_fetch().is_none(),
+        "closing the picker queues nothing"
+    );
+    // A valid launch target change re-fetches on navigation.
+    set_field(
+        &mut editor,
+        ["profiles", "agent", "binary"],
+        &wrapper_b.display().to_string(),
+    );
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(log_count(&log_b), 1);
+    assert_eq!(editor.discovery.as_ref().unwrap().candidates, ["b-model"]);
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(editor.take_discovery_fetch().is_none());
+    // Now make the target invalid: navigation and Ctrl+O queue nothing,
+    // and neither wrapper runs again.
+    set_field(&mut editor, ["profiles", "agent", "binary"], "bad\u{1}");
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(
+        editor.take_discovery_fetch().is_none(),
+        "navigation with an invalid target must queue nothing"
+    );
+    editor.selected = model;
+    editor.key(ctrl_o());
+    assert!(editor.take_discovery_fetch().is_none());
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(editor.take_discovery_fetch().is_none());
+    assert_eq!(log_count(&log_a), 1);
+    assert_eq!(log_count(&log_b), 1);
+    assert_eq!(editor.fields[model].input.text, "typed-model");
 }

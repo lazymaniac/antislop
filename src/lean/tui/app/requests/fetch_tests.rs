@@ -569,6 +569,7 @@ fn apply_model_candidates_drops_stale_generation() {
             provider,
             binary: std::path::PathBuf::from("agy"),
             args: vec![],
+            workspace: std::path::PathBuf::new(),
             generation,
             result: crate::config::ModelListing {
                 models: models.into_iter().map(str::to_owned).collect(),
@@ -645,6 +646,7 @@ fn apply_model_candidates_routes_to_background_project_draft() {
         provider: ProviderKind::Agy,
         binary: std::path::PathBuf::from("agy"),
         args,
+        workspace: std::path::PathBuf::new(),
         generation,
         result: crate::config::ModelListing {
             models: models.into_iter().map(str::to_owned).collect(),
@@ -758,4 +760,140 @@ fn inactive_config_failure_without_a_draft_is_labelled_with_its_owner() {
         Some("background-project: orphan load exploded")
     );
     assert_eq!(app.config_editor.as_ref().unwrap().status, "");
+}
+
+fn discovery_editor_for_test(source: &str, path: &str) -> crate::lean::tui::config::ConfigEditor {
+    let mut editor = crate::lean::tui::config::ConfigEditor::new(source, path.into()).unwrap();
+    let model = editor
+        .fields
+        .iter()
+        .position(|field| {
+            field.path
+                == [
+                    "profiles".to_owned(),
+                    "agent".to_owned(),
+                    "model".to_owned(),
+                ]
+        })
+        .unwrap();
+    editor.fields[model].input = crate::lean::tui::InputBuffer::with_text("typed-model");
+    editor.selected = model;
+    editor
+}
+
+fn write_relative_wrapper(project: &std::path::Path, model: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let wrapper = project.join("wrapper");
+    std::fs::write(&wrapper, format!("#!/bin/sh\nprintf '{model}\\n'")).unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let project_a = tempfile::tempdir().unwrap();
+    let project_b = tempfile::tempdir().unwrap();
+    let state_a = tempfile::tempdir().unwrap();
+    let state_b = tempfile::tempdir().unwrap();
+    write_relative_wrapper(project_a.path(), "a-model");
+    write_relative_wrapper(project_b.path(), "b-model");
+    let a = project_a.path().canonicalize().unwrap();
+    let b = project_b.path().canonicalize().unwrap();
+    // One shared global config for both projects: its directory must not
+    // decide where the relative `wrapper` runs.
+    let source = include_str!("../../../../../examples/antislop.toml")
+        .replace("binary = \"agy\"", "binary = \"wrapper\"");
+    let (mut app, receiver) = App::test_app_with_client(Client::at(state_a.path()));
+    app.projects = vec![
+        workspace::ProjectConn::new(a.clone(), Client::at(state_a.path())),
+        workspace::ProjectConn::new(b.clone(), Client::at(state_b.path())),
+    ];
+    app.active_project = 0;
+    app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
+    // Frontend launched in A: Ctrl+O spawns in A.
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let update_a = receiver
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    if let Update::ModelCandidates {
+        project, workspace, ..
+    } = &update_a
+    {
+        assert_eq!(project, &state_a.path().to_string_lossy().into_owned());
+        assert_eq!(workspace, &a);
+    } else {
+        panic!("expected ModelCandidates for A");
+    }
+    // Switch to B (leaving A's fetch in flight) with B's draft ready.
+    let state_b_key = state_b.path().to_string_lossy().into_owned();
+    app.config_drafts.insert(
+        state_b_key.clone(),
+        discovery_editor_for_test(&source, "/global/antislop.toml"),
+    );
+    app.switch_project(1, Some("b-conv".into()));
+    assert_eq!(app.active_project, 1);
+    // B's Ctrl+O must spawn B's wrapper, not A's, despite the frontend's
+    // original launch directory.
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let update_b = receiver
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    if let Update::ModelCandidates {
+        project, workspace, ..
+    } = &update_b
+    {
+        assert_eq!(project, &state_b_key);
+        assert_eq!(workspace, &b);
+    } else {
+        panic!("expected ModelCandidates for B");
+    }
+    app.apply_update(update_b);
+    let editor = app.config_editor.as_ref().unwrap();
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().candidates,
+        ["b-model"],
+        "project B must return B wrapper's model"
+    );
+    assert_eq!(
+        editor
+            .fields
+            .iter()
+            .find(|field| field.path.last().map(String::as_str) == Some("model"))
+            .unwrap()
+            .input
+            .text,
+        "typed-model"
+    );
+    // The in-flight A reply reaches only A's background draft.
+    let state_a_key = state_a.path().to_string_lossy().into_owned();
+    app.apply_update(update_a);
+    assert_eq!(
+        app.config_drafts[&state_a_key]
+            .discovery
+            .as_ref()
+            .unwrap()
+            .candidates,
+        ["a-model"]
+    );
+    assert_eq!(
+        app.config_editor
+            .as_ref()
+            .unwrap()
+            .discovery
+            .as_ref()
+            .unwrap()
+            .candidates,
+        ["b-model"],
+        "A's reply must not overwrite B"
+    );
+    assert_eq!(
+        app.config_drafts[&state_a_key]
+            .fields
+            .iter()
+            .find(|field| field.path.last().map(String::as_str) == Some("model"))
+            .unwrap()
+            .input
+            .text,
+        "typed-model"
+    );
 }

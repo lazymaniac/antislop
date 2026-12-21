@@ -61,11 +61,19 @@ fn catalog_listing(provider: &ProviderKind) -> Vec<String> {
 /// confirmed non-interactive listing and resolve straight to the catalog;
 /// a live listing that fails or parses empty falls back to it, with the raw
 /// failure reason in [`ModelListing::failure`].
+///
+/// `directory` is the canonical execution directory of the owning project.
+/// When present the child runs with `Command::current_dir(directory)` so a
+/// relative configured binary resolves against the owner, never against
+/// the frontend's process cwd or the directory of a (possibly global)
+/// configuration file. `None` preserves the caller's cwd for direct
+/// library-style callers.
 pub(crate) fn discover_models(
     provider: &ProviderKind,
     command: &Path,
     extra_args: &[String],
     timeout: Duration,
+    directory: Option<&Path>,
 ) -> ModelListing {
     let list_args: &'static [&'static str] = match provider {
         // `agy models` prints the slug table documented in examples; the
@@ -87,7 +95,20 @@ pub(crate) fn discover_models(
         failure: Some(failure),
     };
     let marker = process_tree::marker(&state_hint());
-    let mut child = match Command::new(command)
+    // A bare relative name is searched on PATH, not in the child's cwd,
+    // so a wrapper present in the owning project must be named by its
+    // owner-joined path; otherwise the original name (and PATH) is kept.
+    let owned = directory
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .filter(|_| command.is_relative())
+        .map(|directory| directory.join(command))
+        .filter(|joined| joined.exists())
+        .unwrap_or_else(|| command.to_owned());
+    let mut launch = Command::new(&owned);
+    if let Some(directory) = directory.filter(|directory| !directory.as_os_str().is_empty()) {
+        launch.current_dir(directory);
+    }
+    let mut child = match launch
         .args(extra_args)
         .args(list_args)
         .env(process_tree::MARKER, &marker)

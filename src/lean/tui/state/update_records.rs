@@ -59,6 +59,7 @@ impl App {
             provider,
             binary,
             args,
+            workspace,
             generation,
             result,
         } = update
@@ -80,6 +81,7 @@ impl App {
                 provider,
                 binary,
                 args,
+                workspace,
             },
             &editor_path,
             generation,

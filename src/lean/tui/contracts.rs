@@ -84,6 +84,7 @@ pub enum Update {
         provider: crate::config::ProviderKind,
         binary: std::path::PathBuf,
         args: Vec<String>,
+        workspace: std::path::PathBuf,
         generation: u64,
         result: crate::config::ModelListing,
     },

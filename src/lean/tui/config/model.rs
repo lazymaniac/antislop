@@ -64,6 +64,12 @@ pub struct ConfigEditor {
     /// The next fetch the frontend spawns outside the editor.
     pub(super) discovery_queue: Option<DiscoveryFetch>,
     /// Open compact-pager detail page, if any; `None` shows the field window.
+    /// Canonical execution directory of the owning project, carried
+    /// through every discovery target, cache entry, fetch and reply.
+    /// Empty only for editor-only construction before the frontend
+    /// supplies the owner; the frontend syncs it from the active
+    /// project before handling keys.
+    pub(in crate::lean::tui) owner_directory: PathBuf,
     pub(in crate::lean::tui) pager_detail: Option<DetailPage>,
     /// First wrapped detail line shown for the open page.
     pub(in crate::lean::tui) pager_scroll: usize,
@@ -113,6 +119,10 @@ pub struct DiscoveryTarget {
     pub provider: ProviderKind,
     pub binary: PathBuf,
     pub args: Vec<String>,
+    /// Canonical owning project execution directory; part of the cache
+    /// key and reply identity, so the same relative binary in two
+    /// projects never shares a listing.
+    pub workspace: PathBuf,
 }
 
 #[derive(Debug)]
@@ -124,6 +134,7 @@ pub(in crate::lean::tui) struct DiscoveryState {
     /// Merged launch args the listing was fetched with; part of the
     /// reply guard, not just the cache key.
     pub(in crate::lean::tui) args: Vec<String>,
+    pub(in crate::lean::tui) workspace: PathBuf,
     pub(in crate::lean::tui) candidates: Vec<String>,
     /// Where `candidates` came from: the provider CLI or the built-in
     /// catalog fallback.
@@ -152,6 +163,8 @@ pub struct DiscoveryFetch {
     pub provider: ProviderKind,
     pub binary: PathBuf,
     pub args: Vec<String>,
+    /// Canonical owning project execution directory for the spawn.
+    pub workspace: PathBuf,
     pub generation: u64,
 }
 
@@ -301,6 +314,7 @@ impl ConfigEditor {
             model_cache: BTreeMap::new(),
             discovery_target: None,
             discovery_queue: None,
+            owner_directory: PathBuf::new(),
             pager_detail: None,
             pager_scroll: 0,
             presentation_cache: None,
@@ -311,6 +325,18 @@ impl ConfigEditor {
             .map_err(crate::Error::Invalid)?;
         editor.baseline = editor.inputs();
         Ok(editor)
+    }
+
+    /// Record the canonical execution directory of the owning project.
+    /// Canonicalization failures keep the supplied absolute path so a
+    /// not-yet-created or non-canonical spelling still identifies one
+    /// owner; relative paths are never used as an execution directory.
+    pub(in crate::lean::tui) fn set_owner_directory(&mut self, directory: &std::path::Path) {
+        if directory.is_absolute() {
+            self.owner_directory = directory
+                .canonicalize()
+                .unwrap_or_else(|_| directory.to_owned());
+        }
     }
 
     pub(super) fn flatten(&mut self, path: Vec<String>, value: &Value) -> Result<(), String> {
@@ -419,6 +445,12 @@ impl ConfigEditor {
     /// a dirty draft. Escape during a request is different: it asks the reply
     /// to leave the draft untouched.
     pub fn refresh(&mut self, mut fresh: Self) {
+        // A reply carries no owner; the replacement editor inherits the
+        // editor it replaces so discovery keeps launching in the same
+        // project even when the config file is global or custom.
+        if fresh.owner_directory.as_os_str().is_empty() {
+            fresh.owner_directory = self.owner_directory.clone();
+        }
         fresh.visible = self.visible;
         if self.preserve_on_reply {
             self.pending = false;
