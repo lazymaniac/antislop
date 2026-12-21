@@ -302,8 +302,32 @@ fn on_demand_review_keeps_task_local_criteria_and_preserves_the_reviewed_source(
         "id":"send", "title":"Send", "goal":"Reject incompatible images", "kind":"implementation", "change_kind":"code",
         "acceptance_criteria":[{"id":"C4","text":"After a provider error the draft text and usable attachments remain recoverable"}]
     })).unwrap();
-    let prompt = code_review_prompt("/p", &task, "base", Some("result"), &[]);
+    // An explicit selection: an edited shipped id and a new id, in
+    // order, with every other shipped risk (including R022, the first
+    // implementation risk) removed.
+    let selected = vec![
+        (
+            "R022".to_owned(),
+            "Edited duplication problem How to check: Edited detection".to_owned(),
+        ),
+        (
+            "R900".to_owned(),
+            "New problem How to check: New detection".to_owned(),
+        ),
+    ];
+    let prompt = code_review_prompt("/p", &task, "base", Some("result"), &[], &selected);
+    assert!(prompt.contains("goal: The goal is met: Reject incompatible images"));
     assert!(prompt.contains(
+        "C4: After a provider error the draft text and usable attachments remain recoverable"
+    ));
+    assert!(prompt.contains("- R022: Edited duplication problem How to check: Edited detection"));
+    assert!(prompt.contains("- R900: New problem How to check: New detection"));
+    assert!(prompt.find("- R022:").unwrap() < prompt.find("- R900:").unwrap());
+    assert!(!prompt.contains("R026"), "{prompt}");
+    // An empty selection still retains the goal and authored criteria.
+    let empty = code_review_prompt("/p", &task, "base", Some("result"), &[], &[]);
+    assert!(empty.contains("goal: The goal is met: Reject incompatible images"));
+    assert!(empty.contains(
         "C4: After a provider error the draft text and usable attachments remain recoverable"
     ));
     assert!(prompt.contains(READ_ONLY_REVIEW));

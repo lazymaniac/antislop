@@ -267,15 +267,24 @@ mod tests {
             ["goal", "C1", "R181", "R183", "R184", "R186"]
         );
 
-        // Independent prompt producers are intentionally still default-only
-        // in this checkpoint, even though a valid replacement Config exists.
+        // The task reviewer is intentionally still default-only in this
+        // checkpoint, even though a valid replacement Config exists.
+        // `code_review_prompt` takes its list explicitly; this fixture
+        // passes the same shipped-default selection the production
+        // request captures at preparation until review-binding.
         let independent =
             crate::lean::tasks::reviewer_prompt("project", &light, "worker report", None);
         assert!(independent.contains("R184"), "{independent}");
         assert!(independent.contains("R186"), "{independent}");
         assert!(!independent.contains("Custom ordinary"), "{independent}");
-        let code_review =
-            crate::lean::tasks::code_review_prompt("project", &light, "base", Some("result"), &[]);
+        let code_review = crate::lean::tasks::code_review_prompt(
+            "project",
+            &light,
+            "base",
+            Some("result"),
+            &[],
+            &default_for_task(&light),
+        );
         assert!(code_review.contains("R184"), "{code_review}");
         assert!(!code_review.contains("Custom ordinary"), "{code_review}");
     }

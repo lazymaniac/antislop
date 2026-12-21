@@ -267,12 +267,19 @@ fn render_reviewer_followup(
 }
 
 /// A code review the user asked for on a writer's change.
+///
+/// `selected_risks` is the ordered list captured when the request was
+/// prepared; the caller owns selection (shipped defaults in this
+/// checkpoint, effective project checks after review-binding). The goal
+/// and authored criteria always come from `task` as given, so callers
+/// must pass the full contract, not an offloaded substitute.
 pub fn code_review_prompt(
     dir: &str,
     task: &TaskContract,
     base: &str,
     result: Option<&str>,
     comments: &[crate::lean::store::Comment],
+    selected_risks: &[(String, String)],
 ) -> String {
     let range = review_range(base, result);
     let comments = review_comments(comments);
@@ -282,7 +289,7 @@ pub fn code_review_prompt(
         READ_ONLY_REVIEW = READ_ONLY_REVIEW,
         range = range,
         task_context = reviewer_task_context(task),
-        obligations = obligations_text(&obligations(task)),
+        obligations = obligations_text(&obligations_for(task, selected_risks)),
         risks = risks_note(task),
         comments = comments
     )

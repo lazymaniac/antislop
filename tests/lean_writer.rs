@@ -1421,6 +1421,7 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
     core.comment(&conversation, "diff:t1:hello.txt:1", "add a name")
         .unwrap();
     wait_idle(&core, &conversation);
+    let before = core.task(&plan, "t1").unwrap();
     core.review_change(&conversation, &plan, "t1").unwrap();
     assert!(
         core.review_change(&conversation, &plan, "t1").is_err(),
@@ -1454,6 +1455,19 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
         .unwrap();
     let prompt = review["args"].to_string();
     assert!(prompt.contains("add a name") && prompt.contains("line 1 of hello.txt"));
+    // Before activation the request captures the shipped defaults for
+    // the implementation kind, and the completion event persists that
+    // exact ordered list; the prompt carried the same ids.
+    let selected = reviews[1]["selected_risks"].as_array().unwrap();
+    assert_eq!(selected.len(), 14);
+    assert_eq!(selected[0]["id"], "R022");
+    for entry in selected {
+        let id = entry["id"].as_str().unwrap();
+        assert!(
+            prompt.contains(&format!("- {id}: ")),
+            "prompt missing selected risk {id}"
+        );
+    }
     let task = core.task(&plan, "t1").unwrap();
     with_failure_diagnostics(&core, &conversation, &project, dir.path(), || {
         assert!(prompt.contains(&format!(
@@ -1472,6 +1486,11 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
         project.to_str().unwrap(),
         "the worktree is gone"
     );
+    // The review never changes the task's pin, verdict or source.
+    let after = core.task(&plan, "t1").unwrap();
+    assert_eq!(after.status, before.status);
+    assert_eq!(after.base, before.base);
+    assert_eq!(after.result, before.result);
     let orchestrator = calls.iter().rfind(|call| call["bin"] == "codex").unwrap();
     assert!(
         orchestrator["args"]

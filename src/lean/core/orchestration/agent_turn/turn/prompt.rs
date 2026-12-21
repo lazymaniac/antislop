@@ -615,9 +615,14 @@ mod tests {
                     &spec,
                     |_, _| match role.as_str() {
                         AUDITOR => tasks::audit_prompt("project", "request", "results"),
-                        _ if role.starts_with("code-review:") => {
-                            tasks::code_review_prompt("project", &contract, "base", None, &[])
-                        }
+                        _ if role.starts_with("code-review:") => tasks::code_review_prompt(
+                            "project",
+                            &contract,
+                            "base",
+                            None,
+                            &[],
+                            &crate::lean::risks::default_for_task(&contract),
+                        ),
                         _ => "ASSIGNMENT".into(),
                     },
                     &mut TurnInputs::default(),

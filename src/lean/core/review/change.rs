@@ -38,6 +38,13 @@ impl Core {
     fn prepare_code_review(&self, conversation: &str, plan: &str, id: &str) -> Result<CodeReview> {
         let task = self.task_unscoped(plan, id)?;
         let spec = serde_json::from_value(task.spec.clone())?;
+        // Capture the ordered selected risks now, so later project edits
+        // cannot change this request. This checkpoint explicitly uses the
+        // shipped-default selector (with the WorkKind/light filtering in
+        // `default_for_task`); review-binding will change this site to
+        // `effective_for_task` from the current project's Config snapshot
+        // at simultaneous activation.
+        let selected_risks = crate::lean::risks::default_for_task(&spec);
         let (dir, base, result) = self.change(conversation, &task)?;
         let comments = review_comments(&self.store, conversation, plan, id)?;
         let cancel = self.reserve_review(conversation)?;
@@ -51,6 +58,7 @@ impl Core {
             base,
             result,
             comments,
+            selected_risks,
         })
     }
 
@@ -185,6 +193,9 @@ struct CodeReview {
     base: String,
     result: Option<String>,
     comments: Vec<Comment>,
+    /// Ordered risks captured at request preparation; immutable for the
+    /// life of this review and persisted with its completion.
+    selected_risks: Vec<(String, String)>,
 }
 
 fn review_comments(
@@ -237,16 +248,20 @@ fn review_prompt(
     work: &CodeReview,
     inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
 ) -> String {
-    let spec = inputs.task_contract(
+    // Register the full contract for `read_turn_input` when it is large
+    // enough to offload, but build obligations from the original spec:
+    // the offloaded substitute drops the goal and authored criteria.
+    let _ = inputs.task_contract(
         &work.spec,
         crate::lean::agent_tools::turn_inputs::ReadFor::Review,
     );
     tasks::code_review_prompt(
         &work.dir.to_string_lossy(),
-        &spec,
+        &work.spec,
         &work.base,
         work.result.as_deref(),
         &work.comments,
+        &work.selected_risks,
     )
 }
 
@@ -268,6 +283,15 @@ fn publish_code_review(
     let mut payload = review_json(review);
     payload["id"] = json!(work.spec.id);
     payload["status"] = json!("done");
+    // Persist the exact ordered list captured at preparation, so the
+    // completion evidence shows what this request actually reviewed
+    // against, regardless of later project edits.
+    payload["selected_risks"] = json!(
+        work.selected_risks
+            .iter()
+            .map(|(id, text)| json!({"id": id, "text": text}))
+            .collect::<Vec<_>>()
+    );
     let _ = core.store.append_event(
         &work.conversation,
         None,
@@ -298,6 +322,111 @@ fn publish_review_message(core: &Core, work: &CodeReview, verdict: &Verdict) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::agent_tools::turn_inputs::TurnInputs;
+    use std::sync::atomic::AtomicBool;
+
+    fn review_spec(goal: String) -> TaskContract {
+        serde_json::from_value(serde_json::json!({
+            "id": "send",
+            "title": "Send",
+            "goal": goal,
+            "kind": "implementation",
+            "change_kind": "code",
+            "acceptance_criteria": [{"id": "C4", "text": "Drafts remain recoverable"}],
+        }))
+        .unwrap()
+    }
+
+    fn review_work(spec: TaskContract, selected_risks: Vec<(String, String)>) -> CodeReview {
+        CodeReview {
+            cancel: Arc::new(AtomicBool::new(false)),
+            conversation: "conversation".into(),
+            plan: "plan".into(),
+            task_id: spec.id.clone(),
+            spec,
+            dir: PathBuf::from("/p"),
+            base: "base".into(),
+            result: Some("result".into()),
+            comments: vec![],
+            selected_risks,
+        }
+    }
+
+    #[test]
+    fn review_prompt_keeps_full_goal_and_criteria_when_the_contract_offloads() {
+        let goal = format!("UNIQUE_GOAL {}", "x".repeat(9_000));
+        let work = review_work(
+            review_spec(goal),
+            vec![(
+                "R900".into(),
+                "New problem How to check: New detection".into(),
+            )],
+        );
+        let mut inputs = TurnInputs::default();
+        let prompt = review_prompt(&work, &mut inputs);
+        // The contract was large enough to offload (a required read is
+        // pending), yet the prompt itself still carries the full goal
+        // and authored criteria, plus only the captured selection.
+        assert!(inputs.require_reads("review").is_err());
+        assert!(prompt.contains("UNIQUE_GOAL"), "{prompt:.200}");
+        assert!(prompt.contains(&"x".repeat(100)), "{prompt:.200}");
+        assert!(
+            prompt.contains("C4: Drafts remain recoverable"),
+            "{prompt:.200}"
+        );
+        assert!(prompt.contains("- R900: New problem How to check: New detection"));
+        assert!(!prompt.contains("- R022:"), "{prompt:.200}");
+    }
+
+    #[test]
+    fn publish_code_review_persists_the_captured_selected_risks() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let session = core.store.create_conversation(".").unwrap();
+        let mut work = review_work(
+            review_spec("Reject incompatible images".into()),
+            vec![
+                (
+                    "R022".into(),
+                    "Edited problem How to check: Edited detection".into(),
+                ),
+                (
+                    "R900".into(),
+                    "New problem How to check: New detection".into(),
+                ),
+            ],
+        );
+        work.conversation = session.id.clone();
+        work.plan = "plan".into();
+        publish_code_review(
+            &core,
+            &work,
+            &Ok(Verdict {
+                approved: false,
+                findings: vec![],
+                coverage: Default::default(),
+                resolved: vec![],
+                resolution_evidence: Default::default(),
+            }),
+        );
+        let events: Vec<_> = core
+            .store
+            .events_since(&session.id, 0, 10_000)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "code_review")
+            .collect();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].payload["status"], "done");
+        assert_eq!(
+            events[0].payload["selected_risks"],
+            serde_json::json!([
+                {"id": "R022", "text": "Edited problem How to check: Edited detection"},
+                {"id": "R900", "text": "New problem How to check: New detection"},
+            ])
+        );
+    }
 
     #[test]
     fn deletion_waits_for_review_registration_and_then_rejects_it() {
