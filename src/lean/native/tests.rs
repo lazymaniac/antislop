@@ -1048,7 +1048,7 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
             add_dirs: vec![],
 
             upto_message: 0,
-            review_selection: None,
+            review_generation: None,
         };
         assert!(
             core.turn(setup, &AtomicBool::new(false), |_, _| {
@@ -1914,7 +1914,7 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
                     cwd: dir.path().into(),
                     add_dirs: vec![],
                     upto_message: 0,
-                    review_selection: None,
+                    review_generation: None,
                 };
                 let answer = core
                     .turn(setup, &AtomicBool::new(false), |_, inputs| {

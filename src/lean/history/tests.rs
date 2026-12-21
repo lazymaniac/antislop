@@ -573,6 +573,26 @@ mod round_tests {
             obligation_ids(&store.task_round(&empty.id, 1).unwrap()),
             ["goal", "C1"]
         );
+        // Older snapshots can lack the generation field and have no reviewer
+        // turns for this round. The current-round fallback must release the
+        // database lock before looking up the current task.
+        let mut old_snapshot = store.task_round(&empty.id, 1).unwrap();
+        old_snapshot
+            .as_object_mut()
+            .unwrap()
+            .remove("input_generation");
+        let content = store.content.write(&old_snapshot.to_string()).unwrap();
+        store
+            .db()
+            .execute(
+                "UPDATE task_rounds SET content=?1 WHERE task_id=?2 AND round=1",
+                params![serde_json::to_string(&content).unwrap(), empty.id],
+            )
+            .unwrap();
+        assert_eq!(
+            obligation_ids(&store.task_round(&empty.id, 1).unwrap()),
+            ["goal", "C1"]
+        );
 
         // Genuine legacy review: shipped defaults for the saved spec.
         let mut legacy = store

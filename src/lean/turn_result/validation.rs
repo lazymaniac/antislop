@@ -88,19 +88,34 @@ impl TurnResult {
         reviewer: bool,
         selected_risks: Option<&[(String, String)]>,
     ) -> Result<()> {
-        require(
-            serde_json::to_vec(self)?.len() <= 256 * 1024,
-            "result exceeds 256 KiB; keep the report compact and reference task artifacts",
-        )?;
-        self.validate_task_shape(spec, reviewer, selected_risks)
+        if let Self::Review { report, verdict } = self
+            && reviewer
+        {
+            let obligations = match selected_risks {
+                Some(selected) => crate::lean::tasks::obligations_for(spec, selected),
+                None => crate::lean::tasks::obligations_for(
+                    spec,
+                    crate::lean::risks::default_for_task(spec),
+                ),
+            };
+            self.validate_size(minimum_coverage_bytes(&obligations)?)?;
+            return validate_review(report, verdict, &obligations);
+        }
+        self.validate_size(0)?;
+        self.validate_task_shape(spec, reviewer)
     }
 
-    fn validate_task_shape(
-        &self,
-        spec: &TaskContract,
-        reviewer: bool,
-        selected_risks: Option<&[(String, String)]>,
-    ) -> Result<()> {
+    fn validate_size(&self, mandatory_bytes: usize) -> Result<()> {
+        require(
+            serde_json::to_vec(self)?
+                .len()
+                .saturating_sub(mandatory_bytes)
+                <= 256 * 1024,
+            "result exceeds 256 KiB (excluding minimum mandatory review coverage); keep the report compact and reference task artifacts",
+        )
+    }
+
+    fn validate_task_shape(&self, spec: &TaskContract, reviewer: bool) -> Result<()> {
         match self {
             Self::Completed {
                 summary,
@@ -119,9 +134,6 @@ impl TurnResult {
                     !resume_condition.trim().is_empty(),
                     "resume_condition: required",
                 )
-            }
-            Self::Review { report, verdict } if reviewer => {
-                validate_review_with_selection(report, verdict, spec, selected_risks)
             }
             Self::NeedsInput {
                 request,
@@ -260,21 +272,27 @@ pub(crate) fn validate_session_branch_name(branch: &str) -> Result<()> {
     )
 }
 
-fn validate_review_with_selection(
+/// Account for the smallest valid coverage object required by the trusted
+/// obligations. Additional note bytes, fields and findings consume the
+/// ordinary result budget. The omitted empty coverage field contributes no
+/// bytes, so include its serialized field name and separator.
+fn minimum_coverage_bytes(obligations: &[(String, String)]) -> Result<usize> {
+    let minimal = serde_json::json!({"status": "ok", "note": "x"});
+    let coverage: std::collections::BTreeMap<_, _> = obligations
+        .iter()
+        .map(|(id, _)| (id.as_str(), &minimal))
+        .collect();
+    Ok(serde_json::to_vec(&coverage)?.len() + ",\"coverage\":".len())
+}
+
+fn validate_review(
     report: &str,
     verdict: &Verdict,
-    spec: &TaskContract,
-    selected_risks: Option<&[(String, String)]>,
+    obligations: &[(String, String)],
 ) -> Result<()> {
     require(!report.trim().is_empty(), "report: required")?;
-    let obligations = match selected_risks {
-        Some(selected) => crate::lean::tasks::obligations_for(spec, selected),
-        None => {
-            crate::lean::tasks::obligations_for(spec, crate::lean::risks::default_for_task(spec))
-        }
-    };
-    validate_coverage(verdict, &obligations)?;
-    validate_findings(verdict, &obligations)?;
+    validate_coverage(verdict, obligations)?;
+    validate_findings(verdict, obligations)?;
     for (id, check) in &verdict.coverage {
         if check["status"] == "issue" {
             let related: Vec<_> = verdict
@@ -293,7 +311,7 @@ fn validate_review_with_selection(
             )?;
         }
     }
-    validate_complete_coverage(verdict, &obligations)?;
+    validate_complete_coverage(verdict, obligations)?;
     validate_blocking_checks(verdict)?;
     validate_verdict_consistency(verdict)
 }

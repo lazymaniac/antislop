@@ -122,7 +122,7 @@ fn run_reviewer(
     // Pin (or reuse) this generation's selection before the reviewer
     // launches, from the active project Config on first registration.
     let selected_risks = core.pin_review_risks(&work.task, &work.spec)?;
-    let (setup, project) = reviewer_setup(core, work, snapshot, &selected_risks)?;
+    let (setup, project) = reviewer_setup(core, work, snapshot)?;
     let upstream = core.upstream(&work.task.plan_id, &work.spec)?;
     let context = format!(
         crate::lean::prompts::template!(MANUAL_SNAPSHOT_REVIEW_CONTEXT),
@@ -160,7 +160,6 @@ fn reviewer_setup<'a>(
     core: &Core,
     work: &'a RecoveryWork,
     snapshot: &str,
-    selected_risks: &[(String, String)],
 ) -> Result<(TurnSetup<'a>, String)> {
     let reviewer = format!("reviewer:{}", work.task.id);
     let reviewdir = crate::lean::core::worktree::paths::worktree_path(&core.state, &work.task)?;
@@ -229,7 +228,6 @@ fn reviewer_setup<'a>(
         work.config.resolve(work.spec.kind, RoleKind::Reviewer),
         &reviewdir,
         vec![],
-        selected_risks.to_vec(),
     );
     Ok((setup, project))
 }

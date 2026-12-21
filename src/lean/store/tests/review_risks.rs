@@ -48,6 +48,143 @@ fn marker_count(store: &Store, task: &str, generation: i64) -> i64 {
 }
 
 #[test]
+fn a_valid_catalog_over_1024_entries_retains_exact_ordered_selection() {
+    pin_large_catalog(1025);
+}
+
+fn pin_large_catalog(count: usize) -> (crate::lean::tasks::TaskContract, Vec<ReviewRiskSelection>) {
+    let entries: String = (0..count)
+        .map(|index| {
+            format!(
+                "[[review_risks.analysis]]\nid = \"R{}\"\nproblem = \"Problem {index}\"\ndetect = \"Check {index}\"\n",
+                10000 - index
+            )
+        })
+        .collect();
+    let config = crate::config::Config::from_toml(&format!(
+        "{}\n{entries}",
+        include_str!("../../../../examples/antislop.toml")
+    ))
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.db");
+    let store = Store::open(&path).unwrap();
+    let conversation = store.create_conversation("project").unwrap();
+    let task = make_task(&store, &conversation.id, "large-catalog");
+    let contract = serde_json::from_value(task.spec.clone()).unwrap();
+    let expected: Vec<_> = crate::lean::risks::effective_for_task(&config, &contract)
+        .into_iter()
+        .map(|(id, text)| ReviewRiskSelection::new(id, text))
+        .collect();
+    assert_eq!(expected.len(), count);
+    assert_eq!(expected[0].id, "R10000");
+    assert_eq!(expected[count - 1].id, format!("R{}", 10001 - count));
+    assert_eq!(
+        store
+            .get_or_pin_review_risks(&task.id, 0, 0, &expected)
+            .unwrap(),
+        expected
+    );
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.review_risk_binding(&task.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(expected.clone())
+    );
+    assert_eq!(
+        store.get_or_pin_review_risks(&task.id, 0, 0, &[]).unwrap(),
+        expected
+    );
+    (contract, expected)
+}
+
+#[test]
+fn large_pinned_catalog_review_has_room_for_mandatory_coverage() {
+    use crate::lean::turn_result::{TurnResult, task_tool_result};
+
+    let (contract, retained) = pin_large_catalog(8000);
+    let selected: Vec<_> = retained
+        .into_iter()
+        .map(|risk| (risk.id, risk.text))
+        .collect();
+    let checks: serde_json::Map<String, Value> =
+        crate::lean::tasks::obligations_for(&contract, &selected)
+            .into_iter()
+            .map(|(id, _)| (id, json!({"status": "ok", "note": "x"})))
+            .collect();
+    let mut result = task_tool_result(
+        "review",
+        &json!({"report": "x", "checks": checks, "findings": []}),
+    )
+    .unwrap();
+    const LIMIT: usize = 256 * 1024;
+    assert!(serde_json::to_vec(&result).unwrap().len() > LIMIT);
+    result
+        .validate_task_with_selection(&contract, true, Some(&selected))
+        .unwrap();
+
+    let mut without_coverage = result.clone();
+    if let TurnResult::Review { verdict, .. } = &mut without_coverage {
+        verdict.coverage.clear();
+    }
+    let discretionary_bytes = serde_json::to_vec(&without_coverage).unwrap().len();
+    let TurnResult::Review { report, .. } = &mut result else {
+        panic!("expected review");
+    };
+    report.push_str(&"x".repeat(LIMIT - discretionary_bytes));
+    result
+        .validate_task_with_selection(&contract, true, Some(&selected))
+        .unwrap();
+
+    // At the budget boundary, even one extra note byte exceeds the allowance.
+    let mut oversized = result.clone();
+    if let TurnResult::Review { verdict, .. } = &mut oversized {
+        verdict.coverage["goal"]["note"] = json!("xx");
+    }
+    assert!(
+        oversized
+            .validate_task_with_selection(&contract, true, Some(&selected))
+            .unwrap_err()
+            .to_string()
+            .contains("exceeds 256 KiB")
+    );
+    let mut oversized = result.clone();
+    if let TurnResult::Review { report, .. } = &mut oversized {
+        report.push('x');
+    }
+    assert!(
+        oversized
+            .validate_task_with_selection(&contract, true, Some(&selected))
+            .unwrap_err()
+            .to_string()
+            .contains("exceeds 256 KiB")
+    );
+
+    // Unknown submitted IDs cannot buy a larger budget.
+    if let TurnResult::Review { verdict, .. } = &mut result {
+        verdict
+            .coverage
+            .insert("R99999".into(), json!({"status": "ok", "note": "x"}));
+    }
+    assert!(
+        result
+            .validate_task_with_selection(&contract, true, Some(&selected))
+            .is_err()
+    );
+    if let TurnResult::Review { report, .. } = &mut result {
+        *report = "x".into();
+    }
+    assert!(
+        result
+            .validate_task_with_selection(&contract, true, Some(&selected))
+            .unwrap_err()
+            .to_string()
+            .contains("use only the check ids")
+    );
+}
+
+#[test]
 fn task_review_risk_pin_is_immutable_and_generation_scoped() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.db");

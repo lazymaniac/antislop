@@ -297,7 +297,6 @@ struct TurnSetup<'a> {
     add_dirs: Vec<PathBuf>,
 
     upto_message: u64,
-    /// Pinned reviewer risk selection for a `reviewer:<task>` turn,
-    /// resolved before launch; `None` for every other role.
-    review_selection: Option<Vec<(String, String)>>,
+    /// Input generation of the selection pinned before reviewer launch.
+    review_generation: Option<i64>,
 }

@@ -13,7 +13,6 @@
 //! bindings record the exact turn/task/generation a marked review turn was
 //! registered under, in the same transaction as `turn_scopes`/`turn_inputs`.
 
-use super::messages_and_turns::{new_turn, persist_turn, persist_turn_scope};
 use super::*;
 
 pub const REVIEW_RISK_BINDING_FORMAT: &str = "v1";
@@ -59,10 +58,6 @@ impl ReviewRiskBinding {
 }
 
 fn validate_candidate(candidate: &[ReviewRiskSelection]) -> Result<()> {
-    crate::require(
-        candidate.len() <= 1024,
-        "review risk selection is unreasonably large",
-    )?;
     let mut seen = std::collections::BTreeSet::new();
     for risk in candidate {
         crate::require(
@@ -97,10 +92,6 @@ fn decode_risks(raw: &str) -> Result<Vec<ReviewRiskSelection>> {
                 .into(),
         ));
     };
-    crate::require(
-        items.len() <= 1024,
-        "malformed retained review risk selection: too many entries",
-    )?;
     let mut seen = std::collections::BTreeSet::new();
     let mut risks = Vec::with_capacity(items.len());
     for item in items {
@@ -424,28 +415,6 @@ impl Store {
         Ok(risks)
     }
 
-    /// Raw pin read for a generation, validating retained JSON. `None`
-    /// when no pin exists; malformed retained data is an error.
-    pub fn review_risk_pin(
-        &self,
-        task: &str,
-        generation: i64,
-    ) -> Result<Option<Vec<ReviewRiskSelection>>> {
-        crate::require(
-            generation >= 0,
-            "review risk generation must be non-negative",
-        )?;
-        let db = self.db();
-        let raw: Option<String> = db
-            .query_row(
-                "SELECT risks FROM task_review_risks WHERE task_id=?1 AND generation=?2",
-                params![task, generation],
-                |row| row.get(0),
-            )
-            .optional()?;
-        raw.map(|raw| decode_risks(&raw)).transpose()
-    }
-
     /// Typed binding lookup for a task generation. See `ReviewRiskBinding`.
     pub fn review_risk_binding(&self, task: &str, generation: i64) -> Result<ReviewRiskBinding> {
         binding_from_db(&self.db(), task, generation)
@@ -543,17 +512,26 @@ impl Store {
         generation: i64,
         contract: &crate::lean::tasks::TaskContract,
     ) -> Result<Value> {
+        self.obligation_projection_with_preview(task, generation, contract, || {
+            Ok(crate::lean::risks::default_for_task(contract))
+        })
+    }
+
+    pub(in crate::lean) fn obligation_projection_with_preview(
+        &self,
+        task: &str,
+        generation: i64,
+        contract: &crate::lean::tasks::TaskContract,
+        unreviewed: impl FnOnce() -> Result<Vec<(String, String)>>,
+    ) -> Result<Value> {
         let selected: Vec<(String, String)> = match self.review_risk_binding(task, generation)? {
             ReviewRiskBinding::Pinned(risks) => {
                 risks.into_iter().map(|risk| (risk.id, risk.text)).collect()
             }
-            // Legacy derivations and the unreviewed preview both use the
-            // named shipped-default selection, computed from the saved
-            // contract so goal/criteria and light-gate filtering match
-            // the round being inspected.
-            ReviewRiskBinding::Legacy(_) | ReviewRiskBinding::Unreviewed => {
-                crate::lean::risks::default_for_task(contract)
-            }
+            // Legacy derivations use the saved contract, independently of
+            // project overrides or the preview supplied by the caller.
+            ReviewRiskBinding::Legacy(_) => crate::lean::risks::default_for_task(contract),
+            ReviewRiskBinding::Unreviewed => unreviewed()?,
         };
         Ok(serde_json::to_value(
             crate::lean::tasks::obligations_for(contract, selected)
@@ -597,13 +575,14 @@ impl Store {
                 let _pinned = require_pinned_tx(tx, task, current)?;
             }
         }
-        let turn = new_turn(
+        let turn = Self::insert_turn(
+            tx,
+            conversation,
             &format!("reviewer:{task}"),
+            provider,
             upto_message,
-            resolved_plan.clone(),
-        );
-        persist_turn(tx, conversation, provider, &turn)?;
-        persist_turn_scope(tx, conversation, &turn)?;
+            resolved_plan,
+        )?;
         tx.execute(
             "INSERT INTO turn_review_risk_bindings(turn_id,task_id,generation,format) VALUES(?1,?2,?3,?4)",
             params![turn.id, task, current, REVIEW_RISK_BINDING_FORMAT],

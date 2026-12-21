@@ -23,12 +23,18 @@ impl Execution<'_> {
         if crate::lean::daemon::activation::gate_approval(self.core, self.task)? {
             return Ok(false);
         }
-        let (verdict, selected_risks) =
-            self.review_round(round, state, &finished.report, finished.changes.as_deref())?;
-        let Some(verdict) = verdict else {
+        let Some(completed) =
+            self.review_round(round, state, &finished.report, finished.changes.as_deref())?
+        else {
             return Ok(false);
         };
-        self.settle_round(state, verdict, finished, started, &selected_risks)
+        self.settle_round(
+            state,
+            completed.verdict,
+            finished,
+            started,
+            &completed.selected_risks,
+        )
     }
 
     fn finish_worker_report(&mut self, round: u32, raw: String) -> Result<Option<FinishedWorker>> {
@@ -140,14 +146,13 @@ impl Execution<'_> {
         })
     }
 
-    #[allow(clippy::type_complexity)]
     fn review_round(
         &mut self,
         round: u32,
         state: &RoundState,
         report: &str,
         changes: Option<&str>,
-    ) -> Result<(Option<Verdict>, Vec<(String, String)>)> {
+    ) -> Result<Option<review::CompletedReview>> {
         review::run(review::ReviewRound {
             core: self.core,
             conversation: self.conversation,

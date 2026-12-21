@@ -226,7 +226,7 @@ impl Store {
     }
 }
 
-pub(super) fn new_turn(role: &str, upto_message: u64, plan_id: Option<String>) -> Turn {
+fn new_turn(role: &str, upto_message: u64, plan_id: Option<String>) -> Turn {
     Turn {
         id: crate::id(),
         role: role.into(),
@@ -238,7 +238,7 @@ pub(super) fn new_turn(role: &str, upto_message: u64, plan_id: Option<String>) -
     }
 }
 
-pub(super) fn persist_turn(
+fn persist_turn(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
     provider: &str,
@@ -260,7 +260,7 @@ pub(super) fn persist_turn(
     Ok(())
 }
 
-pub(super) fn persist_turn_scope(
+fn persist_turn_scope(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
     turn: &Turn,

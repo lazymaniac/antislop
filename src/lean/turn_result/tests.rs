@@ -52,6 +52,26 @@ mod tests {
     }
 
     #[test]
+    fn non_review_result_keeps_the_original_size_boundary() {
+        let mut result = task_tool_result(
+            "complete",
+            &json!({"summary":"API","report":"x","commit_message":"feat: define API"}),
+        )
+        .unwrap();
+        let initial_size = serde_json::to_vec(&result).unwrap().len();
+        let TurnResult::Completed { report, .. } = &mut result else {
+            panic!("expected completion");
+        };
+        report.push_str(&"x".repeat(256 * 1024 - initial_size));
+        assert_eq!(serde_json::to_vec(&result).unwrap().len(), 256 * 1024);
+        result.validate_task(&task(), false).unwrap();
+        if let TurnResult::Completed { report, .. } = &mut result {
+            report.push('x');
+        }
+        assert!(result.validate_task(&task(), false).unwrap_err().to_string().contains("exceeds 256 KiB"));
+    }
+
+    #[test]
     fn delivery_completion_requires_a_single_line_conventional_subject() {
         for subject in [
             "",

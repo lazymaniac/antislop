@@ -103,26 +103,17 @@ impl Core {
         else {
             return Ok(());
         };
-        task.obligations = Some(
-            match self
-                .store
-                .review_risk_binding(&task.id, task.input_generation)?
-            {
-                crate::lean::store::ReviewRiskBinding::Unreviewed => serde_json::to_value(
-                    crate::lean::tasks::obligations_for(
-                        &contract,
-                        crate::lean::risks::effective_for_task(&self.config_snapshot(), &contract),
-                    )
-                    .into_iter()
-                    .map(|(id, text)| serde_json::json!({"id": id, "text": text}))
-                    .collect::<Vec<_>>(),
-                )?,
-                _ => {
-                    self.store
-                        .obligation_projection(&task.id, task.input_generation, &contract)?
-                }
+        task.obligations = Some(self.store.obligation_projection_with_preview(
+            &task.id,
+            task.input_generation,
+            &contract,
+            || {
+                Ok(crate::lean::risks::effective_for_task(
+                    &self.config_snapshot(),
+                    &contract,
+                ))
             },
-        );
+        )?);
         Ok(())
     }
 
@@ -308,10 +299,9 @@ mod tests {
     }
 
     #[test]
-    fn current_projection_uses_pinned_selection_and_unreviewed_shipped_defaults() {
+    fn current_projection_uses_pinned_selection_and_effective_preview() {
         let dir = tempfile::tempdir().unwrap();
-        // A project Config overriding analysis risks must not activate
-        // in the unreviewed preview: it stays shipped-default.
+        // The unreviewed preview uses the active project catalog.
         let config = crate::config::Config::from_toml(&format!(
             "{}\n[[review_risks.analysis]]\nid = \"R999\"\nproblem = \"Config B risk\"\ndetect = \"Config B check\"\n",
             include_str!("../../../../examples/antislop.toml")
@@ -348,6 +338,11 @@ mod tests {
             obligation_ids(&core.task(&plan[0].plan_id, "proj").unwrap()),
             obligation_ids(&preview)
         );
+        let round = core
+            .store
+            .task_round_with_config(&proj.id, proj.round, true, Some(&core.config_snapshot()))
+            .unwrap();
+        assert_eq!(round["obligations"], *preview.obligations.as_ref().unwrap());
 
         // Pinned custom/edited risks replace the defaults exactly.
         let pinned = vec![
@@ -365,6 +360,11 @@ mod tests {
             "Custom edited risk. How to check: inspect"
         );
         assert_eq!(entries[3]["text"], "Pinned risk. How to check: read");
+        let round = core
+            .store
+            .task_round_with_config(&proj.id, proj.round, true, Some(&core.config_snapshot()))
+            .unwrap();
+        assert_eq!(round["obligations"], *shown.obligations.as_ref().unwrap());
 
         // Explicit empty pin composes only goal and criteria.
         core.store
@@ -476,5 +476,44 @@ mod tests {
             binding,
             crate::lean::store::ReviewRiskBinding::Unreviewed
         ));
+
+        // Invalidation between pinning and turn registration must not pin
+        // the next generation with the previous generation's selection.
+        let fresh = core
+            .store
+            .add_plan(&conversation, &[spec("fresh")])
+            .unwrap()
+            .remove(0);
+        let contract = serde_json::from_value(fresh.spec.clone()).unwrap();
+        core.pin_review_risks(&fresh, &contract).unwrap();
+        core.store
+            .db()
+            .execute(
+                "UPDATE task_inputs SET generation=1 WHERE task_id=?1",
+                [&fresh.id],
+            )
+            .unwrap();
+        let setup = TurnSetup {
+            session_policy: SessionPolicy::Independent,
+            conversation: &conversation,
+            plan_id: Some(fresh.plan_id.clone()),
+            role: format!("reviewer:{}", fresh.id),
+            profile: Err(Error::Invalid("fixture must not launch".into())),
+            cwd: dir.path().to_path_buf(),
+            add_dirs: vec![],
+            upto_message: 0,
+            review_generation: Some(fresh.input_generation),
+        };
+        let error = core
+            .turn_inner(setup, &AtomicBool::new(false), |_, _| unreachable!())
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("expected generation 0"),
+            "{error}"
+        );
+        assert_eq!(
+            core.store.review_risk_binding(&fresh.id, 1).unwrap(),
+            store::ReviewRiskBinding::Unreviewed
+        );
     }
 }

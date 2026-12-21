@@ -238,7 +238,7 @@ fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
         add_dirs: vec![],
 
         upto_message: 0,
-        review_selection: None,
+        review_generation: None,
     }
 }
 

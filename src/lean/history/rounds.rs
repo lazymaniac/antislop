@@ -19,10 +19,20 @@ impl Store {
         round: u32,
         references: bool,
     ) -> Result<Value> {
+        self.task_round_with_config(task, round, references, None)
+    }
+
+    pub(in crate::lean) fn task_round_with_config(
+        &self,
+        task: &str,
+        round: u32,
+        references: bool,
+        config: Option<&crate::config::Config>,
+    ) -> Result<Value> {
         let mut result = self.round_record_or_current(task, round)?;
         self.hydrate_round_fields(&mut result, references)?;
         self.attach_round_execution(task, round, references, &mut result)?;
-        self.attach_obligations(task, round, &mut result)?;
+        self.attach_obligations(task, round, &mut result, config)?;
         Ok(result)
     }
 
@@ -117,14 +127,32 @@ impl Store {
     /// missing required pin or corrupt metadata is an error. Rounds
     /// whose record carries no parseable contract (unavailable history)
     /// keep no projection.
-    fn attach_obligations(&self, task: &str, round: u32, result: &mut Value) -> Result<()> {
+    fn attach_obligations(
+        &self,
+        task: &str,
+        round: u32,
+        result: &mut Value,
+        config: Option<&crate::config::Config>,
+    ) -> Result<()> {
         let Ok(contract) =
             serde_json::from_value::<crate::lean::tasks::TaskContract>(result["spec"].clone())
         else {
             return Ok(());
         };
         let generation = self.round_input_generation(task, round, result)?;
-        result["obligations"] = self.obligation_projection(task, generation, &contract)?;
+        let Some(config) = config else {
+            result["obligations"] = self.obligation_projection(task, generation, &contract)?;
+            return Ok(());
+        };
+        result["obligations"] =
+            self.obligation_projection_with_preview(task, generation, &contract, || {
+                if self.task_by_id(task)?.is_some_and(|current| {
+                    current.round == round && current.input_generation == generation
+                }) {
+                    return Ok(crate::lean::risks::effective_for_task(config, &contract));
+                }
+                Ok(crate::lean::risks::default_for_task(&contract))
+            })?;
         Ok(())
     }
 
@@ -139,6 +167,8 @@ impl Store {
         let generations: Vec<i64> = statement
             .query_map(params![task, round], |row| row.get(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        drop(statement);
+        drop(db);
         match generations.as_slice() {
             [generation] => Ok(*generation),
             [] => {

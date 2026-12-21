@@ -44,8 +44,12 @@ pub(super) struct VerdictSave<'a> {
     pub selected_risks: Vec<(String, String)>,
 }
 
-#[allow(clippy::type_complexity)]
-pub(super) fn run(mut input: ReviewRound<'_>) -> Result<(Option<Verdict>, Vec<(String, String)>)> {
+pub(super) struct CompletedReview {
+    pub verdict: Verdict,
+    pub selected_risks: Vec<(String, String)>,
+}
+
+pub(super) fn run(mut input: ReviewRound<'_>) -> Result<Option<CompletedReview>> {
     // Pin (or reuse) this generation's selection before the reviewer
     // launches, from the active project Config on first registration.
     let selected_risks = input.core.pin_review_risks(input.task, input.spec)?;
@@ -54,7 +58,7 @@ pub(super) fn run(mut input: ReviewRound<'_>) -> Result<(Option<Verdict>, Vec<(S
         input
             .core
             .stop_task(input.conversation, input.task, input.reviewer, input.cancel)?;
-        return Ok((None, selected_risks));
+        return Ok(None);
     };
     let verdict = parse_verdict(
         input.core,
@@ -63,7 +67,10 @@ pub(super) fn run(mut input: ReviewRound<'_>) -> Result<(Option<Verdict>, Vec<(S
         answer,
         input.report,
     )?;
-    Ok((verdict, selected_risks))
+    Ok(verdict.map(|verdict| CompletedReview {
+        verdict,
+        selected_risks,
+    }))
 }
 
 fn request_review(
@@ -83,7 +90,6 @@ fn request_review(
             .resolve(input.spec.kind, RoleKind::Reviewer),
         input.workdir,
         input.add_dirs.to_vec(),
-        selected_risks.to_vec(),
     );
     let checks = input
         .core
