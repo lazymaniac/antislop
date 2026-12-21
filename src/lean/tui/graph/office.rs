@@ -1,408 +1,430 @@
-//! Optional "office" look of a graph card: the agent as a pixel-art office
-//! worker. Pure data: a 12x12 pixel grid per persona and frame, painted two
-//! pixels per terminal cell with `▀` (foreground = upper pixel, background =
-//! lower pixel). Nothing here grows with the graph; a sprite is built for the
-//! cards that are on screen only.
+//! The optional "office" look of the graph: one room where every work unit
+//! has a desk and the person behind it does what the agent is doing.
+//!
+//! Desks and people have the colors and the light. Everything else is
+//! decoration: dim silhouettes far behind the desks, which may move but never
+//! speak, shine or cover anything.
 
-pub(super) const SPRITE_W: usize = 12;
-pub(super) const SPRITE_H: usize = 12;
-/// Terminal rows a sprite occupies (two pixels per row).
-pub(super) const SPRITE_ROWS: usize = SPRITE_H / 2;
+use super::*;
+use crate::lean::native::Doing;
+use crate::lean::tui::work_units::WorkUnit;
 
-pub(super) type Px = Option<(u8, u8, u8)>;
-pub(super) type Sprite = [[Px; SPRITE_W]; SPRITE_H];
+mod colors;
+mod desk;
+mod figures;
+mod furniture;
+mod gadgets;
+mod octants;
+mod people;
+mod pixmap;
+mod quips;
+mod scene;
+mod stage;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Look {
-    Orchestrator,
-    Planner,
-    Worker,
-    Reviewer,
-    Auditor,
+use people::{Job, Pose};
+use pixmap::{Pixels, Rgb};
+use quips::Topic;
+pub(super) use scene::wall_rows;
+use scene::{Corner, Dice, Passer, Scene};
+use stage::Stage;
+
+/// Where a bubble starts: right of the head, in columns from the desk's edge.
+const BUBBLE_X: i32 = 28;
+/// A desk in cells: whoever sits behind it, then two rows of text.
+pub(super) const DESK_HEIGHT: u16 = 10;
+/// A finished task keeps its desk, but only the desk.
+pub(super) const EMPTY_DESK_HEIGHT: u16 = 7;
+pub(super) const MIN_DESK_WIDTH: u16 = 50;
+pub(super) const MAX_DESK_WIDTH: u16 = 60;
+/// Viewports the open space needs; smaller ones keep the classic cards.
+const MIN_VIEWPORT: (u16, u16) = (54, 14);
+/// Ticks are tenths of a second.
+const TICKS_PER_FRAME: u64 = 3;
+const TICKS_PER_QUIP: u64 = 300;
+
+pub(super) fn fits(viewport: Option<(u16, u16)>) -> bool {
+    viewport.is_none_or(|(width, height)| width >= MIN_VIEWPORT.0 && height >= MIN_VIEWPORT.1)
 }
 
+/// Why somebody sits there the way they do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mood {
+enum Mood {
     Working,
-    Review,
-    Blocked,
-    Done,
+    Asking,
+    Trouble,
+    Queued,
     Idle,
-    Failed,
-    Paused,
+    Done,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Persona {
-    pub(super) look: Look,
-    pub(super) mood: Mood,
-    /// Review rounds so far: one coffee mug each, at most three.
-    pub(super) round: u64,
-    /// Open comments: sticky notes on the laptop, at most three.
-    pub(super) notes: usize,
-    pub(super) tired: bool,
-    /// Stable per card: picks hair and skin.
-    pub(super) seed: u64,
-}
-
-const BASE: [&str; SPRITE_H] = [
-    "...hhhhhh...",
-    "..hhhhhhhh..",
-    "..hssssssh..",
-    "..hsKssKsh..",
-    "...ssssss...",
-    "....ssss....",
-    "..cccccccc..",
-    ".cccccccccc.",
-    ".cccccccccc.",
-    "dddddddddddd",
-    "dDDDDDDDDDDd",
-    "dl........ld",
-];
-
-const HAIR: [u32; 5] = [0xe0b84a, 0x3b2a20, 0xa0522d, 0x1f1f1f, 0xb5451b];
-const SKIN: [u32; 4] = [0xf1c27d, 0xc68642, 0x8d5524, 0xe0ac69];
-const NOTES: [u32; 3] = [0xf7d154, 0xff8fb1, 0x7ee0a3];
-
-fn rgb(hex: u32) -> Px {
-    Some(((hex >> 16) as u8, (hex >> 8) as u8, hex as u8))
-}
-
-fn darken((r, g, b): (u8, u8, u8)) -> (u8, u8, u8) {
-    let d = |v: u8| (f32::from(v) * 0.78) as u8;
-    (d(r), d(g), d(b))
-}
-
-fn shirt(look: Look) -> u32 {
-    match look {
-        Look::Orchestrator => 0x2d3a5a,
-        Look::Planner => 0x6b4fa0,
-        Look::Worker => 0x2f8f5b,
-        Look::Reviewer => 0xb5762a,
-        Look::Auditor => 0x7a2f3a,
+impl Mood {
+    /// Something happens here, or should.
+    fn is_live(self) -> bool {
+        matches!(self, Self::Working | Self::Asking | Self::Trouble)
     }
 }
 
-/// The laptop logo is the status light: two frames per mood.
-fn logo(mood: Mood) -> [u32; 2] {
-    match mood {
-        Mood::Working => [0x3fb950, 0x1f6f33],
-        Mood::Review => [0xd29922, 0x7a5a14],
-        Mood::Blocked => [0xf85149, 0xff9b94],
-        Mood::Done => [0x58a6ff, 0x58a6ff],
-        Mood::Idle => [0x30363d, 0x30363d],
-        Mood::Failed => [0xf85149, 0x7a1f1a],
-        Mood::Paused => [0x6e7681, 0x30363d],
+struct Person {
+    job: Job,
+    mood: Mood,
+    pose: Pose,
+    seed: u64,
+    frame: u64,
+}
+
+fn seed(key: &str) -> u64 {
+    // FNV-1a: neighbouring task ids must not look alike.
+    key.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    }) >> 8
+}
+
+/// The office position of a stage: its role, and for a task the work's kind.
+fn job(view: &View, stage: &str) -> Job {
+    if let Some((id, reviewer)) = crate::lean::task_role(stage) {
+        if reviewer {
+            return Job::QualityInspector;
+        }
+        let kind = view
+            .tasks
+            .iter()
+            .find(|task| task.id == id)
+            .map_or("", |task| task.kind.as_str());
+        return match kind {
+            "options" => Job::Consultant,
+            "planning" | "orchestration" => Job::ProjectManager,
+            "architecture" => Job::Architect,
+            "code_quality" => Job::Janitor,
+            "testing" => Job::Tester,
+            "security_performance" => Job::Security,
+            "research" => Job::Intern,
+            "writing" => Job::Copywriter,
+            "analysis" => Job::Accountant,
+            "delivery" => Job::Warehouse,
+            "ui_design" => Job::Designer,
+            _ => Job::Developer,
+        };
+    }
+    match stage {
+        ORCHESTRATOR => Job::Manager,
+        crate::lean::COMMENT_ORCHESTRATOR => Job::Assistant,
+        crate::lean::PLANNER => Job::ProjectManager,
+        PLAN_REVIEWER => Job::HumanResources,
+        AUDITOR => Job::Auditor,
+        other if other.contains("architecture") => Job::Architect,
+        other if other.contains("test") => Job::Tester,
+        other if other.contains("analysis") || other.contains("dependencies") => Job::Accountant,
+        _ => Job::Intern,
     }
 }
 
-pub(super) fn sprite(persona: &Persona, frame: u8) -> Sprite {
-    let f = usize::from(frame & 1);
-    let Persona {
-        look, mood, seed, ..
-    } = *persona;
-    let hair = rgb(if look == Look::Auditor {
-        0xb8b8b8
-    } else {
-        HAIR[(seed % 5) as usize]
-    });
-    let skin = rgb(SKIN[((seed >> 3) % 4) as usize]);
-    let closed = matches!(mood, Mood::Idle | Mood::Paused);
-    let eye = if closed {
-        skin.map(darken)
-    } else {
-        rgb(0x1b1b24)
-    };
-    let shirt_color = rgb(shirt(look));
-    let mut g: Sprite = [[None; SPRITE_W]; SPRITE_H];
-    for (y, row) in BASE.iter().enumerate() {
-        for (x, ch) in row.bytes().enumerate() {
-            g[y][x] = match ch {
-                b'h' => hair,
-                b's' => skin,
-                b'K' => eye,
-                b'c' => shirt_color,
-                b'd' => rgb(0xa8713a),
-                b'D' => rgb(0x8a5a2b),
-                b'l' => rgb(0x5e3d1c),
-                _ => None,
+fn mood(view: &View, unit: &WorkUnit, stage: &str) -> Mood {
+    if unit.decisions(view) > 0 {
+        return Mood::Asking;
+    }
+    match unit.health(view) {
+        Health::Working if view.paused || view.execution_queue.contains_key(stage) => Mood::Queued,
+        Health::Working => Mood::Working,
+        Health::Problem => Mood::Trouble,
+        Health::Waiting => Mood::Queued,
+        Health::Idle => Mood::Idle,
+        Health::Done => Mood::Done,
+    }
+}
+
+/// What the running agent does, as far as its CLI shows it.
+fn doing_pose(view: &View, stage: &str, job: Job) -> Pose {
+    match view.doing.get(stage) {
+        Some(Doing::Thinking) => Pose::Thinking,
+        Some(Doing::Reading) => Pose::Reading,
+        Some(Doing::Searching) => Pose::Searching,
+        Some(Doing::Editing) => Pose::Typing,
+        Some(Doing::Running) => Pose::Watching,
+        Some(Doing::Browsing) => Pose::Browsing,
+        Some(Doing::Planning) => Pose::Noting,
+        Some(Doing::Talking) => Pose::Phoning,
+        // Not every CLI shows its tools: the role's usual work then.
+        None => match job {
+            Job::Manager | Job::Assistant => Pose::Phoning,
+            Job::ProjectManager | Job::Architect => Pose::Noting,
+            Job::HumanResources | Job::Auditor | Job::Intern => Pose::Reading,
+            Job::QualityInspector => Pose::Searching,
+            Job::Tester => Pose::Watching,
+            _ => Pose::Typing,
+        },
+    }
+}
+
+fn doing_label(doing: Doing) -> &'static str {
+    match doing {
+        Doing::Thinking => "thinking",
+        Doing::Reading => "reading files",
+        Doing::Searching => "searching the code",
+        Doing::Editing => "editing files",
+        Doing::Running => "running a command",
+        Doing::Browsing => "browsing the web",
+        Doing::Planning => "updating the plan",
+        Doing::Talking => "making a call",
+    }
+}
+
+fn color(rgb: Rgb) -> Color {
+    Color::Rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+fn style(ink: Rgb, paper: Rgb) -> Style {
+    Style::default().fg(color(ink)).bg(color(paper))
+}
+
+/// What the room of a session looks like: the same in every frame, another in
+/// another session.
+fn room_seed(view: &View) -> u64 {
+    let session = view.session_branch.as_deref().or(view.plan.as_deref());
+    seed(session.unwrap_or_default())
+}
+
+/// The light around one desk, its middle in pixels.
+struct Light {
+    x: i32,
+    y: i32,
+    colors: [Rgb; 3],
+}
+
+/// One frame of the room.
+pub(super) struct Room<'a> {
+    graph: &'a Graph,
+    view: &'a View,
+    theme: &'a Theme,
+    tick: u64,
+    selected: &'a str,
+}
+
+/// Decoration with its top-left cell.
+#[derive(Debug, PartialEq, Eq)]
+struct Decoration {
+    scenes: Vec<(Scene, (i32, i32))>,
+    corners: Vec<(Corner, (i32, i32))>,
+    /// The row below the desks they pass, and what sets their pace.
+    passers: Vec<(Passer, i32, usize)>,
+}
+
+impl<'a> Room<'a> {
+    pub(super) fn new(
+        graph: &'a Graph,
+        view: &'a View,
+        theme: &'a Theme,
+        tick: u64,
+        selected: &'a str,
+    ) -> Self {
+        Self {
+            graph,
+            view,
+            theme,
+            tick,
+            selected,
+        }
+    }
+
+    fn desks(&self) -> impl Iterator<Item = (&Node, &WorkUnit)> {
+        let expanded = self.graph.expanded.as_deref();
+        self.graph
+            .nodes
+            .iter()
+            .filter(move |node| node.visible && expanded != Some(node.key.as_str()))
+            .filter_map(|node| Some((node, self.graph.work.for_stage(&node.key)?)))
+    }
+
+    /// Draws everything over a canvas that has only the graph's lines, and
+    /// perhaps an expanded card, on it.
+    pub(super) fn draw(&self, canvas: &mut Canvas) {
+        let lights = self.lights();
+        let pixels = Pixels::detect(|name| std::env::var(name).ok());
+        self.stage(canvas)
+            .show(canvas, |x, y| floor(&lights, x, y), pixels);
+    }
+
+    /// Everything in the part of the room that `canvas` shows.
+    fn stage(&self, canvas: &Canvas) -> Stage {
+        let mut stage = Stage::new(canvas);
+        let width = i32::from(self.graph.width) * 2;
+        scene::wall(&mut stage, width, i32::from(self.graph.wall), self.tick);
+        let seen = |top: i32, rows: i32| {
+            let first = i32::from(canvas.origin_y);
+            top < first + i32::from(canvas.height) && first < top + rows
+        };
+        let pixel = |(x, y): (i32, i32)| (x * 2, y * 4);
+        let decoration = self.decoration();
+        for (passer, row, salt) in decoration.passers {
+            if seen(row - 5, 8) {
+                passer.draw(&mut stage, row * 4, width, salt, self.tick);
+            }
+        }
+        for (index, (scene, at)) in (0..).zip(decoration.scenes) {
+            if seen(at.1, Scene::SIZE.1) {
+                // Nobody moves in step with the scene next door.
+                scene.draw(&mut stage, pixel(at), self.tick + index * 37);
+            }
+        }
+        for (index, (corner, at)) in (0..).zip(decoration.corners) {
+            if seen(at.1, Corner::SIZE.1) {
+                corner.draw(&mut stage, pixel(at), self.tick + index * 23);
+            }
+        }
+        for (node, unit) in self.desks() {
+            if seen(i32::from(node.y), i32::from(node.height)) {
+                self.draw_desk(&mut stage, node, unit);
+            }
+        }
+        stage
+    }
+
+    fn lights(&self) -> Vec<Light> {
+        let mut lights = Vec::new();
+        for (node, unit) in self.desks() {
+            let colors = match mood(self.view, unit, &unit.active_stage(self.view).id.0) {
+                Mood::Working => colors::WORK_LIGHT,
+                Mood::Asking => colors::DECISION_LIGHT,
+                Mood::Trouble => colors::TROUBLE_LIGHT,
+                _ => continue,
             };
+            lights.push(Light {
+                x: i32::from(node.x + node.width / 2) * 2,
+                y: i32::from(node.y) * 4 + 26,
+                colors,
+            });
         }
-    }
-    let mut put = |x: usize, y: usize, color: Px| {
-        if x < SPRITE_W && y < SPRITE_H {
-            g[y][x] = color;
-        }
-    };
-    let working = mood == Mood::Working;
-
-    // Laptop seen from behind; its logo is the status light.
-    for x in 3..=8 {
-        put(x, 7, rgb(0x8b949e));
-        put(x, 8, rgb(0x8b949e));
-    }
-    let light = rgb(logo(mood)[f]);
-    put(5, 8, light);
-    put(6, 8, light);
-    for (i, (x, y)) in [(3, 7), (8, 7), (3, 8)]
-        .into_iter()
-        .enumerate()
-        .take(persona.notes.min(3))
-    {
-        put(x, y, rgb(NOTES[i]));
-    }
-    // Typing hands.
-    put(2, if working { 8 + f } else { 9 }, skin);
-    put(9, if working { 9 - f } else { 9 }, skin);
-    // One mug per round; the top one is full unless the agent sleeps.
-    let mugs = persona.round.clamp(1, 3) as usize;
-    for i in 0..mugs {
-        let full = i == mugs - 1 && mood != Mood::Idle;
-        put(0, 8 - i, rgb(if full { 0x6b3a1e } else { 0xf0f6fc }));
-    }
-    if working && f == 1 {
-        put(0, 8 - mugs, rgb(0x6e7681));
-    }
-    if persona.tired {
-        put(4, 4, rgb(0xa07a8c));
-        put(7, 4, rgb(0xa07a8c));
+        lights
     }
 
-    match look {
-        Look::Orchestrator => {
-            put(4, 6, rgb(0xe6edf3));
-            put(7, 6, rgb(0xe6edf3));
-            put(5, 6, rgb(0xc0392b));
-            put(6, 6, rgb(0xc0392b));
-            put(11, 8, rgb(0xf0f6fc));
-            if f == 1 {
-                put(11, 7, rgb(0x6e7681));
-            }
-        }
-        Look::Planner => {
-            for x in [3, 5, 6, 8] {
-                put(x, 3, rgb(0xf0f6fc));
-            }
-            put(10, 8, rgb(0x79c0ff));
-            put(11, 8, rgb(0x79c0ff));
-            put(11, 7, rgb(0x79c0ff));
-        }
-        Look::Worker => {
-            for x in 3..=8 {
-                put(x, 0, rgb(0x222831));
-            }
-            for y in [2, 3] {
-                put(2, y, rgb(0xf0883e));
-                put(9, y, rgb(0xf0883e));
-            }
-        }
-        Look::Reviewer => {
-            for (x, y) in [(10, 6), (11, 6), (10, 7), (11, 7)] {
-                put(x, y + f, rgb(0x9ecbff));
-            }
-            put(10, 8 + f, rgb(0x8b949e));
-        }
-        Look::Auditor => {
-            for x in [3, 4, 7, 8] {
-                put(x, 3, rgb(0x0b0e14));
-            }
-            put(5, 6, rgb(0x111111));
-            put(6, 6, rgb(0x111111));
-            for (x, y) in [(10, 7), (11, 7), (10, 8), (11, 8)] {
-                put(x, y, rgb(0xf0f6fc));
-            }
-            put(10, 6, rgb(0x8b949e));
-            put(11, 6, rgb(0x8b949e));
-        }
-    }
-
-    match mood {
-        Mood::Working => {}
-        Mood::Review => {
-            put(9 + f, 1, rgb(0xd29922));
-            put(10 + f, 1, rgb(0xd29922));
-        }
-        Mood::Blocked => {
-            let c = rgb(if f == 1 { 0xff7b72 } else { 0xf85149 });
-            for y in [0, 1, 3] {
-                put(0, y, c);
-            }
-            put(11, 1, skin);
-            for y in 2..=4 {
-                put(11, y, shirt_color);
-            }
-        }
-        Mood::Done => {
-            for (x, y) in [(9, 1), (10, 2), (11, 1), (11, 0)] {
-                put(x, y, rgb(0x3fb950));
-            }
-            put(10, 8, rgb(0xf0b840));
-            put(11, 8, rgb(0xc0392b));
-        }
-        Mood::Idle => {
-            put(9 + f, 1 - f, rgb(0x8b949e));
-            put(10 + f, f, rgb(0x8b949e));
-            for (x, y) in [(0, 0), (1, 0), (0, 1)] {
-                put(x, y, rgb(0x6e7681));
-            }
-            put(6, 5, rgb(0x79c0ff));
-        }
-        Mood::Failed => {
-            put(11, 8, rgb(0xf85149));
-            put(10, 8, rgb(0xf85149));
-            put(11, 7, rgb(if f == 1 { 0xf0883e } else { 0xf85149 }));
-            put(11, 6, rgb(if f == 1 { 0xf0b840 } else { 0xf0883e }));
-            if f == 1 {
-                put(10, 7, rgb(0xf0883e));
-            }
-            put(10, 3, rgb(0x79c0ff));
-            put(1, 0, hair);
-            put(10, 0, hair);
-        }
-        Mood::Paused => {
-            put(9, 8, rgb(0xf0f6fc));
-            put(10, 8, rgb(0xf0f6fc));
-            if f == 1 {
-                put(10, 7, rgb(0x6e7681));
-            }
-            put(11, 0, rgb(0x8b949e));
+    /// What stands beside the desks. It is little on purpose: every third
+    /// free spot gets something, and few rows have somebody passing.
+    fn decoration(&self) -> Decoration {
+        let desks: Vec<Rect> = self
+            .graph
+            .nodes
+            .iter()
+            .filter(|node| node.visible)
+            .map(|node| Rect::new(node.x, node.y, node.width, node.height))
+            .collect();
+        let floor = (i32::from(self.graph.width), i32::from(self.graph.height));
+        let wall = i32::from(self.graph.wall);
+        let scenes = free_spots(&desks, floor, wall, Scene::SIZE);
+        let corners: Vec<_> = free_spots(&desks, floor, wall, Corner::SIZE)
+            .into_iter()
+            .filter(|&at| {
+                let mut wide = scenes.iter();
+                wide.all(|&other| !overlap((at, Corner::SIZE), (other, Scene::SIZE)))
+            })
+            .collect();
+        let seed = room_seed(self.view);
+        let mut dice = Dice::new(seed);
+        // Three is prime to ten: every scene comes up before one repeats.
+        let first = dice.roll(Scene::ALL.len());
+        let scenes: Vec<_> = scenes
+            .into_iter()
+            .step_by(3)
+            .enumerate()
+            .map(|(index, at)| (Scene::ALL[(first + index * 3) % Scene::ALL.len()], at))
+            .collect();
+        let first = dice.roll(Corner::ALL.len());
+        let corners = corners
+            .into_iter()
+            .skip(1)
+            .step_by(3)
+            .enumerate()
+            .map(|(index, at)| (Corner::ALL[(first + index) % Corner::ALL.len()], at))
+            .collect();
+        let mut rows: Vec<i32> = desks.iter().map(|desk| i32::from(desk.bottom())).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let first = dice.roll(Passer::ALL.len());
+        let passers = rows
+            .into_iter()
+            // Nobody walks through a scene.
+            .filter(|row| {
+                let mut tops = scenes.iter().map(|(_, (_, top))| top);
+                tops.all(|top| row + 3 <= *top || row - 5 >= top + Scene::SIZE.1)
+            })
+            .step_by(3)
+            .enumerate()
+            .map(|(index, row)| {
+                let passer = Passer::ALL[(first + index) % Passer::ALL.len()];
+                (passer, row, dice.roll(1000))
+            })
+            .collect();
+        Decoration {
+            scenes,
+            corners,
+            passers,
         }
     }
-    g
 }
 
-/// A few office one-liners per mood. Fixed text: no network, no model.
-pub(super) fn quips(mood: Mood) -> &'static [&'static str] {
-    match mood {
-        Mood::Working => &[
-            "works on my machine",
-            "one more thing...",
-            "grep first, ask later",
-            "just 5 more minutes",
-        ],
-        Mood::Review => &[
-            "LGTM... almost",
-            "nit: trailing space",
-            "left a few comments",
-            "can we bikeshed this?",
-        ],
-        Mood::Blocked => &[
-            "*raises hand* may I?",
-            "waiting for sign-off",
-            "quick question...",
-        ],
-        Mood::Done => &[
-            "merged, going home",
-            "shipped. pizza time",
-            "approved. high five",
-        ],
-        Mood::Idle => &[
-            "zzz... standup at 10",
-            "any tickets for me?",
-            "waiting in queue",
-        ],
-        Mood::Failed => &[
-            "this is fine.",
-            "rollback! rollback!",
-            "it passed yesterday",
-        ],
-        Mood::Paused => &["coffee break, brb", "back in 5", "out for lunch"],
+fn overlap(
+    ((ax, ay), (aw, ah)): ((i32, i32), (i32, i32)),
+    ((bx, by), (bw, bh)): ((i32, i32), (i32, i32)),
+) -> bool {
+    ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
+}
+
+/// Places of `size` along both edges of the room that no desk comes near,
+/// from the top down.
+fn free_spots(
+    desks: &[Rect],
+    (width, height): (i32, i32),
+    top: i32,
+    size: (i32, i32),
+) -> Vec<(i32, i32)> {
+    let mut spots = Vec::new();
+    for x in [1, width - size.0 - 1] {
+        if x < 1 {
+            continue;
+        }
+        let mut y = top;
+        while y + size.1 <= height {
+            let blocked = desks
+                .iter()
+                .filter(|desk| {
+                    let at = (i32::from(desk.x) - 1, i32::from(desk.y) - 1);
+                    let area = (i32::from(desk.width) + 2, i32::from(desk.height) + 2);
+                    overlap(((x, y), size), (at, area))
+                })
+                .map(|desk| i32::from(desk.bottom()) + 1)
+                .max();
+            match blocked {
+                Some(below) => y = below,
+                None => {
+                    spots.push((x, y));
+                    y += size.1 + 1;
+                }
+            }
+        }
+    }
+    spots.sort_unstable_by_key(|&(x, y)| (y, x));
+    spots.dedup();
+    spots
+}
+
+/// The floor at a pixel: dark tiles, and the light around live desks in
+/// three flat steps.
+fn floor(lights: &[Light], x: i32, y: i32) -> Rgb {
+    const REACH: (i32, i32) = (100, 34);
+    let nearest = lights
+        .iter()
+        .map(|light| {
+            let (dx, dy) = (x - light.x, y - light.y);
+            let share = |distance: i32, reach: i32| distance * distance * 100 / (reach * reach);
+            (share(dx, REACH.0) + share(dy, REACH.1), light)
+        })
+        .min_by_key(|(distance, _)| *distance);
+    match nearest {
+        Some((0..42, light)) => light.colors[0],
+        Some((42..70, light)) => light.colors[1],
+        Some((70..100, light)) => light.colors[2],
+        _ if (x.div_euclid(16) + y.div_euclid(16)) % 2 == 0 => colors::FLOOR,
+        _ => colors::TILE,
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const LOOKS: [Look; 5] = [
-        Look::Orchestrator,
-        Look::Planner,
-        Look::Worker,
-        Look::Reviewer,
-        Look::Auditor,
-    ];
-    const MOODS: [Mood; 7] = [
-        Mood::Working,
-        Mood::Review,
-        Mood::Blocked,
-        Mood::Done,
-        Mood::Idle,
-        Mood::Failed,
-        Mood::Paused,
-    ];
-
-    fn persona(look: Look, mood: Mood) -> Persona {
-        Persona {
-            look,
-            mood,
-            round: 2,
-            notes: 2,
-            tired: false,
-            seed: 7,
-        }
-    }
-
-    fn filled(sprite: &Sprite) -> usize {
-        sprite.iter().flatten().filter(|px| px.is_some()).count()
-    }
-
-    #[test]
-    fn base_rows_are_the_sprite_width() {
-        assert!(BASE.iter().all(|row| row.len() == SPRITE_W));
-    }
-
-    #[test]
-    fn every_look_and_mood_draws_something_distinct() {
-        let mut seen = std::collections::HashSet::new();
-        for look in LOOKS {
-            for mood in MOODS {
-                let sprite = sprite(&persona(look, mood), 0);
-                assert!(filled(&sprite) > 60, "{look:?} {mood:?}");
-                assert!(seen.insert(sprite), "{look:?} {mood:?} repeats another");
-            }
-        }
-    }
-
-    #[test]
-    fn working_animates() {
-        let p = persona(Look::Worker, Mood::Working);
-        assert_ne!(sprite(&p, 0), sprite(&p, 1));
-        assert_eq!(sprite(&p, 0), sprite(&p, 2), "the frame is its parity");
-    }
-
-    #[test]
-    fn rounds_notes_and_tiredness_show() {
-        let mut p = persona(Look::Worker, Mood::Working);
-        let plain = sprite(&p, 0);
-        p.round = 3;
-        assert_ne!(sprite(&p, 0), plain);
-        p.round = 2;
-        p.notes = 0;
-        assert_ne!(sprite(&p, 0), plain);
-        p.notes = 2;
-        p.tired = true;
-        assert_ne!(sprite(&p, 0), plain);
-    }
-
-    #[test]
-    fn seed_changes_hair_or_skin_but_not_the_shape() {
-        let mut a = persona(Look::Worker, Mood::Working);
-        let mut b = a;
-        b.seed = 1;
-        a.seed = 2;
-        let (sa, sb) = (sprite(&a, 0), sprite(&b, 0));
-        assert_ne!(sa, sb);
-        assert_eq!(filled(&sa), filled(&sb));
-    }
-
-    #[test]
-    fn quips_fit_two_short_rows() {
-        for mood in MOODS {
-            assert!(!quips(mood).is_empty());
-            for quip in quips(mood) {
-                assert!(quip.chars().count() <= 24, "{quip}");
-                assert!(quip.is_ascii(), "{quip}");
-            }
-        }
-    }
-}
+mod tests;

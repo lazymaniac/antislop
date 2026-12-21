@@ -68,21 +68,34 @@ pub(super) struct Size {
     full_w: u16,
     full_h: u16,
     step: u8,
+    /// The narrowest and the widest ordinary card.
+    range: (u16, u16),
 }
 
 impl Size {
-    pub(super) fn fit(viewport: Option<(u16, u16)>, expanded_key: Option<String>) -> Self {
+    pub(super) fn fit(
+        viewport: Option<(u16, u16)>,
+        expanded_key: Option<String>,
+        office: bool,
+    ) -> Self {
+        let range = if office {
+            (office::MIN_DESK_WIDTH, office::MAX_DESK_WIDTH)
+        } else {
+            (MIN_WIDTH, 40)
+        };
         let Some((vp_w, vp_h)) = viewport else {
+            let w = if office { range.0 } else { WIDTH };
             return Self {
-                w: WIDTH,
+                w,
                 h: HEIGHT,
-                admin_w: WIDTH,
+                admin_w: w,
                 expanded_w: 52,
                 expanded_h: 20,
                 expanded_key,
                 full_w: 52,
                 full_h: 20,
                 step: FULL_STEP,
+                range,
             };
         };
         // Three cards of a unit side by side, in their frame.
@@ -90,9 +103,21 @@ impl Size {
         // Leave one cell for the outer edge; unit fitting subtracts its frame.
         let full_w = vp_w.saturating_sub(2).max(MIN_WIDTH);
         let full_h = vp_h.saturating_sub(2).max(MIN_HEIGHT);
+        let (w, admin_w) = if office {
+            // As many desks across as fit, sharing the room between them.
+            let room = vp_w.saturating_sub(MARGIN);
+            let across = (room / (range.0 + GAP_X)).max(1);
+            let w = (room / across).saturating_sub(GAP_X);
+            (w.clamp(range.0, range.1), w.clamp(range.0, range.1))
+        } else {
+            (
+                vp_w.saturating_sub(unit).clamp(range.0, range.1),
+                (vp_w.saturating_sub(MARGIN + 2 * GAP_X) / 2).clamp(MIN_WIDTH, WIDTH),
+            )
+        };
         Self {
-            w: (vp_w.saturating_sub(unit)).clamp(MIN_WIDTH, 40),
-            admin_w: (vp_w.saturating_sub(MARGIN + 2 * GAP_X) / 2).clamp(MIN_WIDTH, WIDTH),
+            w,
+            admin_w,
             h: (vp_h.saturating_sub(GAP_Y) / 2).clamp(MIN_HEIGHT, HEIGHT),
             expanded_w: full_w,
             expanded_h: full_h,
@@ -100,6 +125,7 @@ impl Size {
             full_w,
             full_h,
             step: FULL_STEP,
+            range,
         }
     }
 
@@ -113,7 +139,9 @@ impl Size {
     /// Reserve adjacent layout columns while retaining one card per work unit.
     pub(super) fn reserve_columns(&mut self, viewport: u16, columns: u16) {
         let unit = 2 * FRAME_X + columns;
-        let fit = viewport.saturating_sub(unit).clamp(MIN_WIDTH, 40);
+        let fit = viewport
+            .saturating_sub(unit)
+            .clamp(self.range.0, self.range.1);
         self.w = self.w.min(fit);
         self.grow();
     }

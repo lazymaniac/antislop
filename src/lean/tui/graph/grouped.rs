@@ -9,7 +9,6 @@ pub(super) fn draw(
     unit: &WorkUnit,
     selected: bool,
     theme: &Theme,
-    tick: u64,
 ) {
     let fill = if selected {
         theme.selected()
@@ -36,50 +35,8 @@ pub(super) fn draw(
     }
     let health = unit.health(view);
     let stage = unit.active_stage(view);
-    // The office look puts a pixel-art worker left of the text; the stage
-    // list moves to the card's last row so it keeps its full width.
-    let office = match (theme.office_cards(), fill.bg) {
-        (true, Some(background))
-            if !node.collapsed
-                && node.width >= avatar::MIN_CARD_WIDTH
-                && node.height >= avatar::MIN_CARD_HEIGHT =>
-        {
-            Some(background)
-        }
-        _ => None,
-    };
-    let full_width = usize::from(node.width.saturating_sub(4));
-    let (text_x, width) = if office.is_some() {
-        (
-            node.x + 2 + avatar::SPRITE_COLUMNS,
-            full_width.saturating_sub(usize::from(avatar::SPRITE_COLUMNS)),
-        )
-    } else {
-        (node.x + 2, full_width)
-    };
-    let persona = office.map(|background| {
-        let round = unit
-            .task
-            .as_deref()
-            .and_then(|id| view.tasks.iter().find(|task| task.id == id))
-            .map_or(1, |task| task.round);
-        let notes = unit
-            .stages
-            .iter()
-            .flat_map(|stage| view.comments_on(&stage.id.0))
-            .filter(|comment| comment.status == "open")
-            .count();
-        let persona = avatar::persona(view, &stage.id.0, health, round, notes);
-        avatar::paint(
-            canvas,
-            (node.x + 2, node.y + 1),
-            usize::from(node.height.saturating_sub(2)),
-            &persona,
-            tick,
-            background,
-        );
-        persona
-    });
+    let text_x = node.x + 2;
+    let width = usize::from(node.width.saturating_sub(4));
     let kind = unit
         .task
         .as_deref()
@@ -123,46 +80,16 @@ pub(super) fn draw(
     if node.collapsed || node.height <= 4 {
         return;
     }
-    let failure = unit
-        .stages
-        .iter()
-        .filter_map(|stage| stage.id.0.split_once(':').map(|(_, id)| id))
-        .filter_map(|id| view.tasks.iter().find(|task| task.id == id))
-        .find_map(|task| task.reason.as_deref());
+    let failure = failure(view, unit);
     let deferred = unit
         .task
         .as_deref()
         .and_then(|id| view.task_meta.get(id))
         .is_some_and(|meta| meta.deferred);
-    let activity = if let Some(failure) = failure {
-        clean(failure)
-    } else if deferred {
+    let activity = if deferred && failure.is_none() {
         theme.chrome("⏸ HELD")
     } else {
-        view.agents
-            .get(&stage.id.0)
-            .map(|agent| agent.activity.as_str())
-            .filter(|text| !text.is_empty())
-            .or_else(|| {
-                (unit.card == ORCHESTRATOR)
-                    .then_some(view.activity.as_deref())
-                    .flatten()
-            })
-            .or_else(|| {
-                unit.task
-                    .as_deref()
-                    .and_then(|id| view.tasks.iter().find(|task| task.id == id))
-                    .map(|task| task.activity.as_str())
-                    .filter(|text| !text.is_empty())
-            })
-            .map(clean)
-            .unwrap_or_else(|| {
-                if health == Health::Problem {
-                    "cause not reported".into()
-                } else {
-                    "Waiting for work".into()
-                }
-            })
+        activity(view, unit, &stage.id.0, health)
     };
     let activity_style = if deferred && failure.is_none() {
         theme.warning()
@@ -175,7 +102,6 @@ pub(super) fn draw(
         &theme.fit(&activity, width),
         fill.patch(activity_style),
     );
-    let stage_row = if office.is_some() { 7 } else { 6 };
     let mut x = node.x + 2;
     for stage in &unit.stages {
         let health = health::health(view, &stage.id.0);
@@ -202,7 +128,7 @@ pub(super) fn draw(
         } else {
             theme.dim()
         };
-        canvas.text(x, node.y + stage_row, &shown, fill.patch(style));
+        canvas.text(x, node.y + 6, &shown, fill.patch(style));
         x += shown.width() as u16;
     }
     let decisions = unit.decisions(view);
@@ -217,20 +143,43 @@ pub(super) fn draw(
             fill.patch(theme.decision()),
         );
     }
-    // The one-liner fills the rows the decision notice leaves free: two when
-    // there is nothing to decide, else the last one.
-    if let Some(persona) = persona
-        && width >= 8
-    {
-        let quote = format!("\"{}\"", avatar::quip(&persona, tick));
-        let (first, rows) = if decisions == 0 { (5, 2) } else { (6, 1) };
-        for (index, line) in wrap(&quote, width).iter().take(rows).enumerate() {
-            canvas.text(
-                text_x,
-                node.y + first + index as u16,
-                &theme.fit(line, width),
-                fill.patch(theme.dim().add_modifier(Modifier::ITALIC)),
-            );
-        }
+}
+
+fn failure<'a>(view: &'a View, unit: &WorkUnit) -> Option<&'a str> {
+    unit.stages
+        .iter()
+        .filter_map(|stage| stage.id.0.split_once(':').map(|(_, id)| id))
+        .filter_map(|id| view.tasks.iter().find(|task| task.id == id))
+        .find_map(|task| task.reason.as_deref())
+}
+
+/// What the unit reports: why it failed, else what its active stage does.
+pub(super) fn activity(view: &View, unit: &WorkUnit, stage: &str, health: Health) -> String {
+    if let Some(failure) = failure(view, unit) {
+        return clean(failure);
     }
+    view.agents
+        .get(stage)
+        .map(|agent| agent.activity.as_str())
+        .filter(|text| !text.is_empty())
+        .or_else(|| {
+            (unit.card == ORCHESTRATOR)
+                .then_some(view.activity.as_deref())
+                .flatten()
+        })
+        .or_else(|| {
+            unit.task
+                .as_deref()
+                .and_then(|id| view.tasks.iter().find(|task| task.id == id))
+                .map(|task| task.activity.as_str())
+                .filter(|text| !text.is_empty())
+        })
+        .map(clean)
+        .unwrap_or_else(|| {
+            if health == Health::Problem {
+                "cause not reported".into()
+            } else {
+                "Waiting for work".into()
+            }
+        })
 }

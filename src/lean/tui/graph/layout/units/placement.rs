@@ -62,7 +62,11 @@ pub(super) fn row_tops(
         .expanded_key
         .as_deref()
         .is_some_and(|expanded| admin.iter().any(|row| row.contains(&expanded)));
-    let (mut admin_tops, y) = admin_row_tops(builder, &admin[..split], u16::from(expanded_admin));
+    let (mut admin_tops, y) = admin_row_tops(
+        builder,
+        &admin[..split],
+        desks_top(builder) + u16::from(expanded_admin),
+    );
     let heights = row_heights(placed, rows);
     let (unit_tops, gap_tops, mut bottom) = content_tops(&heights, gaps, split == 0, y);
     if split < admin.len() && (split > 0 || rows > 0) {
@@ -78,18 +82,33 @@ pub(super) fn row_tops(
     }
 }
 
+/// The first row below the office's back wall, if there is one.
+fn desks_top(builder: &Builder<'_>) -> u16 {
+    match builder.graph.wall {
+        0 => 0,
+        wall => wall + 1,
+    }
+}
+
+pub(super) fn admin_height(builder: &Builder<'_>, key: &str) -> u16 {
+    let compact = if builder.graph.office {
+        office::DESK_HEIGHT
+    } else {
+        8
+    };
+    if builder.size.expanded_key.as_deref() == Some(key) {
+        compact.max(builder.size.layout_height(key, true))
+    } else {
+        compact
+    }
+}
+
 fn admin_row_tops(builder: &Builder<'_>, admin: &[Vec<&str>], mut y: u16) -> (Vec<u16>, u16) {
     let mut tops = Vec::new();
     for (index, row) in admin.iter().enumerate() {
         let height = row
             .iter()
-            .map(|key| {
-                8_u16.max(if builder.size.expanded_key.as_deref() == Some(key) {
-                    builder.size.layout_height(key, true)
-                } else {
-                    0
-                })
-            })
+            .map(|key| admin_height(builder, key))
             .max()
             .unwrap_or(0);
         if index > 0 {

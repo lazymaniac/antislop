@@ -123,6 +123,8 @@ pub struct App {
     pub graph_grouping: graph::GroupingMode,
     /// Graph cards show their agents as pixel-art office workers (Ctrl+P).
     pub office_view: bool,
+    /// When the event loop started; unset while nothing animates.
+    pub(super) scene_clock: Option<std::time::Instant>,
     /// The only card expanded in the graph, if any.
     pub graph_expanded: Option<String>,
     /// A card growing to (opening) or shrinking from (closing) full size.
@@ -303,6 +305,7 @@ macro_rules! initial_app {
             graph_collapsed: std::collections::HashSet::new(),
             graph_grouping: graph::GroupingMode::default(),
             office_view: false,
+            scene_clock: None,
             graph_expanded: None,
             animate_graph: false,
             graph_anim: None,

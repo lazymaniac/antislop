@@ -109,6 +109,9 @@ pub struct Scope {
     /// `None` keeps normal filtering; `Some(key)` exposes only that card in
     /// addition to cards matching the query, state and provider filters.
     pub visibility_exception: Option<String>,
+    /// Lay the graph out for the office look. Set from the theme for each
+    /// layout; it is no filter.
+    pub office: bool,
 }
 
 impl Scope {

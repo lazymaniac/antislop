@@ -81,37 +81,54 @@ impl Graph {
         Some(path)
     }
 
-    /// The nearest node from `key` in a direction (dx, dy), each -1, 0 or 1.
+    /// The node an arrow key reaches from `key`; `dx` and `dy` are -1, 0 or 1.
+    /// Up and down go to the nearest row and there to the card closest to
+    /// this one; left and right stay in the row while it has another card.
     /// Only navigates between visible nodes.
     pub fn neighbour(&self, key: &str, dx: i32, dy: i32) -> Option<String> {
         let from = self.node(key)?;
-        let center = |node: &Node| {
-            (
-                i32::from(node.x) + i32::from(node.width) / 2,
-                i32::from(node.y) + i32::from(node.height) / 2,
-            )
-        };
-        let (fx, fy) = center(from);
-        self.nodes
+        let columns = |node: &Node| (i32::from(node.x), i32::from(node.right()));
+        let rows = |node: &Node| (i32::from(node.y), i32::from(node.y + node.height));
+        // Free space between two spans; negative where they overlap.
+        let gap = |a: (i32, i32), b: (i32, i32)| (b.0 - a.1).max(a.0 - b.1);
+        let middle = |span: (i32, i32)| span.0 + span.1;
+        let ahead = |node: &Node| if dx != 0 { columns(node) } else { rows(node) };
+        let beside = |node: &Node| if dx != 0 { rows(node) } else { columns(node) };
+        let direction = dx + dy;
+        let candidates: Vec<&Node> = self
+            .nodes
             .iter()
             .filter(|node| node.visible && node.key != from.key)
-            .filter_map(|node| {
-                let (x, y) = center(node);
-                let (along, across) = if dx != 0 {
-                    ((x - fx) * dx, (y - fy).abs())
-                } else {
-                    ((y - fy) * dy, (x - fx).abs())
-                };
-                // Rows are closer together than columns; weigh them equally.
-                let (along, across) = if dx != 0 {
-                    (along, across * 5)
-                } else {
-                    (along * 5, across)
-                };
-                (along > 0).then_some((along + 2 * across, node))
-            })
-            .min_by_key(|(cost, _)| *cost)
-            .map(|(_, node)| node.key.clone())
+            .filter(|node| (middle(ahead(node)) - middle(ahead(from))) * direction > 0)
+            .filter(|node| dx != 0 || gap(rows(from), rows(node)) >= 0)
+            .collect();
+        let nearest = |nodes: &mut dyn Iterator<Item = &Node>| {
+            nodes
+                .min_by_key(|node| {
+                    (
+                        gap(beside(from), beside(node)).max(0),
+                        gap(ahead(from), ahead(node)).max(0),
+                        (middle(beside(node)) - middle(beside(from))).abs(),
+                    )
+                })
+                .map(|node| node.key.clone())
+        };
+        if dx != 0 {
+            return nearest(&mut candidates.into_iter());
+        }
+        let first = candidates
+            .iter()
+            .map(|node| gap(rows(from), rows(node)))
+            .min()?;
+        let row = candidates
+            .iter()
+            .find(|node| gap(rows(from), rows(node)) == first)
+            .map(|node| rows(node))?;
+        nearest(
+            &mut candidates
+                .into_iter()
+                .filter(|node| gap(row, rows(node)) < 0),
+        )
     }
 
     /// The orthogonal path of an edge, through the gaps between boxes only.

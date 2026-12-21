@@ -14,7 +14,7 @@ mod render;
 use build::{card_height, layers, measure, member_keys, rows, shown_members, units};
 use links::{buses, crossed, gap_lines, lane_reserve, links, place_lanes};
 use model::{Bus, Lane, Link, Placed, Side, Tops, Unit};
-use placement::{admin_rows, admin_width, center_rows, row_tops};
+use placement::{admin_height, admin_rows, admin_width, center_rows, row_tops};
 use render::{Wiring, entry_columns, push_admin, push_hidden, push_links, push_unit};
 
 fn shares_expanded_frame(builder: &Builder<'_>, unit: &Unit) -> bool {
@@ -108,8 +108,12 @@ fn arrange(builder: &Builder<'_>, units: &[Unit]) -> Arrangement {
 /// Size the cards for `reserve` columns kept clear on either side of the
 /// rows; the expanded card narrows too when a lane passes its row.
 fn resize(builder: &mut Builder<'_>, units: &[Unit], reserve: u16) {
-    builder.size =
-        Size::fit(builder.viewport, builder.size.expanded_key.clone()).animated(builder.step);
+    builder.size = Size::fit(
+        builder.viewport,
+        builder.size.expanded_key.clone(),
+        builder.graph.office,
+    )
+    .animated(builder.step);
     builder.lanes = reserve;
     if let (Some((width, _)), true) = (builder.viewport, reserve > 0) {
         builder.size.reserve_columns(width, 2 * reserve);

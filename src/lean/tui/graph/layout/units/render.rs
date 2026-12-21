@@ -25,11 +25,7 @@ pub(super) fn push_admin(builder: &mut Builder<'_>, rows: &[Vec<&str>], tops: &[
             x: spot.map_or(0, |(x, _)| x),
             y: spot.map_or(0, |(_, y)| y),
             width: builder.size.width(key, true),
-            height: 8_u16.max(if builder.size.expanded_key.as_deref() == Some(key) {
-                builder.size.layout_height(key, true)
-            } else {
-                0
-            }),
+            height: admin_height(builder, key),
             visible: spot.is_some(),
             group: None,
             collapsed: false,

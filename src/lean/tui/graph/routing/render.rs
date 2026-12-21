@@ -63,7 +63,20 @@ impl Graph {
             view.critical_path_chain().into_iter().collect();
         self.render_frames(view, canvas, &selected, &critical_path, theme);
         self.render_edges(canvas, relations, &selected, &nodes, theme);
-        self.render_nodes(view, canvas, selected, &critical_path, theme, tick);
+        // A graph laid out for the office still needs a theme that can draw it.
+        let room = (self.office && theme.office_cards())
+            .then(|| super::super::office::Room::new(self, view, theme, tick, &selected));
+        self.render_nodes(
+            view,
+            canvas,
+            &selected,
+            &critical_path,
+            (theme, tick),
+            room.is_some(),
+        );
+        if let Some(room) = room {
+            room.draw(canvas);
+        }
         self.render_expanded_frame_overlay(view, canvas, &nodes, theme);
     }
 
@@ -240,7 +253,8 @@ impl Graph {
     fn render_edge(&self, canvas: &mut Canvas, edge: &Edge, path: &[(u16, u16)], theme: &Theme) {
         let mut path = path.to_vec();
         path.dedup();
-        canvas.path(&path, theme.style(edge.kind.style()));
+        let style = theme.style(edge.kind.style());
+        canvas.path(&path, style);
         if let Some(&(x, y)) = path.last() {
             let arrow = self
                 .node(&edge.to)
@@ -254,7 +268,7 @@ impl Graph {
                 } else {
                     arrow
                 },
-                theme.style(edge.kind.style()),
+                style,
             );
         }
         // A worker and its reviewer answer each other: their arrow points
@@ -264,12 +278,7 @@ impl Graph {
             && let [(x, y), (next_x, _), ..] = path.as_slice()
             && next_x > x
         {
-            canvas.put(
-                *x,
-                *y,
-                if theme.ascii { '<' } else { '◀' },
-                theme.style(edge.kind.style()),
-            );
+            canvas.put(*x, *y, if theme.ascii { '<' } else { '◀' }, style);
         }
         self.render_edge_label(canvas, edge, &path, theme);
     }
@@ -335,10 +344,10 @@ impl Graph {
         &self,
         view: &View,
         canvas: &mut Canvas,
-        selected: String,
+        selected: &str,
         critical_path: &std::collections::HashSet<String>,
-        theme: &Theme,
-        tick: u64,
+        (theme, tick): (&Theme, u64),
+        in_office: bool,
     ) {
         // The expanded card goes last so nothing shows through it.
         let expanded = self.expanded.as_deref();
@@ -355,15 +364,11 @@ impl Graph {
             if expanded != Some(node.key.as_str())
                 && let Some(unit) = self.work.for_stage(&node.key)
             {
-                super::super::grouped::draw(
-                    view,
-                    canvas,
-                    node,
-                    unit,
-                    node.key == selected,
-                    theme,
-                    tick,
-                );
+                let selected = node.key == selected;
+                // The office draws its desks itself, all at once.
+                if !in_office {
+                    super::super::grouped::draw(view, canvas, node, unit, selected, theme);
+                }
                 continue;
             }
             draw_node_with_critical_path(

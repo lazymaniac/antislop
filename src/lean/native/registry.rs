@@ -270,6 +270,28 @@ impl Registry {
             .cloned())
     }
 
+    /// What each executing role of `conversation` is busy with, where its
+    /// screen tells.
+    pub(crate) fn doing(&self, conversation: &str) -> HashMap<String, Doing> {
+        let screens: Vec<_> = match self.sessions.lock() {
+            Ok(sessions) => sessions
+                .iter()
+                .filter(|((owner, _), session)| {
+                    owner == conversation && session.executing.load(Ordering::SeqCst)
+                })
+                .map(|((_, role), session)| (role.clone(), Arc::clone(&session.screen)))
+                .collect(),
+            Err(_) => return HashMap::new(),
+        };
+        screens
+            .into_iter()
+            .filter_map(|(role, screen)| {
+                let doing = doing::detect(&terminal::tail(&screen, DOING_LINES))?;
+                Some((role, doing))
+            })
+            .collect()
+    }
+
     /// Identifiers other live sessions already own.
     pub(super) fn claimed(&self) -> Vec<String> {
         self.sessions.lock().map_or_else(

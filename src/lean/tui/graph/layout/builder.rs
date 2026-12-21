@@ -28,7 +28,11 @@ impl<'a> Builder<'a> {
         let mut graph = empty_graph(scope, collapsed, grouping);
         graph.work = super::super::super::work_units::WorkUnits::new(view);
         let expanded = expanded.map(|key| graph.work.card_key(&key));
-        let size = Size::fit(viewport, expanded).animated(step);
+        graph.office = scope.office && office::fits(viewport);
+        if graph.office {
+            graph.wall = office::wall_rows(viewport.map(|(_, height)| height));
+        }
+        let size = Size::fit(viewport, expanded, graph.office).animated(step);
         let index = task_index(view);
         let extra_agents = extra_agents(view, &graph.work);
         let admin = admin_agents(view, &extra_agents, &graph);
@@ -74,6 +78,8 @@ fn empty_graph(
         grouping,
         expanded: None,
         expanded_tab: 0,
+        office: false,
+        wall: 0,
     }
 }
 

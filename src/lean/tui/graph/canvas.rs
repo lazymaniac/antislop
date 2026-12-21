@@ -12,6 +12,13 @@ pub(super) struct Cell {
     pub(super) style: Style,
 }
 
+impl Cell {
+    /// Nothing was drawn here yet.
+    pub(super) fn is_blank(&self) -> bool {
+        self.lines == 0 && self.ch.is_none()
+    }
+}
+
 /// A character grid for rendering graph nodes and orthogonal edges.
 /// Memory is strictly bounded to the viewport window when windowing is used.
 pub struct Canvas {

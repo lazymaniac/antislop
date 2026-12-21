@@ -80,6 +80,11 @@ pub enum Update {
         generation: u64,
         result: crate::config::ModelListing,
     },
+    Doing {
+        conversation: String,
+        generation: u64,
+        roles: std::collections::HashMap<String, crate::lean::native::Doing>,
+    },
     ExecutionQueue {
         conversation: String,
         generation: u64,

@@ -15,6 +15,7 @@ struct HistoryCursor {
     after: u64,
     wait_ms: u64,
     queue: HashMap<String, usize>,
+    doing: HashMap<String, crate::lean::native::Doing>,
 }
 
 impl Poller {
@@ -42,10 +43,27 @@ impl Poller {
         let queue: Option<HashMap<String, usize>> = result.as_ref().ok().map(|reply| {
             serde_json::from_value(reply["execution_queue"].clone()).unwrap_or_default()
         });
+        let doing: Option<HashMap<_, _>> = result
+            .as_ref()
+            .ok()
+            .map(|reply| serde_json::from_value(reply["doing"].clone()).unwrap_or_default());
         let previous_after = cursor.after;
         let update = self.make_update(result, cursor);
         if !self.publish(update) {
             return false;
+        }
+        // Events may bring the task a role belongs to: resolve it again.
+        if let Some(roles) = doing.filter(|roles| {
+            *roles != cursor.doing || (!roles.is_empty() && cursor.after != previous_after)
+        }) {
+            cursor.doing = roles.clone();
+            if !self.publish(Update::Doing {
+                conversation: self.conversation.clone(),
+                generation: self.generation,
+                roles,
+            }) {
+                return false;
+            }
         }
         if let Some(positions) = queue.filter(|positions| {
             *positions != cursor.queue || (!positions.is_empty() && cursor.after != previous_after)

@@ -99,6 +99,18 @@ impl App {
             update @ Update::AgentMessage { .. } => self.apply_agent_message(update),
             update @ Update::Config { .. } => self.apply_config(update),
             update @ Update::ModelCandidates { .. } => self.apply_model_candidates(update),
+            Update::Doing {
+                conversation,
+                generation,
+                roles,
+            } => {
+                if conversation == self.conversation && generation == self.generation {
+                    self.view.doing = roles
+                        .into_iter()
+                        .map(|(role, doing)| (self.view.agent_key(&role), doing))
+                        .collect();
+                }
+            }
             Update::ExecutionQueue {
                 conversation,
                 generation,

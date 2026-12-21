@@ -15,9 +15,11 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) mod approvals;
+mod doing;
 mod readiness;
 mod registry;
 mod stops;
+pub use doing::Doing;
 pub(crate) use stops::StopCause;
 mod session;
 
@@ -38,6 +40,8 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(2);
 pub(crate) const SCREEN_LINES: usize = 12;
 /// A dialog can be taller than the lines shown in a failure.
 pub(crate) const APPROVAL_LINES: usize = 40;
+/// How far up the screen the last tool line is looked for.
+const DOING_LINES: usize = 40;
 
 #[derive(Default)]
 pub struct Registry {

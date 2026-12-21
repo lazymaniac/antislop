@@ -1,0 +1,619 @@
+use super::*;
+use crate::lean::tui::view::Agent;
+use serde_json::json;
+
+fn office() -> Theme {
+    Theme::new(true, false).with_office(true)
+}
+
+/// A team at work: one task done, one in progress, one in review, one that
+/// waits for them, one that failed.
+fn team() -> View {
+    let mut view = View::default();
+    let task = |id: &str, title: &str, kind: &str, deps: &[&str]| {
+        json!({"id": id, "title": title, "goal": title, "kind": kind,
+            "depends_on": deps, "change_kind": "code"})
+    };
+    view.apply(
+        &json!({"seq": 1, "kind": "plan_proposed", "plan_id": "p", "payload": {
+        "tasks": [
+            task("map", "Map the module", "research", &[]),
+            task("office", "Draw the office", "implementation", &["map"]),
+            task("checks", "Test the kitchen", "testing", &["map"]),
+            task("docs", "Describe the look", "writing", &["office", "checks"]),
+        ]}}),
+    );
+    view.plan = Some("p".into());
+    for (id, status, round) in [
+        ("map", "approved", 1),
+        ("office", "working", 2),
+        ("checks", "failed", 1),
+        ("docs", "queued", 0),
+    ] {
+        let task = view.tasks.iter_mut().find(|task| task.id == id).unwrap();
+        task.status = status.into();
+        task.round = round;
+    }
+    let mut agent = |key: &str, running: bool, activity: &str| {
+        view.agents.insert(
+            key.into(),
+            Agent {
+                running,
+                activity: activity.into(),
+                turns: 1,
+                provider: "claude".into(),
+                model: Some("opus".into()),
+                ..Agent::default()
+            },
+        );
+    };
+    agent(ORCHESTRATOR, true, "starting turn");
+    agent(crate::lean::PLANNER, false, "plan accepted");
+    agent("worker:office", true, "starting turn");
+    view.doing.insert("worker:office".into(), Doing::Editing);
+    view
+}
+
+fn graph(view: &View, viewport: (u16, u16)) -> Graph {
+    let scope = Scope {
+        office: true,
+        ..Scope::default()
+    };
+    Graph::new_with_viewport(
+        view,
+        &scope,
+        &Default::default(),
+        GroupingMode::Dependency,
+        Some(viewport),
+    )
+}
+
+fn paint(view: &View, viewport: (u16, u16), selected: &str, tick: u64) -> Canvas {
+    let graph = graph(view, viewport);
+    let mut canvas = Canvas::new_window(0, 0, viewport.0, viewport.1.max(graph.height));
+    graph.render_with(
+        view,
+        &mut canvas,
+        Relations::default(),
+        selected,
+        &office(),
+        tick,
+    );
+    canvas
+}
+
+fn text(view: &View, viewport: (u16, u16), tick: u64) -> String {
+    paint(view, viewport, ORCHESTRATOR, tick).lines().join("\n")
+}
+
+/// The colors of a station's sprite: what moves there, moves here.
+fn sprite(view: &View, key: &str, tick: u64) -> String {
+    let viewport = (170, 60);
+    let graph = graph(view, viewport);
+    let node = graph.node(key).unwrap();
+    let mut canvas = paint(view, viewport, ORCHESTRATOR, tick);
+    let mut cells = String::new();
+    for y in node.y..node.y + node.height {
+        for x in node.x..node.x + BUBBLE_X as u16 {
+            cells += &format!("{:?}", canvas.cell(x, y));
+        }
+    }
+    cells
+}
+
+#[test]
+fn every_line_fits_the_narrowest_bubble_and_every_title_its_plate() {
+    let width = desk::BUBBLE_COLUMNS;
+    assert!(BUBBLE_X as usize + width + 2 <= usize::from(MIN_DESK_WIDTH) + 8);
+    for line in quips::all() {
+        let rows = wrap(line, width);
+        assert!(rows.len() <= 3, "{line:?} takes {rows:?}");
+        assert!(rows.iter().all(|row| row.width() <= width), "{rows:?}");
+    }
+    for job in Job::ALL {
+        assert!(job.title().width() + 2 <= BUBBLE_X as usize);
+    }
+}
+
+#[test]
+fn everybody_has_an_office_job_and_shows_what_the_agent_does() {
+    let view = team();
+    let shown = text(&view, (170, 60), 0);
+    for expected in [
+        "Regional Manager",
+        "Project Manager",
+        "Developer",
+        "QA Tester",
+        "Copywriter",
+        "editing files",
+        "claude · opus",
+    ] {
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+    // Another activity is another pose, at the same moment.
+    let mut reading = team();
+    reading.doing.insert("worker:office".into(), Doing::Reading);
+    assert_ne!(
+        sprite(&view, "worker:office", 0),
+        sprite(&reading, "worker:office", 0)
+    );
+}
+
+#[test]
+fn who_works_moves() {
+    let view = team();
+    let moves = |key: &str| {
+        let still = sprite(&view, key, 0);
+        (1..8).any(|frame| sprite(&view, key, frame * TICKS_PER_FRAME) != still)
+    };
+    assert!(moves("worker:office"));
+    assert!(moves(ORCHESTRATOR));
+}
+
+#[test]
+fn lines_stay_long_enough_to_be_read() {
+    let view = team();
+    let bubble = |tick| {
+        // Letters only: the pixel art around the bubbles moves all the time.
+        let mut shown = text(&view, (170, 60), tick);
+        shown.retain(|ch| ch.is_ascii_alphabetic());
+        shown
+    };
+    // Six desks change their line at their own time, about every 30 seconds.
+    let minute: Vec<_> = (0..60).map(|second| bubble(second * 10)).collect();
+    let changes = minute.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    assert!((1..=12).contains(&changes), "{changes} changes in a minute");
+}
+
+#[test]
+fn arrows_reach_the_desk_next_door() {
+    let view = team();
+    for viewport in [(70, 40), (118, 44), (170, 60), (240, 80)] {
+        let graph = graph(&view, viewport);
+        let go = |from: &str, dx, dy| graph.neighbour(from, dx, dy);
+        let desks: Vec<&Node> = graph.nodes.iter().filter(|node| node.visible).collect();
+        let overlap = |a: (u16, u16), b: (u16, u16)| a.0.max(b.0) < a.1.min(b.1);
+        for from in &desks {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let Some(to) = go(&from.key, dx, dy) else {
+                    continue;
+                };
+                let to = graph.node(&to).unwrap();
+                // Nobody sits between here and there.
+                for other in &desks {
+                    if [&from.key, &to.key].contains(&&other.key) {
+                        continue;
+                    }
+                    let skipped = if dx == 0 {
+                        other.y > from.y.min(to.y) && other.y < from.y.max(to.y)
+                    } else {
+                        other.x > from.x.min(to.x)
+                            && other.x < from.x.max(to.x)
+                            && overlap(
+                                (from.y, from.y + from.height),
+                                (other.y, other.y + other.height),
+                            )
+                    };
+                    assert!(!skipped, "{viewport:?}: {} skips {}", from.key, other.key);
+                }
+            }
+        }
+    }
+    let graph = graph(&view, (118, 44));
+    let go = |from: &str, dx, dy| graph.neighbour(from, dx, dy);
+    assert_eq!(
+        go(ORCHESTRATOR, 1, 0).as_deref(),
+        Some(crate::lean::PLANNER)
+    );
+    assert_eq!(go(ORCHESTRATOR, 0, 1).as_deref(), Some("worker:map"));
+    assert_eq!(go("worker:office", 1, 0).as_deref(), Some("worker:checks"));
+    assert_eq!(go("worker:checks", -1, 0).as_deref(), Some("worker:office"));
+    assert_eq!(go("worker:checks", 0, -1).as_deref(), Some("worker:map"));
+    assert_eq!(go("worker:checks", 0, 1).as_deref(), Some("worker:docs"));
+}
+
+#[test]
+fn a_viewport_without_room_for_a_desk_keeps_the_cards() {
+    let view = team();
+    let graph = graph(&view, (40, 12));
+    assert!(!graph.office);
+    let shown = text(&view, (40, 12), 0);
+    assert!(!shown.contains("Regional Manager"), "{shown}");
+}
+
+#[test]
+fn what_an_agent_does_reaches_its_desk_only_in_its_own_conversation() {
+    use crate::lean::tui::{App, contracts::Update};
+    let mut app = App::test_app();
+    let update = |app: &App, conversation: &str, doing| Update::Doing {
+        conversation: conversation.into(),
+        generation: app.generation,
+        roles: [(ORCHESTRATOR.to_owned(), doing)].into(),
+    };
+    let own = update(&app, &app.conversation, Doing::Browsing);
+    let other = update(&app, "other", Doing::Running);
+    app.apply_update(own);
+    app.apply_update(other);
+    assert_eq!(app.view.doing.get(ORCHESTRATOR), Some(&Doing::Browsing));
+}
+
+#[test]
+fn the_app_shows_the_office_in_its_graph_even_in_a_small_terminal() {
+    use crate::lean::tui::{App, contracts::Screen};
+    use ratatui::{Terminal, backend::TestBackend};
+    for (width, height) in [(150, 50), (80, 24)] {
+        let mut app = App::test_app();
+        app.view = team();
+        app.office_view = true;
+        app.navigation.screen = Screen::Graph;
+        app.selected = "worker:office".into();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        // The first frame learns the viewport the layout then uses.
+        for _ in 0..2 {
+            terminal
+                .draw(|frame| app.draw_with_theme(frame, &office()))
+                .unwrap();
+        }
+        let shown: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(shown.contains(" Developer "), "{width}x{height}: {shown}");
+        assert!(shown.contains("editing files"), "{width}x{height}");
+    }
+}
+
+const VIEWPORTS: [(u16, u16); 5] = [(54, 24), (70, 40), (118, 44), (170, 60), (240, 80)];
+
+/// The pixels of a whole room, before they become cells.
+fn stage(view: &View, viewport: (u16, u16), selected: &str, tick: u64) -> (Graph, Stage) {
+    let graph = graph(view, viewport);
+    let canvas = Canvas::new(graph.width, graph.height.max(viewport.1));
+    let stage = Room::new(&graph, view, &office(), tick, selected).stage(&canvas);
+    (graph, stage)
+}
+
+fn blank_stage((columns, rows): (i32, i32)) -> Stage {
+    Stage::new(&Canvas::new(columns as u16, rows as u16))
+}
+
+fn painted(stage: &Stage, (columns, rows): (i32, i32)) -> Vec<Option<Rgb>> {
+    let size = (columns as usize * 2, rows as usize * 4);
+    (0..size.1)
+        .flat_map(|y| (0..size.0).map(move |x| (x, y)))
+        .map(|(x, y)| stage.back.get(x, y))
+        .collect()
+}
+
+/// Every decoration at one moment, each on a stage of its own.
+fn decorations(tick: u64) -> Vec<(String, Vec<Option<Rgb>>)> {
+    let mut shown = Vec::new();
+    for scene in Scene::ALL {
+        let mut stage = blank_stage(Scene::SIZE);
+        scene.draw(&mut stage, (0, 0), tick);
+        shown.push((format!("{scene:?}"), painted(&stage, Scene::SIZE)));
+    }
+    for corner in Corner::ALL {
+        let mut stage = blank_stage(Corner::SIZE);
+        corner.draw(&mut stage, (0, 0), tick);
+        shown.push((format!("{corner:?}"), painted(&stage, Corner::SIZE)));
+    }
+    let hall = (100, 12);
+    for passer in Passer::ALL {
+        let mut stage = blank_stage(hall);
+        passer.draw(&mut stage, 30, hall.0 * 2, 60, tick);
+        shown.push((format!("{passer:?}"), painted(&stage, hall)));
+    }
+    shown
+}
+
+fn linear(rgb: Rgb) -> [f64; 3] {
+    [16, 8, 0].map(|shift| {
+        let part = f64::from((rgb >> shift) & 0xff) / 255.0;
+        if part <= 0.04045 {
+            part / 12.92
+        } else {
+            ((part + 0.055) / 1.055).powf(2.4)
+        }
+    })
+}
+
+fn luminance([r, g, b]: [f64; 3]) -> f64 {
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// WCAG contrast.
+fn contrast(a: Rgb, b: Rgb) -> f64 {
+    let (a, b) = (luminance(linear(a)), luminance(linear(b)));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// CIE L*a*b* of a linear color.
+fn lab([r, g, b]: [f64; 3]) -> [f64; 3] {
+    let curve = |part: f64| {
+        if part > 0.008856 {
+            part.cbrt()
+        } else {
+            7.787 * part + 16.0 / 116.0
+        }
+    };
+    let x = curve((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
+    let y = curve(luminance([r, g, b]));
+    let z = curve((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+    [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let squares = a.into_iter().zip(b).map(|(a, b)| (a - b).powi(2));
+    squares.sum::<f64>().sqrt()
+}
+
+/// What people without one kind of cone see (Machado et al. 2009).
+fn simulated(rgb: Rgb, kind: usize) -> [f64; 3] {
+    const MATRIX: [[[f64; 3]; 3]; 3] = [
+        [
+            [0.152286, 1.052583, -0.204868],
+            [0.114503, 0.786281, 0.099216],
+            [-0.003882, -0.048116, 1.051998],
+        ],
+        [
+            [0.367322, 0.860646, -0.227968],
+            [0.280085, 0.672501, 0.047413],
+            [-0.011820, 0.042940, 0.968881],
+        ],
+        [
+            [1.255528, -0.076749, -0.178779],
+            [-0.078411, 0.930809, 0.147602],
+            [0.004733, 0.691367, 0.303900],
+        ],
+    ];
+    let color = linear(rgb);
+    MATRIX[kind].map(|row| {
+        let parts = row.into_iter().zip(color);
+        parts.map(|(a, b)| a * b).sum::<f64>().clamp(0.0, 1.0)
+    })
+}
+
+const DESKS: [(&str, colors::Desk); 5] = [
+    ("needs me", colors::NEEDS_ME_DESK),
+    ("failed", colors::FAILED_DESK),
+    ("working", colors::WORKING_DESK),
+    ("waiting", colors::WAITING_DESK),
+    ("done", colors::DONE_DESK),
+];
+
+#[test]
+fn everything_behind_the_desks_uses_a_small_dim_palette() {
+    assert!(colors::ROOM.len() <= 24);
+    let allowed: std::collections::HashSet<Rgb> = colors::ROOM.into();
+    let check = |what: &str, pixels: Vec<Option<Rgb>>| {
+        for color in pixels.into_iter().flatten() {
+            assert!(allowed.contains(&color), "{what} uses {color:06x}");
+        }
+    };
+    for tick in 0..100 {
+        for (name, pixels) in decorations(tick) {
+            check(&name, pixels);
+        }
+    }
+    let view = team();
+    for viewport in VIEWPORTS {
+        let (graph, stage) = stage(&view, viewport, ORCHESTRATOR, 0);
+        let size = (graph.width.into(), graph.height.max(viewport.1).into());
+        check("the room", painted(&stage, size));
+    }
+    // Whoever sits at a desk can always be told from the room.
+    let loudest = colors::ROOM.map(|color| contrast(color, colors::FLOOR));
+    let loudest = loudest.into_iter().fold(0.0, f64::max);
+    for (name, desk) in DESKS {
+        let desk = contrast(desk.text, desk.front).max(contrast(desk.front, colors::FLOOR));
+        assert!(desk > loudest, "{name}: {desk:.1} against {loudest:.1}");
+    }
+}
+
+/// How much the desk of the task `office` differs from the bare floor, in
+/// steps of lightness, on average over a while.
+fn pull(status: &str, selected: bool) -> f64 {
+    let mut view = team();
+    if status == "asking" {
+        ask(&mut view);
+    } else {
+        let task = view.tasks.iter_mut().find(|task| task.id == "office");
+        task.unwrap().status = status.into();
+        let agent = view.agents.get_mut("worker:office").unwrap();
+        agent.running = status == "working";
+    }
+    let selected = if selected { "worker:office" } else { "" };
+    let bare = lab(linear(colors::FLOOR));
+    let ticks = [0, 45, 230, 410, 770, 1150];
+    let sum: f64 = ticks
+        .into_iter()
+        .map(|tick| {
+            let (graph, stage) = stage(&view, (170, 60), selected, tick);
+            let node = graph.node("worker:office").unwrap();
+            // The frame of a selection stands one cell out.
+            let (left, top) = (usize::from(node.x - 1) * 2, usize::from(node.y) * 4);
+            let (width, height) = (usize::from(node.width + 2) * 2, 44);
+            let pixels =
+                (top..top + height).flat_map(|y| (left..left + width).map(move |x| (x, y)));
+            let differences = pixels
+                .filter_map(|(x, y)| stage.front.get(x, y))
+                .map(|color| distance(lab(linear(color)), bare));
+            differences.sum::<f64>() / (width * height) as f64
+        })
+        .sum();
+    sum / ticks.len() as f64
+}
+
+/// The agent of the task `office` waits for an answer.
+fn ask(view: &mut View) {
+    view.apply(
+        &json!({"seq": 90, "kind": "approval_requested", "plan_id": "p", "payload": {
+"request": "r", "role": "worker:office", "provider": "claude",
+            "summary": "cargo test", "decider": "user",
+            "options": [{"id": "yes", "label": "Yes", "decision": "allow"}]}}),
+    );
+}
+
+#[test]
+fn attention_goes_to_decisions_first_then_to_work_and_last_to_the_room() {
+    let needs_me = pull("asking", false);
+    let failed = pull("failed", false);
+    let working = pull("working", false);
+    let selected = pull("queued", true);
+    let waiting = pull("queued", false);
+    let done = pull("approved", false);
+    let order = [needs_me, failed, working, selected, waiting, done];
+    assert!(order.is_sorted_by(|a, b| a > b), "{order:.1?}");
+    let bare = lab(linear(colors::FLOOR));
+    for (name, pixels) in (0..90).step_by(9).flat_map(decorations) {
+        let count = pixels.len() as f64;
+        let differences = pixels.into_iter().flatten();
+        let room = differences
+            .map(|color| distance(lab(linear(color)), bare))
+            .sum::<f64>()
+            / count;
+        assert!(room < done, "{name} {room:.1} against {done:.1}");
+    }
+}
+
+#[test]
+fn states_differ_without_color_and_for_color_blind_eyes() {
+    // In words and signs.
+    let mut asking = team();
+    ask(&mut asking);
+    let shown = text(&asking, (170, 60), 0) + &text(&team(), (170, 60), 0);
+    let theme = office();
+    let states = [
+        ("!", "needs your decision"),
+        (theme.status_glyph(Health::Working.name()), "editing files"),
+        (theme.status_glyph(Health::Problem.name()), "failed"),
+        (theme.status_glyph(Health::Idle.name()), "queued"),
+        (theme.status_glyph(Health::Done.name()), "done"),
+    ];
+    let signs: std::collections::HashSet<_> = states.iter().map(|(sign, _)| *sign).collect();
+    assert_eq!(signs.len(), states.len(), "{states:?}");
+    for (sign, words) in states {
+        let state = format!("{sign} {words}");
+        assert!(shown.contains(&state), "{state}: {shown}");
+    }
+    // And in color, for people without one kind of cone. Waiting and done are
+    // nearly the same to them: there the sign, the word and the person count.
+    for kind in 0..3 {
+        for (index, (name, desk)) in DESKS.iter().enumerate() {
+            for (other_name, other) in &DESKS[index + 1..4.max(index + 1)] {
+                let seen = |desk: &colors::Desk| {
+                    [desk.plate.1, desk.front].map(|color| lab(simulated(color, kind)))
+                };
+                let (one, two) = (seen(desk), seen(other));
+                let apart = distance(one[0], two[0]).max(distance(one[1], two[1]));
+                assert!(apart >= 15.0, "{name}, {other_name}: {apart:.0}");
+            }
+        }
+    }
+}
+
+#[test]
+fn everything_written_on_a_desk_is_readable() {
+    for (name, desk) in DESKS {
+        for (ink, paper) in [
+            (desk.text, desk.front),
+            (desk.dim, desk.front),
+            (desk.state, desk.front),
+            desk.plate,
+        ] {
+            let contrast = contrast(ink, paper);
+            assert!(contrast >= 4.5, "{name}: {ink:06x} has {contrast:.1}");
+        }
+    }
+}
+
+#[test]
+fn every_decoration_moves_and_stays_on_its_spot() {
+    let start = decorations(0);
+    let later: Vec<_> = (1..60).map(decorations).collect();
+    for (index, (name, still)) in start.iter().enumerate() {
+        let moves = later.iter().filter(|shown| &shown[index].1 != still);
+        assert!(moves.count() > 5, "{name} stands still");
+    }
+    // Drawn far from the edges, nothing leaves the box it was given.
+    let outside = |size: (i32, i32), draw: &dyn Fn(&mut Stage, u64)| {
+        for tick in 0..100 {
+            let hall = (size.0 + 20, size.1 + 10);
+            let mut stage = blank_stage(hall);
+            draw(&mut stage, tick);
+            for y in 0..hall.1 * 4 {
+                for x in 0..hall.0 * 2 {
+                    let inside =
+                        (20..20 + size.0 * 2).contains(&x) && (20..20 + size.1 * 4).contains(&y);
+                    if !inside && stage.back.get(x as usize, y as usize).is_some() {
+                        return Some((tick, x - 20, y - 20));
+                    }
+                }
+            }
+        }
+        None
+    };
+    for scene in Scene::ALL {
+        let left = outside(Scene::SIZE, &|stage, tick| {
+            scene.draw(stage, (20, 20), tick)
+        });
+        assert_eq!(left, None, "{scene:?}");
+    }
+    for corner in Corner::ALL {
+        let left = outside(Corner::SIZE, &|stage, tick| {
+            corner.draw(stage, (20, 20), tick)
+        });
+        assert_eq!(left, None, "{corner:?}");
+    }
+}
+
+#[test]
+fn decoration_is_sparse_keeps_its_distance_and_differs_between_sessions() {
+    let theme = office();
+    let mut sessions = std::collections::HashSet::new();
+    for (session, viewport) in ["alpha", "beta", "gamma"]
+        .into_iter()
+        .flat_map(|session| VIEWPORTS.map(|viewport| (session, viewport)))
+    {
+        let mut view = team();
+        view.session_branch = Some(session.into());
+        let graph = graph(&view, viewport);
+        let room = |tick| Room::new(&graph, &view, &theme, tick, "").decoration();
+        let shown = room(0);
+        assert_eq!(shown, room(500));
+        let desks: Vec<_> = graph.nodes.iter().filter(|node| node.visible).collect();
+        let count = shown.scenes.len() + shown.corners.len() + shown.passers.len();
+        assert!(count <= desks.len(), "{viewport:?}: {shown:?}");
+        let areas = shown.scenes.iter().map(|(_, at)| (*at, Scene::SIZE));
+        let areas = areas.chain(shown.corners.iter().map(|(_, at)| (*at, Corner::SIZE)));
+        for area in areas {
+            for desk in &desks {
+                let at = (i32::from(desk.x), i32::from(desk.y));
+                let size = (i32::from(desk.width), i32::from(desk.height));
+                assert!(!overlap(area, (at, size)), "{viewport:?} {}", desk.key);
+            }
+        }
+        if viewport == (240, 80) {
+            sessions.insert(format!("{shown:?}"));
+        }
+    }
+    assert_eq!(sessions.len(), 3);
+}
+
+#[test]
+fn only_the_selected_desk_has_a_frame() {
+    let view = team();
+    let (graph, stage) = stage(&view, (118, 44), "worker:map", 0);
+    for node in graph.nodes.iter().filter(|node| node.visible) {
+        let corner = (
+            usize::from(node.x) * 2 - 1,
+            usize::from(node.y + node.height) * 4 - 1,
+        );
+        let framed = stage.front.get(corner.0, corner.1) == Some(colors::TEXT);
+        assert_eq!(framed, node.key == "worker:map", "{}", node.key);
+    }
+}

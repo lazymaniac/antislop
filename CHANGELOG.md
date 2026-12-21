@@ -8,6 +8,15 @@ from the commits since the last tag with `packaging/changelog.sh`.
 - Opening a project for the first time no longer fails with "must be a directory
   owned by the current user with mode 0700"; state directories left open by that
   bug are made private on the next start.
+- The office view of the agent graph is an open space now: everybody has a desk,
+  an office job and a face of their own, talks in a bubble and does what the
+  agent is doing (typing, reading, searching, running commands). The desk front
+  names the state in words, with a sign, and lights up in gold when a decision
+  is yours. Desks and people have the color; a few colleagues, dogs and cats live
+  far behind them as dim silhouettes. It needs color and Unicode;
+  `ANTISLOP_PIXELS=octant|quadrant` overrides the detected glyphs.
+- Arrow keys in the agent graph go to the nearest card in the row, then to the
+  nearest row, instead of skipping cards.
 - Plans retain their agreed scope and original sources; each task carries its own
   acceptance criteria. Scope changes are accepted with the reviewed plan.
 - Remove the requirements ledger, its extraction stage and browser, and the

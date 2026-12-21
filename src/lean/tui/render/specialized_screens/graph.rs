@@ -12,7 +12,8 @@ impl App {
             self.graph_revealed = None;
         }
         let (expanded, step) = self.graph_expansion();
-        let scope = self.graph_scope_with_exception();
+        let mut scope = self.graph_scope_with_exception();
+        scope.office = theme.office_cards();
         let graph = self.graph_layout_cache.get_with_expanded(
             &self.view,
             &scope,
@@ -52,7 +53,7 @@ impl App {
             self.relations,
             &self.selected,
             theme,
-            self.tick,
+            self.scene_tick(),
         );
         canvas.show_with_theme(
             frame.buffer_mut(),

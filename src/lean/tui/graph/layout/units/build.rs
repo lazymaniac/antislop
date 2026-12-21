@@ -284,10 +284,13 @@ pub(super) fn card_height(builder: &Builder<'_>, key: &str, folded: bool) -> u16
             false,
         )
         .max(builder.size.layout_height(key, false))
-    } else if folded {
-        4
     } else {
-        8
+        match (builder.graph.office, folded) {
+            (false, false) => 8,
+            (false, true) => 4,
+            (true, false) => office::DESK_HEIGHT,
+            (true, true) => office::EMPTY_DESK_HEIGHT,
+        }
     }
 }
 

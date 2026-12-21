@@ -133,6 +133,7 @@ fn apply_pending(app: &mut App, received: &super::UpdateReceiver) {
 
 fn advance_frame(app: &mut App) {
     app.tick = app.tick.wrapping_add(1);
+    app.scene_clock.get_or_insert_with(std::time::Instant::now);
     if let Some(plan) = &mut app.plan_view {
         plan.tick = app.tick;
     }

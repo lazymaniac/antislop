@@ -31,7 +31,7 @@ impl Theme {
     }
 
     /// Whether cards can really show the office look: it is all color and
-    /// half-block glyphs, so `NO_COLOR` and ASCII mode keep the classic card.
+    /// block glyphs, so `NO_COLOR` and ASCII mode keep the classic card.
     pub fn office_cards(&self) -> bool {
         self.office && self.color && !self.ascii
     }

@@ -431,6 +431,8 @@ pub struct View {
     /// Agent key of each running turn.
     roles: HashMap<String, String>,
     pub(super) execution_queue: HashMap<String, usize>,
+    /// What each running agent is busy with, as its CLI's screen shows it.
+    pub(super) doing: HashMap<String, crate::lean::native::Doing>,
     comment_turns: HashMap<String, Vec<u64>>,
     /// Recipient of each shown message to an agent, by mail id.
     mail: HashMap<u64, String>,

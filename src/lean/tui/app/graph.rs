@@ -9,7 +9,23 @@ impl App {
             .as_ref()
             .filter(|key| **key == self.selected)
             .cloned();
+        scope.office = self.office_layout();
         scope
+    }
+
+    /// Whether the graph is laid out, and so clicked and steered, as the
+    /// office; the same rule its painter applies.
+    fn office_layout(&self) -> bool {
+        Theme::from_env()
+            .with_office(self.office_view)
+            .office_cards()
+    }
+
+    /// The office lives by the clock; ticks also count key presses.
+    pub(in crate::lean::tui) fn scene_tick(&self) -> u64 {
+        self.scene_clock.map_or(self.tick, |started| {
+            (started.elapsed().as_millis() / 100) as u64
+        })
     }
 
     pub(in crate::lean::tui) fn open_graph_filters(&mut self) {
@@ -80,7 +96,10 @@ impl App {
     fn current_graph(&self) -> Graph {
         Graph::new_with_viewport(
             &self.view,
-            &self.graph_scope,
+            &graph::Scope {
+                office: self.office_layout(),
+                ..self.graph_scope.clone()
+            },
             &self.graph_collapsed,
             self.graph_grouping,
             self.graph_viewport,

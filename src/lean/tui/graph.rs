@@ -230,6 +230,10 @@ pub struct Graph {
     pub grouping: GroupingMode,
     pub expanded: Option<String>,
     pub expanded_tab: usize,
+    /// Drawn as an open space: desks instead of cards, see `office`.
+    office: bool,
+    /// Rows of the office's back wall above the first row of desks.
+    wall: u16,
 }
 
 mod cache;
@@ -280,7 +284,6 @@ fn is_admin(key: &str) -> bool {
 
 pub type EdgeRoute<'a> = (&'a str, &'a str, Vec<(u16, u16)>);
 
-mod avatar;
 mod canvas;
 mod grouped;
 mod plan;
