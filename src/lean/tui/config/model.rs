@@ -63,6 +63,47 @@ pub struct ConfigEditor {
     pub(super) discovery_target: Option<DiscoveryTarget>,
     /// The next fetch the frontend spawns outside the editor.
     pub(super) discovery_queue: Option<DiscoveryFetch>,
+    /// Open compact-pager detail page, if any; `None` shows the field window.
+    pub(in crate::lean::tui) pager_detail: Option<DetailPage>,
+    /// First wrapped detail line shown for the open page.
+    pub(in crate::lean::tui) pager_scroll: usize,
+    /// Cached shared presentation order, keyed by structural stamp + field count.
+    pub(super) presentation_cache: Option<(usize, usize, Vec<PresentationStop>)>,
+    pub(super) presentation_stamp: usize,
+}
+
+/// Detail pages shown by the compact pager (and the full panel's right
+/// pane). Opening a page never changes the draft or the field selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::lean::tui) enum DetailPage {
+    Diagnostics,
+    Source,
+    Actions,
+}
+
+impl DetailPage {
+    pub(in crate::lean::tui) fn next(self) -> Self {
+        match self {
+            Self::Diagnostics => Self::Source,
+            Self::Source => Self::Actions,
+            Self::Actions => Self::Diagnostics,
+        }
+    }
+    pub(in crate::lean::tui) fn label(self) -> &'static str {
+        match self {
+            Self::Diagnostics => "Diagnostics",
+            Self::Source => "Source",
+            Self::Actions => "Actions",
+        }
+    }
+}
+
+/// One stop in the shared presentation order used by both rendering and
+/// keyboard navigation. Built once per structural state and cached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PresentationStop {
+    Field(usize),
+    Card(String),
 }
 
 /// A profile entry's resolved launch target, following
@@ -260,6 +301,10 @@ impl ConfigEditor {
             model_cache: BTreeMap::new(),
             discovery_target: None,
             discovery_queue: None,
+            pager_detail: None,
+            pager_scroll: 0,
+            presentation_cache: None,
+            presentation_stamp: 0,
         };
         editor
             .flatten(vec![], &value)
@@ -408,6 +453,8 @@ impl ConfigEditor {
         self.diagnostic_history.clear();
         self.issues.clear();
         self.section_errors.clear();
+        self.pager_detail = None;
+        self.pager_scroll = 0;
     }
 
     /// Retain one distinct raw diagnostic in the bounded history. The

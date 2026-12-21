@@ -436,7 +436,7 @@ fn d3_configuration_screen_shows_sections_fields_errors_and_actions() {
     assert!(text.contains("ERROR: invalid value"));
     assert!(!text.contains("orchestrator.profile ="));
     assert!(text.contains("Ctrl+S save/apply"));
-    assert!(text.contains("Ctrl+R refresh"));
+    assert!(text.contains("Ctrl+R reload"), "{text}");
 }
 
 fn render_config(
@@ -1779,4 +1779,255 @@ fn compact_model_picker_is_a_bounded_full_area_viewport() {
         "selected fallback model hidden: {text}"
     );
     assert!(text.contains("Up/Down"), "picker controls hidden: {text}");
+}
+
+#[test]
+fn compact_policy_on_off_states_differ_at_12x5_and_39x12() {
+    let source = include_str!("../../../../examples/antislop.toml");
+    for (width, height) in [(12, 5), (39, 12)] {
+        let mut texts = Vec::new();
+        for value in ["true", "false"] {
+            let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
+            let index = editor
+                .fields
+                .iter()
+                .position(|f| f.path == ["policy", "local_commits"])
+                .unwrap();
+            editor.selected = index;
+            editor.fields[index].input = InputBuffer::with_text(value);
+            let (mut terminal, text) = render_config(&editor, width, height);
+            assert!(
+                terminal.get_cursor_position().is_ok(),
+                "no cursor at {width}x{height} for {value}: {text}"
+            );
+            texts.push(text);
+        }
+        assert!(
+            texts[0].contains("On"),
+            "true not shown as On at {width}x{height}: {}",
+            texts[0]
+        );
+        assert!(
+            texts[1].contains("Off"),
+            "false not shown as Off at {width}x{height}: {}",
+            texts[1]
+        );
+        assert_ne!(texts[0], texts[1], "On/Off states must visibly differ");
+    }
+}
+
+#[test]
+fn compact_model_text_and_cursor_remain_usable_at_12x5() {
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "/project/antislop.toml".into(),
+    )
+    .unwrap();
+    let index = model_index(&editor);
+    editor.selected = index;
+    editor.fields[index].input = InputBuffer::with_text("beta-model");
+    for (width, height) in [(12, 5), (39, 12)] {
+        let (mut terminal, text) = render_config(&editor, width, height);
+        assert!(
+            terminal.get_cursor_position().is_ok(),
+            "model field has no cursor at {width}x{height}: {text}"
+        );
+        assert!(
+            text.contains("beta"),
+            "model text not visible at {width}x{height}: {text}"
+        );
+    }
+    // Editing the value still works after rendering.
+    editor.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    assert!(editor.fields[index].input.text.contains('x'));
+}
+
+#[test]
+fn compact_add_choices_are_distinct_and_selection_moves() {
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "/project/antislop.toml".into(),
+    )
+    .unwrap();
+    // Delete one provider first so the Add overlay has a distinct choice.
+    editor.selected = editor
+        .fields
+        .iter()
+        .rposition(|f| f.path.first().map(String::as_str) == Some("providers"))
+        .unwrap();
+    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    assert!(
+        editor.adding.is_some(),
+        "Ctrl+N opens the Add overlay: {}",
+        editor.status
+    );
+    let first_choice = editor.adding.as_ref().unwrap().1[0].clone();
+    for (width, height) in [(12, 5), (39, 12)] {
+        let (_, text) = render_config(&editor, width, height);
+        assert!(
+            text.contains("Add provider"),
+            "Add title missing at {width}x{height}: {text}"
+        );
+        assert!(
+            text.contains(&first_choice),
+            "first choice not visible at {width}x{height}: {text}"
+        );
+    }
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    let (_, text) = render_config(&editor, 39, 12);
+    let (section, choices, selected) = editor.adding.as_ref().unwrap();
+    let _ = section;
+    assert!(*selected < choices.len());
+    assert!(
+        text.contains(&choices[*selected]),
+        "selected choice not visible: {text}"
+    );
+    assert!(
+        text.contains(&format!("> {}", choices[*selected])),
+        "selection marker missing: {text}"
+    );
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(editor.adding.is_none());
+}
+
+#[test]
+fn compact_detail_pages_reach_error_tail_and_source_and_keep_draft() {
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "/project/antislop.toml".into(),
+    )
+    .unwrap();
+    let index = editor
+        .fields
+        .iter()
+        .position(|f| f.path == ["policy", "local_commits"])
+        .unwrap();
+    editor.selected = index;
+    editor.fields[index].input = InputBuffer::with_text("zażółć 👩‍💻 e\u{301} 中文");
+    editor.fields[index].error = Some(
+        "invalid boolean value for local_commits: expected true or false, got a very long diagnostic that must wrap across several lines and end with ZZZTAIL".into(),
+    );
+    let before = editor.inputs();
+    editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+    assert!(editor.pager_detail.is_some());
+    let mut reached = false;
+    for _ in 0..12 {
+        let (_, text) = render_config(&editor, 12, 5);
+        if text.contains("ZZZTAIL") {
+            reached = true;
+            break;
+        }
+        editor.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+    }
+    assert!(reached, "diagnostics tail unreachable at 12x5");
+    assert_eq!(editor.selected, index);
+    assert_eq!(editor.inputs(), before);
+    // Cycle to Source: origin and full path are paged, not truncated away.
+    editor.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    let mut saw_path = false;
+    for _ in 0..12 {
+        let (_, text) = render_config(&editor, 39, 12);
+        if text.contains("/project/antislop.toml") {
+            saw_path = true;
+            break;
+        }
+        editor.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+    }
+    assert!(saw_path, "full source path unreachable via detail pages");
+    editor.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    let (_, text) = render_config(&editor, 39, 12);
+    assert!(
+        text.contains("Ctrl+R"),
+        "actions page missing reload: {text}"
+    );
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(editor.pager_detail.is_none());
+    assert_eq!(editor.inputs(), before);
+    assert_eq!(editor.selected, index);
+}
+
+#[test]
+fn compact_empty_card_and_unicode_value_stay_intact() {
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "/project/antislop.toml".into(),
+    )
+    .unwrap();
+    editor
+        .fields
+        .retain(|f| f.path.first().map(String::as_str) != Some("providers"));
+    editor.selected_section = Some("providers".into());
+    let (_, text) = render_config(&editor, 39, 12);
+    assert!(text.contains("No entries"), "empty card not shown: {text}");
+    editor.selected_section = None;
+    let index = model_index(&editor);
+    editor.selected = index;
+    editor.fields[index].input = InputBuffer::with_text("zażółć 👩‍💻 e\u{301} 中文");
+    for (width, height) in [(12, 5), (39, 12)] {
+        let (_, text) = render_config(&editor, width, height);
+        assert!(
+            text.contains("zażółć"),
+            "CJK/ZWJ value split at {width}x{height}: {text}"
+        );
+    }
+}
+
+#[test]
+fn presentation_order_scales_linearly_and_stays_correct_after_edits() {
+    use std::time::Instant;
+    let base = include_str!("../../../../examples/antislop.toml");
+    let build = |count: usize| -> ConfigEditor {
+        let mut source = base.to_owned();
+        for i in 0..count {
+            source.push_str(&format!(
+                "[profiles.gen-{i}]\nprovider = \"codex\"\neffort = \"high\"\n\n"
+            ));
+        }
+        ConfigEditor::new(&source, "antislop.toml".into()).unwrap()
+    };
+    let mut mid = build(1000);
+    let start = Instant::now();
+    let mid_stops = mid.presentation_stops();
+    let mid_elapsed = start.elapsed();
+    let mut large = build(10000);
+    let start = Instant::now();
+    let large_stops = large.presentation_stops();
+    let large_elapsed = start.elapsed();
+    assert_eq!(mid_stops.len(), mid.fields.len());
+    assert_eq!(large_stops.len(), large.fields.len());
+    // Linear construction: 100x the fields should cost far less than 100x
+    // the time (quadratic construction would approach 10000x).
+    assert!(
+        large_elapsed
+            < mid_elapsed
+                .mul_f64(25.0)
+                .max(std::time::Duration::from_millis(50)),
+        "presentation order looks super-linear: 1000 profiles {mid_elapsed:?}, 10000 profiles {large_elapsed:?}"
+    );
+    // Second build is served from the cache.
+    let _ = large.presentation_stops();
+    // Rendering the last field of a huge draft stays bounded and finds its cursor.
+    large.selected = large.fields.len() - 1;
+    let (mut terminal, _) = render_config(&large, 12, 5);
+    assert!(terminal.get_cursor_position().is_ok());
+    // Add/delete keep the shared order and selection inside the section.
+    let mut editor = build(3);
+    editor.selected = editor
+        .fields
+        .iter()
+        .position(|f| f.path.first().map(String::as_str) == Some("profiles"))
+        .unwrap();
+    editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    let added = editor.fields.len();
+    assert!(added > 3 * 6, "profile add did not append fields");
+    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    assert_eq!(
+        editor.fields[editor.selected]
+            .path
+            .first()
+            .map(String::as_str),
+        Some("profiles")
+    );
+    assert_eq!(editor.presentation_stops().len(), editor.fields.len());
 }

@@ -595,4 +595,43 @@ fn picker_help_documents_compact_config_pager_and_stays_width_bounded() {
     ] {
         assert!(help.contains(entry), "missing {entry}");
     }
+    // Ctrl+R is an explicit reload that discards a dirty draft on success;
+    // F8 reopening is the draft-preserving refresh. The help must not
+    // conflate them.
+    assert!(
+        help.contains("Ctrl+R") && help.contains("discards a dirty draft on success"),
+        "Ctrl+R reload semantics missing: {help}"
+    );
+    assert!(
+        help.contains("F8") && help.contains("preserves a dirty draft"),
+        "F8 draft-preserving refresh missing: {help}"
+    );
+    assert!(
+        help.contains("failed reload keeps the draft"),
+        "failed-reload draft preservation missing: {help}"
+    );
+    assert!(
+        !help.contains("refresh without losing a dirty draft"),
+        "stale Ctrl+R wording remains: {help}"
+    );
+    // The warning is reachable by scrolling at both compact sizes.
+    for (width, height) in [(12, 5), (39, 12)] {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        let max = Help::Picker.max_scroll(ratatui::layout::Rect::new(0, 0, width, height));
+        terminal
+            .draw(|frame| Help::Picker.draw_scroll(frame, max))
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            text.contains("Ctrl+R") || text.contains("discards") || text.contains("F2"),
+            "config help tail not reachable at {width}x{height}: {text}"
+        );
+    }
 }

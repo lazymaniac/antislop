@@ -1,11 +1,6 @@
 use super::model::kind_names;
+use super::model::{DetailPage, PresentationStop};
 use super::*;
-
-#[derive(Clone, Debug)]
-enum PresentationStop {
-    Field(usize),
-    Card(String),
-}
 
 impl ConfigEditor {
     /// Mark an ordinary edit without hiding a latched preflight conflict.
@@ -203,6 +198,9 @@ impl ConfigEditor {
         let previous_section = self.selected_section.clone();
         match self.flatten(path, value) {
             Ok(()) => {
+                self.presentation_stamp += 1;
+                self.pager_detail = None;
+                self.pager_scroll = 0;
                 self.selected = previous_len;
                 self.selected_section = None;
                 self.mark_unsaved();
@@ -262,6 +260,9 @@ impl ConfigEditor {
         if self.fields.is_empty() && self.selected_section.is_none() {
             let section = self.active_card();
             self.focus_empty_card(section);
+        }
+        if self.pager_key(key) {
+            return;
         }
         if control && self.structural_key(key.code) {
             return;
@@ -368,6 +369,9 @@ impl ConfigEditor {
         }
         let section = path[0].clone();
         let name = path[1].clone();
+        self.presentation_stamp += 1;
+        self.pager_detail = None;
+        self.pager_scroll = 0;
         self.fields
             .retain(|field| !field.belongs_to_entry(&section, &name));
         if self.fields.is_empty()
@@ -421,32 +425,77 @@ impl ConfigEditor {
         }
     }
 
-    fn presentation_stops(&self) -> Vec<PresentationStop> {
+    /// Shared indexed presentation order, cached per structural state.
+    /// Navigation and rendering read the same order; structural edits bump
+    /// `presentation_stamp` so the next lookup rebuilds exactly once.
+    pub(super) fn presentation_stops(&mut self) -> Vec<PresentationStop> {
+        if let Some((stamp, len, stops)) = &self.presentation_cache
+            && *stamp == self.presentation_stamp
+            && *len == self.fields.len()
+        {
+            return stops.clone();
+        }
         let panel = self.panel_with_locations(None, None);
-        let field_order = self.presentation_field_indices();
         let mut stops = Vec::new();
         for section in panel.sections {
             if section.fields.is_empty() {
                 stops.push(PresentationStop::Card(section.key));
                 continue;
             }
-            let section_stops = field_order
-                .iter()
-                .copied()
-                .filter(|index| {
-                    self.fields.get(*index).is_some_and(|field| {
-                        field.path.first().is_some_and(|name| name == &section.key)
-                    })
-                })
-                .map(PresentationStop::Field)
-                .collect::<Vec<_>>();
+            let section_stops: Vec<PresentationStop> = section
+                .grouped_fields()
+                .into_iter()
+                .map(|(_, _, _, index)| PresentationStop::Field(index))
+                .collect();
             if section_stops.is_empty() {
                 stops.push(PresentationStop::Card(section.key));
             } else {
                 stops.extend(section_stops);
             }
         }
+        self.presentation_cache = Some((self.presentation_stamp, self.fields.len(), stops.clone()));
         stops
+    }
+
+    /// Pager keys: F2 cycles Diagnostics/Source/Actions detail pages;
+    /// while a page is open Up/Down and PgUp/PgDn scroll it, Tab cycles,
+    /// Esc closes without touching the draft or selection. PgDn/PgUp with
+    /// no page open opens Diagnostics. Returns true when consumed.
+    fn pager_key(&mut self, key: KeyEvent) -> bool {
+        if key.code == KeyCode::F(2) {
+            self.pager_detail = Some(match self.pager_detail {
+                None => DetailPage::Diagnostics,
+                Some(page) => page.next(),
+            });
+            self.pager_scroll = 0;
+            return true;
+        }
+        if self.pager_detail.is_some() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.pager_detail = None;
+                    self.pager_scroll = 0;
+                }
+                KeyCode::Up => self.pager_scroll = self.pager_scroll.saturating_sub(1),
+                KeyCode::Down => self.pager_scroll += 1,
+                KeyCode::PageUp => self.pager_scroll = self.pager_scroll.saturating_sub(4),
+                KeyCode::PageDown => self.pager_scroll += 4,
+                KeyCode::Home => self.pager_scroll = 0,
+                KeyCode::End => self.pager_scroll = usize::MAX / 2,
+                KeyCode::Tab => {
+                    self.pager_detail = Some(self.pager_detail.unwrap().next());
+                    self.pager_scroll = 0;
+                }
+                _ => {}
+            }
+            return true;
+        }
+        if matches!(key.code, KeyCode::PageDown | KeyCode::PageUp) {
+            self.pager_detail = Some(DetailPage::Diagnostics);
+            self.pager_scroll = 0;
+            return true;
+        }
+        false
     }
 
     fn apply_stop(&mut self, stop: &PresentationStop) {
@@ -472,6 +521,8 @@ impl ConfigEditor {
     }
 
     fn move_selection(&mut self, forward: bool) {
+        self.pager_detail = None;
+        self.pager_scroll = 0;
         let order = self.presentation_stops();
         if order.is_empty() {
             return;
@@ -497,6 +548,8 @@ impl ConfigEditor {
     }
 
     fn select_section(&mut self, forward: bool) {
+        self.pager_detail = None;
+        self.pager_scroll = 0;
         let panel = self.panel_with_locations(None, None);
         let sections = panel
             .sections

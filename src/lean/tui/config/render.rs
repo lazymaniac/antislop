@@ -44,6 +44,28 @@ impl RenderRow {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextTone {
+    Accent,
+    Dim,
+    Error,
+    Header,
+    Selected,
+}
+
+/// One planned row for the active section. Planning is cheap (no value
+/// formatting or wrapping); only rows inside the visible window are then
+/// formatted, so offscreen fields cost nothing per frame.
+enum PlannedRow {
+    Text(String, TextTone),
+    Field {
+        index: usize,
+        label: String,
+        description: String,
+    },
+    Desc(String),
+}
+
 impl ConfigEditor {
     pub fn draw(&self, frame: &mut Frame) {
         self.draw_themed(frame, &Theme::from_env());
@@ -173,36 +195,50 @@ impl ConfigEditor {
             .collect();
         frame.render_widget(Paragraph::new(section_rows), left);
 
-        let active_section = panel.section(&active).or_else(|| panel.sections.first());
-        let rows = active_section
-            .map(|section| self.section_rows(section, theme, usize::from(right.width)))
-            .unwrap_or_default();
-        let selected_row = rows
-            .iter()
-            .position(|row| row.field == Some(self.selected))
-            .unwrap_or(0);
         let viewport = usize::from(right.height);
-        let start = selected_row.saturating_sub(viewport.saturating_sub(1));
-        let mut visible = Vec::new();
         let mut cursor = None;
-        for (offset, row) in rows.iter().skip(start).take(viewport).enumerate() {
-            if row.field == Some(self.selected)
-                && let Some(placement) = row.cursor
-            {
-                cursor = Some((
-                    right.x.saturating_add(placement.column),
-                    right.y.saturating_add(offset as u16),
-                ));
+        if let Some(detail) = self.pager_detail {
+            let lines = self.detail_lines(detail, &panel, usize::from(right.width));
+            let start = self.pager_scroll.min(lines.len().saturating_sub(1));
+            let visible: Vec<Line<'static>> = lines
+                .iter()
+                .skip(start)
+                .take(viewport)
+                .map(|line| Line::styled(fit(theme, line, usize::from(right.width)), theme.text()))
+                .collect();
+            frame.render_widget(Paragraph::new(visible), right);
+        } else if let Some(active_section) =
+            panel.section(&active).or_else(|| panel.sections.first())
+        {
+            let plan = self.section_plan(active_section);
+            let selected_row = plan
+                .iter()
+                .position(
+                    |row| matches!(row, PlannedRow::Field { index, .. } if *index == self.selected),
+                )
+                .unwrap_or(0);
+            let start = selected_row.saturating_sub(viewport.saturating_sub(1));
+            let mut visible = Vec::new();
+            for (offset, row) in plan.iter().skip(start).take(viewport).enumerate() {
+                let rendered = self.format_planned(row, theme, usize::from(right.width), false);
+                if rendered.field == Some(self.selected)
+                    && let Some(placement) = rendered.cursor
+                {
+                    cursor = Some((
+                        right.x.saturating_add(placement.column),
+                        right.y.saturating_add(offset as u16),
+                    ));
+                }
+                visible.push(rendered.line);
             }
-            visible.push(row.line.clone());
+            frame.render_widget(Paragraph::new(visible), right);
         }
-        frame.render_widget(Paragraph::new(visible), right);
 
         let status = self.status_line();
         let actions = if self.pending {
             "Applying..."
         } else {
-            "Ctrl+S save/apply | Ctrl+R refresh | Ctrl+O models | Esc close"
+            "Ctrl+S save/apply | Ctrl+R reload (discards dirty on success) | Ctrl+O models | Esc close"
         };
         // Actions and status keep their own rows: a long action strip must
         // never cut the status note or the Gemini effort hint.
@@ -224,30 +260,28 @@ impl ConfigEditor {
                 panel_area.bottom().saturating_sub(footer_y),
             ),
         );
-        if self.model_picker.is_some() {
+        if self.adding.is_some() {
+            self.draw_addition(frame, theme);
+        } else if self.model_picker.is_some() {
             self.draw_model_picker(frame, theme);
         } else if let Some((x, y)) = cursor {
             frame.set_cursor_position((x, y));
         }
     }
 
-    /// Build the friendly card rows for one section.  Every descriptor is
-    /// emitted exactly once; grouping is presentation only and never changes
-    /// the editor's canonical field order or draft values.
-    fn section_rows(&self, section: &Section<'_>, theme: &Theme, width: usize) -> Vec<RenderRow> {
-        let mut rows = vec![
-            RenderRow::text(Line::styled(section.label.clone(), theme.accent())),
-            RenderRow::text(Line::styled(
-                fit(theme, &section.description, width),
-                theme.dim(),
-            )),
+    /// Cheap row plan for one section: no value formatting or wrapping.
+    /// Every descriptor appears exactly once, in grouped presentation order.
+    fn section_plan(&self, section: &Section<'_>) -> Vec<PlannedRow> {
+        let mut plan = vec![
+            PlannedRow::Text(section.label.clone(), TextTone::Accent),
+            PlannedRow::Text(section.description.clone(), TextTone::Dim),
         ];
         for (path, error) in &self.section_errors {
             if path.first().map(String::as_str) == Some(section.key.as_str()) {
-                rows.push(RenderRow::text(Line::styled(
-                    fit(theme, &format!("{}: {error}", path.join(".")), width),
-                    theme.error(),
-                )));
+                plan.push(PlannedRow::Text(
+                    format!("{}: {error}", path.join(".")),
+                    TextTone::Error,
+                ));
             }
         }
         let add_action = match section.key.as_str() {
@@ -256,26 +290,24 @@ impl ConfigEditor {
             "routing" => "Ctrl+N: Add route",
             _ => "Ctrl+N: Add profile (global action)",
         };
-        let card_selected = self.selected_section.as_deref() == Some(section.key.as_str());
-        rows.push(RenderRow::text(Line::styled(
-            fit(theme, add_action, width),
-            if card_selected {
-                theme.selected()
+        plan.push(PlannedRow::Text(
+            add_action.into(),
+            if self.selected_section.as_deref() == Some(section.key.as_str()) {
+                TextTone::Selected
             } else {
-                theme.dim()
+                TextTone::Dim
             },
-        )));
+        ));
         if section.empty {
-            rows.push(RenderRow::text(Line::styled(
-                fit(theme, "No entries in this card.", width),
-                theme.dim(),
-            )));
-            return rows;
+            plan.push(PlannedRow::Text(
+                "No entries in this card.".into(),
+                TextTone::Dim,
+            ));
+            return plan;
         }
-
         let mut current_entry = None;
         let mut current_group = None;
-        for (entry, group, descriptor) in section.grouped_fields() {
+        for (entry, group, descriptor, index) in section.grouped_fields() {
             if current_entry != entry {
                 if let Some(entry) = entry {
                     let title = match section.key.as_str() {
@@ -284,10 +316,7 @@ impl ConfigEditor {
                         "routing" => format!("{} route", super::view::friendly_name(entry)),
                         _ => entry.to_owned(),
                     };
-                    rows.push(RenderRow::text(Line::styled(
-                        fit(theme, &title, width),
-                        theme.card_header(),
-                    )));
+                    plan.push(PlannedRow::Text(title, TextTone::Header));
                 }
                 current_entry = entry;
                 current_group = None;
@@ -299,40 +328,130 @@ impl ConfigEditor {
                         "profiles" | "providers" => "Advanced launch settings",
                         _ => "Advanced settings",
                     };
-                    rows.push(RenderRow::text(Line::styled(
-                        fit(theme, heading, width),
-                        theme.dim(),
-                    )));
+                    plan.push(PlannedRow::Text(heading.into(), TextTone::Dim));
                 }
                 current_group = Some(group);
             }
-            let index = self
-                .fields
-                .iter()
-                .position(|field| field.path == descriptor.path())
-                .expect("panel descriptor belongs to the editor");
-            rows.push(self.field_row(descriptor, index, theme, width));
-            rows.push(RenderRow::text(Line::styled(
-                fit(theme, &format!("  {}", descriptor.description), width),
-                theme.dim(),
-            )));
+            plan.push(PlannedRow::Field {
+                index,
+                label: descriptor.label.clone(),
+                description: descriptor.description.clone(),
+            });
+            plan.push(PlannedRow::Desc(descriptor.description.clone()));
         }
-        rows
+        plan
+    }
+
+    fn format_planned(
+        &self,
+        row: &PlannedRow,
+        theme: &Theme,
+        width: usize,
+        compact: bool,
+    ) -> RenderRow {
+        match row {
+            PlannedRow::Text(text, tone) => RenderRow::text(Line::styled(
+                fit(theme, text, width),
+                match tone {
+                    TextTone::Accent => theme.accent(),
+                    TextTone::Dim => theme.dim(),
+                    TextTone::Error => theme.error(),
+                    TextTone::Header => theme.card_header(),
+                    TextTone::Selected => theme.selected(),
+                },
+            )),
+            PlannedRow::Desc(text) => RenderRow::text(Line::styled(
+                fit(theme, &format!("  {text}"), width),
+                theme.dim(),
+            )),
+            PlannedRow::Field {
+                index,
+                label,
+                description,
+            } => {
+                if compact {
+                    self.compact_field_row(*index, label, theme, width)
+                } else {
+                    self.field_row(*index, label, description, theme, width)
+                }
+            }
+        }
+    }
+
+    /// Value-first field row for narrow viewports: the decorated value is
+    /// kept whole where possible and the identity is shortened, so On/Off
+    /// and model text stay visible at 12 columns with a usable cursor.
+    fn compact_field_row(
+        &self,
+        index: usize,
+        label: &str,
+        theme: &Theme,
+        width: usize,
+    ) -> RenderRow {
+        let Some(field) = self.fields.get(index) else {
+            return RenderRow::text(Line::styled(fit(theme, label, width), theme.text()));
+        };
+        let kind = control_kind(field);
+        let value = control_value(field, kind);
+        let value_budget = width.saturating_sub(3).max(1);
+        let first = super::super::visual_text_lines(&value.text, value_budget)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        let value_width = first.width().clamp(1, width.saturating_sub(1).max(1));
+        let prefix_budget = width.saturating_sub(value_width).saturating_sub(1).max(1);
+        let short = label.rsplit(": ").next().unwrap_or(label);
+        let prefix = fit(theme, short, prefix_budget);
+        let prefix_width = prefix.width();
+        let selected = index == self.selected;
+        let mut cursor = None;
+        // Show the first visual segment: at minimum width the value's head
+        // (the actual text) stays visible and the cursor clamps into it;
+        // the full value is reachable via the F2 Diagnostics page.
+        if selected {
+            let mut displayed = InputBuffer::with_text(value.text.clone());
+            displayed.cursor = value.cursor;
+            let layout = super::super::editor::compute_visual_lines(&value.text, value_width);
+            let (column, _) = displayed.visual_cursor_from_lines(&layout);
+            cursor = Some(CursorPlacement {
+                column: (prefix_width + 1 + usize::from(column).min(first.width()))
+                    .min(width.saturating_sub(1)) as u16,
+            });
+        }
+        let marker = if field.error.is_some() { "!" } else { "" };
+        let style = if field.error.is_some() {
+            theme.error()
+        } else if selected {
+            theme.selected()
+        } else {
+            theme.text()
+        };
+        RenderRow {
+            line: Line::styled(
+                fit(theme, &format!("{prefix} {first}{marker}"), width),
+                style,
+            ),
+            field: Some(index),
+            cursor,
+        }
     }
 
     fn field_row(
         &self,
-        descriptor: &FieldDescriptor<'_>,
         index: usize,
+        label: &str,
+        description: &str,
         theme: &Theme,
         width: usize,
     ) -> RenderRow {
-        let field = descriptor.field;
+        let Some(field) = self.fields.get(index) else {
+            return RenderRow::text(Line::styled(fit(theme, label, width), theme.text()));
+        };
         let kind = control_kind(field);
         let label = if kind == ControlKind::Choice {
-            format!("{} choice", descriptor.label)
+            format!("{label} choice")
         } else {
-            descriptor.label.clone()
+            label.to_owned()
         };
         let prefix = format!("{label}  ");
         let prefix_width = prefix.width().min(width);
@@ -348,10 +467,6 @@ impl ConfigEditor {
             (0, 0)
         };
         if selected && kind != ControlKind::Text && row > 0 {
-            // At an exact soft-wrap boundary, InputBuffer chooses the next
-            // line.  For a decorated control the next line can contain only
-            // the trailing space/bracket; keep the cursor on the editable
-            // segment immediately before that decoration instead.
             let current = &layout[row];
             let previous = &layout[row - 1];
             let at_boundary = displayed_input.cursor == current.start_byte
@@ -389,18 +504,166 @@ impl ConfigEditor {
             theme.text()
         };
         let cursor = selected.then(|| {
-            // `column` already includes brackets, placeholders, and wrapping
-            // because it was projected from the displayed control value.
             let column = prefix_width + usize::from(column);
             CursorPlacement {
                 column: column.min(width.saturating_sub(1)) as u16,
             }
         });
+        let _ = description;
         RenderRow {
             line: Line::styled(fit(theme, &text, width), style),
             field: Some(index),
             cursor,
         }
+    }
+
+    /// Wrapped logical lines for a pager detail page. Only the selected
+    /// field (or active card) is materialized, never every field.
+    fn detail_lines(
+        &self,
+        page: super::model::DetailPage,
+        panel: &Panel<'_>,
+        width: usize,
+    ) -> Vec<String> {
+        let logical: Vec<String> = match page {
+            super::model::DetailPage::Diagnostics => {
+                if let Some(section) = &self.selected_section {
+                    let mut lines = vec![format!("Card: {section}")];
+                    if let Some(section) = panel.section(section) {
+                        lines.push(section.label.clone());
+                        lines.push(section.description.clone());
+                    }
+                    for (path, error) in &self.section_errors {
+                        if path.first().map(String::as_str) == Some(section.as_str()) {
+                            lines.push(format!("{}: {error}", path.join(".")));
+                        }
+                    }
+                    if lines.len() == 3 {
+                        lines.push("No diagnostics for this card.".into());
+                    }
+                    lines
+                } else if let Some(field) = self.fields.get(self.selected) {
+                    let mut lines = vec![
+                        format!("Field: {}", field.path.join(".")),
+                        format!("Value: {}", field.input.text),
+                    ];
+                    if let Some(error) = &field.error {
+                        lines.push(format!("Error: {error}"));
+                    } else {
+                        lines.push("No error on this field.".into());
+                    }
+                    if !self.status.is_empty() {
+                        lines.push(format!("Status: {}", self.status));
+                    }
+                    lines
+                } else {
+                    vec!["No field selected.".into()]
+                }
+            }
+            super::model::DetailPage::Source => vec![
+                format!("Origin: {}", panel.origin.label()),
+                format!("Path: {}", panel.path),
+                match panel.origin {
+                    Origin::Global => "Global configuration file.".into(),
+                    Origin::Project => "Project configuration file.".into(),
+                    Origin::Custom => {
+                        "Custom path: neither the global nor the project file.".into()
+                    }
+                    Origin::Unknown => "Unknown origin: path is not absolute.".into(),
+                },
+                "F8 reopen refreshes and preserves a dirty draft.".into(),
+                "Ctrl+R reloads explicitly and discards a dirty draft on success.".into(),
+                "A failed reload preserves the draft and shows the raw error.".into(),
+                "Esc during a request preserves the draft.".into(),
+            ],
+            super::model::DetailPage::Actions => vec![
+                "Ctrl+S save/apply".into(),
+                "Ctrl+R reload: discards dirty draft on success; failure keeps it".into(),
+                "F8 reopen: refresh, keeps dirty draft".into(),
+                "Ctrl+N add provider/profile/route".into(),
+                "Ctrl+D delete selected entry".into(),
+                "Ctrl+O discover models on a model field".into(),
+                "F2 cycle detail pages (Diagnostics/Source/Actions)".into(),
+                "Up/Down fields; PgUp/PgDn scroll an open detail page".into(),
+                "Shift+Left/Right switch section".into(),
+                "F1 full help".into(),
+                "Esc close; draft kept".into(),
+            ],
+        };
+        logical
+            .into_iter()
+            .flat_map(|line| super::super::visual_text_lines(&line, width.max(1)))
+            .collect()
+    }
+
+    /// Addition overlay: distinct provider/route choices with the selection
+    /// visible at any size, unlike the single-choice status line.
+    fn draw_addition(&self, frame: &mut Frame, theme: &Theme) {
+        let area = frame.area();
+        if area.width < 12 || area.height < 5 {
+            return;
+        }
+        let Some((section, choices, selected)) = self.adding.as_ref() else {
+            return;
+        };
+        let compact = area.width < 40 || area.height < 9;
+        let mut lines = vec![Line::styled(
+            theme.chrome(&format!("Add {section}")),
+            theme.title(),
+        )];
+        let visible = usize::from(area.height).saturating_sub(2).max(1);
+        let start = selected
+            .saturating_sub(visible.saturating_sub(1))
+            .min(choices.len().saturating_sub(visible));
+        for (index, choice) in choices.iter().enumerate().skip(start).take(visible) {
+            let marker = if index == *selected { ">" } else { " " };
+            lines.push(Line::styled(
+                format!("{marker} {}", super::super::sanitize_line(choice)),
+                if index == *selected {
+                    theme.selected()
+                } else {
+                    theme.text()
+                },
+            ));
+        }
+        lines.push(Line::styled(
+            theme.chrome("Up/Down/Tab choose  ·  Enter add  ·  Esc cancel"),
+            theme.dim(),
+        ));
+        let rect = if compact {
+            area
+        } else {
+            let width = lines
+                .iter()
+                .map(|line| line.width())
+                .max()
+                .unwrap_or(40)
+                .saturating_add(4)
+                .clamp(40, usize::from(area.width)) as u16;
+            let height = (lines.len() as u16 + 2).min(area.height).max(1);
+            Rect {
+                x: area.x + area.width.saturating_sub(width) / 2,
+                y: area.y + area.height.saturating_sub(height) / 2,
+                width,
+                height,
+            }
+        };
+        frame.render_widget(Clear, rect);
+        frame.render_widget(
+            ratatui::widgets::Block::default().style(theme.overlay()),
+            rect,
+        );
+        let content = if compact {
+            rect
+        } else {
+            Rect {
+                x: rect.x + 1,
+                y: rect.y + 1,
+                width: rect.width.saturating_sub(2),
+                height: rect.height.saturating_sub(2),
+            }
+        };
+        frame.render_widget(Paragraph::new(lines), content);
     }
 
     /// The model picker overlay: the discovered candidates, the discovery
@@ -552,10 +815,16 @@ impl ConfigEditor {
             .section(&active)
             .map(|section| section.label.clone())
             .unwrap_or(active.clone());
-        let pager = format!(
-            "{position}/{} {label}  Shift+\u{2190}/\u{2192} sections  \u{2191}/\u{2193} fields",
-            panel.sections.len()
-        );
+        let pager = match self.pager_detail {
+            Some(page) => format!(
+                "{} detail · F2 next · PgUp/PgDn scroll · Esc back",
+                page.label()
+            ),
+            None => format!(
+                "{position}/{} {label}  Shift+\u{2190}/\u{2192} sections  \u{2191}/\u{2193} fields  F2 detail",
+                panel.sections.len()
+            ),
+        };
         frame.render_widget(
             Paragraph::new(Line::styled(
                 fit(theme, &theme.chrome(&pager), width),
@@ -566,65 +835,86 @@ impl ConfigEditor {
         let status_y = area.bottom().saturating_sub(2);
         let body_height = usize::from(status_y.saturating_sub(area.y + 2));
         if body_height > 0 {
-            let active_section = panel.section(&active).or_else(|| panel.sections.first());
-            let mut rows = active_section
-                .map(|section| self.section_rows(section, theme, width))
-                .unwrap_or_default();
-            // Wrap the selected field's error below its row; the window
-            // below scrolls to the field, carrying its error lines with it
-            // at any viewport height.
-            let mut error_line_count = 0usize;
-            if self.selected_section.is_none()
-                && let Some(field) = self.fields.get(self.selected)
-                && let Some(error) = &field.error
-                && let Some(index) = rows.iter().position(|row| row.field == Some(self.selected))
-            {
-                let wrapped = super::super::visual_text_lines(error, width);
-                error_line_count = wrapped.len();
-                rows.splice(
-                    index + 1..index + 1,
-                    wrapped.iter().map(|line| {
-                        RenderRow::text(Line::styled(fit(theme, line, width), theme.error()))
-                    }),
+            if let Some(detail) = self.pager_detail {
+                let lines = self.detail_lines(detail, panel, width);
+                let start = self.pager_scroll.min(lines.len().saturating_sub(1));
+                let visible: Vec<Line<'static>> = lines
+                    .iter()
+                    .skip(start)
+                    .take(body_height)
+                    .map(|line| Line::styled(fit(theme, line, width), theme.text()))
+                    .collect();
+                frame.render_widget(
+                    Paragraph::new(visible),
+                    Rect::new(area.x, area.y + 2, area.width, body_height as u16),
                 );
-            }
-            let selected_row = rows
-                .iter()
-                .position(|row| row.field == Some(self.selected))
-                .unwrap_or(0);
-            // Anchor the window so the selected row and as many of its
-            // wrapped error lines as fit stay visible: reserve the
-            // trailing slots for error lines instead of placing the
-            // selected row last and clipping every continuation. When
-            // the error alone exceeds the body, anchor at the selected
-            // row and show its first error lines.
-            let trailing = error_line_count.min(body_height.saturating_sub(1));
-            let start =
-                selected_row.saturating_sub(body_height.saturating_sub(1).saturating_sub(trailing));
-            let mut cursor = None;
-            let mut visible = Vec::new();
-            for (offset, row) in rows.iter().skip(start).take(body_height).enumerate() {
-                if row.field == Some(self.selected)
-                    && let Some(placement) = row.cursor
+            } else if let Some(active_section) =
+                panel.section(&active).or_else(|| panel.sections.first())
+            {
+                let plan = self.section_plan(active_section);
+                let selected_row = plan
+                    .iter()
+                    .position(|row| matches!(row, PlannedRow::Field { index, .. } if *index == self.selected))
+                    .unwrap_or(0);
+                // Reserve trailing slots for the selected field's wrapped
+                // error so its tail is reachable at 39x12; at 12x5 the
+                // F2 Diagnostics page is the full-error path.
+                let error_lines = if self.selected_section.is_none() {
+                    self.fields
+                        .get(self.selected)
+                        .and_then(|field| field.error.as_deref())
+                        .map(|error| super::super::visual_text_lines(error, width).len())
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                let trailing = error_lines.min(body_height.saturating_sub(1));
+                let start = selected_row
+                    .saturating_sub(body_height.saturating_sub(1).saturating_sub(trailing));
+                let mut rendered: Vec<RenderRow> = plan
+                    .iter()
+                    .skip(start)
+                    .take(body_height)
+                    .map(|row| self.format_planned(row, theme, width, true))
+                    .collect();
+                if let Some(position) = rendered
+                    .iter()
+                    .position(|row| row.field == Some(self.selected))
+                    && let Some(field) = self.fields.get(self.selected)
+                    && let Some(error) = &field.error
                 {
-                    cursor = Some((
-                        area.x.saturating_add(placement.column),
-                        area.y + 2 + offset as u16,
-                    ));
+                    let wrapped = super::super::visual_text_lines(error, width);
+                    let room = body_height.saturating_sub(position + 1);
+                    rendered.splice(
+                        position + 1..position + 1,
+                        wrapped.iter().take(room).map(|line| {
+                            RenderRow::text(Line::styled(fit(theme, line, width), theme.error()))
+                        }),
+                    );
+                    rendered.truncate(body_height);
                 }
-                visible.push(row.line.clone());
-            }
-            frame.render_widget(
-                Paragraph::new(visible),
-                Rect::new(area.x, area.y + 2, area.width, body_height as u16),
-            );
-            if let Some((x, y)) = cursor {
-                frame.set_cursor_position((x, y));
+                let mut cursor = None;
+                let mut visible = Vec::new();
+                for (offset, row) in rendered.into_iter().enumerate() {
+                    if row.field == Some(self.selected)
+                        && let Some(placement) = row.cursor
+                    {
+                        cursor = Some((
+                            area.x.saturating_add(placement.column),
+                            area.y + 2 + offset as u16,
+                        ));
+                    }
+                    visible.push(row.line);
+                }
+                frame.render_widget(
+                    Paragraph::new(visible),
+                    Rect::new(area.x, area.y + 2, area.width, body_height as u16),
+                );
+                if let Some((x, y)) = cursor {
+                    frame.set_cursor_position((x, y));
+                }
             }
         }
-        // `status_line` applies the same conflict/rendering/error precedence
-        // as the full panel; the selected field row renders its diagnostic
-        // independently above.
         let status = self.status_line();
         let status_style = if status.contains("ERROR") || status.contains("Render error:") {
             theme.error()
@@ -639,14 +929,18 @@ impl ConfigEditor {
             Paragraph::new(Line::styled(
                 fit(
                     theme,
-                    &theme.chrome("Ctrl+S save | Ctrl+R refresh | Ctrl+O models | Esc close"),
+                    &theme.chrome(
+                        "Ctrl+S save | Ctrl+R reload | Ctrl+O models | F2 detail | Esc close",
+                    ),
                     width,
                 ),
                 theme.accent(),
             )),
             Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1),
         );
-        if self.model_picker.is_some() {
+        if self.adding.is_some() {
+            self.draw_addition(frame, theme);
+        } else if self.model_picker.is_some() {
             self.draw_model_picker(frame, theme);
         }
     }

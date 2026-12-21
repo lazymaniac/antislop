@@ -102,6 +102,8 @@ pub struct FieldDescriptor<'a> {
     /// field.  It borrows the canonical path rather than copying draft text.
     pub entry: Option<&'a str>,
     pub field: &'a Field,
+    /// Canonical index into `ConfigEditor.fields`.
+    pub index: usize,
     pub group: Group,
     pub advanced: bool,
     pub editable: bool,
@@ -144,35 +146,40 @@ impl<'a> Section<'a> {
     }
 
     /// Fields in the same entry/primary/advanced order used by the renderer.
-    /// The editor uses this projection for navigation without changing its
-    /// canonical field indices or draft storage.
+    /// Single pass: fields are bucketed by (first-seen entry, primary/advanced)
+    /// with a hash index, so grouping is linear in the section size instead of
+    /// rescanning the section for every entry and group. Each item carries the
+    /// canonical field index so callers never re-search by path.
     pub(super) fn grouped_fields<'s>(
         &'s self,
-    ) -> Vec<(Option<&'a str>, Group, &'s FieldDescriptor<'a>)> {
-        let has_entries = self.fields.iter().any(|field| field.entry.is_some());
-        let entries: Vec<Option<&'a str>> = if has_entries {
-            let mut names = Vec::new();
-            for field in &self.fields {
-                if let Some(entry) = field.entry
-                    && !names.contains(&entry)
-                {
-                    names.push(entry);
-                }
+    ) -> Vec<(Option<&'a str>, Group, &'s FieldDescriptor<'a>, usize)> {
+        use std::collections::HashMap;
+        type Bucket<'s, 'a> = (
+            Vec<(&'s FieldDescriptor<'a>, usize)>,
+            Vec<(&'s FieldDescriptor<'a>, usize)>,
+        );
+        let mut entry_order: Vec<Option<&'a str>> = Vec::new();
+        let mut entry_index: HashMap<Option<&'a str>, usize> = HashMap::new();
+        let mut buckets: Vec<Bucket<'s, 'a>> = Vec::new();
+        for field in self.fields.iter() {
+            let slot = *entry_index.entry(field.entry).or_insert_with(|| {
+                entry_order.push(field.entry);
+                buckets.push((Vec::new(), Vec::new()));
+                entry_order.len() - 1
+            });
+            if field.advanced {
+                buckets[slot].1.push((field, field.index));
+            } else {
+                buckets[slot].0.push((field, field.index));
             }
-            names.into_iter().map(Some).collect()
-        } else {
-            vec![None]
-        };
-        let mut grouped = Vec::new();
-        for entry in entries {
-            for group in [Group::Primary, Group::Advanced] {
-                for field in self.fields.iter().filter(|field| {
-                    field.entry == entry
-                        && ((group == Group::Primary && !field.advanced)
-                            || (group == Group::Advanced && field.advanced))
-                }) {
-                    grouped.push((entry, group, field));
-                }
+        }
+        let mut grouped = Vec::with_capacity(self.fields.len());
+        for (entry, (primary, advanced)) in entry_order.into_iter().zip(buckets) {
+            for field in primary {
+                grouped.push((entry, Group::Primary, field.0, field.1));
+            }
+            for field in advanced {
+                grouped.push((entry, Group::Advanced, field.0, field.1));
             }
         }
         grouped
@@ -283,12 +290,13 @@ impl ConfigEditor {
                 let fields = self
                     .fields
                     .iter()
-                    .filter(|field| {
+                    .enumerate()
+                    .filter(|(_, field)| {
                         field.path.first().is_some_and(|section| section == &name)
                             && field.path != ["schema_version"]
                             && seen.insert(FieldKey::from(*field))
                     })
-                    .map(|field| field_descriptor(field))
+                    .map(|(index, field)| field_descriptor(field, index))
                     .collect::<Vec<_>>();
                 let (label, description, group) = section_metadata(&name);
                 Section {
@@ -321,27 +329,9 @@ impl ConfigEditor {
     pub fn view(&self) -> Panel<'_> {
         self.panel()
     }
-
-    /// Stable field indices in rendered card order. This is presentation
-    /// metadata only; `fields` remains the authoritative draft collection.
-    pub(super) fn presentation_field_indices(&self) -> Vec<usize> {
-        let panel = self.panel_with_locations(None, None);
-        let mut indices = Vec::new();
-        for section in &panel.sections {
-            for (_, _, descriptor) in section.grouped_fields() {
-                indices.push(
-                    self.fields
-                        .iter()
-                        .position(|field| field.path == descriptor.path())
-                        .expect("panel descriptor belongs to the editor"),
-                );
-            }
-        }
-        indices
-    }
 }
 
-fn field_descriptor(field: &Field) -> FieldDescriptor<'_> {
+fn field_descriptor(field: &Field, index: usize) -> FieldDescriptor<'_> {
     let section = field.path.first().map(String::as_str).unwrap_or_default();
     let leaf = field.path.last().map(String::as_str).unwrap_or_default();
     let base_label = field_label(section, leaf);
@@ -368,6 +358,7 @@ fn field_descriptor(field: &Field) -> FieldDescriptor<'_> {
         entry: (matches!(section, "providers" | "profiles" | "routing") && field.path.len() > 2)
             .then(|| field.path[1].as_str()),
         field,
+        index,
         advanced: group == Group::Advanced,
         group,
         editable: true,
