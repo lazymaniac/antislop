@@ -697,6 +697,31 @@ fn result_footer_matches_the_gateway_tool_scope() {
     assert!(!execution.iter().any(|entry| entry["name"] == "merge_session_with_main"));
     assert!(open.iter().any(|entry| entry["name"] == "create_session_pr"));
     assert!(open.iter().any(|entry| entry["name"] == "merge_session_with_main"));
+    // The task-review schema derives H001–H004 from the scoped constructor
+    // only when a hygiene bundle was captured for this reviewer.
+    let code_task: crate::lean::tasks::TaskContract = serde_json::from_value(json!({"id":"t","title":"Task","goal":"Implement","kind":"implementation","change_kind":"code","acceptance_criteria":[{"id":"C1","text":"Verified"}]})).unwrap();
+    let with_hygiene = scoped_tool_list(&State {
+        role: "reviewer:t".into(),
+        contract: Some(code_task.clone()),
+        hygiene_evidence: true,
+        ..State::default()
+    });
+    let review = with_hygiene.iter().find(|entry| entry["name"] == "review").unwrap();
+    for id in ["H001", "H002", "H003", "H004"] {
+        assert!(review["inputSchema"]["properties"]["checks"]["required"]
+            .as_array().unwrap().iter().any(|entry| entry.as_str() == Some(id)), "{id} missing from review schema");
+        assert!(review["inputSchema"]["properties"]["findings"]["items"]["properties"]["check"]["enum"]
+            .as_array().unwrap().iter().any(|entry| entry.as_str() == Some(id)), "{id} missing from findings enum");
+    }
+    let without_hygiene = scoped_tool_list(&State {
+        role: "reviewer:t".into(),
+        contract: Some(code_task),
+        hygiene_evidence: false,
+        ..State::default()
+    });
+    let review = without_hygiene.iter().find(|entry| entry["name"] == "review").unwrap();
+    assert!(!review["inputSchema"]["properties"]["checks"]["required"]
+        .as_array().unwrap().iter().any(|entry| entry.as_str().is_some_and(|id| id.starts_with('H'))));
     gateway.set_role("planner").unwrap();
     gateway.set_tool_phase(false, true, true).unwrap();
     let revision_footer = gateway.completion_footer(None, "t1").unwrap();

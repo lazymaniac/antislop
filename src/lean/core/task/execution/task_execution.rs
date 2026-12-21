@@ -2,7 +2,7 @@ use crate::lean::core::worktree::cleanup::WorktreeLease;
 use crate::lean::prompts;
 use crate::lean::*;
 
-mod review;
+pub(in crate::lean) mod review;
 mod rounds;
 pub(in crate::lean) mod worker;
 

@@ -79,6 +79,26 @@ impl TurnResult {
         self.validate_task_with_obligations(spec, reviewer, &obligations)
     }
 
+    /// Validate against the obligations for this database task and role,
+    /// derived with [`crate::lean::tasks::task_review_obligations_for_turn`]
+    /// for reviewers. Runtime-owned H checks appear only for an applicable
+    /// independent code review with a result; workers and every other
+    /// review role keep the authored obligation set.
+    pub fn validate_task_for_task(
+        &self,
+        task: &crate::lean::store::Task,
+        spec: &TaskContract,
+        role: &str,
+    ) -> Result<()> {
+        let reviewer = crate::lean::task_role(role).is_some_and(|(_, reviewer)| reviewer);
+        let obligations = if reviewer {
+            crate::lean::tasks::task_review_obligations_for_turn(task, spec, role)?
+        } else {
+            crate::lean::tasks::obligations(spec)
+        };
+        self.validate_task_with_obligations(spec, reviewer, &obligations)
+    }
+
     /// Validate against the exact obligations rendered into this reviewer
     /// turn. Runtime-owned H checks are included only for an applicable task
     /// review; workers and legacy callers keep the authored obligation set.
@@ -268,6 +288,7 @@ fn validate_review_with_obligations(
     require(!report.trim().is_empty(), "report: required")?;
     validate_coverage(verdict, obligations)?;
     validate_findings(verdict, obligations)?;
+    validate_hygiene_coverage(verdict, obligations)?;
     for (id, check) in &verdict.coverage {
         if check["status"] == "issue" {
             let related: Vec<_> = verdict
@@ -318,6 +339,93 @@ fn validate_blocking_checks(verdict: &Verdict) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// H001–H004 admission, generic over the bundle: every status needs a
+/// nonempty note and a runtime citation (an `input-N` review input, or a
+/// bundle citation in the note paired with a diff/range or file:line/path).
+/// `n/a` needs diff proof of no new code; `issue` needs a blocking finding
+/// naming the H check at a file:line/path. The database-bound check in
+/// `agent_tools::review_evidence` additionally verifies the citation is
+/// bound to the exact reviewer bundle and that no capture is blocked.
+fn validate_hygiene_coverage(verdict: &Verdict, obligations: &[(String, String)]) -> Result<()> {
+    for (id, _) in obligations {
+        if !crate::lean::tasks::is_hygiene_obligation_id(id) {
+            continue;
+        }
+        let check = verdict.coverage.get(id.as_str()).ok_or_else(|| {
+            crate::Error::Invalid(format!("checks.{id}: missing runtime hygiene check"))
+        })?;
+        let note = check["note"].as_str().unwrap_or_default();
+        require(
+            !note.trim().is_empty(),
+            &format!("checks.{id}.note: required"),
+        )?;
+        let status = check["status"].as_str().unwrap_or_default();
+        require(
+            matches!(status, "ok" | "issue" | "blocked" | "n/a"),
+            &format!("checks.{id}.status: invalid runtime hygiene status"),
+        )?;
+        let evidence = check["evidence"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let cited = evidence.is_some_and(has_input_id)
+            || has_input_id(note)
+            || (note.to_ascii_lowercase().contains("bundle")
+                && (note.contains("diff") || note.contains(':') || note.contains('/')));
+        require(
+            cited,
+            &format!(
+                "checks.{id}: cite the runtime bundle or an exact review input (input-N) in evidence or note"
+            ),
+        )?;
+        if status == "n/a" {
+            let lower = note.to_ascii_lowercase();
+            require(
+                lower.contains("diff")
+                    && [
+                        "no new code",
+                        "no added",
+                        "no code",
+                        "no change",
+                        "empty diff",
+                        "nothing added",
+                        "no files changed",
+                    ]
+                    .iter()
+                    .any(|phrase| lower.contains(phrase)),
+                &format!("checks.{id}: n/a needs diff proof that there is no new code"),
+            )?;
+        }
+        if status == "issue" {
+            require(
+                verdict.findings.iter().any(|finding| {
+                    finding["check"].as_str() == Some(id.as_str())
+                        && crate::lean::progress::blocks(finding)
+                        && finding["where"]
+                            .as_str()
+                            .is_some_and(|where_| where_.contains(':') || where_.contains('/'))
+                        && finding["issue"]
+                            .as_str()
+                            .is_some_and(|issue| issue.contains(id.as_str()))
+                }),
+                &format!(
+                    "checks.{id}: issue requires a blocking finding naming {id} at a file:line/path"
+                ),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn has_input_id(text: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
+        .any(|token| {
+            token.strip_prefix("input-").is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
 }
 
 fn validate_coverage(verdict: &Verdict, obligations: &[(String, String)]) -> Result<()> {

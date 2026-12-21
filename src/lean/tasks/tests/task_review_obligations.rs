@@ -282,6 +282,40 @@ fn reserved_hygiene_h001_allows_only_a_genuine_name_conflict() {
 }
 
 #[test]
+fn hygiene_obligations_appear_in_initial_and_followup_reviewer_prompts_only() {
+    let task = code_task();
+    for prompt in [
+        reviewer_prompt("/p", &task, "report", None),
+        reviewer_followup(&task, "updated report", None),
+        reviewer_turn_prompt("/p", &task, "report", None, true, "", &[]),
+        reviewer_turn_prompt("/p", &task, "report", None, false, "", &[]),
+    ] {
+        for id in HYGIENE_OBLIGATION_IDS {
+            assert!(
+                prompt.contains(&format!("- {id}: ")),
+                "{id} missing from prompt"
+            );
+        }
+    }
+    let mut options = code_task();
+    options.kind = WorkKind::Options;
+    for prompt in [
+        reviewer_prompt("/p", &options, "report", None),
+        reviewer_followup(&options, "report", None),
+    ] {
+        assert!(!prompt.contains("- H001:"), "options review gained hygiene");
+    }
+    let mut report_only = code_task();
+    report_only.reviewer.summary = Some(CODE_REVIEW_REVIEWER_SUMMARY.into());
+    assert!(!reviewer_prompt("/p", &report_only, "report", None).contains("- H001:"));
+    let mut non_code = code_task();
+    non_code.change_kind = ChangeKind::None;
+    assert!(!reviewer_prompt("/p", &non_code, "report", None).contains("- H001:"));
+    // Plain code-review keeps authored obligations only.
+    assert!(!code_review_prompt("/p", &task, "base", None, &[]).contains("- H001:"));
+}
+
+#[test]
 fn reserved_hygiene_leaves_authored_and_commit_message_validation_unchanged() {
     let task = code_task();
     let authored = obligations(&task);

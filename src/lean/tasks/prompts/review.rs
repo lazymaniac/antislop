@@ -21,7 +21,7 @@ fn render_reviewer_prompt(
 ) -> String {
     let task_context = reviewer_task_context(task);
     let blocker = prompts::REVIEWER_BLOCKER_GUIDANCE;
-    let obligations = obligations_text(&obligations(task));
+    let obligations = obligations_text(&review_obligations(task));
     let binding = reviewer_binding(task);
     let risks = risks_note(task);
     let artifact_note = if task.change_kind() == ChangeKind::Artifact {
@@ -249,6 +249,17 @@ pub fn reviewer_followup(task: &TaskContract, report: &str, changes: Option<&str
     render_reviewer_followup(task, &report, changes, "")
 }
 
+/// Obligations for an initial or follow-up task review: the authored set,
+/// plus H001–H004 only for an independent code review. The contract-only
+/// constructor cannot see a database task, so it matches the authored task
+/// id; runtime admission re-derives the same set from the database task.
+/// A reserved authored collision falls back to the authored set here and is
+/// rejected at admission, never silently renamed.
+fn review_obligations(task: &TaskContract) -> Vec<(String, String)> {
+    task_review_obligations(task, &format!("reviewer:{}", task.id))
+        .unwrap_or_else(|_| obligations(task))
+}
+
 fn render_reviewer_followup(
     task: &TaskContract,
     report: &str,
@@ -260,7 +271,7 @@ fn render_reviewer_followup(
         report = report,
         changes = change_note(changes),
         check_comments = check_comments.to_owned(),
-        obligations = obligations_text(&obligations(task)),
+        obligations = obligations_text(&review_obligations(task)),
         COVERAGE_FORMAT = COVERAGE_FORMAT,
         blocker = prompts::REVIEWER_BLOCKER_GUIDANCE
     )

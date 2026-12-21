@@ -123,6 +123,18 @@ fn hygiene_evidence_phase_capture_binds_exact_result_and_reviewer() {
         !prompt.contains("pub fn value"),
         "evidence body leaked into prompt"
     );
+    // Required hygiene pages gate `review`: unread inputs refuse the tool,
+    // and reading every page with input=next unlocks it.
+    assert!(inputs.require_reads("review").is_err());
+    loop {
+        let page = inputs
+            .read(&turn.id, &serde_json::json!({"input": "next"}))
+            .unwrap();
+        if page["all_required_complete"] == true {
+            break;
+        }
+    }
+    inputs.require_reads("review").unwrap();
     let bundle = f
         .core
         .store
@@ -204,6 +216,169 @@ fn hygiene_evidence_phase_capture_binds_exact_result_and_reviewer() {
         error.to_string().contains("not a runtime review-input"),
         "{error}"
     );
+}
+
+#[test]
+fn hygiene_review_admission_rejects_unsettled_or_uncited_h_coverage() {
+    let mut f = fixture();
+    baseline(&f.core, &f.task, &f.spec, &f.worktree).unwrap();
+    std::fs::write(
+        f.worktree.join("src/lib.rs"),
+        "pub fn value() -> u32 { 2 }\n",
+    )
+    .unwrap();
+    pre_commit(&f.core, &f.task, &f.spec, &f.worktree).unwrap();
+    let result = git::commit_all_with_message(&f.worktree, "feat: capture evidence").unwrap();
+    f.task.result = Some(result);
+    f.core.store.update_task(&f.task).unwrap();
+    post_commit(&f.core, &f.task, &f.spec, &f.worktree).unwrap();
+    let turn = f
+        .core
+        .store
+        .start_turn(
+            &f.conversation,
+            &format!("reviewer:{}", f.task.id),
+            "fixture",
+            0,
+            Some(&f.task.plan_id),
+        )
+        .unwrap();
+    let mut inputs = TurnInputs::default();
+    let prompt = remaining(
+        &f.core,
+        &f.task,
+        &f.spec,
+        &f.worktree,
+        &turn.id,
+        &mut inputs,
+    )
+    .unwrap();
+    let input = prompt
+        .split("Runtime-owned task-review hygiene bundle=")
+        .nth(1)
+        .and_then(|tail| tail.split("input=").nth(1))
+        .and_then(|tail| tail.split('.').next())
+        .unwrap()
+        .to_owned();
+    let obligations = crate::lean::tasks::task_review_obligations_for_task(
+        &f.task,
+        &f.spec,
+        &format!("reviewer:{}", f.task.id),
+    )
+    .unwrap();
+    let mut base = obligations
+        .iter()
+        .map(|(id, _)| {
+            if id.starts_with('H') {
+                (
+                    id.clone(),
+                    serde_json::json!({"status": "ok", "note": format!("inspected {input} diff {id} src/lib.rs:1"), "evidence": input}),
+                )
+            } else {
+                (id.clone(), serde_json::json!({"status": "ok", "note": "checked"}))
+            }
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let make = |coverage: serde_json::Map<String, serde_json::Value>,
+                findings: Vec<serde_json::Value>| {
+        serde_json::from_value::<crate::lean::tasks::Verdict>(serde_json::json!({
+            "approved": true, "findings": findings, "coverage": coverage
+        }))
+        .unwrap()
+    };
+    let valid = make(base.clone(), vec![]);
+    f.core
+        .check_review_evidence(&f.conversation, &turn.id, &f.task, &f.spec, &valid)
+        .unwrap();
+
+    let mut missing = base.clone();
+    missing.remove("H001");
+    assert!(
+        f.core
+            .check_review_evidence(
+                &f.conversation,
+                &turn.id,
+                &f.task,
+                &f.spec,
+                &make(missing, vec![])
+            )
+            .is_err()
+    );
+
+    let mut issue = base.clone();
+    issue["H001"] = serde_json::json!({"status": "issue", "note": format!("inspected {input} diff H001 src/lib.rs:2"), "evidence": input});
+    assert!(
+        f.core
+            .check_review_evidence(
+                &f.conversation,
+                &turn.id,
+                &f.task,
+                &f.spec,
+                &make(issue.clone(), vec![])
+            )
+            .is_err(),
+        "issue without a finding"
+    );
+    assert!(f.core.check_review_evidence(&f.conversation, &turn.id, &f.task, &f.spec, &make(issue.clone(), vec![serde_json::json!({"severity": "high", "check": "H001", "issue": "H001 qualified import", "where": "lib.rs"})])).is_err(), "issue without file:line/path");
+    assert!(f.core.check_review_evidence(&f.conversation, &turn.id, &f.task, &f.spec, &make(issue.clone(), vec![serde_json::json!({"severity": "high", "check": "H001", "issue": "qualified import", "where": "src/lib.rs:2"})])).is_err(), "issue finding must name the H check");
+    f.core.check_review_evidence(&f.conversation, &turn.id, &f.task, &f.spec, &make(issue, vec![serde_json::json!({"severity": "high", "check": "H001", "issue": "H001 unnecessary qualified import", "where": "src/lib.rs:2"})])).unwrap();
+
+    let mut na = base.clone();
+    na["H002"] = serde_json::json!({"status": "n/a", "note": format!("inspected {input}"), "evidence": input});
+    assert!(
+        f.core
+            .check_review_evidence(
+                &f.conversation,
+                &turn.id,
+                &f.task,
+                &f.spec,
+                &make(na, vec![])
+            )
+            .is_err(),
+        "n/a without diff proof"
+    );
+    let mut na = base.clone();
+    na["H002"] = serde_json::json!({"status": "n/a", "note": format!("inspected {input} diff no new code"), "evidence": input});
+    f.core
+        .check_review_evidence(
+            &f.conversation,
+            &turn.id,
+            &f.task,
+            &f.spec,
+            &make(na, vec![]),
+        )
+        .unwrap();
+
+    let mut uncited = base.clone();
+    uncited["H003"] = serde_json::json!({"status": "ok", "note": "looked clean"});
+    assert!(
+        f.core
+            .check_review_evidence(
+                &f.conversation,
+                &turn.id,
+                &f.task,
+                &f.spec,
+                &make(uncited, vec![])
+            )
+            .is_err()
+    );
+
+    let mut blocked = base.clone();
+    blocked["H004"] = serde_json::json!({"status": "blocked", "note": format!("inspected {input} diff H004 unreadable"), "evidence": input});
+    let blocked_verdict = make(blocked, vec![]);
+    f.core
+        .check_review_evidence(
+            &f.conversation,
+            &turn.id,
+            &f.task,
+            &f.spec,
+            &blocked_verdict,
+        )
+        .unwrap();
+    let mut settled = blocked_verdict;
+    crate::lean::tasks::settle(&mut settled, &obligations, false);
+    assert!(!settled.approved, "blocked H004 must prevent approval");
+    let _ = &mut base;
 }
 
 #[test]

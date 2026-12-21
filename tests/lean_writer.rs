@@ -54,7 +54,7 @@ def cover(answer):
         label = labels.get(check)
         match = re.search(r"task review hygiene [^\n]*\b" + (label or "manifest") + r"\b[^\n]*read_turn_input with input=(input-\d+)", prompt) if label else None
         return match.group(1) if match else (hygiene[0] if hygiene else "")
-    data["coverage"] = {i: {"status": "ok", "note": "checked", "evidence": evidence_for(i)} for i in ids}
+    data["coverage"] = {i: ({"status": "ok", "note": f"inspected {evidence_for(i)} diff {i} hello.txt:1", "evidence": evidence_for(i)} if i.startswith("H") and evidence_for(i) else {"status": "ok", "note": "checked", "evidence": evidence_for(i)}) for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
 if any(marker in prompt for marker in REVIEW):
@@ -162,7 +162,7 @@ def cover(answer):
     data = json.loads(body.split("```")[0])
     hygiene = re.findall(r"task review hygiene [^\n]*read_turn_input with input=(input-\d+)", prompt)
     evidence = hygiene[0] if hygiene else ""
-    data["coverage"] = {{i: {{"status": "ok", "note": "checked", "evidence": evidence if i.startswith("H") else ""}} for i in ids}}
+    data["coverage"] = {{i: ({{"status": "ok", "note": f"inspected {{evidence}} diff {{i}} hello.txt:1", "evidence": evidence}} if i.startswith("H") and evidence else {{"status": "ok", "note": "checked", "evidence": ""}}) for i in ids}}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
 if any(marker in prompt for marker in REVIEW):
@@ -2348,7 +2348,7 @@ fn read_only_clis(dir: &std::path::Path) -> (std::path::PathBuf, std::path::Path
     let script = std::fs::read_to_string(&agy)
         .unwrap()
         .replace(
-            r#"data["coverage"] = {i: {"status": "ok", "note": "checked", "evidence": evidence_for(i)} for i in ids}"#,
+            r#"data["coverage"] = {i: ({"status": "ok", "note": f"inspected {evidence_for(i)} diff {i} hello.txt:1", "evidence": evidence_for(i)} if i.startswith("H") and evidence_for(i) else {"status": "ok", "note": "checked", "evidence": evidence_for(i)}) for i in ids}"#,
             r#"data["coverage"] = {i: {"status": "ok", "note": "checked", "evidence": evidence_for(i)} for i in ids}
     data["coverage"]["X9"] = {"status": "ok", "note": "invented"}
     data["coverage"][next(i for i in ids if i.startswith("R"))] = {"status": "n/a", "note": "no build here"}"#,

@@ -222,10 +222,14 @@ pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
     {
         let checks = &mut review["inputSchema"]["properties"]["checks"];
         let check_schema = checks["additionalProperties"].clone();
-        let mut obligations = crate::lean::tasks::obligations(task);
-        if state.hygiene_evidence {
-            obligations.extend(crate::lean::tasks::hygiene_obligations());
-        }
+        // Derive the task-review schema from the same scoped constructor
+        // admission uses: H001–H004 appear only when the runtime captured
+        // a hygiene bundle for this independent code reviewer.
+        let obligations = crate::lean::tasks::task_review_obligations_with_captured_hygiene(
+            task,
+            state.hygiene_evidence,
+        )
+        .unwrap_or_else(|_| crate::lean::tasks::obligations(task));
         checks["properties"] = obligations
             .iter()
             .map(|(id, _)| (id.clone(), check_schema.clone()))

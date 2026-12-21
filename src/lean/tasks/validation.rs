@@ -106,6 +106,24 @@ pub fn task_review_obligations(task: &TaskContract, role: &str) -> Result<Vec<(S
     task_review_obligations_inner(task, role, None)
 }
 
+/// Obligations for a task-review turn when the runtime already knows, from
+/// the database task, that a hygiene bundle was captured for this reviewer.
+/// This is the contract-only form of [`task_review_obligations_for_task`]
+/// used by the MCP schema, whose state carries a contract but not a database
+/// task: `captured` is that applicability decision, and it never widens it
+/// to options, report-only, plan, plain, non-code or integration reviews.
+pub fn task_review_obligations_with_captured_hygiene(
+    task: &TaskContract,
+    captured: bool,
+) -> Result<Vec<(String, String)>> {
+    reject_reserved_hygiene_collisions(task)?;
+    let mut result = obligations(task);
+    if captured {
+        result.extend(hygiene_obligations());
+    }
+    Ok(result)
+}
+
 pub fn task_review_obligations_for_task(
     task: &Task,
     spec: &TaskContract,

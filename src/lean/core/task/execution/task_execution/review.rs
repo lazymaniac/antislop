@@ -152,7 +152,7 @@ fn parse_verdict(
     }
 }
 
-pub(super) fn record_checks(
+pub(in crate::lean) fn record_checks(
     core: &Core,
     conversation: &str,
     task: &Task,

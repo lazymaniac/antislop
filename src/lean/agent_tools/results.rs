@@ -96,12 +96,10 @@ impl Core {
                 .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
             self.store.assert_task_inputs(&task)?;
             let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
-            let obligations = if reviewer {
-                crate::lean::tasks::task_review_obligations_for_turn(&task, &spec, role)?
-            } else {
-                crate::lean::tasks::obligations(&spec)
-            };
-            result.validate_task_with_obligations(&spec, reviewer, &obligations)?;
+            // The scoped constructor is the single source for reviewer
+            // obligations here, so H001–H004 admission matches the prompt
+            // and the MCP schema exactly.
+            result.validate_task_for_task(&task, &spec, role)?;
             if reviewer && let TurnResult::Review { verdict, .. } = result {
                 self.check_review_evidence(conversation, turn, &task, &spec, verdict)?;
             }

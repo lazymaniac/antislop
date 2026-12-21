@@ -2396,7 +2396,10 @@ fn register_bundle(
     for row in bundle.captures.iter().chain(bundle.sections.iter()) {
         let body = review_row_text(core, row, reviewer_turn)?;
         let label = format!("task review hygiene {} {} {}", row.phase, row.label, row.id);
-        let (rendered, input) = inputs.runtime_reference(&label, &body, ReadFor::Reference);
+        // Every bundle section is a required review input: `review` is
+        // refused until each page has been read, so a verdict can never be
+        // based on an unread diff, context, imports, whitespace or inventory.
+        let (rendered, input) = inputs.runtime_reference(&label, &body, ReadFor::Review);
         require(!input.is_empty(), "review evidence: missing exact input id")?;
         core.store
             .record_task_review_input(reviewer_turn, &bundle.id, &input, &row.id, &label)?;

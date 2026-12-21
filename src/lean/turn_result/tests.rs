@@ -291,6 +291,138 @@ mod tests {
     }
 
     #[test]
+    fn hygiene_coverage_requires_citations_and_blocks_unsettled_h_checks() {
+        let spec = task();
+        let obligations =
+            crate::lean::tasks::task_review_obligations(&spec, "reviewer:local").unwrap();
+        assert!(obligations.iter().any(|(id, _)| id == "H001"));
+        let checks: serde_json::Map<String, serde_json::Value> = obligations
+            .iter()
+            .map(|(id, _)| {
+                if id.starts_with('H') {
+                    (
+                        id.clone(),
+                        json!({"status": "ok", "note": format!("inspected input-1 diff {id} src/lib.rs:1"), "evidence": "input-1"}),
+                    )
+                } else {
+                    (id.clone(), json!({"status": "ok", "note": "checked"}))
+                }
+            })
+            .collect();
+        let valid = task_tool_result(
+            "review",
+            &json!({"report": "Reviewed", "checks": checks.clone(), "findings": []}),
+        )
+        .unwrap();
+        valid
+            .validate_task_with_obligations(&spec, true, &obligations)
+            .unwrap();
+
+        let mut missing = checks.clone();
+        missing.remove("H001");
+        let result = task_tool_result(
+            "review",
+            &json!({"report": "Reviewed", "checks": missing, "findings": []}),
+        )
+        .unwrap();
+        assert!(result
+            .validate_task_with_obligations(&spec, true, &obligations)
+            .is_err());
+
+        let mut unknown = checks.clone();
+        unknown.insert("X9".into(), json!({"status": "ok", "note": "invented"}));
+        let result = task_tool_result(
+            "review",
+            &json!({"report": "Reviewed", "checks": unknown, "findings": []}),
+        )
+        .unwrap();
+        assert!(result
+            .validate_task_with_obligations(&spec, true, &obligations)
+            .is_err());
+
+        let mut empty_note = checks.clone();
+        empty_note["H002"] = json!({"status": "ok", "note": "", "evidence": "input-1"});
+        // The tool itself refuses an empty note; either refusal is a rejection.
+        assert!(task_tool_result(
+            "review",
+            &json!({"report": "Reviewed", "checks": empty_note, "findings": []}),
+        )
+        .is_err());
+
+        let mut no_citation = checks.clone();
+        no_citation["H003"] = json!({"status": "ok", "note": "looked clean"});
+        let result = task_tool_result(
+            "review",
+            &json!({"report": "Reviewed", "checks": no_citation, "findings": []}),
+        )
+        .unwrap();
+        assert!(result
+            .validate_task_with_obligations(&spec, true, &obligations)
+            .is_err());
+
+        let mut invalid_na = checks.clone();
+        invalid_na["H004"] =
+            json!({"status": "n/a", "note": "input-1 checked", "evidence": "input-1"});
+        let result = task_tool_result(
+            "review",
+            &json!({"report": "Reviewed", "checks": invalid_na, "findings": []}),
+        )
+        .unwrap();
+        assert!(result
+            .validate_task_with_obligations(&spec, true, &obligations)
+            .is_err());
+
+        let mut valid_na = checks.clone();
+        valid_na["H004"] = json!({"status": "n/a", "note": "input-1 diff shows no new code", "evidence": "input-1"});
+        let result = task_tool_result(
+            "review",
+            &json!({"report": "Reviewed", "checks": valid_na, "findings": []}),
+        )
+        .unwrap();
+        result
+            .validate_task_with_obligations(&spec, true, &obligations)
+            .unwrap();
+
+        let mut issue_no_finding = checks.clone();
+        issue_no_finding["H001"] =
+            json!({"status": "issue", "note": "input-1 diff src/lib.rs:2", "evidence": "input-1"});
+        let result = task_tool_result(
+            "review",
+            &json!({"report": "Reviewed", "checks": issue_no_finding, "findings": []}),
+        )
+        .unwrap();
+        assert!(result
+            .validate_task_with_obligations(&spec, true, &obligations)
+            .is_err());
+
+        let mut issue = checks.clone();
+        issue["H001"] =
+            json!({"status": "issue", "note": "input-1 diff src/lib.rs:2", "evidence": "input-1"});
+        let result = task_tool_result(
+            "review",
+            &json!({"report": "Reviewed", "checks": issue, "findings": [{"check": "H001", "severity": "high", "issue": "H001 unnecessary qualified import", "where": "src/lib.rs:2"}]}),
+        )
+        .unwrap();
+        result
+            .validate_task_with_obligations(&spec, true, &obligations)
+            .unwrap();
+        assert!(!matches!(result, TurnResult::Review { verdict, .. } if verdict.approved));
+
+        let mut blocked = checks.clone();
+        blocked["H002"] =
+            json!({"status": "blocked", "note": "input-1 diff unreadable", "evidence": "input-1"});
+        let result = task_tool_result(
+            "review",
+            &json!({"report": "Reviewed", "checks": blocked, "findings": []}),
+        )
+        .unwrap();
+        result
+            .validate_task_with_obligations(&spec, true, &obligations)
+            .unwrap();
+        assert!(!matches!(result, TurnResult::Review { verdict, .. } if verdict.approved));
+    }
+
+    #[test]
     fn an_answer_carries_the_comments_it_settled_and_a_plain_one_stays_text() {
         let plain = tool_result("finish_turn", &json!({"text": "Done"})).unwrap();
         assert_eq!(plain.encode().unwrap(), "Done");

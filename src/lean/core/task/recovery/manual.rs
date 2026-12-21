@@ -154,6 +154,15 @@ fn prepare_review(core: &Core, work: &mut RecoveryWork) -> Result<ManualReview> 
         &obligations,
         !work.spec.change_kind.has_delivery(),
     );
+    // Record the same scoped check rows (including H001–H004) as the
+    // normal review path, so manual feedback and TUI rows stay in sync.
+    crate::lean::core::task::execution::task_execution::review::record_checks(
+        core,
+        &work.req.conversation,
+        &work.task,
+        &work.spec,
+        &verdict,
+    )?;
     Ok(ManualReview {
         snapshot,
         base,

@@ -243,11 +243,32 @@ impl Core {
                             && crate::lean::progress::blocks(finding)
                             && finding["where"]
                                 .as_str()
-                                .is_some_and(|where_| !where_.trim().is_empty())
+                                .is_some_and(|where_| where_.contains(':') || where_.contains('/'))
+                            && finding["issue"]
+                                .as_str()
+                                .is_some_and(|issue| issue.contains(id))
                     }),
                     &format!(
-                        "checks.{id}: issue requires an H-linked blocking finding with file/location"
+                        "checks.{id}: issue requires a blocking finding naming {id} at a file:line/path"
                     ),
+                )?;
+            }
+            if status == "n/a" {
+                let lower = note.to_ascii_lowercase();
+                require(
+                    lower.contains("diff")
+                        && [
+                            "no new code",
+                            "no added",
+                            "no code",
+                            "no change",
+                            "empty diff",
+                            "nothing added",
+                            "no files changed",
+                        ]
+                        .iter()
+                        .any(|phrase| lower.contains(phrase)),
+                    &format!("checks.{id}: n/a needs diff proof that there is no new code"),
                 )?;
             }
             let evidence = check["evidence"]
