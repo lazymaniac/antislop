@@ -2214,9 +2214,9 @@ def cover(answer):
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
-    inputs = re.findall(r"read_turn_input with input=(input-\\d+)", prompt)
+    inputs = re.findall(r"task review hygiene [^\n]*read_turn_input with input=(input-\d+)", prompt)
     evidence = inputs[0] if inputs else ""
-    data["coverage"] = {i: ({"status": "ok", "note": f"inspected {evidence} diff {i} hello.txt:1", "evidence": evidence} if i.startswith("H") and evidence else {"status": "ok", "note": "checked", "evidence": evidence}) for i in ids}
+    data["coverage"] = {i: ({"status": "ok", "note": f"inspected {evidence} diff {i} hello.txt:1", "evidence": evidence} if i.startswith("H") and evidence else {"status": "ok", "note": "checked", "evidence": ""}) for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 if "independent plan reviewer" in prompt.lower() or "independent delivery auditor" in prompt:
     answer = "```verdict\n" + json.dumps({"approved": True, "findings": []}) + "\n```"

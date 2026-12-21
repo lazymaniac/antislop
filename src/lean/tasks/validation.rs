@@ -94,10 +94,6 @@ fn task_review_applies_inner(task: &TaskContract, role: &str, database_id: Optio
         && !worker::has_options_prerequisite(task)
 }
 
-/// Obligations for a task-review turn. Authored goal, criteria, and risks keep
-/// their existing order; applicable independent code reviews append exactly
-/// H001–H004. A legacy authored collision is an error instead of being renamed
-/// or silently overwritten in the verdict's coverage map.
 /// The four runtime-owned checks, with the same evidence rule used by the
 /// obligation and MCP-schema paths.
 pub fn hygiene_obligations() -> Vec<(String, String)> {
@@ -111,6 +107,10 @@ pub fn hygiene_obligations_text() -> String {
     obligations_text(&hygiene_obligations())
 }
 
+/// Obligations for a task-review turn. Authored goal, criteria, and risks keep
+/// their existing order; applicable independent code reviews append exactly
+/// H001–H004. A legacy authored collision is an error instead of being renamed
+/// or silently overwritten in the verdict's coverage map.
 pub fn task_review_obligations(task: &TaskContract, role: &str) -> Result<Vec<(String, String)>> {
     task_review_obligations_inner(task, role, None)
 }
