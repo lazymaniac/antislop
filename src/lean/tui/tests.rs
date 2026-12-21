@@ -3139,7 +3139,7 @@ fn ac_resp_app_draw_picker_visible_and_reversed_at_60x12() {
     let items = picker.items(&app.view);
     assert_eq!(
         items.len(),
-        7,
+        8,
         "The command palette includes project and session navigation"
     );
     picker.selected = items.len() - 1;
