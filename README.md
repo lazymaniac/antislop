@@ -191,6 +191,108 @@ the actions menu, edit fields, validate and apply without leaving your session.
 The rigor level and execution mode (concurrent, or one agent at a time for local
 model backends) are edited there too.
 
+### Reviewer risk catalog (`[review_risks]`)
+
+Every reviewer also checks a catalog of failure modes for the work kind it
+reviews — the "risks". The binary ships **92 checks** across the work kinds
+(implementation 14, security/performance 13, code quality 11, planning 10,
+architecture 9, delivery/options/research/testing 6 each, analysis 5,
+orchestration 3, writing 3; `ui_design` ships none). Each check is an `id`, a
+`problem` to rule out, and a `detect` instruction for how to check it. A
+project may override the catalog in its own `antislop.toml`; overrides change
+only reviewer obligations, never routing, profiles, or the shipped catalog.
+
+```toml
+# Disable the code_quality catalog only; every other kind keeps its
+# shipped checks. Uncomment to use.
+# [review_risks]
+# code_quality = []
+
+# Replace the implementation catalog with exactly these entries. Uncomment
+# to use; copy any shipped entries you want to keep (see below).
+# [[review_risks.implementation]]
+# id = "R900"
+# problem = "A new failure mode to rule out for implementation tasks."
+# detect = "How the reviewer should check for it."
+```
+
+The rules, exactly as the parser and reviewer enforce them:
+
+- **Omit a kind and it inherits.** A kind with no `[review_risks]` entry uses
+  the shipped checks for that kind, in shipped order.
+- **A present list replaces the whole kind.** Naming a kind — with
+  `[[review_risks.<kind>]]` entries or an inline `[review_risks]` array —
+  replaces that kind's entire shipped list with exactly what you wrote, in
+  the order you wrote it. Other kinds are untouched. To keep a shipped check,
+  copy its `id`, `problem` and `detect` into your replacement list; editing
+  a shipped entry's text is fine, and dropping an entry removes it. The
+  shipped catalog is never copied into your file automatically.
+- **Explicit empty disables only that kind.** `code_quality = []` (or any
+  other kind) gives that kind no catalog risks. The task's goal and
+  acceptance criteria are still mandatory reviewer obligations, and every
+  other kind still inherits.
+- **IDs are `R` plus digits, unique in the effective catalog.** An `id` is
+  an uppercase `R` followed by one or more ASCII digits (for example
+  `R900`); `problem` and `detect` must be non-blank and contain no control
+  characters, and an entry has exactly those three fields. Every effective
+  ID — shipped, inherited, or custom — must be unique across all kinds, so
+  a replacement list cannot repeat an ID or borrow one used elsewhere.
+  Built-in IDs keep their original domain permanently: `R086` belongs to
+  `analysis`, so it cannot be reused under another kind, even if `analysis`
+  is disabled or replaced. New IDs (not shipped) may be used in any kind,
+  subject to the same uniqueness rule.
+- **Ordinary filtering.** Selected risks become obligations after the
+  task's `goal` and acceptance criteria, which reviewers must always
+  account for. A reviewer verdict counts only when every obligation is
+  accounted for, so disabling a catalog never waives the goal or criteria.
+- **The light `small-change` code-quality gate is special.** A light
+  gate checks formatting, compilation and lints without refactoring, and
+  only four shipped static-analysis IDs survive there: `R181`, `R183`,
+  `R184`, `R186`. Edits to those entries (in `code_quality`) and removals
+  of them are honored in the light gate; new or custom IDs are ordinary
+  risks only and never appear in the light gate.
+
+Editing and loading:
+
+- Edit `antislop.toml` by hand, or use the TUI configuration editor. The
+  editor edits providers, profiles, routing and policy as fields and
+  preserves any `[review_risks]` section verbatim on save — edit the
+  catalog as TOML, not through the field editor. The editor validates the
+  whole file (including your catalog) before applying.
+- Hand-editing the file does not reload a running daemon: running work
+  keeps the configuration it started with, and the new file applies once
+  the daemon is reopened after work finishes. Applying from the TUI
+  editor (`SetConfig`) validates and replaces the running daemon's
+  configuration live, but already-pinned generations keep their selection
+  (below).
+- A malformed catalog is rejected with an actionable error naming the
+  location (for example `review_risks.analysis[0].id`), the reason, and a
+  fix; offending values are not echoed. A rejected `SetConfig` leaves
+  both the file and the running configuration unchanged. `antislop doctor`
+  validates the file the same way.
+
+Pinning, per project, per input generation:
+
+- Overrides are per project: each project's daemon loads that project's
+  `antislop.toml`, and one project's overrides never affect another's or
+  the shipped defaults. `antislop init` writes a configuration with no
+  `[review_risks]`, so every kind inherits the shipped catalog.
+- When the first reviewer for a task's current input generation registers,
+  the effective selection is pinned durably before the reviewer launches.
+  Repeated reviews, manual-snapshot reviews, retries and restarts in the
+  same generation reuse that pinned list, even if the file changes.
+  A fresh input generation (for example after a plan revision changes the
+  contract or a dependency) adopts the then-current configuration on its
+  first review.
+- An independently requested review (the user-requested code review of a
+  task) is not generation-pinned: it captures the current configuration's
+  effective selection when the request is prepared and records it with
+  the completed review, so later edits do not change that request.
+- Old evidence keeps its original meaning: pinned selections are stored
+  with the task generation, and generations reviewed before pinning
+  existed are interpreted from the shipped defaults, not from the current
+  file.
+
 The command palette offers supervised, autonomous and automatic approvals.
 Autonomous mode delegates CLI decisions to the orchestrator during concurrent
 execution. Automatic mode selects recognized one-time permissions directly,
