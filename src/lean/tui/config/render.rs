@@ -151,15 +151,12 @@ impl ConfigEditor {
             ),
         );
 
-        let active = self
-            .fields
-            .get(self.selected)
-            .map(|field| field.path[0].clone());
+        let active = self.active_card();
         let section_rows: Vec<Line<'static>> = panel
             .sections
             .iter()
             .map(|section| {
-                let selected = active.as_deref() == Some(section.key.as_str());
+                let selected = active.as_str() == section.key.as_str();
                 let style = if selected {
                     theme.selected()
                 } else {
@@ -176,10 +173,7 @@ impl ConfigEditor {
             .collect();
         frame.render_widget(Paragraph::new(section_rows), left);
 
-        let active_section = active
-            .as_deref()
-            .and_then(|name| panel.section(name))
-            .or_else(|| panel.sections.first());
+        let active_section = panel.section(&active).or_else(|| panel.sections.first());
         let rows = active_section
             .map(|section| self.section_rows(section, theme, usize::from(right.width)))
             .unwrap_or_default();
@@ -248,13 +242,32 @@ impl ConfigEditor {
                 theme.dim(),
             )),
         ];
+        for (path, error) in &self.section_errors {
+            if path.first().map(String::as_str) == Some(section.key.as_str()) {
+                rows.push(RenderRow::text(Line::styled(
+                    fit(theme, &format!("{}: {error}", path.join(".")), width),
+                    theme.error(),
+                )));
+            }
+        }
+        let add_action = match section.key.as_str() {
+            "providers" => "Ctrl+N: Add provider",
+            "profiles" => "Ctrl+N: Add profile",
+            "routing" => "Ctrl+N: Add route",
+            _ => "Ctrl+N: Add profile (global action)",
+        };
+        let card_selected = self.selected_section.as_deref() == Some(section.key.as_str());
+        rows.push(RenderRow::text(Line::styled(
+            fit(theme, add_action, width),
+            if card_selected {
+                theme.selected()
+            } else {
+                theme.dim()
+            },
+        )));
         if section.empty {
             rows.push(RenderRow::text(Line::styled(
-                fit(
-                    theme,
-                    "No entries in this card. Ctrl+N can add one when supported.",
-                    width,
-                ),
+                fit(theme, "No entries in this card.", width),
                 theme.dim(),
             )));
             return rows;
@@ -486,8 +499,10 @@ impl ConfigEditor {
     }
 
     fn draw_compact(&self, frame: &mut Frame, area: Rect, theme: &Theme, panel: &Panel<'_>) {
-        let Some(field) = self.fields.get(self.selected) else {
-            return;
+        let field = if self.selected_section.is_none() {
+            self.fields.get(self.selected)
+        } else {
+            None
         };
         let title = format!("Config ({}): {}", panel.origin.label(), self.path);
         frame.render_widget(
@@ -498,6 +513,7 @@ impl ConfigEditor {
             Rect::new(area.x, area.y, area.width, 1),
         );
         if area.height > 1
+            && let Some(field) = field
             && let Some(descriptor) = panel
                 .fields()
                 .find(|descriptor| descriptor.field.path == field.path)
@@ -510,10 +526,26 @@ impl ConfigEditor {
             if let Some(cursor) = row.cursor {
                 frame.set_cursor_position((area.x.saturating_add(cursor.column), area.y + 1));
             }
+        } else if area.height > 1 {
+            let section = self.active_card();
+            let label = panel
+                .section(&section)
+                .map(|section| section.label.clone())
+                .unwrap_or(section);
+            frame.render_widget(
+                Paragraph::new(Line::styled(
+                    fit(theme, &label, usize::from(area.width)),
+                    theme.selected(),
+                )),
+                Rect::new(area.x, area.y + 1, area.width, 1),
+            );
         }
         if area.height > 3 {
             let status = self.status_line();
-            let error = field.error.as_deref().unwrap_or(&status);
+            // `status_line` applies the same conflict/rendering/error
+            // precedence as the full panel. The selected field row still
+            // renders its own diagnostic independently.
+            let error = status.as_str();
             frame.render_widget(
                 Paragraph::new(Line::styled(
                     fit(theme, error, usize::from(area.width)),
@@ -531,13 +563,57 @@ impl ConfigEditor {
     }
 
     fn status_line(&self) -> String {
-        let mut line = if self.adding.is_some() {
-            self.status.clone()
-        } else {
+        let rendering_error = self.status.contains("Render error:");
+        let field_error = if self.selected_section.is_none() {
             self.fields
                 .get(self.selected)
                 .and_then(|field| field.error.clone())
-                .unwrap_or_else(|| self.status.clone())
+        } else {
+            None
+        };
+        let discovery_note = self
+            .discovery
+            .as_ref()
+            .and_then(|state| state.status.as_deref());
+        let advisory_status = self.status == "Unsaved changes"
+            || self.status == "Discovering models..."
+            || discovery_note.is_some_and(|note| !note.is_empty() && self.status.contains(note));
+        let mut line = if rendering_error && !self.status.is_empty() {
+            // A recovered backend error is an actionable frontend diagnostic,
+            // not an advisory note which a stale field error may hide.
+            self.status.clone()
+        } else if self.conflict {
+            // Conflict recovery is more urgent than a stale selected-field
+            // diagnostic; the inline field error remains visible separately.
+            conflict_status(self)
+        } else if self.adding.is_some() {
+            self.status.clone()
+        } else if self.selected_section.is_some() {
+            let section = self.active_card();
+            let section_error = self
+                .section_errors
+                .iter()
+                .find(|(path, _)| path.first().map(String::as_str) == Some(section.as_str()))
+                .map(|(_, error)| error.clone());
+            if self.status.is_empty() || advisory_status {
+                // Structural validation belongs on the card while the draft is
+                // merely unsaved. A real request/backend error is more
+                // actionable and must not be hidden by that stale card issue;
+                // section_rows still renders the structural diagnostic itself.
+                section_error.unwrap_or_else(|| self.status.clone())
+            } else {
+                self.status.clone()
+            }
+        } else if let Some(error) = field_error {
+            if self.status.is_empty() || advisory_status {
+                error
+            } else {
+                // Real statuses (including an unlabelled raw backend error)
+                // must not be hidden by a stale selected-field diagnostic.
+                self.status.clone()
+            }
+        } else {
+            self.status.clone()
         };
         // A Gemini entry has no native effort control; the hint is advisory
         // only and never couples the value to saving.

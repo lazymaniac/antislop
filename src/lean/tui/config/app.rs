@@ -49,9 +49,8 @@ impl App {
             return;
         };
         let Some(toml) = editor.source() else {
-            if let Some(index) = editor.fields.iter().position(|field| field.error.is_some()) {
-                editor.selected = index;
-            }
+            // `source` records structured issues and focuses the first one,
+            // including section-level issues which have no leaf of their own.
             return;
         };
         editor.pending = true;
@@ -108,13 +107,20 @@ fn config_reply(
     expected: Option<(String, String)>,
 ) -> Result<serde_json::Value, String> {
     if let Some((source, path)) = expected {
-        let current = config::ConfigEditor::from_reply(
-            client
-                .call(&Request::Control(
-                    crate::lean::daemon::ControlRequest::GetConfig,
-                ))
-                .map_err(|error| error.to_string())?,
-        )?;
+        let current_reply = client
+            .call(&Request::Control(
+                crate::lean::daemon::ControlRequest::GetConfig,
+            ))
+            .map_err(|error| error.to_string())?;
+        let current = config::ConfigEditor::from_reply(current_reply).map_err(|error| {
+            // A response which cannot be parsed or semantically validated
+            // cannot prove that the file is unchanged. Latch the same
+            // external-edit guard as a source mismatch, while retaining the
+            // raw parser/validator reason for the user.
+            format!(
+                "Configuration changed externally: preflight GetConfig reply could not be validated; draft preserved: {error}"
+            )
+        })?;
         if current.base_source != source || current.path != path {
             return Err("Configuration changed externally. Reopen it (F8) or use Ctrl+R to reload; draft preserved.".into());
         }

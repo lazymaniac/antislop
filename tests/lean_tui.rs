@@ -6168,6 +6168,15 @@ fn configuration_save_shortcut_keeps_draft_after_transport_failure() {
         )
         .unwrap(),
     );
+    let editor = app.config_editor.as_mut().unwrap();
+    let index = editor
+        .fields
+        .iter()
+        .position(|field| field.path == ["policy", "local_commits"])
+        .unwrap();
+    editor.fields[index].input = InputBuffer::with_text("false");
+    let before = editor.inputs();
+    let base = editor.base_source.clone();
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     assert!(app.config_editor.as_ref().unwrap().pending);
     let update = updates.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -6179,11 +6188,21 @@ fn configuration_save_shortcut_keeps_draft_after_transport_failure() {
             ..
         }
     ));
+    let expected_error = match &update {
+        Update::Config {
+            reply: Err(error), ..
+        } => error.clone(),
+        _ => unreachable!(),
+    };
     app.apply_update(update);
     let editor = app.config_editor.as_mut().unwrap();
     assert!(!editor.pending);
-    assert!(!editor.status.is_empty());
+    assert!(editor.status.contains(&expected_error));
+    assert_eq!(editor.inputs(), before);
+    assert_eq!(editor.base_source, base);
+    assert!(updates.try_recv().is_err(), "no automatic retry is allowed");
     assert!(editor.source().is_some());
+    assert!(editor.status.contains(&expected_error));
 }
 
 #[test]
@@ -7033,6 +7052,680 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         assert!(turns[1].contains("after-save"));
         assert!(turns[1].contains("model_reasoning_effort=\"low\""));
     }
+    #[test]
+    fn multiple_invalid_fields_block_the_write_and_preserve_every_draft_value() {
+        let dir = test_tempdir();
+        let socket = test_socket(dir.path());
+        let listener = UnixListener::bind(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (request_tx, request_rx) = mpsc::channel();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server_stop = stop.clone();
+        let server_path = "antislop.toml".to_owned();
+        let server = thread::spawn(move || {
+            while !server_stop.load(std::sync::atomic::Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut line = String::new();
+                        BufReader::new(stream.try_clone().unwrap())
+                            .read_line(&mut line)
+                            .unwrap();
+                        let request: Value =
+                            serde_json::from_str::<Value>(&line).unwrap()["request"].clone();
+                        let _ = request_tx.send(request.clone());
+                        let toml = if request["op"] == "get_config" {
+                            SOURCE.to_owned()
+                        } else {
+                            request["toml"].as_str().unwrap().to_owned()
+                        };
+                        let response = json!({
+                            "data": {"toml": toml, "path": server_path, "status": "applied", "warnings": []},
+                            "error": null
+                        });
+                        writeln!(stream, "{response}").unwrap();
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("mock daemon accept failed: {error}"),
+                }
+            }
+        });
+        let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
+        app.config_editor = Some(ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap());
+        let editor = app.config_editor.as_mut().unwrap();
+        let boolean = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "single_agent"])
+            .unwrap();
+        let args = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["providers", "codex", "args"])
+            .unwrap();
+        let route = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["routing", "orchestration", "executor"])
+            .unwrap();
+        edit(editor, boolean, "not-a-boolean", false);
+        edit(editor, args, "[\"unterminated", false);
+        edit(editor, route, "ghost", false);
+        let before = editor.inputs();
+        let base = editor.base_source.clone();
+
+        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        assert!(
+            request_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "invalid Ctrl+S must not issue GetConfig or SetConfig"
+        );
+        let editor = app.config_editor.as_ref().unwrap();
+        assert_eq!(editor.inputs(), before);
+        assert_eq!(editor.base_source, base);
+        assert!(editor.fields[boolean].error.is_some());
+        assert!(editor.fields[args].error.is_some());
+        assert!(editor.fields[route].error.is_some());
+        assert_eq!(editor.selected, boolean, "the first issue must be focused");
+        // Repair all three leaves to valid, still-dirty values. The normal
+        // preflight and atomic save then complete against the mock daemon.
+        let editor = app.config_editor.as_mut().unwrap();
+        edit(editor, boolean, "true", false);
+        edit(editor, args, "[\"--repaired\"]", false);
+        edit(editor, route, "agent", false);
+        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        assert_eq!(
+            request_rx.recv_timeout(Duration::from_secs(3)).unwrap()["op"],
+            "get_config"
+        );
+        let set = request_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(set["op"], "set_config");
+        assert!(set["toml"].as_str().unwrap().contains("--repaired"));
+        app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+        assert_eq!(
+            app.config_editor.as_ref().unwrap().status,
+            "Saved and applied live."
+        );
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn profile_add_requires_provider_preserves_draft() {
+        let dir = test_tempdir();
+        let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
+        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+        editor.fields.retain(|field| field.path[0] != "providers");
+        editor.selected = editor
+            .fields
+            .iter()
+            .position(|field| field.path[0] == "profiles")
+            .unwrap();
+        let before = editor.inputs();
+        let base = editor.base_source.clone();
+        app.config_editor = Some(editor);
+        app.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert_eq!(
+            app.config_editor.as_ref().unwrap().status,
+            "Cannot add a profile: no provider is configured."
+        );
+        assert_eq!(app.config_editor.as_ref().unwrap().inputs(), before);
+        assert_eq!(app.config_editor.as_ref().unwrap().base_source, base);
+        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        assert!(
+            updates.try_recv().is_err(),
+            "the guarded draft must not write"
+        );
+        assert_eq!(app.config_editor.as_ref().unwrap().inputs(), before);
+        assert_eq!(app.config_editor.as_ref().unwrap().base_source, base);
+    }
+
+    #[test]
+    fn route_add_requires_profile_preserves_draft() {
+        let dir = test_tempdir();
+        let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
+        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+        editor.fields.retain(|field| field.path[0] != "profiles");
+        editor.selected = editor
+            .fields
+            .iter()
+            .position(|field| field.path[0] == "routing")
+            .unwrap();
+        let before = editor.inputs();
+        let base = editor.base_source.clone();
+        app.config_editor = Some(editor);
+        app.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert_eq!(
+            app.config_editor.as_ref().unwrap().status,
+            "Cannot add a route: no profile is configured."
+        );
+        assert_eq!(app.config_editor.as_ref().unwrap().inputs(), before);
+        assert_eq!(app.config_editor.as_ref().unwrap().base_source, base);
+        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        assert!(
+            updates.try_recv().is_err(),
+            "the guarded draft must not write"
+        );
+        assert_eq!(app.config_editor.as_ref().unwrap().inputs(), before);
+        assert_eq!(app.config_editor.as_ref().unwrap().base_source, base);
+    }
+
+    #[test]
+    fn empty_structural_cards_can_be_navigated_and_repopulated() {
+        // Providers: deleting the last entry leaves a card which Ctrl+N can
+        // reopen, rather than leaving an unreachable empty field list.
+        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+        while editor
+            .fields
+            .iter()
+            .any(|field| field.path[0] == "providers")
+        {
+            editor.selected = editor
+                .fields
+                .iter()
+                .position(|field| field.path[0] == "providers")
+                .unwrap();
+            editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        }
+        editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert!(
+            editor.status.starts_with("Add providers:"),
+            "{}",
+            editor.status
+        );
+        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(
+            editor
+                .fields
+                .iter()
+                .any(|field| field.path[0] == "providers")
+        );
+
+        // Profiles: the same empty-card recovery path adds a usable profile
+        // when a provider is still available.
+        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+        while editor
+            .fields
+            .iter()
+            .any(|field| field.path[0] == "profiles")
+        {
+            editor.selected = editor
+                .fields
+                .iter()
+                .position(|field| field.path[0] == "profiles")
+                .unwrap();
+            editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        }
+        editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert!(
+            editor
+                .fields
+                .iter()
+                .any(|field| field.path[0] == "profiles")
+        );
+        assert!(
+            editor
+                .fields
+                .iter()
+                .any(|field| { field.path[0] == "profiles" && field.path[1] == "new-profile-1" })
+        );
+
+        // Routing: all missing work-kind choices remain available from the
+        // empty card, including the baseline orchestration route.
+        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+        while editor.fields.iter().any(|field| field.path[0] == "routing") {
+            editor.selected = editor
+                .fields
+                .iter()
+                .position(|field| field.path[0] == "routing")
+                .unwrap();
+            editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        }
+        editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert!(
+            editor.status.starts_with("Add routing:"),
+            "{}",
+            editor.status
+        );
+        editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(
+            editor
+                .fields
+                .iter()
+                .any(|field| { field.path[0] == "routing" && field.path[1] == "orchestration" })
+        );
+    }
+
+    #[test]
+    fn escape_while_pending_preserves_draft_through_reload_reply() {
+        let dir = test_tempdir();
+        let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
+        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+        let index = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "local_commits"])
+            .unwrap();
+        edit(&mut editor, index, "false", false);
+        editor.pending = true;
+        editor.reload_requested = true;
+        let before = editor.inputs();
+        let base = editor.base_source.clone();
+        app.config_editor = Some(editor);
+
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.config_editor.as_ref().unwrap().visible);
+        let fresh_source = SOURCE.to_owned();
+        let project = app.client.state_dir().to_string_lossy().into_owned();
+        app.apply_update(Update::Config {
+            project,
+            save: false,
+            reply: Ok(json!({"toml": fresh_source, "path": "antislop.toml"})),
+        });
+        let editor = app.config_editor.as_ref().unwrap();
+        assert!(!editor.pending);
+        assert!(!editor.visible);
+        assert_eq!(editor.inputs(), before);
+        assert_eq!(editor.base_source, base);
+        assert!(editor.is_dirty());
+        let editor = app.config_editor.as_mut().unwrap();
+        assert!(
+            editor.source().is_some(),
+            "the retained draft remains saveable"
+        );
+    }
+
+    #[test]
+    fn malformed_save_reply_preserves_dirty_draft_and_raw_error() {
+        let dir = test_tempdir();
+        let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
+        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+        let index = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "local_commits"])
+            .unwrap();
+        edit(&mut editor, index, "false", false);
+        editor.pending = true;
+        let before = editor.inputs();
+        let base = editor.base_source.clone();
+        app.config_editor = Some(editor);
+        let project = app.client.state_dir().to_string_lossy().into_owned();
+        app.apply_update(Update::Config {
+            project,
+            save: true,
+            reply: Ok(json!({})),
+        });
+        let editor = app.config_editor.as_ref().unwrap();
+        assert!(!editor.pending);
+        assert_eq!(editor.inputs(), before);
+        assert_eq!(editor.base_source, base);
+        assert!(
+            editor.status.contains("Invalid configuration reply"),
+            "{}",
+            editor.status
+        );
+        assert!(updates.try_recv().is_err(), "no automatic retry is allowed");
+        let editor = app.config_editor.as_mut().unwrap();
+        assert!(editor.source().is_some());
+        assert!(editor.status.contains("Invalid configuration reply"));
+    }
+
+    #[test]
+    fn unsuccessful_set_config_replies_preserve_dirty_draft() {
+        for (status, detail, expected) in [
+            (None, Some("raw missing status detail"), "missing"),
+            (
+                Some(json!("failed")),
+                Some("daemon rejected write"),
+                "failed",
+            ),
+            (
+                Some(json!(null)),
+                Some("raw daemon rejection detail"),
+                "null",
+            ),
+            (Some(json!("")), Some("raw empty status detail"), "empty"),
+            (
+                Some(json!("mystery")),
+                Some("raw unknown status detail"),
+                "mystery",
+            ),
+            (
+                Some(json!(7)),
+                Some("raw non-string status detail"),
+                "non-string",
+            ),
+        ] {
+            let dir = test_tempdir();
+            let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
+            let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+            let index = editor
+                .fields
+                .iter()
+                .position(|field| field.path == ["policy", "local_commits"])
+                .unwrap();
+            edit(&mut editor, index, "false", false);
+            let saved = editor.source().unwrap();
+            let before = editor.inputs();
+            let base = editor.base_source.clone();
+            let path = editor.path.clone();
+            app.config_editor = Some(editor);
+            let project = app.client.state_dir().to_string_lossy().into_owned();
+            let mut reply = json!({
+                "toml": saved.clone(),
+                "path": path.clone(),
+                "warnings": []
+            });
+            if let Some(status) = status {
+                reply["status"] = status;
+            }
+            if let Some(detail) = detail {
+                reply["error"] = json!(detail);
+            }
+            app.apply_update(Update::Config {
+                project,
+                save: true,
+                reply: Ok(reply),
+            });
+            let editor = app.config_editor.as_ref().unwrap();
+            assert!(!editor.pending);
+            assert_eq!(editor.inputs(), before);
+            assert_eq!(editor.base_source, base);
+            assert!(editor.is_dirty());
+            assert!(
+                editor.status.contains("Invalid configuration reply"),
+                "{}",
+                editor.status
+            );
+            assert!(
+                editor.status.contains(expected),
+                "expected {expected:?} in {:?}",
+                editor.status
+            );
+            if let Some(detail) = detail {
+                assert!(
+                    editor.status.contains(detail),
+                    "raw reason missing from {:?}",
+                    editor.status
+                );
+            }
+            assert!(updates.try_recv().is_err(), "no automatic retry is allowed");
+        }
+    }
+
+    #[test]
+    fn malformed_successful_set_config_replies_preserve_dirty_draft() {
+        for (mismatched, warnings) in [(true, json!([])), (false, json!("not-an-array"))] {
+            let dir = test_tempdir();
+            let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
+            let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+            let index = editor
+                .fields
+                .iter()
+                .position(|field| field.path == ["policy", "local_commits"])
+                .unwrap();
+            edit(&mut editor, index, "false", false);
+            let saved = editor.source().unwrap();
+            let before = editor.inputs();
+            let base = editor.base_source.clone();
+            editor.pending = true;
+            app.config_editor = Some(editor);
+            let reply_toml = if mismatched {
+                SOURCE
+                    .replace("local_commits = true", "local_commits = false")
+                    .replace("single_agent = false", "single_agent = true")
+            } else {
+                saved
+            };
+            let project = app.client.state_dir().to_string_lossy().into_owned();
+            app.apply_update(Update::Config {
+                project,
+                save: true,
+                reply: Ok(json!({
+                    "toml": reply_toml,
+                    "path": "antislop.toml",
+                    "status": if mismatched { "applied" } else { "applied_with_warnings" },
+                    "warnings": warnings,
+                })),
+            });
+            let editor = app.config_editor.as_ref().unwrap();
+            assert!(!editor.pending);
+            assert_eq!(editor.inputs(), before);
+            assert_eq!(editor.base_source, base);
+            assert!(editor.is_dirty());
+            assert!(
+                editor.status.contains("Invalid configuration reply"),
+                "{}",
+                editor.status
+            );
+            assert!(updates.try_recv().is_err(), "no automatic retry is allowed");
+        }
+    }
+
+    #[test]
+    fn failed_get_config_reply_preserves_draft_and_raw_error() {
+        let dir = test_tempdir();
+        let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
+        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+        let index = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "local_commits"])
+            .unwrap();
+        edit(&mut editor, index, "false", false);
+        let before = editor.inputs();
+        let base = editor.base_source.clone();
+        app.config_editor = Some(editor);
+        let project = app.client.state_dir().to_string_lossy().into_owned();
+        app.apply_update(Update::Config {
+            project,
+            save: false,
+            reply: Ok(json!({
+                "toml": SOURCE.replace("local_commits = true", "local_commits = false"),
+                "path": "antislop.toml",
+                "status": "failed",
+                "error": "daemon rejected config read",
+            })),
+        });
+        let editor = app.config_editor.as_ref().unwrap();
+        assert_eq!(editor.inputs(), before);
+        assert_eq!(editor.base_source, base);
+        assert!(editor.status.contains("daemon rejected config read"));
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("daemon rejected config read"))
+        );
+        assert!(updates.try_recv().is_err(), "no automatic retry is allowed");
+    }
+
+    #[test]
+    fn malformed_get_config_replies_preserve_reload_drafts() {
+        for extra in [
+            json!({"error": "daemon rejected config read"}),
+            json!({"status": "applied_with_warnings", "warnings": []}),
+        ] {
+            let dir = test_tempdir();
+            let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
+            let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+            let index = editor
+                .fields
+                .iter()
+                .position(|field| field.path == ["policy", "local_commits"])
+                .unwrap();
+            edit(&mut editor, index, "false", false);
+            editor.pending = true;
+            editor.reload_requested = true;
+            let before = editor.inputs();
+            let base = editor.base_source.clone();
+            app.config_editor = Some(editor);
+            let mut reply = json!({"toml": SOURCE, "path": "antislop.toml"});
+            for (key, value) in extra.as_object().unwrap() {
+                reply[key] = value.clone();
+            }
+            app.apply_update(Update::Config {
+                project: app.client.state_dir().to_string_lossy().into_owned(),
+                save: false,
+                reply: Ok(reply),
+            });
+            let editor = app.config_editor.as_ref().unwrap();
+            assert!(!editor.pending);
+            assert_eq!(editor.inputs(), before);
+            assert_eq!(editor.base_source, base);
+            assert!(editor.is_dirty());
+            assert!(
+                editor.status.contains("Invalid configuration reply"),
+                "{}",
+                editor.status
+            );
+            assert!(updates.try_recv().is_err(), "no automatic retry is allowed");
+        }
+    }
+
+    #[test]
+    fn failed_reload_error_is_visible_on_empty_structural_card() {
+        let (mut app, _updates) = App::test_app_with_client(Client::at(Path::new("/dev/null")));
+        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+        while editor
+            .fields
+            .iter()
+            .any(|field| field.path.first().map(String::as_str) == Some("providers"))
+        {
+            editor.selected = editor
+                .fields
+                .iter()
+                .position(|field| field.path.first().map(String::as_str) == Some("providers"))
+                .unwrap();
+            editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        }
+        assert!(editor.source().is_none());
+        editor.pending = true;
+        editor.reload_requested = true;
+        app.config_editor = Some(editor);
+        app.apply_update(Update::Config {
+            project: app.client.state_dir().to_string_lossy().into_owned(),
+            save: false,
+            reply: Err("reload exploded: raw actionable reason".into()),
+        });
+        let mut terminal = Terminal::new(TestBackend::new(160, 40)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains("reload exploded"), "{text}");
+        assert!(text.contains("providers is empty"), "{text}");
+    }
+
+    #[test]
+    fn malformed_preflight_get_config_latches_conflict() {
+        let dir = test_tempdir();
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let listener = UnixListener::bind(antislop::lean::daemon::socket(&state)).unwrap();
+        let path = dir
+            .path()
+            .join("antislop.toml")
+            .to_string_lossy()
+            .into_owned();
+        let response_path = path.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let request: Value = serde_json::from_str::<Value>(&line).unwrap()["request"].clone();
+            assert_eq!(request["op"], "get_config");
+            writeln!(
+                stream,
+                "{}",
+                json!({"data":{"toml":"broken = [","path":response_path},"error":null})
+            )
+            .unwrap();
+        });
+        let (mut app, updates) = App::test_app_with_client(Client::at(&state));
+        let mut editor = ConfigEditor::new(SOURCE, path).unwrap();
+        let index = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "local_commits"])
+            .unwrap();
+        edit(&mut editor, index, "false", false);
+        let before = editor.inputs();
+        let base = editor.base_source.clone();
+        app.config_editor = Some(editor);
+        app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        app.apply_update(updates.recv_timeout(Duration::from_secs(5)).unwrap());
+        server.join().unwrap();
+        let editor = app.config_editor.as_ref().unwrap();
+        assert!(editor.conflict);
+        assert_eq!(editor.inputs(), before);
+        assert_eq!(editor.base_source, base);
+        assert!(editor.status.contains("invalid TOML"), "{}", editor.status);
+        assert!(
+            editor.status.contains("draft preserved"),
+            "{}",
+            editor.status
+        );
+        assert!(updates.try_recv().is_err(), "no automatic retry is allowed");
+    }
+
+    #[test]
+    fn preflight_conflict_latches_and_survives_later_edits() {
+        let dir = test_tempdir();
+        let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
+        let mut editor = ConfigEditor::new(SOURCE, "antislop.toml".into()).unwrap();
+        let local = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "local_commits"])
+            .unwrap();
+        edit(&mut editor, local, "false", false);
+        let single = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "single_agent"])
+            .unwrap();
+        let base = editor.base_source.clone();
+        app.config_editor = Some(editor);
+        let raw = "Configuration changed externally. Reopen it (F8) or use Ctrl+R to reload; draft preserved.";
+        let project = app.client.state_dir().to_string_lossy().into_owned();
+        app.apply_update(Update::Config {
+            project,
+            save: true,
+            reply: Err(raw.into()),
+        });
+        assert!(app.config_editor.as_ref().unwrap().conflict);
+        edit(app.config_editor.as_mut().unwrap(), single, "true", false);
+        let after_edit = app.config_editor.as_ref().unwrap().inputs();
+        let editor = app.config_editor.as_mut().unwrap();
+        assert!(editor.source().is_none());
+        let editor = app.config_editor.as_ref().unwrap();
+        assert!(editor.conflict);
+        assert_eq!(editor.inputs(), after_edit);
+        assert_eq!(editor.base_source, base);
+        assert!(editor.status.contains(raw));
+        assert!(editor.status.contains("Ctrl+R"));
+
+        // A failed explicit reload adds its own raw diagnostic without
+        // hiding the earlier conflict or replacing the retained draft.
+        app.apply_update(Update::Config {
+            project: app.client.state_dir().to_string_lossy().into_owned(),
+            save: false,
+            reply: Err("reload exploded".into()),
+        });
+        let editor = app.config_editor.as_ref().unwrap();
+        assert_eq!(editor.inputs(), after_edit);
+        assert_eq!(editor.base_source, base);
+        assert!(editor.status.contains(raw));
+        assert!(editor.status.contains("reload exploded"));
+    }
+
     #[test]
     fn semantic_failures_match_the_authoritative_config_validator() {
         for (path, input, replacement) in [

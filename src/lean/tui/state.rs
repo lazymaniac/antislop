@@ -55,6 +55,9 @@ pub struct App {
     /// until the next key.
     pub found: Option<usize>,
     pub notice: Option<String>,
+    /// A terminal draw failure is retained until a later frame can render it.
+    /// It is separate from drafts so recovering a frame cannot replace them.
+    pub(super) rendering_error: Option<String>,
     pub updates: UpdateSender,
     pub(super) result_fetch: app::requests::ResultFetchCoordinator,
     /// Frontend screen, workbench target, focus and per-target presentation.
@@ -235,6 +238,7 @@ macro_rules! initial_app {
             scroll: 0,
             found: None,
             notice: None,
+            rendering_error: None,
             updates: $updates,
             result_fetch: app::requests::ResultFetchCoordinator::new(),
             navigation: NavigationState {

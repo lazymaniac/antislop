@@ -322,7 +322,7 @@ impl ConfigEditor {
         self.panel()
     }
 
-    /// Stable field indices in rendered card order.  This is presentation
+    /// Stable field indices in rendered card order. This is presentation
     /// metadata only; `fields` remains the authoritative draft collection.
     pub(super) fn presentation_field_indices(&self) -> Vec<usize> {
         let panel = self.panel_with_locations(None, None);

@@ -76,8 +76,33 @@ impl App {
             self.config_drafts.get_mut(project)
         };
         if let Some(editor) = editor {
+            let preserve = editor.preserve_on_reply;
+            let external_conflict = reply
+                .as_ref()
+                .err()
+                .is_some_and(|error| is_external_config_error(error));
             editor.pending = false;
-            editor.status = save_config(editor, reply);
+            let status = save_config(editor, reply);
+            if preserve {
+                // The request is finished even when Escape hid the panel. Do
+                // not let a later ordinary refresh mistake this for a new
+                // reload request; the fields themselves were never replaced.
+                editor.preserve_on_reply = false;
+                editor.reload_requested = false;
+            }
+            if external_conflict {
+                // A preflight/revision conflict is a latched save guard, not
+                // merely a transient status. Keep the raw reason in the
+                // latched status so later edits cannot erase recovery instructions.
+                latch_conflict(editor, status.clone());
+            } else {
+                editor.status = status.clone();
+            }
+            if status != "Saved and applied live."
+                && !status.starts_with("Applied live with warnings:")
+            {
+                self.notice = Some(status);
+            }
         }
     }
 
@@ -124,7 +149,8 @@ impl App {
         if let Some(editor) = editor {
             editor.pending = false;
             editor.reload_requested = false;
-            editor.status = error.clone();
+            editor.preserve_on_reply = false;
+            record_config_request_error(editor, error.clone());
         }
         self.notice = Some(error);
     }
@@ -244,6 +270,42 @@ impl App {
     }
 }
 
+const CONFLICT_PREFIX: &str = "Conflict: ";
+
+fn latch_conflict(editor: &mut config::ConfigEditor, error: String) {
+    editor.conflict = true;
+    let existing = editor.status.clone();
+    let mut status = if existing.starts_with(CONFLICT_PREFIX) {
+        existing
+    } else if existing.is_empty() {
+        format!("{CONFLICT_PREFIX}{error}")
+    } else {
+        format!("{CONFLICT_PREFIX}{existing}")
+    };
+    if !status.contains(&error) {
+        status.push_str(&format!(" | {error}"));
+    }
+    editor.status = status;
+    // `source` takes its conflict branch and composes the same recovery
+    // surface used by the renderer without changing any draft field.
+    let _ = editor.source();
+}
+
+fn record_config_request_error(editor: &mut config::ConfigEditor, error: String) {
+    if editor.conflict {
+        latch_conflict(editor, error);
+    } else {
+        editor.status = error;
+    }
+}
+
+fn is_external_config_error(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    error.contains("configuration changed externally")
+        || error.contains("configuration changed: reload before saving")
+        || error.contains("expected revision")
+}
+
 fn save_config(
     editor: &mut config::ConfigEditor,
     reply: std::result::Result<Value, String>,
@@ -265,10 +327,26 @@ fn apply_saved_config(
     editor: &mut config::ConfigEditor,
     value: Value,
 ) -> std::result::Result<Value, String> {
-    let saved = config::ConfigEditor::from_reply(value.clone())?;
+    // Parse the reply before looking at the current draft so a malformed
+    // daemon payload always retains its own precise diagnostic. The shared
+    // validator applies SetConfig's required envelope and consistency rules.
+    let saved = config::ConfigEditor::from_save_reply(value.clone())?;
     if saved.path != editor.path {
         return Err("Configuration reply refers to a different file".into());
     }
-    editor.applied(&saved.base_source);
+    // The pending latch prevents ordinary editing while a save is in flight,
+    // so the current emitted draft is the exact requested payload. Re-emitting
+    // also covers direct update delivery in tests and embedders.
+    let requested = editor.source().ok_or_else(|| {
+        "Invalid configuration reply: cannot verify SetConfig TOML without the requested draft"
+            .to_owned()
+    })?;
+    if saved.base_source != requested {
+        return Err(
+            "Invalid configuration reply: SetConfig TOML mismatch; reply differs from the requested draft"
+                .into(),
+        );
+    }
+    editor.applied(&requested);
     Ok(value)
 }

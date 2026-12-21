@@ -138,12 +138,16 @@ fn advance_frame(app: &mut App) {
     }
 }
 
-fn draw_frame(
+fn draw_frame<B: ratatui::backend::Backend>(
     app: &mut App,
-    terminal: &mut ratatui::DefaultTerminal,
+    terminal: &mut ratatui::Terminal<B>,
     rendering: &Rendering,
 ) -> Result<()> {
-    terminal.draw(|frame| {
+    // Keep a failed frame's reason available to the next successful frame.
+    // In particular, do not rebuild or replace either configuration draft map
+    // while handling a backend error.
+    show_rendering_error(app);
+    let result = terminal.draw(|frame| {
         if !rendering.no_color {
             let area = frame.area();
             frame.render_widget(
@@ -156,8 +160,53 @@ fn draw_frame(
         if !rendering.no_color && !rendering.truecolor {
             to_indexed_colors(frame.buffer_mut());
         }
-    })?;
-    Ok(())
+    });
+    handle_draw_result(app, result.map(|_| ()))
+}
+
+/// Convert a backend draw result into a recoverable frontend outcome. This is
+/// deliberately private: the shell test can inject a raw error without making
+/// the event loop or a real terminal part of the test API.
+fn handle_draw_result<E: std::fmt::Display>(
+    app: &mut App,
+    result: std::result::Result<(), E>,
+) -> Result<()> {
+    match result {
+        Ok(()) => {
+            app.rendering_error = None;
+            Ok(())
+        }
+        Err(error) => {
+            let raw = error.to_string();
+            app.rendering_error = Some(raw.clone());
+            app.notice = Some(append_rendering_error(app.notice.take(), &raw));
+            if let Some(editor) = app.config_editor.as_mut() {
+                editor.status = append_rendering_error(Some(editor.status.clone()), &raw);
+            }
+            // A draw failure is not a reason to terminate the event loop or
+            // discard the current editor. The next iteration can draw again.
+            Ok(())
+        }
+    }
+}
+
+fn show_rendering_error(app: &mut App) {
+    let Some(raw) = app.rendering_error.clone() else {
+        return;
+    };
+    app.notice = Some(append_rendering_error(app.notice.take(), &raw));
+    if let Some(editor) = app.config_editor.as_mut() {
+        editor.status = append_rendering_error(Some(editor.status.clone()), &raw);
+    }
+}
+
+fn append_rendering_error(existing: Option<String>, raw: &str) -> String {
+    let rendered = format!("Render error: {raw}");
+    match existing {
+        Some(existing) if existing.contains(&rendered) => existing,
+        Some(existing) if !existing.is_empty() => format!("{existing} | {rendered}"),
+        _ => rendered,
+    }
 }
 
 fn copy_clipboard(app: &mut App) {
@@ -330,6 +379,88 @@ mod tests {
         assert_eq!(app.navigation, navigation);
         assert_eq!(app.help_scroll, 1);
         assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn rendering_failure_preserves_unsaved_config_draft() {
+        let source = include_str!("../../../examples/antislop.toml");
+        let path = "/project/antislop.toml".to_owned();
+        let mut app = App::test_app();
+        app.config_editor =
+            Some(crate::lean::tui::config::ConfigEditor::new(source, path.clone()).unwrap());
+        let editor = app.config_editor.as_mut().unwrap();
+        let index = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "local_commits"])
+            .unwrap();
+        editor.fields[index].input = InputBuffer::with_text("false");
+        editor.selected = index;
+        editor.fields[index].error = Some("stale field diagnostic".into());
+        let expected_inputs = editor.inputs();
+        let expected_baseline = editor.baseline.clone();
+        let expected_base = editor.base_source.clone();
+        let rendering = Rendering {
+            no_color: true,
+            truecolor: false,
+        };
+
+        handle_draw_result(&mut app, Err("raw terminal draw failure")).unwrap();
+        {
+            let editor = app.config_editor.as_ref().unwrap();
+            assert_eq!(editor.inputs(), expected_inputs);
+            assert_eq!(editor.baseline, expected_baseline);
+            assert_eq!(editor.base_source, expected_base);
+            assert!(editor.is_dirty());
+        }
+        assert!(app.config_editor.is_some());
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("raw terminal draw failure"))
+        );
+
+        // A later real TestBackend draw recovers and exposes the raw reason,
+        // without replacing the editor or its fields.
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        draw_frame(&mut app, &mut terminal, &rendering).unwrap();
+        assert!(
+            app.config_editor
+                .as_ref()
+                .unwrap()
+                .status
+                .contains("raw terminal draw failure")
+        );
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            text.contains("raw terminal draw failure"),
+            "the recovered rendering error must be visible, not hidden by a field diagnostic: {text}"
+        );
+
+        // The same dirty draft can still be emitted and accepted by the normal
+        // save reply path after rendering has recovered.
+        let saved = app.config_editor.as_mut().unwrap().source().unwrap();
+        let project = app.client.state_dir().to_string_lossy().into_owned();
+        app.apply_update(Update::Config {
+            project,
+            save: true,
+            reply: Ok(serde_json::json!({
+                "toml": saved,
+                "path": path,
+                "status": "applied",
+                "warnings": []
+            })),
+        });
+        let editor = app.config_editor.as_ref().unwrap();
+        assert_eq!(editor.inputs(), expected_inputs);
+        assert_eq!(editor.status, "Saved and applied live.");
     }
 
     #[test]

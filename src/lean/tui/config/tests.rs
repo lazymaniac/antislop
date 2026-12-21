@@ -256,6 +256,137 @@ fn optional_overrides_commands_and_field_errors_round_trip() {
 }
 
 #[test]
+fn same_field_semantic_issues_keep_every_raw_diagnostic() {
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "antislop.toml".into(),
+    )
+    .unwrap();
+    let index = editor
+        .fields
+        .iter()
+        .position(|field| field.path == ["routing", "orchestration", "executor"])
+        .unwrap();
+    editor.fields[index].input = InputBuffer::with_text("ghost");
+
+    assert!(editor.source().is_none());
+    let error = editor.fields[index].error.as_deref().unwrap();
+    assert!(
+        error.contains("routing.orchestration.executor must match orchestrator.profile"),
+        "{error}"
+    );
+    assert!(
+        error.contains("routing.orchestration.executor refers to a missing profile"),
+        "{error}"
+    );
+    let matching = editor
+        .issues
+        .iter()
+        .filter(|issue| issue.path == ["routing", "orchestration", "executor"])
+        .collect::<Vec<_>>();
+    assert_eq!(
+        matching.len(),
+        2,
+        "both semantic issues must remain structured"
+    );
+}
+
+#[test]
+fn conflict_guidance_is_restored_after_an_edit() {
+    let source = include_str!("../../../../examples/antislop.toml");
+    let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
+    let index = editor
+        .fields
+        .iter()
+        .position(|field| field.path == ["policy", "local_commits"])
+        .unwrap();
+    editor.fields[index].input = InputBuffer::with_text("false");
+    let fresh = ConfigEditor::new(
+        &source.replace("local_commits = true", "local_commits = false"),
+        "antislop.toml".into(),
+    )
+    .unwrap();
+    editor.refresh(fresh);
+    assert!(editor.conflict);
+
+    editor.selected = index;
+    editor.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    assert_eq!(editor.status, "Unsaved changes");
+    let before = editor.inputs();
+    let base = editor.base_source.clone();
+    assert!(editor.source().is_none());
+    assert!(
+        editor
+            .status
+            .contains("Configuration changed externally. Ctrl+R: reload and discard this draft."),
+        "{}",
+        editor.status
+    );
+    assert_eq!(editor.inputs(), before);
+    assert_eq!(editor.base_source, base);
+    // A stale field diagnostic must not hide the recovery action in the
+    // status surface; the inline field error remains independently rendered.
+    editor.fields[index].error = Some("stale field error".into());
+    let (_, text) = render_config(&editor, 160, 40);
+    assert!(text.contains("Ctrl+R"), "{text}");
+    assert!(text.contains("stale field error"), "{text}");
+}
+
+#[test]
+fn raw_rendering_status_precedes_a_selected_field_diagnostic() {
+    let source = include_str!("../../../../examples/antislop.toml");
+    let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
+    let index = editor
+        .fields
+        .iter()
+        .position(|field| field.path == ["policy", "local_commits"])
+        .unwrap();
+    editor.selected = index;
+    editor.fields[index].error = Some("stale field diagnostic".into());
+    editor.status = "raw terminal draw failure".into();
+    for (width, height) in [(160, 40), (30, 8)] {
+        let (_, text) = render_config(&editor, width, height);
+        assert!(
+            text.contains("raw terminal draw failure"),
+            "raw rendering error hidden at {width}x{height}: {text}"
+        );
+    }
+}
+
+#[test]
+fn deleting_an_entry_keeps_focus_in_its_structural_card() {
+    let source = include_str!("../../../../examples/antislop.toml");
+    let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
+    let selected = editor
+        .fields
+        .iter()
+        .rposition(|field| field.path.first().map(String::as_str) == Some("providers"))
+        .unwrap();
+    editor.selected = selected;
+    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    assert!(
+        editor
+            .fields
+            .iter()
+            .any(|field| field.path.first().map(String::as_str) == Some("providers")),
+        "the fixture must leave another provider for this regression"
+    );
+    let selected_path = &editor.fields[editor.selected].path;
+    assert_eq!(
+        selected_path.first().map(String::as_str),
+        Some("providers"),
+        "deletion must not move focus into a later card: {selected_path:?}"
+    );
+    editor.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    assert!(
+        editor.status.starts_with("Add providers:")
+            || editor.status == "Cannot add to providers: all kinds are configured.",
+        "the next add action must belong to Providers: {}",
+        editor.status
+    );
+}
+
+#[test]
 fn sections_navigate_without_changing_the_configuration_draft() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let source = include_str!("../../../../examples/antislop.toml");
@@ -675,6 +806,38 @@ fn run_discovery(
         panic!("discovery delivered a different update");
     };
     assert!(editor.deliver_model_candidates(profile_path, provider, generation, result));
+}
+
+#[test]
+fn stacked_add_and_model_picker_escape_preserves_the_draft() {
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "antislop.toml".into(),
+    )
+    .unwrap();
+    let model = model_index(&editor);
+    editor.fields[model].input = InputBuffer::with_text("typed-model");
+    editor.selected = model;
+    editor.adding = Some(("providers".into(), vec!["agy".into()], 0));
+    editor.model_picker = Some(super::model::ModelPicker {
+        profile_path: vec!["profiles".into(), "agent".into()],
+        selected: 0,
+    });
+    editor.pending = true;
+    let before = editor.inputs();
+
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(editor.adding.is_none());
+    assert!(editor.model_picker.is_some());
+    assert!(editor.preserve_on_reply);
+    assert_eq!(editor.inputs(), before);
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(editor.model_picker.is_none());
+    assert!(editor.visible);
+    assert_eq!(editor.inputs(), before);
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(!editor.visible);
+    assert_eq!(editor.inputs(), before);
 }
 
 #[test]

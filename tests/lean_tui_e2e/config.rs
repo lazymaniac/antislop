@@ -110,6 +110,24 @@ fn wait_for_file(fixture: &Fixture, needles: &[&str]) -> String {
     }
 }
 
+/// Derive canonical leaf counts from the fixture rather than pinning a
+/// presentation-specific number in the PTY test. Optional launch leaves are
+/// synthesized by ConfigEditor just as they are in the live panel.
+fn fixture_field_count(fixture: &Fixture, section: &str) -> usize {
+    let path = fixture.project.join("antislop.toml");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let editor = antislop::lean::tui::config::ConfigEditor::new(
+        &source,
+        path.to_string_lossy().into_owned(),
+    )
+    .unwrap();
+    editor
+        .fields
+        .iter()
+        .filter(|field| field.path.first().map(String::as_str) == Some(section))
+        .count()
+}
+
 /// Navigate by the friendly control label and its actual cursor row.  This
 /// avoids coupling UI behavior to alphabetical flattening or raw TOML paths.
 fn navigate_to(fg: &mut Foreground, label: &str) {
@@ -212,6 +230,8 @@ fn ui_cf_001() {
 
 fn ui_cf_002() {
     let mut fixture = Fixture::new(|_, _| {});
+    let profile_fields = fixture_field_count(&fixture, "profiles");
+    let routing_fields = fixture_field_count(&fixture, "routing");
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
     fg.assert_active();
 
@@ -221,7 +241,7 @@ fn ui_cf_002() {
     // Adding a profile with Ctrl+N appends the entry immediately.
     fg.key(SHIFT_RIGHT);
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("> Profiles (6)");
+    fg.wait_text(&format!("> Profiles ({profile_fields})"));
     fg.key(CTRL_N_BYTE);
     fg.wait_text("new-profile-1");
     fg.key(CTRL_S);
@@ -239,12 +259,12 @@ fn ui_cf_002() {
     // Navigate to the baseline orchestration route by its friendly control.
     fg.key(SHIFT_RIGHT);
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("> Routing (26)");
+    fg.wait_text(&format!("> Routing ({routing_fields})"));
     navigate_to(&mut fg, "Orchestration: Executor profile");
 
     // Deleting the entry removes it from the field list...
     fg.key(CTRL_D_BYTE);
-    fg.wait_text("> Routing (24)");
+    fg.wait_text(&format!("> Routing ({})", routing_fields - 2));
 
     // ...but saving is rejected by the baseline routing.orchestration guard,
     // and the file on disk keeps the entry.
@@ -462,8 +482,11 @@ fn ui_cf_003() {
     fg.wait_text("Enter pick");
     fg.wait_text("Source: built-in catalog (live listing failed)");
     fg.wait_text("opencode/big-pickle");
-    // The model field kept the value confirmed from the first listing; the
-    // failed and stale listings never wrote into it.
+    // The overlay intentionally occludes part of the underlying card. Close
+    // it before checking the friendly model control: the cached failed and
+    // stale listings must not have changed the confirmed model draft.
+    fg.key(ESC);
+    fg.wait_text("Model picker closed; the model field is unchanged.");
     fg.wait_text("alpha: Model override");
     fg.wait_text("model-alpha");
 }
