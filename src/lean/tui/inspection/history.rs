@@ -79,6 +79,7 @@ fn round_snapshot(
     ))?;
     task["_rounds"] = rounds;
     hydrate_verdict(client, conversation, uuid, selected, &mut task)?;
+    carry_earlier_verdict(client, conversation, plan, uuid, selected, &mut task)?;
     let documents = round_documents(client, conversation, uuid, selected, &task)?;
     super::session::append_result_documents(client, conversation, &mut task)?;
     Ok(Snapshot { task, documents })
@@ -107,6 +108,53 @@ fn hydrate_verdict(
         Ok(())
     })?;
     task["verdict"] = serde_json::from_str(&text)?;
+    Ok(())
+}
+
+/// An interrupted review leaves the newest round without a verdict. When that
+/// round has neither a verdict nor live checks, show the verdict of the latest
+/// earlier round that completed its review, and record which round it is from.
+fn carry_earlier_verdict(
+    client: &Client,
+    conversation: &str,
+    plan: &str,
+    uuid: &str,
+    selected: u64,
+    task: &mut Value,
+) -> Result<()> {
+    let latest = task["_rounds"]
+        .as_array()
+        .and_then(|rounds| rounds.last()?["round"].as_u64());
+    let live = task["checks"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty());
+    if !task["verdict"].is_null() || live || latest != Some(selected) {
+        return Ok(());
+    }
+    let earlier: Vec<u64> = task["_rounds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|round| round["round"].as_u64())
+        .filter(|round| *round > 0 && *round < selected)
+        .collect();
+    for round in earlier.into_iter().rev() {
+        let mut record = client.call(&Request::History(
+            crate::lean::daemon::HistoryRequest::TaskRound {
+                conversation: conversation.into(),
+                plan: plan.into(),
+                id: uuid.into(),
+                round: round as u32,
+                references: Some(true),
+            },
+        ))?;
+        hydrate_verdict(client, conversation, uuid, round, &mut record)?;
+        if record["verdict"]["coverage"].is_object() {
+            task["verdict"] = record["verdict"].take();
+            task["_verdict_round"] = round.into();
+            break;
+        }
+    }
     Ok(())
 }
 

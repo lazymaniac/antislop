@@ -57,11 +57,22 @@ impl Details {
         let Some(task) = &self.task else {
             return Vec::new();
         };
+        let mut chips = Vec::new();
+        if self.task_id().is_some()
+            && let Some(round) = task["round"].as_u64().filter(|round| *round > 0)
+        {
+            chips.push(chip(theme, "round", round.to_string(), theme.text()));
+        }
         let rows = check_rows(task);
         if rows.is_empty() {
-            return Vec::new();
+            return chips;
         }
-        vec![self.check_summary(theme, &rows)]
+        let mut summary = self.check_summary(theme, &rows);
+        if let Some(from) = task["_verdict_round"].as_u64() {
+            summary.push(Span::styled(format!(" (round {from})"), theme.dim()));
+        }
+        chips.push(summary);
+        chips
     }
 
     fn check_summary(
@@ -69,28 +80,21 @@ impl Details {
         theme: &Theme,
         rows: &[crate::lean::tui::details::CheckRow],
     ) -> Vec<Span<'static>> {
-        let settled = rows.iter().filter(|row| row.state == "settled").count();
-        let issues = rows
+        let reviewed = rows.iter().any(|row| row.state == "settled");
+        let accepted = rows
             .iter()
-            .filter(|row| matches!(row.status.as_deref(), Some("issue" | "blocked")))
+            .filter(|row| row.status.as_deref() == Some("ok"))
             .count();
-        let fill = if issues > 0 {
-            theme.warning()
+        let fill = if !reviewed {
+            theme.text()
+        } else if accepted == rows.len() {
+            theme.ok()
         } else {
-            theme.status("approved")
+            theme.caution()
         };
-        let mut spans = vec![Span::styled("checks ", theme.dim())];
-        spans.extend(gauge(theme, settled, rows.len(), 8, fill));
-        spans.push(Span::styled(
-            format!(" {settled}/{}", rows.len()),
-            theme.text(),
-        ));
-        if issues > 0 {
-            spans.push(Span::styled(
-                format!(" {issues} issue{}", if issues == 1 { "" } else { "s" }),
-                theme.error(),
-            ));
-        }
+        let mut spans = vec![Span::styled("check ", theme.dim())];
+        spans.extend(gauge(theme, accepted, rows.len(), 8, fill));
+        spans.push(Span::styled(format!(" {accepted}/{}", rows.len()), fill));
         spans
     }
 

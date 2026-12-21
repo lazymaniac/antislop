@@ -49,6 +49,19 @@ pub fn findings_text(findings: &[Value]) -> String {
             other => {
                 let severity = other["severity"].as_str().filter(|s| !s.is_empty());
                 let location = other["where"].as_str().filter(|s| !s.is_empty());
+                let reproduction = other["reproduction"]["evidence"]
+                    .as_str()
+                    .filter(|evidence| !evidence.is_empty())
+                    .map(|evidence| {
+                        format!(
+                            crate::lean::prompts::template!(FINDING_REPRODUCTION),
+                            scenario = other["reproduction"]["scenario"]
+                                .as_str()
+                                .unwrap_or_default(),
+                            evidence = evidence
+                        )
+                    })
+                    .unwrap_or_default();
                 format!(
                     crate::lean::prompts::template!(FINDING),
                     other["id"]
@@ -62,7 +75,7 @@ pub fn findings_text(findings: &[Value]) -> String {
                     location
                         .map(|s| format!(crate::lean::prompts::template!(FINDING_LOCATION), s = s))
                         .unwrap_or_default(),
-                )
+                ) + &reproduction
             }
         })
         .collect::<Vec<_>>()

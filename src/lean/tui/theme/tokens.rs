@@ -129,6 +129,9 @@ pub fn tone(status: &str) -> Tone {
 pub struct Theme {
     pub color: bool,
     pub ascii: bool,
+    /// Graph cards show their agent as a pixel-art office worker. Needs color
+    /// and Unicode; without them cards keep the classic look.
+    pub office: bool,
 }
 
 /// The Ayu Dark palette: every colour the TUI paints comes from here.

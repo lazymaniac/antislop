@@ -54,16 +54,72 @@ fn resolve_state_root(
     Ok(path)
 }
 
+/// Resolves and claims the project's state directory.
 pub fn project_state(project: &Path) -> Result<PathBuf> {
-    state_in_root(&state_root()?, project)
+    let root = state_root()?;
+    let path = state_in_root(&root, project)?;
+    let legacy = root.join("projects").join(project_identity(project)?);
+    if path != legacy {
+        // Claim the readable name so another project with the same name picks a suffix.
+        std::fs::create_dir_all(&path)?;
+        let marker = path.join(MARKER);
+        if !marker.exists() {
+            std::fs::write(marker, project_identity(project)?)?;
+        }
+    }
+    Ok(path)
 }
 
+/// Records which project owns a readable state directory.
+const MARKER: &str = ".project-id";
+
 fn state_in_root(root: &Path, project: &Path) -> Result<PathBuf> {
-    Ok(root.join("projects").join(project_identity(project)?))
+    let (identity, name) = identity_and_name(project)?;
+    let projects = root.join("projects");
+    // Directories created before readable names are keyed by the identity hash.
+    let legacy = projects.join(&identity);
+    if legacy.exists() {
+        return Ok(legacy);
+    }
+    let owned = |path: &Path| match std::fs::read_to_string(path.join(MARKER)) {
+        Ok(text) => Some(text.trim() == identity),
+        Err(_) => (!path.exists()).then_some(true),
+    };
+    let plain = projects.join(&name);
+    if owned(&plain) == Some(true) {
+        return Ok(plain);
+    }
+    Ok(projects.join(format!("{name}-{}", &identity[..identity.len().min(8)])))
+}
+
+fn readable_name(path: &Path) -> String {
+    let name: String = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let name = name.trim_start_matches('.');
+    if name.is_empty() {
+        "project".into()
+    } else {
+        name.into()
+    }
 }
 
 /// Stable repository identity; linked worktrees share their common Git directory.
 pub fn project_identity(project: &Path) -> Result<String> {
+    Ok(identity_and_name(project)?.0)
+}
+
+fn identity_and_name(project: &Path) -> Result<(String, String)> {
     let project = project.canonicalize()?;
     let output = super::git::git(&project, &["rev-parse", "--git-common-dir"])?;
     let (kind, identity) = if output.status.success() {
@@ -89,7 +145,12 @@ pub fn project_identity(project: &Path) -> Result<String> {
     let mut key = kind.as_bytes().to_vec();
     key.push(0);
     key.extend_from_slice(identity.as_os_str().as_encoded_bytes());
-    Ok(crate::hash(&key))
+    let named = if kind == "git" && identity.file_name().is_some_and(|n| n == ".git") {
+        identity.parent().unwrap_or(&identity)
+    } else {
+        &identity
+    };
+    Ok((crate::hash(&key), readable_name(named)))
 }
 
 #[cfg(test)]
@@ -164,6 +225,11 @@ mod tests {
         assert_eq!(primary_state, state_in_root(&root, &checkout).unwrap());
         assert!(!root.exists(), "resolving identity must create nothing");
         std::fs::create_dir_all(&primary_state).unwrap();
+        std::fs::write(
+            primary_state.join(MARKER),
+            project_identity(&project).unwrap(),
+        )
+        .unwrap();
         let evidence = primary_state.join("checkpoint");
         std::fs::write(&evidence, "retained").unwrap();
         super::super::git::ok(

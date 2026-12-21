@@ -8,8 +8,8 @@ pub(super) fn draw(
     node: &Node,
     unit: &WorkUnit,
     selected: bool,
-    _critical: bool,
     theme: &Theme,
+    tick: u64,
 ) {
     let fill = if selected {
         theme.selected()
@@ -34,9 +34,52 @@ pub(super) fn draw(
             canvas.put(x, y, ' ', fill);
         }
     }
-    let width = usize::from(node.width.saturating_sub(4));
     let health = unit.health(view);
     let stage = unit.active_stage(view);
+    // The office look puts a pixel-art worker left of the text; the stage
+    // list moves to the card's last row so it keeps its full width.
+    let office = match (theme.office_cards(), fill.bg) {
+        (true, Some(background))
+            if !node.collapsed
+                && node.width >= avatar::MIN_CARD_WIDTH
+                && node.height >= avatar::MIN_CARD_HEIGHT =>
+        {
+            Some(background)
+        }
+        _ => None,
+    };
+    let full_width = usize::from(node.width.saturating_sub(4));
+    let (text_x, width) = if office.is_some() {
+        (
+            node.x + 2 + avatar::SPRITE_COLUMNS,
+            full_width.saturating_sub(usize::from(avatar::SPRITE_COLUMNS)),
+        )
+    } else {
+        (node.x + 2, full_width)
+    };
+    let persona = office.map(|background| {
+        let round = unit
+            .task
+            .as_deref()
+            .and_then(|id| view.tasks.iter().find(|task| task.id == id))
+            .map_or(1, |task| task.round);
+        let notes = unit
+            .stages
+            .iter()
+            .flat_map(|stage| view.comments_on(&stage.id.0))
+            .filter(|comment| comment.status == "open")
+            .count();
+        let persona = avatar::persona(view, &stage.id.0, health, round, notes);
+        avatar::paint(
+            canvas,
+            (node.x + 2, node.y + 1),
+            usize::from(node.height.saturating_sub(2)),
+            &persona,
+            tick,
+            background,
+        );
+        persona
+    });
     let kind = unit
         .task
         .as_deref()
@@ -56,7 +99,7 @@ pub(super) fn draw(
     let elapsed = super::super::flow_editor::format_clock_mm_ss(unit.elapsed_ms(view));
     let state_width = width.saturating_sub(elapsed.width() + 1);
     canvas.text(
-        node.x + 2,
+        text_x,
         node.y + 1,
         &theme.fit(&state, state_width),
         fill.patch(theme.status(health.name())),
@@ -71,7 +114,7 @@ pub(super) fn draw(
     }
     if node.height > 3 {
         canvas.text(
-            node.x + 2,
+            text_x,
             node.y + if node.height > 4 { 3 } else { 2 },
             &theme.fit(&clean(&unit.title), width),
             fill.patch(theme.text()),
@@ -127,11 +170,12 @@ pub(super) fn draw(
         theme.dim()
     };
     canvas.text(
-        node.x + 2,
+        text_x,
         node.y + 4,
         &theme.fit(&activity, width),
         fill.patch(activity_style),
     );
+    let stage_row = if office.is_some() { 7 } else { 6 };
     let mut x = node.x + 2;
     for stage in &unit.stages {
         let health = health::health(view, &stage.id.0);
@@ -158,13 +202,13 @@ pub(super) fn draw(
         } else {
             theme.dim()
         };
-        canvas.text(x, node.y + 6, &shown, fill.patch(style));
+        canvas.text(x, node.y + stage_row, &shown, fill.patch(style));
         x += shown.width() as u16;
     }
     let decisions = unit.decisions(view);
     if decisions > 0 {
         canvas.text(
-            node.x + 2,
+            text_x,
             node.y + 5,
             &theme.fit(
                 &theme.chrome(&format!("{decisions} pending decision(s) · answer below")),
@@ -172,5 +216,21 @@ pub(super) fn draw(
             ),
             fill.patch(theme.decision()),
         );
+    }
+    // The one-liner fills the rows the decision notice leaves free: two when
+    // there is nothing to decide, else the last one.
+    if let Some(persona) = persona
+        && width >= 8
+    {
+        let quote = format!("\"{}\"", avatar::quip(&persona, tick));
+        let (first, rows) = if decisions == 0 { (5, 2) } else { (6, 1) };
+        for (index, line) in wrap(&quote, width).iter().take(rows).enumerate() {
+            canvas.text(
+                text_x,
+                node.y + first + index as u16,
+                &theme.fit(line, width),
+                fill.patch(theme.dim().add_modifier(Modifier::ITALIC)),
+            );
+        }
     }
 }

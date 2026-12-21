@@ -17,7 +17,23 @@ fn card_style(bg: Color, text: Color) -> Style {
 
 impl Theme {
     pub fn new(color: bool, ascii: bool) -> Self {
-        Self { color, ascii }
+        Self {
+            color,
+            ascii,
+            office: false,
+        }
+    }
+
+    /// The same theme with the office card look switched on or off.
+    pub fn with_office(mut self, office: bool) -> Self {
+        self.office = office;
+        self
+    }
+
+    /// Whether cards can really show the office look: it is all color and
+    /// half-block glyphs, so `NO_COLOR` and ASCII mode keep the classic card.
+    pub fn office_cards(&self) -> bool {
+        self.office && self.color && !self.ascii
     }
 
     /// Any nonempty NO_COLOR disables application colors; any nonempty
@@ -273,6 +289,14 @@ impl Theme {
     pub fn warning(&self) -> Style {
         self.pick(
             fg(ayu::YELLOW),
+            Style::default().add_modifier(Modifier::BOLD),
+        )
+    }
+
+    /// Unaccepted work after a review: orange, bold without color.
+    pub fn caution(&self) -> Style {
+        self.pick(
+            fg(ayu::ORANGE),
             Style::default().add_modifier(Modifier::BOLD),
         )
     }

@@ -121,6 +121,8 @@ pub struct App {
     pub graph_revealed: Option<String>,
     pub graph_collapsed: std::collections::HashSet<String>,
     pub graph_grouping: graph::GroupingMode,
+    /// Graph cards show their agents as pixel-art office workers (Ctrl+P).
+    pub office_view: bool,
     /// The only card expanded in the graph, if any.
     pub graph_expanded: Option<String>,
     /// A card growing to (opening) or shrinking from (closing) full size.
@@ -300,6 +302,7 @@ macro_rules! initial_app {
             graph_revealed: None,
             graph_collapsed: std::collections::HashSet::new(),
             graph_grouping: graph::GroupingMode::default(),
+            office_view: false,
             graph_expanded: None,
             animate_graph: false,
             graph_anim: None,

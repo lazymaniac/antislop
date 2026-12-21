@@ -4,6 +4,7 @@ mod inspector;
 
 impl App {
     pub(super) fn draw_graph(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
+        let theme = &theme.with_office(self.office_view);
         let (inner, now_area, progress, inspector) = self.graph_areas(frame, area, theme);
         self.now_area = now_area;
         if self.graph_anim.is_some() {

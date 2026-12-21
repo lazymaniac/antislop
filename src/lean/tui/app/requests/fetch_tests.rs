@@ -444,7 +444,18 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
     let uuid = "550e8400-e29b-41d4-a716-446655440000";
     let server = std::thread::spawn(move || {
         for round in [1, 2] {
-            for op in ["task_rounds", "task_round", "result_documents"] {
+            // The newest round has no verdict, so the earlier round is read for one.
+            let ops: &[&str] = if round == 2 {
+                &[
+                    "task_rounds",
+                    "task_round",
+                    "task_round",
+                    "result_documents",
+                ]
+            } else {
+                &["task_rounds", "task_round", "result_documents"]
+            };
+            for (index, op) in ops.iter().copied().enumerate() {
                 let (stream, _) = listener.accept().unwrap();
                 let mut reader = std::io::BufReader::new(stream);
                 let request = crate::transport::read::<Value>(&mut reader)
@@ -454,8 +465,9 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
                 let data = match op {
                     "task_rounds" => json!([{"round":1},{"round":2}]),
                     "task_round" => {
-                        assert_eq!(request["request"]["round"], round);
-                        json!({"id":uuid,"round":round,"status":"done","report":format!("Retained report for round {round}"),"turns":[]})
+                        let asked = if index == 2 { 1 } else { round };
+                        assert_eq!(request["request"]["round"], asked);
+                        json!({"id":uuid,"round":asked,"status":"done","report":format!("Retained report for round {round}"),"turns":[]})
                     }
                     _ => json!([]),
                 };

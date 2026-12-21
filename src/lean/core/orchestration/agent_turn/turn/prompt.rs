@@ -180,16 +180,14 @@ fn append_task_context(
     let evidence = core
         .store
         .task_evidence_context(&task.id, task.input_generation)?;
-    if !evidence.is_empty() {
+    // A worker meets the evidence that matters next to the finding that
+    // cites it; only a reviewer needs the whole index to compare records.
+    if reviewer && !evidence.is_empty() {
         let index = crate::lean::prompt_context::untrusted(
             prompts::EVIDENCE_INDEX_LABEL,
             &crate::lean::prompt_context::markdown(&evidence),
         );
-        if reviewer {
-            text.push_str(&format!(prompts::template!(EVIDENCE_INDEX_REVIEWER), index));
-        } else {
-            text.push_str(&format!(prompts::template!(EVIDENCE_INDEX_WORKER), index));
-        }
+        text.push_str(&format!(prompts::template!(EVIDENCE_INDEX_REVIEWER), index));
     }
     let transferred = core.store.transferred_criteria(&task)?;
     if !transferred.is_empty() {

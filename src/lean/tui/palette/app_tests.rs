@@ -298,3 +298,22 @@ fn plan_review_removes_selected_task_via_retire_confirmation_and_keeps_plan_revi
     );
     server.join().unwrap();
 }
+
+#[test]
+fn palette_command_switches_the_graph_between_classic_and_office() {
+    use super::super::App;
+    let mut app = App::test_app();
+    assert!(!app.office_view, "classic is the default");
+    let items = Picker::new(Kind::Commands).items(&app.view);
+    assert!(
+        items
+            .iter()
+            .any(|(_, action)| *action == Action::Run(Command::ToggleOfficeView))
+    );
+    assert!(app.run(Command::ToggleOfficeView));
+    assert!(app.office_view);
+    assert!(app.notice.as_deref().unwrap_or("").contains("office"));
+    assert!(app.run(Command::ToggleOfficeView));
+    assert!(!app.office_view);
+    assert_eq!(app.notice.as_deref(), Some("Graph style: classic"));
+}

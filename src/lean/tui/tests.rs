@@ -4054,7 +4054,7 @@ fn workbench_summary_shows_task_goal_and_keeps_recovery_in_its_dialog() {
     let tabs = row(tab_y);
     assert!(tabs.starts_with(" 1 Summary "));
     assert!(tabs.contains("codex · default model · high"));
-    assert!(tabs.contains("checks"));
+    assert!(tabs.contains("check "));
     assert!(tabs.ends_with(&format!("busy {}", view::duration(60_000))));
     assert!(!tabs.contains("tokens"));
     assert!(row(tab_y + 1).trim().is_empty());

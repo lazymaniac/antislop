@@ -267,7 +267,7 @@ fn help_graph() -> &'static [&'static str] {
         "Shift+Home/End   first / last message row in inspector",
         SELECTION_HELP,
         "Ctrl+D / Ctrl+U  half page down / up",
-        "Ctrl+P           command palette",
+        "Ctrl+P           command palette (also graph style: classic / office)",
         "Ctrl+T           session Workbench",
         "Ctrl+R           resume plan when available",
         "F1 / ? / [?]     help",

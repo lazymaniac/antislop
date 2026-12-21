@@ -42,9 +42,10 @@ pub enum Command {
     AcceptPlan,
     DirectExecute,
     LinkTask,
+    ToggleOfficeView,
 }
 
-pub(super) const COMMANDS: [(Command, &str); 8] = [
+pub(super) const COMMANDS: [(Command, &str); 9] = [
     (
         Command::ApprovalsSupervised,
         "Approvals: you decide what agents may do",
@@ -68,6 +69,10 @@ pub(super) const COMMANDS: [(Command, &str); 8] = [
     (Command::Projects, "Open projects · Ctrl+G"),
     (Command::SwitchConversation, "Open sessions · Ctrl+O"),
     (Command::NewConversation, "New session · Ctrl+N"),
+    (
+        Command::ToggleOfficeView,
+        "Graph style: switch classic / office (pixel-art agents)",
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

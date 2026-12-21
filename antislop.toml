@@ -2,7 +2,7 @@ schema_version = 6
 
 [policy]
 local_commits = true
-single_agent = true
+single_agent = false
 
 [providers.agy]
 command = ["agy", "--model", "gemini-4-hydrogen-low"]
@@ -20,42 +20,47 @@ binary = "gemini"
 binary = "opencode"
 
 [providers.pi]
-command = ["omlx", "launch", "pi", "--model", "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp"]
+command = ["omlx", "launch", "pi", "--model", "Muse-Glimmer-1.5-30B-oQ4e"]
+
+[profiles.planner]
+provider = "codex"
+effort = "medium"
+model = "gpt-6.2-sol"
 
 [profiles.agent]
 provider = "pi"
 effort = "high"
 
 [orchestrator]
-profile = "agent"
+profile = "planner"
 
 [routing.options]
-executor = "agent"
-reviewer = "agent"
+executor = "planner"
+reviewer = "planner"
 
 [routing.planning]
-executor = "agent"
-reviewer = "agent"
+executor = "planner"
+reviewer = "planner"
 
 [routing.architecture]
-executor = "agent"
-reviewer = "agent"
+executor = "planner"
+reviewer = "planner"
 
 [routing.implementation]
 executor = "agent"
 reviewer = "agent"
 
 [routing.code_quality]
-executor = "agent"
-reviewer = "agent"
+executor = "planner"
+reviewer = "planner"
 
 [routing.testing]
 executor = "agent"
 reviewer = "agent"
 
 [routing.security_performance]
-executor = "agent"
-reviewer = "agent"
+executor = "planner"
+reviewer = "planner"
 
 [routing.research]
 executor = "agent"
@@ -66,17 +71,17 @@ executor = "agent"
 reviewer = "agent"
 
 [routing.analysis]
-executor = "agent"
-reviewer = "agent"
+executor = "planner"
+reviewer = "planner"
 
 [routing.delivery]
-executor = "agent"
-reviewer = "agent"
+executor = "planner"
+reviewer = "planner"
 
 [routing.ui_design]
-executor = "agent"
-reviewer = "agent"
+executor = "planner"
+reviewer = "planner"
 
 [routing.orchestration]
-executor = "agent"
-reviewer = "agent"
+executor = "planner"
+reviewer = "planner"

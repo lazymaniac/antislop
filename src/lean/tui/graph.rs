@@ -280,6 +280,7 @@ fn is_admin(key: &str) -> bool {
 
 pub type EdgeRoute<'a> = (&'a str, &'a str, Vec<(u16, u16)>);
 
+mod avatar;
 mod canvas;
 mod grouped;
 mod plan;
@@ -287,6 +288,7 @@ pub(super) use plan::PlanGraph;
 mod health;
 mod layout;
 mod nodes;
+mod office;
 mod routing;
 
 pub use canvas::Canvas;

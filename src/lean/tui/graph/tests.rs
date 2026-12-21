@@ -1583,3 +1583,58 @@ fn grouped_cards_render_complete_graphemes_and_aggregate_state_in_all_modes() {
         }
     }
 }
+
+#[test]
+fn office_cards_paint_a_sprite_only_when_the_theme_allows_it() {
+    let mut row = task("t1", &[]);
+    row.status = "working".into();
+    row.round = 2;
+    row.activity = "Checking the implementation".into();
+    let view = view(vec![row]);
+    let graph = Graph::new(&view);
+    let canvas = |theme: &Theme, tick| {
+        let mut canvas = Canvas::new(graph.width, graph.height);
+        graph.render_with(
+            &view,
+            &mut canvas,
+            Relations::all(),
+            "worker:t1",
+            theme,
+            tick,
+        );
+        canvas
+    };
+    let paint = |theme: &Theme, tick| canvas(theme, tick).lines().join("\n");
+    // Sprite pixels live in cell colors, which the text lines do not show.
+    let colors = |theme: &Theme, tick| format!("{:?}", canvas(theme, tick).cells);
+
+    let classic = paint(&Theme::new(true, false), 0);
+    assert!(!classic.contains('▀'), "{classic}");
+
+    let office = Theme::new(true, false).with_office(true);
+    let text = paint(&office, 0);
+    assert!(text.contains('▀'), "{text}");
+    // Status, activity, the quip and the stage list stay readable next to the sprite.
+    assert!(text.contains("working"), "{text}");
+    assert!(text.contains("worker"), "{text}");
+    assert!(text.contains("works on my"), "{text}");
+    // The next animation frame moves the worker.
+    assert_ne!(colors(&office, 0), colors(&office, 5));
+
+    // NO_COLOR and ASCII mode keep the classic card.
+    for theme in [
+        Theme::new(false, false).with_office(true),
+        Theme::new(true, true).with_office(true),
+    ] {
+        assert_eq!(
+            paint(&theme, 0),
+            paint(
+                &Theme {
+                    office: false,
+                    ..theme
+                },
+                0
+            )
+        );
+    }
+}

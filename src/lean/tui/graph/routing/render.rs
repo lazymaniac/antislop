@@ -361,10 +361,8 @@ impl Graph {
                     node,
                     unit,
                     node.key == selected,
-                    unit.task
-                        .as_ref()
-                        .is_some_and(|task| critical_path.contains(task)),
                     theme,
+                    tick,
                 );
                 continue;
             }

@@ -665,6 +665,7 @@ macro_rules! template {
     (FINDING_ID) => { "{id} " };
     (FINDING_SEVERITY) => { "[{s}] " };
     (FINDING_LOCATION) => { " ({s})" };
+    (FINDING_REPRODUCTION) => { "\n  Reproduction: {scenario} (evidence {evidence}; read_evidence)" };
     (AGENT_DESCRIPTION) => { "`{}` ({}: {})" };
     (TEAM_CATALOG_ENTRY) => { "- {}" };
     (RISK_CHECK) => { "{problem} How to check: {detect}" };
@@ -681,7 +682,6 @@ macro_rules! template {
     (HEAD_LINE) => { "HEAD: {}\n" };
     (SCRATCH_ALLOCATION) => { "Scratch dir: {} (use unique subdirectories; cite paths to retain them across rounds).\n" };
     (PRODUCER_SCRATCH) => { "Producer scratch files (read-only): {}\n" };
-    (EVIDENCE_INDEX_WORKER) => { "Evidence index for this input generation: {}\nUse read_evidence to inspect records.\n" };
     (EVIDENCE_INDEX_REVIEWER) => { "Evidence index for this input generation: {}\nUse read_evidence to inspect records and compare against current files.\n" };
     (QUESTION_HISTORY) => { "Your task questions and answers: {}\n" };
     (APPEND_ALLOCATION_CONTEXT) => { "Working directory: {}. Inspect current files here; historical checkouts and commits do not establish current contents.\n" };

@@ -42,8 +42,22 @@ impl App {
             Command::AcceptPlan => self.accept_plan(),
             Command::DirectExecute => self.trigger_direct_execute(),
             Command::LinkTask => self.toggle_flow_link(),
+            Command::ToggleOfficeView => self.toggle_office_view(),
             _ => {}
         }
+    }
+
+    /// Switches the graph cards between the classic look and the office look.
+    pub fn toggle_office_view(&mut self) {
+        self.office_view = !self.office_view;
+        let theme = Theme::from_env().with_office(self.office_view);
+        self.notice = Some(match (self.office_view, theme.office_cards()) {
+            (false, _) => "Graph style: classic".into(),
+            (true, true) => "Graph style: office".into(),
+            (true, false) => {
+                "Graph style: office (needs color and Unicode; cards stay classic here)".into()
+            }
+        });
     }
 
     pub fn trigger_direct_execute(&mut self) {
