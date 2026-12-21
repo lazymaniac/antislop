@@ -221,9 +221,14 @@ impl<'a> Execution<'a> {
             // verdict with current H001–H004 bundle coverage for its exact
             // result before its delta is applied. Missing or unparseable
             // verdicts fail closed. Options-related and other
-            // non-applicable producers keep their existing path.
-            self.core
-                .require_current_hygiene_verdict(&producer, &producer_spec)?;
+            // non-applicable producers keep their existing path. A producer
+            // with no result lands no delta: the no_changes / missing-result
+            // handling below is authoritative for it, and there is no
+            // result for a bundle to bind to.
+            if producer.result.is_some() {
+                self.core
+                    .require_current_hygiene_verdict(&producer, &producer_spec)?;
+            }
             if producer_spec.change_kind() != tasks::ChangeKind::Code {
                 continue;
             }
@@ -529,14 +534,83 @@ mod integration_batch_tests {
         core.store
             .bind_plan_scope(&conversation.id, &rows[0].plan_id, &run.id)
             .unwrap();
+        // An approved code producer must carry a current H001–H004
+        // bundle bound to its exact result (see the batch gate in
+        // `assemble_batch`), so capture the real phase evidence and
+        // approve it with a verdict citing a registered bundle input
+        // instead of fabricating an APPROVED status alone.
         let prepare_writer = |mut writer: Task, path: &str| {
             let spec: TaskContract = serde_json::from_value(writer.spec.clone()).unwrap();
             let worktree = worker::writer_worktree(&core, &mut writer, &spec, &project)
                 .unwrap()
                 .unwrap();
+            writer.round = 1;
+            core.store.update_task(&writer).unwrap();
+            crate::lean::core::task::hygiene_evidence::baseline(&core, &writer, &spec, &worktree)
+                .unwrap();
             std::fs::write(worktree.join(path), format!("{path}\n")).unwrap();
+            crate::lean::core::task::hygiene_evidence::pre_commit(&core, &writer, &spec, &worktree)
+                .unwrap();
             writer.result =
                 Some(git::commit_all(&worktree, git::CommitPurpose::TestFixture).unwrap());
+            crate::lean::core::task::hygiene_evidence::post_commit(
+                &core, &writer, &spec, &worktree,
+            )
+            .unwrap();
+            core.store.update_task(&writer).unwrap();
+            let turn = core
+                .store
+                .start_turn(
+                    &conversation.id,
+                    &format!("reviewer:{}", writer.id),
+                    "fixture",
+                    0,
+                    Some(&writer.plan_id),
+                )
+                .unwrap();
+            let mut inputs = crate::lean::agent_tools::turn_inputs::TurnInputs::default();
+            let prompt = crate::lean::core::task::hygiene_evidence::remaining(
+                &core,
+                &writer,
+                &spec,
+                &worktree,
+                &turn.id,
+                &mut inputs,
+            )
+            .unwrap();
+            let input = prompt
+                .split("read_turn_input with input=")
+                .nth(1)
+                .and_then(|tail| tail.split('.').next())
+                .expect("bundle registers a review input")
+                .to_owned();
+            let obligations = crate::lean::tasks::task_review_obligations_for_task(
+                &writer,
+                &spec,
+                &format!("reviewer:{}", writer.id),
+            )
+            .unwrap();
+            let coverage = obligations
+                .into_iter()
+                .map(|(id, _)| {
+                    let (note, evidence) = if id.starts_with('H') {
+                        (format!("inspected {input} diff {path}:1"), input.clone())
+                    } else {
+                        ("checked".to_owned(), String::new())
+                    };
+                    (
+                        id,
+                        serde_json::json!({"status": "ok", "note": note, "evidence": evidence}),
+                    )
+                })
+                .collect::<serde_json::Map<_, _>>();
+            let verdict: crate::lean::tasks::Verdict = serde_json::from_value(serde_json::json!({
+                "approved": true, "findings": [], "coverage": coverage
+            }))
+            .unwrap();
+            core.check_review_evidence(&conversation.id, &turn.id, &writer, &spec, &verdict)
+                .unwrap();
+            writer.verdict = Some(serde_json::to_value(&verdict).unwrap());
             writer.status = status::APPROVED.into();
             core.store.update_task(&writer).unwrap();
         };
