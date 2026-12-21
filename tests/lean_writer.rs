@@ -48,7 +48,13 @@ def cover(answer):
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
-    data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
+    hygiene = re.findall(r"task review hygiene [^\n]*read_turn_input with input=(input-\d+)", prompt)
+    labels = {"H001": "imports", "H002": "whitespace", "H003": "inventory", "H004": "context"}
+    def evidence_for(check):
+        label = labels.get(check)
+        match = re.search(r"task review hygiene [^\n]*\b" + (label or "manifest") + r"\b[^\n]*read_turn_input with input=(input-\d+)", prompt) if label else None
+        return match.group(1) if match else (hygiene[0] if hygiene else "")
+    data["coverage"] = {i: {"status": "ok", "note": "checked", "evidence": evidence_for(i)} for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
 if any(marker in prompt for marker in REVIEW):
@@ -154,7 +160,9 @@ def cover(answer):
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
-    data["coverage"] = {{i: {{"status": "ok", "note": "checked"}} for i in ids}}
+    hygiene = re.findall(r"task review hygiene [^\n]*read_turn_input with input=(input-\d+)", prompt)
+    evidence = hygiene[0] if hygiene else ""
+    data["coverage"] = {{i: {{"status": "ok", "note": "checked", "evidence": evidence if i.startswith("H") else ""}} for i in ids}}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
 if any(marker in prompt for marker in REVIEW):
@@ -2210,6 +2218,93 @@ fn integration_repair_delivers_options_and_refuses_a_silent_variant_switch() {
     assert!(prompt.contains("options can be re-evaluated"));
 }
 
+#[test]
+fn hygiene_evidence_normal_commit_binds_the_reviewer_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(dir.path());
+    let (codex, agy) = fake_clis(dir.path());
+    for script in [&codex, &agy] {
+        let text = std::fs::read_to_string(script).unwrap();
+        std::fs::write(
+            script,
+            text.replace(
+                "\"open_decisions\": [\"Choose greeting format\"]",
+                "\"open_decisions\": []",
+            ),
+        )
+        .unwrap();
+    }
+    let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
+    let conversation = run_plan(&core, &project);
+    let task = original_tasks(&core, &conversation)
+        .into_iter()
+        .find(|task| task.spec["id"] == "t1")
+        .expect("writer task");
+    assert_eq!(task.status, "approved");
+    let db = rusqlite::Connection::open(project.join(".antislop/core.db")).unwrap();
+    let (remaining_result, turn): (String, String) = db
+        .query_row(
+            "SELECT result,reviewer_turn FROM task_review_evidence
+             WHERE task_id=?1 AND phase='remaining'",
+            [&task.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let post_result: String = db
+        .query_row(
+            "SELECT result FROM task_review_evidence
+             WHERE task_id=?1 AND kind='capture' AND phase='post_commit'",
+            [&task.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining_result, post_result);
+    for phase in ["baseline", "pre_commit", "post_commit", "remaining"] {
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM task_review_evidence
+                 WHERE task_id=?1 AND kind='capture' AND phase=?2",
+                rusqlite::params![task.id, phase],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1, "missing {phase}");
+    }
+    for phase in ["baseline", "pre_commit"] {
+        let (stored_result, reviewer): (Option<String>, Option<String>) = db
+            .query_row(
+                "SELECT result,reviewer_turn FROM task_review_evidence
+                 WHERE task_id=?1 AND kind='capture' AND phase=?2",
+                rusqlite::params![task.id, phase],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(
+            stored_result.is_none() && reviewer.is_none(),
+            "early row has future binding"
+        );
+    }
+    let records: i64 = db
+        .query_row(
+            "SELECT count(*) FROM task_review_evidence_inputs WHERE turn_id=?1",
+            [&turn],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(records > 0 && records <= 64, "attached records: {records}");
+    let mut statement = db
+        .prepare("SELECT check_id FROM checks WHERE task_id=?1")
+        .unwrap();
+    let checks: Vec<String> = statement
+        .query_map([&task.id], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    for id in ["H001", "H002", "H003", "H004"] {
+        assert!(checks.iter().any(|check| check == id), "missing check {id}");
+    }
+}
+
 fn card(core: &Core, conversation: &str, spec_id: &str) -> (Value, Value) {
     let task = core
         .store
@@ -2253,8 +2348,8 @@ fn read_only_clis(dir: &std::path::Path) -> (std::path::PathBuf, std::path::Path
     let script = std::fs::read_to_string(&agy)
         .unwrap()
         .replace(
-            r#"data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}"#,
-            r#"data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
+            r#"data["coverage"] = {i: {"status": "ok", "note": "checked", "evidence": evidence_for(i)} for i in ids}"#,
+            r#"data["coverage"] = {i: {"status": "ok", "note": "checked", "evidence": evidence_for(i)} for i in ids}
     data["coverage"]["X9"] = {"status": "ok", "note": "invented"}
     data["coverage"][next(i for i in ids if i.startswith("R"))] = {"status": "n/a", "note": "no build here"}"#,
         )

@@ -71,7 +71,7 @@ impl Core {
         Ok(())
     }
 
-    pub(super) fn check_review_evidence(
+    pub(in crate::lean) fn check_review_evidence(
         &self,
         conversation: &str,
         turn: &str,
@@ -79,6 +79,13 @@ impl Core {
         spec: &TaskContract,
         verdict: &tasks::Verdict,
     ) -> Result<()> {
+        if crate::lean::tasks::task_review_applies_for_task(
+            task,
+            spec,
+            &format!("reviewer:{}", task.id),
+        ) {
+            self.check_hygiene_review_evidence(conversation, turn, task, verdict)?;
+        }
         // Preserve open findings across coordination and cancelled rounds.
         let previous = self.store.previous_task_review(conversation, task, turn)?;
         let mut previous = reproduced_findings(
@@ -164,6 +171,150 @@ impl Core {
         }
         Ok(())
     }
+
+    pub(in crate::lean) fn check_hygiene_review_evidence(
+        &self,
+        _conversation: &str,
+        turn: &str,
+        task: &Task,
+        verdict: &tasks::Verdict,
+    ) -> Result<()> {
+        if task.round == 0 || task.result.is_none() {
+            return Ok(());
+        }
+        let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
+        if !crate::lean::tasks::task_review_applies_for_task(
+            task,
+            &spec,
+            &format!("reviewer:{}", task.id),
+        ) {
+            return Ok(());
+        }
+        let bundle = self
+            .store
+            .task_review_bundle_for_turn(turn)?
+            .ok_or_else(|| crate::invalid("H001–H004: missing exact runtime hygiene bundle"))?;
+        require(
+            bundle.task_id == task.id
+                && bundle.input_generation == task.input_generation
+                && bundle.round == task.round
+                && bundle.base == task.base.clone().unwrap_or_default()
+                && task.result.as_deref() == Some(bundle.result.as_str()),
+            "H001–H004: runtime bundle is stale for this reviewer result",
+        )?;
+        if let Some(row) = bundle
+            .captures
+            .iter()
+            .chain(bundle.sections.iter())
+            .find(|row| {
+                matches!(
+                    row.status.as_str(),
+                    "blocked"
+                        | "error"
+                        | "denied_read"
+                        | "non_utf8"
+                        | "overflow"
+                        | "stale"
+                        | "ambiguous"
+                )
+            })
+        {
+            return Err(crate::invalid(format!(
+                "H001–H004: runtime evidence is {}: {}",
+                row.status,
+                row.error.clone().unwrap_or_else(|| "no diagnostic".into())
+            )));
+        }
+        for id in crate::lean::tasks::HYGIENE_OBLIGATION_IDS {
+            let check = verdict.coverage.get(id).ok_or_else(|| {
+                crate::invalid(format!("checks.{id}: missing runtime hygiene check"))
+            })?;
+            let note = check["note"].as_str().unwrap_or_default().trim();
+            require(!note.is_empty(), &format!("checks.{id}.note: required"))?;
+            let status = check["status"].as_str().unwrap_or_default();
+            require(
+                matches!(status, "ok" | "issue" | "blocked" | "n/a"),
+                &format!("checks.{id}.status: invalid runtime hygiene status"),
+            )?;
+            if status == "issue" {
+                require(
+                    verdict.findings.iter().any(|finding| {
+                        finding["check"].as_str() == Some(id)
+                            && crate::lean::progress::blocks(finding)
+                            && finding["where"]
+                                .as_str()
+                                .is_some_and(|where_| !where_.trim().is_empty())
+                    }),
+                    &format!(
+                        "checks.{id}: issue requires an H-linked blocking finding with file/location"
+                    ),
+                )?;
+            }
+            let evidence = check["evidence"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let evidence_input = evidence.and_then(exact_input_id);
+            if let Some(value) = evidence {
+                // The evidence field is a citation, not a free-form report.
+                // A valid input in the note must not make an arbitrary
+                // agent_evidence/task.feedback id in this field authoritative.
+                require(
+                    value == bundle.id || evidence_input.is_some(),
+                    &format!(
+                        "checks.{id}: {value} is not a runtime review-input citation; agent_evidence and task.feedback are not authoritative for H001–H004"
+                    ),
+                )?;
+            }
+            let mut cited_inputs = input_ids(note);
+            if let Some(value) = evidence {
+                cited_inputs.extend(input_ids(value));
+            }
+            cited_inputs.sort_unstable();
+            cited_inputs.dedup();
+            for input in &cited_inputs {
+                require(
+                    self.store
+                        .task_review_input_belongs_to_bundle(turn, &bundle.id, input)?,
+                    &format!("checks.{id}.evidence: {input} is not bound to this reviewer bundle"),
+                )?;
+            }
+            let bundle_citation = evidence == Some(bundle.id.as_str()) || note.contains(&bundle.id);
+            if bundle_citation {
+                require(
+                    note.contains("diff") || note.contains(':') || note.contains('/'),
+                    &format!("checks.{id}: bundle citation needs a diff/range or file:line/path"),
+                )?;
+            }
+            if !cited_inputs.is_empty() || evidence_input.is_some() || bundle_citation {
+                // Every input-looking citation is checked, not just the first;
+                // an additional unbound/ambiguous ID cannot be ignored.
+                continue;
+            }
+            return Err(crate::invalid(format!(
+                "checks.{id}: missing evidence citation to the runtime bundle or an exact review input"
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn exact_input_id(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let ids = input_ids(text);
+    (ids.len() == 1 && ids[0] == text).then_some(text)
+}
+
+fn input_ids(text: &str) -> Vec<&str> {
+    text.split(|character: char| {
+        !(character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+    })
+    .filter(|token| {
+        token
+            .strip_prefix("input-")
+            .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+    })
+    .collect()
 }
 
 #[derive(serde::Deserialize)]

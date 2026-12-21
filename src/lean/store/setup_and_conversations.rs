@@ -43,12 +43,14 @@ impl Store {
         )?;
         let content = crate::lean::content::Content::new(path);
         content.cleanup_staging()?;
-        Ok(Self {
+        let store = Self {
             connection: Mutex::new(connection),
             content,
             content_write: Mutex::new(()),
             operations: Mutex::new(()),
-        })
+        };
+        store.prune_all_task_review_evidence()?;
+        Ok(store)
     }
 
     pub(in crate::lean) fn check_runtime_repository(path: &Path, identity: &str) -> Result<()> {

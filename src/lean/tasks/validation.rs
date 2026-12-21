@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::prompts;
+use crate::lean::store::Task;
 
 /// The id of the obligation to meet the task's own goal.
 pub const GOAL_CHECK: &str = "goal";
@@ -9,7 +10,7 @@ pub const GOAL_CHECK: &str = "goal";
 /// different obligations under one coverage key.
 pub const HYGIENE_OBLIGATION_IDS: [&str; 4] = ["H001", "H002", "H003", "H004"];
 
-const HYGIENE_EVIDENCE_RULE: &str = "Evidence contract: every H status (ok, issue, blocked, or n/a) needs a nonempty evidence-backed note/citation to the runtime bundle and a diff/range, file:line/path, review-input ID, or evidence ID; missing, unreadable, or stale evidence is `blocked`. A violation needs status `issue` and an H-linked blocking finding with file/location that prevents approval.";
+const HYGIENE_EVIDENCE_RULE: &str = "Evidence contract: every H status (ok, issue, blocked, or n/a) needs a nonempty evidence-backed note/citation to the runtime bundle and an exact review-input ID, or the bundle ID with a diff/range, file:line/path; an ordinary evidence ID, agent_evidence, or task.feedback is not authoritative; missing, unreadable, or stale evidence is `blocked`. A violation needs status `issue` and an H-linked blocking finding with file/location that prevents approval.";
 
 const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 4] = [
     (
@@ -60,7 +61,22 @@ pub fn obligations(task: &TaskContract) -> Vec<(String, String)> {
 /// reviews, integration batches, and non-code tasks retain authored
 /// obligations only.
 pub fn task_review_applies(task: &TaskContract, role: &str) -> bool {
-    role.strip_prefix("reviewer:") == Some(task.id.as_str())
+    task_review_applies_inner(task, role, None)
+}
+
+/// The runtime role uses the database task UUID, while a contract's authored
+/// id is its human-facing id. Accept the exact runtime binding as well as the
+/// contract-only form used by focused obligation tests.
+pub fn task_review_applies_for_task(task: &Task, spec: &TaskContract, role: &str) -> bool {
+    task_review_applies_inner(spec, role, Some(task.id.as_str()))
+}
+
+fn task_review_applies_inner(task: &TaskContract, role: &str, database_id: Option<&str>) -> bool {
+    let authored = role.strip_prefix("reviewer:") == Some(task.id.as_str());
+    let runtime = database_id
+        .and_then(|id| role.strip_prefix("reviewer:").map(|role| role == id))
+        .unwrap_or(false);
+    (authored || runtime)
         && !task.integration_batch
         && !is_report_only_review_task(task)
         && task.changes_code()
@@ -73,17 +89,60 @@ pub fn task_review_applies(task: &TaskContract, role: &str) -> bool {
 /// their existing order; applicable independent code reviews append exactly
 /// H001–H004. A legacy authored collision is an error instead of being renamed
 /// or silently overwritten in the verdict's coverage map.
+/// The four runtime-owned checks, with the same evidence rule used by the
+/// obligation and MCP-schema paths.
+pub fn hygiene_obligations() -> Vec<(String, String)> {
+    HYGIENE_OBLIGATION_TEXT
+        .iter()
+        .map(|(id, text)| ((*id).to_owned(), format!("{text}. {HYGIENE_EVIDENCE_RULE}")))
+        .collect()
+}
+
+pub fn hygiene_obligations_text() -> String {
+    obligations_text(&hygiene_obligations())
+}
+
 pub fn task_review_obligations(task: &TaskContract, role: &str) -> Result<Vec<(String, String)>> {
+    task_review_obligations_inner(task, role, None)
+}
+
+pub fn task_review_obligations_for_task(
+    task: &Task,
+    spec: &TaskContract,
+    role: &str,
+) -> Result<Vec<(String, String)>> {
+    task_review_obligations_inner(spec, role, Some(task.id.as_str()))
+}
+
+/// The obligations actually rendered for a task-review turn. H checks are
+/// added only after a result exists and the reviewer prompt has a runtime
+/// bundle to cite; early/legacy turns retain the authored contract.
+pub fn task_review_obligations_for_turn(
+    task: &Task,
+    spec: &TaskContract,
+    role: &str,
+) -> Result<Vec<(String, String)>> {
+    let obligations = task_review_obligations_for_task(task, spec, role)?;
+    if task.round > 0 && task.result.is_some() {
+        return Ok(obligations);
+    }
+    Ok(obligations
+        .into_iter()
+        .filter(|(id, _)| !is_hygiene_obligation_id(id))
+        .collect())
+}
+
+fn task_review_obligations_inner(
+    task: &TaskContract,
+    role: &str,
+    database_id: Option<&str>,
+) -> Result<Vec<(String, String)>> {
     reject_reserved_hygiene_collisions(task)?;
     let mut result = obligations(task);
-    if task_review_applies(task, role) {
+    if task_review_applies_inner(task, role, database_id) {
         // Keep the evidence rule in each returned text so the obligation is
         // self-contained rather than relying on a prompt or schema change.
-        result.extend(
-            HYGIENE_OBLIGATION_TEXT
-                .iter()
-                .map(|(id, text)| ((*id).to_owned(), format!("{text}. {HYGIENE_EVIDENCE_RULE}"))),
-        );
+        result.extend(hygiene_obligations());
     }
     Ok(result)
 }

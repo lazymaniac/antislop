@@ -2,7 +2,9 @@ use super::RoundState;
 use crate::lean::core::worktree::paths::{task_path_component, worktree_branch, worktree_path};
 use crate::lean::*;
 mod completion;
+#[cfg(test)]
 pub(in crate::lean) use completion::commit_round;
+pub(in crate::lean) use completion::commit_round_with_evidence;
 pub(in crate::lean) use completion::complete_report;
 
 pub(in crate::lean) fn writer_worktree(
@@ -443,6 +445,15 @@ pub(super) struct WorkerRound<'a> {
 
 pub(super) fn run(input: WorkerRound<'_>) -> Result<Option<String>> {
     if input.recheck {
+        // A recheck does not run a worker CLI, but it can start a new round
+        // after a rejected repair/review. Establish that round's baseline
+        // before the reviewer so no phase is inherited from a different round.
+        crate::lean::core::task::hygiene_evidence::baseline(
+            input.core,
+            input.task,
+            input.spec,
+            input.workdir,
+        )?;
         return Ok(Some(
             input
                 .core
@@ -455,6 +466,12 @@ pub(super) fn run(input: WorkerRound<'_>) -> Result<Option<String>> {
 }
 
 fn run_worker_round(input: WorkerRound<'_>) -> Result<Option<String>> {
+    crate::lean::core::task::hygiene_evidence::baseline(
+        input.core,
+        input.task,
+        input.spec,
+        input.workdir,
+    )?;
     let setup = worker_setup(&input);
     run_worker_turn(
         input.core,

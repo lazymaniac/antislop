@@ -3,6 +3,7 @@ pub(in crate::lean) mod checks;
 pub(in crate::lean) mod execution;
 pub(in crate::lean) mod feedback_helpers;
 pub(in crate::lean) mod freshness;
+pub(in crate::lean) mod hygiene_evidence;
 pub(in crate::lean) mod inputs;
 pub(in crate::lean) mod recovery;
 pub(in crate::lean) mod runtime;

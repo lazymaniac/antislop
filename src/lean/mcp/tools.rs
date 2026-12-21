@@ -222,7 +222,10 @@ pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
     {
         let checks = &mut review["inputSchema"]["properties"]["checks"];
         let check_schema = checks["additionalProperties"].clone();
-        let obligations = crate::lean::tasks::obligations(task);
+        let mut obligations = crate::lean::tasks::obligations(task);
+        if state.hygiene_evidence {
+            obligations.extend(crate::lean::tasks::hygiene_obligations());
+        }
         checks["properties"] = obligations
             .iter()
             .map(|(id, _)| (id.clone(), check_schema.clone()))

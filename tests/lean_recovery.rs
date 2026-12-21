@@ -118,7 +118,9 @@ def cover(answer):
         return answer
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
-    data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
+    hygiene = re.findall(r"task review hygiene [^\n]*read_turn_input with input=(input-\d+)", prompt)
+    evidence = hygiene[0] if hygiene else ""
+    data["coverage"] = {i: {"status": "ok", "note": "checked", "evidence": evidence if i.startswith("H") else ""} for i in ids}
     return head + "```verdict\n" + json.dumps(data) + "\n```"
 REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:", "independent Task Reviewer", "account again for your obligations")
 answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```" if any(m in prompt for m in REVIEW) else "report"
@@ -1216,6 +1218,174 @@ fn test_recover_task_review_manual_snapshot() {
             "reviewer remains read-only"
         );
     }
+}
+
+#[test]
+fn hygiene_evidence_manual_snapshot_binds_before_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = init_git_project(dir.path());
+    let core = open(dir.path());
+    for name in ["codex", "agy"] {
+        let script = dir.path().join(name);
+        let text = std::fs::read_to_string(&script).unwrap();
+        std::fs::write(
+            script,
+            text.replace(
+                "\"open_decisions\": ([\"Choose implementation approach\"] if writes else [])",
+                "\"open_decisions\": []",
+            ),
+        )
+        .unwrap();
+    }
+    let conversation = support::fixture_conversation(&core, &project).unwrap().id;
+    let plan = propose(&core, &conversation, "failed_manual");
+    wait_idle(&core, &conversation);
+    let task = core
+        .store
+        .plan(&plan)
+        .unwrap()
+        .into_iter()
+        .find(|task| task.spec["change_kind"] == "code")
+        .expect("source writer");
+    assert_eq!(task.status, "waiting");
+    std::fs::write(project.join("hello.txt"), "manual user fix\n").unwrap();
+    std::fs::write(project.join("notes.txt"), "manual note\n").unwrap();
+    let head_before = git(&project, &["rev-parse", "HEAD"]);
+    let token = core
+        .task_freshness_token(&conversation, &plan, &task.id)
+        .unwrap();
+    core.recover_task(TaskRecoveryRequest {
+        conversation: conversation.clone(),
+        plan: plan.clone(),
+        task: task.id.clone(),
+        action: RecoveryAction::ReviewManualSnapshot,
+        consent_files: None,
+        freshness_token: token,
+        message: None,
+    })
+    .unwrap();
+    let updated = core.task_unscoped(&plan, &task.id).unwrap();
+    let snapshot = updated.result.clone().expect("manual snapshot");
+    assert_eq!(git(&project, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(
+        std::fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "manual user fix\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("notes.txt")).unwrap(),
+        "manual note\n"
+    );
+    let db = rusqlite::Connection::open(dir.path().join("state/core.db")).unwrap();
+    let mut statement = db
+        .prepare(
+            "SELECT phase,result,reviewer_turn FROM task_review_evidence
+             WHERE task_id=?1 AND kind='capture' AND round=?2 ORDER BY phase",
+        )
+        .unwrap();
+    let rows = statement
+        .query_map(rusqlite::params![task.id, updated.round], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 4, "manual phases: {rows:?}");
+    for (phase, result, reviewer) in &rows {
+        if matches!(phase.as_str(), "baseline" | "pre_commit") {
+            assert!(
+                result.is_none() && reviewer.is_none(),
+                "early binding: {rows:?}"
+            );
+        } else {
+            assert_eq!(result.as_deref(), Some(snapshot.as_str()), "phase {phase}");
+        }
+    }
+    let records: i64 = db
+        .query_row(
+            "SELECT count(*) FROM task_review_evidence_inputs i
+             JOIN task_review_evidence e ON e.id=i.record_id
+             WHERE e.task_id=?1",
+            [&task.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        records > 0 && records <= 64,
+        "manual input records: {records}"
+    );
+}
+
+#[test]
+fn hygiene_evidence_manual_missing_provenance_blocks_before_mutation() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = init_git_project(dir.path());
+    let core = open(dir.path());
+    for name in ["codex", "agy"] {
+        let script = dir.path().join(name);
+        let text = std::fs::read_to_string(&script).unwrap();
+        std::fs::write(
+            script,
+            text.replace(
+                "\"open_decisions\": ([\"Choose implementation approach\"] if writes else [])",
+                "\"open_decisions\": []",
+            ),
+        )
+        .unwrap();
+    }
+    let conversation = support::fixture_conversation(&core, &project).unwrap().id;
+    let plan = propose(&core, &conversation, "failed_manual");
+    wait_idle(&core, &conversation);
+    let task = core
+        .store
+        .plan(&plan)
+        .unwrap()
+        .into_iter()
+        .find(|task| task.spec["change_kind"] == "code")
+        .expect("source writer");
+    let db = rusqlite::Connection::open(dir.path().join("state/core.db")).unwrap();
+    db.execute(
+        "DELETE FROM task_review_evidence WHERE task_id=?1",
+        [&task.id],
+    )
+    .unwrap();
+    std::fs::write(project.join("hello.txt"), "user edit must survive\n").unwrap();
+    let head_before = git(&project, &["rev-parse", "HEAD"]);
+    let token = core
+        .task_freshness_token(&conversation, &plan, &task.id)
+        .unwrap();
+    let error = core
+        .recover_task(TaskRecoveryRequest {
+            conversation: conversation.clone(),
+            plan: plan.clone(),
+            task: task.id.clone(),
+            action: RecoveryAction::ReviewManualSnapshot,
+            consent_files: None,
+            freshness_token: token,
+            message: None,
+        })
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("missing manual baseline"),
+        "{error}"
+    );
+    assert_eq!(git(&project, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(
+        std::fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "user edit must survive\n"
+    );
+    let later: i64 = db
+        .query_row(
+            "SELECT count(*) FROM task_review_evidence
+             WHERE task_id=?1 AND phase IN ('post_commit','remaining')",
+            [&task.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(later, 0, "review mutation was not blocked");
 }
 
 #[test]

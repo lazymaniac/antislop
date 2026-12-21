@@ -35,6 +35,73 @@ pub(super) fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
     Ok(command(dir).args(args).output()?)
 }
 
+/// A Git result capped without ever truncating the bytes that are retained.
+/// The reader drains the pipe after the cap so a large diff cannot deadlock the
+/// child; `overflow` makes the caller record a blocked section instead of
+/// silently accepting a prefix.
+pub(crate) struct BoundedOutput {
+    pub status: std::process::ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub stdout_overflow: bool,
+    pub stderr_overflow: bool,
+}
+
+pub(crate) fn git_bounded(dir: &Path, args: &[&str], limit: usize) -> Result<BoundedOutput> {
+    use std::process::Stdio;
+
+    #[cfg(test)]
+    test_observation::arguments(args);
+    let mut child = command(dir)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| Error::Invalid("git bounded output: stdout pipe was not created".into()))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| Error::Invalid("git bounded output: stderr pipe was not created".into()))?;
+    let out = std::thread::spawn(move || read_capped(stdout, limit));
+    let err = std::thread::spawn(move || read_capped(stderr, 8 * 1024));
+    let status = child.wait()?;
+    let (stdout, stdout_overflow) = out
+        .join()
+        .map_err(|_| Error::Invalid("git bounded output: stdout reader panicked".into()))??;
+    let (stderr, stderr_overflow) = err
+        .join()
+        .map_err(|_| Error::Invalid("git bounded output: stderr reader panicked".into()))??;
+    Ok(BoundedOutput {
+        status,
+        stdout,
+        stderr,
+        stdout_overflow,
+        stderr_overflow,
+    })
+}
+
+fn read_capped(mut reader: impl std::io::Read, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut retained = Vec::with_capacity(limit.min(64 * 1024));
+    let mut total = 0u64;
+    let mut buffer = [0u8; 8192];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        total = total.saturating_add(count as u64);
+        let remaining = limit.saturating_sub(retained.len());
+        if remaining > 0 {
+            let take = remaining.min(count);
+            retained.extend_from_slice(&buffer[..take]);
+        }
+    }
+    Ok((retained, total > limit as u64))
+}
+
 pub(super) fn command(dir: &Path) -> Command {
     #[cfg(test)]
     test_observation::command();

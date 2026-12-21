@@ -61,11 +61,7 @@ impl Session {
         }
         gateway.set_capability_inputs(planning_reports, images)?;
         configure_tool_phase(core, &conversation, &gateway)?;
-        if let Some((id, _)) = super::super::task_role(role)
-            && let Some(task) = core.store.task_by_id(id)?
-        {
-            gateway.set_task_contract(serde_json::from_value(task.spec)?)?;
-        }
+        configure_hygiene_evidence(core, &gateway, role)?;
         let launch = launch::command(&spec, &gateway)?;
         let weak = core.weak.get().expect("core weak").clone();
         let terminal =
@@ -654,6 +650,28 @@ impl Session {
             .then(|| first["id"].as_str().map(str::to_owned))
             .flatten()
     }
+}
+
+pub(crate) fn configure_hygiene_evidence(
+    core: &Core,
+    gateway: &mcp::Gateway,
+    role: &str,
+) -> Result<()> {
+    // A reused gateway/session must not inherit another role's reviewer
+    // evidence contract. The registry calls this on the reuse path too.
+    gateway.set_hygiene_evidence(false)?;
+    if let Some((id, reviewer)) = super::super::task_role(role)
+        && let Some(task) = core.store.task_by_id(id)?
+    {
+        let contract = serde_json::from_value(task.spec.clone())?;
+        let hygiene = reviewer
+            && task.round > 0
+            && task.result.is_some()
+            && crate::lean::tasks::task_review_applies_for_task(&task, &contract, role);
+        gateway.set_task_contract(contract)?;
+        gateway.set_hygiene_evidence(hygiene)?;
+    }
+    Ok(())
 }
 
 fn configure_tool_phase(core: &Core, conversation: &str, gateway: &mcp::Gateway) -> Result<()> {

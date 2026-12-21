@@ -177,6 +177,25 @@ fn append_task_context(
         ));
     }
     append_questions(core, &state.turn.id, text)?;
+    if reviewer
+        && task.round > 0
+        && task.result.is_some()
+        && tasks::task_review_applies_for_task(&task, &contract, &state.role)
+    {
+        let hygiene = crate::lean::core::task::hygiene_evidence::remaining(
+            core,
+            &task,
+            &contract,
+            &spec.cwd,
+            &state.turn.id,
+            inputs,
+        )?;
+        text.push_str(&format!(
+            "\nRuntime-owned hygiene checks:\n{}",
+            tasks::hygiene_obligations_text()
+        ));
+        text.push_str(&hygiene);
+    }
     let evidence = core
         .store
         .task_evidence_context(&task.id, task.input_generation)?;

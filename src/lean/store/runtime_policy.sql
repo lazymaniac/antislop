@@ -127,3 +127,105 @@ CREATE TABLE IF NOT EXISTS review_finding_dispositions(
 );
 CREATE INDEX IF NOT EXISTS review_dispositions_by_destination
  ON review_finding_dispositions(destination_task,revision_request) WHERE destination_task IS NOT NULL;
+
+-- Runtime-owned, immutable evidence for the H001–H004 task-review checks.
+-- This is an additive runtime table: databases already at SCHEMA keep their
+-- version and acquire only these tables on the next Store::open.
+CREATE TABLE IF NOT EXISTS task_review_evidence(
+ id TEXT PRIMARY KEY,
+ version INTEGER NOT NULL CHECK(version=1),
+ kind TEXT NOT NULL CHECK(kind IN ('capture','section')),
+ parent_id TEXT REFERENCES task_review_evidence(id) ON DELETE CASCADE,
+ bundle_id TEXT,
+ task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ input_generation INTEGER NOT NULL,
+ round INTEGER NOT NULL,
+ phase TEXT NOT NULL CHECK(phase IN ('baseline','pre_commit','post_commit','remaining')),
+ base TEXT NOT NULL,
+ result TEXT,
+ reviewer_turn TEXT REFERENCES turns(id) ON DELETE CASCADE,
+ status TEXT NOT NULL CHECK(status IN ('ok','empty','binary','blocked','error','denied_read','non_utf8','overflow','stale','ambiguous')),
+ error TEXT,
+ label TEXT NOT NULL,
+ bytes INTEGER NOT NULL CHECK(bytes>=0 AND bytes<=262144),
+ sha256 TEXT NOT NULL,
+ content_id TEXT NOT NULL,
+ content_bytes INTEGER NOT NULL,
+ created_ms INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS task_review_evidence_capture_phase
+ ON task_review_evidence(task_id,input_generation,round,phase)
+ WHERE kind='capture' AND phase IN ('baseline','pre_commit','post_commit');
+CREATE UNIQUE INDEX IF NOT EXISTS task_review_evidence_section_label
+ ON task_review_evidence(parent_id,label) WHERE kind='section';
+CREATE UNIQUE INDEX IF NOT EXISTS task_review_evidence_remaining_turn
+ ON task_review_evidence(task_id,input_generation,round,phase,reviewer_turn)
+ WHERE kind='capture' AND phase='remaining';
+CREATE INDEX IF NOT EXISTS task_review_evidence_bundle
+ ON task_review_evidence(bundle_id,kind,label);
+CREATE INDEX IF NOT EXISTS task_review_evidence_task_generation
+ ON task_review_evidence(task_id,input_generation,round,phase);
+
+-- A bundle is a binding, not a mutable copy of an early capture. Early capture
+-- rows keep result/reviewer_turn NULL; this table binds them to the exact
+-- result and reviewer turn only when the remaining capture is attached.
+CREATE TABLE IF NOT EXISTS task_review_evidence_bundles(
+ bundle_id TEXT NOT NULL,
+ capture_id TEXT NOT NULL REFERENCES task_review_evidence(id) ON DELETE CASCADE,
+ task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ input_generation INTEGER NOT NULL,
+ round INTEGER NOT NULL,
+ base TEXT NOT NULL,
+ result TEXT NOT NULL,
+ reviewer_turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+ PRIMARY KEY(bundle_id,capture_id)
+);
+CREATE INDEX IF NOT EXISTS task_review_evidence_bundles_turn
+ ON task_review_evidence_bundles(reviewer_turn,bundle_id);
+CREATE INDEX IF NOT EXISTS task_review_evidence_bundles_task
+ ON task_review_evidence_bundles(task_id,input_generation,round,reviewer_turn);
+-- A capture may be referenced by more than one exact reviewer-turn bundle
+-- (for example, a reviewer retry); the bundle/turn pair remains the binding.
+-- Drop the index name used by early development schemas before recreating it
+-- as a lookup index, without changing any manifest rows.
+DROP INDEX IF EXISTS task_review_evidence_bundles_capture;
+CREATE INDEX IF NOT EXISTS task_review_evidence_bundles_capture
+ ON task_review_evidence_bundles(capture_id);
+
+CREATE TABLE IF NOT EXISTS task_review_evidence_retention(
+ task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ input_generation INTEGER NOT NULL,
+ reason TEXT NOT NULL,
+ retained_ms INTEGER NOT NULL,
+ PRIMARY KEY(task_id,input_generation)
+);
+
+-- A later manual-review round may reference an earlier valid baseline without
+-- copying its bodies or mistaking a dirty checkout for new provenance. The
+-- target rows are immutable and share the source content references; the
+-- mapping also keeps the source alive until the target is collected.
+CREATE TABLE IF NOT EXISTS task_review_evidence_carry(
+ target_capture_id TEXT PRIMARY KEY REFERENCES task_review_evidence(id) ON DELETE CASCADE,
+ source_capture_id TEXT NOT NULL,
+ task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ input_generation INTEGER NOT NULL,
+ source_round INTEGER NOT NULL,
+ target_round INTEGER NOT NULL,
+ base TEXT NOT NULL,
+ created_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_review_evidence_carry_source
+ ON task_review_evidence_carry(source_capture_id);
+
+-- Exact reviewer-facing input ids are metadata only. The referenced body still
+-- lives in Content and in the immutable capture/section row.
+CREATE TABLE IF NOT EXISTS task_review_evidence_inputs(
+ turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+ input_id TEXT NOT NULL,
+ bundle_id TEXT NOT NULL,
+ record_id TEXT NOT NULL REFERENCES task_review_evidence(id) ON DELETE CASCADE,
+ label TEXT NOT NULL,
+ PRIMARY KEY(turn_id,input_id)
+);
+CREATE INDEX IF NOT EXISTS task_review_evidence_inputs_bundle
+ ON task_review_evidence_inputs(bundle_id,turn_id,input_id);

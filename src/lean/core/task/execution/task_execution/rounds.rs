@@ -43,7 +43,8 @@ impl Execution<'_> {
         else {
             return Ok(None);
         };
-        let changes = worker::commit_round(
+        let changes = worker::commit_round_with_evidence(
+            self.core,
             self.task,
             &self.spec,
             self.worktree.as_deref(),
@@ -171,7 +172,8 @@ impl Execution<'_> {
         finished: FinishedWorker,
         started: std::time::SystemTime,
     ) -> Result<bool> {
-        let obligations = tasks::obligations(&self.spec);
+        let obligations =
+            tasks::task_review_obligations_for_turn(self.task, &self.spec, &self.reviewer)?;
         let incomplete = !tasks::unaccounted(&verdict, &obligations).is_empty();
         tasks::settle(
             &mut verdict,

@@ -48,6 +48,9 @@ pub(crate) struct TurnInputs {
 struct Entry {
     label: String,
     body: String,
+    /// Runtime evidence references are distinguishable from an authored
+    /// document that happens to have the same label and contents.
+    runtime: bool,
     required: ReadFor,
     next: Option<String>,
     served: BTreeSet<Option<String>>,
@@ -84,13 +87,63 @@ impl TurnInputs {
         }
     }
 
+    /// Runtime-owned evidence is never inlined into a prompt or event payload,
+    /// including in embedded prompt tests. It is always an exact turn input.
+    pub(crate) fn runtime_reference(
+        &mut self,
+        label: &str,
+        body: &str,
+        required: ReadFor,
+    ) -> (String, String) {
+        // Prompt preparation can validate an existing runtime bundle before
+        // native session setup and then register it again while rendering the
+        // prompt. Reuse the exact record instead of allocating a second input
+        // (and doubling the bounded bundle record count).
+        let existing = self
+            .entries
+            .iter()
+            .find(|(_, entry)| entry.runtime && entry.label == label && entry.body == body)
+            .map(|(reference, _)| reference.clone());
+        let rendered = if let Some(reference) = existing {
+            format!(
+                "{label} ({} UTF-8 bytes): read_turn_input with input={reference}. Follow cursor until complete=true.",
+                body.len()
+            )
+        } else {
+            self.index_runtime_document(label, body, required)
+        };
+        let input = rendered
+            .rsplit("input=")
+            .next()
+            .and_then(|tail| tail.split('.').next())
+            .filter(|id| id.starts_with("input-"))
+            .unwrap_or_default()
+            .to_owned();
+        (rendered, input)
+    }
+
     fn index_document(&mut self, label: &str, body: &str, required: ReadFor) -> String {
+        self.index_document_with_kind(label, body, required, false)
+    }
+
+    fn index_runtime_document(&mut self, label: &str, body: &str, required: ReadFor) -> String {
+        self.index_document_with_kind(label, body, required, true)
+    }
+
+    fn index_document_with_kind(
+        &mut self,
+        label: &str,
+        body: &str,
+        required: ReadFor,
+        runtime: bool,
+    ) -> String {
         let reference = format!("input-{}", self.entries.len() + 1);
         self.entries.insert(
             reference.clone(),
             Entry {
                 label: label.into(),
                 body: body.into(),
+                runtime,
                 required,
                 next: None,
                 served: BTreeSet::new(),

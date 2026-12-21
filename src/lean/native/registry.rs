@@ -213,6 +213,11 @@ impl Registry {
             && (spec.resume == session.identity() || !session.primed.load(Ordering::SeqCst))
             && session.check_alive().is_ok()
         {
+            // The same CLI can be reused for a later reviewer round. Refresh
+            // the exact task contract and H-evidence capability before any
+            // new prompt is submitted; otherwise a reused gateway could
+            // advertise checks without a bundle (or retain an old bundle).
+            session::configure_hygiene_evidence(core, &session.gateway, role)?;
             return Ok(session);
         }
         if let Some(session) = self.get(conversation, role)?

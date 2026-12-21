@@ -75,14 +75,32 @@ impl TurnResult {
     }
 
     pub fn validate_task(&self, spec: &TaskContract, reviewer: bool) -> Result<()> {
+        let obligations = crate::lean::tasks::obligations(spec);
+        self.validate_task_with_obligations(spec, reviewer, &obligations)
+    }
+
+    /// Validate against the exact obligations rendered into this reviewer
+    /// turn. Runtime-owned H checks are included only for an applicable task
+    /// review; workers and legacy callers keep the authored obligation set.
+    pub fn validate_task_with_obligations(
+        &self,
+        spec: &TaskContract,
+        reviewer: bool,
+        obligations: &[(String, String)],
+    ) -> Result<()> {
         require(
             serde_json::to_vec(self)?.len() <= 256 * 1024,
             "result exceeds 256 KiB; keep the report compact and reference task artifacts",
         )?;
-        self.validate_task_shape(spec, reviewer)
+        self.validate_task_shape(spec, reviewer, obligations)
     }
 
-    fn validate_task_shape(&self, spec: &TaskContract, reviewer: bool) -> Result<()> {
+    fn validate_task_shape(
+        &self,
+        spec: &TaskContract,
+        reviewer: bool,
+        obligations: &[(String, String)],
+    ) -> Result<()> {
         match self {
             Self::Completed {
                 summary,
@@ -102,7 +120,9 @@ impl TurnResult {
                     "resume_condition: required",
                 )
             }
-            Self::Review { report, verdict } if reviewer => validate_review(report, verdict, spec),
+            Self::Review { report, verdict } if reviewer => {
+                validate_review_with_obligations(report, verdict, obligations)
+            }
             Self::NeedsInput {
                 request,
                 checkpoint,
@@ -240,11 +260,14 @@ pub(crate) fn validate_session_branch_name(branch: &str) -> Result<()> {
     )
 }
 
-fn validate_review(report: &str, verdict: &Verdict, spec: &TaskContract) -> Result<()> {
+fn validate_review_with_obligations(
+    report: &str,
+    verdict: &Verdict,
+    obligations: &[(String, String)],
+) -> Result<()> {
     require(!report.trim().is_empty(), "report: required")?;
-    let obligations = crate::lean::tasks::obligations(spec);
-    validate_coverage(verdict, &obligations)?;
-    validate_findings(verdict, &obligations)?;
+    validate_coverage(verdict, obligations)?;
+    validate_findings(verdict, obligations)?;
     for (id, check) in &verdict.coverage {
         if check["status"] == "issue" {
             let related: Vec<_> = verdict
@@ -263,7 +286,7 @@ fn validate_review(report: &str, verdict: &Verdict, spec: &TaskContract) -> Resu
             )?;
         }
     }
-    validate_complete_coverage(verdict, &obligations)?;
+    validate_complete_coverage(verdict, obligations)?;
     validate_blocking_checks(verdict)?;
     validate_verdict_consistency(verdict)
 }
