@@ -43,7 +43,7 @@ fn summary_record(stored: &Value, rows: &[CheckRow]) -> Rc<DetailRecord> {
     let settled = rows.iter().filter(|row| row.state == "settled").count();
     let accepted = rows
         .iter()
-        .filter(|row| row.status.as_deref() == Some("ok"))
+        .filter(|row| matches!(row.status.as_deref(), Some("ok" | "n/a")))
         .count();
     let issues = rows
         .iter()

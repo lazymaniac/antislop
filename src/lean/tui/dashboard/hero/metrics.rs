@@ -83,7 +83,7 @@ impl Details {
         let reviewed = rows.iter().any(|row| row.state == "settled");
         let accepted = rows
             .iter()
-            .filter(|row| row.status.as_deref() == Some("ok"))
+            .filter(|row| matches!(row.status.as_deref(), Some("ok" | "n/a")))
             .count();
         let fill = if !reviewed {
             theme.text()
