@@ -2305,6 +2305,147 @@ fn hygiene_evidence_normal_commit_binds_the_reviewer_bundle() {
     }
 }
 
+#[test]
+fn hygiene_legacy_approved_verdict_cannot_land() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(dir.path());
+    let state = dir.path().join("state");
+    let base = antislop::lean::git::head(&project).unwrap();
+    let config = Config::from_toml(include_str!("../examples/antislop.toml")).unwrap();
+    let core = Core::open(&state, config.clone()).unwrap();
+    let conversation = support::fixture_conversation(&core, &project).unwrap();
+    let run = core
+        .store
+        .create_scope(&conversation.id, "Create a result file")
+        .unwrap();
+    let spec: antislop::lean::tasks::TaskContract = serde_json::from_value(serde_json::json!({
+        "id":"writer", "title":"Write file", "goal":"Create result.txt",
+        "acceptance_criteria":[{"id":"C1","text":"The file exists"}],
+        "kind":"implementation", "change_kind":"code",
+        "reviewer":{"summary":"file content"}
+    }))
+    .unwrap();
+    let mut task = core
+        .store
+        .add_plan(&conversation.id, &[serde_json::to_value(&spec).unwrap()])
+        .unwrap()
+        .remove(0);
+    core.store
+        .bind_plan_scope(&conversation.id, &task.plan_id, &run.id)
+        .unwrap();
+    let worktree = dir.path().join("writer");
+    antislop::lean::git::add_worktree(&project, &worktree, "test-writer", &base).unwrap();
+    std::fs::write(worktree.join("result.txt"), "approved result\n").unwrap();
+    let result =
+        antislop::lean::git::commit_all(&worktree, antislop::lean::git::CommitPurpose::TaskResult)
+            .unwrap();
+    task.status = "needs_user".into();
+    task.round = 1;
+    task.base = Some(base.clone());
+    task.result = Some(result.clone());
+    // Legacy approved verdict: approved, but no H001–H004 coverage and no
+    // runtime bundle. Consent integration must fail before Git is mutated.
+    task.verdict = Some(serde_json::json!({"approved": true, "findings": [], "coverage": {}}));
+    core.store.update_task(&task).unwrap();
+    let project_head_before = antislop::lean::git::head(&project).unwrap();
+    let token = core
+        .task_freshness_token(&conversation.id, &task.plan_id, &task.id)
+        .unwrap();
+    let error = core
+        .recover_task(antislop::lean::TaskRecoveryRequest {
+            conversation: conversation.id.clone(),
+            plan: task.plan_id.clone(),
+            task: task.id.clone(),
+            action: antislop::lean::RecoveryAction::IntegrateWithConsent,
+            consent_files: Some(vec!["result.txt".into()]),
+            freshness_token: token,
+            message: None,
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("H001"), "{error}");
+    let after = core.task_unscoped(&task.plan_id, &task.id).unwrap();
+    assert_eq!(
+        after.status, "needs_user",
+        "legacy verdict must not approve"
+    );
+    assert!(!project.join("result.txt").exists(), "nothing may land");
+    assert_eq!(
+        antislop::lean::git::head(&project).unwrap(),
+        project_head_before
+    );
+}
+
+#[test]
+fn hygiene_unparseable_approved_verdict_cannot_land() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(dir.path());
+    let state = dir.path().join("state");
+    let base = antislop::lean::git::head(&project).unwrap();
+    let config = Config::from_toml(include_str!("../examples/antislop.toml")).unwrap();
+    let core = Core::open(&state, config.clone()).unwrap();
+    let conversation = support::fixture_conversation(&core, &project).unwrap();
+    let run = core
+        .store
+        .create_scope(&conversation.id, "Create a result file")
+        .unwrap();
+    let spec: antislop::lean::tasks::TaskContract = serde_json::from_value(serde_json::json!({
+        "id":"writer", "title":"Write file", "goal":"Create result.txt",
+        "acceptance_criteria":[{"id":"C1","text":"The file exists"}],
+        "kind":"implementation", "change_kind":"code",
+        "reviewer":{"summary":"file content"}
+    }))
+    .unwrap();
+    let mut task = core
+        .store
+        .add_plan(&conversation.id, &[serde_json::to_value(&spec).unwrap()])
+        .unwrap()
+        .remove(0);
+    core.store
+        .bind_plan_scope(&conversation.id, &task.plan_id, &run.id)
+        .unwrap();
+    let worktree = dir.path().join("writer");
+    antislop::lean::git::add_worktree(&project, &worktree, "test-writer", &base).unwrap();
+    std::fs::write(worktree.join("result.txt"), "approved result\n").unwrap();
+    let result =
+        antislop::lean::git::commit_all(&worktree, antislop::lean::git::CommitPurpose::TaskResult)
+            .unwrap();
+    task.status = "needs_user".into();
+    task.round = 1;
+    task.base = Some(base.clone());
+    task.result = Some(result.clone());
+    // Malformed verdict claiming approval: raw approved is not a boolean,
+    // so the verdict cannot deserialize. Consent integration must fail
+    // closed before Git is mutated instead of skipping validation.
+    task.verdict = Some(serde_json::json!({"approved": "yes", "findings": []}));
+    core.store.update_task(&task).unwrap();
+    let project_head_before = antislop::lean::git::head(&project).unwrap();
+    let token = core
+        .task_freshness_token(&conversation.id, &task.plan_id, &task.id)
+        .unwrap();
+    let error = core
+        .recover_task(antislop::lean::TaskRecoveryRequest {
+            conversation: conversation.id.clone(),
+            plan: task.plan_id.clone(),
+            task: task.id.clone(),
+            action: antislop::lean::RecoveryAction::IntegrateWithConsent,
+            consent_files: Some(vec!["result.txt".into()]),
+            freshness_token: token,
+            message: None,
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("H001"), "{error}");
+    let after = core.task_unscoped(&task.plan_id, &task.id).unwrap();
+    assert_eq!(
+        after.status, "needs_user",
+        "malformed verdict must not approve"
+    );
+    assert!(!project.join("result.txt").exists(), "nothing may land");
+    assert_eq!(
+        antislop::lean::git::head(&project).unwrap(),
+        project_head_before
+    );
+}
+
 fn card(core: &Core, conversation: &str, spec_id: &str) -> (Value, Value) {
     let task = core
         .store

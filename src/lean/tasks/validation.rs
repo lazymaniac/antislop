@@ -71,6 +71,15 @@ pub fn task_review_applies_for_task(task: &Task, spec: &TaskContract, role: &str
     task_review_applies_inner(spec, role, Some(task.id.as_str()))
 }
 
+/// Whether a task is options-related: an Options task, a task owned by an
+/// options task, or a task depending on an options prerequisite. Mirrors the
+/// options exemptions in [`task_review_applies_inner`].
+pub fn is_options_related(task: &TaskContract) -> bool {
+    task.kind == WorkKind::Options
+        || task.options_for.is_some()
+        || worker::has_options_prerequisite(task)
+}
+
 fn task_review_applies_inner(task: &TaskContract, role: &str, database_id: Option<&str>) -> bool {
     let authored = role.strip_prefix("reviewer:") == Some(task.id.as_str());
     let runtime = database_id
@@ -309,4 +318,40 @@ pub fn check_comments_text(comments: &[(String, String)]) -> String {
         prompts::template!(CHECK_COMMENTS),
         crate::lean::prompt_context::untrusted("User check comments", &list.join("\n"))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contract(id: &str, kind: &str, depends_on: &[&str]) -> TaskContract {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "title": "t", "goal": "g", "kind": kind,
+            "change_kind": "code",
+            "acceptance_criteria": [],
+            "depends_on": depends_on,
+            "reviewer": {"summary": "r"}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn options_related_covers_prerequisite_dependencies() {
+        assert!(is_options_related(&contract(
+            "impl",
+            "implementation",
+            &["impl-options"]
+        )));
+        assert!(is_options_related(&contract(
+            "impl",
+            "implementation",
+            &["impl-options-2"]
+        )));
+        assert!(is_options_related(&contract("opts", "options", &[])));
+        assert!(!is_options_related(&contract(
+            "plain",
+            "implementation",
+            &["other"]
+        )));
+    }
 }

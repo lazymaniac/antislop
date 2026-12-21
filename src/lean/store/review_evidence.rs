@@ -651,6 +651,31 @@ impl Store {
         )?)
     }
 
+    /// Bundle ids bound to exactly this task identity. Landing and recovery
+    /// revalidation use this instead of a reviewer turn, which may be gone
+    /// after a daemon restart; a missing or ambiguous result is a stale
+    /// verdict, never a reason to land on a guess.
+    pub(in crate::lean) fn task_review_bundle_ids_for_current(
+        &self,
+        task: &str,
+        generation: i64,
+        round: u32,
+        base: &str,
+        result: &str,
+    ) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT DISTINCT bundle_id FROM task_review_evidence_bundles
+             WHERE task_id=?1 AND input_generation=?2 AND round=?3 AND base=?4 AND result=?5",
+        )?;
+        Ok(statement
+            .query_map(
+                rusqlite::params![task, generation, round as i64, base, result],
+                |row| row.get::<_, String>(0),
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     pub(in crate::lean) fn task_review_bundle_for_turn(
         &self,
         turn: &str,

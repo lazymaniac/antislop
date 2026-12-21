@@ -202,6 +202,128 @@ impl Core {
                 && task.result.as_deref() == Some(bundle.result.as_str()),
             "H001–H004: runtime bundle is stale for this reviewer result",
         )?;
+        self.check_hygiene_bundle(turn, task, verdict, &bundle)
+    }
+
+    /// Revalidate a stored approved verdict against the current runtime
+    /// bundle for the task's exact identity, without a reviewer turn. This is
+    /// the landing/recovery gate: a legacy verdict with no H coverage, a
+    /// verdict whose result moved, or a bundle whose rows are blocked or
+    /// unreadable fails here and must not mutate Git.
+    pub(in crate::lean) fn validate_current_hygiene_verdict(
+        &self,
+        task: &Task,
+        spec: &TaskContract,
+        verdict: &tasks::Verdict,
+    ) -> Result<()> {
+        if !crate::lean::tasks::task_review_applies_for_task(
+            task,
+            spec,
+            &format!("reviewer:{}", task.id),
+        ) {
+            return Ok(());
+        }
+        require(verdict.approved, "H001–H004: verdict is not approved")?;
+        require(task.round > 0, "H001–H004: verdict has no review round")?;
+        let base = task
+            .base
+            .as_deref()
+            .ok_or_else(|| crate::invalid("H001–H004: approved verdict has no recorded base"))?;
+        let result = task
+            .result
+            .as_deref()
+            .ok_or_else(|| crate::invalid("H001–H004: approved verdict has no recorded result"))?;
+        let ids = self.store.task_review_bundle_ids_for_current(
+            &task.id,
+            task.input_generation,
+            task.round,
+            base,
+            result,
+        )?;
+        require(
+            ids.len() == 1,
+            "H001–H004: no current runtime hygiene bundle for this approved verdict",
+        )?;
+        let bundle = self
+            .store
+            .task_review_bundle(&ids[0], None)?
+            .ok_or_else(|| {
+                crate::invalid("H001–H004: current runtime hygiene bundle is missing")
+            })?;
+        require(
+            bundle.task_id == task.id
+                && bundle.input_generation == task.input_generation
+                && bundle.round == task.round
+                && bundle.base == base
+                && bundle.result == result,
+            "H001–H004: runtime bundle is stale for this approved verdict",
+        )?;
+        let turn = bundle.reviewer_turn.clone();
+        self.check_hygiene_bundle(&turn, task, verdict, &bundle)
+    }
+
+    /// Fail-closed landing gate for a producer whose acceptance is already
+    /// established (e.g. batch producer status APPROVED): an applicable
+    /// task must carry a parseable approved verdict with current H-backed
+    /// coverage. Missing, unparseable, or non-approved verdicts block.
+    pub(in crate::lean) fn require_current_hygiene_verdict(
+        &self,
+        task: &Task,
+        spec: &TaskContract,
+    ) -> Result<()> {
+        if !crate::lean::tasks::task_review_applies_for_task(
+            task,
+            spec,
+            &format!("reviewer:{}", task.id),
+        ) {
+            return Ok(());
+        }
+        let raw = task.verdict.as_ref().ok_or_else(|| {
+            crate::invalid("H001–H004: accepted producer has no approved verdict")
+        })?;
+        let verdict: tasks::Verdict = serde_json::from_value(raw.clone()).map_err(|error| {
+            crate::invalid(format!(
+                "H001–H004: approved verdict is unparseable: {error}"
+            ))
+        })?;
+        self.validate_current_hygiene_verdict(task, spec, &verdict)
+    }
+
+    /// Fail-closed variant for paths that only validate when a verdict is
+    /// stored: a present verdict must be parseable, and an approved one
+    /// must still carry current H-backed coverage. A missing or
+    /// non-approved verdict keeps the caller's existing path.
+    pub(in crate::lean) fn validate_stored_hygiene_verdict(
+        &self,
+        task: &Task,
+        spec: &TaskContract,
+    ) -> Result<()> {
+        if !crate::lean::tasks::task_review_applies_for_task(
+            task,
+            spec,
+            &format!("reviewer:{}", task.id),
+        ) {
+            return Ok(());
+        }
+        let Some(raw) = task.verdict.as_ref() else {
+            return Ok(());
+        };
+        let verdict: tasks::Verdict = serde_json::from_value(raw.clone()).map_err(|error| {
+            crate::invalid(format!("H001–H004: stored verdict is unparseable: {error}"))
+        })?;
+        if verdict.approved {
+            self.validate_current_hygiene_verdict(task, spec, &verdict)?;
+        }
+        Ok(())
+    }
+
+    fn check_hygiene_bundle(
+        &self,
+        turn: &str,
+        _task: &Task,
+        verdict: &tasks::Verdict,
+        bundle: &crate::lean::store::ReviewBundle,
+    ) -> Result<()> {
         if let Some(row) = bundle
             .captures
             .iter()

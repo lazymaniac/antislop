@@ -1389,6 +1389,77 @@ fn hygiene_evidence_manual_missing_provenance_blocks_before_mutation() {
 }
 
 #[test]
+fn hygiene_manual_legacy_approved_verdict_blocks_before_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = init_git_project(dir.path());
+    let core = open(dir.path());
+    let conversation = support::fixture_conversation(&core, &project).unwrap();
+    let base = git(&project, &["rev-parse", "HEAD"]);
+    let run = core
+        .store
+        .create_scope(&conversation.id, "Fix hello")
+        .unwrap();
+    let mut task = core
+        .store
+        .add_plan(
+            &conversation.id,
+            &[json!({
+                "id": "fixer", "title": "Fix hello", "goal": "Fix hello.txt",
+                "acceptance_criteria": [{"id": "C1", "text": "The file is fixed"}],
+                "kind": "implementation", "change_kind": "code",
+                "reviewer": {"summary": "file content"}
+            })],
+        )
+        .unwrap()
+        .remove(0);
+    core.store
+        .bind_plan_scope(&conversation.id, &task.plan_id, &run.id)
+        .unwrap();
+    // A legacy approved verdict with no H001–H004 bundle coverage. The
+    // early dispatch guard must fail before prepare_review snapshots,
+    // increments the round, or touches the review worktree.
+    task.status = "waiting".into();
+    task.round = 1;
+    task.base = Some(base.clone());
+    task.verdict = Some(json!({"approved": true, "findings": [], "coverage": {}}));
+    core.store.update_task(&task).unwrap();
+    std::fs::write(project.join("hello.txt"), "user edit must survive\n").unwrap();
+    let head_before = git(&project, &["rev-parse", "HEAD"]);
+    let token = core
+        .task_freshness_token(&conversation.id, &task.plan_id, &task.id)
+        .unwrap();
+    let error = core
+        .recover_task(TaskRecoveryRequest {
+            conversation: conversation.id.clone(),
+            plan: task.plan_id.clone(),
+            task: task.id.clone(),
+            action: RecoveryAction::ReviewManualSnapshot,
+            consent_files: None,
+            freshness_token: token,
+            message: None,
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("H001"), "{error}");
+    let after = core.task_unscoped(&task.plan_id, &task.id).unwrap();
+    assert_eq!(after.round, 1, "round must not advance");
+    assert_eq!(after.status, "waiting");
+    assert_eq!(git(&project, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(
+        std::fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "user edit must survive\n"
+    );
+    let db = rusqlite::Connection::open(dir.path().join("state/core.db")).unwrap();
+    let later: i64 = db
+        .query_row(
+            "SELECT count(*) FROM task_review_evidence WHERE task_id=?1",
+            [&task.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(later, 0, "no snapshot/review capture may be created");
+}
+
+#[test]
 fn test_recover_task_retry_with_guidance() {
     let dir = tempfile::tempdir().unwrap();
     let project = init_git_project(dir.path());

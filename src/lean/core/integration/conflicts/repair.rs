@@ -15,6 +15,7 @@ pub(super) struct Repair<'a> {
     base: String,
     attempts: u64,
     evidence_task: Task,
+    repair_changed_files: Vec<String>,
 }
 
 pub(super) struct RepairParts<'a> {
@@ -55,6 +56,7 @@ impl<'a> Repair<'a> {
             base,
             attempts,
             evidence_task,
+            repair_changed_files: Vec::new(),
         }
     }
 
@@ -249,6 +251,9 @@ impl<'a> Repair<'a> {
             self.onto,
             git::CommitPurpose::Repair,
         )?;
+        // Propagate git errors: defaulting to an empty list would let
+        // queue_review resume the batch without independent review.
+        self.repair_changed_files = git::changed_files(self.worktree, self.onto, &result)?;
         self.task.base = Some(self.onto.to_owned());
         self.task.result = Some(result.clone());
         self.evidence_task.result = Some(result);
@@ -263,6 +268,22 @@ impl<'a> Repair<'a> {
 
     fn queue_review(&mut self) -> Result<()> {
         if self.spec.integration_batch {
+            // A batch repair that introduces code changes needs independent
+            // review before the batch continues; options-related repairs
+            // keep their existing path. With no reviewer queued for batch
+            // repairs, block instead of landing unreviewed code.
+            // Options-related repairs (Options tasks, options-owned tasks,
+            // and tasks with an options prerequisite) keep their path.
+            let options_related = crate::lean::tasks::is_options_related(self.spec);
+            if self.spec.changes_code() && !options_related && !self.repair_changed_files.is_empty()
+            {
+                return self.core.stop(
+                    self.conversation,
+                    self.task,
+                    status::NEEDS_USER,
+                    Some("batch conflict repair introduced code changes; independent review is required before batch integration continues"),
+                );
+            }
             return self
                 .core
                 .set_status(self.conversation, self.task, status::WORKING);

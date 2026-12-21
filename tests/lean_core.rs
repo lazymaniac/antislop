@@ -1,4 +1,5 @@
 mod common;
+mod support;
 use antislop::{
     config::Config,
     lean::{Core, store::TurnStatus},
@@ -2135,6 +2136,152 @@ fn runtime_activation_checks_environment_drains_work_and_confirms_the_successor(
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&offline.stdout).unwrap()["state"],
         "applied"
+    );
+}
+
+#[test]
+fn hygiene_batch_no_quality_gates_current_h_producer_lands() {
+    // A NoQualityGates code producer with a current H-backed approved
+    // verdict lands through the final integration batch; the batch gate
+    // must not block a current bundle.
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(&project)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::write(project.join("README"), "readme\n").unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@localhost",
+                "add",
+                "."
+            ])
+            .current_dir(&project)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@localhost",
+                "commit",
+                "-qm",
+                "base"
+            ])
+            .current_dir(&project)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let codex = dir.path().join("codex");
+    std::fs::write(
+        &codex,
+        r#"#!/usr/bin/env python3
+import json, sys
+prompt = sys.argv[-1]
+plan = {"tasks": [{"id": "t1", "title": "Add greeting", "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Create hello.txt", "change_kind": "code", "kind": "implementation", "open_decisions": [], "reviewer": {"summary": "file content"}}]}
+answer = "Plan.\n```plan\n" + json.dumps(plan) + "\n```" if "You are the planner" in prompt else "done"
+print(json.dumps({"type": "thread.started", "thread_id": "orch"}))
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
+print(json.dumps({"type": "turn.completed", "usage": {}}))
+"#,
+    )
+    .unwrap();
+    let agy = dir.path().join("agy");
+    std::fs::write(
+        &agy,
+        r#"#!/usr/bin/env python3
+import json, re, sys
+prompt = sys.argv[-1]
+print(json.dumps({"event": "init", "conversation_id": "s"}), flush=True)
+def cover(answer):
+    ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
+    if not ids or "```verdict" not in answer:
+        return answer
+    head, body = answer.rsplit("```verdict", 1)
+    data = json.loads(body.split("```")[0])
+    inputs = re.findall(r"read_turn_input with input=(input-\\d+)", prompt)
+    evidence = inputs[0] if inputs else ""
+    data["coverage"] = {i: ({"status": "ok", "note": f"inspected {evidence} diff {i} hello.txt:1", "evidence": evidence} if i.startswith("H") and evidence else {"status": "ok", "note": "checked", "evidence": evidence}) for i in ids}
+    return head + "```verdict\n" + json.dumps(data) + "\n```"
+if "independent plan reviewer" in prompt.lower() or "independent delivery auditor" in prompt:
+    answer = "```verdict\n" + json.dumps({"approved": True, "findings": []}) + "\n```"
+elif "independent Task Reviewer" in prompt:
+    answer = "```verdict\n" + json.dumps({"approved": "git diff" in prompt, "findings": []}) + "\n```"
+elif "independent Code Reviewer" in prompt:
+    answer = "```verdict\n" + json.dumps({"approved": True, "findings": []}) + "\n```"
+else:
+    with open("hello.txt", "w") as f:
+        f.write("from worker\n")
+    answer = "wrote hello.txt"
+answer = cover(answer)
+print(json.dumps({"event": "result", "result": {"conversation_id": "worker", "status": "SUCCESS", "response": answer, "usage": {}}}))
+"#,
+    )
+    .unwrap();
+    for script in [&codex, &agy] {
+        support::install_task_protocol(script);
+        support::install_task_options_protocol(script);
+        std::fs::set_permissions(script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        common::interactive(script);
+    }
+    let config = Config::from_toml(&common::fixture_config_toml(&codex, Some(&agy))).unwrap();
+    let state = project.join(".antislop");
+    let core = Core::open(&state, config).unwrap();
+    let conversation = support::fixture_conversation_with_requirements(
+        &core,
+        &project,
+        "Add a greeting by creating hello.txt.",
+    )
+    .unwrap();
+    support::select_fixture_team(
+        &state,
+        &conversation.id,
+        antislop::lean::tasks::Team::NoQualityGates,
+    );
+    core.send(&conversation.id, "add a greeting").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let plan = loop {
+        if let Some(task) = core.store.latest_plan(&conversation.id).unwrap().first()
+            && task.status == "proposed"
+            && core
+                .store
+                .plan_review_approved(&conversation.id, &task.plan_id)
+                .unwrap()
+        {
+            break task.plan_id.clone();
+        }
+        assert!(Instant::now() < deadline, "reviewed plan was not proposed");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    core.resume_plan(&conversation.id, &plan).unwrap();
+    wait_idle(&core, &conversation.id);
+    let tasks = core.store.plan(&plan).unwrap();
+    let producer = tasks
+        .iter()
+        .find(|t| t.spec["id"] == "t1")
+        .expect("producer");
+    assert_eq!(producer.status, "approved");
+    let session = support::session_worktree(&core, &project, &conversation.id);
+    assert_eq!(
+        std::fs::read_to_string(session.join("hello.txt")).unwrap(),
+        "from worker\n",
+        "current H-backed producer must land through the batch"
     );
 }
 

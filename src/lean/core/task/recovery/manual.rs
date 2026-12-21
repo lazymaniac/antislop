@@ -35,6 +35,12 @@ fn await_consent(
     fixed: &[String],
 ) -> Result<()> {
     super::ensure_current(core, work)?;
+    // Later revalidation (not the dispatch guard): the fresh verdict must
+    // still be current-H-backed for the snapshot it approved before any
+    // status/result mutation is persisted.
+    if review.verdict.approved {
+        core.validate_current_hygiene_verdict(&work.task, &work.spec, &review.verdict)?;
+    }
     work.spec.validate_change_paths(fixed)?;
     work.task.result = Some(review.snapshot.clone());
     work.task.status = status::NEEDS_USER.into();
@@ -58,6 +64,7 @@ fn persist_manual(
     let _graph = core.locks.graph();
     let _integration = core.locks.integration();
     super::ensure_current(core, work)?;
+    core.validate_stored_hygiene_verdict(&work.task, &work.spec)?;
     core.store.update_task(&work.task)?;
     core.announce_task(&work.req.conversation, &work.task, findings);
     manual_event(core, work, notice, snapshot, findings)?;

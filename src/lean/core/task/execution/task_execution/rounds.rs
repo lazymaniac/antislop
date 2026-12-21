@@ -249,6 +249,22 @@ impl Execution<'_> {
     }
 
     fn approve_round(&mut self) -> Result<()> {
+        // Revalidate before any landing mutation: the just-saved approved
+        // verdict must still be current-H-backed for the task's result.
+        // An unparseable stored verdict fails closed here too.
+        if let Err(error) = self
+            .core
+            .validate_stored_hygiene_verdict(self.task, &self.spec)
+        {
+            return self.core.stop(
+                self.conversation,
+                self.task,
+                status::NEEDS_USER,
+                Some(&format!(
+                    "approved verdict failed current H001-H004 revalidation: {error}"
+                )),
+            );
+        }
         if self.spec.changes_code()
             && !self.spec.integration_batch
             && self.core.store.team(self.conversation)? == tasks::Team::NoQualityGates

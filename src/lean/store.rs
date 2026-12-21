@@ -42,7 +42,7 @@ mod review_evidence;
 pub(in crate::lean) use artifacts::ArtifactReceipt;
 pub(in crate::lean) use evidence::{EvidenceReference, MAX_RESULT_EVIDENCE};
 pub(in crate::lean) use review_evidence::{
-    MAX_REVIEW_SECTION_BYTES, ReviewCapture, ReviewRow, ReviewSection,
+    MAX_REVIEW_SECTION_BYTES, ReviewBundle, ReviewCapture, ReviewRow, ReviewSection,
 };
 #[path = "store/answer_waits.rs"]
 mod answer_waits;
