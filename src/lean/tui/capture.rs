@@ -1945,9 +1945,10 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
         "flow-editor" | "graph-filters" | "delete-confirmation" if width < 40 => {
             Some("Modal viewport is below the 40-column minimum for its full surface")
         }
-        "config-model-picker" if width < 40 || height < 9 => Some(
-            "The model picker overlay renders only in the full Configuration renderer; the compact renderer below 40 columns or 9 rows keeps only the status surface.",
-        ),
+        // The model picker is a bounded full-area viewport below 40 columns
+        // or 9 rows as well as a centred box above them, so it is asserted
+        // at every geometry including the 12x5 minimum.
+        "config-model-picker" => None,
         // The head line writes the option a confirm would send. With none to
         // name it says so in words, and a row this narrow cuts them off; the
         // state is required wherever the row has room for the sentence.

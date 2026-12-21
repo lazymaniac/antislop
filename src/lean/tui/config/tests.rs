@@ -1592,3 +1592,156 @@ fn draft_discovery_target_matches_command_resolution_precedence() {
     );
     assert!(editor.profile_target("agent").is_none());
 }
+
+#[test]
+fn compact_pager_reaches_every_field_at_39x12_and_12x5_without_panic() {
+    let source = include_str!("../../../../examples/antislop.toml");
+    let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
+    for index in 0..editor.fields.len() {
+        editor.selected = index;
+        for (width, height) in [(39, 12), (12, 5)] {
+            let (mut terminal, text) = render_config(&editor, width, height);
+            assert!(
+                terminal.get_cursor_position().is_ok(),
+                "field {index} has no cursor at {width}x{height}: {text}"
+            );
+            // The section pager names the active section at both sizes.
+            let section = &editor.fields[index].path[0];
+            let panel = editor.panel_with_locations(None, Some(std::path::Path::new("/project")));
+            let label = panel
+                .section(section)
+                .map(|s| s.label.clone())
+                .unwrap_or_default();
+            assert!(
+                text.contains(&label.chars().take(4).collect::<String>()),
+                "pager missing section {label:?} at {width}x{height}: {text}"
+            );
+        }
+    }
+    // The 40x12 and 80x24 full-panel paths keep a cursor for every field too.
+    for index in 0..editor.fields.len() {
+        editor.selected = index;
+        for (width, height) in [(40, 12), (80, 24)] {
+            let (mut terminal, text) = render_config(&editor, width, height);
+            assert!(
+                terminal.get_cursor_position().is_ok(),
+                "field {index} has no cursor at {width}x{height}: {text}"
+            );
+        }
+    }
+    // Below the 12x5 minimum the guard path renders nothing and never panics.
+    let _ = render_config(&editor, 11, 4);
+}
+
+#[test]
+fn compact_long_error_wraps_below_selected_field_and_keeps_unicode_intact() {
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "/project/antislop.toml".into(),
+    )
+    .unwrap();
+    let index = editor
+        .fields
+        .iter()
+        .position(|f| f.path == ["policy", "local_commits"])
+        .unwrap();
+    editor.selected = index;
+    editor.fields[index].input = InputBuffer::with_text("zażółć 👩‍💻 e\u{301} 中文");
+    editor.fields[index].error = Some(
+        "invalid boolean value for local_commits: expected true or false, got a very long diagnostic that must wrap".into(),
+    );
+    let (_, text) = render_config(&editor, 39, 12);
+    assert!(text.contains("invalid boolean"), "error not shown: {text}");
+    assert!(text.contains("zażółć"), "combining/ZWJ value split: {text}");
+    assert!(text.contains("👩‍💻"), "ZWJ sequence split: {text}");
+    // First error line is visible; the wrapped continuation is in the window.
+    assert!(
+        text.contains("expected true"),
+        "error continuation missing: {text}"
+    );
+}
+
+#[test]
+fn compact_long_error_visible_for_deep_and_last_fields_at_39x12() {
+    // Regression: late fields used to panic on wrapped-error insertion
+    // (insertion index > len) and deep fields hid the error continuation
+    // because the window placed the selected row last.
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "/project/antislop.toml".into(),
+    )
+    .unwrap();
+    for index in [40usize, 45, 50, 51, 52] {
+        editor.selected = index;
+        editor.fields[index].error = Some(
+            "invalid value for this field: expected a recognised profile, got a very long diagnostic that must wrap across several lines and end with ZZZTAIL".into(),
+        );
+        let (mut terminal, text) = render_config(&editor, 39, 12);
+        assert!(
+            terminal.get_cursor_position().is_ok(),
+            "field {index} ({:?}) has no cursor at 39x12: {text}",
+            editor.fields[index].path
+        );
+        assert!(
+            text.contains("ZZZTAIL"),
+            "field {index} ({:?}) error tail not visible at 39x12: {text}",
+            editor.fields[index].path
+        );
+        editor.fields[index].error = None;
+    }
+    // At the 12x5 minimum the same late fields must not panic, even
+    // though only one body row fits; the selected row stays visible.
+    for index in [51usize, 52] {
+        editor.selected = index;
+        editor.fields[index].error =
+            Some("invalid value: a very long diagnostic ending with ZZZTAIL".into());
+        let (mut terminal, text) = render_config(&editor, 12, 5);
+        assert!(
+            terminal.get_cursor_position().is_ok(),
+            "field {index} has no cursor at 12x5: {text}"
+        );
+        editor.fields[index].error = None;
+    }
+}
+
+#[test]
+fn compact_model_picker_is_a_bounded_full_area_viewport() {
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "picker.toml".into(),
+    )
+    .unwrap();
+    editor.capture_discovery(
+        true,
+        crate::config::ListingSource::Live,
+        (0..20).map(|i| format!("candidate-{i:02}")).collect(),
+        None,
+    );
+    for _ in 0..15 {
+        editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    }
+    for (width, height) in [(39, 12), (12, 5)] {
+        let (_, text) = render_config(&editor, width, height);
+        assert!(
+            text.contains("Models for"),
+            "picker hidden at {width}x{height}: {text}"
+        );
+        // At 12 columns the candidate name itself is clipped by the
+        // viewport, but the selected row (and its marker) is the one shown.
+        if width >= 20 {
+            assert!(
+                text.contains("candidate-15"),
+                "selection not visible at {width}x{height}: {text}"
+            );
+        } else {
+            assert!(
+                text.contains("candidat"),
+                "selected row not visible at {width}x{height}: {text}"
+            );
+        }
+        assert!(
+            !text.contains("candidate-00"),
+            "picker did not scroll at {width}x{height}: {text}"
+        );
+    }
+}

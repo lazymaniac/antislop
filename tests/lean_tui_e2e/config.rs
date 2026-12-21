@@ -4,7 +4,7 @@
 //! row, so presentation changes cannot silently hide a stale raw-path wait.
 
 use crate::support::helpers::{
-    BACKSPACE, CTRL_O, CTRL_R, CTRL_S, DOWN, ENTER, ESC, F8, UP, settle,
+    BACKSPACE, CTRL_O, CTRL_R, CTRL_S, DOWN, ENTER, ESC, F1, F8, UP, settle,
 };
 use crate::support::providers::{DiscoveryMode, install_discovery_provider};
 use crate::support::{Fixture, FixtureOptions, Foreground, Keyboard, cases};
@@ -23,6 +23,7 @@ cases! {
     ui_cf_002_structural_edits => ("UI-CF-002", "add_delete_and_orchestration_guard", ui_cf_002);
     ui_cf_003_model_discovery => ("UI-CF-003", "async_cache_invalidation_and_error", ui_cf_003);
     ui_cf_004_validation_conflict_reload => ("UI-CF-004", "validation_conflict_and_reload", ui_cf_004);
+    ui_cf_005_compact_and_help => ("UI-CF-005", "compact_pager_help_and_picker", ui_cf_005);
 }
 
 /// The UI-CF-001 workspace TOML: comments to preserve, a Gemini profile with
@@ -620,4 +621,72 @@ fn ui_cf_004() {
 fn set_executable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn ui_cf_005() {
+    let mut fixture = Fixture::with_options(
+        FixtureOptions {
+            custom_config_toml: Some(DISCOVERY_TOML.to_string()),
+            ..FixtureOptions::default()
+        },
+        |_, _| {},
+        |_, _| {},
+    );
+    let root: PathBuf = fixture.project.parent().unwrap().to_path_buf();
+    install_discovery_provider(
+        &root,
+        DiscoveryMode::Success(vec!["model-alpha (alpha)".into()]),
+    );
+    let launcher = root.join("codex");
+    std::fs::write(
+        &launcher,
+        "#!/bin/sh\nroot=$(dirname -- \"$0\")\nprintf '%s\\n' \"$$\" >> \"$root/provider-pids.log\"\nexec \"$root/discovery-provider\" \"$@\"\n",
+    )
+    .unwrap();
+    set_executable(&launcher);
+
+    // Compact geometry: below 40 columns, so the pager + field window
+    // renders instead of the side-by-side panel.
+    let mut fg = fixture.foreground(39, 12, Keyboard::Degraded);
+    fg.assert_active();
+    fg.key(F8);
+    fg.wait_text("Config (project)");
+    fg.wait_text("1/5");
+    fg.key(DOWN);
+    fg.wait_text("2/5");
+    fg.key(SHIFT_RIGHT);
+    fg.wait_text("3/5");
+
+    // F1 opens the context help over the editor; Esc returns to the editor.
+    fg.key(F1);
+    for _ in 0..30 {
+        fg.key(DOWN);
+    }
+    fg.wait_text("Compact view");
+    fg.key(ESC);
+    fg.wait_text("Config (project)");
+
+    // The model picker is a bounded full-area viewport at this size too.
+    navigate_to(&mut fg, "alpha: Model override");
+    fg.key(CTRL_O);
+    fg.wait_text("Models for alpha profile");
+    fg.wait_text("model-alpha");
+    fg.key(ENTER);
+    fg.wait_for("picker closed after pick", |display| {
+        display.find("Models for alpha profile").is_none()
+    });
+    fg.wait_text("model-alpha");
+
+    // Save from the compact view, then close with Esc.
+    fg.key(CTRL_S);
+    let on_disk = wait_for_file(&fixture, &["model-alpha"]);
+    assert!(
+        on_disk.contains("model = \"model-alpha\""),
+        "compact save must persist the picked model"
+    );
+    fg.wait_text("Saved and applied live.");
+    fg.key(ESC);
+    fg.wait_for("editor hidden", |display| {
+        display.find("Config (project)").is_none()
+    });
 }

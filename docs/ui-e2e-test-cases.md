@@ -974,7 +974,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 ### `UI-CF-001`: Configuration Editor (`F8`) — Navigation, Editing & Comment-Preserving Save
 - **Component / Surface:** Full-Screen Configuration Editor (`F8`)
 - **Priority:** P0
-- **Configurations:** `160×50`, `80×24`, `40×12`; TOML file containing user `# comments` and custom formatting.
+- **Configurations:** `160×50`, `80×24`, `40×12`, `39×12` (compact pager), `12×5` (minimum); TOML file containing user `# comments` and custom formatting.
 - **Preconditions:** Project with a valid `antislop.toml` containing comments, providers, profiles, policy, and routing.
 - **User Actions:**
   1. Open Config Editor (`F8`); navigate sections (`Shift+←`/`Shift+→`) and fields (`↑`/`↓`/`Tab`/`BackTab`).
@@ -1002,7 +1002,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 ### `UI-CF-003`: Model Discovery Picker (`Ctrl+O`) — Async Loading, Caching & Error Surfacing
 - **Component / Surface:** Config Editor → Model Discovery Overlay
 - **Priority:** P1
-- **Configurations:** `160×50`, `80×24`; provider returning models list vs. provider returning discovery error/timeout.
+- **Configurations:** `160×50`, `80×24`, `39×12` (compact full-area picker); provider returning models list vs. provider returning discovery error/timeout.
 - **Preconditions:** Config Editor open with cursor on `profiles.<name>.model`.
 - **User Actions:**
   1. Press `Ctrl+O` to open Model Discovery Picker; observe loading state while discovery runs.
@@ -1013,6 +1013,20 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   1. Discovery runs asynchronously without blocking editor navigation or cancellation (`Esc`), and ignores stale replies if the user switched profile/provider.
   2. Selecting a model writes it cleanly into the `model` field.
   3. Discovery failures display the raw error/hint visibly inside the picker while still allowing manual typing of a model name.
+
+### `UI-CF-005`: Compact Configuration, Model Picker & F1 Help
+- **Component / Surface:** Configuration Editor compact pager (`39×12`, `12×5`) and context help
+- **Priority:** P1
+- **Configurations:** `39×12`, `12×5`; `NO_COLOR=1`, `ANTISLOP_ASCII=1` (chrome only, user Unicode intact).
+- **Preconditions:** Project with a valid `antislop.toml` and a deterministic model-discovery provider.
+- **User Actions:**
+  1. Open the editor (`F8`); navigate sections (`Shift+←`/`Shift+→`) and fields (`↑`/`↓`) and observe the section-position pager.
+  2. Press `F1`; scroll to the compact-view help entries; dismiss with `Esc` and confirm the editor and draft survive.
+  3. On a model field, open the picker (`Ctrl+O`), pick a candidate (`Enter`), and save (`Ctrl+S`).
+- **Expected Design Results:**
+  1. Every section and field is reachable by keyboard at compact sizes; the field window scrolls to the selection and long errors wrap below their field.
+  2. The model picker is a bounded full-area viewport at compact sizes, keeps the selection visible, and picking writes the candidate into the field.
+  3. `Ctrl+S` persists the picked model; the editor closes with `Esc` without discarding unrelated draft state.
 
 ### `UI-CF-004`: Config Validation Errors, External Conflict Detection & Explicit Reload
 - **Component / Surface:** Config Editor Safety & Conflict Resolution

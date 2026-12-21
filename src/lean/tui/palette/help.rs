@@ -1,5 +1,6 @@
 use super::catalog::SELECTION_HELP;
 use super::*;
+use unicode_width::UnicodeWidthStr;
 /// Where the help was opened, for the keys it lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Help {
@@ -142,7 +143,9 @@ fn help_line(line: &str, inner: usize) -> Vec<String> {
         return aligned_help_line(line, inner);
     }
     let compact = compact_help_line(line);
-    if compact.chars().count() <= inner {
+    // Display width, not char count: CJK and other wide graphemes occupy
+    // two columns, and truncation below is grapheme-aware via `truncate`.
+    if compact.width() <= inner {
         return vec![compact];
     }
     if let Some((key, desc)) = compact.split_once(": ") {
@@ -159,19 +162,19 @@ fn aligned_help_line(line: &str, inner: usize) -> Vec<String> {
             .find(|ch: char| ch != ' ')
             .map(|desc| gap + desc)
     });
-    let Some(column) = column.filter(|_| line.chars().count() > inner) else {
+    let Some(column) = column.filter(|_| line.width() > inner) else {
         return vec![truncate(line, inner)];
     };
-    let indent = line[..column].chars().count();
+    let indent = line[..column].width();
     if indent + 12 > inner {
         return vec![truncate(line, inner)];
     }
     let mut out = Vec::new();
     let mut current = line[..column].to_string();
     for word in line[column..].split_whitespace() {
-        let used = current.chars().count();
+        let used = current.width();
         let words = used > indent;
-        if words && used + 1 + word.chars().count() > inner {
+        if words && used + 1 + word.width() > inner {
             out.push(std::mem::replace(&mut current, " ".repeat(indent)));
         } else if words {
             current.push(' ');
@@ -196,8 +199,8 @@ fn wrap_help_description(key: &str, desc: &str, width: usize) -> Vec<String> {
 
 fn append_help_word(current: &mut String, word: &str, width: usize, out: &mut Vec<String>) {
     let has_prefix = current.ends_with(": ") || current.ends_with("   ");
-    let needed = word.chars().count() + usize::from(!has_prefix);
-    if current.chars().count() + needed > width && current.chars().count() > 3 {
+    let needed = word.width() + usize::from(!has_prefix);
+    if current.width() + needed > width && current.width() > 3 {
         out.push(std::mem::replace(current, format!("   {word}")));
     } else {
         if !has_prefix {
@@ -357,7 +360,7 @@ fn help_picker() -> &'static [&'static str] {
         "Home/End         first / last item",
         "Enter            confirm selected item",
         "Esc              close list (chat draft stays)",
-        "Configuration editor",
+        "Configuration editor (F8)",
         "Shift+Left/Right  previous / next section",
         "Up / Down        previous / next field",
         "Tab              move between fields",
@@ -368,7 +371,13 @@ fn help_picker() -> &'static [&'static str] {
         "Ctrl+S           validate and apply the draft",
         "Ctrl+R           refresh without losing a dirty draft",
         "Ctrl+P           open command palette",
+        "F1               this help while editing",
         "Esc              close configuration",
+        "Compact view (<40 columns or <9 rows)",
+        "  pager row: section position; Up/Down scrolls the field window",
+        "  long field errors wrap below their field and scroll with it",
+        "  model picker uses the same full-area window at any size",
+        "  every action is keyboard-reachable; pointer use is optional",
     ]
 }
 

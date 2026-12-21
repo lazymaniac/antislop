@@ -189,7 +189,14 @@ reviewer = "review"
 You can also configure from inside the TUI: open the configuration editor from
 the actions menu, edit fields, validate and apply without leaving your session.
 The rigor level and execution mode (concurrent, or one agent at a time for local
-model backends) are edited there too.
+model backends) are edited there too. Below 40 columns or 9 rows the editor
+switches to a compact pager: a section-position row plus a field window that
+scrolls to the selected field, with long errors wrapping below their field;
+the model picker becomes a full-area bounded window. Every action stays
+keyboard-reachable (Shift+←/→ sections, ↑/↓ fields, Ctrl+S save, Ctrl+R
+refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, F1 help) and
+pointer use is optional. Terminals below 12×5 show a minimum-size guard
+instead of the panel.
 
 The command palette offers supervised, autonomous and automatic approvals.
 Autonomous mode delegates CLI decisions to the orchestrator during concurrent

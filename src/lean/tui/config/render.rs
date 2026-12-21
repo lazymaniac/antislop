@@ -410,9 +410,10 @@ impl ConfigEditor {
     /// candidates together — the status never hides the candidate list.
     fn draw_model_picker(&self, frame: &mut Frame, theme: &Theme) {
         let area = frame.area();
-        if area.width < 40 || area.height < 9 {
+        if area.width < 12 || area.height < 5 {
             return;
         }
+        let compact = area.width < 40 || area.height < 9;
         let target = self
             .model_picker
             .as_ref()
@@ -420,12 +421,15 @@ impl ConfigEditor {
             .cloned()
             .unwrap_or_else(|| "unknown".into());
         let mut lines = vec![Line::styled(
-            format!("Models for {target} profile"),
+            theme.chrome(&format!("Models for {target} profile")),
             theme.title(),
         )];
         let discovery = self.discovery.as_ref();
         match discovery {
-            Some(state) if state.inflight => lines.push(Line::raw("Discovering models...")),
+            Some(state) if state.inflight => lines.push(Line::styled(
+                theme.chrome("Discovering models..."),
+                theme.text(),
+            )),
             Some(state) => {
                 if let Some(error) = &state.status {
                     lines.push(Line::styled(
@@ -438,7 +442,7 @@ impl ConfigEditor {
                     (_, Some(_)) => "Source: built-in catalog (live listing failed)",
                     (_, None) => "Source: built-in catalog",
                 };
-                lines.push(Line::styled(source, theme.dim()));
+                lines.push(Line::styled(theme.chrome(source), theme.dim()));
                 if state.candidates.is_empty() {
                     if state.status.is_none() {
                         lines.push(Line::raw("No models reported by the provider CLI."));
@@ -476,25 +480,35 @@ impl ConfigEditor {
                     }
                 }
             }
-            None => lines.push(Line::raw("Discovery state is unavailable.")),
+            None => lines.push(Line::styled(
+                theme.chrome("Discovery state is unavailable."),
+                theme.dim(),
+            )),
         }
         lines.push(Line::styled(
-            "Up/Down move  ·  Enter pick  ·  Esc cancel",
+            theme.chrome("Up/Down move  ·  Enter pick  ·  Esc cancel"),
             theme.dim(),
         ));
-        let width = lines
-            .iter()
-            .map(|line| line.width())
-            .max()
-            .unwrap_or(40)
-            .saturating_add(4)
-            .clamp(40, usize::from(area.width)) as u16;
-        let height = (lines.len() as u16 + 2).min(area.height);
-        let rect = ratatui::layout::Rect {
-            x: area.x + area.width.saturating_sub(width) / 2,
-            y: area.y + area.height.saturating_sub(height) / 2,
-            width,
-            height,
+        // Compact terminals get the picker as a full-area bounded viewport
+        // instead of a centred box; the candidate window above already
+        // scrolls to keep the selection visible at any height.
+        let rect = if compact {
+            area
+        } else {
+            let width = lines
+                .iter()
+                .map(|line| line.width())
+                .max()
+                .unwrap_or(40)
+                .saturating_add(4)
+                .clamp(40, usize::from(area.width)) as u16;
+            let height = (lines.len() as u16 + 2).min(area.height).max(1);
+            ratatui::layout::Rect {
+                x: area.x + area.width.saturating_sub(width) / 2,
+                y: area.y + area.height.saturating_sub(height) / 2,
+                width,
+                height,
+            }
         };
         frame.render_widget(Clear, rect);
         frame.render_widget(
@@ -512,67 +526,128 @@ impl ConfigEditor {
         );
     }
 
+    /// Compact pager: title, a section pager row, a bounded field window
+    /// scrolled to the selected field, a status row, and an actions row.
+    /// Navigation (Shift+Left/Right sections, Up/Down fields) is unchanged;
+    /// only the viewport is smaller. Long selected-field errors are wrapped
+    /// grapheme-aware below their field row so the window scrolls them into
+    /// view instead of truncating them away.
     fn draw_compact(&self, frame: &mut Frame, area: Rect, theme: &Theme, panel: &Panel<'_>) {
-        let field = if self.selected_section.is_none() {
-            self.fields.get(self.selected)
-        } else {
-            None
-        };
+        let width = usize::from(area.width);
         let title = format!("Config ({}): {}", panel.origin.label(), self.path);
         frame.render_widget(
-            Paragraph::new(Line::styled(
-                fit(theme, &title, usize::from(area.width)),
-                theme.title(),
-            )),
+            Paragraph::new(Line::styled(fit(theme, &title, width), theme.title())),
             Rect::new(area.x, area.y, area.width, 1),
         );
-        if area.height > 1
-            && let Some(field) = field
-            && let Some(descriptor) = panel
-                .fields()
-                .find(|descriptor| descriptor.field.path == field.path)
-        {
-            let row = self.field_row(descriptor, self.selected, theme, usize::from(area.width));
-            frame.render_widget(
-                Paragraph::new(vec![row.line]),
-                Rect::new(area.x, area.y + 1, area.width, 1),
-            );
-            if let Some(cursor) = row.cursor {
-                frame.set_cursor_position((area.x.saturating_add(cursor.column), area.y + 1));
+        let active = self.active_card();
+        let position = panel
+            .sections
+            .iter()
+            .position(|section| section.key == active)
+            .map_or(0, |index| index + 1);
+        let label = panel
+            .section(&active)
+            .map(|section| section.label.clone())
+            .unwrap_or(active.clone());
+        let pager = format!(
+            "{position}/{} {label}  Shift+\u{2190}/\u{2192} sections  \u{2191}/\u{2193} fields",
+            panel.sections.len()
+        );
+        frame.render_widget(
+            Paragraph::new(Line::styled(
+                fit(theme, &theme.chrome(&pager), width),
+                theme.selected(),
+            )),
+            Rect::new(area.x, area.y + 1, area.width, 1),
+        );
+        let status_y = area.bottom().saturating_sub(2);
+        let body_height = usize::from(status_y.saturating_sub(area.y + 2));
+        if body_height > 0 {
+            let active_section = panel.section(&active).or_else(|| panel.sections.first());
+            let mut rows = active_section
+                .map(|section| self.section_rows(section, theme, width))
+                .unwrap_or_default();
+            // Wrap the selected field's error below its row; the window
+            // below scrolls to the field, carrying its error lines with it
+            // at any viewport height. Insert ascending: each insert grows
+            // the vector by one, so `index + 1 + offset` is always a valid
+            // insertion point (descending order would exceed `len` for
+            // late fields whose row is near the end of the section).
+            let mut error_line_count = 0usize;
+            if self.selected_section.is_none()
+                && let Some(field) = self.fields.get(self.selected)
+                && let Some(error) = &field.error
+                && let Some(index) = rows.iter().position(|row| row.field == Some(self.selected))
+            {
+                let wrapped = super::super::visual_text_lines(error, width);
+                error_line_count = wrapped.len();
+                for (offset, line) in wrapped.iter().enumerate() {
+                    rows.insert(
+                        index + 1 + offset,
+                        RenderRow::text(Line::styled(fit(theme, line, width), theme.error())),
+                    );
+                }
             }
-        } else if area.height > 1 {
-            let section = self.active_card();
-            let label = panel
-                .section(&section)
-                .map(|section| section.label.clone())
-                .unwrap_or(section);
+            let selected_row = rows
+                .iter()
+                .position(|row| row.field == Some(self.selected))
+                .unwrap_or(0);
+            // Anchor the window so the selected row and as many of its
+            // wrapped error lines as fit stay visible: reserve the
+            // trailing slots for error lines instead of placing the
+            // selected row last and clipping every continuation. When
+            // the error alone exceeds the body, anchor at the selected
+            // row and show its first error lines.
+            let trailing = error_line_count.min(body_height.saturating_sub(1));
+            let start =
+                selected_row.saturating_sub(body_height.saturating_sub(1).saturating_sub(trailing));
+            let mut cursor = None;
+            let mut visible = Vec::new();
+            for (offset, row) in rows.iter().skip(start).take(body_height).enumerate() {
+                if row.field == Some(self.selected)
+                    && let Some(placement) = row.cursor
+                {
+                    cursor = Some((
+                        area.x.saturating_add(placement.column),
+                        area.y + 2 + offset as u16,
+                    ));
+                }
+                visible.push(row.line.clone());
+            }
             frame.render_widget(
-                Paragraph::new(Line::styled(
-                    fit(theme, &label, usize::from(area.width)),
-                    theme.selected(),
-                )),
-                Rect::new(area.x, area.y + 1, area.width, 1),
+                Paragraph::new(visible),
+                Rect::new(area.x, area.y + 2, area.width, body_height as u16),
             );
+            if let Some((x, y)) = cursor {
+                frame.set_cursor_position((x, y));
+            }
         }
-        if area.height > 3 {
-            let status = self.status_line();
-            // `status_line` applies the same conflict/rendering/error
-            // precedence as the full panel. The selected field row still
-            // renders its own diagnostic independently.
-            let error = status.as_str();
-            frame.render_widget(
-                Paragraph::new(Line::styled(
-                    fit(theme, error, usize::from(area.width)),
-                    theme.dim(),
-                )),
-                Rect::new(area.x, area.bottom() - 2, area.width, 1),
-            );
-        }
-        if area.height > 2 {
-            frame.render_widget(
-                Paragraph::new(Line::raw("Ctrl+S save | Ctrl+R refresh | Esc close")),
-                Rect::new(area.x, area.bottom() - 1, area.width, 1),
-            );
+        // `status_line` applies the same conflict/rendering/error precedence
+        // as the full panel; the selected field row renders its diagnostic
+        // independently above.
+        let status = self.status_line();
+        let status_style = if status.contains("ERROR") || status.contains("Render error:") {
+            theme.error()
+        } else {
+            theme.dim()
+        };
+        frame.render_widget(
+            Paragraph::new(Line::styled(fit(theme, &status, width), status_style)),
+            Rect::new(area.x, status_y, area.width, 1),
+        );
+        frame.render_widget(
+            Paragraph::new(Line::styled(
+                fit(
+                    theme,
+                    &theme.chrome("Ctrl+S save | Ctrl+R refresh | Ctrl+O models | Esc close"),
+                    width,
+                ),
+                theme.accent(),
+            )),
+            Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1),
+        );
+        if self.model_picker.is_some() {
+            self.draw_model_picker(frame, theme);
         }
     }
 

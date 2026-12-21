@@ -563,3 +563,36 @@ fn workbench_help_documents_navigation_and_native_key_ownership() {
     assert!(!help.contains("1–4, Tab/Shift+Tab"));
     assert!(help.contains("other keys go to CLI"));
 }
+
+#[test]
+fn picker_help_documents_compact_config_pager_and_stays_width_bounded() {
+    for inner in [20, 39, 60, 100] {
+        let lines = Help::Picker.lines_for_width(inner);
+        assert!(
+            lines
+                .iter()
+                .all(|line| unicode_width::UnicodeWidthStr::width(line.as_str()) <= inner),
+            "help line exceeds inner width {inner}: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("Compact view")),
+            "compact config help missing at width {inner}: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("F1") && line.contains("help")),
+            "F1 help missing at width {inner}: {lines:?}"
+        );
+    }
+    let help = Help::Picker.lines_for_width(100).join("\n");
+    for entry in [
+        "Shift+Left/Right",
+        "Ctrl+N / Ctrl+D",
+        "Ctrl+O",
+        "Ctrl+S",
+        "Ctrl+R",
+    ] {
+        assert!(help.contains(entry), "missing {entry}");
+    }
+}
