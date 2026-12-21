@@ -61,13 +61,27 @@ pub fn project_state(project: &Path) -> Result<PathBuf> {
     let legacy = root.join("projects").join(project_identity(project)?);
     if path != legacy {
         // Claim the readable name so another project with the same name picks a suffix.
-        std::fs::create_dir_all(&path)?;
+        claim_directory(&path)?;
         let marker = path.join(MARKER);
         if !marker.exists() {
             std::fs::write(marker, project_identity(project)?)?;
         }
     }
     Ok(path)
+}
+
+/// Creates the state directory private to the user. Earlier versions left it
+/// open to reading by others, which every later start then refused.
+fn claim_directory(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    // Never through a symlink: what it points at is not ours to change.
+    if let Ok(metadata) = path.symlink_metadata()
+        && metadata.is_dir()
+        && metadata.permissions().mode() & 0o077 != 0
+    {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    super::daemon::private_directory(path)
 }
 
 /// Records which project owns a readable state directory.
@@ -156,6 +170,26 @@ fn identity_and_name(project: &Path) -> Result<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claimed_state_directory_is_private_even_if_it_was_left_open() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = tempfile::tempdir().unwrap();
+        let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        let fresh = root.path().join("projects/fresh");
+        claim_directory(&fresh).unwrap();
+        assert_eq!(mode(&fresh), 0o700);
+
+        let open = root.path().join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = root.path().join("link");
+        symlink(&open, &link).unwrap();
+        assert!(claim_directory(&link).is_err());
+        assert_eq!(mode(&open), 0o755, "a symlink's target stays as it was");
+        claim_directory(&open).unwrap();
+        assert_eq!(mode(&open), 0o700);
+    }
 
     #[test]
     fn state_root_precedence_is_explicit_then_xdg_then_home_without_writes() {

@@ -5,6 +5,9 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- Opening a project for the first time no longer fails with "must be a directory
+  owned by the current user with mode 0700"; state directories left open by that
+  bug are made private on the next start.
 - Plans retain their agreed scope and original sources; each task carries its own
   acceptance criteria. Scope changes are accepted with the reviewed plan.
 - Remove the requirements ledger, its extraction stage and browser, and the

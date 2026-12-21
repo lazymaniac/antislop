@@ -1091,9 +1091,8 @@ fn unattended_start_uses_global_state_without_a_trust_registry() {
     let config = write_config(&root, &codex, &agy);
     std::fs::copy(&config, project.join("antislop.toml")).unwrap();
     let global = root.join("runtime");
-    let state = global
-        .join("projects")
-        .join(antislop::lean::paths::project_identity(&project).unwrap());
+    // A new project's state carries the project's name.
+    let state = global.join("projects/project");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
         .current_dir(&project)
         .env("ANTISLOP_STATE_ROOT", &global)
