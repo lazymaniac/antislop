@@ -20,6 +20,7 @@ impl Store {
         connection.execute_batch("PRAGMA foreign_keys=ON;")?;
         let migration =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        migration.execute_batch(include_str!("review_risks.sql"))?;
         migration.execute_batch(include_str!("carry_indexes.sql"))?;
         let approval_modes_schema: String = migration.query_row(
             "SELECT sql FROM sqlite_schema WHERE name='approval_modes' AND type='table'",
@@ -79,6 +80,7 @@ impl Store {
         Self::initialize_history(&transaction)?;
         Self::initialize_run_context(&transaction)?;
         transaction.execute_batch(include_str!("agent_runtime.sql"))?;
+        transaction.execute_batch(include_str!("review_risks.sql"))?;
         transaction.pragma_update(None, "user_version", SCHEMA)?;
         transaction.commit()?;
         Ok(())
@@ -240,6 +242,9 @@ impl Store {
             "DELETE FROM conversation_sources WHERE conversation_id=?1",
             [conversation],
         )?;
+        tx.execute("DELETE FROM turn_review_risk_bindings WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
+        tx.execute("DELETE FROM task_review_risk_bindings WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
+        tx.execute("DELETE FROM task_review_risks WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM task_inputs WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM task_result_sources WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1) OR producer_task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM task_source_revisions WHERE task_id IN (SELECT id FROM tasks WHERE conversation_id=?1)", [conversation])?;

@@ -136,7 +136,7 @@ impl Store {
         Ok(turn)
     }
 
-    fn resolve_turn_plan(
+    pub(super) fn resolve_turn_plan(
         tx: &rusqlite::Transaction<'_>,
         role: &str,
         plan_id: Option<&str>,
@@ -160,7 +160,7 @@ impl Store {
         Ok(resolved)
     }
 
-    fn insert_turn(
+    pub(super) fn insert_turn(
         tx: &rusqlite::Transaction<'_>,
         conversation: &str,
         role: &str,
@@ -226,7 +226,7 @@ impl Store {
     }
 }
 
-fn new_turn(role: &str, upto_message: u64, plan_id: Option<String>) -> Turn {
+pub(super) fn new_turn(role: &str, upto_message: u64, plan_id: Option<String>) -> Turn {
     Turn {
         id: crate::id(),
         role: role.into(),
@@ -238,7 +238,7 @@ fn new_turn(role: &str, upto_message: u64, plan_id: Option<String>) -> Turn {
     }
 }
 
-fn persist_turn(
+pub(super) fn persist_turn(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
     provider: &str,
@@ -260,7 +260,7 @@ fn persist_turn(
     Ok(())
 }
 
-fn persist_turn_scope(
+pub(super) fn persist_turn_scope(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
     turn: &Turn,

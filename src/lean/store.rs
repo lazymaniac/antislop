@@ -307,6 +307,9 @@ mod plan_report_handoff;
 pub(in crate::lean) use plan_report_handoff::{PlanReportHandoff, ReplanReferences};
 #[path = "store/messages_and_turns.rs"]
 mod messages_and_turns;
+#[path = "store/review_risks.rs"]
+mod review_risks;
+pub use review_risks::{ReviewRiskBinding, ReviewRiskSelection};
 #[path = "store/plan_history.rs"]
 mod plan_history;
 #[path = "store/plan_tasks.rs"]

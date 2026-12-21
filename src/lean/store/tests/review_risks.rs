@@ -1,0 +1,539 @@
+use super::*;
+use crate::lean::store::{ReviewRiskBinding, ReviewRiskSelection};
+use serde_json::json;
+
+fn sel(id: &str, text: &str) -> ReviewRiskSelection {
+    ReviewRiskSelection::new(id, text)
+}
+
+fn make_task(store: &Store, conversation: &str, name: &str) -> Task {
+    store
+        .add_plan(
+            conversation,
+            &[json!({"id": name, "title": name, "acceptance_criteria": [{"id": "C1", "text": "verified"}], "goal": format!("Inspect {name}"), "change_kind": "none", "kind": "analysis", "reviewer": {"summary": "Check"}})],
+        )
+        .unwrap()
+        .remove(0)
+}
+
+fn default_selection(task: &Task) -> Vec<ReviewRiskSelection> {
+    let contract: crate::lean::tasks::TaskContract =
+        serde_json::from_value(task.spec.clone()).unwrap();
+    crate::lean::risks::default_for_task(&contract)
+        .into_iter()
+        .map(|(id, text)| ReviewRiskSelection { id, text })
+        .collect()
+}
+
+fn generation_of(store: &Store, task: &str) -> i64 {
+    store
+        .db()
+        .query_row(
+            "SELECT coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)",
+            [task],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn marker_count(store: &Store, task: &str, generation: i64) -> i64 {
+    store
+        .db()
+        .query_row(
+            "SELECT count(*) FROM task_review_risk_bindings WHERE task_id=?1 AND generation=?2",
+            params![task, generation],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn task_review_risk_pin_is_immutable_and_generation_scoped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.db");
+    let store = Store::open(&path).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let task = make_task(&store, &conversation, "risk-task");
+    let other = make_task(&store, &conversation, "empty-task");
+
+    // Genuinely unreviewed before any pin.
+    assert_eq!(
+        store.review_risk_binding(&task.id, 0).unwrap(),
+        ReviewRiskBinding::Unreviewed
+    );
+
+    let first = vec![sel("R1", "first text"), sel("R2", "second text")];
+    let returned = store
+        .get_or_pin_review_risks(&task.id, 0, 0, &first)
+        .unwrap();
+    assert_eq!(returned, first);
+    // Marker and pin are created atomically.
+    assert_eq!(marker_count(&store, &task.id, 0), 1);
+    assert_eq!(
+        store.review_risk_binding(&task.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(first.clone())
+    );
+
+    // Differing candidate returns the original, first insert wins.
+    let different = vec![sel("R9", "changed text")];
+    assert_eq!(
+        store
+            .get_or_pin_review_risks(&task.id, 0, 0, &different)
+            .unwrap(),
+        first
+    );
+    // Expected-generation mismatch fails and writes nothing new.
+    assert!(
+        store
+            .get_or_pin_review_risks(&task.id, 0, 1, &different)
+            .is_err()
+    );
+    assert!(
+        store
+            .get_or_pin_review_risks(&task.id, 1, 1, &different)
+            .is_err()
+    );
+
+    // Explicitly empty pinned list survives as a pin, distinct from unreviewed.
+    assert_eq!(
+        store.get_or_pin_review_risks(&other.id, 0, 0, &[]).unwrap(),
+        Vec::<ReviewRiskSelection>::new()
+    );
+    assert_eq!(
+        store.review_risk_binding(&other.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(vec![])
+    );
+
+    // A new generation accepts a changed list; the old generation stays readable.
+    store
+        .db()
+        .execute(
+            "UPDATE task_inputs SET generation=1 WHERE task_id=?1",
+            [&task.id],
+        )
+        .unwrap();
+    let next = vec![sel("R3", "new generation text")];
+    assert_eq!(
+        store
+            .get_or_pin_review_risks(&task.id, 1, 1, &next)
+            .unwrap(),
+        next.clone()
+    );
+    assert_eq!(
+        store.review_risk_binding(&task.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(first.clone())
+    );
+    drop(store);
+
+    // Reopening preserves both generations and the empty pin.
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.review_risk_binding(&task.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(first)
+    );
+    assert_eq!(
+        store.review_risk_binding(&task.id, 1).unwrap(),
+        ReviewRiskBinding::Pinned(next.clone())
+    );
+    assert_eq!(
+        store.review_risk_binding(&other.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(vec![])
+    );
+
+    // Exact marked turn registration is guarded by expected generation.
+    assert!(
+        store
+            .start_review_turn(
+                &conversation,
+                &task.id,
+                "fixture",
+                0,
+                Some(&task.plan_id),
+                0,
+                &next
+            )
+            .is_err()
+    );
+    let turn = store
+        .start_review_turn(
+            &conversation,
+            &task.id,
+            "fixture",
+            0,
+            Some(&task.plan_id),
+            1,
+            &different,
+        )
+        .unwrap();
+    // The already-pinned generation wins over the supplied candidate.
+    assert_eq!(
+        store.review_risk_binding_for_turn(&turn.id).unwrap(),
+        ReviewRiskBinding::Pinned(next.clone())
+    );
+    let bound: i64 = store
+        .db()
+        .query_row(
+            "SELECT count(*) FROM turn_review_risk_bindings WHERE turn_id=?1 AND task_id=?2 AND generation=1",
+            params![turn.id, task.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(bound, 1);
+
+    // Malformed retained data is an error, never a fallback.
+    store
+        .db()
+        .execute(
+            "UPDATE task_review_risks SET risks='[{\"id\":\"R1\"}]' WHERE task_id=?1 AND generation=1",
+            [&task.id],
+        )
+        .unwrap();
+    assert!(store.review_risk_binding(&task.id, 1).is_err());
+    assert!(store.review_risk_binding_for_turn(&turn.id).is_err());
+    assert!(
+        store
+            .get_or_pin_review_risks(&task.id, 1, 1, &next)
+            .is_err()
+    );
+    // Restore a valid pin so the reopen check below sees a clean store.
+    store
+        .db()
+        .execute(
+            "UPDATE task_review_risks SET risks=?2 WHERE task_id=?1 AND generation=1",
+            params![
+                task.id,
+                serde_json::json!([{"id": "R3", "text": "new generation text"}]).to_string()
+            ],
+        )
+        .unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.review_risk_binding(&task.id, 1).unwrap(),
+        ReviewRiskBinding::Pinned(next)
+    );
+}
+
+#[test]
+fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.db");
+    let store = Store::open(&path).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let task = make_task(&store, &conversation, "legacy-task");
+    let spec_before = task.spec.clone();
+
+    // Genuine pre-activation review: legacy start_turn, no binding tables used.
+    let legacy_turn = store
+        .start_turn(
+            &conversation,
+            &format!("reviewer:{}", task.id),
+            "fixture",
+            0,
+            Some(&task.plan_id),
+        )
+        .unwrap();
+    store
+        .finish_turn(&legacy_turn.id, TurnStatus::Done, None)
+        .unwrap();
+
+    // Simulate a prechange database: no binding tables at all.
+    store
+        .db()
+        .execute_batch("DROP TABLE turn_review_risk_bindings; DROP TABLE task_review_risks; DROP TABLE task_review_risk_bindings;")
+        .unwrap();
+    drop(store);
+
+    // Reopening installs the tables additively and keeps historical rows.
+    let store = Store::open(&path).unwrap();
+    let reopened_task = store.task_by_id(&task.id).unwrap().unwrap();
+    assert_eq!(reopened_task.spec, spec_before);
+    assert_eq!(generation_of(&store, &task.id), 0);
+
+    // Legacy reviewed generation: default selection, despite a different
+    // candidate, and first upgraded pinning uses the defaults too.
+    let expected_defaults = default_selection(&task);
+    assert!(!expected_defaults.is_empty());
+    assert_eq!(
+        store.review_risk_binding(&task.id, 0).unwrap(),
+        ReviewRiskBinding::Legacy(expected_defaults.clone())
+    );
+    assert_eq!(
+        store.review_risk_binding_for_turn(&legacy_turn.id).unwrap(),
+        ReviewRiskBinding::Legacy(expected_defaults.clone())
+    );
+    let different = vec![sel("R999", "not the legacy default")];
+    assert_eq!(
+        store
+            .get_or_pin_review_risks(&task.id, 0, 0, &different)
+            .unwrap(),
+        expected_defaults
+    );
+    // Now pinned, still the defaults.
+    assert_eq!(
+        store.review_risk_binding(&task.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(expected_defaults.clone())
+    );
+
+    // A new, genuinely unreviewed generation can adopt supplied candidates.
+    let custom = vec![sel("R900", "custom candidate text")];
+    store
+        .db()
+        .execute(
+            "UPDATE task_inputs SET generation=1 WHERE task_id=?1",
+            [&task.id],
+        )
+        .unwrap();
+    assert_eq!(
+        store.review_risk_binding(&task.id, 1).unwrap(),
+        ReviewRiskBinding::Unreviewed
+    );
+    assert_eq!(
+        store
+            .get_or_pin_review_risks(&task.id, 1, 1, &custom)
+            .unwrap(),
+        custom.clone()
+    );
+    let marked = store
+        .start_review_turn_marked(
+            &conversation,
+            &task.id,
+            "fixture",
+            0,
+            Some(&task.plan_id),
+            1,
+        )
+        .unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.review_risk_binding(&task.id, 1).unwrap(),
+        ReviewRiskBinding::Pinned(custom.clone())
+    );
+    assert_eq!(
+        store.review_risk_binding_for_turn(&marked.id).unwrap(),
+        ReviewRiskBinding::Pinned(custom.clone())
+    );
+    // The old unmarked turn remains readable as legacy history for its
+    // generation, whose pin is now the derived defaults.
+    assert_eq!(
+        store.review_risk_binding_for_turn(&legacy_turn.id).unwrap(),
+        ReviewRiskBinding::Pinned(expected_defaults)
+    );
+
+    // Simulate a missing pin: delete only the payload, marker survives.
+    store
+        .db()
+        .execute(
+            "DELETE FROM task_review_risks WHERE task_id=?1 AND generation=1",
+            [&task.id],
+        )
+        .unwrap();
+    assert_eq!(marker_count(&store, &task.id, 1), 1);
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert!(store.review_risk_binding(&task.id, 1).is_err());
+    assert!(store.review_risk_binding_for_turn(&marked.id).is_err());
+    assert!(
+        store
+            .start_review_turn_marked(
+                &conversation,
+                &task.id,
+                "fixture",
+                0,
+                Some(&task.plan_id),
+                1
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .start_review_turn(
+                &conversation,
+                &task.id,
+                "fixture",
+                0,
+                Some(&task.plan_id),
+                1,
+                &custom
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .get_or_pin_review_risks(&task.id, 1, 1, &custom)
+            .is_err()
+    );
+
+    // Invalid payload likewise errors, without falling back to defaults.
+    store
+        .db()
+        .execute(
+            "INSERT INTO task_review_risks(task_id,generation,risks) VALUES(?1,1,'[{\"id\":\"R1\"}]')",
+            [&task.id],
+        )
+        .unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert!(store.review_risk_binding(&task.id, 1).is_err());
+    assert!(store.review_risk_binding_for_turn(&marked.id).is_err());
+    assert!(
+        store
+            .start_review_turn_marked(
+                &conversation,
+                &task.id,
+                "fixture",
+                0,
+                Some(&task.plan_id),
+                1
+            )
+            .is_err()
+    );
+
+    // Unpaired metadata: a pin without its marker is an error.
+    store
+        .db()
+        .execute(
+            "DELETE FROM task_review_risk_bindings WHERE task_id=?1 AND generation=1",
+            [&task.id],
+        )
+        .unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert!(store.review_risk_binding(&task.id, 1).is_err());
+    assert!(
+        store
+            .start_review_turn_marked(
+                &conversation,
+                &task.id,
+                "fixture",
+                0,
+                Some(&task.plan_id),
+                1
+            )
+            .is_err()
+    );
+
+    // Empty pins are valid and durable for marked turns.
+    let empty_task = make_task(&store, &conversation, "empty-legacy");
+    assert_eq!(
+        store
+            .get_or_pin_review_risks(&empty_task.id, 0, 0, &[])
+            .unwrap(),
+        Vec::<ReviewRiskSelection>::new()
+    );
+    let empty_turn = store
+        .start_review_turn_marked(
+            &conversation,
+            &empty_task.id,
+            "fixture",
+            0,
+            Some(&empty_task.plan_id),
+            0,
+        )
+        .unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.review_risk_binding_for_turn(&empty_turn.id).unwrap(),
+        ReviewRiskBinding::Pinned(vec![])
+    );
+
+    // The legacy default-only turn path still works for fresh reviews.
+    let fresh = make_task(&store, &conversation, "fresh-legacy");
+    let fresh_turn = store
+        .start_turn(
+            &conversation,
+            &format!("reviewer:{}", fresh.id),
+            "fixture",
+            0,
+            Some(&fresh.plan_id),
+        )
+        .unwrap();
+    store
+        .finish_turn(&fresh_turn.id, TurnStatus::Done, None)
+        .unwrap();
+    assert_eq!(
+        store.review_risk_binding(&fresh.id, 0).unwrap(),
+        ReviewRiskBinding::Legacy(default_selection(&fresh))
+    );
+
+    // A marked turn whose generation marker and pin are both deleted
+    // errors instead of falling back to legacy defaults; the turn
+    // binding row alone is not a legacy registration.
+    {
+        let both = make_task(&store, &conversation, "both-deleted");
+        let custom = vec![sel("R900", "custom text")];
+        store
+            .get_or_pin_review_risks(&both.id, 0, 0, &custom)
+            .unwrap();
+        let turn = store
+            .start_review_turn_marked(
+                &conversation,
+                &both.id,
+                "fixture",
+                0,
+                Some(&both.plan_id),
+                0,
+            )
+            .unwrap();
+        assert_eq!(
+            store.review_risk_binding_for_turn(&turn.id).unwrap(),
+            ReviewRiskBinding::Pinned(custom.clone())
+        );
+        store
+            .db()
+            .execute(
+                "DELETE FROM task_review_risk_bindings WHERE task_id=?1",
+                [&both.id],
+            )
+            .unwrap();
+        store
+            .db()
+            .execute("DELETE FROM task_review_risks WHERE task_id=?1", [&both.id])
+            .unwrap();
+        assert!(
+            store.review_risk_binding_for_turn(&turn.id).is_err(),
+            "marked turn with both generation rows deleted must error, not fall back to legacy"
+        );
+        assert!(store.review_risk_binding(&both.id, 0).is_err());
+        assert!(
+            store
+                .start_review_turn_marked(
+                    &conversation,
+                    &both.id,
+                    "fixture",
+                    0,
+                    Some(&both.plan_id),
+                    0
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .get_or_pin_review_risks(&both.id, 0, 0, &custom)
+                .is_err()
+        );
+        store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+    }
+
+    // Deletion cleans markers and pins, including turn bindings.
+    for turn in [&marked.id, &empty_turn.id] {
+        store.finish_turn(turn, TurnStatus::Done, None).unwrap();
+    }
+    store.delete_session(&conversation).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    for table in [
+        "task_review_risks",
+        "task_review_risk_bindings",
+        "turn_review_risk_bindings",
+    ] {
+        assert_eq!(
+            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0,
+            "{table} must be cleaned with the conversation"
+        );
+    }
+}
