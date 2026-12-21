@@ -18,6 +18,7 @@ pub fn run(options: &Options, client: Client) -> Result<()> {
     enable_capture();
     app.enhanced_keyboard = enhanced_keyboard();
     let result = run_loop(&mut app, &mut terminal, &received, rendering);
+    app.shutdown_discovery();
     app.stop_poller.store(true, Ordering::SeqCst);
     disable_capture();
     ratatui::restore();

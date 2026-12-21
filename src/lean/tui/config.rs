@@ -245,31 +245,37 @@ pub(super) fn conflict_status(editor: &ConfigEditor) -> String {
 }
 
 /// Spawn the bounded provider-CLI listing behind a queued discovery fetch.
-pub fn spawn_discovery_fetch(fetch: DiscoveryFetch, updates: UpdateSender) {
-    std::thread::spawn(move || {
-        let result = crate::config::discover_models(
-            &fetch.provider,
-            &fetch.binary,
-            &fetch.args,
-            crate::config::DISCOVERY_TIMEOUT,
-            if fetch.workspace.as_os_str().is_empty() {
-                None
-            } else {
-                Some(&fetch.workspace)
-            },
-        );
-        let _ = updates.send(Update::ModelCandidates {
-            project: fetch.project,
-            editor_path: fetch.editor_path,
-            profile_path: fetch.profile_path,
-            provider: fetch.provider,
-            binary: fetch.binary,
-            args: fetch.args,
-            workspace: fetch.workspace,
-            generation: fetch.generation,
-            result,
-        });
-    });
+/// The returned run is registered (its control created before the worker
+/// thread launches) and must be retained by the caller: dropping it
+/// cancels the listing and kills its child. The frontend stores it on
+/// `App` so quit and shutdown can retire it.
+pub(in crate::lean::tui) fn spawn_discovery_fetch(
+    fetch: DiscoveryFetch,
+    updates: UpdateSender,
+) -> crate::config::DiscoveryRun {
+    let control = std::sync::Arc::new(crate::config::DiscoveryControl::new());
+    let directory = (!fetch.workspace.as_os_str().is_empty()).then(|| fetch.workspace.clone());
+    crate::config::DiscoveryRun::start(
+        control,
+        fetch.provider,
+        fetch.binary.clone(),
+        fetch.args.clone(),
+        crate::config::DISCOVERY_TIMEOUT,
+        directory,
+        move |result| {
+            let _ = updates.send(Update::ModelCandidates {
+                project: fetch.project,
+                editor_path: fetch.editor_path,
+                profile_path: fetch.profile_path,
+                provider: fetch.provider,
+                binary: fetch.binary,
+                args: fetch.args,
+                workspace: fetch.workspace,
+                generation: fetch.generation,
+                result,
+            });
+        },
+    )
 }
 
 impl ConfigEditor {

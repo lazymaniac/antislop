@@ -794,7 +794,7 @@ fn run_discovery(
     receiver: &crate::lean::tui::UpdateReceiver,
 ) {
     let fetch = editor.take_discovery_fetch().expect("a queued fetch");
-    spawn_discovery_fetch(fetch, updates.clone());
+    let _run = spawn_discovery_fetch(fetch, updates.clone());
     let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
     let Update::ModelCandidates {
         editor_path,
@@ -838,7 +838,7 @@ fn inflight_reply(
     crate::config::ModelListing,
 ) {
     let fetch = editor.take_discovery_fetch().expect("a queued fetch");
-    spawn_discovery_fetch(fetch, updates.clone());
+    let _run = spawn_discovery_fetch(fetch, updates.clone());
     let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
     let Update::ModelCandidates {
         editor_path,
@@ -1151,7 +1151,7 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
     // target is agy again, so the queued fetch is agy's failing listing.
     let fetch = editor.take_discovery_fetch().expect("refetched for agy");
     assert_eq!(fetch.provider, crate::config::ProviderKind::Agy);
-    spawn_discovery_fetch(fetch, updates.clone());
+    let _run = spawn_discovery_fetch(fetch, updates.clone());
     let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
     let Update::ModelCandidates {
         editor_path,

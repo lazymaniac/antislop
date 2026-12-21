@@ -41,10 +41,45 @@ impl App {
                 // Tag the fetch with the owning project's identity so its
                 // reply routes back here even after a project switch.
                 fetch.project = self.client.state_dir().to_string_lossy().into_owned();
-                config::spawn_discovery_fetch(fetch, self.updates.clone());
+                self.start_discovery_fetch(fetch);
             }
         }
         true
+    }
+
+    /// Register and launch one discovery fetch, retiring any previous run
+    /// for the same project/editor first so a superseded listing cannot
+    /// outlive the fetch that replaced it. Runs for other projects stay
+    /// live: their replies route to their own background drafts.
+    fn start_discovery_fetch(&mut self, fetch: config::DiscoveryFetch) {
+        let key = (fetch.project.clone(), fetch.editor_path.clone());
+        self.discovery_runs.retain(|(project, editor, run)| {
+            if (project.as_str(), editor.as_str()) == (key.0.as_str(), key.1.as_str()) {
+                run.cancel();
+                false
+            } else {
+                true
+            }
+        });
+        let run = config::spawn_discovery_fetch(fetch, self.updates.clone());
+        self.discovery_runs.push((key.0, key.1, run));
+    }
+
+    /// Cancel every live discovery run without waiting; workers kill
+    /// their children and exit on their own.
+    pub(in crate::lean::tui) fn cancel_discovery(&mut self) {
+        for (_, _, run) in &self.discovery_runs {
+            run.cancel();
+        }
+    }
+
+    /// Cancel and join every live discovery run within a bounded grace
+    /// period, on normal quit and on error returns from the event loop.
+    pub(in crate::lean::tui) fn shutdown_discovery(&mut self) {
+        for (_, _, run) in self.discovery_runs.drain(..) {
+            let mut run = run;
+            let _ = run.shutdown(std::time::Duration::from_secs(2));
+        }
     }
 
     fn reload_config(&mut self) {

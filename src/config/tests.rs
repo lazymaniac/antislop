@@ -1080,3 +1080,169 @@ fn discovery_kills_on_timeout() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+#[test]
+fn discovery_drains_both_pipes_above_capacity_and_dedups() {
+    use std::time::Instant;
+    let dir = tempfile::tempdir().unwrap();
+    // >64 KiB on both streams: a wait-before-drain would deadlock, and
+    // duplicate lines must collapse in first-seen order.
+    let script = discovery_script(
+        dir.path(),
+        "loud-models",
+        "python3 -c \"import sys; [print('dup-model') for _ in range(3000)]; print('real-one'); print('real-two', file=sys.stderr) if False else None; [print('stderr noise ' * 8, file=sys.stderr) for _ in range(2000)]\"",
+    );
+    let start = Instant::now();
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        std::time::Duration::from_secs(10),
+        None,
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.models, ["dup-model", "real-one"]);
+    assert_eq!(listing.failure, None);
+}
+
+#[test]
+fn discovery_pi_high_output_parses_and_large_line_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = discovery_script(
+        dir.path(),
+        "pi-loud",
+        "python3 -c \"print('x' * 40000); [print('omlx model-a 1.0M') for _ in range(2000)]; print('provider model context'); print('omlx model-b 2.0M')\"",
+    );
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Pi,
+        &script,
+        &[],
+        discovery_timeout(),
+        None,
+    );
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.models, ["omlx/model-a", "omlx/model-b"]);
+}
+
+#[test]
+fn discovery_failure_keeps_bounded_stderr_tail_with_truncation_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = discovery_script(
+        dir.path(),
+        "loud-broken",
+        "python3 -c \"import sys; [print('noise line ' + 'x'*100, file=sys.stderr) for _ in range(500)]; print('final actionable error', file=sys.stderr); sys.exit(1)\"",
+    );
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        discovery_timeout(),
+        None,
+    );
+    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    let failure = listing.failure.unwrap_or_default();
+    assert!(failure.contains("[stderr truncated"), "{failure}");
+    assert!(failure.contains("final actionable error"), "{failure}");
+    assert!(
+        failure.len() < 20_000,
+        "failure must stay bounded: {}",
+        failure.len()
+    );
+}
+
+#[test]
+fn discovery_child_exit_with_descendant_holding_pipe_returns_and_reaps() {
+    use std::time::Instant;
+    let dir = tempfile::tempdir().unwrap();
+    const SLEEP: &str = "30.987";
+    // The background sleep inherits the stdout pipe; the child exits at
+    // once, so a blocking reader join would hang on the descendant.
+    let script = discovery_script(
+        dir.path(),
+        "orphan-pipe",
+        &format!("sleep {SLEEP} &\nprintf 'held-model\\n'"),
+    );
+    let start = Instant::now();
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        std::time::Duration::from_secs(10),
+        None,
+    );
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(5),
+        "blocked on descendant pipe"
+    );
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.models, ["held-model"]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    while crate::lean::process_tree::listing_contains(&format!("sleep {SLEEP}")) {
+        assert!(
+            Instant::now() < deadline,
+            "descendant holding the pipe survived"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn discovery_cancellation_kills_child_and_delivers_nothing() {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    let dir = tempfile::tempdir().unwrap();
+    let script = discovery_script(dir.path(), "cancel-me", "sleep 30.555");
+    let delivered = Arc::new(AtomicBool::new(false));
+    let delivered2 = delivered.clone();
+    let control = Arc::new(crate::config::DiscoveryControl::new());
+    let mut run = crate::config::DiscoveryRun::start(
+        control.clone(),
+        ProviderKind::Agy,
+        script,
+        vec![],
+        std::time::Duration::from_secs(30),
+        None,
+        move |_listing| {
+            delivered2.store(true, std::sync::atomic::Ordering::SeqCst);
+        },
+    );
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let start = std::time::Instant::now();
+    assert!(run.shutdown(std::time::Duration::from_secs(5)));
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert!(!delivered.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(!crate::lean::process_tree::listing_contains("sleep 30.555"));
+}
+
+#[test]
+fn discovery_marker_is_scoped_to_the_owning_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let tag = dir.path().join("tagged");
+    let script = discovery_script(
+        dir.path(),
+        "tagged-models",
+        &format!(
+            "echo \"${{{}:-untagged}}\" > {}\nprintf 'm\\n'",
+            crate::lean::process_tree::MARKER,
+            tag.display()
+        ),
+    );
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        &script,
+        &[],
+        discovery_timeout(),
+        Some(dir.path()),
+    );
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    let expected = crate::lean::paths::project_state(dir.path())
+        .unwrap()
+        .display()
+        .to_string();
+    let tag = std::fs::read_to_string(&tag).unwrap();
+    assert!(
+        tag.starts_with(&expected),
+        "marker not project-scoped: {tag} vs {expected}"
+    );
+}

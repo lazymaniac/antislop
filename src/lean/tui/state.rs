@@ -60,6 +60,10 @@ pub struct App {
     pub(super) rendering_error: Option<String>,
     pub updates: UpdateSender,
     pub(super) result_fetch: app::requests::ResultFetchCoordinator,
+    /// Frontend-owned discovery workers, keyed by (project, editor path),
+    /// so quit, error, and drop paths retire their children instead of
+    /// abandoning detached threads.
+    pub(super) discovery_runs: Vec<(String, String, crate::config::DiscoveryRun)>,
     /// Frontend screen, workbench target, focus and per-target presentation.
     pub navigation: NavigationState,
     pub navigation_revision: u64,
@@ -241,6 +245,7 @@ macro_rules! initial_app {
             rendering_error: None,
             updates: $updates,
             result_fetch: app::requests::ResultFetchCoordinator::new(),
+            discovery_runs: Vec::new(),
             navigation: NavigationState {
                 focus: NavigationFocus::Graph,
                 background_focus: Focus::Graph,
@@ -378,5 +383,14 @@ impl App {
 
     pub fn test_app_with_client_and_updates(client: Client, updates: UpdateSender) -> App {
         Self::bootstrap(client, updates)
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // Backstop for paths that never reach shutdown_discovery: cancel
+        // every discovery run so its child and owned descendants are
+        // killed rather than abandoned with the frontend.
+        self.cancel_discovery();
     }
 }

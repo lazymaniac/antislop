@@ -897,3 +897,75 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
         "typed-model"
     );
 }
+
+#[test]
+fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use std::time::{Duration, Instant};
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let pid_file = project.path().join("child.pid");
+    let desc_file = project.path().join("desc.pid");
+    const SLEEP: &str = "30.123";
+    let wrapper = project.path().join("wrapper");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\necho \"$$\" > {}\nsleep {SLEEP} &\necho \"$!\" > {}\nsleep {SLEEP}\n",
+            pid_file.display(),
+            desc_file.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let source = include_str!("../../../../../examples/antislop.toml")
+        .replace("binary = \"agy\"", "binary = \"wrapper\"");
+    let (mut app, _receiver) = App::test_app_with_client(Client::at(state.path()));
+    app.projects = vec![workspace::ProjectConn::new(
+        project.path().canonicalize().unwrap(),
+        Client::at(state.path()),
+    )];
+    app.active_project = 0;
+    app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    assert_eq!(app.discovery_runs.len(), 1, "fetch must be frontend-owned");
+    // Wait for both the child and its descendant to report their pids.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(pid_file.exists() && desc_file.exists()) {
+        assert!(Instant::now() < deadline, "discovery child did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let child_pid: i32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let desc_pid: i32 = std::fs::read_to_string(&desc_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+    assert!(
+        alive(child_pid) && alive(desc_pid),
+        "child/descendant not running"
+    );
+    let start = Instant::now();
+    app.shutdown_discovery();
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "shutdown waited for the listing timeout: {:?}",
+        start.elapsed()
+    );
+    assert!(app.discovery_runs.is_empty());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while (alive(child_pid) || alive(desc_pid)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(child_pid), "discovery child survived shutdown");
+    assert!(!alive(desc_pid), "discovery descendant survived shutdown");
+    assert!(!crate::lean::process_tree::listing_contains(&format!(
+        "sleep {SLEEP}"
+    )));
+}

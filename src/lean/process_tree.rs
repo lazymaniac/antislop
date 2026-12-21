@@ -54,6 +54,28 @@ pub(crate) fn marker(state: &Path) -> String {
 
 /// Kills `root`'s descendants and every process tagged with `marker`;
 /// `root` itself is left to its owner.
+/// Kills `root` itself, its descendants, and every process tagged with
+/// `marker`, including the process group `root` leads. Discovery owns its
+/// child end to end, so unlike `kill_descendants` this reaps the root too.
+pub(crate) fn kill_tree(root: i32, marker: &str) {
+    // The root leads its own process group (discovery spawns with
+    // `process_group(0)`), so killing the group reaches descendants that
+    // were re-parented to init and whose environment the platform hides
+    // from `ps` — parent links and tags alone cannot reach those.
+    let own = std::process::id() as i32;
+    if root > 1 && root != own {
+        // SAFETY: signals only the group the owned child led; ESRCH is
+        // harmless when the group already died with the root.
+        unsafe {
+            if libc::getpgid(0) != root {
+                libc::kill(-root, libc::SIGKILL);
+            }
+        }
+    }
+    kill_descendants(Some(root), marker);
+    kill(&[root]);
+}
+
 pub(crate) fn kill_descendants(root: Option<i32>, marker: &str) {
     let table = processes();
     let mut doomed = root.map_or_else(Vec::new, |pid| descendants(&table, pid));

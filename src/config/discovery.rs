@@ -3,10 +3,13 @@
 //!
 //! Discovery never adds an Antislop model API and never writes into a CLI's
 //! own configuration files: it launches the configured command with no
-//! permission, sandbox or approval flags, waits with a deadline, and kills
-//! the child (and every process it tagged through the environment) on
-//! expiry. A live listing that fails, parses empty, or belongs to a kind
-//! without a confirmed listing (codex, claude) falls back to the compiled-in
+//! permission, sandbox or approval flags, in its own process group, tagged
+//! with a marker scoped to the owning project, drains stdout and stderr
+//! concurrently while it runs, waits with a deadline, and kills the child
+//! (and every process it tagged through the environment) on expiry,
+//! cancellation, or frontend shutdown. A live listing that fails, parses
+//! empty, or belongs to a kind without a confirmed listing (codex, claude)
+//! falls back to the compiled-in
 //! [`catalog_models`](super::catalog::catalog_models); `ModelListing::failure`
 //! carries the raw failure reason verbatim for the configuration editor to
 //! surface.
@@ -14,8 +17,13 @@
 use super::ProviderKind;
 use super::catalog::catalog_models;
 use crate::lean::process_tree;
+use std::collections::HashSet;
+use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Where a resolved listing came from.
@@ -45,6 +53,139 @@ pub(crate) const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 /// Poll interval while waiting for the listing command to exit.
 const POLL: Duration = Duration::from_millis(20);
 
+/// Grace period after the child exits for its pipe readers to finish on
+/// their own before a descendant holding a pipe is reaped.
+const READER_GRACE: Duration = Duration::from_millis(200);
+
+/// Maximum length of one stdout line kept for parsing; longer lines are
+/// drained and discarded, so a pathological line cannot grow memory.
+const MAX_LINE_BYTES: usize = 16 * 1024;
+
+/// Maximum distinct models retained from a listing; further candidates are
+/// drained and discarded, keeping candidate storage bounded.
+const MAX_MODELS: usize = 1024;
+
+/// Maximum stderr bytes retained (as a tail); older bytes are dropped while
+/// draining continues, and truncation is noted in the failure reason.
+const MAX_STDERR_BYTES: usize = 16 * 1024;
+
+/// Ownership of one in-flight discovery child: the cancellation flag and
+/// the registered child pid/marker. Created and registered by the frontend
+/// before the worker thread is launched, so a cancel issued at any point —
+/// before spawn, while spawning, running, or after exit — reaches the
+/// child through its process group and marker.
+#[derive(Debug, Default)]
+pub(crate) struct DiscoveryControl {
+    cancelled: AtomicBool,
+    child: Mutex<Option<(i32, String)>>,
+}
+
+impl DiscoveryControl {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.kill_owned();
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn register(&self, pid: i32, marker: &str) {
+        *self.child.lock().unwrap_or_else(|e| e.into_inner()) = Some((pid, marker.to_owned()));
+    }
+
+    fn kill_owned(&self) {
+        if let Some((pid, marker)) = self.child.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            process_tree::kill_tree(pid, &marker);
+        }
+    }
+}
+
+/// One frontend-owned discovery worker: its [`DiscoveryControl`] plus the
+/// worker thread. The frontend keeps every live run so quit, error, and
+/// drop paths can cancel and join them instead of abandoning a detached
+/// thread and its child.
+pub(crate) struct DiscoveryRun {
+    pub(crate) control: Arc<DiscoveryControl>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl DiscoveryRun {
+    pub(crate) fn start<F>(
+        control: Arc<DiscoveryControl>,
+        provider: ProviderKind,
+        command: PathBuf,
+        args: Vec<String>,
+        timeout: Duration,
+        directory: Option<PathBuf>,
+        on_done: F,
+    ) -> Self
+    where
+        F: FnOnce(ModelListing) + Send + 'static,
+    {
+        let run_control = control.clone();
+        let thread = std::thread::spawn(move || {
+            let listing = discover_models_with_control(
+                &provider,
+                &command,
+                &args,
+                timeout,
+                directory.as_deref(),
+                &run_control,
+            );
+            if !run_control.is_cancelled() {
+                on_done(listing);
+            }
+        });
+        Self {
+            control,
+            thread: Some(thread),
+        }
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.control.cancel();
+    }
+
+    pub(crate) fn is_finished(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(std::thread::JoinHandle::is_finished)
+    }
+
+    /// Cancel the run and join its worker within `grace`; returns whether
+    /// the worker actually finished. A worker that survives the grace
+    /// period has had its child killed, so dropping the handle abandons no
+    /// process, only a thread that is already exiting.
+    pub(crate) fn shutdown(&mut self, grace: Duration) -> bool {
+        self.cancel();
+        let deadline = Instant::now() + grace;
+        while !self.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
+        if self.is_finished() {
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl Drop for DiscoveryRun {
+    fn drop(&mut self) {
+        // Backstop for paths that never call shutdown: kill the child now;
+        // the worker sees the flag and exits without delivering.
+        self.control.cancel();
+    }
+}
+
 /// The catalog candidates as owned model ids.
 fn catalog_listing(provider: &ProviderKind) -> Vec<String> {
     catalog_models(provider)
@@ -68,12 +209,31 @@ fn catalog_listing(provider: &ProviderKind) -> Vec<String> {
 /// the frontend's process cwd or the directory of a (possibly global)
 /// configuration file. `None` preserves the caller's cwd for direct
 /// library-style callers.
+#[cfg(test)]
 pub(crate) fn discover_models(
     provider: &ProviderKind,
     command: &Path,
     extra_args: &[String],
     timeout: Duration,
     directory: Option<&Path>,
+) -> ModelListing {
+    discover_models_with_control(
+        provider,
+        command,
+        extra_args,
+        timeout,
+        directory,
+        &DiscoveryControl::new(),
+    )
+}
+
+fn discover_models_with_control(
+    provider: &ProviderKind,
+    command: &Path,
+    extra_args: &[String],
+    timeout: Duration,
+    directory: Option<&Path>,
+    control: &DiscoveryControl,
 ) -> ModelListing {
     let list_args: &'static [&'static str] = match provider {
         // `agy models` prints the slug table documented in examples; the
@@ -94,7 +254,10 @@ pub(crate) fn discover_models(
         source: ListingSource::Catalog,
         failure: Some(failure),
     };
-    let marker = process_tree::marker(&state_hint());
+    if control.is_cancelled() {
+        return fallback("Discovery cancelled before the provider CLI started.".into());
+    }
+    let marker = process_tree::marker(&discovery_state_hint(directory));
     // A bare relative name is searched on PATH, not in the child's cwd,
     // so a wrapper present in the owning project must be named by its
     // owner-joined path; otherwise the original name (and PATH) is kept.
@@ -115,49 +278,73 @@ pub(crate) fn discover_models(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
     {
         Ok(child) => child,
-        Err(error) => return fallback(format!("{}: {error}", command.display())),
+        Err(error) => {
+            // A spawn error leaves no child: nothing to reap, and a
+            // concurrent cancel has nothing to kill.
+            return fallback(format!("{}: {error}", command.display()));
+        }
     };
     let pid = child.id() as i32;
-    let waited = wait_with_timeout(&mut child, timeout, pid, &marker);
+    control.register(pid, &marker);
+    // A cancel racing the spawn kills the just-registered child here
+    // instead of leaving it to run to the deadline.
+    if control.is_cancelled() {
+        process_tree::kill_tree(pid, &marker);
+        let _ = child.kill();
+        let _ = child.wait();
+        return fallback("Discovery cancelled before the provider CLI started.".into());
+    }
+    // Drain both pipes concurrently from the start: waiting first would
+    // deadlock once a stream fills the OS pipe buffer.
+    let (Some(stdout_pipe), Some(stderr_pipe)) = (child.stdout.take(), child.stderr.take()) else {
+        process_tree::kill_tree(pid, &marker);
+        let _ = child.kill();
+        let _ = child.wait();
+        return fallback(format!("{}: missing piped output", command.display()));
+    };
+    let stdout_provider = *provider;
+    let stdout_reader = std::thread::spawn(move || drain_stdout(&stdout_provider, stdout_pipe));
+    let stderr_reader = std::thread::spawn(move || drain_stderr(stderr_pipe));
+    let waited = wait_with_timeout(&mut child, timeout, pid, &marker, control);
+    // On exit a descendant may still hold a pipe open; give readers a
+    // short grace, then reap the owned tree so the pipes close and the
+    // readers can finish instead of blocking on a stranger's fd.
+    reap_readers(&mut child, pid, &marker, &stdout_reader, &stderr_reader);
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
     match waited {
         Ok(Wait::Exited(status)) if status.success() => {
-            let mut stdout = String::new();
-            if let Some(mut pipe) = child.stdout.take() {
-                use std::io::Read;
-                let _ = pipe.read_to_string(&mut stdout);
-            }
-            let models = parse_listing(provider, &stdout);
-            if models.is_empty() {
+            if stdout.models.is_empty() {
                 fallback("No models reported by the provider CLI.".into())
             } else {
                 ModelListing {
-                    models,
+                    models: stdout.models,
                     source: ListingSource::Live,
                     failure: None,
                 }
             }
         }
         Ok(Wait::Exited(status)) => {
-            let mut stderr = String::new();
-            if let Some(mut pipe) = child.stderr.take() {
-                use std::io::Read;
-                let _ = pipe.read_to_string(&mut stderr);
-            }
-            let reason = stderr.trim();
-            fallback(if reason.is_empty() {
+            let reason = stderr.text.trim();
+            let failure = if stderr.truncated {
+                format!("[stderr truncated to last {MAX_STDERR_BYTES} bytes]\n{reason}")
+            } else if reason.is_empty() {
                 format!("{} exited with {status}", command.display())
             } else {
                 reason.to_owned()
-            })
+            };
+            fallback(failure)
         }
         Ok(Wait::TimedOut) => fallback(format!(
             "{} timed out after {}s; the provider CLI was killed",
             command.display(),
             timeout.as_secs()
         )),
+        Ok(Wait::Cancelled) => fallback("Discovery cancelled; the provider CLI was killed.".into()),
         Err(error) => fallback(error),
     }
 }
@@ -165,6 +352,7 @@ pub(crate) fn discover_models(
 enum Wait {
     Exited(ExitStatus),
     TimedOut,
+    Cancelled,
 }
 
 fn wait_with_timeout(
@@ -172,67 +360,200 @@ fn wait_with_timeout(
     timeout: Duration,
     pid: i32,
     marker: &str,
+    control: &DiscoveryControl,
 ) -> std::result::Result<Wait, String> {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(Wait::Exited(status)),
             Ok(None) => {}
-            Err(error) => return Err(error.to_string()),
+            Err(error) => {
+                process_tree::kill_tree(pid, marker);
+                let _ = child.wait();
+                return Err(error.to_string());
+            }
         }
-        if Instant::now() >= deadline {
-            // Kill the whole tagged tree, then the child itself: `root` is
-            // spared by `kill_descendants`, which leaves it to its owner.
-            process_tree::kill_descendants(Some(pid), marker);
+        if control.is_cancelled() {
+            process_tree::kill_tree(pid, marker);
             let _ = child.kill();
             let _ = child.wait();
+            return Ok(Wait::Cancelled);
+        }
+        if Instant::now() >= deadline {
+            // Kill the whole tagged tree, then the child itself: the
+            // process group plus the marker reach descendants the parent
+            // links have lost, and `child.kill` reaps the root.
+            process_tree::kill_tree(pid, marker);
+            let _ = child.kill();
+            let _ = child.wait();
+            // Second sweep: a grandchild may have re-parented mid-kill.
+            process_tree::kill_tree(pid, marker);
             return Ok(Wait::TimedOut);
         }
         std::thread::sleep(POLL);
     }
 }
 
-fn state_hint() -> PathBuf {
-    crate::lean::paths::state_root().unwrap_or_else(|_| PathBuf::from("/"))
+/// After the child has exited (or been killed), collect the drain threads:
+/// briefly wait for them to see EOF, then reap the owned tree and wait
+/// again so a pipe held by a descendant cannot block the caller.
+fn reap_readers(
+    child: &mut Child,
+    pid: i32,
+    marker: &str,
+    stdout: &std::thread::JoinHandle<StdoutCapture>,
+    stderr: &std::thread::JoinHandle<StderrCapture>,
+) {
+    let deadline = Instant::now() + READER_GRACE;
+    while !(stdout.is_finished() && stderr.is_finished()) && Instant::now() < deadline {
+        std::thread::sleep(POLL);
+    }
+    if stdout.is_finished() && stderr.is_finished() {
+        return;
+    }
+    process_tree::kill_tree(pid, marker);
+    let _ = child.kill();
+    let _ = child.wait();
+    process_tree::kill_tree(pid, marker);
 }
 
-/// Extracts model identifiers from a CLI listing: the slug table for agy,
-/// one id per line for opencode, `id (alias)` lines for gemini, and
-/// `provider model` columns for pi.
-fn parse_listing(provider: &ProviderKind, stdout: &str) -> Vec<String> {
-    let mut models = Vec::new();
-    for line in stdout.lines() {
-        let line = line.trim_end();
-        let candidate = match provider {
-            ProviderKind::Gemini => {
-                // Model lines read "id (alias)"; headings and indented detail
-                // lines carry no alias and describe nothing selectable.
-                let Some((id, _)) = line.split_once(" (") else {
-                    continue;
-                };
-                if line.starts_with(char::is_whitespace) {
-                    continue;
+#[derive(Default)]
+struct StdoutCapture {
+    models: Vec<String>,
+}
+
+#[derive(Default)]
+struct StderrCapture {
+    text: String,
+    truncated: bool,
+}
+
+/// Drain stdout, parsing complete lines as they arrive into an
+/// order-preserving deduped candidate list. Storage stays bounded: only
+/// unique models and one line buffer are kept, and draining never stops
+/// even once the model cap is reached.
+fn drain_stdout(provider: &ProviderKind, mut pipe: std::process::ChildStdout) -> StdoutCapture {
+    let mut models: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut line: Vec<u8> = Vec::new();
+    let mut line_dropped = false;
+    let mut buf = [0u8; 8192];
+    loop {
+        match pipe.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                for &byte in &buf[..read] {
+                    if byte == b'\n' {
+                        if !line_dropped {
+                            push_line(provider, &line, &mut models, &mut seen);
+                        }
+                        line.clear();
+                        line_dropped = false;
+                    } else if !line_dropped {
+                        if line.len() >= MAX_LINE_BYTES {
+                            line_dropped = true;
+                            line.clear();
+                        } else {
+                            line.push(byte);
+                        }
+                    }
                 }
-                id
             }
-            ProviderKind::Pi => {
-                let mut words = line.split_whitespace();
-                let (Some(owner), Some(model)) = (words.next(), words.next()) else {
-                    continue;
-                };
-                if owner == "provider" {
-                    continue;
-                }
-                models.push(format!("{owner}/{model}"));
-                continue;
-            }
-            _ => line.split_whitespace().next().unwrap_or_default(),
-        };
-        let candidate = candidate.trim();
-        if candidate.is_empty() || models.iter().any(|model| model == candidate) {
-            continue;
         }
-        models.push(candidate.to_owned());
     }
-    models
+    if !line_dropped && !line.is_empty() {
+        push_line(provider, &line, &mut models, &mut seen);
+    }
+    StdoutCapture { models }
+}
+
+/// Drain stderr into a bounded tail: keep the last [`MAX_STDERR_BYTES`]
+/// bytes, noting truncation, while never stopping the drain.
+fn drain_stderr(mut pipe: std::process::ChildStderr) -> StderrCapture {
+    let mut kept: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    let mut buf = [0u8; 8192];
+    loop {
+        match pipe.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                kept.extend_from_slice(&buf[..read]);
+                if kept.len() > MAX_STDERR_BYTES {
+                    let excess = kept.len() - MAX_STDERR_BYTES;
+                    kept.drain(..excess);
+                    truncated = true;
+                }
+            }
+        }
+    }
+    StderrCapture {
+        text: String::from_utf8_lossy(&kept).into_owned(),
+        truncated,
+    }
+}
+
+/// Parse one drained line into the candidate list, preserving first-seen
+/// order and dropping duplicates; at the cap, further candidates are
+/// ignored but draining continues.
+fn push_line(
+    provider: &ProviderKind,
+    raw: &[u8],
+    models: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+) {
+    if models.len() >= MAX_MODELS {
+        return;
+    }
+    let line = String::from_utf8_lossy(raw);
+    let line = line.trim_end();
+    let candidate: String = match provider {
+        ProviderKind::Gemini => {
+            // Model lines read "id (alias)"; headings and indented detail
+            // lines carry no alias and describe nothing selectable.
+            let Some((id, _)) = line.split_once(" (") else {
+                return;
+            };
+            if line.starts_with(char::is_whitespace) {
+                return;
+            }
+            id.to_owned()
+        }
+        ProviderKind::Pi => {
+            let mut words = line.split_whitespace();
+            let (Some(owner), Some(model)) = (words.next(), words.next()) else {
+                return;
+            };
+            if owner == "provider" {
+                return;
+            }
+            format!("{owner}/{model}")
+        }
+        _ => line
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+    };
+    let candidate = candidate.trim();
+    if candidate.is_empty() || !seen.insert(candidate.to_owned()) {
+        return;
+    }
+    models.push(candidate.to_owned());
+}
+
+/// The durable identity the discovery marker is scoped to: the owning
+/// project's canonical state directory when a directory is given (so
+/// `kill_leftovers` for that project reaches it, and another project's
+/// processes are never matched), else the global state root.
+fn discovery_state_hint(directory: Option<&Path>) -> PathBuf {
+    if let Some(directory) = directory.filter(|directory| !directory.as_os_str().is_empty()) {
+        let canonical = directory
+            .canonicalize()
+            .unwrap_or_else(|_| directory.to_owned());
+        if let Ok(state) = crate::lean::paths::project_state(&canonical) {
+            return state.canonicalize().unwrap_or(state);
+        }
+        return canonical;
+    }
+    crate::lean::paths::state_root().unwrap_or_else(|_| PathBuf::from("/"))
 }
