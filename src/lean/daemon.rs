@@ -254,6 +254,24 @@ mod live_config_tests {
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         assert_eq!(*core.config_snapshot(), *old);
+        let invalid_risks = format!(
+            "{original}\n[review_risks]\nanalysis = []\n[[review_risks.implementation]]\nid = \"R086\"\nproblem = \"reassigned\"\ndetect = \"reassigned\"\n"
+        );
+        let error = call(Request::Control(
+            crate::lean::daemon::ControlRequest::SetConfig {
+                toml: invalid_risks,
+                expected_revision: crate::hash(original),
+            },
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("reassign"), "{error}");
+        assert!(error.to_string().contains("implementation[0]"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(
+            crate::hash(std::fs::read(&path).unwrap()),
+            crate::hash(original)
+        );
+        assert_eq!(*core.config_snapshot(), *old);
         let updated = original.replace("local_commits = true", "local_commits = false");
         call(Request::Control(
             crate::lean::daemon::ControlRequest::SetConfig {
@@ -330,6 +348,24 @@ mod live_config_tests {
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         assert!(core.config_snapshot().policy.local_commits);
+        db.execute_batch("DROP TRIGGER fail_config_commit; DROP TABLE deferred_failure;")
+            .unwrap();
+        let with_risks = format!(
+            "{original}\n[[review_risks.ui_design]]\nid = \"R900\"\nproblem = \"UI problem\"\ndetect = \"UI detection\"\n"
+        );
+        call(Request::Control(
+            crate::lean::daemon::ControlRequest::SetConfig {
+                toml: with_risks.clone(),
+                expected_revision: crate::hash(original),
+            },
+        ))
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), with_risks);
+        assert!(
+            core.config_snapshot()
+                .review_risks
+                .contains_key(&crate::config::WorkKind::UiDesign)
+        );
     }
 
     #[test]

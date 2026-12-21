@@ -18,6 +18,10 @@ pub struct ConfigEditor {
     pub conflict: bool,
     pub reload_requested: bool,
     pub base_source: String,
+    /// Typed catalog retained for validation while the generic editor edits
+    /// only routing/profile/provider/policy fields. Its TOML is patched only
+    /// by an explicit TOML edit, never by an unrelated field save.
+    pub review_risks: BTreeMap<WorkKind, Vec<crate::config::RiskCheck>>,
     pub(super) baseline: BTreeMap<Vec<String>, String>,
     pub(super) adding: Option<(String, Vec<String>, usize)>,
     /// Latest model-discovery fetch for one profile entry. Deliberately
@@ -153,6 +157,7 @@ pub(super) fn kind_names<T: serde::de::DeserializeOwned>() -> Result<Vec<String>
 impl ConfigEditor {
     pub fn new(source: &str, path: String) -> crate::Result<Self> {
         let config = Config::from_toml(source)?;
+        let review_risks = config.review_risks.clone();
         let mut value = serde_json::to_value(config)?;
         for section in ["providers", "profiles"] {
             for entry in value[section].as_object_mut().unwrap().values_mut() {
@@ -172,6 +177,7 @@ impl ConfigEditor {
             conflict: false,
             reload_requested: false,
             base_source: source.into(),
+            review_risks,
             baseline: BTreeMap::new(),
             adding: None,
             discovery: None,
@@ -188,6 +194,11 @@ impl ConfigEditor {
     }
 
     pub(super) fn flatten(&mut self, path: Vec<String>, value: &Value) -> Result<(), String> {
+        // The catalog is edited as TOML, not as generic scalar fields. Keep
+        // its typed value for validation and leave its source untouched.
+        if path == ["review_risks"] {
+            return Ok(());
+        }
         if let Some(table) = value.as_object() {
             self.flatten_table(&path, table)?;
         } else if path != ["schema_version"] {
@@ -266,6 +277,9 @@ impl ConfigEditor {
     }
 
     pub fn applied(&mut self, source: &str) {
+        if let Ok(config) = Config::from_toml(source) {
+            self.review_risks = config.review_risks;
+        }
         self.base_source = source.into();
         self.baseline = self.inputs();
         self.conflict = false;
@@ -289,6 +303,17 @@ impl ConfigEditor {
                 }
                 Err(error) => {
                     field.error = Some(error);
+                    invalid = true;
+                }
+            }
+        }
+        if !self.review_risks.is_empty() {
+            match serde_json::to_value(&self.review_risks) {
+                Ok(catalog) => {
+                    root["review_risks"] = catalog;
+                }
+                Err(error) => {
+                    self.status = error.to_string();
                     invalid = true;
                 }
             }

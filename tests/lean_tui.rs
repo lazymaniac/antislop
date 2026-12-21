@@ -6160,14 +6160,12 @@ fn checks_refetch_after_verdict_without_waiting_for_a_new_task_round() {
 fn configuration_save_shortcut_keeps_draft_after_transport_failure() {
     use antislop::lean::tui::config::ConfigEditor;
     let dir = test_tempdir();
-    let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-    app.config_editor = Some(
-        ConfigEditor::new(
-            include_str!("../examples/antislop.toml"),
-            "antislop.toml".into(),
-        )
-        .unwrap(),
+    let source = format!(
+        "{}\n[[review_risks.ui_design]]\nid = \"R900\"\nproblem = \"UI problem\"\ndetect = \"UI detection\"\n",
+        include_str!("../examples/antislop.toml")
     );
+    let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
+    app.config_editor = Some(ConfigEditor::new(&source, "antislop.toml".into()).unwrap());
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     assert!(app.config_editor.as_ref().unwrap().pending);
     let update = updates.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -6183,7 +6181,9 @@ fn configuration_save_shortcut_keeps_draft_after_transport_failure() {
     let editor = app.config_editor.as_mut().unwrap();
     assert!(!editor.pending);
     assert!(!editor.status.is_empty());
-    assert!(editor.source().is_some());
+    let preserved = editor.source().unwrap();
+    assert!(preserved.contains("R900"));
+    assert_eq!(editor.base_source, source);
 }
 
 #[test]
@@ -6495,6 +6495,7 @@ mod config_editor_acceptance {
                     )
                 })
                 .collect(),
+            review_risks: config.review_risks,
         };
         fn leaves(value: &Value, path: Vec<String>, output: &mut BTreeSet<Vec<String>>) {
             if let Some(table) = value.as_object() {
@@ -6511,7 +6512,83 @@ mod config_editor_acceptance {
         leaves(&serde_json::to_value(fixture).unwrap(), vec![], &mut paths);
         // Schema version is a protocol constant, not a user-editable option.
         assert!(paths.remove(&vec!["schema_version".into()]));
+        // Risk checks are edited as TOML, not exposed as generic fields.
+        paths.retain(|path| path.first().map(String::as_str) != Some("review_risks"));
         paths
+    }
+
+    #[test]
+    fn configuration_unrelated_edit_preserves_review_risks() {
+        let source = format!(
+            "{SOURCE}\n# Risk catalog stays verbatim.\n[review_risks]\nanalysis = [] # disable analysis\nui_design = []\n\n[[review_risks.implementation]]\nid = \"R900\"\nproblem = \"Custom problem\" # keep problem comment\ndetect = \"Custom detect\"\n"
+        );
+        let catalog_marker = "# Risk catalog stays verbatim.";
+        let original_catalog = source.split(catalog_marker).nth(1).unwrap();
+        let mut editor = ConfigEditor::new(&source, "antislop.toml".into()).unwrap();
+        assert!(
+            editor
+                .fields
+                .iter()
+                .all(|field| field.path.first().map(String::as_str) != Some("review_risks"))
+        );
+        let local_commits = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "local_commits"])
+            .unwrap();
+        editor.fields[local_commits].input = InputBuffer::with_text("false");
+        let model = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["profiles", "agent", "model"])
+            .unwrap();
+        editor.fields[model].input = InputBuffer::with_text("edited-model");
+        let saved = editor.source().unwrap();
+        assert_eq!(
+            saved.split(catalog_marker).nth(1).unwrap(),
+            original_catalog
+        );
+        assert!(saved.contains("analysis = [] # disable analysis"));
+        assert!(saved.contains("problem = \"Custom problem\" # keep problem comment"));
+        let before = Config::from_toml(&source).unwrap();
+        let after = Config::from_toml(&saved).unwrap();
+        assert_eq!(after.review_risks, before.review_risks);
+        assert!(!after.policy.local_commits);
+        assert_eq!(
+            after.profiles["agent"].model.as_deref(),
+            Some("edited-model")
+        );
+    }
+
+    #[test]
+    fn configuration_risk_catalog_survives_invalid_and_stale_drafts() {
+        let source = format!(
+            "{SOURCE}\n# retained catalog\n[[review_risks.ui_design]]\nid = \"R900\"\nproblem = \"Original problem\"\ndetect = \"Original detection\"\n"
+        );
+        let mut editor = ConfigEditor::new(&source, "antislop.toml".into()).unwrap();
+        let original_source = editor.base_source.clone();
+        let original_risks = editor.review_risks.clone();
+        let local_commits = editor
+            .fields
+            .iter()
+            .position(|field| field.path == ["policy", "local_commits"])
+            .unwrap();
+        editor.fields[local_commits].input = InputBuffer::with_text("wrong");
+        assert!(editor.source().is_none());
+        assert_eq!(editor.base_source, original_source);
+        assert_eq!(editor.review_risks, original_risks);
+        assert_eq!(editor.fields[local_commits].input.text, "wrong");
+
+        editor.fields[local_commits].input = InputBuffer::with_text("false");
+        assert!(editor.source().is_some());
+        let fresh_source = source.replace("Original problem", "Fresh problem");
+        let fresh = ConfigEditor::new(&fresh_source, "antislop.toml".into()).unwrap();
+        editor.refresh(fresh);
+        assert!(editor.conflict);
+        assert_eq!(editor.base_source, original_source);
+        assert_eq!(editor.review_risks, original_risks);
+        assert_eq!(editor.fields[local_commits].input.text, "false");
+        assert!(editor.source().is_none());
     }
 
     #[test]
@@ -6525,7 +6602,7 @@ mod config_editor_acceptance {
             let local = project.join("antislop.toml");
             let global = registry.join("antislop.toml");
             let source = format!(
-                "{SOURCE}\n[profiles.secondary]\nprovider = \"codex\"\neffort = \"medium\"\n"
+                "{SOURCE}\n[profiles.secondary]\nprovider = \"codex\"\neffort = \"medium\"\n# populated risk catalog\n[review_risks]\nui_design = []\n[[review_risks.analysis]]\nid = \"R900\"\nproblem = \"Configured analysis\"\ndetect = \"Check the configured analysis\"\n"
             );
             std::fs::write(&local, &source).unwrap();
             std::fs::write(&global, &source).unwrap();

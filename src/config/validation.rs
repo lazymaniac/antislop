@@ -18,7 +18,8 @@ pub(super) fn validate(config: &Config) -> Result<()> {
     )?;
     validate_providers(config)?;
     validate_profiles(config)?;
-    validate_routing(config)
+    validate_routing(config)?;
+    super::review_risks::validate(config)
 }
 
 fn validate_providers(config: &Config) -> Result<()> {

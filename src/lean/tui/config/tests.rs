@@ -25,8 +25,10 @@ fn kind_names_reports_other_deserialization_errors() {
 fn all_fields_round_trip_and_invalid_values_stay_in_draft() {
     let source = include_str!("../../../../examples/antislop.toml");
     let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
+    let saved = editor.source().unwrap();
+    assert!(!saved.contains("review_risks"));
     assert_eq!(
-        Config::from_toml(&editor.source().unwrap()).unwrap(),
+        Config::from_toml(&saved).unwrap(),
         Config::from_toml(source).unwrap()
     );
     let index = editor

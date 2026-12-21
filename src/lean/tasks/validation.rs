@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::prompts;
+use std::borrow::Borrow;
 
 /// The id of the obligation to meet the task's own goal.
 pub const GOAL_CHECK: &str = "goal";
@@ -9,6 +10,17 @@ pub const GOAL_CHECK: &str = "goal";
 /// task-local id) and its kind's share of the risk catalog (`R001`…). Nothing
 /// else: no generated risks and no checks the runtime adds on its own.
 pub fn obligations(task: &TaskContract) -> Vec<(String, String)> {
+    obligations_for(task, crate::lean::risks::default_for_task(task))
+}
+
+/// Compose the goal, authored criteria, and an explicitly selected risk list.
+/// Keeping selection separate lets review-binding choose the active project
+/// catalog without changing the default-only production adapters.
+pub fn obligations_for<I>(task: &TaskContract, selected_risks: I) -> Vec<(String, String)>
+where
+    I: IntoIterator,
+    I::Item: std::borrow::Borrow<(String, String)>,
+{
     std::iter::once((
         GOAL_CHECK.to_owned(),
         format!(prompts::template!(OBLIGATIONS), task.goal),
@@ -18,7 +30,10 @@ pub fn obligations(task: &TaskContract) -> Vec<(String, String)> {
             .iter()
             .map(|criterion| (criterion.id.clone(), criterion.text.clone())),
     )
-    .chain(crate::lean::risks::for_task(task))
+    .chain(selected_risks.into_iter().map(|risk| {
+        let (id, text) = risk.borrow();
+        (id.clone(), text.clone())
+    }))
     .collect()
 }
 
