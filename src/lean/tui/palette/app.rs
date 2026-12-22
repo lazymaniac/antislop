@@ -89,12 +89,12 @@ impl App {
                         });
                 picker.confirm_delete = picker.delete_target.is_some();
             }
-            KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
-            KeyCode::Down => picker.selected += 1,
-            KeyCode::PageUp => picker.selected = picker.selected.saturating_sub(8),
-            KeyCode::PageDown => picker.selected = picker.selected.saturating_add(8),
-            KeyCode::Home => picker.selected = 0,
-            KeyCode::End => picker.selected = picker.items(&self.view).len().saturating_sub(1),
+            KeyCode::Up => picker.move_selection(&self.view, false, 1),
+            KeyCode::Down => picker.move_selection(&self.view, true, 1),
+            KeyCode::PageUp => picker.move_selection(&self.view, false, 8),
+            KeyCode::PageDown => picker.move_selection(&self.view, true, 8),
+            KeyCode::Home => picker.move_to_endpoint(&self.view, false),
+            KeyCode::End => picker.move_to_endpoint(&self.view, true),
             KeyCode::Backspace => Self::erase_picker_query(picker),
             KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 picker.query.push(ch);
@@ -258,12 +258,15 @@ impl App {
             .as_ref()
             .is_some_and(|p| p.kind == Kind::SlashCommands);
         let fallback_query = self.picker.as_ref().map(|p| p.query.clone());
+        // Guard against a stale out-of-range index (e.g. after a refresh
+        // shrank the filtered list): only an in-bounds selection dispatches.
+        // A missing action keeps the SlashCommands fallback below, which
+        // fires for an empty match as before.
         let action = self.picker.as_ref().and_then(|picker| {
             picker
                 .items(&self.view)
-                .into_iter()
-                .nth(picker.selected)
-                .map(|(_, action)| action)
+                .get(picker.selected)
+                .map(|(_, action)| action.clone())
         });
         self.picker = None;
         if action.is_none()

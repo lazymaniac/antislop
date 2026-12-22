@@ -422,7 +422,55 @@ impl Picker {
         let choices = self.items(view);
         self.selected = selected
             .and_then(|selected| choices.iter().position(|(_, action)| *action == selected))
-            .unwrap_or(self.selected.min(choices.len().saturating_sub(1)));
+            .unwrap_or_else(|| Self::clamped(self.selected, choices.len()));
+    }
+
+    /// Clamp a selection into `count` entries: zero when empty, otherwise
+    /// the last valid index. Pure, so callers can clamp a stale value
+    /// without recomputing the filtered list.
+    fn clamped(selection: usize, count: usize) -> usize {
+        if count == 0 {
+            0
+        } else {
+            selection.min(count - 1)
+        }
+    }
+
+    fn clamp_selection(&mut self, count: usize) {
+        self.selected = Self::clamped(self.selected, count);
+    }
+
+    /// Move the selection by `step` entries in the filtered list, wrapping
+    /// modulo the current filtered length. A stale oversized selection is
+    /// clamped to the last valid entry before wrapping, and an empty list
+    /// always selects zero. This is the shared movement API for keyboard
+    /// and future pointer callers; callers must not clamp afterwards.
+    pub(in crate::lean::tui) fn move_selection(&mut self, view: &View, down: bool, step: usize) {
+        let count = self.items(view).len();
+        if count == 0 {
+            self.selected = 0;
+            return;
+        }
+        let current = Self::clamped(self.selected, count);
+        let step = step % count;
+        self.selected = if down {
+            (current + step) % count
+        } else {
+            (current + count - step) % count
+        };
+    }
+
+    /// Select the first (`end == false`, Home) or last (`end == true`, End)
+    /// entry of the filtered list, or zero when the list is empty.
+    pub(in crate::lean::tui) fn move_to_endpoint(&mut self, view: &View, end: bool) {
+        let count = self.items(view).len();
+        self.selected = if count == 0 {
+            0
+        } else if end {
+            count - 1
+        } else {
+            0
+        };
     }
 
     pub fn rigor(view: &View) -> Self {
@@ -517,7 +565,7 @@ impl Picker {
         } else {
             self.items(view)
         };
-        self.selected = self.selected.min(items.len().saturating_sub(1));
+        self.clamp_selection(items.len());
         let header_rows = usize::from(self.status.is_some())
             + if self.recommendation.is_some() {
                 1 + usize::from(frame.area().height.saturating_sub(5).min(2))
