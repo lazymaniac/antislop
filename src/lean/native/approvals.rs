@@ -108,8 +108,14 @@ pub(crate) fn detect(provider: ProviderKind, screen: &str) -> Option<Approval> {
 
 fn claude(lines: &[&str]) -> Option<Approval> {
     let footer = lines.len().checked_sub(1)?;
+    // 2.1.353 puts the hint anywhere in the last line: tool dialogs end
+    // "tab to amend · … · esc to cancel" and the trust dialog
+    // "enter to confirm · esc to cancel".
     let hint = lines[footer].trim().to_ascii_lowercase();
-    if !hint.starts_with("esc to cancel") && !hint.starts_with("enter to confirm") {
+    if !(hint.starts_with("esc to cancel")
+        || hint.ends_with("esc to cancel")
+        || hint.starts_with("enter to confirm"))
+    {
         return None;
     }
     if let Some((first, numbered)) = numbered_choices(lines, footer) {
@@ -157,6 +163,39 @@ fn claude(lines: &[&str]) -> Option<Approval> {
             .map(|approval| Approval { server, ..approval });
     }
     let (first, marked) = marked_choices(lines, footer)?;
+    // 2.1.353 asks "Trust this folder?" over the path; older builds asked
+    // "Accessing workspace:" and mentioned "one you trust".
+    if let Some(title) = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("Trust this folder?"))
+    {
+        let mut path = String::new();
+        for line in &lines[title + 1..first] {
+            let text = line.trim();
+            if text.starts_with('/') {
+                path.push_str(text);
+            } else if !path.is_empty()
+                && !text.ends_with('.')
+                && ![
+                    "Files here",
+                    "This is",
+                    "Quick safety",
+                    "Claude Code",
+                    "Security",
+                ]
+                .iter()
+                .any(|prefix| text.starts_with(prefix))
+            {
+                // A wrapped path continues without sentence punctuation.
+                path.push_str(text);
+            } else if !path.is_empty() {
+                break;
+            }
+        }
+        return (!path.is_empty() && path.starts_with('/'))
+            .then(|| finish(Kind::Trust, path, navigation_choices(marked)))
+            .flatten();
+    }
     let title = lines
         .iter()
         .position(|line| line.trim_start().starts_with("Accessing workspace:"))?;
@@ -652,7 +691,11 @@ fn decision(label: &str) -> Decision {
         || label.starts_with("quit")
     {
         Decision::Deny
-    } else if label.contains("always") || label.contains("don't ask again") {
+    } else if label.contains("always")
+        || label.contains("don't ask again")
+        || label.contains("during this session")
+        || label.contains("for this session")
+    {
         Decision::AllowAlways
     } else if label.starts_with("yes")
         || label.starts_with("allow")
@@ -705,6 +748,18 @@ mod tests {
         include_str!("../../../tests/fixtures/approvals/claude/command.txt");
     const CLAUDE_TRUST: &str = include_str!("../../../tests/fixtures/approvals/claude/trust.txt");
     const CLAUDE_MCP: &str = include_str!("../../../tests/fixtures/approvals/claude/mcp.txt");
+    const CLAUDE_TRUST_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/trust_live.txt");
+    const CLAUDE_BASH_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/bash_live.txt");
+    const CLAUDE_MCP_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/mcp_live.txt");
+    const CLAUDE_WRITE_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/write_live.txt");
+    const CLAUDE_READ_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/read_live.txt");
+    const CLAUDE_LONG_BASH_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/long_bash_live.txt");
     const CODEX_MCP: &str = include_str!("../../../tests/fixtures/approvals/codex/mcp.txt");
     const CODEX_COMMAND: &str = include_str!("../../../tests/fixtures/approvals/codex/command.txt");
     const CODEX_TRUST: &str = include_str!("../../../tests/fixtures/approvals/codex/trust.txt");
@@ -1069,6 +1124,155 @@ mod tests {
         )
         .unwrap();
         assert_ne!(first.fingerprint, other.fingerprint);
+    }
+
+    #[test]
+    fn claude_2_1_353_bash_dialog_uses_the_tab_to_amend_footer() {
+        let approval = detect(ProviderKind::Claude, fixture(CLAUDE_BASH_LIVE)).expect("dialog");
+        assert_eq!(approval.kind, Kind::Command);
+        assert!(approval.summary.starts_with("Bash command"));
+        assert!(
+            approval
+                .summary
+                .contains("touch /tmp/claude353/outside-bash-probe.txt")
+        );
+        assert_eq!(
+            labels(&approval),
+            [
+                "Yes",
+                "Yes, and always allow access to /tmp/claude353 from this project",
+                "Yes, and switch to auto mode · auto mode handles these prompts for you",
+                "No"
+            ]
+        );
+        assert_eq!(approval.choices[0].decision, Decision::Allow);
+        assert_eq!(approval.choices[0].keys, vec![Key::Char('1')]);
+        assert_eq!(approval.choices[1].decision, Decision::AllowAlways);
+        assert_eq!(approval.choices[2].decision, Decision::Other);
+        assert_eq!(approval.choices[3].decision, Decision::Deny);
+        assert_eq!(approval.choices[3].keys, vec![Key::Char('4')]);
+        assert_eq!(approval.mcp_server(), None);
+    }
+
+    #[test]
+    fn claude_2_1_353_mcp_dialog_names_the_probe_server() {
+        let approval = detect(ProviderKind::Claude, fixture(CLAUDE_MCP_LIVE)).expect("dialog");
+        assert_eq!(approval.kind, Kind::Mcp);
+        assert_eq!(approval.mcp_server(), Some("probe"));
+        assert!(approval.summary.contains("probe — Probe Echo"));
+        assert!(approval.summary.contains("text: \"hello probe\""));
+        assert_eq!(
+            labels(&approval),
+            [
+                "Yes",
+                "Yes, and don't ask again for probe — Probe Echo commands in /private/tmp/claude353/mcpproj",
+                "No"
+            ]
+        );
+        assert_eq!(approval.choices[0].keys, vec![Key::Char('1')]);
+        assert_eq!(approval.choices[1].decision, Decision::AllowAlways);
+        assert_eq!(approval.choices[2].decision, Decision::Deny);
+    }
+
+    #[test]
+    fn claude_2_1_353_write_and_read_dialogs_are_other_tool_permissions() {
+        let write = detect(ProviderKind::Claude, fixture(CLAUDE_WRITE_LIVE)).expect("dialog");
+        assert_eq!(write.kind, Kind::Other);
+        assert!(write.summary.contains("probe.txt"));
+        assert!(write.summary.contains("hello probe"));
+        assert_eq!(write.choices.len(), 3);
+        assert_eq!(write.choices[0].decision, Decision::Allow);
+        assert_eq!(write.choices[0].keys, vec![Key::Char('1')]);
+        assert_eq!(write.choices[1].decision, Decision::Other);
+        assert_eq!(write.choices[2].decision, Decision::Deny);
+
+        let read = detect(ProviderKind::Claude, fixture(CLAUDE_READ_LIVE)).expect("dialog");
+        assert_eq!(read.kind, Kind::Other);
+        assert!(read.summary.contains("Read(/etc/hosts"));
+        assert_eq!(read.choices[1].decision, Decision::AllowAlways);
+        assert_eq!(read.choices[0].keys, vec![Key::Char('1')]);
+    }
+
+    #[test]
+    fn claude_2_1_353_trust_dialog_moves_the_cursor() {
+        let approval = detect(ProviderKind::Claude, fixture(CLAUDE_TRUST_LIVE)).expect("dialog");
+        assert_eq!(approval.kind, Kind::Trust);
+        assert_eq!(approval.summary, "/private/tmp/claude353/trustproj");
+        assert_eq!(labels(&approval), ["No, exit", "Yes, I trust this folder"]);
+        assert_eq!(approval.choices[0].keys, vec![Key::Enter]);
+        assert_eq!(approval.choices[1].keys, vec![Key::Down, Key::Enter]);
+        assert_eq!(approval.choices[1].decision, Decision::Allow);
+    }
+
+    #[test]
+    fn claude_2_1_353_wrapped_long_bash_target_stays_recognized() {
+        let approval =
+            detect(ProviderKind::Claude, fixture(CLAUDE_LONG_BASH_LIVE)).expect("dialog");
+        assert_eq!(approval.kind, Kind::Command);
+        assert!(approval.summary.contains("a-very-long-wrapped-probe-path"));
+        assert_eq!(approval.choices.len(), 4);
+        assert_eq!(approval.choices[0].keys, vec![Key::Char('1')]);
+    }
+
+    #[test]
+    fn claude_2_1_353_cursor_movement_keeps_the_fingerprint() {
+        let first = detect(ProviderKind::Claude, fixture(CLAUDE_BASH_LIVE)).unwrap();
+        let moved = detect(
+            ProviderKind::Claude,
+            &fixture(CLAUDE_BASH_LIVE)
+                .replace(" ❯ 1. Yes", "   1. Yes")
+                .replace("   2. Yes, and always", " ❯ 2. Yes, and always"),
+        )
+        .unwrap();
+        assert_eq!(first.fingerprint, moved.fingerprint);
+        assert_eq!(moved.choices[1].keys, vec![Key::Char('2')]);
+        let trust = detect(ProviderKind::Claude, fixture(CLAUDE_TRUST_LIVE)).unwrap();
+        let trust_moved = detect(
+            ProviderKind::Claude,
+            &fixture(CLAUDE_TRUST_LIVE)
+                .replace(" ❯ No, exit", "   No, exit")
+                .replace("   Yes, I trust this folder", " ❯ Yes, I trust this folder"),
+        )
+        .unwrap();
+        assert_eq!(trust.fingerprint, trust_moved.fingerprint);
+        assert_eq!(trust_moved.choices[1].keys, vec![Key::Enter]);
+        let other = detect(
+            ProviderKind::Claude,
+            &fixture(CLAUDE_BASH_LIVE).replace("outside-bash-probe", "other-probe"),
+        )
+        .unwrap();
+        assert_ne!(first.fingerprint, other.fingerprint);
+    }
+
+    #[test]
+    fn claude_2_1_353_rejects_prose_quotes_transcripts_and_truncation() {
+        let quoted = format!(
+            "The agent quoted:\n{}\nThen it went on talking.",
+            fixture(CLAUDE_BASH_LIVE)
+                .lines()
+                .take(6)
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        assert!(detect(ProviderKind::Claude, &quoted).is_none());
+        let after = format!(
+            "{}The agent went on to say more.\n",
+            fixture(CLAUDE_BASH_LIVE)
+        );
+        assert!(detect(ProviderKind::Claude, &after).is_none());
+        let truncated = fixture(CLAUDE_BASH_LIVE)
+            .lines()
+            .take(38)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(detect(ProviderKind::Claude, &truncated).is_none());
+        let no_footer = fixture(CLAUDE_BASH_LIVE).replace("esc to cancel", "esc to abort");
+        assert!(detect(ProviderKind::Claude, &no_footer).is_none());
+        let foreign = detect(ProviderKind::Codex, fixture(CLAUDE_BASH_LIVE));
+        assert!(foreign.is_none());
+        let trust_no_path =
+            fixture(CLAUDE_TRUST_LIVE).replace("/private/tmp/claude353/trustproj", "somewhere");
+        assert!(detect(ProviderKind::Claude, &trust_no_path).is_none());
     }
 
     #[test]

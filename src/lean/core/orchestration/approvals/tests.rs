@@ -3,6 +3,15 @@ use crate::config::{Config, ProviderKind};
 
 const COMMAND: &str = include_str!("../../../../../tests/fixtures/approvals/claude/command.txt");
 const TRUST: &str = include_str!("../../../../../tests/fixtures/approvals/claude/trust.txt");
+const TRUST_LIVE: &str =
+    include_str!("../../../../../tests/fixtures/approvals/claude/trust_live.txt");
+const BASH_LIVE: &str =
+    include_str!("../../../../../tests/fixtures/approvals/claude/bash_live.txt");
+const MCP_LIVE: &str = include_str!("../../../../../tests/fixtures/approvals/claude/mcp_live.txt");
+const WRITE_LIVE: &str =
+    include_str!("../../../../../tests/fixtures/approvals/claude/write_live.txt");
+const READ_LIVE: &str =
+    include_str!("../../../../../tests/fixtures/approvals/claude/read_live.txt");
 
 fn dialog(fixture: &str) -> Approval {
     approvals::detect(ProviderKind::Claude, fixture.split_once('\n').unwrap().1).unwrap()
@@ -370,6 +379,112 @@ fn trust_approval_does_not_match_a_sibling_prefix_or_ambiguous_target() {
 
     approval.summary = allocated.to_string_lossy().into_owned();
     assert!(automatic_choice(&seat, &approval).is_some());
+}
+
+#[test]
+fn claude_2_1_353_trust_live_matches_only_the_exact_allocated_directory() {
+    let (_directory, core, conversation) = setup();
+    let mut seat = seat(&core, &conversation, "worker:t1");
+    let approval = dialog(TRUST_LIVE);
+    assert_eq!(approval.kind, Kind::Trust);
+    seat.directories = vec![PathBuf::from("/private/tmp/claude353/trustproj")];
+    let verdict = core
+        .settle_approval(&seat, &approval, &AtomicBool::new(false), &|| true)
+        .unwrap();
+    assert_eq!(verdict, Verdict::Choose("2".into()));
+    let asked: i64 = core
+        .store
+        .db()
+        .query_row("SELECT count(*) FROM approvals", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(asked, 0);
+    // A sibling prefix is not the allocated directory.
+    let mut sibling = dialog(TRUST_LIVE);
+    sibling.summary = "/private/tmp/claude353/trustproj-evil".into();
+    assert!(automatic_choice(&seat, &sibling).is_none());
+    let done = settle(&core, &seat, sibling, true);
+    let (request, decider) = open_request(&core, &conversation);
+    assert_eq!(decider, "user");
+    core.answer_approval(&conversation, &request, "1").unwrap();
+    assert_eq!(
+        done.recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0
+            .unwrap(),
+        Verdict::Choose("1".into())
+    );
+}
+
+#[test]
+fn claude_2_1_353_own_mcp_is_automatic_but_foreign_mcp_is_delegated() {
+    let (_directory, core, conversation) = setup();
+    let seat = seat(&core, &conversation, "worker:t1");
+    // Server-name variant of the live probe capture: the runtime's own
+    // gateway server is answered without asking.
+    let own_text = MCP_LIVE.replace("probe", "antislop");
+    let own =
+        approvals::detect(ProviderKind::Claude, own_text.split_once('\n').unwrap().1).unwrap();
+    assert_eq!(own.mcp_server(), Some("antislop"));
+    let verdict = core
+        .settle_approval(&seat, &own, &AtomicBool::new(false), &|| true)
+        .unwrap();
+    assert_eq!(verdict, Verdict::Choose("1".into()));
+    // The live foreign probe server is a supervised user decision.
+    let foreign = dialog(MCP_LIVE);
+    assert_eq!(foreign.mcp_server(), Some("probe"));
+    assert!(automatic_choice(&seat, &foreign).is_none());
+    let done = settle(&core, &seat, foreign, true);
+    let (request, decider) = open_request(&core, &conversation);
+    assert_eq!(decider, "user");
+    core.answer_approval(&conversation, &request, "3").unwrap();
+    assert_eq!(
+        done.recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0
+            .unwrap(),
+        Verdict::Choose("3".into())
+    );
+}
+
+#[test]
+fn claude_2_1_353_automatic_mode_picks_only_the_one_time_yes() {
+    for fixture in [BASH_LIVE, MCP_LIVE, WRITE_LIVE, READ_LIVE] {
+        let (_directory, core, conversation) = setup();
+        core.set_approval_mode(&conversation, "automatic").unwrap();
+        let seat = seat(&core, &conversation, "worker:t1");
+        let approval = dialog(fixture);
+        assert_eq!(one_time_choice(&approval).as_deref(), Some("1"));
+        let verdict = core
+            .settle_approval(&seat, &approval, &AtomicBool::new(false), &|| true)
+            .unwrap();
+        assert_eq!(verdict, Verdict::Choose("1".into()));
+        let asked: i64 = core
+            .store
+            .db()
+            .query_row("SELECT count(*) FROM approvals", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(asked, 0);
+    }
+    // Persistent-only layouts require a decision even in automatic mode.
+    let (_directory, core, conversation) = setup();
+    core.set_approval_mode(&conversation, "automatic").unwrap();
+    let seat = seat(&core, &conversation, "worker:t1");
+    let mut persistent = dialog(BASH_LIVE);
+    persistent.choices.remove(0);
+    persistent.choices[0].label = "Yes, and always allow access".into();
+    persistent.choices[0].decision = Decision::AllowAlways;
+    assert!(one_time_choice(&persistent).is_none());
+    let done = settle(&core, &seat, persistent, true);
+    let (request, decider) = open_request(&core, &conversation);
+    assert_eq!(decider, "user");
+    core.answer_approval(&conversation, &request, "3").unwrap();
+    assert_eq!(
+        done.recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0
+            .unwrap(),
+        Verdict::Choose("3".into())
+    );
 }
 
 #[test]
