@@ -170,7 +170,7 @@ fn claude(lines: &[&str]) -> Option<Approval> {
         .position(|line| line.trim_start().starts_with("Trust this folder?"))
     {
         let mut path = String::new();
-        for line in &lines[title + 1..first] {
+        for line in lines.get(title + 1..first)? {
             let text = line.trim();
             if text.starts_with('/') {
                 path.push_str(text);
@@ -199,13 +199,15 @@ fn claude(lines: &[&str]) -> Option<Approval> {
     let title = lines
         .iter()
         .position(|line| line.trim_start().starts_with("Accessing workspace:"))?;
-    if !lines[title..first]
+    if !lines
+        .get(title..first)?
         .iter()
         .any(|line| line.contains("one you trust"))
     {
         return None;
     }
-    let path = lines[title + 1..first]
+    let path = lines
+        .get(title + 1..first)?
         .iter()
         .take_while(|line| !line.trim_start().starts_with("Quick safety check"))
         .map(|line| line.trim())
@@ -1273,6 +1275,12 @@ mod tests {
         let trust_no_path =
             fixture(CLAUDE_TRUST_LIVE).replace("/private/tmp/claude353/trustproj", "somewhere");
         assert!(detect(ProviderKind::Claude, &trust_no_path).is_none());
+        let misplaced_trust_title =
+            "❯ No, exit\n  Trust this folder?\nenter to confirm · esc to cancel";
+        assert!(detect(ProviderKind::Claude, misplaced_trust_title).is_none());
+        let misplaced_legacy_title =
+            "❯ No, exit\n  Accessing workspace:\ntab to amend · esc to cancel";
+        assert!(detect(ProviderKind::Claude, misplaced_legacy_title).is_none());
     }
 
     #[test]
