@@ -157,6 +157,7 @@ fn parse_verdict(
     }
 }
 
+/// Stores the checks a complete verdict reports, in obligation order.
 pub(super) fn record_checks(
     core: &Core,
     conversation: &str,
@@ -165,17 +166,15 @@ pub(super) fn record_checks(
     verdict: &Verdict,
     selected_risks: &[(String, String)],
 ) -> Result<()> {
-    let obligations = tasks::obligations_for(spec, selected_risks);
-    for (id, _) in &obligations {
-        record_one(core, conversation, task, verdict, id);
-    }
-    Ok(())
+    let updates: Vec<_> = tasks::obligations_for(spec, selected_risks)
+        .iter()
+        .filter_map(|(id, _)| check_update(verdict, id))
+        .collect();
+    core.store.set_verdict_checks(conversation, task, &updates)
 }
 
-fn record_one(core: &Core, conversation: &str, task: &Task, verdict: &Verdict, id: &str) {
-    let Some(entry) = verdict.coverage.get(id) else {
-        return;
-    };
+fn check_update(verdict: &Verdict, id: &str) -> Option<tasks::CheckUpdate> {
+    let entry = verdict.coverage.get(id)?;
     let status = entry["status"]
         .as_str()
         .map(str::to_ascii_lowercase)
@@ -184,15 +183,11 @@ fn record_one(core: &Core, conversation: &str, task: &Task, verdict: &Verdict, i
         entry["note"].as_str().unwrap_or_default(),
         tasks::DETAIL_LIMIT,
     );
-    core.record_check(
-        conversation,
-        task,
-        &tasks::CheckUpdate {
-            id: id.to_owned(),
-            status,
-            note,
-        },
-    );
+    Some(tasks::CheckUpdate {
+        id: id.to_owned(),
+        status,
+        note,
+    })
 }
 
 pub(super) fn save_verdict(mut input: VerdictSave<'_>) -> Result<()> {
