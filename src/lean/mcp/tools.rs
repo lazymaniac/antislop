@@ -1,4 +1,6 @@
-use super::gateway::{ASK, ASK_USER, REVIEW, SUBMIT_PLAN, SUBMIT_REQUIREMENTS, State, TOOL, WAIT};
+use super::gateway::{
+    ASK, ASK_USER, REVIEW, SUBMIT_PLAN, SUBMIT_REFRAMING, SUBMIT_REQUIREMENTS, State, TOOL, WAIT,
+};
 use super::schema;
 use crate::lean::prompts;
 use serde_json::{Value, json};
@@ -164,6 +166,13 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
         } else {
             names.retain(|name| *name != SUBMIT_REQUIREMENTS);
         }
+        // Scoped reframing mode (set from the real turn boundary) offers
+        // `submit_reframing` and suppresses the generic requirements
+        // finishing path; ordinary mode never lists it.
+        if state.reframing && state.interviewing {
+            names.push(SUBMIT_REFRAMING);
+            names.retain(|name| *name != SUBMIT_REQUIREMENTS);
+        }
         // The session action tools accept one state only: after a session
         // completed with its branch preserved.
         if !state.session_actions {
@@ -193,6 +202,9 @@ pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
             .as_str()
             .is_some_and(|name| names.contains(&name))
     });
+    if names.contains(&SUBMIT_REFRAMING) {
+        list.push(tool_json(SUBMIT_REFRAMING, &state.role, true));
+    }
     if matches!(state.role.as_str(), "orchestrator" | "comment-orchestrator") && state.interviewing
     {
         // The interview has no plan report to answer and no comments to
@@ -443,6 +455,17 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
             format!(prompts::template!(TOOL_ASK_USER), RETRY = RETRY),
             schema::question(),
             vec!["turn", "context", "question", "options"],
+        ),
+        "submit_reframing" => (
+            format!(prompts::template!(TOOL_SUBMIT_REFRAMING), RETRY = RETRY),
+            json!({
+                "expert_contrast":{"type":"string","description":prompts::TOOL_SUBMIT_REFRAMING_EXPERT_CONTRAST},
+                "rawest_material":{"type":"string","description":prompts::TOOL_SUBMIT_REFRAMING_RAWEST_MATERIAL},
+                "methods_and_tools":{"type":"string","description":prompts::TOOL_SUBMIT_REFRAMING_METHODS_AND_TOOLS},
+                "independent_evidence":{"type":"string","description":prompts::TOOL_SUBMIT_REFRAMING_INDEPENDENT_EVIDENCE},
+                "reframed_request":{"type":"string","description":prompts::TOOL_SUBMIT_REFRAMING_REFRAMED_REQUEST}
+            }),
+            vec!["turn", "expert_contrast", "rawest_material", "methods_and_tools", "independent_evidence", "reframed_request"],
         ),
         "submit_requirements" => (
             format!(prompts::template!(TOOL_SUBMIT_REQUIREMENTS), RETRY = RETRY),

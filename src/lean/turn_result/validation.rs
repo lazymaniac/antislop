@@ -117,6 +117,9 @@ impl TurnResult {
             Self::Report { text, .. }
             | Self::Plan { document: text, .. }
             | Self::Requirements { markdown: text, .. } => text.clone(),
+            Self::Reframing {
+                reframed_request, ..
+            } => reframed_request.clone(),
             Self::Completed { report, .. } | Self::Review { report, .. } => report.clone(),
             Self::Blocked {
                 report,
@@ -354,6 +357,35 @@ fn validate_finding_fields(finding: &serde_json::Value) -> Result<()> {
                 .is_some_and(|text| !text.trim().is_empty()),
         "findings: severity, issue and where are required",
     )
+}
+
+/// Every reframing field is required and nonblank; rawest material and
+/// independent evidence may explicitly state that evidence is unavailable.
+impl TurnResult {
+    pub fn validate_reframing(&self) -> Result<()> {
+        let Self::Reframing {
+            expert_contrast,
+            rawest_material,
+            methods_and_tools,
+            independent_evidence,
+            reframed_request,
+        } = self
+        else {
+            return Err(crate::Error::Invalid(
+                "reframing validation applies only to submit_reframing results".into(),
+            ));
+        };
+        for (field, value) in [
+            ("expert_contrast", expert_contrast),
+            ("rawest_material", rawest_material),
+            ("methods_and_tools", methods_and_tools),
+            ("independent_evidence", independent_evidence),
+            ("reframed_request", reframed_request),
+        ] {
+            require(!value.trim().is_empty(), &format!("{field}: required"))?;
+        }
+        Ok(())
+    }
 }
 
 fn validate_waiting(request: &str, checkpoint: &str) -> Result<()> {

@@ -816,3 +816,66 @@ fn answer_delivery_commits_while_integration_is_held_and_rejects_a_closed_caller
 
 #[path = "tests/context.rs"]
 mod context;
+
+#[test]
+fn submit_reframing_is_orchestrator_interview_only_and_records_once() {
+    let (_directory, core, conversation) = core();
+    let first = core
+        .store
+        .add_message(&conversation, "user", "Build the thing")
+        .unwrap();
+    let turn = core
+        .store
+        .start_turn(&conversation, "orchestrator", "codex", first.seq, None)
+        .unwrap();
+    let args = json!({"expert_contrast":"Experts measure","rawest_material":"Raw logs","methods_and_tools":"Benchmark","independent_evidence":"Unavailable","reframed_request":"Measure first"});
+    let receipt = core
+        .agent_tool(
+            &conversation,
+            "orchestrator",
+            &turn.id,
+            "submit_reframing",
+            &args,
+        )
+        .unwrap();
+    assert_eq!(receipt["recorded"], json!(true));
+    assert_eq!(receipt["result"]["type"], json!("reframing"));
+    let events: Vec<_> = core
+        .store
+        .events_since(&conversation, 0, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "interview_reframing")
+        .collect();
+    assert_eq!(events.len(), 1);
+    let planner = core
+        .store
+        .start_turn(&conversation, "planner", "codex", first.seq, None)
+        .unwrap();
+    assert!(
+        core.agent_tool(
+            &conversation,
+            "planner",
+            &planner.id,
+            "submit_reframing",
+            &args
+        )
+        .is_err()
+    );
+    let turn2 = core
+        .store
+        .start_turn(&conversation, "orchestrator", "codex", first.seq, None)
+        .unwrap();
+    let mut blank = args.clone();
+    blank["reframed_request"] = json!(" ");
+    assert!(
+        core.agent_tool(
+            &conversation,
+            "orchestrator",
+            &turn2.id,
+            "submit_reframing",
+            &blank
+        )
+        .is_err()
+    );
+}

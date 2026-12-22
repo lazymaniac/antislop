@@ -598,3 +598,481 @@ fn only_the_planners_own_current_open_decision_blocks_a_plan() {
         None
     );
 }
+
+fn reframing_result(request: &str) -> crate::lean::turn_result::TurnResult {
+    crate::lean::turn_result::TurnResult::Reframing {
+        expert_contrast: "Experts measure first".into(),
+        rawest_material: "Raw logs only".into(),
+        methods_and_tools: "Benchmark and trace".into(),
+        independent_evidence: "Independent evidence unavailable".into(),
+        reframed_request: request.into(),
+    }
+}
+
+#[test]
+fn interview_reframing_records_once_atomically_and_replays_idempotently() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let store = Store::open(&path).unwrap();
+    let conversation = store.create_conversation("project").unwrap();
+    let first = store
+        .add_message(&conversation.id, "user", "Original request")
+        .unwrap();
+    let turn = store
+        .start_turn(&conversation.id, "orchestrator", "fixture", first.seq, None)
+        .unwrap();
+    let boundary = store
+        .interview_reframing_boundary(&conversation.id, &turn.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(boundary.source_seq, first.seq);
+    assert!(!boundary.already_recorded);
+    assert!(
+        store
+            .record_interview_reframing(&conversation.id, &turn.id, &reframing_result("Reframed"))
+            .unwrap()
+    );
+    assert!(
+        store
+            .record_interview_reframing(&conversation.id, &turn.id, &reframing_result("Reframed"))
+            .unwrap()
+    );
+    assert!(
+        store
+            .record_interview_reframing(&conversation.id, &turn.id, &reframing_result("Other"))
+            .is_err()
+    );
+    let events: Vec<_> = store
+        .events_since(&conversation.id, 0, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "interview_reframing")
+        .collect();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].payload["expert_contrast"],
+        "Experts measure first"
+    );
+    assert_eq!(events[0].payload["reframed_request"], "Reframed");
+    assert_eq!(events[0].payload["source_seq"], first.seq as i64);
+    assert_eq!(events[0].payload["source_text"], "Original request");
+    assert_eq!(events[0].payload["origin_turn"], turn.id);
+    assert_eq!(store.workflow(&conversation.id).unwrap().phase, "interview");
+    let pending = store
+        .pending_interview_reframings(&conversation.id)
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].state, "pending");
+    let fresh = store
+        .start_turn(&conversation.id, "orchestrator", "fixture", first.seq, None)
+        .unwrap();
+    assert_eq!(
+        store
+            .bind_interview_reframing(&conversation.id, pending[0].entry_seq, &fresh.id, "sess-1")
+            .unwrap(),
+        "claimed"
+    );
+    store
+        .complete_interview_reframing(&conversation.id, pending[0].entry_seq, &fresh.id, "sess-1")
+        .unwrap();
+    assert!(
+        store
+            .pending_interview_reframings(&conversation.id)
+            .unwrap()
+            .is_empty()
+    );
+    drop(store);
+    let reopened = Store::open(&path).unwrap();
+    let record = reopened
+        .active_interview_reframing(&conversation.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, "completed");
+    assert_eq!(
+        record.payload["independent_evidence"],
+        "Independent evidence unavailable"
+    );
+}
+
+fn orchestrator_turn(store: &Store, conversation: &str, upto: u64) -> String {
+    store
+        .start_turn(conversation, "orchestrator", "fixture", upto, None)
+        .unwrap()
+        .id
+}
+
+fn finish(store: &Store, turn: &str) {
+    store
+        .finish_turn(turn, crate::lean::store::TurnStatus::Done, None)
+        .unwrap();
+}
+
+fn reframings(store: &Store, conversation: &str) -> Vec<crate::lean::store::Event> {
+    store
+        .events_since(conversation, 0, 1000)
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "interview_reframing")
+        .collect()
+}
+
+/// Rewrites a database to what a build without reframing left behind.
+fn as_legacy(store: &Store) {
+    store
+        .db()
+        .execute_batch(
+            "DROP TABLE interview_reframings;
+             UPDATE events SET payload=json_remove(payload,'$.interview_entry','$.source_seq') WHERE kind='workflow';",
+        )
+        .unwrap();
+}
+
+#[test]
+fn interview_reframing_accepts_later_work_and_survives_clarifications() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("state.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let info = store
+        .add_message(&conversation, "user", "What does this do?")
+        .unwrap();
+    // An information-only turn answers without reframing.
+    let turn = orchestrator_turn(&store, &conversation, info.seq);
+    let boundary = store
+        .interview_reframing_boundary(&conversation, &turn)
+        .unwrap()
+        .unwrap();
+    let entry = boundary.entry_seq;
+    finish(&store, &turn);
+    store
+        .add_message(&conversation, "orchestrator", "It does this")
+        .unwrap();
+
+    let work = store
+        .add_message(&conversation, "user", "Then change it")
+        .unwrap();
+    let turn = orchestrator_turn(&store, &conversation, work.seq);
+    let boundary = store
+        .interview_reframing_boundary(&conversation, &turn)
+        .unwrap()
+        .unwrap();
+    assert_eq!(boundary.entry_seq, entry);
+    assert!(!boundary.already_recorded);
+    assert_eq!(boundary.source_boundary, work.seq);
+    assert_eq!(boundary.source_message_seqs, [info.seq, work.seq]);
+    store
+        .record_interview_reframing(&conversation, &turn, &reframing_result("Reframed"))
+        .unwrap();
+    finish(&store, &turn);
+    let workflow = store.workflow(&conversation).unwrap();
+    assert_eq!(
+        (workflow.phase.as_str(), workflow.summary.as_str()),
+        ("interview", "")
+    );
+    assert!(store.latest_user_decision(&conversation).unwrap().is_none());
+
+    // Neither a question's answer nor a scope answer opens another record.
+    let question = serde_json::from_value(serde_json::json!({
+        "id":"q1","context":"Context","question":"Which?",
+        "options":[{"label":"A","description":"One"},{"label":"B","description":"Two"}]
+    }))
+    .unwrap();
+    store
+        .ask_interview_question(&conversation, &question)
+        .unwrap();
+    for answer in ["Interview answer (q1)\nAnswer: A", "Request changes"] {
+        let answer = store.add_message(&conversation, "user", answer).unwrap();
+        let turn = orchestrator_turn(&store, &conversation, answer.seq);
+        let boundary = store
+            .interview_reframing_boundary(&conversation, &turn)
+            .unwrap()
+            .unwrap();
+        assert!(boundary.already_recorded);
+        assert_eq!(boundary.entry_seq, entry);
+        assert!(
+            store
+                .record_interview_reframing(&conversation, &turn, &reframing_result("Another"))
+                .is_err()
+        );
+        finish(&store, &turn);
+        store
+            .interview_summary(&conversation, "Scope", answer.seq)
+            .unwrap();
+        store.finish_interview(&conversation).unwrap();
+    }
+    assert_eq!(reframings(&store, &conversation).len(), 1);
+    assert_eq!(store.workflow(&conversation).unwrap().phase, "interview");
+}
+
+#[test]
+fn interview_reframing_opens_again_only_for_a_new_entry_after_completed_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("state.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let first = store
+        .add_message(&conversation, "user", "First goal")
+        .unwrap();
+    let turn = orchestrator_turn(&store, &conversation, first.seq);
+    store
+        .record_interview_reframing(&conversation, &turn, &reframing_result("First"))
+        .unwrap();
+    finish(&store, &turn);
+    store
+        .interview_summary(&conversation, "First scope", first.seq)
+        .unwrap();
+    store.confirm_scope_for_test(&conversation);
+    let run = store.create_scope(&conversation, "First goal").unwrap();
+    let tasks = store
+        .add_plan(
+            &conversation,
+            &[serde_json::json!({"id":"implementation","title":"Implementation","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Deliver behavior","change_kind": "code", "kind":"implementation","reviewer":{"summary": "Inspect behavior"}})],
+        )
+        .unwrap();
+    let plan = &tasks[0].plan_id;
+    store.bind_plan_scope(&conversation, plan, &run.id).unwrap();
+    store.queue_plan(&conversation, plan).unwrap();
+    let context = store
+        .add_message(&conversation, "user", "More context")
+        .unwrap();
+    let turn = orchestrator_turn(&store, &conversation, context.seq);
+    assert!(
+        store
+            .interview_reframing_boundary(&conversation, &turn)
+            .unwrap()
+            .is_none(),
+        "no interview is open while the work runs"
+    );
+    assert!(
+        store
+            .record_interview_reframing(&conversation, &turn, &reframing_result("Late"))
+            .is_err()
+    );
+    finish(&store, &turn);
+    store.set_plan_status(plan, "queued", "approved").unwrap();
+
+    let next = store
+        .add_message(&conversation, "user", "Next goal")
+        .unwrap();
+    let turn = orchestrator_turn(&store, &conversation, next.seq);
+    let boundary = store
+        .interview_reframing_boundary(&conversation, &turn)
+        .unwrap()
+        .unwrap();
+    assert!(!boundary.already_recorded);
+    assert_eq!(boundary.source_seq, next.seq);
+    assert_eq!(boundary.source_message_seqs, [next.seq]);
+    assert!(
+        store
+            .active_interview_reframing(&conversation)
+            .unwrap()
+            .is_none()
+    );
+    store
+        .record_interview_reframing(&conversation, &turn, &reframing_result("Second"))
+        .unwrap();
+    let events = reframings(&store, &conversation);
+    assert_eq!(events.len(), 2);
+    assert_ne!(
+        events[0].payload["entry_seq"],
+        events[1].payload["entry_seq"]
+    );
+    assert_eq!(events[1].payload["source_text"], "Next goal");
+}
+
+#[test]
+fn interview_reframing_leaves_legacy_interviews_with_questions_or_scope_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let store = Store::open(&path).unwrap();
+    let mut conversations = Vec::new();
+    for progress in ["none", "question", "scope"] {
+        let conversation = store.create_conversation(progress).unwrap().id;
+        let request = store
+            .add_message(&conversation, "user", "Original request")
+            .unwrap();
+        match progress {
+            "question" => store
+                .ask_interview_question(
+                    &conversation,
+                    &serde_json::from_value(serde_json::json!({
+                        "id":"q1","context":"Context","question":"Which?",
+                        "options":[{"label":"A","description":"One"},{"label":"B","description":"Two"}]
+                    }))
+                    .unwrap(),
+                )
+                .unwrap(),
+            "scope" => store
+                .interview_summary(&conversation, "Scope", request.seq)
+                .unwrap(),
+            _ => {}
+        }
+        conversations.push((conversation, progress == "none"));
+    }
+    as_legacy(&store);
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    for (conversation, eligible) in conversations {
+        let latest = store
+            .add_message(&conversation, "user", "One more detail")
+            .unwrap();
+        let turn = orchestrator_turn(&store, &conversation, latest.seq);
+        let boundary = store
+            .interview_reframing_boundary(&conversation, &turn)
+            .unwrap();
+        assert_eq!(boundary.is_some(), eligible, "{conversation}");
+        assert_eq!(
+            store
+                .record_interview_reframing(&conversation, &turn, &reframing_result("Reframed"))
+                .is_ok(),
+            eligible
+        );
+        assert_eq!(store.workflow(&conversation).unwrap().phase, "interview");
+    }
+}
+
+#[test]
+fn interview_reframing_on_an_existing_database_keeps_exact_fields_and_the_original_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let image = dir.path().join("sketch.png");
+    std::fs::write(&image, crate::lean::content::valid_png_fixture()).unwrap();
+    let store = Store::open(&path).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let request = format!("  Original 👩‍💻 request\n{}", "detail ".repeat(20_000));
+    let message = store
+        .add_message_with_images(&conversation, "user", &request, &[image])
+        .unwrap();
+    as_legacy(&store);
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    let turn = orchestrator_turn(&store, &conversation, message.seq);
+    let long = format!("  # Reframed e\u{301}\n\n{}\n", "work ".repeat(20_000));
+    store
+        .record_interview_reframing(&conversation, &turn, &reframing_result(&long))
+        .unwrap();
+    let stored: i64 = store
+        .db()
+        .query_row(
+            "SELECT length(payload) FROM events WHERE kind='interview_reframing'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(stored < 4096, "event row grew to {stored} bytes");
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    let pending = store.pending_interview_reframings(&conversation).unwrap();
+    assert_eq!(pending.len(), 1);
+    let payload = &pending[0].payload;
+    assert_eq!(
+        (pending[0].state.as_str(), pending[0].origin_turn.as_str()),
+        ("pending", turn.as_str())
+    );
+    assert_eq!(payload["reframed_request"], long);
+    assert_eq!(payload["expert_contrast"], "Experts measure first");
+    assert_eq!(payload["rawest_material"], "Raw logs only");
+    assert_eq!(payload["methods_and_tools"], "Benchmark and trace");
+    assert_eq!(
+        payload["independent_evidence"],
+        "Independent evidence unavailable"
+    );
+    assert_eq!(payload["source_text"], request);
+    assert_eq!(payload["source_boundary"], message.seq);
+    assert_eq!(payload["source_messages"][0]["text"], request);
+    assert_eq!(
+        payload["source_messages"][0]["images"][0]["name"],
+        "sketch.png"
+    );
+    assert_eq!(&reframings(&store, &conversation)[0].payload, payload);
+}
+
+#[test]
+fn interview_reframing_failed_write_leaves_no_partial_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("state.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let request = store.add_message(&conversation, "user", "Request").unwrap();
+    let turn = orchestrator_turn(&store, &conversation, request.seq);
+    let files = || {
+        std::fs::read_dir(dir.path().join("session-content"))
+            .unwrap()
+            .count()
+    };
+    let before = files();
+    // The handoff is the last write, after the result and the event.
+    store
+        .db()
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON interview_reframings BEGIN SELECT RAISE(ABORT,'injected'); END;",
+        )
+        .unwrap();
+    let result = reframing_result("Reframed");
+    let error = store
+        .record_interview_reframing(&conversation, &turn, &result)
+        .unwrap_err();
+    assert!(error.to_string().contains("injected"), "{error}");
+    let results = || -> i64 {
+        store
+            .db()
+            .query_row("SELECT COUNT(*) FROM agent_results", [], |row| row.get(0))
+            .unwrap()
+    };
+    assert_eq!(results(), 0);
+    assert!(reframings(&store, &conversation).is_empty());
+    assert_eq!(files(), before);
+    // The generic path cannot save a result without its event and handoff.
+    assert!(store.save_turn_result(&turn, &result).is_err());
+    assert_eq!(results(), 0);
+
+    store.db().execute_batch("DROP TRIGGER refuse;").unwrap();
+    store
+        .record_interview_reframing(&conversation, &turn, &result)
+        .unwrap();
+    store.save_turn_result(&turn, &result).unwrap();
+    assert_eq!((results(), reframings(&store, &conversation).len()), (1, 1));
+}
+
+#[test]
+fn interview_reframing_handoff_binds_one_fresh_session_and_recovers_an_abandoned_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("state.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let request = store.add_message(&conversation, "user", "Request").unwrap();
+    let origin = orchestrator_turn(&store, &conversation, request.seq);
+    store.set_session(&origin, "origin").unwrap();
+    store
+        .record_interview_reframing(&conversation, &origin, &reframing_result("Reframed"))
+        .unwrap();
+    let entry = store.pending_interview_reframings(&conversation).unwrap()[0].entry_seq;
+    let bind = |turn: &str, session: &str| {
+        store.bind_interview_reframing(&conversation, entry, turn, session)
+    };
+    let complete = |turn: &str, session: &str| {
+        store.complete_interview_reframing(&conversation, entry, turn, session)
+    };
+    assert!(bind(&origin, "origin").is_err());
+    finish(&store, &origin);
+    let first = orchestrator_turn(&store, &conversation, request.seq);
+    assert!(bind(&first, "origin").is_err(), "the session must be fresh");
+    assert!(complete(&first, "one").is_err(), "nothing is bound yet");
+    bind(&first, "one").unwrap();
+    bind(&first, "one").unwrap();
+    assert!(bind(&first, "two").is_err());
+    let second = orchestrator_turn(&store, &conversation, request.seq);
+    assert!(bind(&second, "two").is_err(), "the claim is still running");
+    finish(&store, &first);
+    bind(&second, "two").unwrap();
+    assert!(complete(&first, "one").is_err());
+    let claimed = &store.pending_interview_reframings(&conversation).unwrap()[0];
+    assert_eq!(claimed.claimed_turn.as_deref(), Some(second.as_str()));
+    complete(&second, "two").unwrap();
+    complete(&second, "two").unwrap();
+    assert!(bind(&second, "two").is_err());
+    assert!(
+        store
+            .pending_interview_reframings(&conversation)
+            .unwrap()
+            .is_empty()
+    );
+}

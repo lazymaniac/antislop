@@ -26,6 +26,8 @@ pub(crate) const WAIT: &str = "wait_for_answer";
 pub(crate) const ASK_USER: &str = "ask_user";
 /// Ends an interview turn with the requirements summary.
 pub(crate) const SUBMIT_REQUIREMENTS: &str = "submit_requirements";
+/// Ends an eligible orchestrator interview turn with a one-per-entry reframing.
+pub(crate) const SUBMIT_REFRAMING: &str = "submit_reframing";
 /// Ends a review turn with its findings; the runtime derives the verdict.
 pub(crate) const REVIEW: &str = "review";
 /// The tools that end a task turn with its result.
@@ -35,7 +37,7 @@ pub(crate) const TASK_RESULTS: [&str; 4] = ["complete", "select", REVIEW, "repor
 pub(super) fn is_terminal(name: &str) -> bool {
     matches!(
         name,
-        TOOL | SUBMIT_PLAN | WAIT | ASK_USER | SUBMIT_REQUIREMENTS
+        TOOL | SUBMIT_PLAN | WAIT | ASK_USER | SUBMIT_REQUIREMENTS | SUBMIT_REFRAMING
     ) || TASK_RESULTS.contains(&name)
 }
 
@@ -103,6 +105,9 @@ pub(super) struct State {
     /// The orchestrator interview is open; `submit_requirements` and the
     /// requirements flow are the only phase-correct additions.
     pub(super) interviewing: bool,
+    /// The scoped reframing mode: `submit_reframing` is offered only when
+    /// this is set (by the turn boundary) alongside an open interview.
+    pub(super) reframing: bool,
     /// The Planner works on an accepted plan, so revision tools apply;
     /// when `plan_running` is also true, `submit_plan` is refused.
     pub(super) planner_revision: bool,
@@ -292,6 +297,14 @@ impl Gateway {
         state.interviewing = interviewing;
         state.planner_revision = planner_revision;
         state.plan_running = plan_running;
+        Ok(())
+    }
+
+    // The downstream turn-boundary task activates this scoped mode; ordinary
+    // gateways keep the default false and never expose the tool.
+    #[allow(dead_code)]
+    pub(crate) fn set_reframing_mode(&self, enabled: bool) -> Result<()> {
+        self.shared.state.lock().map_err(invalid)?.reframing = enabled;
         Ok(())
     }
 

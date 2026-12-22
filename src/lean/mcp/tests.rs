@@ -946,3 +946,28 @@ fn review_schema_offers_resolution_evidence_only_to_delivering_tasks() {
         );
     }
 }
+
+#[test]
+fn reframing_mode_scopes_submit_reframing_only_for_interviewing_orchestrator() {
+    use crate::lean::mcp::tools::{scoped_tool_list, scoped_tools};
+    let ordinary = State { role: "orchestrator".into(), interviewing: true, ..State::default() };
+    assert!(!scoped_tools(&ordinary).contains(&"submit_reframing"));
+    assert!(scoped_tools(&ordinary).contains(&"submit_requirements"));
+    let scoped = State { role: "orchestrator".into(), interviewing: true, reframing: true, ..State::default() };
+    assert!(scoped_tools(&scoped).contains(&"submit_reframing"));
+    assert!(!scoped_tools(&scoped).contains(&"submit_requirements"));
+    let planner = State { role: "planner".into(), interviewing: true, reframing: true, ..State::default() };
+    assert!(!scoped_tools(&planner).contains(&"submit_reframing"));
+    let list = scoped_tool_list(&scoped);
+    let tool = list.iter().find(|t| t["name"] == "submit_reframing").expect("reframing schema");
+    assert_eq!(tool["inputSchema"]["required"], json!(["turn", "expert_contrast", "rawest_material", "methods_and_tools", "independent_evidence", "reframed_request"]));
+    let gateway = Gateway::start().unwrap();
+    gateway.set_role("orchestrator").unwrap();
+    gateway.set_tool_phase(true, false, false).unwrap();
+    assert!(!gateway.tool_names().contains(&"submit_reframing"));
+    gateway.set_reframing_mode(true).unwrap();
+    assert!(gateway.tool_names().contains(&"submit_reframing"));
+    assert!(!gateway.tool_names().contains(&"submit_requirements"));
+    let footer = gateway.completion_footer(None, "t1").unwrap();
+    assert!(footer.contains("`submit_reframing`"), "{footer}");
+}

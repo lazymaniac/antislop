@@ -63,6 +63,9 @@ pub(super) fn finish(
         TurnResult::Plan { .. } => {
             return Err(crate::invalid("only the Planner can submit a plan"));
         }
+        // Recorded atomically by the tool; no generic answer or
+        // requirements finishing path applies to a reframing.
+        TurnResult::Reframing { .. } => return Ok(()),
         _ => {}
     }
     core.store.add_message(conversation, ORCHESTRATOR, &text)?;

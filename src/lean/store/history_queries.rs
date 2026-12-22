@@ -38,6 +38,28 @@ impl Store {
                 payload[field] = self.content.decode(text)?.into();
             }
         }
+        if kind == "interview_reframing" {
+            for field in [
+                "expert_contrast",
+                "rawest_material",
+                "methods_and_tools",
+                "independent_evidence",
+                "reframed_request",
+                "source_text",
+            ] {
+                if let Some(text) = payload[field].as_str() {
+                    payload[field] = self.content.decode(text)?.into();
+                }
+            }
+            if let Some(messages) = payload["source_messages"].as_array_mut() {
+                for message in messages {
+                    if let Some(text) = message["text"].as_str() {
+                        let decoded = self.content.decode(text)?;
+                        message["text"] = decoded.into();
+                    }
+                }
+            }
+        }
         if kind == "agent" || kind == "agent_final" {
             for field in ["text", "delta"] {
                 if let Some(reference) = payload[field].get("session_content") {

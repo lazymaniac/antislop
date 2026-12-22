@@ -203,6 +203,30 @@ impl Core {
         Ok(filled)
     }
 
+    /// Terminal `submit_reframing`: role/phase are checked here and the
+    /// entry, source boundary and origin are derived from trusted store
+    /// state inside `record_interview_reframing`, never from agent claims.
+    pub(super) fn reframing_tool(
+        &self,
+        conversation: &str,
+        role: &str,
+        turn: &str,
+        args: &Value,
+    ) -> Result<Value> {
+        require(
+            matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR),
+            "only the orchestrator may submit a reframing",
+        )?;
+        require(
+            self.store.workflow(conversation)?.interviewing(),
+            "submit_reframing is only available during an open interview",
+        )?;
+        let result = turn_result::tool_result("submit_reframing", args)?;
+        self.store
+            .record_interview_reframing(conversation, turn, &result)?;
+        Ok(json!({"recorded": true, "result": result}))
+    }
+
     pub(super) fn interview_tool(
         &self,
         conversation: &str,

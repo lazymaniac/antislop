@@ -220,6 +220,14 @@ impl Store {
             |row| row.get(0),
         )?;
         crate::require(!running, "stop this session's work before deleting it")?;
+        let images = tx
+            .prepare("SELECT DISTINCT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id=?1) AND image_id NOT IN (SELECT image_id FROM message_images WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id<>?1))")?
+            .query_map([conversation], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        tx.execute(
+            "DELETE FROM interview_reframings WHERE conversation_id=?1",
+            [conversation],
+        )?;
         tx.execute("DELETE FROM result_evidence WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM agent_answer_waits WHERE request IN (SELECT id FROM agent_questions WHERE conversation_id=?1)", [conversation])?;
         tx.execute(
@@ -318,6 +326,9 @@ impl Store {
         tx.execute("DELETE FROM conversations WHERE id=?1", [conversation])?;
         tx.commit()?;
         self.content.remove_unreferenced(&mut db)?;
+        for image in images {
+            self.content.remove_image(&image)?;
+        }
         Ok(())
     }
 
@@ -460,7 +471,7 @@ impl Store {
         text: &str,
         seq: u64,
     ) -> Result<()> {
-        maybe_restart_workflow(tx, conversation, author, text)?;
+        maybe_restart_workflow(tx, conversation, author, text, seq)?;
         if author == "user" {
             self.record_scope_confirmation_answer(tx, conversation, text, seq)?;
         }
@@ -473,6 +484,7 @@ fn maybe_restart_workflow(
     conversation: &str,
     author: &str,
     text: &str,
+    seq: u64,
 ) -> Result<()> {
     // An answer to an open decision continues the current goal.
     if author != "user"
@@ -486,7 +498,7 @@ fn maybe_restart_workflow(
             tx,
             conversation,
             "workflow",
-            serde_json::json!({"phase":"interview","summary":""}),
+            serde_json::json!({"phase":"interview","summary":"","interview_entry":true,"source_seq":seq}),
         )?;
     }
     Ok(())

@@ -317,6 +317,20 @@ pub(crate) const TOOL_SUBMIT_REQUIREMENTS_MARKDOWN: &str = "The summary in Markd
 
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_TITLE: &str = "Short title of the confirmed scope";
 
+pub(crate) const TOOL_SUBMIT_REFRAMING_EXPERT_CONTRAST: &str =
+    "What an expert would see or do differently from the request as phrased";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_RAWEST_MATERIAL: &str =
+    "The rawest material behind the request; state explicitly if none is available";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_METHODS_AND_TOOLS: &str =
+    "The methods and tools the reframed work should use";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_INDEPENDENT_EVIDENCE: &str =
+    "Evidence independent of the request itself; state explicitly if unavailable";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_REFRAMED_REQUEST: &str = "The reframed request, in Markdown";
+
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_BRANCH: &str = "Dedicated conventional Git branch name for this session in type/short-kebab-slug format (e.g. feat/ui-design-specialist, fix/login-timeout). Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Use concise lowercase ASCII kebab-case (1-60 chars after the slash), no session IDs or antislop/ prefixes.";
 
 pub(crate) const TOOL_COMPLETE_SUMMARY: &str =
@@ -761,6 +775,7 @@ macro_rules! template {
     (FINISH_TURN) => { "End the turn with your answer. {RETRY}" };
     (TOOL_ASK_USER) => { "Ask the user one question with 2–6 choices; this ends your turn and the answer arrives as the user's next message. {RETRY}" };
     (TOOL_SUBMIT_REQUIREMENTS) => { "Interview only: submit the goal, scope boundaries, constraints, decisions, and observable acceptance criteria for user confirmation once material questions about the outcome are resolved. {RETRY}" };
+    (TOOL_SUBMIT_REFRAMING) => { "Interview only, once per interview entry: reframe the user's original request. State the expert contrast, the rawest material, the methods and tools, independent evidence (or explicitly that it is unavailable), and the reframed request. The runtime derives the conversation, turn, source boundary and entry identity; do not claim them. This ends your turn. {RETRY}" };
     (TOOL_COMPLETE) => { "Finish your task once its whole goal is done, not after a part of it; this ends your turn. {RETRY}" };
     (TOOL_SELECT) => { "Rank 1–4 feasible alternatives, name the decisive criterion, and submit the selected approach with rationale and user_summary. Justify a single feasible option or a selection below first place. This ends your turn. {RETRY}" };
     (PLAIN_REVIEW_TOOL) => { "Record your review; this ends your turn. The runtime approves when no finding is critical, high, or medium." };
