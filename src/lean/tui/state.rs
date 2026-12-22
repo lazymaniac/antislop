@@ -60,10 +60,17 @@ pub struct App {
     pub(super) rendering_error: Option<String>,
     pub updates: UpdateSender,
     pub(super) result_fetch: app::requests::ResultFetchCoordinator,
-    /// Frontend-owned discovery workers, keyed by (project, editor path),
-    /// so quit, error, and drop paths retire their children instead of
-    /// abandoning detached threads.
-    pub(super) discovery_runs: Vec<(String, String, crate::config::DiscoveryRun)>,
+    /// Frontend-owned discovery workers, keyed by (project, editor path,
+    /// profile path, resolved target), so quit, error, and drop paths
+    /// retire their children instead of abandoning detached threads and
+    /// identical targets can be coalesced instead of re-launched.
+    pub(super) discovery_runs: Vec<(
+        String,
+        String,
+        Vec<String>,
+        config::DiscoveryTarget,
+        crate::config::DiscoveryRun,
+    )>,
     /// Frontend screen, workbench target, focus and per-target presentation.
     pub navigation: NavigationState,
     pub navigation_revision: u64,

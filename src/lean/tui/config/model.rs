@@ -63,6 +63,14 @@ pub struct ConfigEditor {
     pub(super) discovery_target: Option<DiscoveryTarget>,
     /// The next fetch the frontend spawns outside the editor.
     pub(super) discovery_queue: Option<DiscoveryFetch>,
+    /// The last requested target became invalid, drifted, or was retired
+    /// while a run for it may still be live; the next navigation to a valid
+    /// target re-fetches even if it equals `discovery_target`.
+    pub(super) discovery_stale: bool,
+    /// The frontend must cancel live runs for this editor's project: set
+    /// when the requested target is invalidated or the profile/provider
+    /// behind it is removed, consumed by `App::config_key`.
+    pub(super) pending_discovery_retirement: bool,
     /// Open compact-pager detail page, if any; `None` shows the field window.
     /// Canonical execution directory of the owning project, carried
     /// through every discovery target, cache entry, fetch and reply.
@@ -314,6 +322,8 @@ impl ConfigEditor {
             model_cache: BTreeMap::new(),
             discovery_target: None,
             discovery_queue: None,
+            discovery_stale: false,
+            pending_discovery_retirement: false,
             owner_directory: PathBuf::new(),
             pager_detail: None,
             pager_scroll: 0,
@@ -333,9 +343,32 @@ impl ConfigEditor {
     /// owner; relative paths are never used as an execution directory.
     pub(in crate::lean::tui) fn set_owner_directory(&mut self, directory: &std::path::Path) {
         if directory.is_absolute() {
-            self.owner_directory = directory
+            let new_owner = directory
                 .canonicalize()
                 .unwrap_or_else(|_| directory.to_owned());
+            if new_owner != self.owner_directory {
+                // A previous owner makes this a drift, not a first sync:
+                // cached listings for the old workspace are no longer
+                // resolvable and any live run belongs to the old owner.
+                let drifted = !self.owner_directory.as_os_str().is_empty()
+                    && (self
+                        .discovery
+                        .as_ref()
+                        .is_some_and(|state| state.inflight && state.workspace != new_owner)
+                        || self
+                            .discovery_target
+                            .as_ref()
+                            .is_some_and(|target| target.workspace != new_owner));
+                self.owner_directory = new_owner;
+                self.prune_model_cache();
+                if drifted {
+                    self.pending_discovery_retirement = true;
+                    self.discovery_stale = true;
+                    if let Some(state) = self.discovery.as_mut() {
+                        state.inflight = false;
+                    }
+                }
+            }
         }
     }
 
@@ -444,7 +477,10 @@ impl ConfigEditor {
     /// change. An explicit reload is the only ordinary refresh which replaces
     /// a dirty draft. Escape during a request is different: it asks the reply
     /// to leave the draft untouched.
-    pub fn refresh(&mut self, mut fresh: Self) {
+    /// Returns whether the fresh editor replaced this one (so callers can
+    /// retire discovery runs owned by the discarded editor); a preserved
+    /// dirty draft keeps its discovery state and returns `false`.
+    pub fn refresh(&mut self, mut fresh: Self) -> bool {
         // A reply carries no owner; the replacement editor inherits the
         // editor it replaces so discovery keeps launching in the same
         // project even when the config file is global or custom.
@@ -462,16 +498,18 @@ impl ConfigEditor {
             } else {
                 "Request finished; unsaved draft preserved.".into()
             };
-            return;
+            return false;
         }
         if self.reload_requested || !self.is_dirty() {
             *self = fresh;
+            true
         } else {
             self.pending = false;
             self.conflict = self.base_source != fresh.base_source || self.path != fresh.path;
             if self.conflict {
                 self.status = "Changed externally. Ctrl+R: reload and discard this draft.".into();
             }
+            false
         }
     }
 

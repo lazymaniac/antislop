@@ -37,38 +37,106 @@ impl App {
             // The picker's fetch runs outside the editor: fields keep
             // editing while the listing runs, and the reply returns as an
             // Update the staleness guard checks.
-            if let Some(mut fetch) = editor.take_discovery_fetch() {
+            let fetch = editor.take_discovery_fetch();
+            let retire = editor.take_discovery_retirement();
+            let editor_path = editor.path.clone();
+            if let Some(mut fetch) = fetch {
                 // Tag the fetch with the owning project's identity so its
                 // reply routes back here even after a project switch.
                 fetch.project = self.client.state_dir().to_string_lossy().into_owned();
                 self.start_discovery_fetch(fetch);
             }
+            if retire {
+                // No new fetch was queued (queueing clears the flag), so
+                // the editor's target was invalidated or its profile or
+                // provider removed: retire this editor's live run now
+                // instead of letting it deliver into a moved draft.
+                let project = self.client.state_dir().to_string_lossy().into_owned();
+                self.cancel_discovery_for(&project, &editor_path);
+            }
         }
         true
     }
 
-    /// Register and launch one discovery fetch, retiring any previous run
-    /// for the same project/editor first so a superseded listing cannot
-    /// outlive the fetch that replaced it. Runs for other projects stay
-    /// live: their replies route to their own background drafts.
+    /// Register and launch one discovery fetch. An identical live request
+    /// for the same project/editor/profile/target is coalesced — no second
+    /// launch, no cancellation of the run the editor still expects. A
+    /// different target for the same project/editor retires the previous
+    /// run first so a superseded listing cannot outlive its replacement.
+    /// Runs for other projects/editors stay live: their replies route to
+    /// their own background drafts.
     fn start_discovery_fetch(&mut self, fetch: config::DiscoveryFetch) {
-        let key = (fetch.project.clone(), fetch.editor_path.clone());
-        self.discovery_runs.retain(|(project, editor, run)| {
-            if (project.as_str(), editor.as_str()) == (key.0.as_str(), key.1.as_str()) {
+        let target = config::DiscoveryTarget {
+            provider: fetch.provider,
+            binary: fetch.binary.clone(),
+            args: fetch.args.clone(),
+            workspace: fetch.workspace.clone(),
+        };
+        let identical = self
+            .discovery_runs
+            .iter()
+            .any(|(project, editor, profile, live, run)| {
+                project == &fetch.project
+                    && editor == &fetch.editor_path
+                    && profile == &fetch.profile_path
+                    && *live == target
+                    && !run.is_finished()
+            });
+        if identical {
+            return;
+        }
+        // Drop finished runs so the registry cannot grow without bound;
+        // cancel only live runs for this project/editor.
+        self.discovery_runs.retain(|(project, editor, _, _, run)| {
+            if project == &fetch.project && editor == &fetch.editor_path {
+                if !run.is_finished() {
+                    run.cancel();
+                }
+                false
+            } else {
+                true
+            }
+        });
+        let (project, editor_path, profile_path) = (
+            fetch.project.clone(),
+            fetch.editor_path.clone(),
+            fetch.profile_path.clone(),
+        );
+        let run = config::spawn_discovery_fetch(fetch, self.updates.clone());
+        self.discovery_runs
+            .push((project, editor_path, profile_path, target, run));
+    }
+
+    /// Cancel the live runs for one project/editor without waiting.
+    pub(in crate::lean::tui) fn cancel_discovery_for(&mut self, project: &str, editor: &str) {
+        self.discovery_runs
+            .retain(|(live_project, live_editor, _, _, run)| {
+                if live_project.as_str() == project && live_editor.as_str() == editor {
+                    run.cancel();
+                    false
+                } else {
+                    true
+                }
+            });
+    }
+
+    /// Cancel the live runs for one project (any editor path), used when a
+    /// fresh editor replaces the draft that owned them.
+    pub(in crate::lean::tui) fn cancel_discovery_for_project(&mut self, project: &str) {
+        self.discovery_runs.retain(|(live_project, _, _, _, run)| {
+            if live_project.as_str() == project {
                 run.cancel();
                 false
             } else {
                 true
             }
         });
-        let run = config::spawn_discovery_fetch(fetch, self.updates.clone());
-        self.discovery_runs.push((key.0, key.1, run));
     }
 
     /// Cancel every live discovery run without waiting; workers kill
     /// their children and exit on their own.
     pub(in crate::lean::tui) fn cancel_discovery(&mut self) {
-        for (_, _, run) in &self.discovery_runs {
+        for (_, _, _, _, run) in &self.discovery_runs {
             run.cancel();
         }
     }
@@ -76,8 +144,7 @@ impl App {
     /// Cancel and join every live discovery run within a bounded grace
     /// period, on normal quit and on error returns from the event loop.
     pub(in crate::lean::tui) fn shutdown_discovery(&mut self) {
-        for (_, _, run) in self.discovery_runs.drain(..) {
-            let mut run = run;
+        for (_, _, _, _, mut run) in self.discovery_runs.drain(..) {
             let _ = run.shutdown(std::time::Duration::from_secs(2));
         }
     }

@@ -374,6 +374,19 @@ impl ConfigEditor {
         self.pager_scroll = 0;
         self.fields
             .retain(|field| !field.belongs_to_entry(&section, &name));
+        // Removing the profile or provider behind a discovery request
+        // retires its live run and prunes cache entries for targets that
+        // no longer resolve from any remaining profile.
+        if let Some(discovery_name) = self
+            .discovery
+            .as_ref()
+            .and_then(|state| state.profile_path.get(1))
+            .cloned()
+            && self.profile_target(&discovery_name).is_none()
+        {
+            self.invalidate_discovery();
+        }
+        self.prune_model_cache();
         if self.fields.is_empty()
             || !self
                 .fields

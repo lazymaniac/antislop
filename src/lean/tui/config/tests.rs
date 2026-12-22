@@ -2242,3 +2242,223 @@ fn invalid_target_after_valid_change_queues_nothing_on_navigation_or_dismissal()
     assert_eq!(log_count(&log_b), 1);
     assert_eq!(editor.fields[model].input.text, "typed-model");
 }
+
+#[test]
+fn repeated_open_coalesces_identical_inflight_and_queued_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _list_a, _list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    let generation = editor.discovery.as_ref().unwrap().generation;
+    assert!(editor.discovery.as_ref().unwrap().inflight);
+    // The frontend takes the queued fetch (simulating a spawned run);
+    // reopening while it is in flight must not queue a second one.
+    assert!(editor.take_discovery_fetch().is_some());
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(ctrl_o());
+    assert!(editor.model_picker.is_some());
+    assert!(editor.discovery.as_ref().unwrap().inflight);
+    assert_eq!(editor.discovery.as_ref().unwrap().generation, generation);
+    assert!(editor.take_discovery_fetch().is_none());
+    // Navigation with an unchanged target queues nothing either.
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(editor.take_discovery_fetch().is_none());
+    assert!(!editor.take_discovery_retirement());
+
+    // Queued-but-not-yet-spawned duplicates coalesce the same way.
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    let generation = editor.discovery.as_ref().unwrap().generation;
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.key(ctrl_o());
+    assert_eq!(editor.discovery.as_ref().unwrap().generation, generation);
+    assert!(editor.take_discovery_fetch().is_some());
+    assert!(editor.take_discovery_fetch().is_none());
+}
+
+#[test]
+fn invalid_navigation_requests_retirement_and_returning_refetches_same_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, list_a, _list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    let generation = editor.discovery.as_ref().unwrap().generation;
+    assert!(editor.take_discovery_fetch().is_some());
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    // An invalid binary queues nothing and asks the frontend to retire
+    // the in-flight run instead of leaving it to deliver stale.
+    set_field(&mut editor, ["profiles", "agent", "binary"], "bad\u{1}");
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(editor.take_discovery_fetch().is_none());
+    assert!(editor.take_discovery_retirement());
+    assert!(!editor.take_discovery_retirement());
+    assert!(!editor.discovery.as_ref().unwrap().inflight);
+    // Returning to the exact previous target re-fetches, even though it
+    // equals the last requested target, because the run was retired.
+    set_field(
+        &mut editor,
+        ["profiles", "agent", "binary"],
+        &list_a.display().to_string(),
+    );
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    let fetch = editor
+        .take_discovery_fetch()
+        .expect("re-fetch after retirement");
+    assert_eq!(fetch.binary, list_a);
+    assert_ne!(fetch.generation, generation);
+}
+
+#[test]
+fn alternating_valid_args_while_inflight_keeps_only_latest_queued_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _list_a, _list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    assert!(editor.take_discovery_fetch().is_some());
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    set_field(
+        &mut editor,
+        ["profiles", "agent", "args"],
+        r#"["--changed"]"#,
+    );
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    let fetch = editor
+        .take_discovery_fetch()
+        .expect("refetch for changed args");
+    assert_eq!(fetch.args, ["--changed"]);
+    set_field(&mut editor, ["profiles", "agent", "args"], "[]");
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    let fetch = editor
+        .take_discovery_fetch()
+        .expect("refetch back to original args");
+    assert!(fetch.args.is_empty());
+    assert!(editor.take_discovery_fetch().is_none());
+}
+
+#[test]
+fn cache_pruning_bounds_growth_across_distinct_args_and_hits_only_current_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("invocations.log");
+    let wrapper = logging_wrapper(dir.path(), "wrapper", &log, "variant-model");
+    let source = include_str!("../../../../examples/antislop.toml").replace(
+        "binary = \"agy\"",
+        &format!("binary = \"{}\"", wrapper.display()),
+    );
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let (updates, receiver) = update_channel(4);
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(editor.discovery_cache_len(), 1);
+    for variant in 1..12 {
+        editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        set_field(
+            &mut editor,
+            ["profiles", "agent", "args"],
+            &format!(r#"["--v{variant}"]"#),
+        );
+        editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        run_discovery(&mut editor, &updates, &receiver);
+        assert_eq!(
+            editor.discovery_cache_len(),
+            1,
+            "variant {variant} must prune every obsolete args entry"
+        );
+    }
+    assert_eq!(log_count(&log), 12);
+    // Same current target: a cache hit, no launch.
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    assert!(!editor.discovery.as_ref().unwrap().inflight);
+    assert!(editor.take_discovery_fetch().is_none());
+    assert_eq!(log_count(&log), 12);
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().candidates,
+        ["variant-model"]
+    );
+    // Changed args: a miss queues a fresh fetch.
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    set_field(&mut editor, ["profiles", "agent", "args"], r#"["--new"]"#);
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    assert!(editor.discovery.as_ref().unwrap().inflight);
+    assert!(editor.take_discovery_fetch().is_some());
+    // Owner change: entries keyed by the old workspace are pruned.
+    let other = tempfile::tempdir().unwrap();
+    editor.set_owner_directory(other.path());
+    assert_eq!(editor.discovery_cache_len(), 0);
+}
+
+#[test]
+fn structural_removal_prunes_cache_and_requests_retirement() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _list_a, _list_b) = picker_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let (updates, receiver) = update_channel(4);
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(editor.discovery_cache_len(), 1);
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.selected = field_index(&editor, ["profiles", "agent", "provider"]);
+    editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    assert_eq!(editor.discovery_cache_len(), 0);
+    assert!(editor.take_discovery_retirement());
+}
+
+#[test]
+fn cache_pruning_preserves_catalog_fallback_and_raw_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = failed_provider_source(dir.path());
+    let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+    let (updates, receiver) = update_channel(4);
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(editor.discovery_cache_len(), 1);
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().source,
+        crate::config::ListingSource::Catalog
+    );
+    assert!(
+        editor
+            .discovery
+            .as_ref()
+            .unwrap()
+            .status
+            .as_deref()
+            .unwrap_or_default()
+            .contains("listing exploded")
+    );
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    set_field(&mut editor, ["profiles", "agent", "args"], r#"["--v1"]"#);
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(editor.discovery_cache_len(), 1);
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().source,
+        crate::config::ListingSource::Catalog
+    );
+    // The cached failure survives a hit for the same target.
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    assert!(!editor.discovery.as_ref().unwrap().inflight);
+    assert!(editor.take_discovery_fetch().is_none());
+    assert!(
+        editor
+            .discovery
+            .as_ref()
+            .unwrap()
+            .status
+            .as_deref()
+            .unwrap_or_default()
+            .contains("listing exploded")
+    );
+}

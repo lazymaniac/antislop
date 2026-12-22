@@ -969,3 +969,513 @@ fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
         "sleep {SLEEP}"
     )));
 }
+
+fn write_release_gated_wrapper(project: &std::path::Path, model: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let counter = project.join("counter.log");
+    let child = project.join("child.pid");
+    let desc = project.join("desc.pid");
+    let release = project.join("release");
+    let wrapper = project.join("wrapper");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nprintf 'invoked\\n' >> {}\necho \"$$\" > {}\nsleep 30.777 &\necho \"$!\" > {}\nwhile [ ! -f {} ]; do sleep 0.05; done\nprintf '{model}\\n'\n",
+            counter.display(),
+            child.display(),
+            desc.display(),
+            release.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn write_args_gated_wrapper(project: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let counter = project.join("counter.log");
+    let child = project.join("child.pid");
+    let desc = project.join("desc.pid");
+    let release = project.join("release");
+    let wrapper = project.join("wrapper");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nprintf 'invoked\\n' >> {}\necho \"$$\" > {}\nsleep 30.777 &\necho \"$!\" > {}\nwhile [ ! -f {} ]; do sleep 0.05; done\nif [ \"$1\" = \"--changed\" ]; then printf 'changed-model\\n'; else printf 'original-model\\n'; fi\n",
+            counter.display(),
+            child.display(),
+            desc.display(),
+            release.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn wait_for_pid_file(path: &std::path::Path, label: &str) -> i32 {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !path.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{label} pid file never appeared"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pid: i32 = std::fs::read_to_string(path)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(pid > 0, "{label} pid is not positive");
+    pid
+}
+
+fn wait_until_dead(pid: i32, label: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while unsafe { libc::kill(pid, 0) } == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(unsafe { libc::kill(pid, 0) } != 0, "{label} survived");
+}
+
+fn counter_count(project: &std::path::Path) -> usize {
+    std::fs::read_to_string(project.join("counter.log"))
+        .map(|text| text.lines().count())
+        .unwrap_or(0)
+}
+
+fn wait_for_counter(project: &std::path::Path, expected: usize) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while counter_count(project) < expected {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "wrapper invocation {expected} never happened"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn set_args_via_app(app: &mut App, text: &str) {
+    let editor = app.config_editor.as_mut().unwrap();
+    let index = editor
+        .fields
+        .iter()
+        .position(|field| {
+            field.path == ["profiles".to_owned(), "agent".to_owned(), "args".to_owned()]
+        })
+        .unwrap();
+    editor.fields[index].input = InputBuffer::with_text(text);
+    editor.selected = index;
+}
+
+fn discovery_app_for(
+    project: &std::path::Path,
+    state: &std::path::Path,
+) -> (App, crate::lean::tui::UpdateReceiver) {
+    let source = include_str!("../../../../../examples/antislop.toml")
+        .replace("binary = \"agy\"", "binary = \"wrapper\"");
+    let (mut app, receiver) = App::test_app_with_client(Client::at(state));
+    app.projects = vec![workspace::ProjectConn::new(
+        project.canonicalize().unwrap(),
+        Client::at(state),
+    )];
+    app.active_project = 0;
+    app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
+    (app, receiver)
+}
+
+#[test]
+fn discovery_repeated_open_coalesces_one_slow_launch() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    write_release_gated_wrapper(project.path(), "slow-model");
+    let (mut app, receiver) = discovery_app_for(project.path(), state.path());
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let child = wait_for_pid_file(&project.path().join("child.pid"), "child");
+    let desc = wait_for_pid_file(&project.path().join("desc.pid"), "descendant");
+    let generation = app
+        .config_editor
+        .as_ref()
+        .unwrap()
+        .discovery
+        .as_ref()
+        .unwrap()
+        .generation;
+    assert_eq!(app.discovery_runs.len(), 1);
+    assert_eq!(counter_count(project.path()), 1);
+    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    assert_eq!(
+        app.discovery_runs.len(),
+        1,
+        "reopen must not launch a second listing"
+    );
+    assert_eq!(counter_count(project.path()), 1);
+    assert_eq!(
+        app.config_editor
+            .as_ref()
+            .unwrap()
+            .discovery
+            .as_ref()
+            .unwrap()
+            .generation,
+        generation
+    );
+    assert!(
+        app.config_editor
+            .as_ref()
+            .unwrap()
+            .discovery
+            .as_ref()
+            .unwrap()
+            .inflight
+    );
+    std::fs::write(project.path().join("release"), "").unwrap();
+    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    app.apply_update(update);
+    let editor = app.config_editor.as_ref().unwrap();
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().candidates,
+        ["slow-model"]
+    );
+    assert_eq!(
+        editor
+            .fields
+            .iter()
+            .find(|f| f.path.last().map(String::as_str) == Some("model"))
+            .unwrap()
+            .input
+            .text,
+        "typed-model"
+    );
+    app.shutdown_discovery();
+    wait_until_dead(child, "child");
+    wait_until_dead(desc, "descendant");
+}
+
+#[test]
+fn discovery_superseded_args_retires_slow_child_and_descendant() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    write_args_gated_wrapper(project.path());
+    let (mut app, receiver) = discovery_app_for(project.path(), state.path());
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let first_child = wait_for_pid_file(&project.path().join("child.pid"), "first child");
+    let first_desc = wait_for_pid_file(&project.path().join("desc.pid"), "first descendant");
+    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    set_args_via_app(&mut app, r#"["--changed"]"#);
+    app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    wait_for_counter(project.path(), 2);
+    let second_child = wait_for_pid_file(&project.path().join("child.pid"), "second child");
+    assert_ne!(second_child, first_child);
+    assert_eq!(
+        app.discovery_runs.len(),
+        1,
+        "superseded run must be replaced, not duplicated"
+    );
+    wait_until_dead(first_child, "superseded child");
+    wait_until_dead(first_desc, "superseded descendant");
+    assert!(
+        unsafe { libc::kill(second_child, 0) } == 0,
+        "replacement child must stay live"
+    );
+    std::fs::write(project.path().join("release"), "").unwrap();
+    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    app.apply_update(update);
+    let editor = app.config_editor.as_ref().unwrap();
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().candidates,
+        ["changed-model"]
+    );
+    assert_eq!(
+        editor
+            .fields
+            .iter()
+            .find(|f| f.path.last().map(String::as_str) == Some("model"))
+            .unwrap()
+            .input
+            .text,
+        "typed-model"
+    );
+    app.shutdown_discovery();
+    wait_until_dead(second_child, "replacement child");
+}
+
+#[test]
+fn discovery_invalid_edit_retires_slow_run_and_valid_return_refetches() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    write_release_gated_wrapper(project.path(), "slow-model");
+    let (mut app, receiver) = discovery_app_for(project.path(), state.path());
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let first_child = wait_for_pid_file(&project.path().join("child.pid"), "first child");
+    let first_desc = wait_for_pid_file(&project.path().join("desc.pid"), "first descendant");
+    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    set_args_via_app(&mut app, r#"[""]"#);
+    app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(
+        app.discovery_runs.is_empty(),
+        "invalid target must retire the live run"
+    );
+    wait_until_dead(first_child, "invalidated child");
+    wait_until_dead(first_desc, "invalidated descendant");
+    set_args_via_app(&mut app, "[]");
+    app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    wait_for_counter(project.path(), 2);
+    assert_eq!(app.discovery_runs.len(), 1);
+    std::fs::write(project.path().join("release"), "").unwrap();
+    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    app.apply_update(update);
+    assert_eq!(
+        app.config_editor
+            .as_ref()
+            .unwrap()
+            .discovery
+            .as_ref()
+            .unwrap()
+            .candidates,
+        ["slow-model"]
+    );
+    app.shutdown_discovery();
+}
+
+#[test]
+fn discovery_project_switch_preserves_slow_run_for_other_owner() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let project_a = tempfile::tempdir().unwrap();
+    let project_b = tempfile::tempdir().unwrap();
+    let state_a = tempfile::tempdir().unwrap();
+    let state_b = tempfile::tempdir().unwrap();
+    write_release_gated_wrapper(project_a.path(), "a-model");
+    write_release_gated_wrapper(project_b.path(), "b-model");
+    let source = include_str!("../../../../../examples/antislop.toml")
+        .replace("binary = \"agy\"", "binary = \"wrapper\"");
+    let (mut app, receiver) = App::test_app_with_client(Client::at(state_a.path()));
+    app.projects = vec![
+        workspace::ProjectConn::new(
+            project_a.path().canonicalize().unwrap(),
+            Client::at(state_a.path()),
+        ),
+        workspace::ProjectConn::new(
+            project_b.path().canonicalize().unwrap(),
+            Client::at(state_b.path()),
+        ),
+    ];
+    app.active_project = 0;
+    app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let a_child = wait_for_pid_file(&project_a.path().join("child.pid"), "A child");
+    let state_b_key = state_b.path().to_string_lossy().into_owned();
+    app.config_drafts.insert(
+        state_b_key,
+        discovery_editor_for_test(&source, "/global/antislop.toml"),
+    );
+    app.switch_project(1, Some("b-conv".into()));
+    assert_eq!(app.active_project, 1);
+    assert_eq!(
+        app.discovery_runs.len(),
+        1,
+        "A's run must survive the switch"
+    );
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let b_child = wait_for_pid_file(&project_b.path().join("child.pid"), "B child");
+    assert_eq!(app.discovery_runs.len(), 2);
+    assert_eq!(counter_count(project_a.path()), 1);
+    assert_eq!(counter_count(project_b.path()), 1);
+    assert!(unsafe { libc::kill(a_child, 0) } == 0);
+    assert!(unsafe { libc::kill(b_child, 0) } == 0);
+    std::fs::write(project_a.path().join("release"), "").unwrap();
+    std::fs::write(project_b.path().join("release"), "").unwrap();
+    for _ in 0..2 {
+        let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+        app.apply_update(update);
+    }
+    let state_a_key = state_a.path().to_string_lossy().into_owned();
+    assert_eq!(
+        app.config_drafts[&state_a_key]
+            .discovery
+            .as_ref()
+            .unwrap()
+            .candidates,
+        ["a-model"]
+    );
+    assert_eq!(
+        app.config_editor
+            .as_ref()
+            .unwrap()
+            .discovery
+            .as_ref()
+            .unwrap()
+            .candidates,
+        ["b-model"]
+    );
+    app.shutdown_discovery();
+    wait_until_dead(a_child, "A child");
+    wait_until_dead(b_child, "B child");
+}
+
+#[test]
+fn discovery_cache_hit_does_not_relaunch_at_app_level() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use std::os::unix::fs::PermissionsExt;
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let counter = project.path().join("counter.log");
+    let wrapper = project.path().join("wrapper");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nprintf 'invoked\\n' >> {}\nprintf 'fast-model\\n'\n",
+            counter.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (mut app, receiver) = discovery_app_for(project.path(), state.path());
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    app.apply_update(update);
+    assert_eq!(counter_count(project.path()), 1);
+    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    assert_eq!(
+        counter_count(project.path()),
+        1,
+        "cache hit must not launch"
+    );
+    assert!(
+        !app.config_editor
+            .as_ref()
+            .unwrap()
+            .discovery
+            .as_ref()
+            .unwrap()
+            .inflight
+    );
+    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    set_args_via_app(&mut app, r#"["--other"]"#);
+    app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    app.apply_update(update);
+    assert_eq!(
+        counter_count(project.path()),
+        2,
+        "changed args must miss the cache"
+    );
+    app.shutdown_discovery();
+}
+
+#[test]
+fn discovery_binary_drift_retires_slow_child_at_app_level() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use std::os::unix::fs::PermissionsExt;
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    write_release_gated_wrapper(project.path(), "a-model");
+    let fast = project.path().join("fast-wrapper");
+    std::fs::write(&fast, "#!/bin/sh\nprintf 'b-model\\n'\n").unwrap();
+    std::fs::set_permissions(&fast, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let source = include_str!("../../../../../examples/antislop.toml").replace(
+        "binary = \"agy\"",
+        &format!("binary = \"{}\"", project.path().join("wrapper").display()),
+    );
+    let (mut app, receiver) = App::test_app_with_client(Client::at(state.path()));
+    app.projects = vec![workspace::ProjectConn::new(
+        project.path().canonicalize().unwrap(),
+        Client::at(state.path()),
+    )];
+    app.active_project = 0;
+    app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let first_child = wait_for_pid_file(&project.path().join("child.pid"), "first child");
+    let first_desc = wait_for_pid_file(&project.path().join("desc.pid"), "first descendant");
+    app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    {
+        let editor = app.config_editor.as_mut().unwrap();
+        let index = editor
+            .fields
+            .iter()
+            .position(|field| {
+                field.path
+                    == [
+                        "profiles".to_owned(),
+                        "agent".to_owned(),
+                        "binary".to_owned(),
+                    ]
+            })
+            .unwrap();
+        editor.fields[index].input = InputBuffer::with_text(fast.display().to_string());
+        editor.selected = index;
+    }
+    app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    app.apply_update(update);
+    assert_eq!(
+        app.config_editor
+            .as_ref()
+            .unwrap()
+            .discovery
+            .as_ref()
+            .unwrap()
+            .candidates,
+        ["b-model"]
+    );
+    wait_until_dead(first_child, "superseded binary child");
+    wait_until_dead(first_desc, "superseded binary descendant");
+    app.shutdown_discovery();
+}
+
+#[test]
+fn discovery_reload_retires_slow_run_and_clears_cache() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use serde_json::json;
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    write_release_gated_wrapper(project.path(), "slow-model");
+    let source = include_str!("../../../../../examples/antislop.toml")
+        .replace("binary = \"agy\"", "binary = \"wrapper\"");
+    let (mut app, _receiver) = App::test_app_with_client(Client::at(state.path()));
+    app.projects = vec![workspace::ProjectConn::new(
+        project.path().canonicalize().unwrap(),
+        Client::at(state.path()),
+    )];
+    app.active_project = 0;
+    let mut editor =
+        crate::lean::tui::config::ConfigEditor::new(&source, "/global/antislop.toml".into())
+            .unwrap();
+    let model = editor
+        .fields
+        .iter()
+        .position(|field| {
+            field.path
+                == [
+                    "profiles".to_owned(),
+                    "agent".to_owned(),
+                    "model".to_owned(),
+                ]
+        })
+        .unwrap();
+    editor.selected = model;
+    app.config_editor = Some(editor);
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let child = wait_for_pid_file(&project.path().join("child.pid"), "child");
+    let desc = wait_for_pid_file(&project.path().join("desc.pid"), "descendant");
+    // A clean reload replaces the editor; the old run must be retired
+    // with it, not left to deliver into the fresh draft.
+    app.apply_update(Update::Config {
+        project: state.path().to_string_lossy().into_owned(),
+        save: false,
+        reply: Ok(json!({"toml": source, "path": "/global/antislop.toml"})),
+    });
+    assert!(
+        app.discovery_runs.is_empty(),
+        "reload must retire the slow run"
+    );
+    assert!(app.config_editor.as_ref().unwrap().discovery.is_none());
+    wait_until_dead(child, "reload child");
+    wait_until_dead(desc, "reload descendant");
+    app.shutdown_discovery();
+}

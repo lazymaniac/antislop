@@ -174,17 +174,26 @@ impl App {
     ) {
         if active {
             if let Some(editor) = &mut self.config_editor {
-                editor.refresh(fresh);
+                // A replaced editor discarded its discovery state (and
+                // cache); its live runs must not deliver into the fresh
+                // draft or outlive the reload.
+                if editor.refresh(fresh) {
+                    self.cancel_discovery_for_project(project);
+                }
             } else {
                 self.config_editor = Some(fresh);
+                self.cancel_discovery_for_project(project);
             }
             return;
         }
         fresh.visible = false;
         if let Some(editor) = self.config_drafts.get_mut(project) {
-            editor.refresh(fresh);
+            if editor.refresh(fresh) {
+                self.cancel_discovery_for_project(project);
+            }
         } else {
             self.config_drafts.insert(project.to_owned(), fresh);
+            self.cancel_discovery_for_project(project);
         }
     }
 

@@ -155,34 +155,55 @@ impl ConfigEditor {
         let name = field.path[1].clone();
         let profile_path = vec!["profiles".to_owned(), name.clone()];
         let Some(target) = self.profile_target(&name) else {
+            // A previous request is now invalid: retire its live run
+            // instead of leaving it to deliver into a moved draft.
+            self.invalidate_discovery();
             self.status =
                 "Cannot discover models: complete the profile and provider fields first.".into();
             return;
         };
-        let cached = self.model_cache.get(&target).cloned();
-        // After the catalog fallback an empty candidate list is impossible
-        // for every provider kind (the catalog tests pin non-empty per kind);
-        // the empty branch stays defensive only.
-        if let Some(cached) = cached.filter(|listing| !listing.models.is_empty()) {
-            let generation = next_discovery_generation();
-            self.discovery = Some(DiscoveryState {
-                generation,
-                profile_path: profile_path.clone(),
-                provider: target.provider,
-                binary: target.binary.clone(),
-                args: target.args.clone(),
-                workspace: target.workspace.clone(),
-                candidates: cached.models,
-                source: cached.source,
-                status: cached.failure,
-                inflight: false,
-            });
-            self.discovery_target = Some(target);
+        // Coalesce with an identical request already in flight (or queued
+        // but not yet spawned): reopen the picker over the existing state
+        // and generation instead of launching a second listing.
+        if self.discovery_inflight_for(&profile_path, &target)
+            || self.discovery_queued_for(&profile_path, &target)
+        {
             self.model_picker = Some(ModelPicker {
                 profile_path,
                 selected: 0,
             });
+            self.status = "Discovering models...".into();
             return;
+        }
+        // After the catalog fallback an empty candidate list is impossible
+        // for every provider kind (the catalog tests pin non-empty per kind);
+        // the empty branch stays defensive only.
+        if let Some(cached) = self.model_cache.get(&target) {
+            if cached.models.is_empty() {
+                // fall through to a fresh fetch
+            } else {
+                let generation = next_discovery_generation();
+                self.discovery = Some(DiscoveryState {
+                    generation,
+                    profile_path: profile_path.clone(),
+                    provider: target.provider,
+                    binary: target.binary.clone(),
+                    args: target.args.clone(),
+                    workspace: target.workspace.clone(),
+                    candidates: cached.models.clone(),
+                    source: cached.source.clone(),
+                    status: cached.failure.clone(),
+                    inflight: false,
+                });
+                self.discovery_target = Some(target);
+                self.discovery_stale = false;
+                self.pending_discovery_retirement = false;
+                self.model_picker = Some(ModelPicker {
+                    profile_path,
+                    selected: 0,
+                });
+                return;
+            }
         }
         self.model_picker = Some(ModelPicker {
             profile_path: profile_path.clone(),
@@ -217,19 +238,106 @@ impl ConfigEditor {
             return;
         };
         let Some(target) = self.profile_target(&name) else {
+            // Invalidated while in flight: retire the run and remember the
+            // staleness so returning to a valid target re-fetches even if
+            // it equals the last requested target.
+            self.invalidate_discovery();
             return;
         };
-        if self
-            .discovery_target
-            .as_ref()
-            .is_some_and(|last| *last != target)
+        if self.discovery_stale
+            || self
+                .discovery_target
+                .as_ref()
+                .is_some_and(|last| *last != target)
         {
             self.queue_discovery(target, vec!["profiles".into(), name]);
         }
     }
 
+    fn discovery_inflight_for(&self, profile_path: &[String], target: &DiscoveryTarget) -> bool {
+        self.discovery.as_ref().is_some_and(|state| {
+            state.inflight
+                && state.profile_path == profile_path
+                && DiscoveryTarget {
+                    provider: state.provider,
+                    binary: state.binary.clone(),
+                    args: state.args.clone(),
+                    workspace: state.workspace.clone(),
+                } == *target
+        })
+    }
+
+    fn discovery_queued_for(&self, profile_path: &[String], target: &DiscoveryTarget) -> bool {
+        self.discovery_queue.as_ref().is_some_and(|fetch| {
+            fetch.profile_path == profile_path
+                && fetch.provider == target.provider
+                && fetch.binary == target.binary
+                && fetch.args == target.args
+                && fetch.workspace == target.workspace
+        })
+    }
+
+    /// Mark the last requested discovery as retired: the frontend cancels
+    /// its live run, `inflight` stops claiming a listing is coming, and the
+    /// stale flag forces a re-fetch when a valid target returns.
+    pub(super) fn invalidate_discovery(&mut self) {
+        if self.discovery_target.is_none() {
+            return;
+        }
+        self.pending_discovery_retirement = true;
+        self.discovery_stale = true;
+        if let Some(state) = self.discovery.as_mut() {
+            state.inflight = false;
+        }
+    }
+
+    /// Consume the frontend's retirement request for this editor.
+    pub(in crate::lean::tui) fn take_discovery_retirement(&mut self) -> bool {
+        std::mem::take(&mut self.pending_discovery_retirement)
+    }
+
+    /// Drop cached listings whose exact target no longer resolves from any
+    /// profile in the current draft (changed args/binary/provider/owner or
+    /// a removed profile/provider). Cache growth is therefore bounded by
+    /// the distinct resolvable targets in the draft, not by edit history.
+    /// Returns the number of entries retained.
+    pub(in crate::lean::tui) fn prune_model_cache(&mut self) -> usize {
+        let mut profiles: Vec<String> = Vec::new();
+        for field in &self.fields {
+            if field.path.first().map(String::as_str) == Some("profiles")
+                && let Some(name) = field.path.get(1)
+                && !profiles.iter().any(|known| known == name)
+            {
+                profiles.push(name.clone());
+            }
+        }
+        let resolvable: Vec<DiscoveryTarget> = profiles
+            .into_iter()
+            .filter_map(|name| self.profile_target(&name))
+            .collect();
+        self.model_cache
+            .retain(|target, _| resolvable.contains(target));
+        self.model_cache.len()
+    }
+
+    /// Number of cached listings retained for this editor.
+    #[cfg(test)]
+    pub(in crate::lean::tui) fn discovery_cache_len(&self) -> usize {
+        self.model_cache.len()
+    }
+
     fn queue_discovery(&mut self, target: DiscoveryTarget, profile_path: Vec<String>) {
+        // Identical request already queued or in flight: keep its
+        // generation so its reply still lands; spawning again would only
+        // cancel and duplicate it.
+        if self.discovery_queued_for(&profile_path, &target)
+            || self.discovery_inflight_for(&profile_path, &target)
+        {
+            return;
+        }
         let generation = next_discovery_generation();
+        self.discovery_stale = false;
+        self.pending_discovery_retirement = false;
         self.discovery = Some(DiscoveryState {
             generation,
             profile_path: profile_path.clone(),
@@ -297,12 +405,31 @@ impl ConfigEditor {
         if self.profile_target(&name).as_ref() != Some(&target) {
             return false;
         }
-        self.model_cache.insert(target, listing.clone());
+        // Destructure once: the cache keeps a single clone of the models
+        // and failure text, the state takes the originals (no whole-listing
+        // clone plus a second status clone).
+        let crate::config::ModelListing {
+            models,
+            source,
+            failure,
+        } = listing;
+        self.model_cache.insert(
+            target,
+            crate::config::ModelListing {
+                models: models.clone(),
+                source: source.clone(),
+                failure: failure.clone(),
+            },
+        );
+        self.discovery_stale = false;
         let discovery = self.discovery.as_mut().expect("checked above");
         discovery.inflight = false;
-        discovery.candidates = listing.models;
-        discovery.source = listing.source;
-        discovery.status = listing.failure;
+        discovery.candidates = models;
+        discovery.source = source;
+        discovery.status = failure;
+        // Prune obsolete variants now that the current target is cached;
+        // this target is resolvable (guarded above) so it is retained.
+        self.prune_model_cache();
         if self.model_picker.is_some() {
             let discovery = self.discovery.as_ref().expect("just set");
             // Defensive only: the config crate synthesizes the empty-listing
