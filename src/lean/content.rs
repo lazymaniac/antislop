@@ -338,6 +338,20 @@ impl Content {
                     let Some(value) = value? else {
                         continue;
                     };
+                    if table == "task_rounds" && column == "content" {
+                        // Round snapshots retain report and verdict references even
+                        // after the current task row has moved to another round.
+                        let reference: Reference = serde_json::from_str(&value)?;
+                        let snapshot: serde_json::Value =
+                            serde_json::from_str(&self.read(&reference)?)?;
+                        for field in ["report", "verdict"] {
+                            if let Some(reference) = snapshot[field].get("session_content") {
+                                let reference: Reference =
+                                    serde_json::from_value(reference.clone())?;
+                                referenced.insert(reference.id);
+                            }
+                        }
+                    }
                     for part in value
                         .split(|character: char| !character.is_ascii_hexdigit() && character != '-')
                     {

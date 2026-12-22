@@ -214,3 +214,41 @@ fn rows_and_events_round_trip() {
             .is_empty()
     );
 }
+
+#[test]
+fn content_collection_retains_reports_and_verdicts_from_previous_rounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/project").unwrap();
+    let mut task = store
+        .add_plan(&conversation.id, &[serde_json::json!({"id": "t1"})])
+        .unwrap()
+        .remove(0);
+    task.round = 1;
+    task.status = "queued".into();
+    task.report = Some("First round report".into());
+    let verdict = serde_json::json!({"approved": false, "findings": []});
+    task.verdict = Some(verdict.clone());
+    store.update_task(&task).unwrap();
+
+    task.round = 2;
+    task.report = Some("Second round report".into());
+    task.verdict = None;
+    store.update_task(&task).unwrap();
+    store.content.write("Unreferenced content").unwrap();
+    assert_eq!(
+        store.content.remove_unreferenced(&mut store.db()).unwrap(),
+        1
+    );
+
+    let rounds = store.handoff_rounds(&task.id, 2).unwrap();
+    let (_, first) = rounds.iter().find(|(round, _)| *round == 1).unwrap();
+    assert_eq!(
+        store.handoff_field(&first["report"], false).unwrap(),
+        "First round report"
+    );
+    assert_eq!(
+        store.handoff_field(&first["verdict"], true).unwrap(),
+        verdict
+    );
+}
