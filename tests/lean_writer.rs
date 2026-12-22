@@ -1445,14 +1445,15 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
     );
     wait_idle(&core, &conversation);
 
-    let reviews: Vec<Value> = core
+    let events: Vec<_> = core
         .store
         .events_since(&conversation, 0, 10_000)
         .unwrap()
         .into_iter()
         .filter(|event| event.kind == "code_review")
-        .map(|event| event.payload)
         .collect();
+    let completed = events.last().unwrap().seq;
+    let reviews: Vec<Value> = events.into_iter().map(|event| event.payload).collect();
     assert_eq!(reviews.len(), 2);
     assert_eq!(reviews[1]["approved"], false);
     assert_eq!(reviews[1]["findings"][0]["issue"], "greeting lacks a name");
@@ -1471,16 +1472,22 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
         .unwrap();
     let prompt = review["args"].to_string();
     assert!(prompt.contains("add a name") && prompt.contains("line 1 of hello.txt"));
-    // The request captured catalog B, and the completion event persists
+    // The request captured catalog B, and the completion event references
     // that exact ordered list; the prompt carried the same ids.
-    let selected = reviews[1]["selected_risks"].as_array().unwrap();
+    let retained = core
+        .store
+        .session_content(&conversation, completed, "selected_risks", 0)
+        .unwrap();
+    assert!(retained.done);
+    let selected: Vec<Value> = serde_json::from_str(&retained.text).unwrap();
+    assert_eq!(reviews[1]["selected_risks"]["count"], selected.len());
     assert_eq!(selected.len(), 2);
     assert_eq!(selected[0]["id"], "R9001");
     assert_eq!(selected[1]["id"], "R022");
     assert!(prompt.contains("Independent custom problem"));
     assert!(prompt.contains("Edited independent problem"));
     assert!(!prompt.contains("- R023:"));
-    for entry in selected {
+    for entry in &selected {
         let id = entry["id"].as_str().unwrap();
         assert!(
             prompt.contains(&format!("- {id}: ")),
