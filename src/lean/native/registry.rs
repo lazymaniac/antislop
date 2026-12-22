@@ -210,7 +210,9 @@ impl Registry {
         if let Some(session) = existing
             && session.signature == signature
             && !session.stop.load(Ordering::SeqCst)
-            && (spec.resume == session.identity() || !session.primed.load(Ordering::SeqCst))
+            && ((session.parked() && (spec.resume.is_none() || session.identity().is_none()))
+                || spec.resume == session.identity()
+                || !session.primed.load(Ordering::SeqCst))
             && session.check_alive().is_ok()
         {
             return Ok(session);

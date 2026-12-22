@@ -382,9 +382,26 @@ fn run_cli(
         ))?;
     let mut attempts: u32 = 0;
     loop {
-        let result = prepared
-            .native
-            .run(&core.native, &state.turn.id, text, cancel);
+        // Interim bridge (removed by the parking task): a parked turn
+        // still fails the turn immediately, as a provider limit did
+        // before `Session::run` distinguished it.
+        let result: Result<agent::Outcome> =
+            match prepared
+                .native
+                .run(&core.native, &state.turn.id, text, cancel)
+            {
+                Ok(agent::RunOutcome::Completed(outcome)) => Ok(outcome),
+                Ok(agent::RunOutcome::Parked(block)) => {
+                    Err(crate::lean::native::StopCause::ProviderLimit.diagnostic(
+                        if block.raw_screen.is_empty() {
+                            block.raw_line
+                        } else {
+                            block.raw_screen
+                        },
+                    ))
+                }
+                Err(error) => Err(error),
+            };
         if let Err(error) = &result
             && crate::lean::ORCHESTRATION_ROLES.contains(&state.role.as_str())
         {
@@ -401,6 +418,11 @@ fn run_cli(
             {
                 core.store.set_session(&state.turn.id, &identity)?;
             }
+        }
+        // Part of the interim bridge: the next turn starts a clean CLI, as
+        // after any other failed turn.
+        if prepared.native.parked() {
+            core.native.retire_role(state.conversation, &state.role)?;
         }
         if !should_retry(&prepared.native, &result, cancel) {
             // The result is recorded, so the CLI would only keep generating

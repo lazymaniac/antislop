@@ -7,19 +7,35 @@ use std::time::Instant;
 
 /// Validate the open lease before dispatch; never hold the gateway lock during work.
 pub(super) fn call(shared: &Shared, params: &Value) -> Value {
-    let (expected, observer, role, allowed) = shared
+    let (expected, observer, acknowledgement_observer, role, allowed) = shared
         .state
         .lock()
         .map(|state| {
             (
                 state.expected.clone(),
                 state.protocol_observer.clone(),
+                state.acknowledgement_observer.clone(),
                 state.role.clone(),
                 scoped_tools(&state),
             )
         })
         .unwrap_or_default();
     let outcome = dispatch(shared, params);
+    if let (Ok(value), Some(observer), Some(turn)) =
+        (&outcome, acknowledgement_observer, expected.as_ref())
+    {
+        let submitted = params["arguments"]["turn"].as_str().or_else(|| {
+            turn_defaults_to_active(params["name"].as_str().unwrap_or_default())
+                .then_some(turn.as_str())
+        });
+        if submitted == Some(turn.as_str()) {
+            let event = json!({"tool":params["name"],"response":value});
+            // A persistence failure leaves the prompt possibly submitted and
+            // the next acknowledgement records it again; it must not turn
+            // this response into a refusal.
+            let _ = observer(turn, &event);
+        }
+    }
     match outcome {
         Ok(value) => match value.get("_mcp_content").and_then(Value::as_array) {
             Some(content) => json!({"content":content}),

@@ -36,6 +36,59 @@ pub struct Outcome {
     pub text: String,
 }
 
+/// Where a prompt is in its transport lifecycle.  These states are
+/// deliberately conservative: a missing gateway call or a quiet terminal is
+/// never proof that a prompt was not written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmissionState {
+    ProvenUnsubmitted,
+    PossiblySubmitted,
+    Accepted,
+    Completed,
+}
+
+/// The original prompt and a later continuation (for example a re-run after
+/// a park) have different duplicate-work semantics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptOrigin {
+    Original,
+    Continuation,
+}
+
+/// A fresh provider-limit stop: the turn was not completed, but the CLI
+/// is still live and the limit may clear at `reset_at_ms` (or, when the
+/// provider names no parseable reset time, by polling).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParkedBlock {
+    pub reset_at_ms: Option<i64>,
+    pub raw_line: String,
+    pub raw_screen: String,
+    /// The transport state at the refusal, including whether any PTY write
+    /// was attempted.  This is evidence for the next park-context stage; t1
+    /// does not persist it itself.
+    pub submission_state: SubmissionState,
+    pub submission_evidence: Vec<String>,
+    pub prompt_origin: PromptOrigin,
+}
+
+impl ParkedBlock {
+    pub fn submission_state(&self) -> SubmissionState {
+        self.submission_state
+    }
+
+    pub fn submission_evidence(&self) -> &[String] {
+        &self.submission_evidence
+    }
+}
+
+/// What one `Session::run` produced: a completed turn, or a fresh
+/// provider limit that parked it without ending the session.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunOutcome {
+    Completed(Outcome),
+    Parked(ParkedBlock),
+}
+
 /// Ends the process group of a turn left running by a daemon that died, if
 /// `pid` still is that turn's CLI: a group leader running `provider`, started
 /// when the turn did. A process that only reused the number is left alone.

@@ -61,6 +61,8 @@ pub(super) fn receipt_payload(name: &str, args: &Value) -> Value {
     json!({"tool": name, "args": payload})
 }
 pub(crate) type ProtocolObserver = dyn Fn(&Value) -> Result<()> + Send + Sync;
+pub(crate) type AcknowledgementObserver =
+    dyn Fn(&str, &Value) -> Result<()> + Send + Sync + 'static;
 pub(crate) type Handler = dyn Fn(&str, &Value) -> Result<Value> + Send + Sync;
 /// The error of a turn the runtime cancelled while it waited.
 pub(crate) const CANCELLED: &str = "agent turn cancelled";
@@ -84,6 +86,7 @@ pub(super) struct State {
     pub(super) listed: bool,
     pub(super) handler: Option<Arc<Handler>>,
     pub(super) protocol_observer: Option<Arc<ProtocolObserver>>,
+    pub(super) acknowledgement_observer: Option<Arc<AcknowledgementObserver>>,
     pub(super) role: String,
     /// A completed session with a preserved branch exists; the session
     /// action tools apply only from that state on.
@@ -321,6 +324,28 @@ impl Gateway {
         Ok(())
     }
 
+    pub(crate) fn set_acknowledgement_observer(
+        &self,
+        observer: Arc<AcknowledgementObserver>,
+    ) -> Result<()> {
+        self.shared
+            .state
+            .lock()
+            .map_err(invalid)?
+            .acknowledgement_observer = Some(observer);
+        Ok(())
+    }
+
+    pub(crate) fn completion_receipt(&self, turn: &str) -> Option<Value> {
+        self.shared
+            .state
+            .lock()
+            .ok()?
+            .receipt
+            .as_ref()
+            .and_then(|(recorded, payload)| (recorded == turn).then(|| payload.clone()))
+    }
+
     pub(crate) fn connected(&self) -> bool {
         self.shared.state.lock().is_ok_and(|state| state.listed)
     }
@@ -359,6 +384,13 @@ impl Gateway {
     /// The session identifier the CLI announced, if any.
     pub(crate) fn session(&self) -> Option<String> {
         self.shared.state.lock().ok()?.session.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_session_for_test(&self, id: &str) {
+        if let Ok(mut state) = self.shared.state.lock() {
+            state.session = Some(id.into());
+        }
     }
 
     /// Waits for the agent to end `turn`, honoring cancellation and liveness.

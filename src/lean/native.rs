@@ -18,7 +18,10 @@ pub(crate) mod approvals;
 mod doing;
 mod readiness;
 mod registry;
+pub(crate) mod reset_time;
+mod startup;
 mod stops;
+mod transport;
 pub use doing::Doing;
 pub(crate) use stops::StopCause;
 mod session;
@@ -50,6 +53,14 @@ pub struct Registry {
     serial_launch: Mutex<()>,
 }
 
+/// The typed result of a liveness/startup observation.  `Parked` is not an
+/// error and must not cause registry replacement or a generic startup retry.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Alive {
+    Ready,
+    Parked(agent::ParkedBlock),
+}
+
 pub struct Session {
     conversation: String,
     core: Weak<Core>,
@@ -61,6 +72,10 @@ pub struct Session {
     screen: Arc<Mutex<State>>,
     /// The CLI's own session identifier, once known.
     identity: Mutex<Option<String>>,
+    /// The identity supplied by launch configuration, retained as evidence
+    /// rather than used to overwrite a later verified identity.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by the parking task"))]
+    launch_identity: Option<String>,
     started_ms: i64,
     stop: AtomicBool,
     executing: AtomicBool,
@@ -70,9 +85,21 @@ pub struct Session {
     /// The CLI died or never connected before any prompt was typed into it,
     /// so the turn did nothing and can be started again without loss.
     startup_failed: AtomicBool,
+    /// The last turn parked on a fresh provider limit; the CLI is still
+    /// live, but steering is withheld until a turn completes again.
+    parked: AtomicBool,
     /// Stop lines the terminal held when the current prompt was typed; `None`
     /// until one was. Only output beyond them stops the turn.
     stop_baseline: Mutex<Option<stops::StopLines>>,
+    /// Startup history/refusal classification, used until the first prompt.
+    startup: Mutex<startup::StartupTracker>,
+    /// The limit that parked the current turn.
+    limit_block: Mutex<Option<agent::ParkedBlock>>,
+    /// Whether a run already returned that limit to its caller.
+    limit_reported: AtomicBool,
+    /// Current prompt transport record and its durable caller hook.
+    submission: Arc<Mutex<transport::SubmissionTracker>>,
+    durable_submit_hook: Mutex<Option<Arc<transport::DurableSubmitHook>>>,
     touched: Mutex<Instant>,
     approver: Mutex<Option<Arc<approvals::Approver>>>,
 }

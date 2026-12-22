@@ -613,6 +613,8 @@ def main():
                 return done.returncode or 1
             text = again
             refused = finish(turn, text, seen, retry)
+        # A limit the CLI reports after the turn already ended.
+        show(".after_result")
 
 
 sys.exit(main())
