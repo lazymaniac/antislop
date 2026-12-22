@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::lean::native::Doing;
+use crate::lean::tui::theme::rendering_variable;
 use crate::lean::tui::work_units::WorkUnit;
 
 mod colors;
@@ -238,7 +239,7 @@ impl<'a> Room<'a> {
     /// perhaps an expanded card, on it.
     pub(super) fn draw(&self, canvas: &mut Canvas) {
         let lights = self.lights();
-        let pixels = Pixels::detect(|name| std::env::var(name).ok());
+        let pixels = Pixels::detect(|name| rendering_variable(name)?.into_string().ok());
         self.stage(canvas)
             .show(canvas, |x, y| floor(&lights, x, y), pixels);
     }
