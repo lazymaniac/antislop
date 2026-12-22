@@ -1,6 +1,7 @@
 use super::*;
 use crate::lean::prompts;
 use std::borrow::Borrow;
+use std::collections::HashSet;
 
 /// The id of the obligation to meet the task's own goal.
 pub const GOAL_CHECK: &str = "goal";
@@ -74,10 +75,16 @@ pub fn unaccounted<'a>(
 /// task (`read_only`) an `issue` on a risk (`R…`) describes the state of the
 /// code the report analyses, which the worker cannot change; it stays in the
 /// verdict's coverage and does not reject the report.
-pub fn settle(verdict: &mut Verdict, obligations: &[(String, String)], read_only: bool) {
+/// Returns the obligations the reviewer's verdict did not account for.
+pub fn settle<'a>(
+    verdict: &mut Verdict,
+    obligations: &'a [(String, String)],
+    read_only: bool,
+) -> Vec<&'a (String, String)> {
     let missing = unaccounted(verdict, obligations);
     append_missing_finding(verdict, &missing);
     append_unsettled_findings(verdict, obligations, read_only);
+    missing
 }
 
 fn append_missing_finding(verdict: &mut Verdict, missing: &[&(String, String)]) {
@@ -104,12 +111,18 @@ fn append_unsettled_findings(
     obligations: &[(String, String)],
     _read_only: bool,
 ) {
+    let mut severe = severe_checks(&verdict.findings);
     for (id, text) in obligations {
-        append_unsettled_finding(verdict, id, text);
+        append_unsettled_finding(verdict, &mut severe, id, text);
     }
 }
 
-fn append_unsettled_finding(verdict: &mut Verdict, id: &str, text: &str) {
+fn append_unsettled_finding(
+    verdict: &mut Verdict,
+    severe: &mut HashSet<String>,
+    id: &str,
+    text: &str,
+) {
     let entry = verdict.coverage.get(id).cloned().unwrap_or_default();
     let unsettled = match entry["status"]
         .as_str()
@@ -121,7 +134,8 @@ fn append_unsettled_finding(verdict: &mut Verdict, id: &str, text: &str) {
         _ => return,
     };
     verdict.approved = false;
-    if has_severe_check_finding(verdict, id) {
+    // The finding added here is severe too, so a repeated id adds only one.
+    if !severe.insert(id.to_owned()) {
         return;
     }
     verdict.findings.push(serde_json::json!({
@@ -131,14 +145,13 @@ fn append_unsettled_finding(verdict: &mut Verdict, id: &str, text: &str) {
     }));
 }
 
-fn has_severe_check_finding(verdict: &Verdict, id: &str) -> bool {
-    verdict.findings.iter().any(|finding| {
-        finding["check"] == id
-            && matches!(
-                finding["severity"].as_str(),
-                Some("critical" | "high" | "medium")
-            )
-    })
+/// The checks that already have a blocking finding.
+fn severe_checks(findings: &[serde_json::Value]) -> HashSet<String> {
+    findings
+        .iter()
+        .filter(|finding| crate::lean::progress::blocks(finding))
+        .filter_map(|finding| finding["check"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// One progress line of a reviewer: it started on an obligation (`status`

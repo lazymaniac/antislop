@@ -257,6 +257,9 @@ fn large_pinned_catalog_review_has_room_for_mandatory_coverage() {
         .into_iter()
         .map(|risk| (risk.id, risk.text))
         .collect();
+    assert_large_catalog_verdict_rules(&contract, &selected);
+    assert_large_catalog_settlement(&contract, &selected);
+    assert_goal_and_criteria_without_risks(&contract);
     let checks: serde_json::Map<String, Value> =
         crate::lean::tasks::obligations_for(&contract, &selected)
             .into_iter()
@@ -987,4 +990,144 @@ fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
             "{table} must be cleaned with the conversation"
         );
     }
+}
+
+/// A review verdict that accounts for every obligation with `ok`.
+fn all_ok(obligations: &[(String, String)]) -> crate::lean::tasks::Verdict {
+    crate::lean::tasks::Verdict {
+        resolved: Vec::new(),
+        resolution_evidence: Default::default(),
+        approved: false,
+        findings: Vec::new(),
+        coverage: obligations
+            .iter()
+            .map(|(id, _)| (id.clone(), json!({"status": "ok", "note": "x"})))
+            .collect(),
+    }
+}
+
+fn finding(id: &str, check: &str, severity: &str) -> Value {
+    json!({"id": id, "check": check, "severity": severity, "issue": "x", "where": "x"})
+}
+
+fn review_error(
+    contract: &crate::lean::tasks::TaskContract,
+    selected: &[(String, String)],
+    verdict: crate::lean::tasks::Verdict,
+) -> Option<String> {
+    crate::lean::turn_result::TurnResult::Review {
+        report: "x".into(),
+        verdict,
+    }
+    .validate_task_with_selection(contract, true, Some(selected))
+    .err()
+    .map(|error| error.to_string())
+}
+
+fn assert_large_catalog_verdict_rules(
+    contract: &crate::lean::tasks::TaskContract,
+    selected: &[(String, String)],
+) {
+    let obligations = crate::lean::tasks::obligations_for(contract, selected);
+    let error = |verdict| review_error(contract, selected, verdict).unwrap();
+    let (first, last) = (&selected[0].0, &selected[selected.len() - 1].0);
+
+    // Missing checks are named in obligation order, not in map order.
+    let mut verdict = all_ok(&obligations);
+    verdict.coverage.remove(last);
+    verdict.coverage.remove(first);
+    assert!(error(verdict).ends_with(&format!("missing: {first}, {last}")));
+
+    let mut verdict = all_ok(&obligations);
+    verdict.findings = vec![finding("F1", first, "low"), finding("F1", last, "low")];
+    assert!(error(verdict).contains("findings: duplicate id"));
+
+    for check in [json!("R99999"), json!(7), Value::Null] {
+        let mut verdict = all_ok(&obligations);
+        let mut unknown = finding("F1", first, "low");
+        unknown["check"] = check;
+        verdict.findings = vec![unknown];
+        assert!(error(verdict).contains("is not one of the check ids"));
+    }
+
+    // An issue needs a blocking finding once its check has any finding.
+    let mut verdict = all_ok(&obligations);
+    verdict.coverage[last.as_str()]["status"] = json!("issue");
+    assert_eq!(review_error(contract, selected, verdict.clone()), None);
+    verdict.findings = vec![finding("F1", last, "low")];
+    assert!(error(verdict.clone()).contains(&format!("checks.{last}: issue blocks")));
+    verdict.findings.push(finding("F2", last, "medium"));
+    assert_eq!(review_error(contract, selected, verdict.clone()), None);
+    verdict.approved = true;
+    assert!(error(verdict.clone()).contains("approval contradicts blocking findings"));
+    verdict.findings.clear();
+    assert!(error(verdict.clone()).contains("approval contradicts unsettled checks"));
+    verdict.approved = false;
+    verdict.coverage[last.as_str()]["status"] = json!("ok");
+    verdict.findings = vec![finding("F1", last, "high")];
+    assert!(error(verdict).contains("finding F1 is high but its check is ok"));
+}
+
+fn assert_large_catalog_settlement(
+    contract: &crate::lean::tasks::TaskContract,
+    selected: &[(String, String)],
+) {
+    let obligations = crate::lean::tasks::obligations_for(contract, selected);
+    let mut verdict = all_ok(&obligations);
+    verdict.approved = true;
+    let (skipped, unsettled) = obligations.split_at(2);
+    for (id, _) in skipped {
+        verdict.coverage.remove(id);
+    }
+    for (index, (id, _)) in unsettled.iter().enumerate() {
+        verdict.coverage[id.as_str()]["status"] = json!(["issue", "blocked"][index % 2]);
+        let severity = ["low", "critical", "high", "medium"][index % 4];
+        verdict
+            .findings
+            .push(finding(&format!("F{index}"), id, severity));
+    }
+    let reported = verdict.findings.clone();
+
+    let missing = crate::lean::tasks::settle(&mut verdict, &obligations, false);
+
+    assert_eq!(missing, skipped.iter().collect::<Vec<_>>());
+    assert!(!verdict.approved);
+    assert_eq!(verdict.findings[..reported.len()], reported[..]);
+    let added = &verdict.findings[reported.len()..];
+    assert_eq!(added[0]["where"], "verdict");
+    assert_eq!(added[0]["severity"], "high");
+    // Only the checks whose finding was low get one more, in obligation order.
+    let expected: Vec<_> = unsettled
+        .iter()
+        .step_by(4)
+        .map(|(id, _)| format!("check:{id}"))
+        .collect();
+    let ids: Vec<_> = added[1..]
+        .iter()
+        .map(|finding| finding["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, expected);
+    assert!(
+        added[1..]
+            .iter()
+            .all(|finding| finding["severity"] == "medium")
+    );
+}
+
+/// An empty risk selection still owes the goal and the authored criteria, and
+/// leaves no extra room for discretionary bytes.
+fn assert_goal_and_criteria_without_risks(contract: &crate::lean::tasks::TaskContract) {
+    let obligations = crate::lean::tasks::obligations_for(contract, Vec::<(String, String)>::new());
+    assert!(obligations.len() > 1);
+    assert_eq!(review_error(contract, &[], all_ok(&obligations)), None);
+    for (id, _) in &obligations {
+        let mut verdict = all_ok(&obligations);
+        verdict.coverage.remove(id);
+        let error = review_error(contract, &[], verdict).unwrap();
+        assert!(error.ends_with(&format!("missing: {id}")), "{error}");
+    }
+    let mut verdict = all_ok(&obligations);
+    verdict.coverage["goal"]["note"] = json!("x".repeat(256 * 1024));
+    let error = review_error(contract, &[], verdict).unwrap();
+    assert!(error.contains("exceeds 256 KiB"), "{error}");
 }

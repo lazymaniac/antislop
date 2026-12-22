@@ -2,6 +2,7 @@ use super::tool_results::SubmittedPlan;
 use super::types::{Selection, TurnResult};
 use crate::lean::tasks::{TaskContract, Verdict};
 use crate::{Result, require};
+use std::collections::{HashMap, HashSet};
 
 impl TurnResult {
     /// How the gateway hands a result over: a plain report as its bare
@@ -291,20 +292,14 @@ fn validate_review(
     obligations: &[(String, String)],
 ) -> Result<()> {
     require(!report.trim().is_empty(), "report: required")?;
-    validate_coverage(verdict, obligations)?;
-    validate_findings(verdict, obligations)?;
+    let assigned: HashSet<&str> = obligations.iter().map(|(id, _)| id.as_str()).collect();
+    validate_coverage(verdict, &assigned)?;
+    validate_findings(verdict, &assigned)?;
+    let blocking_by_check = blocking_by_check(&verdict.findings);
     for (id, check) in &verdict.coverage {
         if check["status"] == "issue" {
-            let related: Vec<_> = verdict
-                .findings
-                .iter()
-                .filter(|finding| finding["check"] == *id)
-                .collect();
             require(
-                related.is_empty()
-                    || related
-                        .iter()
-                        .any(|finding| crate::lean::progress::blocks(finding)),
+                blocking_by_check.get(id.as_str()) != Some(&false),
                 &format!(
                     "checks.{id}: issue blocks acceptance, but its findings are all low. Leave a satisfied check ok for optional advice; if a real contract violation blocks acceptance, describe it with its actual severity."
                 ),
@@ -314,6 +309,17 @@ fn validate_review(
     validate_complete_coverage(verdict, obligations)?;
     validate_blocking_checks(verdict)?;
     validate_verdict_consistency(verdict)
+}
+
+/// For each check that has findings, whether any of them blocks.
+fn blocking_by_check(findings: &[serde_json::Value]) -> HashMap<&str, bool> {
+    let mut checks = HashMap::new();
+    for finding in findings {
+        if let Some(check) = finding["check"].as_str() {
+            *checks.entry(check).or_default() |= crate::lean::progress::blocks(finding);
+        }
+    }
+    checks
 }
 
 /// A blocking finding, including one carried from an earlier round, keeps its
@@ -345,36 +351,36 @@ fn validate_blocking_checks(verdict: &Verdict) -> Result<()> {
     Ok(())
 }
 
-fn validate_coverage(verdict: &Verdict, obligations: &[(String, String)]) -> Result<()> {
+fn validate_coverage(verdict: &Verdict, assigned: &HashSet<&str>) -> Result<()> {
     require(
         verdict
             .coverage
             .keys()
-            .all(|id| obligations.iter().any(|(assigned, _)| assigned == id)),
+            .all(|id| assigned.contains(id.as_str())),
         "checks: use only the check ids this prompt lists",
     )
 }
 
-fn validate_findings(verdict: &Verdict, obligations: &[(String, String)]) -> Result<()> {
+fn validate_findings(verdict: &Verdict, assigned: &HashSet<&str>) -> Result<()> {
     let mut ids = std::collections::BTreeSet::new();
     for finding in &verdict.findings {
-        validate_finding(finding, obligations, &mut ids)?;
+        validate_finding(finding, assigned, &mut ids)?;
     }
     Ok(())
 }
 
 fn validate_finding(
     finding: &serde_json::Value,
-    obligations: &[(String, String)],
+    assigned: &HashSet<&str>,
     ids: &mut std::collections::BTreeSet<String>,
 ) -> Result<()> {
     let id = required_finding_id(finding)?;
     validate_finding_fields(finding)?;
     require(ids.insert(id.to_owned()), "findings: duplicate id")?;
     require(
-        obligations
-            .iter()
-            .any(|(check, _)| finding["check"] == *check),
+        finding["check"]
+            .as_str()
+            .is_some_and(|check| assigned.contains(check)),
         &format!(
             "findings.check: {} is not one of the check ids this prompt lists; name the check each finding belongs to",
             finding["check"]

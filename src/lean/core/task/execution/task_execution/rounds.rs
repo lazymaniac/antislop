@@ -179,12 +179,12 @@ impl Execution<'_> {
         selected_risks: &[(String, String)],
     ) -> Result<bool> {
         let obligations = tasks::obligations_for(&self.spec, selected_risks);
-        let incomplete = !tasks::unaccounted(&verdict, &obligations).is_empty();
-        tasks::settle(
+        let incomplete = !tasks::settle(
             &mut verdict,
             &obligations,
             !self.spec.change_kind.has_delivery(),
-        );
+        )
+        .is_empty();
         let report = finished.report.clone();
         self.save_round_verdict(&verdict, finished, selected_risks)?;
         self.sweep_runtime(&report, &verdict, started);
