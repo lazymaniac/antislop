@@ -133,6 +133,30 @@ impl PickerLayout {
     }
 }
 
+impl PickerLayout {
+    /// The cells that draw item rows for a list of `item_count` entries:
+    /// below the title and headers, clipped to the box. `None` when no item
+    /// cell is visible.
+    pub(super) fn item_rows(&self, item_count: usize) -> Option<Rect> {
+        let area = self.box_area;
+        let top = usize::from(area.y) + usize::from(self.show_title) + self.header_rows;
+        let height = item_count
+            .saturating_sub(self.start)
+            .min(self.visible_rows)
+            .min(usize::from(area.bottom()).saturating_sub(top));
+        let width = area.width.saturating_sub(2 * self.horizontal_padding);
+        if height == 0 || width == 0 {
+            return None;
+        }
+        Some(Rect::new(
+            area.x + self.horizontal_padding,
+            u16::try_from(top).ok()?,
+            width,
+            u16::try_from(height).ok()?,
+        ))
+    }
+}
+
 struct Budget {
     status: bool,
     recommendation_rows: usize,

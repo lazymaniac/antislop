@@ -125,6 +125,10 @@ impl App {
         {
             return;
         }
+        // Every outcome below changes the status line or the list.
+        if let Some(picker) = &mut self.picker {
+            picker.invalidate_drawn();
+        }
         let values = match result {
             Ok(Value::Array(values)) => values,
             Ok(_) => {

@@ -16,6 +16,9 @@ impl App {
         if let Some(diff) = &mut self.diff {
             diff.clear_file_picker();
         }
+        if let Some(picker) = &mut self.picker {
+            picker.invalidate_drawn();
+        }
         self.direction_actions = None;
         self.direction_area = Rect::default();
         self.direction_input_area = Rect::default();

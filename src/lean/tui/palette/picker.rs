@@ -1,7 +1,8 @@
-use super::catalog::COMMANDS;
+use super::catalog::{COMMANDS, DrawnItems};
 use super::picker_layout::{HeaderSpec, PickerLayout};
 use super::*;
 use crate::lean::tui::theme::Theme;
+use ratatui::layout::Position;
 
 const SMALL_CHANGE_OPTIONS_SUMMARY: &str =
     "planner alone; options when enabled; static analysis + tests";
@@ -406,6 +407,7 @@ impl Picker {
             confirm_delete: false,
             delete_target: None,
             recommendation: None,
+            drawn: None,
         }
     }
 
@@ -419,10 +421,45 @@ impl Picker {
             .get(self.selected)
             .map(|(_, action)| action.clone());
         self.conversations = items;
+        self.invalidate_drawn();
         let choices = self.items(view);
         self.selected = selected
             .and_then(|selected| choices.iter().position(|(_, action)| *action == selected))
             .unwrap_or_else(|| Self::clamped(self.selected, choices.len()));
+    }
+
+    /// Forget the painted rows; no pointer event hits until the next draw.
+    pub(in crate::lean::tui) fn invalidate_drawn(&mut self) {
+        self.drawn = None;
+    }
+
+    /// Whether the position is inside the box as last drawn.
+    pub(super) fn drawn_box_contains(&self, position: Position) -> bool {
+        self.drawn
+            .as_ref()
+            .is_some_and(|drawn| drawn.area.contains(position))
+    }
+
+    /// The filtered index painted at `position`, or `None` when the position
+    /// is not on an item row or the list no longer matches what was drawn.
+    pub(super) fn drawn_hit(&self, view: &View, position: Position) -> Option<usize> {
+        let drawn = self.drawn.as_ref()?;
+        if !drawn.rows.contains(position)
+            || drawn.query != self.query
+            || drawn.headers != self.header_state()
+        {
+            return None;
+        }
+        let offset = usize::from(position.y - drawn.rows.y);
+        let index = drawn.start + offset;
+        let items = self.items(view);
+        (items.len() == drawn.count
+            && drawn.actions.get(offset) == items.get(index).map(|(_, action)| action))
+        .then_some(index)
+    }
+
+    fn header_state(&self) -> (bool, bool) {
+        (self.status.is_some(), self.recommendation.is_some())
     }
 
     /// Clamp a selection into `count` entries: zero when empty, otherwise
@@ -553,6 +590,7 @@ impl Picker {
         show_cursor: bool,
         theme: &Theme,
     ) {
+        self.invalidate_drawn();
         let items = if matches!(self.kind, Kind::Agents | Kind::Recipients) {
             let canonical = self.unfiltered_items(view, "·");
             let themed = self.unfiltered_items(view, theme.glyphs().dot);
@@ -596,6 +634,20 @@ impl Picker {
             theme.chrome(picker_title(self.kind, layout.width))
         };
         draw_picker(frame, layout, lines, &title, theme);
+        self.drawn = layout.item_rows(items.len()).map(|rows| DrawnItems {
+            area: layout.box_area,
+            rows,
+            start: layout.start,
+            count: items.len(),
+            query: self.query.clone(),
+            headers: self.header_state(),
+            actions: items
+                .iter()
+                .skip(layout.start)
+                .take(usize::from(rows.height))
+                .map(|(_, action)| action.clone())
+                .collect(),
+        });
         if show_cursor {
             self.place_cursor(frame, layout);
         }

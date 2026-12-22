@@ -1,7 +1,7 @@
 use super::super::{App, Focus};
 use super::{Action, Command, Help, Kind, Picker};
 use crate::lean::tui::{InputBuffer, NavigationFocus};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use unicode_segmentation::UnicodeSegmentation;
 
 impl App {
@@ -99,11 +99,41 @@ impl App {
             KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 picker.query.push(ch);
                 picker.selected = 0;
+                picker.invalidate_drawn();
             }
             KeyCode::Enter => return self.pick_selected(),
             _ => {}
         }
         true
+    }
+
+    /// The wheel moves the selection and a left press on a painted item picks
+    /// it, both against the last drawn frame. Everything else is consumed.
+    pub(in crate::lean::tui) fn picker_mouse(&mut self, mouse: MouseEvent) {
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        if picker.kind == Kind::Conversations && picker.confirm_delete {
+            return;
+        }
+        let position = (mouse.column, mouse.row).into();
+        match mouse.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if picker.drawn_box_contains(position) =>
+            {
+                let down = mouse.kind == MouseEventKind::ScrollDown;
+                picker.move_selection(&self.view, down, 1);
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(index) = picker.drawn_hit(&self.view, position) {
+                    picker.selected = index;
+                    self.picker_release_pending = true;
+                    // No picker list offers Quit, so the loop always goes on.
+                    self.pick_selected();
+                }
+            }
+            _ => {}
+        }
     }
 
     fn delete_selected_conversation(&mut self) -> bool {
@@ -147,6 +177,7 @@ impl App {
         }
         if let Some(picker) = &mut self.picker {
             picker.status = Some("Deleting session...".into());
+            picker.invalidate_drawn();
             picker.confirm_delete = false;
             picker.delete_target = Some(selected.clone());
         }
@@ -190,6 +221,7 @@ impl App {
             picker.confirm_delete = false;
             picker.delete_target = None;
             picker.status = result.as_ref().err().cloned();
+            picker.invalidate_drawn();
         }
         match result {
             Ok(_) => {
@@ -250,6 +282,7 @@ impl App {
             .map_or(0, |(index, _)| index);
         picker.query.truncate(end);
         picker.selected = 0;
+        picker.invalidate_drawn();
     }
 
     fn pick_selected(&mut self) -> bool {

@@ -144,6 +144,7 @@ impl App {
                 if let Some(picker) = &mut self.picker {
                     picker.query.push_str(&sanitize_single_line_paste(text));
                     picker.selected = 0;
+                    picker.invalidate_drawn();
                 }
             }
             InputOwner::Editor => {
