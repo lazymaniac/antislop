@@ -18,3 +18,4 @@ CREATE TABLE IF NOT EXISTS turn_review_risk_bindings(
     task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     generation INTEGER NOT NULL CHECK (generation >= 0),
     format TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_turn_review_risk_bindings_task_generation ON turn_review_risk_bindings(task_id, generation);

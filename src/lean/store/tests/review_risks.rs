@@ -36,6 +36,155 @@ fn generation_of(store: &Store, task: &str) -> i64 {
         .unwrap()
 }
 
+fn index_exists(store: &Store, name: &str) -> bool {
+    store
+        .db()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?1)",
+            [name],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn marked_by_turn_plan_uses_index(store: &Store, task: &str, generation: i64) {
+    // The exact predicate used by marked_by_turn_tx in review_risks.rs.
+    let db = store.db();
+    let mut stmt = db
+        .prepare("EXPLAIN QUERY PLAN SELECT EXISTS(SELECT 1 FROM turn_review_risk_bindings WHERE task_id=?1 AND generation=?2)")
+        .unwrap();
+    let details = stmt
+        .query_map(params![task, generation], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+        .join("; ");
+    assert!(
+        details.contains("idx_turn_review_risk_bindings_task_generation"),
+        "marked_by_turn predicate must use the task_id,generation index, plan: {details}"
+    );
+}
+
+#[test]
+fn turn_review_risk_bindings_index_is_created_on_fresh_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.db");
+    let store = Store::open(&path).unwrap();
+    assert!(index_exists(
+        &store,
+        "idx_turn_review_risk_bindings_task_generation"
+    ));
+    let sql: String = store
+        .db()
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type='index' AND name='idx_turn_review_risk_bindings_task_generation'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        sql.contains("turn_review_risk_bindings(task_id, generation)")
+            || sql.contains("turn_review_risk_bindings(task_id,generation)"),
+        "index must be on (task_id, generation) in that order: {sql}"
+    );
+    // Idempotent: reopening a fresh database must not fail on the index.
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert!(index_exists(
+        &store,
+        "idx_turn_review_risk_bindings_task_generation"
+    ));
+}
+
+#[test]
+fn turn_review_risk_bindings_index_migrates_pre_index_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.db");
+    let store = Store::open(&path).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let task = make_task(&store, &conversation, "indexed-task");
+    let first = vec![sel("R1", "first text"), sel("R2", "second text")];
+    assert_eq!(
+        store
+            .get_or_pin_review_risks(&task.id, 0, 0, &first)
+            .unwrap(),
+        first
+    );
+    let turn = store
+        .start_review_turn_marked(
+            &conversation,
+            &task.id,
+            "fixture",
+            0,
+            Some(&task.plan_id),
+            0,
+        )
+        .unwrap();
+    // Snapshot rows that must survive the index-only migration unchanged.
+    let snapshot = |store: &Store| -> Vec<(String, String, i64, String)> {
+        store
+            .db()
+            .prepare("SELECT turn_id, task_id, generation, format FROM turn_review_risk_bindings ORDER BY turn_id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    let before = snapshot(&store);
+    assert_eq!(before.len(), 1);
+    assert!(index_exists(
+        &store,
+        "idx_turn_review_risk_bindings_task_generation"
+    ));
+    // Model the prior schema: remove only the new index, keep all rows.
+    store
+        .db()
+        .execute(
+            "DROP INDEX idx_turn_review_risk_bindings_task_generation",
+            [],
+        )
+        .unwrap();
+    assert!(!index_exists(
+        &store,
+        "idx_turn_review_risk_bindings_task_generation"
+    ));
+    assert_eq!(snapshot(&store), before);
+    drop(store);
+    // Reopening through Store::open recreates the index additively.
+    let store = Store::open(&path).unwrap();
+    assert!(index_exists(
+        &store,
+        "idx_turn_review_risk_bindings_task_generation"
+    ));
+    assert_eq!(snapshot(&store), before);
+    assert_eq!(
+        store.review_risk_binding(&task.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(first.clone())
+    );
+    assert_eq!(
+        store.review_risk_binding_for_turn(&turn.id).unwrap(),
+        ReviewRiskBinding::Pinned(first.clone())
+    );
+    // A different subsequent candidate still returns the first selection.
+    assert_eq!(
+        store
+            .get_or_pin_review_risks(&task.id, 0, 0, &[sel("R9", "changed text")])
+            .unwrap(),
+        first
+    );
+    marked_by_turn_plan_uses_index(&store, &task.id, 0);
+    // A second reopen is also idempotent.
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert!(index_exists(
+        &store,
+        "idx_turn_review_risk_bindings_task_generation"
+    ));
+    assert_eq!(snapshot(&store), before);
+    marked_by_turn_plan_uses_index(&store, &task.id, 0);
+}
+
 fn marker_count(store: &Store, task: &str, generation: i64) -> i64 {
     store
         .db()
