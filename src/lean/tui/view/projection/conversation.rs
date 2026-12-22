@@ -56,6 +56,22 @@ pub(super) fn on_interview_question(
     }
 }
 
+pub(super) fn on_interview_reframing(
+    view: &mut View,
+    _event: &Value,
+    payload: &Value,
+    _key: String,
+    _turn: &str,
+) {
+    if let Some(text) = reframing_text(payload) {
+        view.system_card(
+            REFRAMING_HEADING,
+            text,
+            crate::lean::tui::theme::Tone::Active,
+        );
+    }
+}
+
 pub(super) fn on_session_started(
     view: &mut View,
     event: &Value,

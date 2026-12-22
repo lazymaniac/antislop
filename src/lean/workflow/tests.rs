@@ -985,6 +985,47 @@ fn interview_reframing_on_an_existing_database_keeps_exact_fields_and_the_origin
         "sketch.png"
     );
     assert_eq!(&reframings(&store, &conversation)[0].payload, payload);
+
+    // Later phases and answers leave the one record pageable and shown once.
+    store
+        .add_message(&conversation, "user", "Interview answer: yes")
+        .unwrap();
+    store
+        .append_event(
+            &conversation,
+            None,
+            None,
+            "workflow",
+            &serde_json::json!({"phase":"planning","summary":""}),
+        )
+        .unwrap();
+    let (mut view, mut after, mut found) = (crate::lean::tui::view::View::default(), 0, 0);
+    loop {
+        let page = store.history_page(&conversation, after, 1).unwrap();
+        for event in &page.events {
+            found += usize::from(event.kind == "interview_reframing");
+            view.apply(&serde_json::to_value(event).unwrap());
+        }
+        after = page.next_after.unwrap_or(after);
+        if !page.has_more {
+            break;
+        }
+    }
+    assert_eq!(found, 1);
+    let shown: Vec<_> = view
+        .cards
+        .iter()
+        .filter_map(|card| match card {
+            crate::lean::tui::view::TranscriptCard::System { title, text, .. }
+                if title == "Interview reframing" =>
+            {
+                Some(text)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].ends_with(&format!("Reframed request\n{long}")));
 }
 
 #[test]

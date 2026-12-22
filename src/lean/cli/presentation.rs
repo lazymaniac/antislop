@@ -1,4 +1,4 @@
-use super::super::tui::view::clean;
+use super::super::tui::view::{REFRAMING_HEADING, clean, reframing_text};
 use serde_json::Value;
 use std::io::Write;
 
@@ -47,6 +47,9 @@ pub fn describe(event: &Value) -> Option<String> {
             value(payload, "role").split(':').next().unwrap_or_default(),
             value(payload, "provider")
         )),
+        "interview_reframing" => {
+            reframing_text(payload).map(|text| format!("\n{REFRAMING_HEADING}\n{text}\n"))
+        }
         "plan_proposed" => Some(describe_plan(payload)),
         "audit" => Some(review_lines("audit", payload).join("\n")),
         "task" => Some(describe_task(payload)),
@@ -335,6 +338,26 @@ mod tests {
         let plan = describe(&json!({"kind":"plan_proposed","payload":{"tasks":[{"id":"R1","title":"Split","kind":"implementation","change_kind":"code"}],"review":null,"automatic":false}})).unwrap();
         assert!(plan.contains("[R1] Split (implementation, modifies files)"));
         assert!(plan.ends_with("Plan received."));
+    }
+
+    #[test]
+    fn interview_reframing_prints_the_heading_and_every_field_in_order() {
+        let long = format!("Rewrite 👩‍💻 e\u{301} {}end", "work ".repeat(20_000));
+        let event = json!({"kind":"interview_reframing","payload":{
+            "expert_contrast":"contrast","rawest_material":"material",
+            "methods_and_tools":"methods","independent_evidence":"evidence",
+            "reframed_request":long,"source_text":"original"
+        }});
+        assert_eq!(
+            describe(&event).unwrap(),
+            format!(
+                "\nInterview reframing\nExpert contrast\ncontrast\n\nPrimary material\nmaterial\n\nMethods and tools\nmethods\n\nIndependent evidence\nevidence\n\nReframed request\n{long}\n"
+            )
+        );
+        assert_eq!(
+            describe(&json!({"kind":"interview_reframing","payload":{}})),
+            None
+        );
     }
 
     #[test]

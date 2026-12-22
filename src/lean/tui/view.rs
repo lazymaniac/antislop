@@ -27,6 +27,7 @@ pub(super) use presentation::{
     COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
     planning_specialist,
 };
+pub(in crate::lean) use presentation::{REFRAMING_HEADING, reframing_text};
 pub use presentation::{
     agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,
     session_action_words, status_label, target_name, truncate, wrap,
@@ -741,6 +742,62 @@ mod tests {
             json!({"role":"orchestrator"}),
         ));
         assert_eq!(view.agents[ORCHESTRATOR].branch, None);
+    }
+
+    #[test]
+    fn interview_reframing_is_one_card_between_the_request_and_the_question() {
+        let request = event(
+            1,
+            None,
+            "message",
+            json!({"author":"user","text":"original request","seq":1}),
+        );
+        let reframing = event(
+            2,
+            Some("t"),
+            "interview_reframing",
+            json!({
+                "expert_contrast":"contrast","rawest_material":"material",
+                "methods_and_tools":"methods","independent_evidence":"evidence",
+                "reframed_request":"rewrite","source_text":"original request"
+            }),
+        );
+        let question = event(
+            3,
+            Some("t"),
+            "message",
+            json!({"author":"orchestrator","text":"normal question"}),
+        );
+        let mut view = View::default();
+        for event in [&request, &reframing, &question] {
+            view.apply(event);
+        }
+        let cards: Vec<_> = view
+            .cards
+            .iter()
+            .map(|card| match card {
+                TranscriptCard::Message(message) => (message.sender.clone(), message.text.clone()),
+                TranscriptCard::System { title, text, .. } => (title.clone(), text.clone()),
+                other => panic!("unexpected card {other:?}"),
+            })
+            .collect();
+        assert_eq!(cards.len(), 3, "{cards:?}");
+        assert_eq!(cards[0].1, "original request");
+        assert_eq!(
+            cards[1],
+            (
+                "Interview reframing".to_owned(),
+                "Expert contrast\ncontrast\n\nPrimary material\nmaterial\n\nMethods and tools\nmethods\n\nIndependent evidence\nevidence\n\nReframed request\nrewrite".to_owned()
+            )
+        );
+        assert_eq!(cards[2].1, "normal question");
+        assert!(!view.user_decision);
+        assert!(view.interview_question.is_none() && view.scope_confirmation_summary.is_none());
+
+        let mut older = View::default();
+        older.apply(&request);
+        older.apply(&question);
+        assert_eq!(older.cards.len(), 2);
     }
 
     #[test]

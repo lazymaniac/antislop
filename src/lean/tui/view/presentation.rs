@@ -223,3 +223,21 @@ pub fn draw_min_term_guard(frame: &mut ratatui::Frame, area: Rect) -> bool {
         false
     }
 }
+
+pub(in crate::lean) const REFRAMING_HEADING: &str = "Interview reframing";
+
+/// Readable body of an `interview_reframing` event, shared by the transcript
+/// card and the CLI. A payload missing any of the five fields has none.
+pub(in crate::lean) fn reframing_text(payload: &serde_json::Value) -> Option<String> {
+    let sections = [
+        ("Expert contrast", "expert_contrast"),
+        ("Primary material", "rawest_material"),
+        ("Methods and tools", "methods_and_tools"),
+        ("Independent evidence", "independent_evidence"),
+        ("Reframed request", "reframed_request"),
+    ]
+    .iter()
+    .map(|(label, field)| Some(format!("{label}\n{}", payload[*field].as_str()?)))
+    .collect::<Option<Vec<_>>>()?;
+    Some(sections.join("\n\n"))
+}
