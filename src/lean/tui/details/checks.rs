@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 
 /// One check of a reviewer as the Checks tab shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +21,23 @@ pub fn check_rows(stored: &Value) -> Vec<CheckRow> {
     };
     let live = stored["checks"].as_array().filter(|rows| !rows.is_empty());
     let verdict = !stored["verdict"].is_null();
+    // Index the live rows once by check id, keeping the first row for a
+    // duplicate id, so each obligation below is an O(1) lookup instead of
+    // rescanning the whole live list. A verdict supersedes live rows, so
+    // no index is built then.
+    let live_index: Option<HashMap<&str, &Value>> = if verdict {
+        None
+    } else {
+        live.map(|rows| {
+            let mut index = HashMap::with_capacity(rows.len());
+            for row in rows {
+                if let Some(id) = row["id"].as_str() {
+                    index.entry(id).or_insert(row);
+                }
+            }
+            index
+        })
+    };
     let goal = super::super::view::task_goal(
         crate::lean::tasks::work_kind_name(spec.kind),
         &spec.title,
@@ -64,7 +82,7 @@ pub fn check_rows(stored: &Value) -> Vec<CheckRow> {
             } else {
                 text
             };
-            make_check_row(id, text, stored, live, verdict)
+            make_check_row(id, text, stored, live_index.as_ref(), verdict)
         })
         .collect()
 }
@@ -73,7 +91,7 @@ fn make_check_row(
     id: String,
     text: String,
     stored: &Value,
-    live: Option<&Vec<Value>>,
+    live: Option<&HashMap<&str, &Value>>,
     verdict: bool,
 ) -> CheckRow {
     let (state, status, note) = check_state(&id, stored, live, verdict);
@@ -98,14 +116,14 @@ fn make_check_row(
 fn check_state(
     id: &str,
     stored: &Value,
-    live: Option<&Vec<Value>>,
+    live: Option<&HashMap<&str, &Value>>,
     verdict: bool,
 ) -> (&'static str, Option<String>, Option<String>) {
-    if let Some(rows) = live.filter(|_| !verdict) {
-        return rows
-            .iter()
-            .find(|row| row["id"] == id)
-            .map_or(("pending", None, None), live_check_state);
+    if let Some(index) = live.filter(|_| !verdict) {
+        return match index.get(id) {
+            Some(row) => live_check_state(row),
+            None => ("pending", None, None),
+        };
     }
     let entry = &stored["verdict"]["coverage"][id];
     match entry["status"].as_str() {
