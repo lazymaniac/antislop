@@ -752,15 +752,14 @@ impl FieldIndex {
         self.exact.get(path).copied()
     }
 
-    /// First field at or under `path` for entry paths, else first field in
-    /// the section; mirrors the previous per-issue proxy scan.
+    /// First field at or under `path`, else the first surviving field in the
+    /// same section: a missing entry has no prefix of its own, yet its
+    /// diagnostic still needs a visible field to mark.
     fn proxy(&self, path: &[String]) -> Option<usize> {
-        if path.len() > 1 {
-            self.prefix.get(path).copied()
-        } else {
-            path.first()
-                .and_then(|section| self.prefix.get(std::slice::from_ref(section)).copied())
-        }
+        self.prefix
+            .get(path)
+            .or_else(|| self.prefix.get(path.get(..1)?))
+            .copied()
     }
 }
 
