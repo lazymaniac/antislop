@@ -1122,6 +1122,98 @@ fn worktree_cleanup_defers_while_a_native_session_is_in_use() {
     );
 }
 
+#[test]
+fn polled_idle_session_survives_reap_but_detached_idle_session_is_collected() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let spec = agent::Spec {
+        provider: crate::config::ProviderKind::Opencode,
+        binary: opencode(dir.path()),
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: dir.path().into(),
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(&core, "polled", "orchestrator", &spec, "")
+        .unwrap();
+    let screen = core
+        .terminal_open("polled", "orchestrator", 80, 24, false)
+        .unwrap();
+    let age_touched = |session: &Session| {
+        *session.touched.lock().unwrap() = Instant::now()
+            .checked_sub(IDLE + Duration::from_secs(1))
+            .expect("simulated idle session");
+    };
+    let assert_fresh = |session: &Session| {
+        assert!(
+            session.touched.lock().unwrap().elapsed() < IDLE,
+            "real terminal activity refreshed the idle clock"
+        );
+    };
+    // A real poll, changed or not, refreshes the session's idle clock.
+    age_touched(&session);
+    core.terminal_read("polled", "orchestrator", &screen.handle, screen.revision)
+        .unwrap();
+    assert_fresh(&session);
+    // Accepted and deduplicated input do the same.
+    age_touched(&session);
+    core.terminal_input(
+        "polled",
+        "orchestrator",
+        &screen.handle,
+        1,
+        crate::lean::terminal::Input::Scroll { lines: 0 },
+    )
+    .unwrap();
+    assert_fresh(&session);
+    age_touched(&session);
+    core.terminal_input(
+        "polled",
+        "orchestrator",
+        &screen.handle,
+        1,
+        crate::lean::terminal::Input::Scroll { lines: 0 },
+    )
+    .unwrap();
+    assert_fresh(&session);
+    // The handle is still fresh from that input, so an aged session clock
+    // alone must not collect an attached, polled CLI.
+    age_touched(&session);
+    drop(session);
+    core.native.reap_idle().unwrap();
+    assert!(
+        core.native.get("polled", "orchestrator").unwrap().is_some(),
+        "an attached handle keeps an idle CLI through reap_idle"
+    );
+    // Detach, then age the clock: the abandoned session is collected, and a
+    // later read keeps the existing missing-session failure.
+    let session = core
+        .native
+        .get("polled", "orchestrator")
+        .unwrap()
+        .expect("attached session survived the reap");
+    core.terminal_detach("polled", "orchestrator", &screen.handle)
+        .unwrap();
+    age_touched(&session);
+    drop(session);
+    core.native.reap_idle().unwrap();
+    assert!(
+        core.native.get("polled", "orchestrator").unwrap().is_none(),
+        "a detached idle session remains eligible for collection"
+    );
+    assert!(
+        core.terminal_read("polled", "orchestrator", &screen.handle, screen.revision)
+            .unwrap_err()
+            .to_string()
+            .contains("native session ended")
+    );
+}
+
 /// The screen a real CLI showed (see `tests/fixtures/approvals`), without the
 /// fixture's header line.
 fn dialog_text(fixture: &str) -> String {

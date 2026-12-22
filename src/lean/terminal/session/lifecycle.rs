@@ -36,6 +36,9 @@ impl Session {
             .get_mut(handle)
             .ok_or_else(|| invalid("unknown or detached terminal handle"))?;
         if sequence <= last.sequence {
+            // A deduplicated retry is still activity from this view: keep
+            // its handle alive the same way an accepted input does.
+            last.seen = std::time::Instant::now();
             return Ok(());
         }
         require(
@@ -312,6 +315,169 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    /// A CLI that stays alive and silent, so a snapshot's revision stays put.
+    fn idle_session() -> (tempfile::TempDir, Arc<Core>, Session) {
+        let directory = tempfile::tempdir().unwrap();
+        let config =
+            crate::config::Config::from_toml(include_str!("../../../../examples/antislop.toml"))
+                .unwrap();
+        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let mut command = CommandBuilder::new("python3");
+        command.args(["-c", "import time; time.sleep(60)"]);
+        let session = Session::spawn(command, core.weak.get().unwrap(), "python3", 80, 24).unwrap();
+        (directory, core, session)
+    }
+
+    fn aged_seen() -> Instant {
+        Instant::now()
+            .checked_sub(Duration::from_secs(31))
+            .expect("simulated stale handle")
+    }
+
+    fn insert_handle(session: &mut Session, handle: &str, seen: Instant) {
+        session.handles.insert(
+            handle.into(),
+            Handle {
+                scroll: 0,
+                sequence: 0,
+                seen,
+            },
+        );
+    }
+
+    fn age_handle(session: &mut Session, handle: &str) {
+        session.handles.get_mut(handle).unwrap().seen = aged_seen();
+    }
+
+    #[test]
+    fn unchanged_poll_refreshes_an_aged_handle_and_keeps_it_attached() {
+        let (_directory, _core, mut session) = idle_session();
+        let handle = "unchanged-poll";
+        insert_handle(&mut session, handle, aged_seen());
+        let first = session
+            .snapshot(handle, None, crate::config::ProviderKind::Claude)
+            .unwrap()
+            .expect("initial snapshot");
+        age_handle(&mut session, handle);
+        assert!(
+            session
+                .snapshot(
+                    handle,
+                    Some(first.revision),
+                    crate::config::ProviderKind::Claude
+                )
+                .unwrap()
+                .is_none(),
+            "an unchanged revision is not re-sent"
+        );
+        assert!(
+            session.attached(),
+            "the unchanged poll refreshed seen past the TTL boundary"
+        );
+        assert!(
+            session
+                .snapshot(
+                    handle,
+                    Some(first.revision),
+                    crate::config::ProviderKind::Claude
+                )
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn stale_handle_expires_and_cannot_accept_input() {
+        let (_directory, _core, mut session) = idle_session();
+        let handle = "stale";
+        insert_handle(&mut session, handle, aged_seen());
+        assert!(
+            !session.attached(),
+            "an unpolled handle past its TTL expires"
+        );
+        assert!(
+            session
+                .snapshot(handle, None, crate::config::ProviderKind::Claude)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown or detached terminal handle")
+        );
+        assert!(
+            session
+                .input(handle, 1, Input::Scroll { lines: 0 })
+                .unwrap_err()
+                .to_string()
+                .contains("unknown or detached terminal handle")
+        );
+    }
+
+    #[test]
+    fn detached_handle_cannot_accept_input() {
+        let (_directory, _core, mut session) = idle_session();
+        let handle = "detached";
+        insert_handle(&mut session, handle, Instant::now());
+        session.handles.remove(handle);
+        assert!(!session.attached());
+        assert!(
+            session
+                .input(handle, 1, Input::Scroll { lines: 0 })
+                .unwrap_err()
+                .to_string()
+                .contains("unknown or detached terminal handle")
+        );
+        assert!(
+            session
+                .snapshot(handle, None, crate::config::ProviderKind::Claude)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn deduplicated_input_refreshes_seen_but_a_gap_does_not() {
+        let (_directory, _core, mut session) = idle_session();
+        let handle = "dedup";
+        insert_handle(&mut session, handle, aged_seen());
+        // A retry of the already-accepted sequence is activity, not a new
+        // command: it must keep the handle alive without re-applying it.
+        session
+            .input(handle, 0, Input::Scroll { lines: 0 })
+            .unwrap();
+        assert!(session.attached(), "deduplicated input refreshed seen");
+        session
+            .input(handle, 1, Input::Scroll { lines: 0 })
+            .unwrap();
+        age_handle(&mut session, handle);
+        session
+            .input(handle, 1, Input::Scroll { lines: 0 })
+            .unwrap();
+        assert!(session.attached(), "a repeated sequence refreshed seen");
+        // A sequence gap is rejected and does not keep the handle alive.
+        age_handle(&mut session, handle);
+        assert!(
+            session
+                .input(handle, 3, Input::Scroll { lines: 0 })
+                .unwrap_err()
+                .to_string()
+                .contains("terminal input sequence has a gap")
+        );
+        assert!(
+            !session.attached(),
+            "a rejected gap left the aged handle stale"
+        );
+    }
+
+    #[test]
+    fn accepted_input_refreshes_an_aged_handle() {
+        let (_directory, _core, mut session) = idle_session();
+        let handle = "accepted-input";
+        insert_handle(&mut session, handle, aged_seen());
+        session
+            .input(handle, 1, Input::Scroll { lines: 0 })
+            .unwrap();
+        assert!(session.attached());
+    }
 
     #[test]
     fn key_input_reaches_the_cli_pty_as_encoded_bytes() {
