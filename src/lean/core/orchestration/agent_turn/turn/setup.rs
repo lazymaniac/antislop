@@ -66,10 +66,11 @@ fn register_turn(core: &Core, start: &TurnStart<'_>) -> Result<store::Turn> {
         .task_by_id(task_id)?
         .ok_or_else(|| Error::Invalid(format!("task {task_id} no longer exists")))?;
     let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
-    let candidate: Vec<_> = crate::lean::risks::effective_for_task(&core.config_snapshot(), &spec)
-        .into_iter()
-        .map(|(id, text)| store::ReviewRiskSelection::new(id, text))
-        .collect();
+    let candidate: Vec<_> =
+        crate::lean::risks::try_effective_for_task(&core.config_snapshot(), &spec)?
+            .into_iter()
+            .map(|(id, text)| store::ReviewRiskSelection::new(id, text))
+            .collect();
     core.store.start_review_turn(
         start.conversation,
         task_id,

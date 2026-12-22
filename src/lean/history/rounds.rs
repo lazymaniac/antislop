@@ -149,7 +149,7 @@ impl Store {
                 if self.task_by_id(task)?.is_some_and(|current| {
                     current.round == round && current.input_generation == generation
                 }) {
-                    return Ok(crate::lean::risks::effective_for_task(config, &contract));
+                    return crate::lean::risks::try_effective_for_task(config, &contract);
                 }
                 Ok(crate::lean::risks::default_for_task(&contract))
             })?;

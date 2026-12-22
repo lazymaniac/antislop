@@ -501,6 +501,171 @@ fn task_review_risk_pin_is_immutable_and_generation_scoped() {
 }
 
 #[test]
+fn new_review_risk_candidates_are_validated_before_pinning() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let task = make_task(&store, &conversation, "candidate-limits");
+
+    let invalid = vec![
+        sel("goal", "text"),
+        sel("C1", "text"),
+        sel("r1", "text"),
+        sel("R", "text"),
+        sel("R1", " "),
+        sel("R1", "bad\ntext"),
+        ReviewRiskSelection::new(format!("R{}", "1".repeat(16)), "text"),
+        sel("R1", &"x".repeat(528)),
+    ];
+    for candidate in invalid {
+        let error = store
+            .get_or_pin_review_risks(&task.id, 0, 0, &[candidate])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("review risk selection"), "{error}");
+        assert_eq!(marker_count(&store, &task.id, 0), 0, "{error}");
+    }
+    let duplicate = vec![sel("R1", "one"), sel("R1", "two")];
+    assert!(
+        store
+            .get_or_pin_review_risks(&task.id, 0, 0, &duplicate)
+            .unwrap_err()
+            .to_string()
+            .contains("repeats id"),
+    );
+    assert_eq!(marker_count(&store, &task.id, 0), 0);
+
+    let aggregate = (0..2200)
+        .map(|index| ReviewRiskSelection::new(format!("R{:015}", 900000 + index), "x".repeat(527)))
+        .collect::<Vec<_>>();
+    let error = store
+        .get_or_pin_review_risks(&task.id, 0, 0, &aggregate)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("1 MiB"), "{error}");
+    assert_eq!(marker_count(&store, &task.id, 0), 0);
+
+    let first = vec![sel("R1", "first")];
+    store
+        .get_or_pin_review_risks(&task.id, 0, 0, &first)
+        .unwrap();
+    let error = store
+        .get_or_pin_review_risks(&task.id, 0, 0, &[sel("goal", "invalid")])
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("reserved"), "{error}");
+    assert_eq!(
+        store.review_risk_binding(&task.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(first)
+    );
+}
+
+#[test]
+fn historical_oversized_pins_are_read_and_carried_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.db");
+    let store = Store::open(&path).unwrap();
+    let conversation = store.create_conversation("project").unwrap().id;
+    let source = make_task(&store, &conversation, "historical-source");
+    let destination = make_task(&store, &conversation, "historical-destination");
+    let mut historical = vec![ReviewRiskSelection::new(
+        format!("R{}", "9".repeat(20)),
+        "h".repeat(600),
+    )];
+    historical.extend(
+        (0..2200).map(|index| ReviewRiskSelection::new(format!("R{:015}", index), "h".repeat(527))),
+    );
+    let raw = format!("  {}  ", serde_json::to_string(&historical).unwrap());
+    store
+        .db()
+        .execute(
+            "INSERT INTO task_review_risk_bindings(task_id,generation,format) VALUES(?1,0,'v1')",
+            [&source.id],
+        )
+        .unwrap();
+    store
+        .db()
+        .execute(
+            "INSERT INTO task_review_risks(task_id,generation,risks) VALUES(?1,0,?2)",
+            params![source.id, raw.clone()],
+        )
+        .unwrap();
+    assert_eq!(
+        store.review_risk_binding(&source.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(historical.clone())
+    );
+    let contract: crate::lean::tasks::TaskContract =
+        serde_json::from_value(source.spec.clone()).unwrap();
+    let projection = store
+        .obligation_projection(&source.id, 0, &contract)
+        .unwrap();
+    let projection = projection.as_array().unwrap();
+    assert_eq!(projection.len(), historical.len() + 2);
+    assert_eq!(projection[2]["id"], historical[0].id);
+    assert_eq!(projection[2]["text"], historical[0].text);
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.review_risk_binding(&source.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(historical.clone())
+    );
+    {
+        let mut db = store.db();
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        assert_eq!(
+            super::super::review_risks::carry_review_risk_tx(
+                &tx,
+                &destination.id,
+                &source.id,
+                true,
+                None,
+            )
+            .unwrap(),
+            Some(0)
+        );
+        tx.commit().unwrap();
+    }
+    assert_eq!(
+        store.review_risk_binding(&destination.id, 0).unwrap(),
+        ReviewRiskBinding::Pinned(historical.clone())
+    );
+    let carried_raw: String = store
+        .db()
+        .query_row(
+            "SELECT risks FROM task_review_risks WHERE task_id=?1 AND generation=0",
+            [&destination.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(carried_raw, raw);
+
+    for malformed in [
+        json!([{"id":"goal", "text":"x"}]).to_string(),
+        json!([{"id":"C1", "text":"x"}]).to_string(),
+        json!([{"id":"r1", "text":"x"}]).to_string(),
+        json!([{"id":"R1", "text":" "}]).to_string(),
+        json!([{"id":"R1", "text":"bad\ntext"}]).to_string(),
+        json!([{"id":"R1", "text":"x"}, {"id":"R1", "text":"y"}]).to_string(),
+        "[{\"id\":\"R1\",\"id\":\"R2\",\"text\":\"x\"}]".into(),
+    ] {
+        store
+            .db()
+            .execute(
+                "UPDATE task_review_risks SET risks=?2 WHERE task_id=?1 AND generation=0",
+                params![source.id, malformed],
+            )
+            .unwrap();
+        assert!(
+            store.review_risk_binding(&source.id, 0).is_err(),
+            "malformed historical data must not fall back: {malformed}"
+        );
+    }
+}
+
+#[test]
 fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.db");

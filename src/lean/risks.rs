@@ -13,14 +13,22 @@ use crate::lean::tasks::TaskContract;
 const LIGHT_CODE_QUALITY_RISKS: &[&str] = &["R181", "R183", "R184", "R186"];
 
 fn render(check: &RiskCheck) -> (String, String) {
-    (
-        check.id.clone(),
-        format!(
-            crate::lean::prompts::template!(RISK_CHECK),
-            problem = check.problem,
-            detect = check.detect
-        ),
+    crate::config::review_risks::render_check(check)
+}
+
+fn checked(pairs: Vec<(String, String)>, kind: WorkKind) -> crate::Result<Vec<(String, String)>> {
+    crate::config::review_risks::validate_admission(
+        pairs
+            .iter()
+            .map(|(id, text)| (id.as_str(), text.as_str())),
     )
+    .map_err(|error| {
+        crate::Error::Invalid(format!(
+            "invalid effective review risk selection for {}: {error}; repair the effective catalog or shorten its entries",
+            crate::lean::tasks::work_kind_name(kind)
+        ))
+    })?;
+    Ok(pairs)
 }
 
 fn is_light_code_quality(task: &TaskContract) -> bool {
@@ -48,6 +56,25 @@ pub fn effective_for_kind(config: &Config, kind: WorkKind) -> Vec<(String, Strin
         .collect()
 }
 
+/// Fallible production counterpart to `effective_for_kind`. Configuration
+/// loading validates this same selection; this check also protects callers
+/// that construct a Config value directly or use an older snapshot.
+pub fn try_effective_for_kind(
+    config: &Config,
+    kind: WorkKind,
+) -> crate::Result<Vec<(String, String)>> {
+    let checks = crate::config::effective_review_risks(config, kind);
+    for check in &checks {
+        crate::config::review_risks::validate_check_admission(check).map_err(|error| {
+            crate::Error::Invalid(format!(
+                "invalid effective review risk catalog for {}: {error}; repair the entry",
+                crate::lean::tasks::work_kind_name(kind)
+            ))
+        })?;
+    }
+    checked(checks.iter().map(render).collect(), kind)
+}
+
 /// The immutable shipped checks for one kind, in source order.
 pub fn default_for_kind(kind: WorkKind) -> Vec<(String, String)> {
     crate::config::shipped_review_risks()
@@ -66,6 +93,26 @@ pub fn effective_for_task(config: &Config, task: &TaskContract) -> Vec<(String, 
         crate::config::effective_review_risks(config, task.kind),
         task,
     )
+}
+
+/// Validate the exact effective/light-filtered selection before an
+/// independent review or a new pin uses it. Pinned and independent review
+/// paths therefore enforce the same admission rules.
+pub fn try_effective_for_task(
+    config: &Config,
+    task: &TaskContract,
+) -> crate::Result<Vec<(String, String)>> {
+    // Validate the complete effective kind first, then apply the light
+    // subset to that same validated rendering. Thus a filtered-out entry
+    // cannot hide an invalid effective catalog from an independent review.
+    let full = try_effective_for_kind(config, task.kind)?;
+    let selected = full
+        .into_iter()
+        .filter(|(id, _)| {
+            !is_light_code_quality(task) || LIGHT_CODE_QUALITY_RISKS.contains(&id.as_str())
+        })
+        .collect();
+    checked(selected, task.kind)
 }
 
 /// Shipped-only checks for a task. This is the legacy and preparatory-
@@ -287,5 +334,26 @@ mod tests {
         );
         assert!(code_review.contains("Edited static"), "{code_review}");
         assert!(!code_review.contains("Custom ordinary"), "{code_review}");
+    }
+
+    #[test]
+    fn checked_independent_selection_validates_the_full_effective_kind() {
+        let mut config = config_with("");
+        config.review_risks.insert(
+            WorkKind::CodeQuality,
+            vec![RiskCheck {
+                id: "R900".into(),
+                problem: "x".repeat(257),
+                detect: "detect".into(),
+            }],
+        );
+        let mut light = task(WorkKind::CodeQuality);
+        light.quality_gate = true;
+        light.summary = Some(crate::lean::prompts::LIGHT_CODE_QUALITY_GATE_SUMMARY.into());
+        let error = try_effective_for_task(&config, &light)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("256"), "{error}");
+        assert!(error.contains("code_quality"), "{error}");
     }
 }

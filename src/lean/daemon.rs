@@ -272,6 +272,54 @@ mod live_config_tests {
             crate::hash(original)
         );
         assert_eq!(*core.config_snapshot(), *old);
+        let oversized_risks = format!(
+            "{original}\n[[review_risks.analysis]]\nid = \"R900\"\nproblem = \"{}\"\ndetect = \"detect\"\n",
+            "x".repeat(257)
+        );
+        let error = call(Request::Control(
+            crate::lean::daemon::ControlRequest::SetConfig {
+                toml: oversized_risks,
+                expected_revision: crate::hash(original),
+            },
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("256"), "{error}");
+        assert!(error.to_string().contains("analysis[0].problem"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(*core.config_snapshot(), *old);
+        // Every row is valid here; only the kind's aggregate is over budget.
+        let rows: String = (0..2200)
+            .map(|index| {
+                format!(
+                    "[[review_risks.analysis]]\nid = \"R{index:015}\"\nproblem = \"{0}\"\ndetect = \"{0}\"\n",
+                    "x".repeat(256)
+                )
+            })
+            .collect();
+        let error = call(Request::Control(
+            crate::lean::daemon::ControlRequest::SetConfig {
+                toml: format!("{original}\n{rows}"),
+                expected_revision: crate::hash(original),
+            },
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("1 MiB"), "{error}");
+        assert!(
+            error.to_string().contains("review_risks.analysis"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(*core.config_snapshot(), *old);
+        // An independent review still selects from the retained catalog.
+        let contract: crate::lean::tasks::TaskContract = serde_json::from_value(json!({
+            "id":"t", "title":"Task", "goal":"Report", "kind":"analysis",
+            "change_kind":"none", "acceptance_criteria":[{"id":"C1","text":"Verified"}]
+        }))
+        .unwrap();
+        assert_eq!(
+            crate::lean::risks::try_effective_for_task(&core.config_snapshot(), &contract).unwrap(),
+            crate::lean::risks::default_for_task(&contract)
+        );
         let updated = original.replace("local_commits = true", "local_commits = false");
         call(Request::Control(
             crate::lean::daemon::ControlRequest::SetConfig {

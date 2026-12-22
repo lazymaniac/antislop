@@ -65,7 +65,7 @@ pub(crate) type Handler = dyn Fn(&str, &Value) -> Result<Value> + Send + Sync;
 /// The error of a turn the runtime cancelled while it waited.
 pub(crate) const CANCELLED: &str = "agent turn cancelled";
 /// Largest request body accepted; an answer is text, not a repository.
-pub(super) const BODY: u64 = 64 * 1024 * 1024;
+pub(super) const BODY: u64 = crate::transport::MCP_BODY as u64;
 
 /// What the agent reported when it ended a turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -309,7 +309,11 @@ impl Gateway {
     /// Records the pinned reviewer risk selection for the current turn,
     /// so the `review` schema requires exactly those checks.
     pub(crate) fn set_review_selection(&self, selection: Vec<(String, String)>) -> Result<()> {
-        self.shared.state.lock().map_err(invalid)?.review_selection = Some(selection);
+        let mut state = self.shared.state.lock().map_err(invalid)?;
+        if let Some(contract) = state.contract.clone() {
+            super::tools::validate_review_transport(&contract, &selection)?;
+        }
+        state.review_selection = Some(selection);
         Ok(())
     }
 

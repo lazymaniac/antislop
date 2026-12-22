@@ -73,7 +73,7 @@ impl Core {
         spec: &crate::lean::tasks::TaskContract,
     ) -> Result<Vec<(String, String)>> {
         let candidate: Vec<crate::lean::store::ReviewRiskSelection> =
-            crate::lean::risks::effective_for_task(&self.config_snapshot(), spec)
+            crate::lean::risks::try_effective_for_task(&self.config_snapshot(), spec)?
                 .into_iter()
                 .map(|(id, text)| crate::lean::store::ReviewRiskSelection::new(id, text))
                 .collect();
@@ -107,12 +107,7 @@ impl Core {
             &task.id,
             task.input_generation,
             &contract,
-            || {
-                Ok(crate::lean::risks::effective_for_task(
-                    &self.config_snapshot(),
-                    &contract,
-                ))
-            },
+            || crate::lean::risks::try_effective_for_task(&self.config_snapshot(), &contract),
         )?);
         Ok(())
     }

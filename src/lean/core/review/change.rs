@@ -41,7 +41,8 @@ impl Core {
         // Capture the ordered selected risks now, so later project edits
         // cannot change this request: the effective selection from the
         // active project's Config snapshot, with WorkKind/light filtering.
-        let selected_risks = crate::lean::risks::effective_for_task(&self.config_snapshot(), &spec);
+        let selected_risks =
+            crate::lean::risks::try_effective_for_task(&self.config_snapshot(), &spec)?;
         let (dir, base, result) = self.change(conversation, &task)?;
         let comments = review_comments(&self.store, conversation, plan, id)?;
         let cancel = self.reserve_review(conversation)?;

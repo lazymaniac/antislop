@@ -255,6 +255,79 @@ pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
     list
 }
 
+/// Check the real serialized reviewer artifacts when a retained selection
+/// predates the new admission budget. New selections are already bounded by
+/// `validate_admission`; historical selections remain decodable, but an
+/// execution that cannot fit the absolute MCP BODY is refused explicitly
+/// instead of being truncated or silently dropping obligations.
+pub(super) fn validate_review_transport(
+    contract: &crate::lean::tasks::TaskContract,
+    selection: &[(String, String)],
+) -> crate::Result<()> {
+    crate::config::review_risks::validate_selection_structure(
+        selection
+            .iter()
+            .map(|(id, text)| (id.as_str(), text.as_str())),
+    )?;
+    let accounting = crate::config::review_risks::account_selection(
+        selection
+            .iter()
+            .map(|(id, text)| (id.as_str(), text.as_str())),
+    )?;
+    if accounting.encoded_bytes <= crate::config::review_risks::MAX_RISK_SELECTION_BYTES
+        && accounting.rendered_prompt_bytes()
+            <= crate::config::review_risks::MAX_RISK_SELECTION_BYTES
+    {
+        return Ok(());
+    }
+
+    let state = State {
+        role: format!("reviewer:{}", contract.id),
+        contract: Some(contract.clone()),
+        review_selection: Some(selection.to_vec()),
+        ..State::default()
+    };
+    let schema = serde_json::to_vec(&json!({
+        "jsonrpc":"2.0", "id":1, "result":{"tools":scoped_tool_list(&state)}
+    }))?;
+    super::transport::ensure_body(schema.len(), "serialized review tool schema")?;
+
+    let prompt = crate::lean::tasks::reviewer_prompt("", contract, "x", None, selection);
+    let prompt = serde_json::to_vec(&json!({
+        "jsonrpc":"2.0", "id":1, "result":{"prompt":prompt}
+    }))?;
+    super::transport::ensure_body(prompt.len(), "serialized review prompt")?;
+
+    let obligations = crate::lean::tasks::obligations_for(contract, selection);
+    let checks = obligations
+        .iter()
+        .map(|(id, _)| (id.clone(), json!({"status":"ok", "note":"x"})))
+        .collect::<serde_json::Map<_, _>>();
+    let mut result = crate::lean::turn_result::task_tool_result(
+        "review",
+        &json!({"report":"x", "checks":checks, "findings":[]}),
+    )?;
+    let mut without_coverage = result.clone();
+    if let crate::lean::turn_result::TurnResult::Review { verdict, .. } = &mut without_coverage {
+        verdict.coverage.clear();
+    }
+    let discretionary = serde_json::to_vec(&without_coverage)?.len();
+    let allowance = crate::config::review_risks::DISCRETIONARY_REVIEW_RESULT_BYTES;
+    if let crate::lean::turn_result::TurnResult::Review { report, .. } = &mut result {
+        report.push_str(&"x".repeat(allowance.saturating_sub(discretionary)));
+    }
+    let result = result.encode()?;
+    let result = serde_json::to_vec(&json!({
+        "jsonrpc":"2.0", "id":1,
+        "result":{"content":[{"type":"text", "text":result}]}
+    }))?;
+    super::transport::ensure_body(result.len(), "serialized review result")?;
+
+    // Each artifact travels in its own body, so each is checked on its own;
+    // summing them would refuse historical pins that still execute.
+    Ok(())
+}
+
 fn task_tools(reviewer: bool) -> Vec<&'static str> {
     if reviewer {
         vec![

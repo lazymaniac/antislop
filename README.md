@@ -232,15 +232,31 @@ The rules, exactly as the parser and reviewer enforce them:
   acceptance criteria are still mandatory reviewer obligations, and every
   other kind still inherits.
 - **IDs are `R` plus digits, unique in the effective catalog.** An `id` is
-  an uppercase `R` followed by one or more ASCII digits (for example
-  `R900`); `problem` and `detect` must be non-blank and contain no control
-  characters, and an entry has exactly those three fields. Every effective
-  ID — shipped, inherited, or custom — must be unique across all kinds, so
-  a replacement list cannot repeat an ID or borrow one used elsewhere.
-  Built-in IDs keep their original domain permanently: `R086` belongs to
-  `analysis`, so it cannot be reused under another kind, even if `analysis`
-  is disabled or replaced. New IDs (not shipped) may be used in any kind,
-  subject to the same uniqueness rule.
+  an uppercase `R` followed by one to fifteen ASCII digits (at most 16 ASCII
+  bytes total, for example `R900`); `goal` and `C<digits>` are reserved for
+  mandatory obligations and are rejected. `problem` and `detect` must be
+  non-blank, contain no control characters, and each be at most 256 UTF-8
+  bytes. The rendered entry is at most 527 UTF-8 bytes, including the exact
+  ` How to check: ` separator (256 + 15 + 256). An entry has exactly those
+  three fields. Every effective ID — shipped, inherited, or custom — must be
+  unique across all kinds, so a replacement list cannot repeat an ID or
+  borrow one used elsewhere. Built-in IDs keep their original domain
+  permanently: `R086` belongs to `analysis`, so it cannot be reused under
+  another kind, even if `analysis` is disabled or replaced. New IDs (not
+  shipped) may be used in any kind, subject to the same uniqueness rule.
+- **Each effective kind has a bounded selection.** Its compact JSON
+  encoding (including JSON escaping) and its rendered prompt contribution
+  must each be at most 1 MiB. This applies to inherited and explicitly empty
+  kinds as well as replacements. The limit accounts for the actual reviewer
+  prompt, `tools/list` schema, minimum mandatory coverage plus 256 KiB of
+  discretionary review result, and JSON-RPC framing with headroom under the
+  lean MCP gateway's absolute 64 MiB `BODY`. The worst case for entry count,
+  39,293 shortest-ID entries filling exactly 1 MiB encoded, measured 459,180
+  rendered bytes, a 21,465,715-byte schema, a 501,455-byte prompt and a
+  1,795,398-byte result; adding 256 KiB of discretionary result and a 64 KiB
+  framing allowance, even their 25,598,004-byte sum stays below
+  64 MiB. The daemon's separate 4 MiB `MAX_FRAME` chunks large messages;
+  chunking does not raise the 64 MiB MCP `BODY` ceiling.
 - **Ordinary filtering.** Selected risks become obligations after the
   task's `goal` and acceptance criteria, which reviewers must always
   account for. A reviewer verdict counts only when every obligation is
@@ -265,11 +281,11 @@ Editing and loading:
   editor (`SetConfig`) validates and replaces the running daemon's
   configuration live, but already-pinned generations keep their selection
   (below).
-- A malformed catalog is rejected with an actionable error naming the
-  location (for example `review_risks.analysis[0].id`), the reason, and a
-  fix; offending values are not echoed. A rejected `SetConfig` leaves
-  both the file and the running configuration unchanged. `antislop doctor`
-  validates the file the same way.
+- A malformed or over-limit catalog is rejected with an actionable error
+  naming the location (for example `review_risks.analysis[0].id`), the
+  reason, the byte limit, and a fix; offending values are not echoed. A
+  rejected `SetConfig` leaves both the file and the running configuration
+  unchanged. `antislop doctor` validates the file the same way.
 
 Pinning, per project, per input generation:
 
@@ -291,7 +307,14 @@ Pinning, per project, per input generation:
 - Old evidence keeps its original meaning: pinned selections are stored
   with the task generation, and generations reviewed before pinning
   existed are interpreted from the shipped defaults, not from the current
-  file.
+  file. Structurally valid historical pins remain readable and are carried
+  exactly even when they exceed the new admission limits; no text is
+  truncated or obligations dropped. New candidates and new pins still obey
+  the limits. Malformed historical IDs, blank/control text, duplicates and
+  unpaired markers fail closed. If executing a historical selection would
+  exceed the 64 MiB MCP `BODY`, the runtime returns an explicit repair or
+  fresh-input-generation error rather than truncating it; the 4 MiB frame
+  chunker is not a workaround.
 
 The command palette offers supervised, autonomous and automatic approvals.
 Autonomous mode delegates CLI decisions to the orchestrator during concurrent

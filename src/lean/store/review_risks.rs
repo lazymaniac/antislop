@@ -58,32 +58,32 @@ impl ReviewRiskBinding {
 }
 
 fn validate_candidate(candidate: &[ReviewRiskSelection]) -> Result<()> {
-    let mut seen = std::collections::BTreeSet::new();
-    for risk in candidate {
-        crate::require(
-            !risk.id.trim().is_empty() && !risk.text.trim().is_empty(),
-            "review risk selection entries need a non-empty id and rendered text",
-        )?;
-        crate::require(
-            seen.insert(risk.id.clone()),
-            &format!("review risk selection repeats id {}", risk.id),
-        )?;
-    }
-    Ok(())
+    crate::config::review_risks::validate_admission(
+        candidate
+            .iter()
+            .map(|risk| (risk.id.as_str(), risk.text.as_str())),
+    )
+    .map(|_| ())
+    .map_err(|error| {
+        Error::Invalid(format!(
+            "invalid new review risk selection: {error}; use unique R-plus-digits IDs, nonblank control-free rendered text, and the documented byte limits"
+        ))
+    })
 }
 
-fn encode_risks(risks: &[ReviewRiskSelection]) -> String {
-    serde_json::json!(
+fn encode_risks(risks: &[ReviewRiskSelection]) -> Result<String> {
+    crate::config::review_risks::encode_selection(
         risks
             .iter()
-            .map(|risk| serde_json::json!({"id": risk.id, "text": risk.text}))
-            .collect::<Vec<_>>()
+            .map(|risk| (risk.id.as_str(), risk.text.as_str())),
     )
-    .to_string()
 }
 
 fn decode_risks(raw: &str) -> Result<Vec<ReviewRiskSelection>> {
-    let parsed: Value = serde_json::from_str(raw).map_err(|error| {
+    // Use the duplicate-key-rejecting JSON decoder as well as the structural
+    // checks below. Historical size limits are intentionally not applied
+    // here: old pins remain readable without rewriting their obligations.
+    let parsed: Value = crate::transport::decode(raw.as_bytes()).map_err(|error| {
         Error::Invalid(format!("malformed retained review risk selection: {error}"))
     })?;
     let Some(items) = parsed.as_array() else {
@@ -92,7 +92,6 @@ fn decode_risks(raw: &str) -> Result<Vec<ReviewRiskSelection>> {
                 .into(),
         ));
     };
-    let mut seen = std::collections::BTreeSet::new();
     let mut risks = Vec::with_capacity(items.len());
     for item in items {
         let Some(object) = item.as_object() else {
@@ -109,19 +108,19 @@ fn decode_risks(raw: &str) -> Result<Vec<ReviewRiskSelection>> {
                 "malformed retained review risk selection: id and text must be strings".into(),
             ));
         };
-        crate::require(
-            !id.trim().is_empty() && !text.trim().is_empty(),
-            "malformed retained review risk selection: id and text must be non-empty",
-        )?;
-        crate::require(
-            seen.insert(id.to_owned()),
-            &format!("malformed retained review risk selection: repeated id {id}"),
-        )?;
         risks.push(ReviewRiskSelection {
             id: id.to_owned(),
             text: text.to_owned(),
         });
     }
+    crate::config::review_risks::validate_selection_structure(
+        risks
+            .iter()
+            .map(|risk| (risk.id.as_str(), risk.text.as_str())),
+    )
+    .map_err(|error| {
+        Error::Invalid(format!("malformed retained review risk selection: {error}"))
+    })?;
     Ok(risks)
 }
 
@@ -284,11 +283,11 @@ pub(crate) fn legacy_defaults_tx(tx: &Connection, task: &str) -> Result<Vec<Revi
         .collect())
 }
 
-fn insert_marker_and_pin_tx(
+fn insert_raw_marker_and_pin_tx(
     tx: &rusqlite::Transaction<'_>,
     task: &str,
     generation: i64,
-    risks: &[ReviewRiskSelection],
+    encoded: &str,
 ) -> Result<()> {
     tx.execute(
         "INSERT INTO task_review_risk_bindings(task_id,generation,format) VALUES(?1,?2,?3)",
@@ -296,9 +295,33 @@ fn insert_marker_and_pin_tx(
     )?;
     tx.execute(
         "INSERT INTO task_review_risks(task_id,generation,risks) VALUES(?1,?2,?3)",
-        params![task, generation, encode_risks(risks)],
+        params![task, generation, encoded],
     )?;
     Ok(())
+}
+
+fn insert_marker_and_pin_tx(
+    tx: &rusqlite::Transaction<'_>,
+    task: &str,
+    generation: i64,
+    risks: &[ReviewRiskSelection],
+) -> Result<()> {
+    let encoded = encode_risks(risks)?;
+    insert_raw_marker_and_pin_tx(tx, task, generation, &encoded)
+}
+
+/// Admit a newly created pin only after the same candidate and encoding
+/// checks used by the public pin API. Carry uses the raw insertion above so
+/// a historical, structurally valid selection is copied without applying
+/// new limits or normalizing its obligations.
+fn insert_admitted_marker_and_pin_tx(
+    tx: &rusqlite::Transaction<'_>,
+    task: &str,
+    generation: i64,
+    risks: &[ReviewRiskSelection],
+) -> Result<()> {
+    validate_candidate(risks)?;
+    insert_marker_and_pin_tx(tx, task, generation, risks)
 }
 
 /// Resolve a generation's selection inside `tx`, pinning it if this is the
@@ -325,10 +348,10 @@ pub(crate) fn resolve_pin_tx(
     }
     if has_legacy_reviewer_tx(tx, task, generation)? {
         let risks = legacy_defaults_tx(tx, task)?;
-        insert_marker_and_pin_tx(tx, task, generation, &risks)?;
+        insert_admitted_marker_and_pin_tx(tx, task, generation, &risks)?;
         return Ok(risks);
     }
-    insert_marker_and_pin_tx(tx, task, generation, candidate)?;
+    insert_admitted_marker_and_pin_tx(tx, task, generation, candidate)?;
     Ok(candidate.to_vec())
 }
 
@@ -353,7 +376,7 @@ pub(crate) fn require_pinned_tx(
     }
     if has_legacy_reviewer_tx(tx, task, generation)? {
         let risks = legacy_defaults_tx(tx, task)?;
-        insert_marker_and_pin_tx(tx, task, generation, &risks)?;
+        insert_admitted_marker_and_pin_tx(tx, task, generation, &risks)?;
         return Ok(risks);
     }
     Err(Error::Invalid(format!(
@@ -685,14 +708,20 @@ pub(crate) fn carry_review_risk_tx(
             ),
         )?;
     }
-    let risks = match paired_binding_tx(tx, source, source_generation)? {
-        Some(risks) => risks,
+    let (risks, retained) = match paired_binding_tx(tx, source, source_generation)? {
+        Some(risks) => {
+            // Preserve the original JSON payload as well as its decoded
+            // values when carrying a historical pin.
+            let raw = pin_json_tx(tx, source, source_generation)?
+                .expect("a paired binding has a pin payload");
+            (risks, Some(raw))
+        }
         None => {
             if marked_by_turn_tx(tx, source, source_generation)? {
                 return Err(required_binding_missing_error(source, source_generation));
             }
             if has_legacy_reviewer_tx(tx, source, source_generation)? {
-                legacy_defaults_tx(tx, source)?
+                (legacy_defaults_tx(tx, source)?, None)
             } else {
                 return Ok(None);
             }
@@ -704,6 +733,10 @@ pub(crate) fn carry_review_risk_tx(
     if paired_binding_tx(tx, destination, destination_generation)?.is_some() {
         return Ok(Some(source_generation));
     }
-    insert_marker_and_pin_tx(tx, destination, destination_generation, &risks)?;
+    if let Some(raw) = retained {
+        insert_raw_marker_and_pin_tx(tx, destination, destination_generation, &raw)?;
+    } else {
+        insert_marker_and_pin_tx(tx, destination, destination_generation, &risks)?;
+    }
     Ok(Some(source_generation))
 }
