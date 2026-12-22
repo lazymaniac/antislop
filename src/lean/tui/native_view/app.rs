@@ -144,13 +144,8 @@ impl App {
                 .get(&format!("{}:{role}", self.conversation))
                 .ok_or_else(|| crate::Error::Invalid("native terminal is not ready".into()))
                 .and_then(|v| v.send(Command::Input(input.clone())));
-            if let Err(error) = result {
-                self.recover_native_input(
-                    &self.conversation.clone(),
-                    &role,
-                    input,
-                    &error.to_string(),
-                );
+            if result.is_err() {
+                self.recover_native_input(&self.conversation.clone(), &role, input);
             }
         }
     }
@@ -159,43 +154,23 @@ impl App {
         conversation: &str,
         role: &str,
         input: Input,
-        error: &str,
     ) {
-        if self.navigation.screen == crate::lean::tui::Screen::Workbench {
-            self.navigation
-                .update_presentation(|presentation| presentation.native_input = false);
-        }
         let text = recovered_input_text(input);
-        let message = format!(
-            "Native input could not be confirmed; text recovered in message draft. Check the terminal before resending: {error}"
-        );
-        self.save_native_draft(conversation, role, &text, &message);
-        self.restore_native_composer(conversation, role, &message);
+        if text.is_empty() {
+            return;
+        }
+        // A resumed round attaches as `role#rN`, but the composer addresses the
+        // role itself; the draft belongs where the user can open it.
+        let recipient = role.split_once("#r").map_or(role, |(owner, _)| owner);
+        self.save_native_draft(conversation, recipient, &text);
     }
 
-    fn save_native_draft(&mut self, conversation: &str, role: &str, text: &str, message: &str) {
+    fn save_native_draft(&mut self, conversation: &str, role: &str, text: &str) {
         let mut drafts = self.agent_drafts.borrow_mut();
         let draft = drafts
             .entry((conversation.into(), role.into()))
             .or_default();
         draft.input.insert_str(text);
-        draft.error = Some(message.to_owned());
-    }
-
-    fn restore_native_composer(&mut self, conversation: &str, role: &str, message: &str) {
-        if self.conversation != conversation {
-            return;
-        }
-        self.notice = Some(message.to_owned());
-        if let Some(details) = self.details.as_mut()
-            && details
-                .session_keys()
-                .iter()
-                .any(|key| details.composer_recipient(key) == role)
-        {
-            details.native_focus = false;
-            details.editing = true;
-        }
     }
 
     pub(in crate::lean::tui) fn native_retry(&mut self) {

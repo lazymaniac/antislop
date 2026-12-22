@@ -7,9 +7,9 @@ impl App {
                 conversation,
                 role,
                 input,
-                error,
+                ..
             } => {
-                self.recover_native_input(&conversation, &role, input, &error);
+                self.recover_native_input(&conversation, &role, input);
             }
             _ => unreachable!("update routed to wrong handler"),
         }

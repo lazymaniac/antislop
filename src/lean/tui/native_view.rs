@@ -1580,46 +1580,405 @@ mod tests {
     fn unconfirmed_native_text_is_recovered_without_overwriting_other_drafts() {
         let mut app = App::test_app();
         let current = app.conversation.clone();
+        app.navigation.screen = crate::lean::tui::Screen::Workbench;
+        app.navigation.target = WorkbenchTarget::Session;
+        app.navigation.focus = NavigationFocus::WorkbenchTerminal;
+        app.navigation
+            .update_presentation(|presentation| presentation.native_input = true);
         app.input.insert_str("main draft");
+        let mut details = Details::new("orchestrator".into());
+        details.conversation = current.clone();
+        details.drafts = app.agent_drafts.clone();
+        details.native_focus = true;
+        app.details = Some(details);
+        {
+            let mut drafts = app.agent_drafts.borrow_mut();
+            drafts
+                .entry((current.clone(), "orchestrator".into()))
+                .or_default()
+                .input
+                .insert_str("existing ");
+            let unrelated = drafts
+                .entry((current.clone(), "worker:task".into()))
+                .or_default();
+            unrelated.input.insert_str("keep this draft");
+            unrelated.error = Some("existing draft error".into());
+            drafts
+                .entry(("another".into(), "orchestrator".into()))
+                .or_default()
+                .input
+                .insert_str("background existing ");
+        }
+
+        app.apply_update(Update::NativeInputRejected {
+            conversation: current.clone(),
+            role: "orchestrator".into(),
+            input: Input::Paste {
+                text: "👩‍💻".into()
+            },
+            error: "the daemon disconnected".into(),
+        });
+        app.apply_update(Update::NativeInputRejected {
+            conversation: "another".into(),
+            role: "orchestrator".into(),
+            input: Input::Key {
+                event: event::KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+            },
+            error: "the daemon disconnected".into(),
+        });
+
+        {
+            let drafts = app.agent_drafts.borrow();
+            let draft = &drafts[&(current.clone(), "orchestrator".into())];
+            assert_eq!(draft.input.text, "existing 👩‍💻");
+            assert!(draft.error.is_none());
+            assert_eq!(
+                drafts[&("another".into(), "orchestrator".into())]
+                    .input
+                    .text,
+                "background existing x"
+            );
+            assert_eq!(
+                drafts[&(current.clone(), "worker:task".into())].input.text,
+                "keep this draft"
+            );
+            assert_eq!(
+                drafts[&(current.clone(), "worker:task".into())]
+                    .error
+                    .as_deref(),
+                Some("existing draft error")
+            );
+        }
+        assert_eq!(app.input.text, "main draft");
+        assert!(app.notice.is_none());
+        assert!(app.details.as_ref().unwrap().native_focus);
+        assert!(!app.details.as_ref().unwrap().editing);
+        assert!(app.navigation.presentation().native_input);
+        assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchTerminal);
+        assert_eq!(app.navigation.target, WorkbenchTarget::Session);
+
+        // Editing and a modal remain exactly as they were when a background
+        // rejection arrives; recovery never takes over the active composer.
+        app.details.as_mut().unwrap().editing = true;
+        app.help = Some(Help::Chat);
+        app.apply_update(Update::NativeInputRejected {
+            conversation: "another".into(),
+            role: "orchestrator".into(),
+            input: Input::Paste {
+                text: " 👩‍💻".into()
+            },
+            error: "another failure".into(),
+        });
+        assert!(app.details.as_ref().unwrap().editing);
+        assert!(app.help.is_some());
+        assert!(app.notice.is_none());
+        assert_eq!(
+            app.agent_drafts.borrow()[&("another".into(), "orchestrator".into())]
+                .input
+                .text,
+            "background existing x 👩‍💻"
+        );
+
+        // Non-text and empty failures must not even allocate a draft.
+        app.help = None;
+        for input in [
+            Input::Scroll { lines: 2 },
+            Input::Mouse {
+                event: event::MouseEvent {
+                    kind: event::MouseEventKind::ScrollDown,
+                    column: 0,
+                    row: 0,
+                    modifiers: KeyModifiers::NONE,
+                },
+            },
+            Input::Key {
+                event: event::KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+            },
+            Input::Key {
+                event: event::KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            },
+            Input::Paste {
+                text: String::new(),
+            },
+        ] {
+            app.apply_update(Update::NativeInputRejected {
+                conversation: current.clone(),
+                role: "no-text".into(),
+                input,
+                error: "not ready".into(),
+            });
+        }
+        assert!(
+            !app.agent_drafts
+                .borrow()
+                .contains_key(&(current, "no-text".into()))
+        );
+        assert!(app.notice.is_none());
+    }
+
+    #[test]
+    fn immediate_native_queue_failure_recovers_text_without_taking_over_composer() {
+        let mut app = App::test_app();
+        let current = app.conversation.clone();
+        app.navigation.screen = crate::lean::tui::Screen::Workbench;
+        app.navigation.target = WorkbenchTarget::Session;
+        app.navigation.focus = NavigationFocus::WorkbenchTerminal;
+        app.navigation
+            .update_presentation(|presentation| presentation.native_input = true);
+        app.input.insert_str("main draft");
+        app.notice = Some("existing notice".into());
+        let mut details = Details::new("orchestrator".into());
+        details.conversation = current.clone();
+        details.drafts = app.agent_drafts.clone();
+        details.native_focus = true;
+        app.details = Some(details);
         app.agent_drafts
             .borrow_mut()
             .entry((current.clone(), "orchestrator".into()))
             .or_default()
             .input
             .insert_str("existing ");
-        let mut details = Details::new("orchestrator".into());
-        details.drafts = app.agent_drafts.clone();
-        details.native_focus = true;
-        app.details = Some(details);
-        for (conversation, text) in [(&current, "👩‍💻"), (&"another".into(), "other text")] {
-            app.apply_update(Update::NativeInputRejected {
-                conversation: conversation.clone(),
-                role: "orchestrator".into(),
-                input: Input::Paste { text: text.into() },
-                error: "the daemon disconnected".into(),
-            });
-        }
+        app.agent_drafts
+            .borrow_mut()
+            .entry((current.clone(), "orchestrator".into()))
+            .or_default()
+            .error = Some("existing draft error".into());
+        let received = app.bind_native_input_for_test();
+        drop(received);
+        assert!(app.native_focused());
+
+        app.native_send(Input::Key {
+            event: event::KeyEvent::new(KeyCode::Char('Q'), KeyModifiers::NONE),
+        });
+        app.native_send(Input::Paste {
+            text: "👩‍💻".into()
+        });
+
         let drafts = app.agent_drafts.borrow();
-        let draft = &drafts[&(current, "orchestrator".into())];
-        assert_eq!(draft.input.text, "existing 👩‍💻");
-        assert!(
-            draft
-                .error
-                .as_deref()
-                .unwrap()
-                .contains("the daemon disconnected")
-        );
-        assert_eq!(
-            drafts[&("another".into(), "orchestrator".into())]
-                .input
-                .text,
-            "other text"
-        );
+        let draft = &drafts[&(current.clone(), "orchestrator".into())];
+        assert_eq!(draft.input.text, "existing Q👩‍💻");
+        assert_eq!(draft.error.as_deref(), Some("existing draft error"));
+        drop(drafts);
         assert_eq!(app.input.text, "main draft");
-        let details = app.details.as_ref().unwrap();
-        assert!(!details.native_focus);
-        assert!(details.editing);
+        assert_eq!(app.notice.as_deref(), Some("existing notice"));
+        assert!(app.native_focused());
+        assert!(app.details.as_ref().unwrap().native_focus);
+        assert!(!app.details.as_ref().unwrap().editing);
+
+        // Ctrl+] still owns the explicit exit path after a rejected input.
+        app.key(event::KeyEvent::new(
+            KeyCode::Char(']'),
+            KeyModifiers::CONTROL,
+        ));
+        assert!(!app.native_focused());
+        assert!(!app.navigation.presentation().native_input);
+        assert!(!app.details.as_ref().unwrap().native_focus);
     }
+    #[test]
+    fn text_rejected_by_a_resumed_round_is_kept_for_the_role_the_composer_addresses() {
+        let mut app = App::test_app();
+        let current = app.conversation.clone();
+        app.apply_update(Update::NativeInputRejected {
+            conversation: current.clone(),
+            role: "worker:task#r2".into(),
+            input: Input::Paste {
+                text: "round text".into(),
+            },
+            error: "the daemon disconnected".into(),
+        });
+        let drafts = app.agent_drafts.borrow();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(
+            drafts[&(current, "worker:task".into())].input.text,
+            "round text"
+        );
+        assert!(app.notice.is_none());
+    }
+
+    /// Runs the frontend's own cycle (updates, attachments, frame) until `done`.
+    fn pump_app(
+        app: &mut App,
+        receiver: &super::UpdateReceiver,
+        terminal: &mut Terminal<TestBackend>,
+        label: &str,
+        mut done: impl FnMut(&App, &str) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            while let Ok(update) = receiver.try_recv() {
+                app.apply_update(update);
+            }
+            app.sync_native_views();
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let text = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(app.notice.is_none(), "{label}: {:?}", app.notice);
+            assert!(!text.contains("disconnected"), "{label}: {text}");
+            assert!(!text.contains("detached"), "{label}: {text}");
+            assert!(!text.contains("could not be confirmed"), "{label}: {text}");
+            if done(app, &text) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{label}: {text}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn app_reattaches_silently_and_keeps_unconfirmed_text_for_the_explicit_composer() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture {
+            restorable: true,
+            ..SocketFixture::default()
+        }));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    ..
+                }) if fixture.restorable => {
+                    fixture.open_count += 1;
+                    ServerReply::Data(
+                        serde_json::to_value(screen_for(
+                            &format!("h{}", fixture.open_count),
+                            "漢",
+                            None,
+                        ))
+                        .unwrap(),
+                    )
+                }
+                Request::Terminal(
+                    crate::lean::daemon::TerminalRequest::TerminalOpen { .. }
+                    | crate::lean::daemon::TerminalRequest::TerminalRead { .. },
+                ) if !fixture.restorable => ServerReply::Error("native session ended".into()),
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalInput {
+                    handle,
+                    sequence,
+                    input,
+                    ..
+                }) => {
+                    let stale = matches!(handle.as_str(), "h1" | "h2" | "h3");
+                    fixture.inputs.push((handle, sequence, input_label(&input)));
+                    if stale {
+                        ServerReply::Error("unknown or detached terminal handle".into())
+                    } else {
+                        ServerReply::Data(Value::Null)
+                    }
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+
+        let (mut app, receiver) = App::test_app_with_client(Client::at(directory.path()));
+        let conversation = app.conversation.clone();
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        app.input.insert_str("main draft");
+        app.open_details("orchestrator".into());
+        app.navigation.update_presentation(|presentation| {
+            presentation.tab = WorkbenchTab::Pty;
+            presentation.native_input = true;
+        });
+        app.navigation.focus = NavigationFocus::WorkbenchTerminal;
+        let attached = |handle: &'static str| {
+            move |app: &App, text: &str| {
+                text.contains('漢')
+                    && app
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.native.get("orchestrator"))
+                        .and_then(|snapshot| snapshot.screen.as_ref())
+                        .is_some_and(|screen| screen.handle == handle)
+            }
+        };
+        let still_native = |app: &App| {
+            assert!(app.native_focused());
+            assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchTerminal);
+            assert!(!app.details.as_ref().unwrap().editing);
+            assert_eq!(app.input.text, "main draft");
+        };
+        pump_app(&mut app, &receiver, &mut terminal, "attach", attached("h1"));
+
+        // Scrolling and the mouse on a stale handle heal without a trace.
+        app.native_send(Input::Scroll { lines: 2 });
+        pump_app(&mut app, &receiver, &mut terminal, "scroll", attached("h2"));
+        app.native_send(Input::Mouse {
+            event: event::MouseEvent {
+                kind: event::MouseEventKind::ScrollDown,
+                column: 1,
+                row: 1,
+                modifiers: KeyModifiers::NONE,
+            },
+        });
+        pump_app(&mut app, &receiver, &mut terminal, "mouse", attached("h3"));
+        still_native(&app);
+        assert!(app.agent_drafts.borrow().is_empty());
+
+        // Unconfirmed text is kept, and the replacement never receives it.
+        app.native_send(Input::Paste {
+            text: "held 👩‍💻".into(),
+        });
+        pump_app(&mut app, &receiver, &mut terminal, "text", attached("h4"));
+        still_native(&app);
+        let key = (conversation, "orchestrator".to_owned());
+        {
+            let drafts = app.agent_drafts.borrow();
+            assert_eq!(drafts.len(), 1);
+            assert_eq!(drafts[&key].input.text, "held 👩‍💻");
+            assert!(drafts[&key].error.is_none());
+        }
+        app.native_send(Input::Paste {
+            text: "after".into(),
+        });
+        let inputs = shared.clone();
+        pump_app(&mut app, &receiver, &mut terminal, "after", move |_, _| {
+            inputs
+                .lock()
+                .unwrap()
+                .inputs
+                .contains(&("h4".into(), 1, "after".into()))
+        });
+        assert!(
+            shared
+                .lock()
+                .unwrap()
+                .inputs
+                .iter()
+                .all(|(handle, _, text)| handle == "h3" || !text.contains("held"))
+        );
+
+        // A session that really ended leaves an empty, error-free placeholder.
+        shared.lock().unwrap().restorable = false;
+        pump_app(&mut app, &receiver, &mut terminal, "end", |_, text| {
+            text.contains("native session has not started") && !text.contains('漢')
+        });
+        still_native(&app);
+
+        // Only the explicit composer shows the recovered text.
+        app.key(event::KeyEvent::new(
+            KeyCode::Char(']'),
+            KeyModifiers::CONTROL,
+        ));
+        assert!(!app.native_focused());
+        app.key(event::KeyEvent::new(
+            KeyCode::Char('k'),
+            KeyModifiers::CONTROL,
+        ));
+        assert!(app.details.as_ref().unwrap().editing);
+        assert_eq!(app.details.as_ref().unwrap().composer_key(), key);
+        pump_app(&mut app, &receiver, &mut terminal, "composer", |_, text| {
+            text.contains("held")
+        });
+        assert_eq!(app.input.text, "main draft");
+    }
+
     #[test]
     fn native_cells_keep_graphemes_bounds_and_no_color_modifiers() {
         let mut terminal = Terminal::new(TestBackend::new(8, 4)).unwrap();
