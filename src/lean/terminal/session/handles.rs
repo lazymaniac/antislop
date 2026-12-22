@@ -19,8 +19,10 @@ impl Core {
             Some(native) if !retry || native.check_alive().is_ok() => native,
             _ => self.native.restore(self, conversation, role)?,
         };
-        native.check_alive()?;
+        // Every attachment attempt keeps a live session inside the registry's
+        // idle window, including one whose reader has already disconnected.
         native.touch();
+        native.check_alive()?;
         let mut terminal = native.terminal.lock().map_err(invalid)?;
         terminal.attach(columns, rows, native.spec.provider)
     }

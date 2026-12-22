@@ -77,6 +77,7 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
+    use std::sync::Mutex;
     use std::time::Instant;
 
     #[test]
@@ -795,6 +796,718 @@ mod tests {
         );
         server.join().unwrap();
     }
+    enum ServerReply {
+        Data(Value),
+        Error(String),
+        Drop,
+    }
+
+    #[derive(Default)]
+    struct SocketFixture {
+        opens: Vec<(bool, std::time::Instant)>,
+        detaches: Vec<String>,
+        inputs: Vec<(String, u64, String)>,
+        resizes: Vec<(String, u16, u16)>,
+        open_count: usize,
+        read_failed: bool,
+        input_failed: bool,
+        resize_failed: bool,
+        gap_failed: bool,
+        scroll_failed: bool,
+        mouse_failed: bool,
+        accepted: Vec<(String, u64)>,
+        restorable: bool,
+    }
+
+    fn input_label(input: &Input) -> String {
+        match input {
+            Input::Paste { text } => text.clone(),
+            Input::Key { event } => format!("key:{:?}", event.code),
+            Input::Scroll { lines } => format!("scroll:{lines}"),
+            Input::Mouse { .. } => "mouse".into(),
+        }
+    }
+
+    fn screen_for(handle: &str, text: &str, error: Option<String>) -> Screen {
+        Screen {
+            handle: handle.into(),
+            revision: 1,
+            columns: 80,
+            rows: 24,
+            cursor: Some((0, 0)),
+            error,
+            cells: vec![crate::lean::terminal::Cell {
+                x: 0,
+                y: 0,
+                text: text.into(),
+                width: 2,
+                foreground: Some([255, 0, 0]),
+                background: None,
+                modifiers: 16,
+            }],
+        }
+    }
+
+    fn serve_socket(
+        listener: std::os::unix::net::UnixListener,
+        shared: Arc<Mutex<SocketFixture>>,
+        mut handler: impl FnMut(&mut SocketFixture, Request) -> ServerReply,
+    ) {
+        loop {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let read_result: std::result::Result<
+                Option<crate::lean::daemon::RequestEnvelope>,
+                crate::Error,
+            > = crate::transport::read(&mut std::io::BufReader::new(stream.try_clone().unwrap()));
+            let Ok(Some(envelope)) = read_result else {
+                continue;
+            };
+            let reply = {
+                let mut fixture = shared.lock().unwrap();
+                handler(&mut fixture, envelope.request)
+            };
+            match reply {
+                ServerReply::Data(value) => {
+                    let _ = crate::transport::write(
+                        &mut stream,
+                        &json!({"data": value, "error": null}),
+                    );
+                }
+                ServerReply::Error(message) => {
+                    let _ = crate::transport::write(
+                        &mut stream,
+                        &json!({"data": null, "error": message}),
+                    );
+                }
+                ServerReply::Drop => {}
+            }
+        }
+    }
+
+    fn fixture_view(directory: &crate::test_resources::TestDir, updates: UpdateSender) -> View {
+        View::start(
+            Client::at(directory.path()),
+            "conversation".into(),
+            "worker".into(),
+            80,
+            24,
+            updates,
+            "fixture".into(),
+        )
+    }
+
+    fn wait_for_handle(view: &View, handle: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if view
+                .state
+                .lock()
+                .unwrap()
+                .screen
+                .as_ref()
+                .is_some_and(|screen| screen.handle == handle)
+            {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no screen for handle {handle}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn wait_for_snapshot_default(view: &View, shared: &Arc<Mutex<SocketFixture>>) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let opened_retry = shared.lock().unwrap().open_count >= 2;
+            if opened_retry && *view.state.lock().unwrap() == Snapshot::default() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "snapshot did not clear");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn rejected_labels(receiver: &super::UpdateReceiver) -> Vec<String> {
+        let mut labels = Vec::new();
+        while let Ok(update) = receiver.try_recv() {
+            if let Update::NativeInputRejected { input, .. } = update {
+                labels.push(input_label(&input));
+            }
+        }
+        labels
+    }
+
+    #[test]
+    fn handle_loss_recovers_on_read_input_and_resize() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    retry,
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    fixture.opens.push((retry, Instant::now()));
+                    ServerReply::Data(
+                        serde_json::to_value(screen_for(
+                            &format!("h{}", fixture.open_count),
+                            "fresh",
+                            None,
+                        ))
+                        .unwrap(),
+                    )
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalRead {
+                    handle,
+                    ..
+                }) => {
+                    if !fixture.read_failed {
+                        fixture.read_failed = true;
+                        return ServerReply::Error("unknown or detached terminal handle".into());
+                    }
+                    let _ = handle;
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalInput {
+                    handle,
+                    sequence,
+                    input,
+                    ..
+                }) => {
+                    fixture.inputs.push((handle, sequence, input_label(&input)));
+                    if !fixture.input_failed {
+                        fixture.input_failed = true;
+                        return ServerReply::Error("unknown or detached terminal handle".into());
+                    }
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalResize {
+                    handle,
+                    columns,
+                    rows,
+                    ..
+                }) => {
+                    fixture.resizes.push((handle, columns, rows));
+                    if !fixture.resize_failed {
+                        fixture.resize_failed = true;
+                        return ServerReply::Error("unknown or detached terminal handle".into());
+                    }
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalDetach {
+                    handle,
+                    ..
+                }) => {
+                    fixture.detaches.push(handle);
+                    ServerReply::Data(Value::Null)
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, _receiver) = super::update_channel(256);
+        let mut view = fixture_view(&directory, updates);
+        // The first read fails, so the worker recovers to h2 on its own.
+        wait_for_handle(&view, "h2");
+        view.send(Command::Input(Input::Paste { text: "one".into() }))
+            .unwrap();
+        wait_for_handle(&view, "h3");
+        view.resize(40, 8);
+        wait_for_handle(&view, "h4");
+        view.send(Command::Input(Input::Paste {
+            text: "fresh".into(),
+        }))
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let done = {
+                let fixture = shared.lock().unwrap();
+                fixture
+                    .inputs
+                    .iter()
+                    .any(|(handle, seq, text)| handle == "h4" && *seq == 1 && text == "fresh")
+            };
+            if done {
+                let fixture = shared.lock().unwrap();
+                assert_eq!(
+                    fixture
+                        .opens
+                        .iter()
+                        .map(|(retry, _)| *retry)
+                        .collect::<Vec<_>>(),
+                    vec![false, true, true, true]
+                );
+                assert!(fixture.detaches.contains(&"h1".to_string()));
+                assert!(fixture.detaches.contains(&"h2".to_string()));
+                assert!(fixture.detaches.contains(&"h3".to_string()));
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "fresh input not delivered at sequence 1"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(view);
+    }
+
+    #[test]
+    fn sequence_gap_recovers_without_replaying_the_failed_input() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    ServerReply::Data(
+                        serde_json::to_value(screen_for(
+                            &format!("h{}", fixture.open_count),
+                            "fresh",
+                            None,
+                        ))
+                        .unwrap(),
+                    )
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalInput {
+                    handle,
+                    sequence,
+                    input,
+                    ..
+                }) => {
+                    fixture.inputs.push((handle, sequence, input_label(&input)));
+                    if sequence == 2 && !fixture.gap_failed {
+                        fixture.gap_failed = true;
+                        return ServerReply::Error("terminal input sequence has a gap".into());
+                    }
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalDetach {
+                    handle,
+                    ..
+                }) => {
+                    fixture.detaches.push(handle);
+                    ServerReply::Data(Value::Null)
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        wait_for_handle(&view, "h1");
+        view.send(Command::Input(Input::Paste {
+            text: "first".into(),
+        }))
+        .unwrap();
+        view.send(Command::Input(Input::Paste {
+            text: "second".into(),
+        }))
+        .unwrap();
+        wait_for_handle(&view, "h2");
+        view.send(Command::Input(Input::Paste {
+            text: "third".into(),
+        }))
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let done = {
+                let fixture = shared.lock().unwrap();
+                fixture
+                    .inputs
+                    .iter()
+                    .any(|(handle, seq, text)| handle == "h2" && *seq == 1 && text == "third")
+            };
+            if done {
+                let fixture = shared.lock().unwrap();
+                assert!(
+                    !fixture
+                        .inputs
+                        .iter()
+                        .any(|(handle, _, text)| handle == "h2" && text == "second")
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "recovery input not delivered");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(rejected_labels(&receiver), vec!["second"]);
+        drop(view);
+    }
+
+    #[test]
+    fn lost_ack_retries_same_handle_and_unconfirmed_input_is_not_replayed() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    ServerReply::Data(
+                        serde_json::to_value(screen_for(
+                            &format!("h{}", fixture.open_count),
+                            "fresh",
+                            None,
+                        ))
+                        .unwrap(),
+                    )
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalInput {
+                    handle,
+                    sequence,
+                    input,
+                    ..
+                }) => {
+                    let label = input_label(&input);
+                    let attempt = fixture
+                        .inputs
+                        .iter()
+                        .filter(|(h, s, _)| *h == handle && *s == sequence)
+                        .count()
+                        + 1;
+                    fixture
+                        .inputs
+                        .push((handle.clone(), sequence, label.clone()));
+                    if attempt == 1 && !fixture.accepted.contains(&(handle.clone(), sequence)) {
+                        fixture.accepted.push((handle.clone(), sequence));
+                    }
+                    match label.as_str() {
+                        "draft" if attempt == 1 => ServerReply::Drop,
+                        "unconfirmed" if attempt == 1 => ServerReply::Drop,
+                        "unconfirmed" => ServerReply::Error("the daemon disconnected".into()),
+                        "scroll:2" if !fixture.scroll_failed => {
+                            fixture.scroll_failed = true;
+                            ServerReply::Error("unknown or detached terminal handle".into())
+                        }
+                        "mouse" if !fixture.mouse_failed => {
+                            fixture.mouse_failed = true;
+                            ServerReply::Error("unknown or detached terminal handle".into())
+                        }
+                        _ => ServerReply::Data(Value::Null),
+                    }
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalDetach {
+                    handle,
+                    ..
+                }) => {
+                    fixture.detaches.push(handle);
+                    ServerReply::Data(Value::Null)
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        wait_for_handle(&view, "h1");
+        view.send(Command::Input(Input::Paste {
+            text: "draft".into(),
+        }))
+        .unwrap();
+        view.send(Command::Input(Input::Paste {
+            text: "unconfirmed".into(),
+        }))
+        .unwrap();
+        wait_for_handle(&view, "h2");
+        view.send(Command::Input(Input::Scroll { lines: 2 }))
+            .unwrap();
+        wait_for_handle(&view, "h3");
+        view.send(Command::Input(Input::Mouse {
+            event: event::MouseEvent {
+                kind: event::MouseEventKind::Down(event::MouseButton::Left),
+                column: 1,
+                row: 1,
+                modifiers: KeyModifiers::NONE,
+            },
+        }))
+        .unwrap();
+        wait_for_handle(&view, "h4");
+        view.send(Command::Input(Input::Paste {
+            text: "after".into(),
+        }))
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let done = {
+                let fixture = shared.lock().unwrap();
+                fixture
+                    .inputs
+                    .iter()
+                    .any(|(handle, seq, text)| handle == "h4" && *seq == 1 && text == "after")
+            };
+            if done {
+                let fixture = shared.lock().unwrap();
+                assert!(
+                    !fixture
+                        .inputs
+                        .iter()
+                        .any(|(handle, _, text)| handle != "h1" && text == "unconfirmed")
+                );
+                assert_eq!(
+                    fixture
+                        .accepted
+                        .iter()
+                        .filter(|(handle, _)| handle == "h1")
+                        .count(),
+                    2
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "recovery input not delivered");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(rejected_labels(&receiver), vec!["unconfirmed"]);
+        drop(view);
+    }
+
+    #[test]
+    fn no_restorable_session_clears_without_open_loop_then_new_view_attaches() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    if fixture.open_count == 1 || fixture.restorable {
+                        ServerReply::Data(
+                            serde_json::to_value(screen_for(
+                                &format!("h{}", fixture.open_count),
+                                "fresh",
+                                None,
+                            ))
+                            .unwrap(),
+                        )
+                    } else {
+                        ServerReply::Error("native session ended".into())
+                    }
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalRead {
+                    ..
+                }) => {
+                    if !fixture.read_failed {
+                        fixture.read_failed = true;
+                        return ServerReply::Error("native session ended".into());
+                    }
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalDetach {
+                    handle,
+                    ..
+                }) => {
+                    fixture.detaches.push(handle);
+                    ServerReply::Data(Value::Null)
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, _receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        // The first read reports the session ended; the retry open is
+        // authoritative, so the snapshot clears and stays cleared.
+        wait_for_snapshot_default(&view, &shared);
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(
+            shared.lock().unwrap().open_count,
+            2,
+            "ended view must not loop opens"
+        );
+        shared.lock().unwrap().restorable = true;
+        drop(view);
+        let (updates, _receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        wait_for_handle(&view, "h3");
+        drop(view);
+    }
+
+    #[test]
+    fn transient_open_failures_are_paced() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    retry,
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    fixture.opens.push((retry, Instant::now()));
+                    if fixture.open_count <= 3 {
+                        ServerReply::Error("the daemon disconnected".into())
+                    } else {
+                        ServerReply::Data(
+                            serde_json::to_value(screen_for("h4", "fresh", None)).unwrap(),
+                        )
+                    }
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, _receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        wait_for_handle(&view, "h4");
+        let opens = shared.lock().unwrap().opens.clone();
+        assert_eq!(opens.len(), 4);
+        assert!(opens.iter().all(|(retry, _)| !retry));
+        for pair in opens.windows(2) {
+            assert!(
+                pair[1].1.duration_since(pair[0].1) >= Duration::from_millis(150),
+                "open attempts must be paced"
+            );
+        }
+        drop(view);
+    }
+
+    #[test]
+    fn repeated_disconnected_screens_stay_empty_and_paced_then_healthy() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    retry,
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    fixture.opens.push((retry, Instant::now()));
+                    if !fixture.restorable {
+                        ServerReply::Data(
+                            serde_json::to_value(screen_for(
+                                &format!("h{}", fixture.open_count),
+                                "stale",
+                                Some("native terminal disconnected; retry attachment".into()),
+                            ))
+                            .unwrap(),
+                        )
+                    } else {
+                        ServerReply::Data(
+                            serde_json::to_value(screen_for(
+                                &format!("h{}", fixture.open_count),
+                                "fresh",
+                                None,
+                            ))
+                            .unwrap(),
+                        )
+                    }
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalInput {
+                    handle,
+                    sequence,
+                    input,
+                    ..
+                }) => {
+                    fixture.inputs.push((handle, sequence, input_label(&input)));
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalDetach {
+                    handle,
+                    ..
+                }) => {
+                    fixture.detaches.push(handle);
+                    ServerReply::Data(Value::Null)
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        view.send(Command::Input(Input::Paste {
+            text: "early".into(),
+        }))
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if shared.lock().unwrap().detaches.contains(&"h3".to_string()) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "disconnected opens did not continue"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*view.state.lock().unwrap(), Snapshot::default());
+        assert!(
+            shared.lock().unwrap().inputs.is_empty(),
+            "no input may reach a disconnected handle"
+        );
+        shared.lock().unwrap().restorable = true;
+        wait_for_handle(&view, "h4");
+        let fixture = shared.lock().unwrap();
+        assert!(fixture.detaches.contains(&"h1".to_string()));
+        assert!(fixture.detaches.contains(&"h2".to_string()));
+        assert!(fixture.detaches.contains(&"h3".to_string()));
+        for pair in fixture.opens.windows(2) {
+            assert!(
+                pair[1].1.duration_since(pair[0].1) >= Duration::from_millis(150),
+                "disconnected opens must be paced"
+            );
+        }
+        drop(fixture);
+        assert_eq!(rejected_labels(&receiver), vec!["early"]);
+        view.send(Command::Input(Input::Paste {
+            text: "fresh".into(),
+        }))
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let done = {
+                let fixture = shared.lock().unwrap();
+                fixture
+                    .inputs
+                    .iter()
+                    .any(|(handle, seq, text)| handle == "h4" && *seq == 1 && text == "fresh")
+            };
+            if done {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "fresh input not delivered after recovery"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(view);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let done = shared.lock().unwrap().detaches.contains(&"h4".to_string());
+            if done {
+                break;
+            }
+            assert!(Instant::now() < deadline, "stop must detach promptly");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn screen(text: &str) -> Screen {
         Screen {
             handle: "view".into(),

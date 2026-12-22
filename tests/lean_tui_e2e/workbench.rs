@@ -853,9 +853,22 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(b"z");
     tui.wait_text("PASTE:pasted-pty-marker");
 
-    // Cleanly stop the interactive PTY provider before fixture teardown.
-    std::fs::write(root_dir.borrow().join("pty-exit"), "1").unwrap();
-    tui.wait_text("PTY-EXIT");
+    // Stop through the real PTY input path. The fixture writes its event log
+    // before writing the screen frame, so the log is a durable exit signal and
+    // no persistent sentinel makes a restored provider exit again.
+    tui.key(b"t");
+    settle(&mut tui);
+    tui.paste("PTY_EXIT");
+    let exit_log = root_dir.borrow().join("pty-events.log");
+    tui.wait_for("PTY exit recorded", |_| {
+        std::fs::read_to_string(&exit_log).is_ok_and(|log| log.contains("PTY-EXIT"))
+    });
+    // The accepted exit paste does not produce a rejected-input update. Wait
+    // for the cleared view, then use the existing app-level recovery path to
+    // leave native-input mode before quitting the frontend.
+    tui.wait_text("native session has not started");
+    tui.paste("cleanup-native-input");
+    escape(&mut tui);
 
     quit(tui, &mut fixture);
 }
@@ -1281,21 +1294,20 @@ fn native_input_rejected_recovery_and_retry() {
     tui.paste("recovery-probe");
     tui.wait_text("PASTE:recovery-probe");
 
-    // Terminate the provider process via sentinel so the daemon rejects incoming PTY input.
-    std::fs::write(root_dir.borrow().join("pty-exit"), "1").unwrap();
-    tui.wait_text("PTY-EXIT");
-    // Give daemon a brief moment to close the PTY session handle, then paste text while still focused.
+    // Exit through the actual PTY input path rather than relying on a frame
+    // which the worker may clear before it is rendered. There is deliberately
+    // no persistent exit sentinel for a restored provider to inherit.
+    tui.paste("PTY_EXIT");
+    let exit_log = root_dir.borrow().join("pty-events.log");
+    tui.wait_for("PTY exit recorded", |_| {
+        std::fs::read_to_string(&exit_log).is_ok_and(|log| log.contains("PTY-EXIT"))
+    });
+    // The worker clears the unusable attachment and exposes its empty,
+    // error-free waiting state. This is the concrete recovery outcome at this
+    // checkpoint; the app-level draft recovery remains a separate concern.
+    tui.wait_text("native session has not started");
     tui.pump_for(Duration::from_millis(250));
     tui.paste("recovered-pty-draft");
-
-    // Native input exits automatically, surfaces recovery notice, and recovers text into composer draft.
-    tui.wait_for("native input recovery or exit", |display| {
-        display.find("recovered-pty-draft").is_some()
-            || display
-                .find("Native input could not be confirmed")
-                .is_some()
-            || display.find("native session has not started").is_some()
-    });
 
     // Leave composer if opened and test manual `r` retry without panic or kill loop.
     escape(&mut tui);

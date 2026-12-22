@@ -2377,3 +2377,124 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
         "{orch_tools:?}"
     );
 }
+
+#[test]
+fn disconnected_reader_keeps_the_live_cli_owned_by_retry_open() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let launches = dir.path().join("reader-launches.log");
+    let exit = dir.path().join("reader-exit");
+    let binary = dir.path().join("live-reader-fixture");
+    std::fs::write(
+        &binary,
+        format!(
+            "#!/usr/bin/env python3\nimport os,time\nwith open({launches:?}, 'a') as log: log.write(str(os.getpid()) + '\\n')\nprint('LIVE-READER-FIXTURE', flush=True)\nfor _ in range(600):\n    if os.path.exists({exit:?}): break\n    time.sleep(0.05)\n",
+            launches = launches.to_string_lossy(),
+            exit = exit.to_string_lossy(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let spec = agent::Spec {
+        provider: crate::config::ProviderKind::Opencode,
+        binary: binary.canonicalize().unwrap(),
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: dir.path().into(),
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(&core, "reader", "orchestrator", &spec, "")
+        .unwrap();
+    let launch_deadline = Instant::now() + Duration::from_secs(5);
+    while !launches.exists() {
+        assert!(
+            Instant::now() < launch_deadline,
+            "fixture CLI did not launch"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let first = core
+        .terminal_open("reader", "orchestrator", 80, 24, false)
+        .unwrap();
+    terminal::disconnect_for_test(&session.screen);
+    let disconnected = core
+        .terminal_read("reader", "orchestrator", &first.handle, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        disconnected.error.as_deref(),
+        Some("native terminal disconnected; retry attachment")
+    );
+    session.check_alive().unwrap();
+
+    // retry=true must reuse the live child, not launch a replacement merely
+    // because its reader is gone. The returned screen is still disconnected.
+    let retried = core
+        .terminal_open("reader", "orchestrator", 80, 24, true)
+        .unwrap();
+    assert_eq!(
+        retried.error.as_deref(),
+        Some("native terminal disconnected; retry attachment")
+    );
+    assert_ne!(retried.handle, first.handle);
+    assert!(Arc::ptr_eq(
+        &session,
+        &core.native.get("reader", "orchestrator").unwrap().unwrap()
+    ));
+    let pid: i32 = std::fs::read_to_string(&launches)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "the original CLI died");
+    assert_eq!(
+        std::fs::read_to_string(&launches).unwrap().lines().count(),
+        1
+    );
+    let error = core
+        .terminal_input(
+            "reader",
+            "orchestrator",
+            &retried.handle,
+            1,
+            terminal::Input::Paste {
+                text: "must not arrive".into(),
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("native terminal disconnected"), "{error}");
+
+    // Once the real child exits, the existing restore path gets a chance to
+    // recover a recorded session or report that none is available.
+    std::fs::write(&exit, "1").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session.check_alive().is_ok() {
+        assert!(Instant::now() < deadline, "fixture CLI did not exit");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    match core.terminal_open("reader", "orchestrator", 80, 24, true) {
+        Ok(screen) => assert!(screen.error.is_none(), "{screen:?}"),
+        Err(error) => {
+            let message = error.to_string();
+            assert!(
+                message.contains("native session has not started")
+                    || message.contains("no session was recorded")
+                    || message.contains("recorded no working directory"),
+                "{message}"
+            );
+        }
+    }
+    assert!(
+        std::fs::read_to_string(&launches).unwrap().lines().count() <= 2,
+        "retry open launched an unexpected restore storm"
+    );
+    core.native.shutdown().unwrap();
+}

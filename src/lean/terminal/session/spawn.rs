@@ -174,3 +174,8 @@ fn disconnect_terminal(state: &std::sync::Weak<Mutex<State>>) {
         state.revision = state.revision.wrapping_add(1);
     }
 }
+
+#[cfg(test)]
+pub(crate) fn disconnect_for_test(state: &Arc<Mutex<State>>) {
+    disconnect_terminal(&Arc::downgrade(state));
+}
