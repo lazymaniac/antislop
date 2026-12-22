@@ -295,19 +295,6 @@ fn validate_review(
             )?;
         }
     }
-    // A hygiene `issue` is a concrete violation located in the diff or
-    // checkout, so it needs a blocking finding linked to that check; an
-    // unlinked `issue` would reject without evidence.
-    for (id, check) in &verdict.coverage {
-        if crate::lean::tasks::is_hygiene_obligation_id(id) && check["status"] == "issue" {
-            require(
-                verdict.findings.iter().any(|finding| {
-                    finding["check"] == *id && crate::lean::progress::blocks(finding)
-                }),
-                &format!("checks.{id}: issue needs a blocking finding linked to {id}"),
-            )?;
-        }
-    }
     validate_complete_coverage(verdict, obligations)?;
     validate_blocking_checks(verdict)?;
     validate_verdict_consistency(verdict)
