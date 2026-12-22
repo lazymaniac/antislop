@@ -1,5 +1,5 @@
 use super::catalog::COMMANDS;
-use super::picker_layout::PickerLayout;
+use super::picker_layout::{HeaderSpec, PickerLayout};
 use super::*;
 use crate::lean::tui::theme::Theme;
 
@@ -566,14 +566,16 @@ impl Picker {
             self.items(view)
         };
         self.clamp_selection(items.len());
-        let header_rows = usize::from(self.status.is_some())
-            + if self.recommendation.is_some() {
-                1 + usize::from(frame.area().height.saturating_sub(5).min(2))
-            } else {
-                1
-            };
-        let Some(layout) = PickerLayout::new(frame.area(), items.len(), self.selected, header_rows)
-        else {
+        let Some(layout) = PickerLayout::new_with_headers(
+            frame.area(),
+            items.len(),
+            self.selected,
+            HeaderSpec {
+                status: self.status.is_some(),
+                recommendation_rows: usize::from(self.recommendation.is_some()) * 2,
+                query: true,
+            },
+        ) else {
             return;
         };
         let lines = self.draw_lines(&items, layout, theme);
@@ -593,7 +595,7 @@ impl Picker {
         } else {
             theme.chrome(picker_title(self.kind, layout.width))
         };
-        draw_picker(frame, layout.box_area, lines, &title, theme);
+        draw_picker(frame, layout, lines, &title, theme);
         if show_cursor {
             self.place_cursor(frame, layout);
         }
@@ -606,20 +608,22 @@ impl Picker {
         theme: &Theme,
     ) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
-        if let Some(status) = &self.status {
+        if layout.show_status
+            && let Some(status) = &self.status
+        {
             lines.push(Line::styled(
                 truncate(status, layout.inner),
                 theme.metadata(),
             ));
         }
-        if let Some((team, reason)) = &self.recommendation
-            && layout.header_rows >= 2
+        if layout.recommendation_rows >= 1
+            && let Some((team, reason)) = &self.recommendation
         {
             lines.push(Line::raw(truncate(
                 &format!("Orchestrator recommends: {}", team.name()),
                 layout.inner,
             )));
-            if layout.header_rows >= 3 {
+            if layout.recommendation_rows >= 2 {
                 let reason = if reason.trim().is_empty() {
                     "Default rigor for this plan."
                 } else {
@@ -632,10 +636,12 @@ impl Picker {
                 ));
             }
         }
-        lines.push(Line::raw(truncate(
-            &format!("> {}", self.query),
-            layout.inner,
-        )));
+        if layout.show_query {
+            lines.push(Line::raw(truncate(
+                &format!("> {}", self.query),
+                layout.inner,
+            )));
+        }
         if items.is_empty() {
             lines.push(Line::styled(
                 truncate(
@@ -646,27 +652,39 @@ impl Picker {
             ));
         }
         self.append_visible_items(&mut lines, items, layout, theme);
-        lines.push(Line::styled(
-            truncate(
-                &theme.chrome("↑/↓ move · Enter select · Esc close"),
-                layout.inner,
-            ),
-            theme.dim(),
-        ));
+        if layout.show_footer {
+            lines.push(Line::styled(
+                truncate(
+                    &theme.chrome("↑/↓ move · Enter select · Esc close"),
+                    layout.inner,
+                ),
+                theme.dim(),
+            ));
+        }
         lines
     }
 
     fn place_cursor(&self, frame: &mut Frame, layout: PickerLayout) {
-        if layout.box_area.width < 3
-            || usize::from(layout.box_area.height) <= layout.header_rows + 1
-        {
+        if !layout.show_query || layout.inner == 0 || layout.header_rows == 0 {
             return;
         }
-        let col = (2 + self.query.width()).min(layout.inner.saturating_sub(1)) as u16;
-        frame.set_cursor_position((
-            layout.box_area.x + 1 + col,
-            layout.box_area.y + layout.header_rows as u16,
-        ));
+        // The query is the last header line; its row follows the title
+        // row (when drawn) plus every header line above it.
+        let row =
+            layout.box_area.y + u16::from(layout.show_title) + (layout.header_rows - 1) as u16;
+        if row >= layout.box_area.bottom() {
+            return;
+        }
+        let col = (2 + self.query.width()).min(layout.inner - 1) as u16;
+        let x = layout
+            .box_area
+            .x
+            .saturating_add(layout.horizontal_padding)
+            .saturating_add(col);
+        if x >= layout.box_area.right() {
+            return;
+        }
+        frame.set_cursor_position((x, row));
     }
     fn append_visible_items(
         &self,
@@ -757,30 +775,31 @@ fn picker_title(kind: Kind, width: u16) -> &'static str {
 
 fn draw_picker(
     frame: &mut Frame,
-    area: Rect,
+    layout: PickerLayout,
     lines: Vec<Line<'static>>,
     title: &str,
     theme: &Theme,
 ) {
+    let area = layout.box_area;
     frame.render_widget(Clear, area);
     frame.render_widget(Block::default().style(theme.card()), area);
-    frame.render_widget(
-        Paragraph::new(theme.fit(title.trim(), usize::from(area.width.saturating_sub(2))))
-            .style(theme.accent()),
-        Rect::new(
-            area.x + u16::from(area.width > 1),
-            area.y,
-            area.width.saturating_sub(2),
-            area.height.min(1),
-        ),
-    );
-    frame.render_widget(
-        Paragraph::new(lines).style(theme.card()),
-        Rect::new(
-            area.x + u16::from(area.width > 1),
-            area.y.saturating_add(1),
-            area.width.saturating_sub(2),
-            area.height.saturating_sub(1),
-        ),
-    );
+    let text_width = area.width.saturating_sub(2 * layout.horizontal_padding);
+    if layout.show_title && text_width > 0 && area.height > 0 {
+        frame.render_widget(
+            Paragraph::new(theme.fit(title.trim(), usize::from(text_width))).style(theme.accent()),
+            Rect::new(area.x + layout.horizontal_padding, area.y, text_width, 1),
+        );
+    }
+    let body_y = area.y + u16::from(layout.show_title);
+    if body_y < area.bottom() && text_width > 0 {
+        frame.render_widget(
+            Paragraph::new(lines).style(theme.card()),
+            Rect::new(
+                area.x + layout.horizontal_padding,
+                body_y,
+                text_width,
+                area.bottom() - body_y,
+            ),
+        );
+    }
 }
