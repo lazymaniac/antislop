@@ -9,6 +9,7 @@ pub struct Agent {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub running: bool,
+    pub parked: Option<String>,
     /// Process ID of the running or latest turn, if reported.
     pub pid: Option<u32>,
     /// The current tool call while running, else the last outcome.
@@ -126,6 +127,15 @@ pub fn compact(n: u64) -> String {
 }
 
 impl Agent {
+    pub fn latest_round(&self) -> u64 {
+        let turn_open = self.running || self.parked.is_some();
+        u64::from(if turn_open {
+            self.turns
+        } else {
+            self.turns.saturating_sub(1)
+        })
+    }
+
     /// What this agent's turns cost, as reported or else as estimated.
     pub fn usage(&self) -> Usage {
         if self.reported > 0 {

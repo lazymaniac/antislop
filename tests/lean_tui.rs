@@ -8757,3 +8757,69 @@ fn observer_badge_respects_no_color_and_ascii_modes() {
         }
     }
 }
+
+#[test]
+fn parked_turns_keep_their_row_until_they_wake() {
+    use antislop::lean::tui::{
+        graph::{Health, health},
+        view::{TaskRow, View},
+    };
+    use jiff::{Timestamp, tz::TimeZone};
+    let event = |seq: u64, kind: &str, payload: serde_json::Value| json!({"seq":seq,"turn_id":"turn","kind":kind,"payload":payload,"created_ms":1_000 + seq});
+    let reset = 1_800_000_000_000_i64;
+    let at = Timestamp::from_millisecond(reset)
+        .unwrap()
+        .to_zoned(TimeZone::system())
+        .strftime("%Y-%m-%d %H:%M %Z")
+        .to_string();
+    for (reset_at_ms, state) in [
+        (Some(reset), format!("parked — resets at {at}")),
+        (None, "parked — reset time unknown — polling".to_owned()),
+    ] {
+        let mut view = View::default();
+        view.tasks = vec![TaskRow {
+            id: "t1".into(),
+            title: "First task".into(),
+            status: "working".into(),
+            ..TaskRow::default()
+        }];
+        let payload = json!({"role":"worker:t1","reset_at_ms":reset_at_ms});
+        view.apply(&event(
+            1,
+            "turn_started",
+            json!({"role":"worker:t1","provider":"pi"}),
+        ));
+        view.apply(&event(
+            2,
+            "turn_finished",
+            json!({"role":"worker:t1","status":"completed"}),
+        ));
+        view.apply(&event(
+            3,
+            "turn_started",
+            json!({"role":"worker:t1","provider":"pi"}),
+        ));
+        view.apply(&event(4, "turn_parked", payload.clone()));
+
+        let agent = &view.agents["worker:t1"];
+        assert_eq!(agent.parked.as_deref(), Some(state.as_str()));
+        assert_eq!(agent.activity, state);
+        assert!(!agent.running);
+        assert_eq!(agent.turns, 1, "a parked turn has not finished");
+        assert_eq!(agent.latest_round(), 1);
+        assert_eq!(view.tasks[0].activity, format!("worker {state}"));
+        assert_eq!(health(&view, "worker:t1"), Health::Waiting);
+        assert!(!format!("{:?}", view.cards).contains('✗'));
+
+        view.apply(&event(5, "turn_waking", payload));
+        let agent = &view.agents["worker:t1"];
+        assert!(agent.running);
+        assert_eq!(agent.parked, None);
+        assert_eq!(agent.activity, "resumed after provider limit");
+        assert_eq!(
+            view.tasks[0].activity,
+            "worker resumed after provider limit"
+        );
+        assert_eq!(health(&view, "worker:t1"), Health::Working);
+    }
+}

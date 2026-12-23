@@ -91,6 +91,13 @@ pub fn doing(view: &View, key: &str) -> Option<String> {
     (!text.is_empty() && text != "starting turn").then_some(text)
 }
 
+fn parked(view: &View, role: &str, row: &TaskRow) -> Option<String> {
+    view.agents
+        .get(&format!("{role}:{}", row.id))?
+        .parked
+        .clone()
+}
+
 /// Live activity for the task card follows the currently executing phase.
 pub fn task_activity(view: &View, row: &TaskRow) -> Option<String> {
     if row.status == status::REVIEWING {
@@ -105,6 +112,9 @@ pub fn task_activity(view: &View, row: &TaskRow) -> Option<String> {
 /// stopped with. Independent of the state word and the provider, and
 /// `None` when there is nothing of the sort to say.
 pub fn worker_activity(view: &View, row: &TaskRow) -> Option<String> {
+    if let Some(parked) = parked(view, "worker", row) {
+        return Some(parked);
+    }
     if row.status == status::WORKING
         && let Some(doing) = doing(view, &format!("worker:{}", row.id))
     {
@@ -123,6 +133,9 @@ pub fn worker_activity(view: &View, row: &TaskRow) -> Option<String> {
 /// The reviewer's own line under its state, read the same way: what its
 /// check is doing while it runs, or the cause a rejection stopped with.
 pub fn reviewer_activity(view: &View, row: &TaskRow) -> Option<String> {
+    if let Some(parked) = parked(view, "reviewer", row) {
+        return Some(parked);
+    }
     if row.status == status::REVIEWING
         && let Some(doing) = doing(view, &format!("reviewer:{}", row.id))
     {

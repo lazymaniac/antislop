@@ -28,8 +28,8 @@ pub(super) use presentation::{
     planning_specialist,
 };
 pub use presentation::{
-    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, session_action_name,
-    session_action_words, status_label, target_name, truncate, wrap,
+    agent_name, clean, clean_line, draw_min_term_guard, duration, fit_hint, park_reset_label,
+    session_action_name, session_action_words, status_label, target_name, truncate, wrap,
 };
 pub(super) use projection::session_action_message;
 

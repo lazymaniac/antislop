@@ -84,13 +84,10 @@ impl App {
     fn latest_round(&self, details: &Details) -> u64 {
         self.task_row_round(&details.key)
             .or_else(|| {
-                self.view.agents.get(&details.key).map(|agent| {
-                    if agent.running {
-                        u64::from(agent.turns)
-                    } else {
-                        u64::from(agent.turns.saturating_sub(1))
-                    }
-                })
+                self.view
+                    .agents
+                    .get(&details.key)
+                    .map(view::Agent::latest_round)
             })
             .unwrap_or(0)
     }

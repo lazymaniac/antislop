@@ -82,6 +82,8 @@ const HANDLERS: &[(&str, Handler)] = &[
     ("turn_started", agents::on_turn_started),
     ("turn_queued", agents::on_turn_queued),
     ("turn_finished", agents::on_turn_finished),
+    ("turn_parked", agents::on_turn_parked),
+    ("turn_waking", agents::on_turn_waking),
     ("provider_activity", agents::on_provider_activity),
     ("graph_task", graph_task),
     (

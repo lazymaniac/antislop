@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::{COMMENT_ORCHESTRATOR, tui::theme::Tone};
 use serde_json::Value;
 
 pub(super) fn on_agent_final(
@@ -21,6 +22,7 @@ pub(super) fn on_turn_queued(view: &mut View, _: &Value, payload: &Value, _: Str
     let key = view.agent_key(payload["role"].as_str().unwrap_or_default());
     let agent = view.agents.entry(key.clone()).or_default();
     agent.running = false;
+    agent.parked = None;
     agent.started_ms = None;
     agent.last_provider_progress_ms = None;
     agent.provider = payload["provider"].as_str().unwrap_or_default().to_owned();
@@ -245,10 +247,47 @@ fn record_agent_start(
     agent.model = payload["model"].as_str().map(str::to_owned);
     agent.effort = payload["effort"].as_str().map(str::to_owned);
     agent.running = true;
+    agent.parked = None;
     agent.started_ms = event["created_ms"].as_i64().filter(|ms| *ms > 0);
     agent.last_provider_progress_ms = None;
     agent.activity = "starting turn".into();
     view.roles.insert(turn.to_owned(), key.to_owned());
+}
+
+pub(super) fn on_turn_parked(view: &mut View, _: &Value, payload: &Value, _: String, turn: &str) {
+    let label = format!(
+        "parked — {}",
+        park_reset_label(payload["reset_at_ms"].as_i64())
+    );
+    set_park_state(view, payload, turn, Some(label));
+}
+
+pub(super) fn on_turn_waking(view: &mut View, _: &Value, payload: &Value, _: String, turn: &str) {
+    set_park_state(view, payload, turn, None);
+}
+
+fn set_park_state(view: &mut View, payload: &Value, turn: &str, parked: Option<String>) {
+    let key = view.agent_key(payload["role"].as_str().unwrap_or_default());
+    if key.is_empty() {
+        return;
+    }
+    let (activity, tone) = match &parked {
+        Some(label) => (label.clone(), Tone::Waiting),
+        None => ("resumed after provider limit".to_owned(), Tone::Active),
+    };
+    view.roles.insert(turn.to_owned(), key.clone());
+    let agent = view.agents.entry(key.clone()).or_default();
+    agent.running = parked.is_none();
+    agent.parked = parked;
+    agent.last_provider_progress_ms = None;
+    agent.activity = activity.clone();
+    let who = key.split(':').next().unwrap_or_default().to_owned();
+    if matches!(key.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
+        view.activity = Some(format!("orchestrator {activity}"));
+    } else if let Some(row) = view.row_of(&key) {
+        row.activity = format!("{who} {activity}");
+    }
+    view.system_card(&who, format!("{key} {activity}"), tone);
 }
 
 pub(super) fn on_turn_finished(
@@ -433,6 +472,7 @@ fn finish_agent_turn(view: &mut View, key: &str, event: &Value, payload: &Value,
         let outcome = turn_outcome(payload, failed);
         let agent = view.agents.entry(key.to_owned()).or_default();
         agent.running = false;
+        agent.parked = None;
         agent.turns += 1;
         if let Some(prompt) = payload["prompt_bytes"].as_u64() {
             // About four bytes a token in English text and code.
