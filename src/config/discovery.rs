@@ -18,12 +18,14 @@ use super::ProviderKind;
 use super::catalog::catalog_models;
 use crate::lean::process_tree;
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// Where a resolved listing came from.
@@ -329,13 +331,26 @@ fn discover_models_with_control(
         return fallback(format!("{}: missing piped output", command.display()));
     };
     let stdout_provider = *provider;
-    let stdout_reader = std::thread::spawn(move || drain_stdout(&stdout_provider, stdout_pipe));
-    let stderr_reader = std::thread::spawn(move || drain_stderr(stderr_pipe));
+    let stop_readers = Arc::new(AtomicBool::new(false));
+    let stdout_stop = Arc::clone(&stop_readers);
+    let stderr_stop = Arc::clone(&stop_readers);
+    let stdout_reader =
+        thread::spawn(move || drain_stdout(&stdout_provider, stdout_pipe, &stdout_stop));
+    let stderr_reader = thread::spawn(move || drain_stderr(stderr_pipe, &stderr_stop));
     let waited = wait_with_timeout(&mut child, timeout, pid, &marker, control);
     // On exit a descendant may still hold a pipe open; give readers a
-    // short grace, then reap the owned tree so the pipes close and the
-    // readers can finish instead of blocking on a stranger's fd.
-    reap_readers(&mut child, pid, &marker, &stdout_reader, &stderr_reader);
+    // short grace, reap the owned tree, and if an unowned process still
+    // holds or writes to a pipe, stop draining so the readers exit and
+    // release their pipe ends within the deadline.
+    reap_readers(
+        &mut child,
+        pid,
+        &marker,
+        &waited,
+        &stop_readers,
+        &stdout_reader,
+        &stderr_reader,
+    );
     let stdout = stdout_reader.join().unwrap_or_default();
     let stderr = stderr_reader.join().unwrap_or_default();
     control.release();
@@ -418,19 +433,26 @@ fn wait_with_timeout(
 }
 
 /// After the child has exited (or been killed), collect the drain threads:
-/// briefly wait for them to see EOF, then reap the owned tree and wait
-/// again so a pipe held by a descendant cannot block the caller.
+/// briefly wait for them to see EOF, reap the owned tree and wait again,
+/// then signal the readers to stop so a pipe held or continuously written
+/// by an unowned detached process cannot block the caller.
 fn reap_readers(
     child: &mut Child,
     pid: i32,
     marker: &str,
-    stdout: &std::thread::JoinHandle<StdoutCapture>,
-    stderr: &std::thread::JoinHandle<StderrCapture>,
+    waited: &Result<Wait, String>,
+    stop_readers: &AtomicBool,
+    stdout: &JoinHandle<StdoutCapture>,
+    stderr: &JoinHandle<StderrCapture>,
 ) {
-    let deadline = Instant::now() + READER_GRACE;
-    while !(stdout.is_finished() && stderr.is_finished()) && Instant::now() < deadline {
-        std::thread::sleep(POLL);
+    if !matches!(waited, Ok(Wait::Exited(_))) {
+        // Timeout, cancellation, and wait errors already killed the owned
+        // tree and discard pipe output; stop readers immediately so joins
+        // finish within one poll interval.
+        stop_readers.store(true, Ordering::Release);
+        return;
     }
+    wait_for_readers(stdout, stderr, READER_GRACE);
     if stdout.is_finished() && stderr.is_finished() {
         return;
     }
@@ -438,6 +460,78 @@ fn reap_readers(
     let _ = child.kill();
     let _ = child.wait();
     process_tree::kill_tree(pid, marker);
+    wait_for_readers(stdout, stderr, READER_GRACE);
+    if !(stdout.is_finished() && stderr.is_finished()) {
+        stop_readers.store(true, Ordering::Release);
+    }
+}
+
+fn wait_for_readers(
+    stdout: &JoinHandle<StdoutCapture>,
+    stderr: &JoinHandle<StderrCapture>,
+    grace: Duration,
+) {
+    let deadline = Instant::now() + grace;
+    while !(stdout.is_finished() && stderr.is_finished()) && Instant::now() < deadline {
+        thread::sleep(POLL);
+    }
+}
+
+enum ReadStep {
+    Data(usize),
+    Eof,
+    Stopped,
+}
+
+fn set_nonblocking(fd: RawFd) -> bool {
+    // SAFETY: `fd` is a valid open pipe descriptor owned by the caller.
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        if flags < 0 {
+            return false;
+        }
+        libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) == 0
+    }
+}
+
+fn poll_readable(fd: RawFd, timeout: Duration) -> bool {
+    let mut pfd = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let timeout_ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: `pfd` is a valid stack-allocated `pollfd` for one descriptor.
+    unsafe { libc::poll(&mut pfd, 1, timeout_ms) > 0 }
+}
+
+fn read_chunk(
+    pipe: &mut impl Read,
+    fd: RawFd,
+    nonblocking: bool,
+    stop: &AtomicBool,
+    buf: &mut [u8],
+) -> ReadStep {
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return ReadStep::Stopped;
+        }
+        if !nonblocking && !poll_readable(fd, POLL) {
+            continue;
+        }
+        match pipe.read(buf) {
+            Ok(0) => return ReadStep::Eof,
+            Ok(read) => return ReadStep::Data(read),
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                if stop.load(Ordering::Acquire) {
+                    return ReadStep::Stopped;
+                }
+                poll_readable(fd, POLL);
+            }
+            Err(_) => return ReadStep::Eof,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -454,17 +548,23 @@ struct StderrCapture {
 /// Drain stdout, parsing complete lines as they arrive into an
 /// order-preserving deduped candidate list. Storage stays bounded: only
 /// unique models and one line buffer are kept, and draining never stops
-/// even once the model cap is reached.
-fn drain_stdout(provider: &ProviderKind, mut pipe: std::process::ChildStdout) -> StdoutCapture {
+/// even once the model cap is reached, until EOF or `stop` is signalled.
+fn drain_stdout(
+    provider: &ProviderKind,
+    mut pipe: ChildStdout,
+    stop: &AtomicBool,
+) -> StdoutCapture {
+    let fd = pipe.as_raw_fd();
+    let nonblocking = set_nonblocking(fd);
     let mut models: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut line: Vec<u8> = Vec::new();
     let mut line_dropped = false;
     let mut buf = [0u8; 8192];
     loop {
-        match pipe.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
+        match read_chunk(&mut pipe, fd, nonblocking, stop, &mut buf) {
+            ReadStep::Eof | ReadStep::Stopped => break,
+            ReadStep::Data(read) => {
                 for &byte in &buf[..read] {
                     if byte == b'\n' {
                         if !line_dropped {
@@ -491,15 +591,18 @@ fn drain_stdout(provider: &ProviderKind, mut pipe: std::process::ChildStdout) ->
 }
 
 /// Drain stderr into a bounded tail: keep the last [`MAX_STDERR_BYTES`]
-/// bytes, noting truncation, while never stopping the drain.
-fn drain_stderr(mut pipe: std::process::ChildStderr) -> StderrCapture {
+/// bytes, noting truncation, while draining until EOF or `stop` is
+/// signalled.
+fn drain_stderr(mut pipe: ChildStderr, stop: &AtomicBool) -> StderrCapture {
+    let fd = pipe.as_raw_fd();
+    let nonblocking = set_nonblocking(fd);
     let mut kept: Vec<u8> = Vec::new();
     let mut truncated = false;
     let mut buf = [0u8; 8192];
     loop {
-        match pipe.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
+        match read_chunk(&mut pipe, fd, nonblocking, stop, &mut buf) {
+            ReadStep::Eof | ReadStep::Stopped => break,
+            ReadStep::Data(read) => {
                 kept.extend_from_slice(&buf[..read]);
                 if kept.len() > MAX_STDERR_BYTES {
                     let excess = kept.len() - MAX_STDERR_BYTES;

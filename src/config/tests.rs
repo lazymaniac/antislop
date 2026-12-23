@@ -1422,3 +1422,236 @@ fn discovery_marker_is_scoped_to_the_owning_project() {
         "marker not project-scoped: {tag} vs {expected}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn discovery_bounds_readers_when_detached_descendant_holds_or_writes_pipes() {
+    use discovery::{ListingSource, discover_models};
+    use std::fs;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    struct PidGuard(Vec<i32>);
+    impl Drop for PidGuard {
+        fn drop(&mut self) {
+            for &pid in &self.0 {
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
+            }
+        }
+    }
+
+    fn read_pid(path: &Path) -> i32 {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Ok(text) = fs::read_to_string(path)
+                && let Ok(pid) = text.trim().parse::<i32>()
+            {
+                return pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "detached descendant never recorded its pid at {}",
+                path.display()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn wait_file_text(path: &Path) -> String {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Ok(text) = fs::read_to_string(path)
+                && !text.is_empty()
+            {
+                return text;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {}",
+                path.display()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    // Helper that writes a wrapper script spawning a detached descendant
+    // (own session via start_new_session=True, discovery marker removed)
+    // that inherits stdout and stderr.
+    let make_wrapper = |dir: &Path,
+                        name: &str,
+                        mode: &str,
+                        pid_file: &Path,
+                        probe_file: &Path,
+                        status_file: &Path| {
+        let script_py = dir.join(format!("{name}.py"));
+        let py = format!(
+            r#"import errno, os, signal, subprocess, sys, time
+
+marker = {marker:?}
+mode = {mode:?}
+pid_file = {pid_file:?}
+probe_file = {probe_file:?}
+status_file = {status_file:?}
+
+descendant = r'''
+import errno, os, signal, sys, time
+signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+mode = sys.argv[1]
+probe_file = sys.argv[2]
+status_file = sys.argv[3]
+deadline = time.monotonic() + 5.0
+if mode.endswith("_chatty"):
+    stdout_closed = False
+    stderr_closed = False
+    while time.monotonic() < deadline and not (stdout_closed and stderr_closed):
+        if not stdout_closed:
+            try:
+                os.write(1, b"   \n")
+            except BrokenPipeError:
+                stdout_closed = True
+            except OSError as e:
+                if e.errno == errno.EPIPE:
+                    stdout_closed = True
+                else:
+                    raise
+        if not stderr_closed:
+            try:
+                os.write(2, b"noise\n")
+            except BrokenPipeError:
+                stderr_closed = True
+            except OSError as e:
+                if e.errno == errno.EPIPE:
+                    stderr_closed = True
+                else:
+                    raise
+        time.sleep(0.005)
+    with open(status_file, "w") as f:
+        f.write(f"stdout_closed={{stdout_closed}} stderr_closed={{stderr_closed}}\n")
+else:
+    while time.monotonic() < deadline and not os.path.exists(probe_file):
+        time.sleep(0.01)
+    def is_closed(fd):
+        try:
+            os.write(fd, b"x")
+            return False
+        except BrokenPipeError:
+            return True
+        except OSError as e:
+            return e.errno == errno.EPIPE
+    sc = is_closed(1)
+    ec = is_closed(2)
+    with open(status_file, "w") as f:
+        f.write(f"stdout_closed={{sc}} stderr_closed={{ec}}\n")
+'''
+
+if mode.startswith("exit0"):
+    sys.stdout.write("detached-model-a\ndetached-model-b\n")
+    sys.stdout.flush()
+
+env = dict(os.environ)
+env.pop(marker, None)
+proc = subprocess.Popen(
+    [sys.executable, "-c", descendant, mode, probe_file, status_file],
+    stdin=subprocess.DEVNULL,
+    stdout=None,
+    stderr=None,
+    env=env,
+    start_new_session=True,
+)
+with open(pid_file, "w") as f:
+    f.write(str(proc.pid))
+
+if mode.startswith("exit0"):
+    sys.exit(0)
+else:
+    time.sleep(30.0)
+"#,
+            marker = MARKER,
+            mode = mode,
+            pid_file = pid_file.to_str().unwrap(),
+            probe_file = probe_file.to_str().unwrap(),
+            status_file = status_file.to_str().unwrap(),
+        );
+        fs::write(&script_py, py).unwrap();
+        discovery_script(
+            dir,
+            name,
+            &format!("exec python3 '{}'\n", script_py.display()),
+        )
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut guard = PidGuard(Vec::new());
+    let timeout = Duration::from_secs(1);
+    let max_elapsed = timeout + Duration::from_millis(1500);
+
+    let mut run_case = |name: &str, mode: &str, expect_alive_probe: bool| {
+        let pid_file = dir.path().join(format!("{name}.pid"));
+        let probe_file = dir.path().join(format!("{name}.probe"));
+        let status_file = dir.path().join(format!("{name}.status"));
+        let wrapper = make_wrapper(dir.path(), name, mode, &pid_file, &probe_file, &status_file);
+        let start = Instant::now();
+        let listing = discover_models(&ProviderKind::Agy, &wrapper, &[], timeout, None);
+        let elapsed = start.elapsed();
+        let pid = read_pid(&pid_file);
+        guard.0.push(pid);
+        assert!(
+            elapsed < max_elapsed,
+            "{mode} overran deadline: elapsed={elapsed:?} >= bound={max_elapsed:?}"
+        );
+        if expect_alive_probe {
+            // Discovery must not have killed the unowned detached descendant.
+            assert_eq!(
+                unsafe { libc::kill(pid, 0) },
+                0,
+                "{mode}: detached descendant should still be alive (not owned by discovery)"
+            );
+            fs::write(&probe_file, "probe").unwrap();
+        }
+        let status = wait_file_text(&status_file);
+        assert_eq!(
+            status.trim(),
+            "stdout_closed=True stderr_closed=True",
+            "{mode}: readers did not release pipe ends: {status}"
+        );
+        listing
+    };
+
+    // 1. Wrapper prints models and exits 0; quiet detached descendant holds stdout & stderr.
+    let listing = run_case("exit0-quiet", "exit0_quiet", true);
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.models, ["detached-model-a", "detached-model-b"]);
+    assert_eq!(listing.failure, None);
+
+    // 2. Wrapper times out; quiet detached descendant holds stdout & stderr.
+    let listing = run_case("timeout-quiet", "timeout_quiet", true);
+    assert_eq!(listing.source, ListingSource::Catalog);
+    assert!(
+        listing
+            .failure
+            .as_deref()
+            .is_some_and(|f| f.contains("timed out after 1s")),
+        "expected raw timeout reason, got {:?}",
+        listing.failure
+    );
+
+    // 3. Wrapper prints models and exits 0; chatty detached descendant keeps writing to stdout & stderr.
+    let listing = run_case("exit0-chatty", "exit0_chatty", false);
+    assert_eq!(listing.source, ListingSource::Live);
+    assert_eq!(listing.models, ["detached-model-a", "detached-model-b"]);
+    assert_eq!(listing.failure, None);
+
+    // 4. Wrapper times out; chatty detached descendant keeps writing to stdout & stderr.
+    let listing = run_case("timeout-chatty", "timeout_chatty", false);
+    assert_eq!(listing.source, ListingSource::Catalog);
+    assert!(
+        listing
+            .failure
+            .as_deref()
+            .is_some_and(|f| f.contains("timed out after 1s")),
+        "expected raw timeout reason, got {:?}",
+        listing.failure
+    );
+}
