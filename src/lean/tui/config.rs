@@ -19,10 +19,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub use model::{ConfigEditor, DIAGNOSTIC_HISTORY_LIMIT, DiscoveryFetch, DiscoveryTarget, Field};
-pub use view::{
-    ApplicationField, ConfigOrigin, FieldDescriptor, FieldKey, FieldView, Group, Origin, Panel,
-    PanelDescriptor, Section, SectionDescriptor,
-};
+pub use view::{ApplicationField, FieldDescriptor, FieldKey, Group, Origin, Panel, Section};
 
 /// The daemon envelope differs between the legacy read response and the
 /// write response. Keep the operation in one validator so a read cannot be

@@ -80,8 +80,6 @@ impl Origin {
     }
 }
 
-pub type ConfigOrigin = Origin;
-
 /// Basic and advanced presentation groups.  Grouping is metadata only; it
 /// does not hide or reorder the underlying editor fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,8 +87,6 @@ pub enum Group {
     Primary,
     Advanced,
 }
-
-pub type FieldGroup = Group;
 
 /// A borrowed editable field and its friendly presentation metadata.
 #[derive(Debug)]
@@ -123,8 +119,6 @@ impl<'a> FieldDescriptor<'a> {
         self.field.error.as_deref()
     }
 }
-
-pub type FieldView<'a> = FieldDescriptor<'a>;
 
 /// A section containing borrowed field descriptors.  Known sections are
 /// emitted even when their field list is empty, which keeps structural edit
@@ -186,8 +180,6 @@ impl<'a> Section<'a> {
     }
 }
 
-pub type SectionDescriptor<'a> = Section<'a>;
-
 /// Application-managed values are visible to a panel without becoming
 /// editable draft fields.  In particular, schema_version is not synthesized
 /// into `ConfigEditor.fields` or exposed as an editable input.
@@ -207,10 +199,6 @@ pub struct Panel<'a> {
     pub sections: Vec<Section<'a>>,
     pub application_fields: Vec<ApplicationField>,
 }
-
-pub type PanelDescriptor<'a> = Panel<'a>;
-pub type ConfigPanel<'a> = Panel<'a>;
-pub type ConfigSection<'a> = Section<'a>;
 
 impl<'a> Panel<'a> {
     pub fn section(&self, key: &str) -> Option<&Section<'a>> {
@@ -322,12 +310,6 @@ impl ConfigEditor {
                 managed_by: "application",
             }],
         }
-    }
-
-    /// Alias for callers that name the projection after the view rather than
-    /// the panel.  It has the same borrowed, read-only semantics.
-    pub fn view(&self) -> Panel<'_> {
-        self.panel()
     }
 }
 

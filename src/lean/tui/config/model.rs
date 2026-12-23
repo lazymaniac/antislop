@@ -58,14 +58,11 @@ pub struct ConfigEditor {
     /// (provider, binary and merged args), so a listing fetched for one
     /// command is never reused for another.
     pub(super) model_cache: BTreeMap<DiscoveryTarget, crate::config::ModelListing>,
-    /// Last resolved discovery target; a change re-fetches only after the
-    /// picker was opened once, never per keystroke.
-    pub(super) discovery_target: Option<DiscoveryTarget>,
     /// The next fetch the frontend spawns outside the editor.
     pub(super) discovery_queue: Option<DiscoveryFetch>,
     /// The last requested target became invalid, drifted, or was retired
     /// while a run for it may still be live; the next navigation to a valid
-    /// target re-fetches even if it equals `discovery_target`.
+    /// target re-fetches even if it equals the state's target.
     pub(super) discovery_stale: bool,
     /// The frontend must cancel live runs for this editor's project: set
     /// when the requested target is invalidated or the profile/provider
@@ -137,12 +134,8 @@ pub struct DiscoveryTarget {
 pub(in crate::lean::tui) struct DiscoveryState {
     pub(in crate::lean::tui) generation: u64,
     pub(in crate::lean::tui) profile_path: Vec<String>,
-    pub(in crate::lean::tui) provider: ProviderKind,
-    pub(in crate::lean::tui) binary: PathBuf,
-    /// Merged launch args the listing was fetched with; part of the
-    /// reply guard, not just the cache key.
-    pub(in crate::lean::tui) args: Vec<String>,
-    pub(in crate::lean::tui) workspace: PathBuf,
+    /// Full resolved launch target shared by cache, reply and drift guards.
+    pub(in crate::lean::tui) target: DiscoveryTarget,
     pub(in crate::lean::tui) candidates: Vec<String>,
     /// Where `candidates` came from: the provider CLI or the built-in
     /// catalog fallback.
@@ -320,7 +313,6 @@ impl ConfigEditor {
             discovery: None,
             model_picker: None,
             model_cache: BTreeMap::new(),
-            discovery_target: None,
             discovery_queue: None,
             discovery_stale: false,
             pending_discovery_retirement: false,
@@ -351,14 +343,10 @@ impl ConfigEditor {
                 // cached listings for the old workspace are no longer
                 // resolvable and any live run belongs to the old owner.
                 let drifted = !self.owner_directory.as_os_str().is_empty()
-                    && (self
+                    && self
                         .discovery
                         .as_ref()
-                        .is_some_and(|state| state.inflight && state.workspace != new_owner)
-                        || self
-                            .discovery_target
-                            .as_ref()
-                            .is_some_and(|target| target.workspace != new_owner));
+                        .is_some_and(|state| state.target.workspace != new_owner);
                 self.owner_directory = new_owner;
                 self.prune_model_cache();
                 if drifted {

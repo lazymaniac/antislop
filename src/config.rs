@@ -13,7 +13,7 @@ pub const SCHEMA_VERSION: u32 = 6;
 #[path = "config/tests.rs"]
 mod tests;
 pub mod validation;
-pub use validation::{ConfigValidationIssue, ValidationIssue};
+pub use validation::ValidationIssue;
 
 use crate::{Error, Result, require};
 use serde::{Deserialize, Serialize};

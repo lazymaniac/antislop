@@ -186,16 +186,12 @@ impl ConfigEditor {
                 self.discovery = Some(DiscoveryState {
                     generation,
                     profile_path: profile_path.clone(),
-                    provider: target.provider,
-                    binary: target.binary.clone(),
-                    args: target.args.clone(),
-                    workspace: target.workspace.clone(),
+                    target: target.clone(),
                     candidates: cached.models.clone(),
                     source: cached.source.clone(),
                     status: cached.failure.clone(),
                     inflight: false,
                 });
-                self.discovery_target = Some(target);
                 self.discovery_stale = false;
                 self.pending_discovery_retirement = false;
                 self.model_picker = Some(ModelPicker {
@@ -226,7 +222,7 @@ impl ConfigEditor {
     /// spawns a listing per keystroke; the first navigation key after an
     /// edit picks up the change. An invalid target queues nothing.
     pub(in crate::lean::tui) fn refetch_after_navigation(&mut self, text_edit: bool) {
-        if text_edit || self.discovery_target.is_none() {
+        if text_edit || self.discovery.is_none() {
             return;
         }
         let Some(name) = self
@@ -244,26 +240,18 @@ impl ConfigEditor {
             self.invalidate_discovery();
             return;
         };
-        if self.discovery_stale
-            || self
-                .discovery_target
-                .as_ref()
-                .is_some_and(|last| *last != target)
-        {
+        let target_changed = self
+            .discovery
+            .as_ref()
+            .is_some_and(|state| state.target != target);
+        if self.discovery_stale || target_changed {
             self.queue_discovery(target, vec!["profiles".into(), name]);
         }
     }
 
     fn discovery_inflight_for(&self, profile_path: &[String], target: &DiscoveryTarget) -> bool {
         self.discovery.as_ref().is_some_and(|state| {
-            state.inflight
-                && state.profile_path == profile_path
-                && DiscoveryTarget {
-                    provider: state.provider,
-                    binary: state.binary.clone(),
-                    args: state.args.clone(),
-                    workspace: state.workspace.clone(),
-                } == *target
+            state.inflight && state.profile_path == profile_path && &state.target == target
         })
     }
 
@@ -281,7 +269,7 @@ impl ConfigEditor {
     /// its live run, `inflight` stops claiming a listing is coming, and the
     /// stale flag forces a re-fetch when a valid target returns.
     pub(super) fn invalidate_discovery(&mut self) {
-        if self.discovery_target.is_none() {
+        if self.discovery.is_none() {
             return;
         }
         self.pending_discovery_retirement = true;
@@ -341,16 +329,12 @@ impl ConfigEditor {
         self.discovery = Some(DiscoveryState {
             generation,
             profile_path: profile_path.clone(),
-            provider: target.provider,
-            binary: target.binary.clone(),
-            args: target.args.clone(),
-            workspace: target.workspace.clone(),
+            target: target.clone(),
             candidates: vec![],
             source: crate::config::ListingSource::Live,
             status: None,
             inflight: true,
         });
-        self.discovery_target = Some(target.clone());
         self.discovery_queue = Some(DiscoveryFetch {
             // The frontend fills `project` at spawn; the editor identity
             // is its config file path, fixed for the fetch's lifetime.
@@ -390,13 +374,7 @@ impl ConfigEditor {
         if discovery.generation != generation || discovery.profile_path != profile_path {
             return false;
         }
-        let in_flight = DiscoveryTarget {
-            provider: discovery.provider,
-            binary: discovery.binary.clone(),
-            args: discovery.args.clone(),
-            workspace: discovery.workspace.clone(),
-        };
-        if in_flight != target {
+        if discovery.target != target {
             return false;
         }
         let Some(name) = discovery.profile_path.get(1).cloned() else {
@@ -470,10 +448,12 @@ impl ConfigEditor {
         self.discovery = Some(DiscoveryState {
             generation: 1,
             profile_path,
-            provider: ProviderKind::Agy,
-            binary: PathBuf::from("capture"),
-            args: vec![],
-            workspace: self.owner_directory.clone(),
+            target: DiscoveryTarget {
+                provider: ProviderKind::Agy,
+                binary: PathBuf::from("capture"),
+                args: vec![],
+                workspace: self.owner_directory.clone(),
+            },
             candidates,
             source,
             status,

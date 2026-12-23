@@ -917,7 +917,7 @@ fn model_picker_lists_candidates_for_the_profiles_provider() {
         editor.model_picker.is_some(),
         "Ctrl+O opened the picker: status={} target={:?}",
         editor.status,
-        editor.discovery_target
+        editor.discovery.as_ref().map(|state| &state.target)
     );
     assert!(editor.discovery.as_ref().unwrap().inflight);
     assert!(
@@ -1270,7 +1270,7 @@ fn ctrl_o_opens_picker_with_catalog_models(
         editor.model_picker.is_some(),
         "Ctrl+O opened the picker: status={} target={:?}",
         editor.status,
-        editor.discovery_target
+        editor.discovery.as_ref().map(|state| &state.target)
     );
     let discovery = editor.discovery.as_ref().unwrap();
     assert_eq!(discovery.source, crate::config::ListingSource::Catalog);
@@ -2095,7 +2095,7 @@ fn discovery_uses_owner_directory_for_relative_binary_and_cache_is_owner_scoped(
         ["a-model"],
         "owner A must return A's wrapper model; status={:?} target={:?} owner={:?}",
         editor.discovery.as_ref().unwrap().status,
-        editor.discovery_target,
+        editor.discovery.as_ref().map(|state| &state.target),
         editor.owner_directory,
     );
     assert_eq!(editor.fields[model].input.text, "typed-model");

@@ -39,8 +39,6 @@ impl fmt::Display for ValidationIssue {
 
 impl std::error::Error for ValidationIssue {}
 
-pub type ConfigValidationIssue = ValidationIssue;
-
 /// How many entries of each section the traversal visited.  The fail-fast
 /// mode stops at the first issue, so these counts prove that later sections
 /// were not traversed when an earlier one already failed.
