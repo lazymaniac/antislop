@@ -1452,13 +1452,8 @@ fn real_cli_approval_dialogs_are_recognized_and_answered() {
     );
 }
 
-/// Production-approver PTY smoke for Claude Code 2.1.353: the runtime's
-/// own `approver`/`Core::settle_approval` answers the trust dialog
-/// automatically and puts the Bash dialog to the user; the test answers it
-/// through `Core::answer_approval` and observes the dialog disappear.
-/// Run with `ANTISLOP_REAL_CLI_ARGS="--permission-mode manual" --ignored`.
 #[test]
-#[ignore = "requires installed authenticated Claude Code 2.1.353 and may consume provider quota"]
+#[ignore = "requires installed authenticated Claude Code 2.1.353 with ANTISLOP_REAL_CLI_ARGS=\"--permission-mode manual\" and may consume provider quota"]
 fn claude_2_1_353_production_approver_pty_smoke() {
     let dir = test_tempdir();
     let core = core(dir.path());
@@ -1510,8 +1505,6 @@ fn claude_2_1_353_production_approver_pty_smoke() {
     std::thread::spawn(move || {
         let _ = send.send(worker.run(&registry.native, "live-turn", &prompt, &worker_cancel));
     });
-    // The trust dialog is answered automatically (allocated directory);
-    // the Bash dialog must reach the supervised user request.
     let mut request = None;
     for _ in 0..600 {
         request = core

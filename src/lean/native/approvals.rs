@@ -6,6 +6,7 @@
 //! agent talking about permissions, or quoting a dialog in a report, never
 //! matches because prose is not followed by the footer on the last line.
 use crate::config::ProviderKind;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// A key typed into the CLI to answer a dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,15 +107,11 @@ pub(crate) fn detect(provider: ProviderKind, screen: &str) -> Option<Approval> {
     }
 }
 
-/// `screen` is the unfiltered text behind `lines`, blank lines included.
 fn claude(lines: &[&str], screen: &str) -> Option<Approval> {
     let footer = lines.len().checked_sub(1)?;
-    // 2.1.353 puts the hint anywhere in the last line: tool dialogs end
-    // "tab to amend · … · esc to cancel" and the trust dialog
-    // "enter to confirm · esc to cancel".
     let hint = lines[footer].trim().to_ascii_lowercase();
     if !(hint.starts_with("esc to cancel")
-        || hint.ends_with("esc to cancel")
+        || hint.ends_with(" · esc to cancel")
         || hint.starts_with("enter to confirm"))
     {
         return None;
@@ -132,6 +129,9 @@ fn claude(lines: &[&str], screen: &str) -> Option<Approval> {
             .filter(|line| !line.is_empty() && !is_rule(line) && !line.starts_with("Tip:"))
             .collect::<Vec<_>>();
         summary.reverse();
+        if summary.is_empty() {
+            return None;
+        }
         let mut server = None;
         let kind = if summary
             .first()
@@ -164,57 +164,73 @@ fn claude(lines: &[&str], screen: &str) -> Option<Approval> {
             .map(|approval| Approval { server, ..approval });
     }
     let (first, marked) = marked_choices(lines, footer)?;
-    // 2.1.353 asks "Trust this folder?" over the path; older builds asked
-    // "Accessing workspace:" and mentioned "one you trust".
     let trust_title = lines
         .iter()
         .rposition(|line| line.trim_start().starts_with("Trust this folder?"));
     let legacy_title = lines
         .iter()
         .rposition(|line| line.trim_start().starts_with("Accessing workspace:"));
-    // Scrollback can contain either layout. Only the latest title belongs to
-    // the dialog whose choices are at the bottom.
-    if let Some(title) =
-        trust_title.filter(|title| legacy_title.is_none_or(|legacy| *title > legacy))
-    {
-        // A title below the choices belongs to no dialog.
-        lines.get(title + 1..first)?;
-        // The path may wrap over several lines, broken anywhere. It ends at
-        // the explanation; the terminal's screen text has no blank lines.
-        let first_choice = lines[first].trim();
-        let raw: Vec<&str> = screen.lines().map(str::trim).collect();
-        let title = raw
-            .iter()
-            .rposition(|line| line.starts_with("Trust this folder?"))?;
-        let path = raw[title + 1..]
-            .iter()
-            .skip_while(|line| !line.starts_with('/'))
-            .copied()
-            .take_while(|line| {
-                !line.is_empty()
-                    && !line.starts_with("Files here can run code")
-                    && *line != first_choice
-            })
-            .collect::<String>();
-        return (!path.is_empty())
-            .then(|| finish(Kind::Trust, path, navigation_choices(marked)))
-            .flatten();
-    }
-    let title = legacy_title?;
-    if !lines
-        .get(title..first)?
-        .iter()
-        .any(|line| line.contains("one you trust"))
+    let (title, heading) = match trust_title {
+        Some(title) if legacy_title.is_none_or(|legacy| title > legacy) => {
+            (title, "Trust this folder?")
+        }
+        _ => (legacy_title?, "Accessing workspace:"),
+    };
+    let body = lines.get(title + 1..first)?;
+    if heading == "Accessing workspace:" && !body.iter().any(|line| line.contains("one you trust"))
     {
         return None;
     }
-    let path = lines
-        .get(title + 1..first)?
-        .iter()
-        .take_while(|line| !line.trim_start().starts_with("Quick safety check"))
-        .map(|line| line.trim())
-        .collect::<String>();
+    let path = trust_path(screen, heading, lines[first].trim())?;
     finish(Kind::Trust, path, navigation_choices(marked))
+}
+
+fn trust_path(screen: &str, heading: &str, first_choice: &str) -> Option<String> {
+    let raw: Vec<&str> = screen.lines().map(str::trim_end).collect();
+    let title = raw
+        .iter()
+        .rposition(|line| line.trim_start().starts_with(heading))?;
+    let full_row_width = raw[..title]
+        .iter()
+        .rfind(|line| !line.trim().is_empty())
+        .filter(|line| is_solid_rule(line))
+        .map(|line| line.width() - 1);
+    let unmarked = |line: &str| line.trim().trim_start_matches('│').trim_start().to_owned();
+    let start = title
+        + 1
+        + raw[title + 1..]
+            .iter()
+            .position(|line| unmarked(line).starts_with('/'))?;
+    let barred = raw[start].trim_start().starts_with('│');
+    let mut path = unmarked(raw[start]);
+    for pair in raw[start..].windows(2) {
+        let (above, line) = (pair[0], pair[1].trim());
+        let ends = if barred {
+            !line.starts_with('│')
+        } else {
+            line.is_empty()
+                || line == first_choice
+                || line.starts_with("Files here can run code")
+                || line.starts_with("Quick safety check")
+        };
+        if ends {
+            break;
+        }
+        let next = if barred {
+            unmarked(line)
+        } else {
+            line.to_owned()
+        };
+        let next_starts_wide = next.chars().next().and_then(UnicodeWidthChar::width) == Some(2);
+        match full_row_width {
+            Some(full) if above.width() >= full => {}
+            Some(full) if above.width() + 1 == full && next_starts_wide => path.push('\n'),
+            Some(_) => path.push(' '),
+            None => path.push('\n'),
+        }
+        path.push_str(&next);
+    }
+    Some(path)
 }
 
 /// Agy draws a status line under its dialogs, so the footer is not the last line.
@@ -754,6 +770,10 @@ mod tests {
     const CLAUDE_MCP: &str = include_str!("../../../tests/fixtures/approvals/claude/mcp.txt");
     const CLAUDE_TRUST_LIVE: &str =
         include_str!("../../../tests/fixtures/approvals/claude/trust_live.txt");
+    const CLAUDE_TRUST_WRAPPED_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/trust_wrapped_live.txt");
+    const CLAUDE_TRUST_SPACED_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/trust_spaced_live.txt");
     const CLAUDE_BASH_LIVE: &str =
         include_str!("../../../tests/fixtures/approvals/claude/bash_live.txt");
     const CLAUDE_MCP_LIVE: &str =
@@ -1208,23 +1228,80 @@ mod tests {
         assert_eq!(approval.choices[1].decision, Decision::Allow);
     }
 
-    #[test]
-    fn claude_2_1_353_trust_joins_a_path_wrapped_over_several_lines() {
-        // Break points that look like the end of a sentence or the start of
-        // the explanation are still parts of the path.
-        let screen = fixture(CLAUDE_TRUST_LIVE).replace(
-            "/private/tmp/claude353/trustproj",
-            "/private/tmp/claude353/a-very-long-pro\n ject/more/of/it/and/.\n config/\n \
-             Security/worktree",
-        );
-        let approval = detect(ProviderKind::Claude, &screen).expect("dialog");
-        assert_eq!(
-            approval.summary,
-            "/private/tmp/claude353/a-very-long-project/more/of/it/and/.config/Security/worktree"
-        );
+    fn derived_wrapped_trust(rows: &[&str]) -> String {
+        let rows: Vec<String> = rows.iter().map(|row| format!("│ {row}")).collect();
+        fixture(CLAUDE_TRUST_LIVE).replace("/private/tmp/claude353/trustproj", &rows.join("\n "))
     }
 
-    /// What `terminal::tail` shows of `text` once a CLI has printed it.
+    fn rows_filled_at_120_columns(path: &str) -> Vec<&str> {
+        path.as_bytes()
+            .chunks(116)
+            .map(|row| std::str::from_utf8(row).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn claude_2_1_357_capture_joins_a_full_width_row_without_a_space() {
+        let live = detect(ProviderKind::Claude, fixture(CLAUDE_TRUST_WRAPPED_LIVE)).unwrap();
+        assert_eq!(live.kind, Kind::Trust);
+        assert_eq!(
+            live.summary,
+            format!("/private/tmp/claude357/{}", "m".repeat(130))
+        );
+        assert_eq!(labels(&live), ["No, exit", "Yes, I trust this folder"]);
+        assert_eq!(live.choices[1].keys, vec![Key::Down, Key::Enter]);
+        assert_eq!(live.choices[1].decision, Decision::Allow);
+    }
+
+    #[test]
+    fn claude_2_1_357_capture_and_derived_short_rows_keep_the_space() {
+        let live = detect(ProviderKind::Claude, fixture(CLAUDE_TRUST_SPACED_LIVE)).unwrap();
+        assert_eq!(
+            live.summary,
+            format!(
+                "/private/tmp/claude357/{}/my {}",
+                "m".repeat(60),
+                "p".repeat(60)
+            )
+        );
+        let rule = "─".repeat(120);
+        let legacy = fixture(CLAUDE_TRUST).replace(
+            "/private/tmp/claude-501/-Users-sebastian-workspace-architect/e7c1fb6e-229f-4b4d-a487-d28e922fb074/scratchpad/work/clau\n de",
+            "/tmp/my\n project",
+        );
+        for screen in [derived_wrapped_trust(&["/tmp/my", "project"]), legacy] {
+            assert!(screen.contains(&rule), "{screen}");
+            let approval = detect(ProviderKind::Claude, &screen).expect("dialog");
+            assert_eq!(approval.summary, "/tmp/my project", "{screen}");
+            let unruled = screen.replace(&rule, "");
+            let approval = detect(ProviderKind::Claude, &unruled).expect("dialog");
+            assert_eq!(approval.summary, "/tmp/my\nproject", "{screen}");
+        }
+    }
+
+    #[test]
+    fn claude_trust_path_row_short_by_one_before_a_wide_character_is_ambiguous() {
+        let first = format!("/tmp/{}", "a".repeat(110));
+        let approval = detect(
+            ProviderKind::Claude,
+            &derived_wrapped_trust(&[&first, "界"]),
+        )
+        .unwrap();
+        assert_eq!(approval.summary, format!("{first}\n界"));
+    }
+
+    #[test]
+    fn claude_rejects_prose_ending_in_the_cancel_hint_and_empty_summaries() {
+        let prose = "Which option?\n❯ 1. Yes\n2. No\nPress esc to cancel";
+        for screen in [
+            prose.to_owned(),
+            format!("Tool use\nantislop — fake Tool: (MCP)\n{prose}"),
+            "Do you want to proceed?\n❯ 1. Yes\n2. No\nEsc to cancel".to_owned(),
+        ] {
+            assert!(detect(ProviderKind::Claude, &screen).is_none(), "{screen}");
+        }
+    }
+
     fn printed(text: &str) -> String {
         printed_until(text, "esc to cancel")
     }
@@ -1235,7 +1312,6 @@ mod tests {
             crate::config::Config::from_toml(include_str!("../../../examples/antislop.toml"))
                 .unwrap();
         let core = crate::lean::Core::open(&dir.path().join("state"), config).unwrap();
-        // The child stays alive so that no output is lost with it.
         let mut command = portable_pty::CommandBuilder::new("sh");
         command.args([
             "-c",
@@ -1258,13 +1334,32 @@ mod tests {
     }
 
     #[test]
+    fn claude_2_1_353_trust_keeps_sentence_like_breaks_inside_a_wrapped_path() {
+        let head = "/private/tmp/claude353/";
+        let path = format!(
+            "{head}{}.{}Security{}",
+            "a".repeat(115 - head.len()),
+            "b".repeat(115),
+            "c".repeat(20)
+        );
+        let approval = detect(
+            ProviderKind::Claude,
+            &derived_wrapped_trust(&rows_filled_at_120_columns(&path)),
+        )
+        .unwrap();
+        assert_eq!(approval.summary, path);
+    }
+
+    #[test]
     fn claude_2_1_353_trust_path_ends_before_the_explanation_on_a_real_screen() {
         let path = "/private/tmp/claude353/trustproj";
-        let wrapped = fixture(CLAUDE_TRUST_LIVE)
-            .replace(path, "/private/tmp/claude353/trust\n pro\n j/.\n config");
+        let long = format!("{path}/{}/.config", "d".repeat(150));
         for (text, expected) in [
             (fixture(CLAUDE_TRUST_LIVE).to_owned(), path),
-            (wrapped, "/private/tmp/claude353/trustproj/.config"),
+            (
+                derived_wrapped_trust(&rows_filled_at_120_columns(&long)),
+                long.as_str(),
+            ),
         ] {
             let screen = printed(&text);
             assert!(!screen.contains("\n\n"), "{screen:?}");
@@ -1382,14 +1477,14 @@ mod tests {
             "/private/tmp/previous-new",
         );
         let current =
-            fixture(CLAUDE_TRUST).replace("/private/tmp/claude-501/", "/private/tmp/current/");
+            fixture(CLAUDE_TRUST).replace("/private/tmp/claude-501/", "/private/tmp/current-01/");
         let screen = printed_until(&format!("{previous}\n{current}"), "Esc to cancel");
         assert!(!screen.contains("\n\n"), "{screen:?}");
         assert!(screen.contains("Accessing workspace:"), "{screen:?}");
         let approval = detect(ProviderKind::Claude, &screen).expect("current dialog");
         assert_eq!(
             approval.summary,
-            "/private/tmp/current/-Users-sebastian-workspace-architect/e7c1fb6e-229f-4b4d-a487-d28e922fb074/scratchpad/work/claude"
+            "/private/tmp/current-01/-Users-sebastian-workspace-architect/e7c1fb6e-229f-4b4d-a487-d28e922fb074/scratchpad/work/claude"
         );
     }
 
