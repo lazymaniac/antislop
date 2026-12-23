@@ -30,6 +30,7 @@ plans = {
   "write_chain": [task("w1", "Write file", writes=True), task("w2", "Follow up", ["w1"])],
   "manual_fix": [task("m1", "Manual fix", writes=True)],
   "failed_manual": [task("f1", "Fail", writes=True)],
+  "failed_hygiene": [dict(task("h1", "Fail", writes=True), open_decisions=[])],
   "parallel": [task("t1", "Fail"), task("s1", "Slow")],
   "requeue": [task("t1", "Fail"), task("p1", "Patient")],
   "stubborn": [task("x1", "Stubborn")],
@@ -125,6 +126,12 @@ answer = "```verdict\n{\"approved\": true, \"findings\": []}\n```" if any(m in p
 if "Integration conflict repair." in prompt:
     answer = "```integration_question\nKeep the concurrent user edit or apply the worker change?\n```"
 answer = cover(answer)
+if os.path.exists(os.path.join(here, "hygiene-issue")) and "independent Task Reviewer" in prompt:
+    head, body = answer.rsplit("```verdict", 1)
+    data = json.loads(body.split("```")[0])
+    data["approved"] = False
+    data.setdefault("coverage", {})["H002"] = {"status": "issue", "note": "hello.txt:1 ends with a trailing space"}
+    answer = head + "```verdict\n" + json.dumps(data) + "\n```"
 if "Task: Write file" in prompt and os.path.exists(os.path.join(here, "stop-write-review")):
     if "independent Task Reviewer" in prompt:
         print("fixture reviewer stopped after completed writer checkpoint", file=sys.stderr)
@@ -981,6 +988,59 @@ fn manual_snapshot_cancellation_preserves_snapshot_and_finishes_cancelled() {
         std::fs::read_to_string(project.join("hello.txt")).unwrap(),
         "manual user fix\n"
     );
+}
+
+#[test]
+fn a_manual_snapshot_review_holds_the_change_on_a_hygiene_issue() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = init_git_project(dir.path());
+    let core = open(dir.path());
+    let conversation = support::fixture_conversation(&core, &project).unwrap().id;
+    let plan = propose(&core, &conversation, "failed_hygiene");
+    wait_idle(&core, &conversation);
+    let task = core
+        .store
+        .plan(&plan)
+        .unwrap()
+        .into_iter()
+        .find(|task| task.spec["id"] == "h1")
+        .unwrap();
+    assert_eq!(task.status, "waiting", "{:?}", task.report);
+    std::fs::write(project.join("hello.txt"), "manual user fix \n").unwrap();
+    std::fs::write(dir.path().join("hygiene-issue"), "").unwrap();
+
+    let token = core
+        .task_freshness_token(&conversation, &plan, &task.id)
+        .unwrap();
+    core.recover_task(TaskRecoveryRequest {
+        conversation: conversation.clone(),
+        plan: plan.clone(),
+        task: task.id.clone(),
+        action: RecoveryAction::ReviewManualSnapshot,
+        consent_files: None,
+        freshness_token: token,
+        message: None,
+    })
+    .unwrap();
+
+    let updated = core.task_unscoped(&plan, &task.id).unwrap();
+    let verdict = updated.verdict.unwrap();
+    assert_eq!(verdict["approved"], false, "{verdict}");
+    let findings = verdict["findings"].to_string();
+    assert!(
+        findings.contains("H002") && findings.contains("hello.txt:1 ends with a trailing space"),
+        "{verdict}"
+    );
+    let spec: antislop::lean::tasks::TaskContract = serde_json::from_value(updated.spec).unwrap();
+    let feedback = updated.feedback.unwrap();
+    assert_eq!(
+        feedback["coverage"]["total"],
+        antislop::lean::tasks::obligations(&spec).len()
+            + antislop::lean::tasks::HYGIENE_OBLIGATION_IDS.len(),
+        "{feedback}"
+    );
+    assert_eq!(feedback["coverage"]["missing"], 0, "{feedback}");
+    assert_eq!(feedback["coverage"]["unknown"], json!([]), "{feedback}");
 }
 
 #[test]
