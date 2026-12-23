@@ -158,9 +158,12 @@ def main():
                         break
                     pasted = buf[6:end].decode("utf-8", errors="replace")
                     buf = buf[end + 6:]
-                    if buf.startswith(b"\r"):
+                    submitted = buf.startswith(b"\r")
+                    if submitted:
                         buf = buf[1:]
                     emit("PASTE:" + pasted.replace("\r", " ").replace("\n", " "))
+                    if submitted:
+                        emit("SUBMIT")
                     if "PTY_EXIT" in pasted:
                         emit("PTY-EXIT")
                         return 0
@@ -176,6 +179,13 @@ def main():
                 if buf.startswith(b"\x1b[<") and not SGR_MOUSE.match(buf):
                     if len(buf) < 32:
                         break
+
+                # A submit that arrives apart from its paste must neither
+                # pass unnoticed nor merge with the key typed after it.
+                if buf.startswith(b"\r"):
+                    buf = buf[1:]
+                    emit("SUBMIT")
+                    continue
 
                 if buf.startswith(b"\x03"):
                     buf = buf[1:]

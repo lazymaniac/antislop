@@ -780,6 +780,9 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(ENTER);
     // Exit composer before pressing Ctrl+T so Ctrl+T opens Session Workbench rather than cycling delivery mode.
     escape(&mut tui);
+    // A quiet frame does not prove Escape was handled on a loaded host; an
+    // unread Escape would also merge with Ctrl+T into one chord.
+    gone(&mut tui, "enter send");
     tui.key(CTRL_T);
     tui.wait_text("2 PTY");
     tui.key(b"2");
@@ -787,17 +790,20 @@ fn live_pty_key_isolation_pin_and_zoom() {
 
     // Press `t` to focus live PTY native input.
     tui.key(b"t");
-    settle(&mut tui);
-    let (_, _, cursor_visible) = tui.display.cursor();
-    assert!(
-        cursor_visible,
-        "hardware cursor should be visible while native PTY is focused"
+    tui.wait_for(
+        "hardware cursor visible while native PTY is focused",
+        |display| display.cursor().2,
     );
     // The provider's one-shot PTY-READY banner can be scrolled out of the
     // pane by the long "start pty" turn prompt paste, so prove the live PTY
     // handle with a fresh paste echo instead (same pattern as modals.rs).
     let events = root_dir.borrow().join("pty-events.log");
     wait_for_prompt_read(&mut tui, &events, "start pty");
+    // The daemon presses Enter a moment after its paste. Keys typed before
+    // that Enter is read could share one read with it.
+    tui.wait_for("provider read the turn's submit", |_| {
+        std::fs::read_to_string(&events).is_ok_and(|log| log.lines().any(|line| line == "SUBMIT"))
+    });
     tui.paste("pty-live-marker");
     tui.wait_text("PASTE:pty-live-marker");
 

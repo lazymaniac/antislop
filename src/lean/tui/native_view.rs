@@ -1384,6 +1384,56 @@ mod tests {
     }
 
     #[test]
+    fn unclassified_open_error_stays_visible_until_explicit_retry() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    if fixture.open_count == 1 {
+                        ServerReply::Error("terminal backend rejected attachment".into())
+                    } else {
+                        ServerReply::Data(
+                            serde_json::to_value(screen_for("h2", "fresh", None)).unwrap(),
+                        )
+                    }
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, _receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let snapshot = view.state.lock().unwrap().clone();
+            if snapshot.error.as_deref() == Some("terminal backend rejected attachment") {
+                assert!(snapshot.screen.is_none());
+                break;
+            }
+            assert!(Instant::now() < deadline, "open error was not published");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(shared.lock().unwrap().open_count, 1);
+        assert_eq!(
+            view.state.lock().unwrap().error.as_deref(),
+            Some("terminal backend rejected attachment")
+        );
+
+        view.send(Command::Retry).unwrap();
+        wait_for_handle(&view, "h2");
+        assert_eq!(shared.lock().unwrap().open_count, 2);
+        drop(view);
+    }
+
+    #[test]
     fn repeated_disconnected_screens_stay_empty_and_paced_then_healthy() {
         let directory = crate::test_resources::tempdir();
         let listener =
@@ -1404,7 +1454,7 @@ mod tests {
                             serde_json::to_value(screen_for(
                                 &format!("h{}", fixture.open_count),
                                 "stale",
-                                Some("native terminal disconnected; retry attachment".into()),
+                                Some("native terminal disconnected; retry attachment: Input/output error (os error 5)".into()),
                             ))
                             .unwrap(),
                         )

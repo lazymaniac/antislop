@@ -480,6 +480,58 @@ mod tests {
     }
 
     #[test]
+    fn pty_write_failure_is_published_as_a_recoverable_disconnect() {
+        let (_directory, _core, mut session) = idle_session();
+        let handle = "write-failure";
+        insert_handle(&mut session, handle, Instant::now());
+        let provider = crate::config::ProviderKind::Claude;
+        let first = session.snapshot(handle, None, provider).unwrap().unwrap();
+        super::super::spawn::fail_writer_for_test(&session.state);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // The poll passes the last revision seen: the failure itself must
+        // change it, without any further CLI output.
+        let failed = loop {
+            if let Some(screen) = session
+                .snapshot(handle, Some(first.revision), provider)
+                .unwrap()
+            {
+                break screen;
+            }
+            assert!(Instant::now() < deadline, "write failure never published");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let expected = "native terminal disconnected; retry attachment: injected write failure";
+        assert_eq!(failed.error.as_deref(), Some(expected));
+        let error = session
+            .input(handle, 1, Input::Paste { text: "x".into() })
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+
+    #[test]
+    fn emulator_failure_stays_a_raw_visible_error() {
+        let (_directory, _core, mut session) = idle_session();
+        let handle = "emulator-failure";
+        insert_handle(&mut session, handle, Instant::now());
+        let provider = crate::config::ProviderKind::Claude;
+        let first = session.snapshot(handle, None, provider).unwrap().unwrap();
+        let output = format!("a{}", "\u{301}".repeat(3000)).into_bytes();
+        super::super::spawn::read_output_for_test(&session.state, output);
+        // No recovery marker: the CLI is alive and a reattach reuses this
+        // session, so the view has to show the cause instead of retrying.
+        let expected = "native terminal grapheme exceeds the 4 KiB cell limit";
+        let failed = session
+            .snapshot(handle, Some(first.revision), provider)
+            .unwrap()
+            .expect("the failure changes the revision");
+        assert_eq!(failed.error.as_deref(), Some(expected));
+        super::super::spawn::disconnect_for_test(&session.state);
+        let later = session.snapshot(handle, None, provider).unwrap().unwrap();
+        assert_eq!(later.error.as_deref(), Some(expected));
+    }
+
+    #[test]
     fn key_input_reaches_the_cli_pty_as_encoded_bytes() {
         let directory = tempfile::tempdir().unwrap();
         let received = directory.path().join("received");
@@ -523,7 +575,8 @@ mod tests {
                 },
             )
             .unwrap();
-        while !received.exists() {
+        // The CLI creates the file before it writes the byte into it.
+        while std::fs::metadata(&received).map_or(true, |file| file.len() == 0) {
             assert!(
                 std::time::Instant::now() < deadline,
                 "CLI received no PTY bytes"
