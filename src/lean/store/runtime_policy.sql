@@ -127,3 +127,28 @@ CREATE TABLE IF NOT EXISTS review_finding_dispositions(
 );
 CREATE INDEX IF NOT EXISTS review_dispositions_by_destination
  ON review_finding_dispositions(destination_task,revision_request) WHERE destination_task IS NOT NULL;
+
+-- One row per turn that ever parked. Unsettled rows own their (conversation, role)
+-- scope; a settled row is the turn's terminal receipt.
+CREATE TABLE IF NOT EXISTS parked_turns(
+ turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
+ conversation_id TEXT NOT NULL, plan_id TEXT, role TEXT NOT NULL,
+ task_id TEXT, round INTEGER, generation INTEGER, prior_task_status TEXT,
+ stage TEXT NOT NULL CHECK(stage IN ('parked','claimed','settled')),
+ claim TEXT, reset_at_ms INTEGER, raw_line TEXT NOT NULL, raw_screen TEXT NOT NULL,
+ attempts INTEGER NOT NULL, context TEXT NOT NULL CHECK(json_valid(context)),
+ receipt TEXT CHECK(receipt IS NULL OR json_valid(receipt)), updated_ms INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS parked_turns_owner
+ ON parked_turns(conversation_id,role) WHERE stage<>'settled';
+CREATE INDEX IF NOT EXISTS parked_turns_by_task
+ ON parked_turns(task_id) WHERE stage<>'settled';
+-- Attempt 0 is the original prompt; later attempts are continuations.
+CREATE TABLE IF NOT EXISTS turn_submissions(
+ turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, attempt INTEGER NOT NULL,
+ phase INTEGER NOT NULL CHECK(phase BETWEEN 0 AND 3), prompt TEXT NOT NULL,
+ evidence TEXT NOT NULL, receipt TEXT, updated_ms INTEGER NOT NULL,
+ PRIMARY KEY(turn_id,attempt));
+CREATE TABLE IF NOT EXISTS turn_launches(
+ turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+ evidence TEXT NOT NULL CHECK(json_valid(evidence)), recorded_ms INTEGER NOT NULL,
+ UNIQUE(turn_id,evidence));

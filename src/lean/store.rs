@@ -290,6 +290,8 @@ const SCHEMA: u32 = 17;
 mod approvals;
 #[path = "store/operations.rs"]
 mod operations;
+#[path = "store/parked_turns.rs"]
+pub(in crate::lean) mod parked_turns;
 pub(in crate::lean) use approvals::{
     AUTOMATIC, AUTONOMOUS, ApprovalRequest, TeamGuidance, TeamOrigin,
 };

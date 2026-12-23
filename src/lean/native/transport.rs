@@ -12,6 +12,10 @@ use std::sync::Arc;
 pub(crate) struct SubmissionRecord {
     pub turn: String,
     pub origin: PromptOrigin,
+    /// The persisted prompt this record is about: 0 for the original, else the
+    /// continuation's attempt number. It never changes during a tracker's life,
+    /// so a late signal cannot land on a newer prompt.
+    pub attempt: u32,
     pub state: SubmissionState,
     pub evidence: Vec<String>,
     pub completion_receipt: Option<String>,
@@ -46,12 +50,20 @@ impl SubmissionTracker {
             record: SubmissionRecord {
                 turn: turn.into(),
                 origin,
+                attempt: 0,
                 state: SubmissionState::ProvenUnsubmitted,
                 evidence: vec!["no PTY write observed".into()],
                 completion_receipt: None,
             },
             hook: None,
         }
+    }
+
+    /// Names the continuation attempt this tracker writes. A durable store
+    /// refuses a continuation left unnamed.
+    #[cfg_attr(not(test), expect(dead_code, reason = "set by the parking task"))]
+    pub(crate) fn set_attempt(&mut self, attempt: u32) {
+        self.record.attempt = attempt;
     }
 
     pub(crate) fn record(&self) -> SubmissionRecord {

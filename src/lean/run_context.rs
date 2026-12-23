@@ -54,7 +54,7 @@ impl Store {
         Self::read_run_context(&self.db(), conversation, turn)
     }
 
-    fn read_run_context(
+    pub(super) fn read_run_context(
         db: &Connection,
         conversation: &str,
         turn: &str,

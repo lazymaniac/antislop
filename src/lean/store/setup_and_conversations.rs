@@ -215,7 +215,7 @@ impl Store {
         )?;
         crate::require(exists, "session does not exist")?;
         let running: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status='running')",
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1 AND status IN ('running','parked'))",
             [conversation],
             |row| row.get(0),
         )?;

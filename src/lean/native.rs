@@ -21,7 +21,7 @@ mod registry;
 pub(crate) mod reset_time;
 mod startup;
 mod stops;
-mod transport;
+pub(in crate::lean) mod transport;
 pub use doing::Doing;
 pub(crate) use stops::StopCause;
 mod session;

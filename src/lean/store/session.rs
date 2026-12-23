@@ -1,7 +1,7 @@
 use super::super::*;
 
 impl Store {
-    pub(super) fn validate_session_identity(
+    pub(in crate::lean::store) fn validate_session_identity(
         tx: &rusqlite::Transaction<'_>,
         turn: &str,
         session: &str,
@@ -10,7 +10,9 @@ impl Store {
             "SELECT EXISTS(SELECT 1 FROM run_contexts r JOIN turns t ON t.id=r.turn_id
                 WHERE t.id=?1 AND
                 ((t.provider='codex' AND r.provider_thread_id IS NOT NULL AND r.provider_thread_id!=?2)
-                 OR (t.provider!='codex' AND r.provider_session_id IS NOT NULL AND r.provider_session_id!=?2)))",
+                 OR (t.provider!='codex' AND r.provider_session_id IS NOT NULL AND r.provider_session_id!=?2)))
+              OR EXISTS(SELECT 1 FROM turns t JOIN turn_submissions s ON s.turn_id=t.id
+                WHERE t.id=?1 AND t.session_id IS NOT NULL AND t.session_id!=?2)",
             params![turn, session],
             |row| row.get::<_, bool>(0),
         )?;
@@ -20,7 +22,7 @@ impl Store {
         )
     }
 
-    pub(super) fn update_session_identity(
+    pub(in crate::lean::store) fn update_session_identity(
         tx: &rusqlite::Transaction<'_>,
         turn: &str,
         session: &str,
