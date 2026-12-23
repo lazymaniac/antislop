@@ -619,7 +619,9 @@ impl Store {
             &tx,
             (turn, &conversation, plan.as_deref()),
             "turn_parked",
-            serde_json::json!({"role": role, "reset_at_ms": request.reset_at_ms, "line": request.raw_line}),
+            serde_json::json!({"role": role, "reset_at_ms": request.reset_at_ms,
+                "raw": request.raw_line,
+                "attempts": owner.as_ref().map_or(1, |owner| owner.attempts + 1)}),
         )?;
         tx.commit()?;
         Ok(())
@@ -653,11 +655,17 @@ impl Store {
             params![turn, token, now_ms()],
         )?;
         tx.execute("UPDATE turns SET status='running' WHERE id=?1", [turn])?;
+        let (reset_at_ms, raw): (Option<i64>, String) = tx.query_row(
+            "SELECT reset_at_ms,raw_line FROM parked_turns WHERE turn_id=?1",
+            [turn],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
         park_event(
             &tx,
             (turn, &owner.conversation, owner.plan.as_deref()),
-            "turn_unparked",
-            serde_json::json!({"role": owner.role}),
+            "turn_waking",
+            serde_json::json!({"role": owner.role, "reset_at_ms": reset_at_ms,
+                "raw": raw, "attempts": owner.attempts}),
         )?;
         let parked = self.load_parked(&tx, turn)?;
         let authority = launch_authority(&tx, turn)?;
@@ -680,6 +688,18 @@ impl Store {
         claim: Option<&str>,
         outcome: TurnStatus,
         error: Option<&str>,
+    ) -> Result<ParkReceipt> {
+        self.finish_parked_with(turn, claim, outcome, error, Value::Null)
+    }
+
+    /// `finish_parked`, adding the caller's measurements to the event.
+    pub(in crate::lean) fn finish_parked_with(
+        &self,
+        turn: &str,
+        claim: Option<&str>,
+        outcome: TurnStatus,
+        error: Option<&str>,
+        details: Value,
     ) -> Result<ParkReceipt> {
         let mut db = self.db();
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -725,11 +745,15 @@ impl Store {
             "UPDATE turns SET status=?2,error=?3,finished_ms=?4 WHERE id=?1",
             params![turn, outcome.as_str(), error, now_ms()],
         )?;
+        let mut payload = serde_json::json!({"role": owner.role, "status": outcome, "error": error, "parks": owner.attempts});
+        if let (Some(payload), Value::Object(details)) = (payload.as_object_mut(), details) {
+            payload.extend(details);
+        }
         let event = park_event(
             &tx,
             (turn, &owner.conversation, owner.plan.as_deref()),
             "turn_finished",
-            serde_json::json!({"role": owner.role, "status": outcome, "error": error, "parks": owner.attempts}),
+            payload,
         )?;
         let receipt = ParkReceipt {
             turn: turn.into(),

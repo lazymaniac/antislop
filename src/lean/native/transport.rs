@@ -61,7 +61,6 @@ impl SubmissionTracker {
 
     /// Names the continuation attempt this tracker writes. A durable store
     /// refuses a continuation left unnamed.
-    #[cfg_attr(not(test), expect(dead_code, reason = "set by the parking task"))]
     pub(crate) fn set_attempt(&mut self, attempt: u32) {
         self.record.attempt = attempt;
     }

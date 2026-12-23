@@ -890,3 +890,29 @@ fn parked_submission_state_authorizes_writes_and_launches_only_while_running() {
             .unwrap();
     }
 }
+
+#[test]
+fn parked_final_audit_keeps_the_completed_goal_open() {
+    let fixture = Fixture::new();
+    fixture
+        .store
+        .db()
+        .execute_batch(
+            "UPDATE tasks SET status='approved';
+             INSERT OR REPLACE INTO session_workflow(conversation_id,phase)
+             SELECT id,'implementation' FROM conversations",
+        )
+        .unwrap();
+    let turn = fixture.turn("auditor");
+    fixture.store.park(&request(&turn, None)).unwrap();
+    fixture
+        .store
+        .add_message(&fixture.conversation, "user", "How is it going?")
+        .unwrap();
+    let phase: String = fixture
+        .store
+        .db()
+        .query_row("SELECT phase FROM session_workflow", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(phase, "implementation");
+}

@@ -20,6 +20,7 @@ pub(super) struct TurnState<'a> {
     pub(super) inbox: Vec<store::Mail>,
     pub(super) history_mail: std::collections::HashSet<u64>,
     pub(super) comments: Vec<u64>,
+    pub(super) upto_message: u64,
     pub(super) turn: store::Turn,
 }
 
@@ -32,6 +33,8 @@ pub(super) struct TurnEvents<'a> {
     /// Size of the prompt sent, once it was built: frontends estimate cost
     /// from it when the CLI reports none.
     pub(super) prompt_bytes: std::cell::Cell<Option<usize>>,
+    /// Set once the turn parked: its park settles it, under this claim.
+    pub(super) park_claim: std::cell::RefCell<Option<Option<String>>>,
 }
 
 impl<'a> TurnEvents<'a> {
@@ -43,6 +46,7 @@ impl<'a> TurnEvents<'a> {
             inbox: state.inbox.clone(),
             persistence_error: std::cell::RefCell::new(None),
             prompt_bytes: std::cell::Cell::new(None),
+            park_claim: std::cell::RefCell::new(None),
         }
     }
 

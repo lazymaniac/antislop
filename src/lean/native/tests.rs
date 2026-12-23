@@ -1011,7 +1011,7 @@ fn real_cli_permission_policy_smoke() {
 }
 
 #[test]
-fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
+fn a_provider_limit_parks_without_blocking_later_launches_or_restart() {
     use crate::config::{ProviderConfig, ProviderKind, RoleKind, WorkKind};
     let directory = test_tempdir();
     let binary = claude_double(
@@ -1044,7 +1044,7 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
         .create_conversation(directory.path().to_str().unwrap())
         .unwrap()
         .id;
-    let probe = |core: &Core, role: &str| {
+    let probe = |core: &Arc<Core>, role: &str| {
         let setup = crate::lean::TurnSetup {
             session_policy: crate::lean::SessionPolicy::Independent,
             conversation: &conversation,
@@ -1056,22 +1056,32 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
 
             upto_message: 0,
         };
-        assert!(
-            core.turn(setup, &AtomicBool::new(false), |_, _| {
-                "Synthetic limit probe".into()
-            })
-            .unwrap()
-            .is_none()
-        );
-        let error = core
-            .store
-            .last_turn(&conversation, role)
-            .unwrap()
-            .unwrap()
-            .error
-            .unwrap();
-        assert!(error.contains("[provider_limit]"), "{error}");
-        assert!(error.contains("resets 4pm"), "{error}");
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let running = scope.spawn(|| {
+                core.turn(setup, &cancel, |_, _| "Synthetic limit probe".into())
+                    .unwrap()
+            });
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let parked = || {
+                core.store
+                    .last_turn(&conversation, role)
+                    .unwrap()
+                    .filter(|turn| turn.status == store::TurnStatus::Parked)
+            };
+            let turn = loop {
+                if let Some(turn) = parked() {
+                    break turn;
+                }
+                assert!(Instant::now() < deadline, "the limit never parked");
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            assert!(turn.error.is_none(), "a quota is not a failure");
+            let park = core.store.parked_turn(&turn.id).unwrap().unwrap();
+            assert!(park.raw_line.contains("resets 4pm"), "{park:?}");
+            cancel.store(true, Ordering::SeqCst);
+            assert!(running.join().unwrap().is_none());
+        });
     };
     probe(&core, "first-limit-probe");
     probe(&core, "second-limit-probe");
@@ -1082,7 +1092,7 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
     assert_eq!(
         std::fs::read_to_string(prompts).unwrap().lines().count(),
         3,
-        "each explicit turn reaches the CLI; no persistent profile ban or automatic quota retry"
+        "each explicit turn reaches the CLI once; no persistent profile ban"
     );
 }
 

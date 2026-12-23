@@ -28,24 +28,49 @@ fn finish_success(
     }
     events.announce("agent_final", json!({"text": outcome.text}));
     if let Some(error) = events.persistence_error.borrow_mut().take() {
-        core.store
-            .finish_turn(&turn.id, TurnStatus::Failed, Some(&error.to_string()))?;
+        settle(
+            core,
+            &events,
+            TurnStatus::Failed,
+            Some(&error.to_string()),
+            serde_json::Value::Null,
+        )?;
         return Err(error);
     }
-    core.store.finish_turn(&turn.id, TurnStatus::Done, None)?;
+    let measured = json!({
+        "prompt_bytes": events.prompt_bytes.get(),
+        "answer_bytes": outcome.text.len(),
+    });
+    settle(core, &events, TurnStatus::Done, None, measured)?;
     let delivered = events.inbox.iter().map(|mail| mail.id).collect::<Vec<_>>();
     core.store
         .mark_delivered(&events.conversation, &delivered, &turn.id)?;
-    events.announce(
-        "turn_finished",
-        json!({
-            "role": turn.role,
-            "status": "done",
-            "prompt_bytes": events.prompt_bytes.get(),
-            "answer_bytes": outcome.text.len(),
-        }),
-    );
     Ok(Some(outcome.text))
+}
+
+/// The one durable end of a turn. A turn that parked ends through its park,
+/// which records the status, event and receipt together.
+fn settle(
+    core: &Core,
+    events: &TurnEvents<'_>,
+    status: TurnStatus,
+    error: Option<&str>,
+    details: serde_json::Value,
+) -> Result<()> {
+    let turn = &events.turn;
+    if let Some(claim) = events.park_claim.borrow().as_ref() {
+        core.store
+            .finish_parked_with(&turn.id, claim.as_deref(), status, error, details)?;
+        return Ok(());
+    }
+    core.store.finish_turn(&turn.id, status, error)?;
+    if status == TurnStatus::Done {
+        let mut payload = details;
+        payload["role"] = json!(turn.role);
+        payload["status"] = json!("done");
+        events.announce("turn_finished", payload);
+    }
+    Ok(())
 }
 
 fn finish_failure(
@@ -60,8 +85,22 @@ fn finish_failure(
         TurnStatus::Failed
     };
     let error = agent::persisted_error(&error.to_string());
-    core.store
-        .finish_turn(&events.turn.id, status, Some(&error))?;
+    let parked = events.park_claim.borrow().clone();
+    match &parked {
+        Some(claim) => {
+            let details = json!({"prompt_bytes": events.prompt_bytes.get()});
+            core.store.finish_parked_with(
+                &events.turn.id,
+                claim.as_deref(),
+                status,
+                Some(&error),
+                details,
+            )?;
+        }
+        None => core
+            .store
+            .finish_turn(&events.turn.id, status, Some(&error))?,
+    }
     record_failed_mail(&events, &error);
     let steered = core.store.requeue_steered(&events.turn.id)?;
     if !steered.is_empty() {
@@ -75,15 +114,17 @@ fn finish_failure(
             }),
         );
     }
-    events.announce(
-        "turn_finished",
-        json!({
-            "role": events.turn.role,
-            "status": status,
-            "error": error,
-            "prompt_bytes": events.prompt_bytes.get(),
-        }),
-    );
+    if parked.is_none() {
+        events.announce(
+            "turn_finished",
+            json!({
+                "role": events.turn.role,
+                "status": status,
+                "error": error,
+                "prompt_bytes": events.prompt_bytes.get(),
+            }),
+        );
+    }
     Ok(None)
 }
 
@@ -134,6 +175,7 @@ mod tests {
             inbox: vec![],
             persistence_error: std::cell::RefCell::new(None),
             prompt_bytes: std::cell::Cell::new(None),
+            park_claim: std::cell::RefCell::new(None),
         };
         assert!(
             finish(

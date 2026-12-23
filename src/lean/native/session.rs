@@ -105,6 +105,10 @@ impl Session {
             finished_pi_turn: Mutex::new(None),
             startup_failed: AtomicBool::new(false),
             parked: AtomicBool::new(false),
+            dormant: AtomicBool::new(false),
+            hold_on_pause: AtomicBool::new(false),
+            invocation: crate::id(),
+            next_submission: Mutex::new(None),
             stop_baseline: Mutex::new(None),
             startup: Mutex::new(startup::StartupTracker::new(resumed)),
             limit_block: Mutex::new(None),
@@ -434,14 +438,19 @@ impl Session {
         let continues = previous.turn == turn
             && (previous.origin == agent::PromptOrigin::Continuation
                 || previous.state != agent::SubmissionState::ProvenUnsubmitted);
-        *submission = transport::SubmissionTracker::new(
-            turn,
-            if continues {
-                agent::PromptOrigin::Continuation
-            } else {
-                agent::PromptOrigin::Original
-            },
-        );
+        let derived = if continues {
+            agent::PromptOrigin::Continuation
+        } else {
+            agent::PromptOrigin::Original
+        };
+        let (origin, attempt) = self
+            .next_submission
+            .lock()
+            .map_err(invalid)?
+            .take()
+            .unwrap_or((derived, 0));
+        *submission = transport::SubmissionTracker::new(turn, origin);
+        submission.set_attempt(attempt);
         submission.set_durable_hook(self.durable_submit_hook.lock().map_err(invalid)?.clone());
         drop(submission);
         *self.limit_block.lock().map_err(invalid)? = None;
@@ -503,6 +512,8 @@ impl Session {
             self.identity.lock().map_err(invalid)?.get_or_insert(id);
         }
         self.executing.store(false, Ordering::SeqCst);
+        self.hold_on_pause.store(false, Ordering::SeqCst);
+        self.dormant.store(false, Ordering::SeqCst);
         self.touch();
         // No failover after the CLI accepted a prompt: a failed session is
         // dropped so the next turn starts a clean one that resumes it.
@@ -604,7 +615,113 @@ impl Session {
         self.gateway.set_protocol_observer(observer)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the parking task"))]
+    /// Names the prompt `run` types next, as the caller's durable record has it.
+    pub(crate) fn set_next_submission(
+        &self,
+        origin: agent::PromptOrigin,
+        attempt: u32,
+    ) -> Result<()> {
+        *self.next_submission.lock().map_err(invalid)? = Some((origin, attempt));
+        Ok(())
+    }
+
+    pub(crate) fn set_dormant(&self, dormant: bool) {
+        self.dormant.store(dormant, Ordering::SeqCst);
+    }
+
+    pub(crate) fn set_hold_on_pause(&self, hold: bool) {
+        self.hold_on_pause.store(hold, Ordering::SeqCst);
+    }
+
+    /// A suspended session that could not be recovered by resuming it: it
+    /// has no identity yet, never took its prompt, or is paused right before
+    /// typing its waking prompt. Nothing may end it.
+    pub(crate) fn protected(&self) -> bool {
+        self.dormant.load(Ordering::SeqCst)
+            && !self.stop.load(Ordering::SeqCst)
+            && (self.identity().is_none()
+                || !self.primed.load(Ordering::SeqCst)
+                || self.hold_on_pause.load(Ordering::SeqCst))
+    }
+
+    /// Whether this process can no longer take a prompt.
+    pub(crate) fn exited(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+            || self
+                .terminal
+                .lock()
+                .is_ok_and(|mut terminal| terminal.exited().is_some())
+    }
+
+    pub(crate) fn connected(&self) -> bool {
+        self.gateway.connected()
+    }
+
+    /// Whether the menu of an active limit would take a prompt's keys.
+    pub(crate) fn limit_menu_showing(&self) -> bool {
+        let screen = terminal::tail(&self.screen, SCREEN_LINES);
+        stops::live_limit(self.spec.provider, &screen, &screen, store::now_ms()).is_some()
+    }
+
+    pub(crate) fn invocation(&self) -> &str {
+        &self.invocation
+    }
+
+    pub(crate) fn started_ms(&self) -> i64 {
+        self.started_ms
+    }
+
+    pub(crate) fn pid(&self) -> Option<u32> {
+        self.terminal.lock().ok()?.pid()
+    }
+
+    /// The identity the provider can be resumed by. A launch-allocated id
+    /// (such as Claude's `--session-id` or a fresh Pi JSONL path) has no
+    /// conversation on disk until that process took a prompt.
+    pub(crate) fn verified_identity(&self) -> Option<String> {
+        let allocated_only = self.launch_identity.is_some()
+            && self.spec.resume.is_none()
+            && !self.primed.load(Ordering::SeqCst);
+        self.identity().filter(|_| !allocated_only)
+    }
+
+    /// Looks for the identity of a suspended session, without writing to it.
+    /// Provider history is consulted only once a prompt may have created it.
+    pub(crate) fn discover_identity(
+        &self,
+        registry: &Registry,
+        turn: &str,
+        submitted: bool,
+        cancel: &AtomicBool,
+    ) -> Option<String> {
+        if self.identity().is_none() {
+            let found = self.gateway.session().or_else(|| {
+                if !submitted {
+                    return None;
+                }
+                match self.spec.provider {
+                    crate::config::ProviderKind::Opencode => {
+                        self.opencode_session(&registry.claimed(), Some(cancel))
+                    }
+                    crate::config::ProviderKind::Codex => discovery::codex_session(
+                        &registry.codex_home()?,
+                        &self.spec.cwd,
+                        turn,
+                        self.started_ms,
+                        &registry.claimed(),
+                    ),
+                    _ => None,
+                }
+            });
+            if let Some(id) = found
+                && let Ok(mut identity) = self.identity.lock()
+            {
+                identity.get_or_insert(id);
+            }
+        }
+        self.verified_identity()
+    }
+
     /// Install the caller's durable park-context hook.  The current record is
     /// updated as well as future prompt records.
     pub(crate) fn set_durable_submit_hook(
@@ -697,9 +814,34 @@ impl Session {
                 self.startup_failed.store(true, Ordering::SeqCst);
             }
         })?;
+        let core = self.core.upgrade();
+        if cancel.load(Ordering::SeqCst) {
+            return Err(invalid(mcp::CANCELLED));
+        }
+        if self.hold_on_pause.load(Ordering::SeqCst)
+            && let Some(core) = core.as_ref()
+        {
+            if core.store.paused(&self.conversation)? {
+                // Protected until the slot is back: an agent queued ahead
+                // must neither end this session nor fail on it. A cancelled
+                // hold stays protected until `run` stops executing it.
+                self.set_dormant(true);
+                core.execution.hold_until(
+                    turn,
+                    || Ok(!core.store.paused(&self.conversation)?),
+                    || cancel.load(Ordering::SeqCst),
+                    Duration::from_millis(100),
+                )?;
+                self.set_dormant(false);
+            }
+            if cancel.load(Ordering::SeqCst) {
+                return Err(invalid(mcp::CANCELLED));
+            }
+            self.check_alive_for_wait()?;
+            self.hold_on_pause.store(false, Ordering::SeqCst);
+        }
         self.gateway.begin(turn)?;
         let transmitted = self.turn_prompt(turn, prompt)?;
-        let core = self.core.upgrade();
         let recorded = core
             .as_ref()
             .map(|core| {
@@ -712,10 +854,12 @@ impl Session {
             .transpose()?
             .unwrap_or(false);
         if let Some(core) = core.filter(|_| recorded) {
-            // Pi already knows its JSONL path at launch, but a failed startup
-            // must not bind a path from a process that never took the turn.
-            // Persist the ready process's identity before any prompt is sent.
-            if self.pi.is_some()
+            // Pi and Claude allocate a session id at launch, before startup
+            // succeeds or any prompt is sent. A failed or parked startup must
+            // not bind an unused id; persist it only once this process is
+            // ready to receive the prompt.
+            if self.launch_identity.is_some()
+                && self.spec.resume.is_none()
                 && let Some(identity) = self.identity()
             {
                 core.store.set_session(turn, &identity)?;
@@ -915,7 +1059,7 @@ impl Session {
         }
         let found = self.gateway.session().or_else(|| {
             (self.spec.provider == crate::config::ProviderKind::Opencode)
-                .then(|| self.opencode_session(&registry.claimed()))
+                .then(|| self.opencode_session(&registry.claimed(), None))
                 .flatten()
         });
         if let Some(id) = found
@@ -928,7 +1072,7 @@ impl Session {
     /// OpenCode does not announce its session. The one created in this
     /// directory since the process started, and not owned by another live
     /// session, is ours; with several candidates none is guessed.
-    fn opencode_session(&self, claimed: &[String]) -> Option<String> {
+    fn opencode_session(&self, claimed: &[String], cancel: Option<&AtomicBool>) -> Option<String> {
         use std::io::{Read, Seek};
         let directory = self.spec.cwd.join(".antislop/sessions");
         std::fs::create_dir_all(&directory).ok()?;
@@ -954,7 +1098,10 @@ impl Session {
                 }
                 Ok(None) => {}
             }
-            if Instant::now() >= deadline || self.stop.load(Ordering::SeqCst) {
+            if Instant::now() >= deadline
+                || self.stop.load(Ordering::SeqCst)
+                || cancel.is_some_and(|cancel| cancel.load(Ordering::SeqCst))
+            {
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;

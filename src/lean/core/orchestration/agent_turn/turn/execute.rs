@@ -1,7 +1,11 @@
 use super::*;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 
+#[path = "park.rs"]
+mod park;
+
 struct PreparedAgent {
+    signature: String,
     spec: agent::Spec,
     scope: String,
     native: Arc<native::Session>,
@@ -44,7 +48,16 @@ fn execute_profile(
     events.announce("agent", json!({"type":"prompt", "text": text}));
     let inputs = Arc::new(std::sync::Mutex::new(inputs));
     let handler = tool_handler(core, state, inputs.clone());
-    let outcome = run_cli(core, state, &mut prepared, &text, &handler, cancel, events);
+    let turn = park::ParkedRun {
+        core,
+        state,
+        inputs: &inputs,
+        handler: &handler,
+        cancel,
+        events,
+        prompt: &text,
+    };
+    let outcome = run_cli(&turn, &mut prepared);
     *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
     outcome
 }
@@ -98,16 +111,11 @@ fn prepare_agent(
         state,
         &spec,
         &profile_name,
-        if spec.provider == crate::config::ProviderKind::Pi {
-            // A fresh Pi path is allocated before startup can succeed. Bind
-            // it only once this process is ready to receive the prompt;
-            // a startup retry may still allocate another path.
-            state.resume.clone()
-        } else {
-            native.identity().or_else(|| state.resume.clone())
-        },
+        native.verified_identity().or_else(|| state.resume.clone()),
     )?;
+    let signature = rounds::spec_signature(&profile_name, effort, &spec)?;
     Ok(PreparedAgent {
+        signature,
         spec,
         scope,
         native,
@@ -358,59 +366,56 @@ fn record_rejected_tool(
     Ok(())
 }
 
-fn run_cli(
-    core: &Core,
-    state: &TurnState<'_>,
-    prepared: &mut PreparedAgent,
-    text: &str,
-    handler: &Arc<crate::lean::mcp::Handler>,
-    cancel: &AtomicBool,
-    events: &TurnEvents<'_>,
-) -> Result<agent::Outcome> {
-    prepared.native.set_tool_handler(handler.clone())?;
-    prepared
-        .native
-        .set_protocol_observer(protocol_observer(core, state))?;
-    prepared
-        .native
-        .set_approver(crate::lean::core::orchestration::approvals::approver(
-            core,
-            state.conversation,
-            &state.role,
-            &state.turn.id,
-            &prepared.spec,
-        ))?;
+fn run_cli(turn: &park::ParkedRun<'_>, prepared: &mut PreparedAgent) -> Result<agent::Outcome> {
+    let park::ParkedRun {
+        core,
+        state,
+        cancel,
+        events,
+        prompt,
+        ..
+    } = *turn;
+    core.store.prepare_submission(&state.turn.id, prompt)?;
+    turn.attach(prepared)?;
+    let mut send = park::Send::original(prompt);
     let mut attempts: u32 = 0;
     loop {
-        // Interim bridge (removed by the parking task): a parked turn
-        // still fails the turn immediately, as a provider limit did
-        // before `Session::run` distinguished it.
-        let result: Result<agent::Outcome> =
-            match prepared
-                .native
-                .run(&core.native, &state.turn.id, text, cancel)
-            {
-                Ok(agent::RunOutcome::Completed(outcome)) => Ok(outcome),
-                Ok(agent::RunOutcome::Parked(block)) => {
-                    Err(crate::lean::native::StopCause::ProviderLimit.diagnostic(
-                        if block.raw_screen.is_empty() {
-                            block.raw_line
-                        } else {
-                            block.raw_screen
-                        },
-                    ))
+        prepared
+            .native
+            .set_next_submission(send.origin, send.attempt)?;
+        // A woken turn, including one whose relaunch failed at startup and
+        // was retried, honours a pause right up to typing.
+        prepared
+            .native
+            .set_hold_on_pause(events.park_claim.borrow().is_some());
+        let result = match prepared
+            .native
+            .run(&core.native, &state.turn.id, &send.text, cancel)
+        {
+            Ok(agent::RunOutcome::Completed(outcome)) => Ok(outcome),
+            Ok(agent::RunOutcome::Parked(block)) => match turn.park_and_wake(prepared, &block) {
+                Ok(next) => {
+                    send = next;
+                    attempts = 0;
+                    continue;
                 }
-                Err(error) => Err(error),
-            };
+                Err(error) => {
+                    // Nothing wakes this session any more.
+                    core.native.retire_role(state.conversation, &state.role)?;
+                    return Err(error);
+                }
+            },
+            Err(error) => Err(error),
+        };
+        let parked_before = events.park_claim.borrow().is_some();
         if let Err(error) = &result
             && crate::lean::ORCHESTRATION_ROLES.contains(&state.role.as_str())
         {
-            if is_rejected_session(error, state.resume.as_deref()) {
+            // A turn that parked keeps its session: it cannot take another.
+            if !parked_before && is_rejected_session(error, state.resume.as_deref()) {
                 core.store
                     .retire_session(&state.turn.id, &agent::persisted_error(&error.to_string()))?;
-            } else if (prepared.spec.provider != crate::config::ProviderKind::Pi
-                || !prepared.native.failed_before_start())
-                && let Some(identity) = prepared.native.identity()
+            } else if let Some(identity) = prepared.native.verified_identity()
                 && state
                     .resume
                     .as_deref()
@@ -418,11 +423,6 @@ fn run_cli(
             {
                 core.store.set_session(&state.turn.id, &identity)?;
             }
-        }
-        // Part of the interim bridge: the next turn starts a clean CLI, as
-        // after any other failed turn.
-        if prepared.native.parked() {
-            core.native.retire_role(state.conversation, &state.role)?;
         }
         if !should_retry(&prepared.native, &result, cancel) {
             // The result is recorded, so the CLI would only keep generating
@@ -442,7 +442,7 @@ fn run_cli(
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        restart_native(core, state, prepared, handler)?;
+        restart_native(turn, prepared)?;
     }
 }
 
@@ -491,32 +491,15 @@ fn announce_startup_retry(events: &TurnEvents<'_>, attempts: u32) {
     events.announce("planning_progress", json!({"text":format!("The agent CLI failed while starting; starting it again (attempt {attempts})")}));
 }
 
-fn restart_native(
-    core: &Core,
-    state: &TurnState<'_>,
-    prepared: &mut PreparedAgent,
-    handler: &Arc<crate::lean::mcp::Handler>,
-) -> Result<()> {
-    prepared.native = core.native.prepare_scoped(
-        core,
-        state.conversation,
-        &state.role,
+fn restart_native(turn: &park::ParkedRun<'_>, prepared: &mut PreparedAgent) -> Result<()> {
+    prepared.native = turn.core.native.prepare_scoped(
+        turn.core,
+        turn.state.conversation,
+        &turn.state.role,
         &prepared.spec,
         &prepared.scope,
     )?;
-    prepared.native.set_tool_handler(handler.clone())?;
-    prepared
-        .native
-        .set_protocol_observer(protocol_observer(core, state))?;
-    prepared
-        .native
-        .set_approver(crate::lean::core::orchestration::approvals::approver(
-            core,
-            state.conversation,
-            &state.role,
-            &state.turn.id,
-            &prepared.spec,
-        ))
+    turn.attach(prepared)
 }
 
 #[cfg(test)]

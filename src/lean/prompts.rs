@@ -659,6 +659,10 @@ pub(crate) const INTEGRATION_TASK_SUMMARY: &str =
 // tasks/validation.rs
 pub(crate) const RISK_CATALOG_RULES: &str = "The catalog risks are ways this kind of work goes wrong, not extra deliverables. A risk is n/a when it does not bear on the goal, ok when the work shows no sign of it, and an issue only when the work exhibits that failure in something the goal needs. Its \"How to check\" says how to look for the failure; it never asks for an exhaustive graph, matrix, table or reconciliation.";
 
+/// Typed instead of the original prompt after a provider limit, which may
+/// have interrupted work already under way.
+pub(crate) const PARKED_CONTINUATION: &str = "A provider usage limit interrupted this assignment. Do not start it over. Inspect your retained history and the current state of your work (files, messages and earlier tool results), continue only what is unfinished, and do not apply completed effects again.";
+
 macro_rules! template {
     (PLAIN_FINDING) => { "- {text}" };
     (FINDING) => { "- {}{}{}{}" };

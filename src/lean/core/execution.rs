@@ -1,6 +1,6 @@
 //! User-selected serial execution across every role and conversation in a daemon.
 //! A turn yields only while coordinating through MCP or awaiting a CLI approval.
-use crate::{Result, invalid};
+use crate::{Result, invalid, require};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -144,6 +144,31 @@ impl Execution {
             turn: turn.into(),
             pending: true,
         })
+    }
+
+    /// Yields `turn`'s slot until `ready`, then takes it back. A state that
+    /// stopped being ready while queuing for the slot gives it up again.
+    pub(crate) fn hold_until(
+        self: &Arc<Self>,
+        turn: &str,
+        mut ready: impl FnMut() -> Result<bool>,
+        cancelled: impl Fn() -> bool,
+        tick: Duration,
+    ) -> Result<()> {
+        loop {
+            let suspension = self.suspend(turn);
+            while !ready()? {
+                require(!cancelled(), crate::lean::mcp::CANCELLED)?;
+                std::thread::sleep(tick);
+            }
+            if let Some(suspension) = suspension {
+                suspension.resume(&cancelled)?;
+            }
+            require(!cancelled(), crate::lean::mcp::CANCELLED)?;
+            if ready()? {
+                return Ok(());
+            }
+        }
     }
 
     pub(crate) fn active(&self, turn: &str) -> bool {

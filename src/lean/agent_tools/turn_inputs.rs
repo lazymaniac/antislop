@@ -77,7 +77,6 @@ impl TurnInputs {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by the parking task"))]
     pub(crate) fn snapshot(&self) -> Vec<ParkedInput> {
         self.entries
             .iter()
