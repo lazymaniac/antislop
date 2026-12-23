@@ -760,6 +760,20 @@ fn is_solid_rule(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        config::Config,
+        lean::{
+            Core,
+            terminal::{self, Session},
+        },
+        test_resources::tempdir,
+    };
+    use portable_pty::CommandBuilder;
+    use std::{
+        str::from_utf8,
+        thread,
+        time::{Duration, Instant},
+    };
 
     fn fixture(text: &str) -> &str {
         text.split_once('\n').map_or("", |(_, rest)| rest)
@@ -1236,7 +1250,7 @@ mod tests {
     fn rows_filled_at_120_columns(path: &str) -> Vec<&str> {
         path.as_bytes()
             .chunks(116)
-            .map(|row| std::str::from_utf8(row).unwrap())
+            .map(|row| from_utf8(row).unwrap())
             .collect()
     }
 
@@ -1307,29 +1321,25 @@ mod tests {
     }
 
     fn printed_until(text: &str, expected: &str) -> String {
-        let dir = crate::test_resources::tempdir();
-        let config =
-            crate::config::Config::from_toml(include_str!("../../../examples/antislop.toml"))
-                .unwrap();
-        let core = crate::lean::Core::open(&dir.path().join("state"), config).unwrap();
-        let mut command = portable_pty::CommandBuilder::new("sh");
+        let dir = tempdir();
+        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let mut command = CommandBuilder::new("sh");
         command.args([
             "-c",
             "printf %s \"$0\"; sleep 30",
             &text.replace('\n', "\r\n"),
         ]);
-        let session =
-            crate::lean::terminal::Session::spawn(command, core.weak.get().unwrap(), "sh", 120, 40)
-                .unwrap();
+        let session = Session::spawn(command, core.weak.get().unwrap(), "sh", 120, 40).unwrap();
         let screen = session.shared();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let shown = crate::lean::terminal::tail(&screen, 40);
+            let shown = terminal::tail(&screen, 40);
             if shown.contains(expected) {
                 return shown;
             }
-            assert!(std::time::Instant::now() < deadline, "nothing printed");
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert!(Instant::now() < deadline, "nothing printed");
+            thread::sleep(Duration::from_millis(20));
         }
     }
 

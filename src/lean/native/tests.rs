@@ -1,5 +1,6 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
+use crate::{config::ProviderKind, lean::core::orchestration::approvals::approver};
+use std::{env, fs, os::unix::fs::PermissionsExt, sync::mpsc, thread};
 
 #[test]
 fn turn_text_keeps_the_current_turn_and_gateway_completion_scope() {
@@ -1458,18 +1459,18 @@ fn claude_2_1_353_production_approver_pty_smoke() {
     let dir = test_tempdir();
     let core = core(dir.path());
     let project = dir.path().join("project");
-    std::fs::create_dir(&project).unwrap();
+    fs::create_dir(&project).unwrap();
     let outside = dir.path().join("outside");
-    std::fs::create_dir(&outside).unwrap();
+    fs::create_dir(&outside).unwrap();
     let conversation = core
         .store
         .create_conversation(project.to_str().unwrap())
         .unwrap()
         .id;
     let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Claude,
+        provider: ProviderKind::Claude,
         binary: "claude".into(),
-        args: std::env::var("ANTISLOP_REAL_CLI_ARGS")
+        args: env::var("ANTISLOP_REAL_CLI_ARGS")
             .map(|args| args.split_whitespace().map(str::to_owned).collect())
             .unwrap_or_default(),
         model: None,
@@ -1484,7 +1485,7 @@ fn claude_2_1_353_production_approver_pty_smoke() {
         .prepare_scoped(&core, &conversation, "orchestrator", &spec, "")
         .unwrap();
     session
-        .set_approver(crate::lean::core::orchestration::approvals::approver(
+        .set_approver(approver(
             &core,
             &conversation,
             "orchestrator",
@@ -1498,11 +1499,11 @@ fn claude_2_1_353_production_approver_pty_smoke() {
         target.display()
     );
     let cancel = Arc::new(AtomicBool::new(false));
-    let (send, receive) = std::sync::mpsc::channel();
+    let (send, receive) = mpsc::channel();
     let worker = session.clone();
     let registry = core.clone();
     let worker_cancel = cancel.clone();
-    std::thread::spawn(move || {
+    thread::spawn(move || {
         let _ = send.send(worker.run(&registry.native, "live-turn", &prompt, &worker_cancel));
     });
     let mut request = None;
@@ -1519,7 +1520,7 @@ fn claude_2_1_353_production_approver_pty_smoke() {
         if request.is_some() {
             break;
         }
-        std::thread::sleep(Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(200));
     }
     let request = request.expect("Bash dialog reached the user");
     let (kind, decider, summary): (String, String, String) = core
