@@ -128,6 +128,7 @@ impl App {
             update @ Update::ConversationCreated { .. } => self.apply_conversation_created(update),
             update @ Update::ProjectReady { .. } => self.apply_project_ready(update),
             update @ Update::ProjectStatus { .. } => self.apply_project_status(update),
+            update @ Update::Attention { .. } => self.apply_attention(update),
             update @ Update::Notice { .. } => self.apply_notice(update),
             Update::RecoveryConsent {
                 conversation,

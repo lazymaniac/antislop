@@ -8757,3 +8757,60 @@ fn observer_badge_respects_no_color_and_ascii_modes() {
         }
     }
 }
+
+#[test]
+fn attention_is_polled_once_per_daemon_by_the_project_pollers() {
+    use antislop::lean::tui::{Update, workspace::ProjectConn};
+    let dir = test_tempdir();
+    let listener = UnixListener::bind(test_socket(dir.path())).unwrap();
+    let (asked, requests) = mpsc::channel();
+    let owner = "/stored/but/not/connected";
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let attention = line.contains("\"attention\"");
+            let result = if attention {
+                json!({"watermark": 1, "complete": true, "items": [{
+                    "conversation": "c", "project": owner, "label": "c",
+                    "kind": "approval", "identity": "approval:x", "arrival_seq": 1,
+                    "created_ms": 1, "title": "Allow?", "status": "open"}]})
+            } else {
+                json!([])
+            };
+            let _ = writeln!(stream, "{}", json!({"data": result, "error": null}));
+            if attention {
+                let _ = asked.send(());
+            }
+        }
+    });
+    let first = test_tempdir();
+    let second = test_tempdir();
+    let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
+    for path in [first.path(), second.path()] {
+        app.register_project(ProjectConn::new(path.to_owned(), Client::at(dir.path())));
+    }
+    let mut replies = 0;
+    let mut listings = 0;
+    while listings < 2 || replies < 1 {
+        let update = updates.recv_timeout(Duration::from_secs(10)).unwrap();
+        match update {
+            Update::Attention { .. } => replies += 1,
+            Update::ProjectStatus { .. } => listings += 1,
+            _ => {}
+        }
+        app.apply_update(update);
+    }
+    requests.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        requests.try_recv().is_err(),
+        "one poll for the two worktrees"
+    );
+    let records = app.attention_queue().records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].owner, std::path::Path::new(owner));
+    assert_eq!(app.conversation, "test-conv");
+}

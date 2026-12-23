@@ -138,6 +138,7 @@ impl App {
                 self.retire_decision(&conversation, QueueId::Approval(request.to_owned()));
             }
             let previous_question = self.view.interview_question.as_ref().map(|(seq, _)| *seq);
+            let shown_completion = active_completion(&self.view);
             let origin = self.action_message_origin(event);
             if let Some(settlement) = self.view.project_event(event, origin) {
                 self.retire_session_action(&conversation, settlement);
@@ -147,6 +148,7 @@ impl App {
             {
                 self.retire_decision(&conversation, QueueId::Question(seq));
             }
+            self.resolve_attention(event, previous_question, shown_completion);
         }
         self.restore_session_action_status();
         if let Some(seq) = previous_completion
@@ -155,6 +157,37 @@ impl App {
             self.retire_decision(&conversation, QueueId::Completion(seq));
         }
         manual_plan
+    }
+
+    /// Settles attention entries `event` ended without waiting for the poll.
+    fn resolve_attention(
+        &mut self,
+        event: &Value,
+        previous_question: Option<u64>,
+        previous_completion: Option<u64>,
+    ) {
+        let Some(seq) = event["seq"].as_u64() else {
+            return;
+        };
+        let question = self.view.interview_question.as_ref().map(|(seq, _)| *seq);
+        let completion = match self.view.active_completion() {
+            Some(TranscriptCard::Completion { seq, .. }) => Some(*seq),
+            _ => None,
+        };
+        let mut resolutions = attention::Resolution::from_event(
+            event,
+            (previous_question, question),
+            (previous_completion, completion),
+        )
+        .peekable();
+        if resolutions.peek().is_none() {
+            return;
+        }
+        let daemon = attention::daemon_key(self.client.state_dir());
+        for resolution in resolutions {
+            self.attention
+                .resolve(&daemon, &self.conversation, resolution, seq);
+        }
     }
 
     fn open_pending_plan(&mut self, saw_manual_plan: bool) {

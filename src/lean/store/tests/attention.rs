@@ -528,3 +528,14 @@ fn attention_planner_blocker_is_a_session_stop() {
     ended_turn(&core.store, &conversation, ORCHESTRATOR, TurnStatus::Done);
     assert!(items(&core).is_empty());
 }
+
+#[test]
+fn attention_watermark_survives_deleting_the_newest_conversation() {
+    let (_dir, core, _) = core();
+    let newest = core.store.create_conversation("/worktree-b").unwrap().id;
+    ended_turn(&core.store, &newest, ORCHESTRATOR, TurnStatus::Failed);
+    let before = last_seq(&core.store);
+    assert!(before > 0);
+    core.delete_session(&newest).unwrap();
+    assert_eq!(last_seq(&core.store), before);
+}

@@ -124,6 +124,14 @@ pub enum Update {
         path: std::path::PathBuf,
         conversations: Vec<Value>,
     },
+    /// A daemon's reply to one attention poll. `generation` names the choice
+    /// of polling connection and `serial` the order of its requests.
+    Attention {
+        daemon: std::path::PathBuf,
+        generation: u64,
+        serial: u64,
+        reply: std::result::Result<Value, String>,
+    },
     /// A task's change, for the diff view of `task`.
     Diff {
         conversation: String,

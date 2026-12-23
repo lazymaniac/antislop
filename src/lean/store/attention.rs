@@ -137,10 +137,13 @@ impl Store {
                 self.attention_sessions(&scope, plan.as_deref(), &mut items)?;
             }
         }
-        let watermark: i64 =
-            db.query_row("SELECT COALESCE(MAX(seq),0) FROM events", [], |row| {
-                row.get(0)
-            })?;
+        // The last sequence ever assigned: deleting a conversation removes
+        // its events but never moves this back.
+        let watermark: i64 = db.query_row(
+            "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='events'),0)",
+            [],
+            |row| row.get(0),
+        )?;
         items.sort_by(|a, b| {
             (a.arrival_seq, &a.conversation, &a.identity).cmp(&(
                 b.arrival_seq,

@@ -236,6 +236,24 @@ impl App {
         }
     }
 
+    pub(super) fn apply_attention(&mut self, update: Update) {
+        let Update::Attention {
+            daemon,
+            generation,
+            serial,
+            reply,
+        } = update
+        else {
+            unreachable!("update routed to wrong handler");
+        };
+        self.attention.apply(&daemon, generation, serial, reply);
+    }
+
+    /// The attention entries of every connected daemon.
+    pub fn attention_queue(&self) -> &attention::AttentionQueue {
+        &self.attention
+    }
+
     pub(super) fn apply_notice(&mut self, update: Update) {
         let Update::Notice(text) = update else {
             unreachable!("update routed to wrong handler");

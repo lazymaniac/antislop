@@ -9,7 +9,13 @@ impl App {
             return index;
         }
         let _ = projects::Projects::from_env().and_then(|list| list.remember(&conn.path));
-        spawn_project_poller(conn.client.clone(), conn.path.clone(), self.updates.clone());
+        let scope = self.attention.register(conn.client.state_dir(), &conn.path);
+        spawn_project_poller(
+            conn.client.clone(),
+            conn.path.clone(),
+            scope,
+            self.updates.clone(),
+        );
         self.projects.push(conn);
         self.projects.len() - 1
     }
@@ -127,7 +133,14 @@ impl App {
     }
 }
 
-fn spawn_project_poller(client: Client, path: std::path::PathBuf, updates: UpdateSender) {
+/// Lists the project's conversations in the background and, while it is the
+/// daemon's polling connection, what needs the user across the daemon.
+fn spawn_project_poller(
+    client: Client,
+    path: std::path::PathBuf,
+    scope: std::sync::Arc<attention::DaemonScope>,
+    updates: UpdateSender,
+) {
     std::thread::spawn(move || {
         loop {
             if let Ok(list) = client.call(&Request::Control(ControlRequest::Conversations)) {
@@ -145,6 +158,20 @@ fn spawn_project_poller(client: Client, path: std::path::PathBuf, updates: Updat
                     })
                     .is_err()
                 {
+                    return;
+                }
+            }
+            if let Some((generation, serial)) = scope.poll_turn(&path) {
+                let reply = client
+                    .call(&Request::Control(ControlRequest::Attention))
+                    .map_err(|error| error.to_string());
+                let update = Update::Attention {
+                    daemon: scope.daemon.clone(),
+                    generation,
+                    serial,
+                    reply,
+                };
+                if updates.send(update).is_err() {
                     return;
                 }
             }
