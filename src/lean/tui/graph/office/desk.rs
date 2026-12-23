@@ -8,6 +8,7 @@ use super::pixmap::Pixmap;
 use super::scene::Dice;
 use super::stage::Stage;
 use super::*;
+use crate::lean::tui::{taskinfo, unblock};
 
 /// Where people stop and things begin, in pixels from the desk's left edge.
 const GADGETS_X: i32 = 56;
@@ -224,7 +225,7 @@ impl Room<'_> {
         stage.write((left, row), plate.as_str(), bold(style(ink, paper), true));
 
         let clock = super::super::super::flow_editor::format_clock_mm_ss(unit.elapsed_ms(view));
-        let room = width.saturating_sub(plate.width() + clock.width() + 3);
+        let room = width.saturating_sub(plate.width() + clock.width() + 2);
         let state = theme.fit(&self.state(unit, key, person.mood), room);
         let at = left + 1 + plate.width() as i32;
         stage.write((at, row), state, bold(style(desk.state, desk.front), live));
@@ -234,48 +235,94 @@ impl Room<'_> {
             style(desk.dim, desk.front),
         );
 
-        let aside = theme.fit(&self.aside(unit, key, person.mood), width / 2);
+        let action = self.action(unit, key, person.mood);
+        let actionable = action.is_some();
+        let aside = action.unwrap_or_else(|| self.colleagues(unit, key));
+        // What to do stays whole, at the title's expense.
+        let share = if actionable { width * 2 / 3 } else { width / 2 };
+        let aside = theme.fit(&aside, share);
         let title = clean(&unit.title);
         let title = theme.fit(&title, width.saturating_sub(aside.width() + 2));
         let ink = style(desk.text, desk.front);
         stage.write((left, row + 1), title, bold(ink, live || selected));
-        let ink = style(desk.dim, desk.front);
-        stage.write((right(&aside), row + 1), aside.as_str(), ink);
+        let ink = style(if actionable { desk.state } else { desk.dim }, desk.front);
+        stage.write(
+            (right(&aside), row + 1),
+            aside.as_str(),
+            bold(ink, actionable),
+        );
+        // A mark beside the plate, for whoever cannot see it change color.
+        if selected {
+            let pointer = theme.glyphs().pointer;
+            stage.write((left - 1, row), pointer, style(FLOOR, TEXT));
+        }
     }
 
     /// The state in a sign and in words, so it never depends on color alone.
+    /// What the user has to act on comes first, then what holds the work back.
     fn state(&self, unit: &WorkUnit, key: &str, mood: Mood) -> String {
-        let view = self.view;
+        let (view, theme) = (self.view, self.theme);
         let health = unit.health(view);
-        let held = unit
-            .task
-            .as_deref()
-            .and_then(|id| view.task_meta.get(id))
-            .is_some_and(|meta| meta.deferred);
-        let label = match mood {
+        let task = task_of(view, key);
+        let status = task.map_or("", |task| task.status.as_str());
+        let paused = theme.glyphs().paused;
+        let (sign, label, detail) = match mood {
             Mood::Asking => return "! needs your decision".into(),
-            _ if held => return "⏸ held".into(),
-            Mood::Working => {
-                let doing = view.doing.get(key);
-                doing.map_or("working", |doing| doing_label(*doing))
+            Mood::Trouble => {
+                let (sign, label) = match stop(view, unit) {
+                    Stop::NeedsUser => ("!", "blocked · needs you"),
+                    Stop::Coordinating => (paused, "blocked"),
+                    Stop::Failed => (theme.glyphs().failed, "failed"),
+                };
+                (sign.into(), label, self.detail(unit, key, health))
             }
-            Mood::Trouble => "failed",
-            Mood::Queued if view.paused => "paused",
-            _ => health.name(),
-        };
-        let sign = if view.execution_queue.contains_key(key) {
-            health::stage_glyph(view, key, self.theme)
-        } else {
-            self.sign(health)
-        };
-        let detail = match mood {
-            Mood::Working | Mood::Trouble => self.detail(unit, key, health),
-            _ => String::new(),
+            Mood::Done => (self.sign(health), "done", String::new()),
+            _ if held(view, unit) => return "⏸ held".into(),
+            _ if status == status::WAITING => {
+                let reason = task.and_then(taskinfo::cause).unwrap_or_default();
+                (paused.into(), "waiting", reason)
+            }
+            Mood::Queued if view.paused => (paused.into(), "paused", String::new()),
+            _ if view.execution_queue.contains_key(key) => {
+                let sign = health::stage_glyph(view, key, theme);
+                (sign, "in line", String::new())
+            }
+            Mood::Working => {
+                let doing = view.doing.get(key).map(|doing| doing_label(*doing));
+                let detail = self.detail(unit, key, health);
+                let reviews = key == PLAN_REVIEWER
+                    || crate::lean::task_role(key).is_some_and(|(_, reviewer)| reviewer);
+                if reviews {
+                    // Checking somebody's work is not doing it. The activity
+                    // takes the place of the longer detail to stay whole.
+                    let detail = doing.map_or(detail, Into::into);
+                    (theme.glyphs().reviewer.into(), "reviewing", detail)
+                } else {
+                    (self.sign(health), doing.unwrap_or("working"), detail)
+                }
+            }
+            _ => match status {
+                status::SKIPPED | status::CANCELLED | status::REVISED => {
+                    ("–".into(), status_label(status), String::new())
+                }
+                status::PROPOSED => (self.sign(health), status, String::new()),
+                _ => (self.sign(health), health.name(), self.awaited(task)),
+            },
         };
         if detail.is_empty() || detail == label {
             format!("{sign} {label}")
         } else {
             format!("{sign} {label} · {detail}")
+        }
+    }
+
+    /// The tasks a queued one still waits for.
+    fn awaited(&self, task: Option<&TaskRow>) -> String {
+        let waiting = task.map_or_else(Vec::new, |task| taskinfo::waiting_on(self.view, task));
+        if waiting.is_empty() {
+            String::new()
+        } else {
+            format!("after {}", waiting.join(", "))
         }
     }
 
@@ -295,14 +342,50 @@ impl Room<'_> {
         clean(&who.join(" · "))
     }
 
-    /// Beside the title: what to do now, or who else works on this.
-    fn aside(&self, unit: &WorkUnit, key: &str, mood: Mood) -> String {
+    /// What the user can do about a unit that stopped.
+    fn action(&self, unit: &WorkUnit, key: &str, mood: Mood) -> Option<String> {
         if mood == Mood::Asking {
-            return match unit.decisions(self.view) {
+            return Some(match unit.decisions(self.view) {
                 0 | 1 => "answer below".into(),
                 count => format!("{count} decisions · answer below"),
-            };
+            });
         }
+        // The auditor has no task: the view knows whether it can be retried.
+        if key == AUDITOR && self.view.audit_retryable() {
+            return Some("u unblocks".into());
+        }
+        let waits = task_of(self.view, key).is_some_and(|task| task.status == status::WAITING);
+        if mood != Mood::Trouble {
+            return waits.then(|| "u unblocks".into());
+        }
+        if stop(self.view, unit) == Stop::Coordinating {
+            return Some("with orchestrator".into());
+        }
+        self.way_to_recovery(unit, key)
+    }
+
+    /// Recovery opens only for a task that says it stopped, and `u` asks for
+    /// the task of the stage at the desk. Another stage has to be chosen first.
+    fn way_to_recovery(&self, unit: &WorkUnit, key: &str) -> Option<String> {
+        let urgency = |stage: &str| {
+            task_of(self.view, stage)
+                .filter(|task| unblock::is_blocked(&task.status))
+                .map(|task| (stop_of(task).is_none(), stop_of(task)))
+        };
+        let (most, stopped) = unit
+            .stages
+            .iter()
+            .filter_map(|stage| Some((urgency(&stage.id.0)?, &stage.id.0)))
+            .min_by_key(|(urgency, _)| *urgency)?;
+        Some(if urgency(key) == Some(most) {
+            "u unblocks".into()
+        } else {
+            format!("Tab to {} · u", job(self.view, stopped).title())
+        })
+    }
+
+    /// Beside the title, when nothing is to be done: who else works on this.
+    fn colleagues(&self, unit: &WorkUnit, key: &str) -> String {
         let mut others = unit.stages.iter().filter(|member| member.id.0 != key);
         let Some(next) = others.next() else {
             return String::new();

@@ -7,7 +7,9 @@
 
 use super::*;
 use crate::lean::native::Doing;
+use crate::lean::tasks::status;
 use crate::lean::tui::theme::rendering_variable;
+use crate::lean::tui::view::{TaskRow, status_label};
 use crate::lean::tui::work_units::WorkUnit;
 
 mod colors;
@@ -124,12 +126,56 @@ fn mood(view: &View, unit: &WorkUnit, stage: &str) -> Mood {
         return Mood::Asking;
     }
     match unit.health(view) {
+        Health::Problem => Mood::Trouble,
+        Health::Done => Mood::Done,
+        _ if held(view, unit) => Mood::Queued,
         Health::Working if view.paused || view.execution_queue.contains_key(stage) => Mood::Queued,
         Health::Working => Mood::Working,
-        Health::Problem => Mood::Trouble,
         Health::Waiting => Mood::Queued,
         Health::Idle => Mood::Idle,
-        Health::Done => Mood::Done,
+    }
+}
+
+/// The user holds this unit's task back.
+fn held(view: &View, unit: &WorkUnit) -> bool {
+    unit.task
+        .as_deref()
+        .and_then(|id| view.task_meta.get(id))
+        .is_some_and(|meta| meta.deferred)
+}
+
+/// The task row behind a worker's or reviewer's stage.
+fn task_of<'a>(view: &'a View, stage: &str) -> Option<&'a TaskRow> {
+    let (id, _) = crate::lean::task_role(stage)?;
+    view.tasks.iter().find(|task| task.id == id)
+}
+
+/// Why a unit in trouble stopped, the most urgent first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stop {
+    /// Only the user can move it on.
+    NeedsUser,
+    Failed,
+    /// The orchestrator is working out what to do.
+    Coordinating,
+}
+
+fn stop(view: &View, unit: &WorkUnit) -> Stop {
+    unit.stages
+        .iter()
+        .filter_map(|stage| task_of(view, &stage.id.0))
+        .filter_map(stop_of)
+        .min()
+        // An agent that reports an error before its task does.
+        .unwrap_or(Stop::Failed)
+}
+
+fn stop_of(task: &TaskRow) -> Option<Stop> {
+    match task.status.as_str() {
+        status::NEEDS_USER => Some(Stop::NeedsUser),
+        status::FAILED => Some(Stop::Failed),
+        status::COORDINATING => Some(Stop::Coordinating),
+        _ => None,
     }
 }
 

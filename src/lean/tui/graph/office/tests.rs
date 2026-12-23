@@ -129,9 +129,29 @@ fn everybody_has_an_office_job_and_shows_what_the_agent_does() {
         "Copywriter",
         "editing files",
         "claude · opus",
+        // Who waits says for what, and who failed what to press.
+        "queued · after office, checks",
+        "u unblocks",
     ] {
         assert!(shown.contains(expected), "{expected}: {shown}");
     }
+    // A reviewer's work does not read like a worker's.
+    let mut review = team();
+    set(&mut review, "office", "reviewing", false);
+    let agent = review.agents.get("worker:office").unwrap().clone();
+    let running = Agent {
+        running: true,
+        ..agent
+    };
+    review.agents.insert("reviewer:office".into(), running);
+    review
+        .doing
+        .insert("reviewer:office".into(), Doing::Searching);
+    let shown = text(&review, (170, 60), 0);
+    let sign = office().glyphs().reviewer;
+    let state = format!("{sign} reviewing · searching the code");
+    assert!(shown.contains(&state), "{state}: {shown}");
+    assert!(shown.contains("Quality Inspector"), "{shown}");
     // Another activity is another pose, at the same moment.
     let mut reading = team();
     reading.doing.insert("worker:office".into(), Doing::Reading);
@@ -451,6 +471,30 @@ fn pull(status: &str, selected: bool) -> f64 {
     sum / ticks.len() as f64
 }
 
+/// Moves the task `id` to `status`, its worker running or not.
+fn set(view: &mut View, id: &str, status: &str, running: bool) {
+    let task = view.tasks.iter_mut().find(|task| task.id == id).unwrap();
+    task.status = status.into();
+    if let Some(agent) = view.agents.get_mut(&format!("worker:{id}")) {
+        agent.running = running;
+    }
+}
+
+/// What the desk of the task `office` says: its state row and its title row.
+fn front(view: &View, selected: &str) -> (String, String) {
+    let viewport = (170, 60);
+    let graph = graph(view, viewport);
+    let node = graph.node("worker:office").unwrap();
+    let mut canvas = paint(view, viewport, selected, 0);
+    let mut row = |y| {
+        (node.x..node.right())
+            .map(|x| Canvas::glyph(canvas.cell(x, y).unwrap()).to_owned())
+            .collect::<String>()
+    };
+    let bottom = node.y + node.height;
+    (row(bottom - 2), row(bottom - 1))
+}
+
 /// The agent of the task `office` waits for an answer.
 fn ask(view: &mut View) {
     view.apply(
@@ -517,6 +561,147 @@ fn states_differ_without_color_and_for_color_blind_eyes() {
             }
         }
     }
+}
+
+#[test]
+fn what_to_act_on_outranks_what_holds_the_work_back() {
+    let theme = office();
+    let paused = theme.glyphs().paused;
+    let failed = theme.glyphs().failed;
+    let mut view = team();
+    let mut says = |change: &dyn Fn(&mut View), state: &str, aside: &str| {
+        change(&mut view);
+        let (first, second) = front(&view, "");
+        assert!(first.contains(state), "{state}: {first}");
+        assert!(second.contains(aside), "{state}, {aside}: {second}");
+    };
+    says(&|view| view.paused = true, &format!("{paused} paused"), "");
+    says(
+        &|view| {
+            view.paused = false;
+            view.execution_queue.insert("worker:office".into(), 2);
+        },
+        "2 ⏸ in line",
+        "",
+    );
+    says(
+        &|view| {
+            view.execution_queue.clear();
+            view.task_meta.entry("office".into()).or_default().deferred = true;
+        },
+        "⏸ held",
+        "",
+    );
+    // A stopped task says so even when held.
+    says(
+        &|view| set(view, "office", "failed", false),
+        &format!("{failed} failed"),
+        "u unblocks",
+    );
+    says(
+        &|view| set(view, "office", "needs_user", false),
+        "! blocked · needs you",
+        "u unblocks",
+    );
+    says(
+        &|view| set(view, "office", "coordinating", false),
+        &format!("{paused} blocked"),
+        "with orchestrator",
+    );
+    says(&ask, "! needs your decision", "answer below");
+    says(
+        &|view| {
+            view.approvals.clear();
+            view.task_meta.get_mut("office").unwrap().deferred = false;
+            set(view, "office", "waiting", false);
+        },
+        &format!("{paused} waiting"),
+        "u unblocks",
+    );
+    says(
+        &|view| set(view, "office", "cancelled", false),
+        "– cancelled",
+        "",
+    );
+    says(
+        &|view| set(view, "office", "approved", false),
+        &format!("{} done", theme.glyphs().done),
+        "",
+    );
+}
+
+#[test]
+fn the_desk_offers_u_only_where_it_reaches_what_stopped() {
+    use crate::lean::tui::view::TaskMeta;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut view = team();
+    view.apply(
+        &json!({"seq": 1, "kind": "plan_proposed", "plan_id": "p", "payload": {
+        "tasks": [
+            {"id": "opt", "title": "Weigh the looks", "goal": "g", "kind": "options",
+                "depends_on": [], "change_kind": "none"},
+            {"id": "office", "title": "Draw the office", "goal": "g", "kind": "implementation",
+                "depends_on": ["opt"], "change_kind": "code"},
+        ]}}),
+    );
+    view.task_meta.insert(
+        "opt".into(),
+        TaskMeta {
+            options_for: Some("office".into()),
+            ..TaskMeta::default()
+        },
+    );
+    view.plan = Some("p".into());
+    view.agents.clear();
+    view.doing.clear();
+    set(&mut view, "opt", "failed", false);
+    set(&mut view, "office", "queued", false);
+    let (first, second) = front(&view, "worker:office");
+    assert!(first.contains("failed"), "{first}");
+    // `u` would open the queued owner: say how to get to the failed stage.
+    assert!(second.contains("Tab to Consultant · u"), "{second}");
+    assert!(!second.contains("u unblocks"), "{second}");
+    // Those keys do reach it.
+    let mut app = crate::lean::tui::App::test_app();
+    app.view = std::mem::take(&mut view);
+    app.navigation.screen = crate::lean::tui::Screen::Graph;
+    app.navigation.background_focus = crate::lean::tui::contracts::Focus::Graph;
+    app.selected = "worker:office".into();
+    for code in [KeyCode::Tab, KeyCode::Char('u')] {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+    assert_eq!(app.unblock.take().map(|open| open.task), Some("opt".into()));
+    view = std::mem::take(&mut app.view);
+
+    set(&mut view, "opt", "approved", false);
+    set(&mut view, "office", "failed", false);
+    let (_, second) = front(&view, "worker:office");
+    assert!(second.contains("u unblocks"), "{second}");
+}
+
+#[test]
+fn a_stopped_final_audit_offers_its_retry() {
+    let mut view = team();
+    for id in ["map", "office", "checks", "docs"] {
+        set(&mut view, id, "approved", false);
+    }
+    view.apply(
+        &json!({"seq": 80, "kind": "turn_started", "plan_id": "p", "payload": {
+        "role": "auditor", "provider": "claude"}}),
+    );
+    view.apply(
+        &json!({"seq": 81, "kind": "turn_finished", "plan_id": "p", "payload": {
+        "role": "auditor", "status": "failed", "error": "audit CLI crashed"}}),
+    );
+    assert!(view.audit_retryable());
+    let viewport = (170, 60);
+    let graph = graph(&view, viewport);
+    let node = graph.node(AUDITOR).unwrap();
+    let mut canvas = paint(&view, viewport, AUDITOR, 0);
+    let row: String = (node.x..node.right())
+        .map(|x| Canvas::glyph(canvas.cell(x, node.y + node.height - 1).unwrap()).to_owned())
+        .collect();
+    assert!(row.contains("u unblocks"), "{row}");
 }
 
 #[test]
@@ -618,6 +803,47 @@ fn only_the_selected_desk_has_a_frame() {
         );
         let framed = stage.back.get(corner.0, corner.1) == Some(colors::TEXT);
         assert_eq!(framed, node.key == "worker:map", "{}", node.key);
+    }
+    // An open card carries the selection itself: no desk is marked then.
+    let scope = Scope {
+        office: true,
+        ..Scope::default()
+    };
+    let open = Graph::new_with_expanded(
+        &view,
+        &scope,
+        &Default::default(),
+        GroupingMode::Dependency,
+        Some((118, 44)),
+        Some("worker:map".into()),
+        0,
+    );
+    let mut canvas = Canvas::new(open.width, open.height);
+    open.render_with(
+        &view,
+        &mut canvas,
+        Relations::default(),
+        "worker:map",
+        &office(),
+        0,
+    );
+    let pointer = office().glyphs().pointer;
+    for node in open.nodes.iter().filter(|node| node.visible) {
+        if node.key != "worker:map" {
+            let at = canvas.cell(node.x, node.y + node.height - 2).unwrap();
+            assert_ne!(Canvas::glyph(at), pointer, "{}", node.key);
+        }
+    }
+    // And a mark beside the plate, for whoever cannot see it change color.
+    let title = "Zażółć 東京 👩‍💻 office";
+    let mut named = team();
+    named.tasks[1].title = title.into();
+    for selected in ["worker:office", "worker:map"] {
+        let (state, shown) = front(&named, selected);
+        let marked = state.starts_with(pointer);
+        assert_eq!(marked, selected == "worker:office", "{state}");
+        // Wide cells are followed by a blank one.
+        assert!(shown.replace(' ', "").contains("東京👩‍💻office"), "{shown}");
     }
 }
 
