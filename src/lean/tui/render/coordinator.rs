@@ -609,8 +609,9 @@ mod tests {
                 row: raise_first.y,
                 modifiers: KeyModifiers::NONE,
             });
+            let active = app.active_conversation_key();
             assert!(
-                !app.interview_forms[&app.conversation].sending,
+                !app.interview_forms[&active].sending,
                 "a first click on an option never posts"
             );
             terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -621,18 +622,15 @@ mod tests {
                 row: first.y,
                 modifiers: KeyModifiers::NONE,
             });
-            assert_eq!(app.interview_forms[&app.conversation].selected, 0);
+            assert_eq!(app.interview_forms[&active].selected, 0);
             assert!(
-                app.interview_forms[&app.conversation].sending,
+                app.interview_forms[&active].sending,
                 "the second click on the highlighted option posts its answer"
             );
             app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
             assert!(!app.interview_visible());
             assert_eq!(app.input.text, "direction draft 👩‍💻é");
-            assert_eq!(
-                app.interview_forms[&app.conversation].input.text,
-                "custom answer 👩‍💻é"
-            );
+            assert_eq!(app.interview_forms[&active].input.text, "custom answer 👩‍💻é");
             // Leaving the answer surface leaves the draft it was given, and the
             // keys go back to the composer, not to a surface over it.
             assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);

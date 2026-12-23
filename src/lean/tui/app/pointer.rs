@@ -13,7 +13,8 @@ impl App {
             return;
         }
         if self.interview_visible() {
-            if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+            let active = self.active_conversation_key();
+            if let Some(form) = self.interview_forms.get_mut(&active) {
                 form.scroll_by(down, 3);
             }
             return;
@@ -194,7 +195,8 @@ impl App {
                 }
                 render::direction::Action::Answer(index) => self.click_head_option(index),
                 render::direction::Action::Review => {
-                    if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+                    let active = self.active_conversation_key();
+                    if let Some(form) = self.interview_forms.get_mut(&active) {
                         form.visible = true;
                     }
                 }
@@ -213,7 +215,8 @@ impl App {
                 MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
             )
         {
-            if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+            let active = self.active_conversation_key();
+            if let Some(form) = self.interview_forms.get_mut(&active) {
                 form.scroll_by(mouse.kind == MouseEventKind::ScrollDown, 3);
             }
             return true;

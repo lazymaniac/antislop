@@ -19,6 +19,7 @@ use antislop::lean::{
             target_name, transcript_empty_state,
         },
         without_color,
+        workspace::ProjectConn,
     },
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -2398,7 +2399,7 @@ fn tui_send_reliability_draft_retention_on_error_and_in_flight_typing() {
     // 3. Daemon fails with network error
     let req_id = app.send_request_id;
     app.apply_update(Update::SendResult {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         request_id: req_id,
         sent_text: "original message content".into(),
@@ -2425,7 +2426,7 @@ fn tui_send_reliability_draft_retention_on_error_and_in_flight_typing() {
     let req_id_2 = app.send_request_id;
     assert!(app.input.is_empty());
     app.apply_update(Update::SendResult {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         request_id: req_id_2,
         sent_text: "another message".into(),
@@ -2464,7 +2465,7 @@ fn tui_comment_send_retention_and_protection_on_error() {
     let editor = app.pending_comment.clone().unwrap();
     let req_id = app.comment_request_id;
     app.apply_update(Update::CommentResult {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         plan: app.view.plan.clone(),
         operation_id: String::new(),
         generation: app.generation,
@@ -2495,7 +2496,7 @@ fn tui_comment_send_retention_and_protection_on_error() {
         input: InputBuffer::with_text("inny edytor otwarty"),
     });
     app.apply_update(Update::CommentResult {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         plan: app.view.plan.clone(),
         operation_id: String::new(),
         generation: app.generation,
@@ -2775,7 +2776,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
     // 3. Delayed responses from Conv-A arrive while in Conv-B:
     // 3a. SendResult for Conv-A
     app.apply_update(Update::SendResult {
-        conversation: "conv-A".into(),
+        conversation: app.conversation_key("conv-A"),
         generation: 1,
         request_id: conv_a_send_id,
         sent_text: "message from A".into(),
@@ -2787,7 +2788,10 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
     assert_eq!(app.pending_send, None);
     assert_eq!(app.failed_send, None);
     // Preserved Conv-A state was updated:
-    let state_a = app.conversation_states.get("conv-A").unwrap();
+    let state_a = app
+        .conversation_states
+        .get(&app.conversation_key("conv-A"))
+        .unwrap();
     assert!(!state_a.sending);
     assert_eq!(state_a.pending_send, None);
     assert_eq!(state_a.input.text, "message from A");
@@ -2795,7 +2799,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
 
     // 3b. CommentResult for Conv-A
     app.apply_update(Update::CommentResult {
-        conversation: "conv-A".into(),
+        conversation: app.conversation_key("conv-A"),
         plan: None,
         operation_id: String::new(),
         generation: 1,
@@ -2818,7 +2822,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
     // 3c. Task update for Conv-A
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "conv-A".into(),
+        conversation: app.conversation_key("conv-A"),
         plan: None,
         generation: 1,
         request_id: conv_a_task_id,
@@ -2832,7 +2836,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
 
     // 3d. Diff update for Conv-A
     app.apply_update(Update::Diff {
-        conversation: "conv-A".into(),
+        conversation: app.conversation_key("conv-A"),
         plan: None,
         generation: 1,
         request_id: conv_a_diff_id,
@@ -2849,7 +2853,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
     let b_req1 = app.send_request_id;
     // Request 1 succeeds
     app.apply_update(Update::SendResult {
-        conversation: "conv-B".into(),
+        conversation: app.conversation_key("conv-B"),
         generation: app.generation,
         request_id: b_req1,
         sent_text: "request 1 in B".into(),
@@ -2870,7 +2874,7 @@ fn tui_delayed_responses_from_old_conversations_and_older_requests_do_not_alter_
 
     // Stale/delayed response for request 1 arrives late:
     app.apply_update(Update::SendResult {
-        conversation: "conv-B".into(),
+        conversation: app.conversation_key("conv-B"),
         generation: app.generation,
         request_id: b_req1,
         sent_text: "request 1 in B".into(),
@@ -2899,7 +2903,7 @@ fn tui_identical_sends_correlation() {
 
     // Out-of-order older response with wrong ID arrives:
     app.apply_update(Update::SendResult {
-        conversation: "conv-idem".into(),
+        conversation: app.conversation_key("conv-idem"),
         generation: app.generation,
         request_id: req1 - 1,
         sent_text: "identical content".into(),
@@ -2911,7 +2915,7 @@ fn tui_identical_sends_correlation() {
 
     // Send 1 fails with network error
     app.apply_update(Update::SendResult {
-        conversation: "conv-idem".into(),
+        conversation: app.conversation_key("conv-idem"),
         generation: app.generation,
         request_id: req1,
         sent_text: "identical content".into(),
@@ -2933,7 +2937,7 @@ fn tui_identical_sends_correlation() {
 
     // A delayed duplicate response for req1 arrives:
     app.apply_update(Update::SendResult {
-        conversation: "conv-idem".into(),
+        conversation: app.conversation_key("conv-idem"),
         generation: app.generation,
         request_id: req1,
         sent_text: "identical content".into(),
@@ -2945,7 +2949,7 @@ fn tui_identical_sends_correlation() {
 
     // When the real response for req2 arrives:
     app.apply_update(Update::SendResult {
-        conversation: "conv-idem".into(),
+        conversation: app.conversation_key("conv-idem"),
         generation: app.generation,
         request_id: req2,
         sent_text: "identical content".into(),
@@ -3045,7 +3049,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
 
     // 4a. SendResult arrives for request 101 with error
     app.apply_update(Update::SendResult {
-        conversation: "conv-a".into(),
+        conversation: app.conversation_key("conv-a"),
         generation: 1, // original generation before switch
         request_id: 101,
         sent_text: "content A being sent".into(),
@@ -3064,7 +3068,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
 
     // 4b. CommentResult arrives for request 102 with error
     app.apply_update(Update::CommentResult {
-        conversation: "conv-a".into(),
+        conversation: app.conversation_key("conv-a"),
         plan: None,
         operation_id: String::new(),
         generation: 1,
@@ -3095,7 +3099,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
     // 4c. Details and Diff arrive after A -> B -> A
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "conv-a".into(),
+        conversation: app.conversation_key("conv-a"),
         plan: None,
         generation: 1,
         request_id: app.task_request_id,
@@ -3109,7 +3113,7 @@ fn tui_conversation_switching_preserves_full_editor_and_flight_state() {
     );
 
     app.apply_update(Update::Diff {
-        conversation: "conv-a".into(),
+        conversation: app.conversation_key("conv-a"),
         plan: None,
         generation: 1,
         request_id: app.diff_request_id,
@@ -3148,7 +3152,7 @@ fn tui_in_flight_operations_complete_and_restore_drafts_after_a_b_a_switch() {
 
     // 3. Delayed network error arrives after A -> B -> A cycle
     app.apply_update(Update::SendResult {
-        conversation: "conv-flight-a".into(),
+        conversation: app.conversation_key("conv-flight-a"),
         generation: gen_before_switch,
         request_id: send_req,
         sent_text: "initial message content".into(),
@@ -3186,7 +3190,7 @@ fn tui_in_flight_operations_complete_and_restore_drafts_after_a_b_a_switch() {
     // 6. Comment error arrives after A -> B -> A cycle
     let pending_editor = app.pending_comment.clone().unwrap();
     app.apply_update(Update::CommentResult {
-        conversation: "conv-flight-a".into(),
+        conversation: app.conversation_key("conv-flight-a"),
         plan: None,
         operation_id: String::new(),
         generation: gen_comment_start,
@@ -3222,7 +3226,7 @@ fn tui_in_flight_operations_complete_and_restore_drafts_after_a_b_a_switch() {
 
     // While in B, background failure arrives for A
     app.apply_update(Update::SendResult {
-        conversation: "conv-flight-a".into(),
+        conversation: app.conversation_key("conv-flight-a"),
         generation: 999,
         request_id: send_req_bg,
         sent_text: "message processed in the background".into(),
@@ -5741,7 +5745,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     use antislop::lean::tui::Update;
     let mut app = App::test_app();
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![json!({"seq": 1, "kind": "plan_proposed", "payload": {
             "plan": "p1", "tasks": [{"change_kind":"none","id": "t1", "title": "Store"}]}})],
@@ -5749,7 +5753,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
         observer: false,
     });
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![json!({"seq": 3, "kind": "task", "payload": {
             "id": "t1", "task": "u1", "status": "working", "round": 1}})],
@@ -5767,7 +5771,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     // A late reply for the previous round is dropped, not shown.
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued,
@@ -5779,7 +5783,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     // The reply for the round the fetch was issued for is taken.
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued,
@@ -5794,7 +5798,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     // When the round moves, the open details refetch once — on the event,
     // never per frame.
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![json!({"seq": 3, "kind": "task", "payload": {
             "id": "t1", "task": "u1", "status": "working", "round": 2}})],
@@ -5814,7 +5818,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     // The new round's record is accepted and the old one can no longer land.
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued + 1,
@@ -5829,7 +5833,7 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     );
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued + 1,
@@ -5843,8 +5847,9 @@ fn details_fetch_is_guarded_by_task_plan_round_and_refetches_once_per_new_round(
     );
     select_workbench_tab(&mut app, antislop::lean::tui::WorkbenchTab::Summary);
     let issued = app.task_request_id;
+    let conv_key = app.conversation_key("test-conv");
     let check = |id: &str, task: &str, seq| Update::Events {
-        conversation: "test-conv".into(),
+        conversation: conv_key.clone(),
         generation: 1,
         events: vec![json!({"seq": seq, "kind": "check", "payload": {
             "id": id, "task": task, "round": 2, "check": "V01", "state": "settled"}})],
@@ -6114,7 +6119,7 @@ fn configuration_shortcut_is_removed_from_palette_and_profile_actions_work() {
 fn checks_refetch_after_verdict_without_waiting_for_a_new_task_round() {
     let mut app = App::test_app();
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}), json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"working","round":1}})],
         idle: false,
         observer: false,
@@ -6124,7 +6129,7 @@ fn checks_refetch_after_verdict_without_waiting_for_a_new_task_round() {
     let request = app.task_request_id;
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: request,
@@ -6133,7 +6138,7 @@ fn checks_refetch_after_verdict_without_waiting_for_a_new_task_round() {
         task: json!({"id":"u1","round":1,"checks":[]}),
     });
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![
             json!({"seq":3,"kind":"check","payload":{"task":"u1","round":1,"approved":true}}),
@@ -6147,7 +6152,7 @@ fn checks_refetch_after_verdict_without_waiting_for_a_new_task_round() {
         app.view.check_events
     );
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![],
         idle: false,
@@ -6281,7 +6286,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
                 action: updated_action,
                 result: antislop::lean::daemon::SessionActionResult::Succeeded { .. },
                 ..
-            } if updated_conversation == conversation && updated_action == kind
+            } if updated_conversation.conversation == conversation && updated_action == kind
         ));
         app.apply_update(update);
     }
@@ -7178,7 +7183,7 @@ mod text_selection_acceptance {
                 );
             } else {
                 app.apply_update(Update::Events {
-                conversation: app.conversation.clone(),
+                conversation: app.active_conversation_key(),
                 generation: app.generation,
                 events: vec![json!({"seq": 1, "kind": "conversation_state", "payload": {"state": "waiting"}})],
                 idle: true,
@@ -7241,7 +7246,7 @@ fn checks_retry_failed_fetch_on_next_empty_event_batch() {
     let dir = test_tempdir();
     let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}), json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"working","round":1}})],
         idle: false,
         observer: false,
@@ -7267,7 +7272,7 @@ fn checks_retry_failed_fetch_on_next_empty_event_batch() {
         writeln!(stream, "{}", json!({"ok":true,"data":{"id":"u1","round":1,"checks":[{"id":"V01","status":"passed"}]}})).unwrap();
     });
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![],
         idle: false,
@@ -7287,7 +7292,7 @@ fn checks_retry_failed_fetch_on_next_empty_event_batch() {
 fn checks_refetch_on_task_verdict_in_the_same_round() {
     let mut app = App::test_app();
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}), json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"reviewing","round":1}})],
         idle: false,
         observer: false,
@@ -7297,7 +7302,7 @@ fn checks_refetch_on_task_verdict_in_the_same_round() {
     let issued = app.task_request_id;
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued,
@@ -7306,7 +7311,7 @@ fn checks_refetch_on_task_verdict_in_the_same_round() {
         task: json!({"id":"u1","round":1,"checks":[]}),
     });
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":3,"kind":"task","payload":{"id":"t1","task":"u1","status":"approved","round":1,"feedback":{"summary":"accepted"}}})],
         idle: false,
         observer: false,
@@ -7350,7 +7355,7 @@ fn checks_refresh_uses_existing_snapshot_and_updates_report_and_verdict() {
         }
     });
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}), json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"working","round":1}})],
         idle: false,
         observer: false,
@@ -7359,7 +7364,7 @@ fn checks_refresh_uses_existing_snapshot_and_updates_report_and_verdict() {
     app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
     select_workbench_tab(&mut app, antislop::lean::tui::WorkbenchTab::Summary);
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![json!({"seq":3,"kind":"check","payload":{"task":"u1","round":1}})],
         idle: false,
@@ -7370,7 +7375,7 @@ fn checks_refresh_uses_existing_snapshot_and_updates_report_and_verdict() {
     assert_eq!(task["report"], "check refreshed report");
     assert_eq!(task["checks"][0]["status"], "passed");
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(), generation: 1,
+        conversation: app.conversation_key("test-conv"), generation: 1,
         events: vec![json!({"seq":4,"kind":"task","payload":{"id":"t1","task":"u1","status":"approved","round":1}})],
         idle: false,
         observer: false,
@@ -7394,9 +7399,10 @@ fn task_replies_match_saved_conversation_plan_round_and_request_generation() {
     let request = app.task_request_id;
     let generation = app.generation;
     let conversation = app.conversation.clone();
+    let conversation_key = app.active_conversation_key();
     let reply = |plan: &str, round, generation| Update::Task {
         documents: Default::default(),
-        conversation: conversation.clone(),
+        conversation: conversation_key.clone(),
         plan: Some(plan.into()),
         generation,
         request_id: request,
@@ -7422,7 +7428,7 @@ fn task_replies_match_saved_conversation_plan_round_and_request_generation() {
     app.apply_update(reply("plan-b", 3, generation));
     app.apply_update(reply("plan-a", 2, generation));
     assert!(
-        app.conversation_states[&conversation]
+        app.conversation_states[&conversation_key]
             .details
             .as_ref()
             .unwrap()
@@ -7432,7 +7438,7 @@ fn task_replies_match_saved_conversation_plan_round_and_request_generation() {
     // The inactive conversation uses its own round, not the active one's.
     app.apply_update(reply("plan-a", 3, generation));
     assert_eq!(
-        app.conversation_states[&conversation]
+        app.conversation_states[&conversation_key]
             .details
             .as_ref()
             .unwrap()
@@ -7465,7 +7471,7 @@ fn checks_three_rounds_ignore_reverse_ordered_old_replies() {
     for round in 1..=3 {
         if round > 1 {
             app.apply_update(Update::Events {
-                conversation:"test-conv".into(), generation:1,
+                conversation:app.conversation_key("test-conv"), generation:1,
                 events:vec![json!({"seq":round,"kind":"task","payload":{"id":"t1","task":"u1","status":"reviewing","round":round}})],
                 idle:false,observer:false,
             });
@@ -7474,7 +7480,7 @@ fn checks_three_rounds_ignore_reverse_ordered_old_replies() {
         for &(reply_round, request_id) in issued.iter().rev() {
             app.apply_update(Update::Task {
         documents: Default::default(),
-                conversation:"test-conv".into(), plan:Some("p1".into()), generation:1,
+                conversation:app.conversation_key("test-conv"), plan:Some("p1".into()), generation:1,
                 request_id, key:"reviewer:t1".into(), round:reply_round,
                 task:json!({"round":reply_round,"checks":[{"id":format!("round-{reply_round}") }]}),
             });
@@ -7556,8 +7562,9 @@ fn persistent_checks_fetch_failure_backs_off_and_does_not_repeat_notice() {
     });
     app.open_details("reviewer:t1".into());
     select_workbench_tab(&mut app, antislop::lean::tui::WorkbenchTab::Summary);
+    let conv_key = app.conversation_key("test-conv");
     let batch = || Update::Events {
-        conversation: "test-conv".into(),
+        conversation: conv_key.clone(),
         generation: 1,
         events: vec![],
         idle: false,
@@ -7582,7 +7589,7 @@ fn persistent_checks_fetch_failure_backs_off_and_does_not_repeat_notice() {
     assert_eq!(app.task_request_id, issued + 1);
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         plan: Some("p1".into()),
         request_id: app.task_request_id,
@@ -7923,8 +7930,8 @@ fn inspector_round_navigation_and_role_drafts_survive_reopening() {
     app.details.as_mut().unwrap().available_rounds = vec![1, 2];
     app.details.as_mut().unwrap().task = Some(json!({"round":2,"id":uuid}));
     let details = app.details.as_ref().unwrap();
-    let worker = (app.conversation.clone(), format!("worker:{uuid}"));
-    let reviewer = (app.conversation.clone(), format!("reviewer:{uuid}"));
+    let worker = (app.active_conversation_key(), format!("worker:{uuid}"));
+    let reviewer = (app.active_conversation_key(), format!("reviewer:{uuid}"));
     assert_eq!(
         details.drafts.borrow()[&worker].input.text,
         "worker 👩‍💻e\u{301}"
@@ -7957,13 +7964,13 @@ fn inspector_round_navigation_and_role_drafts_survive_reopening() {
 #[test]
 fn inspection_fetches_are_serialized_and_changes_during_a_fetch_are_not_lost() {
     let mut app = App::test_app();
-    app.apply_update(Update::Events {conversation:"test-conv".into(),generation:1,events:vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}),json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"working","round":1}})],idle:false,observer:false,});
+    app.apply_update(Update::Events {conversation:app.conversation_key("test-conv"),generation:1,events:vec![json!({"seq":1,"kind":"plan_proposed","payload":{"plan":"p1","tasks":[{"change_kind":"none","id":"t1","title":"Task"}]}}),json!({"seq":2,"kind":"task","payload":{"id":"t1","task":"u1","status":"working","round":1}})],idle:false,observer:false,});
     app.open_details("reviewer:t1".into());
     select_workbench_tab(&mut app, antislop::lean::tui::WorkbenchTab::Summary);
     let issued = app.task_request_id;
     for seq in 3..10 {
         app.apply_update(Update::Events {
-            conversation: "test-conv".into(),
+            conversation: app.conversation_key("test-conv"),
             generation: 1,
             events: vec![json!({"seq":seq,"kind":"check","payload":{"task":"u1","round":1}})],
             idle: false,
@@ -7976,7 +7983,7 @@ fn inspection_fetches_are_serialized_and_changes_during_a_fetch_are_not_lost() {
     );
     app.apply_update(Update::Task {
         documents: Default::default(),
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         plan: Some("p1".into()),
         generation: 1,
         request_id: issued,
@@ -7998,7 +8005,7 @@ fn inspector_delivery_failure_before_send_receipt_remains_visible_until_delivery
     app.open_details("orchestrator".into());
     let drafts = std::rc::Rc::clone(&app.details.as_ref().unwrap().drafts);
     let recipient = "worker:task-uuid".to_owned();
-    let key = ("test-conv".to_owned(), recipient.clone());
+    let key = (app.conversation_key("test-conv"), recipient.clone());
     let operation = uuid::Uuid::new_v4().to_string();
     let text = "full draft 👩‍💻".to_owned();
     drafts.borrow_mut().insert(
@@ -8012,9 +8019,9 @@ fn inspector_delivery_failure_before_send_receipt_remains_visible_until_delivery
             ..Default::default()
         },
     );
-    app.apply_update(Update::Events {conversation:"test-conv".into(),generation:1,events:vec![json!({"seq":1,"kind":"mail_delivery_failed","payload":{"recipient":recipient,"ids":[7],"reason":"authentication required"}})],idle:true,observer:false,});
+    app.apply_update(Update::Events {conversation:app.conversation_key("test-conv"),generation:1,events:vec![json!({"seq":1,"kind":"mail_delivery_failed","payload":{"recipient":recipient,"ids":[7],"reason":"authentication required"}})],idle:true,observer:false,});
     app.apply_update(Update::AgentMessage {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         recipient: recipient.clone(),
         operation,
         text: text.clone(),
@@ -8029,7 +8036,7 @@ fn inspector_delivery_failure_before_send_receipt_remains_visible_until_delivery
     );
     assert_eq!(drafts.borrow()[&key].sent_text.as_ref(), Some(&text));
     app.apply_update(Update::Events {
-        conversation: "test-conv".into(),
+        conversation: app.conversation_key("test-conv"),
         generation: 1,
         events: vec![json!({"seq":2,"kind":"mail_delivered","payload":{"ids":[7]}})],
         idle: true,
@@ -8046,7 +8053,10 @@ fn inspector_receipt_uses_delivery_state_from_its_own_conversation() {
     app.open_details("orchestrator".into());
     let drafts = std::rc::Rc::clone(&app.details.as_ref().unwrap().drafts);
     let operation = uuid::Uuid::new_v4().to_string();
-    let key = ("another-conversation".to_owned(), "orchestrator".to_owned());
+    let key = (
+        app.conversation_key("another-conversation"),
+        "orchestrator".to_owned(),
+    );
     drafts.borrow_mut().insert(
         key.clone(),
         Composer {
@@ -8542,7 +8552,7 @@ fn observer_badge_renders_and_clears_in_chrome_header() {
     let mut app = App::test_app();
     app.navigation.screen = Screen::Graph;
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         events: vec![],
         idle: true,
@@ -8566,7 +8576,7 @@ fn observer_badge_renders_and_clears_in_chrome_header() {
     }
 
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         events: vec![],
         idle: true,
@@ -8813,4 +8823,67 @@ fn attention_is_polled_once_per_daemon_by_the_project_pollers() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].owner, std::path::Path::new(owner));
     assert_eq!(app.conversation, "test-conv");
+}
+
+#[test]
+fn daemon_isolated_same_id_conversations_round_trip_without_crosstalk() {
+    let state_a = test_tempdir();
+    let state_b = test_tempdir();
+    let proj_a = test_tempdir();
+    let proj_b = test_tempdir();
+    let path_a = proj_a.path().canonicalize().unwrap();
+    let path_b = proj_b.path().canonicalize().unwrap();
+
+    let client_a = Client::at(state_a.path());
+    let client_b = Client::at(state_b.path());
+    let (mut app, _updates) = App::test_app_with_client(client_a.clone());
+    app.projects = vec![
+        ProjectConn::new(path_a.clone(), client_a),
+        ProjectConn::new(path_b.clone(), client_b),
+    ];
+    app.active_project = 0;
+    app.project = app.projects[0].name.clone();
+    app.conversation = "same-id".into();
+
+    let key_a = antislop::lean::tui::ConversationKey::new(state_a.path(), "same-id");
+    let key_b = antislop::lean::tui::ConversationKey::new(state_b.path(), "same-id");
+
+    app.input = InputBuffer::with_text("daemon A draft 👩‍💻");
+    app.open_details("worker:t1".into());
+    app.details.as_mut().unwrap().query = "query A".into();
+
+    app.switch_project(1, Some("same-id".into()));
+    assert_eq!(app.active_conversation_key(), key_b);
+    assert!(app.input.is_empty());
+    assert!(app.details.is_none());
+    assert_eq!(app.conversation_owner(&key_a), Some(path_a.clone()));
+    assert_eq!(app.conversation_owner(&key_b), Some(path_b.clone()));
+
+    app.conversation_states
+        .get_mut(&key_a)
+        .unwrap()
+        .send_request_id = 4;
+    app.conversation_states.get_mut(&key_a).unwrap().sending = true;
+    app.input = InputBuffer::with_text("daemon B draft");
+    app.apply_update(Update::SendResult {
+        conversation: key_a.clone(),
+        generation: app.generation,
+        request_id: 4,
+        sent_text: "restored A".into(),
+        result: Err("daemon A unavailable".into()),
+    });
+    assert_eq!(app.input.text, "daemon B draft");
+    assert_eq!(
+        app.conversation_states[&key_a].failed_send.as_deref(),
+        Some("restored A")
+    );
+
+    assert!(app.switch_to_conversation(&key_a, None).is_ok());
+    assert_eq!(app.active_conversation_key(), key_a);
+    assert_eq!(app.input.text, "daemon A draft 👩‍💻");
+    assert_eq!(
+        app.details.as_ref().map(|d| d.query.as_str()),
+        Some("query A")
+    );
+    assert_eq!(app.conversation_states[&key_b].input.text, "daemon B draft");
 }

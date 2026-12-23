@@ -75,6 +75,7 @@ mod workbench;
 pub mod workbench_summary;
 pub mod workspace;
 
+pub use attention::ConversationKey;
 pub use contracts::{
     ConversationState, DiffCommentAnchor, Editor, Focus, NavigationFocus, NavigationState, Screen,
     Update, WorkbenchPresentation, WorkbenchTab, WorkbenchTarget,

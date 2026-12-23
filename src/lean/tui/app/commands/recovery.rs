@@ -131,10 +131,10 @@ impl App {
     fn prepare_recovery_consent(&self, plan: String, task: String) {
         let client = self.client.clone();
         let updates = self.updates.clone();
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         let generation = self.generation;
         std::thread::spawn(move || {
-            let result = load_recovery_consent(&client, &conversation, &plan, &task);
+            let result = load_recovery_consent(&client, &conversation.conversation, &plan, &task);
             let _ = updates.send(Update::RecoveryConsent {
                 conversation,
                 generation,

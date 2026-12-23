@@ -18,7 +18,7 @@ enum Row {
     Provider(String),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FilterMenu {
     cursor: usize,
     /// Screen row of each checkbox as last drawn, for clicks.

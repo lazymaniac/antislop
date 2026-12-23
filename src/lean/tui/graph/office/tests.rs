@@ -226,7 +226,7 @@ fn what_an_agent_does_reaches_its_desk_only_in_its_own_conversation() {
     use crate::lean::tui::{App, contracts::Update};
     let mut app = App::test_app();
     let update = |app: &App, conversation: &str, doing| Update::Doing {
-        conversation: conversation.into(),
+        conversation: app.conversation_key(conversation),
         generation: app.generation,
         roles: [(ORCHESTRATOR.to_owned(), doing)].into(),
     };

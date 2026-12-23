@@ -808,7 +808,7 @@ const FIXTURES: &[Fixture] = &[
     },
 ];
 
-fn apply_fixture(app: &mut App, id: &str) {
+pub(super) fn apply_fixture(app: &mut App, id: &str) {
     match id {
         "summary-compact" => apply_fixture(app, "workbench-summary"),
         "conversation-compact" => apply_fixture(app, "workbench-tab-conversation"),
@@ -920,7 +920,9 @@ fn apply_fixture(app: &mut App, id: &str) {
             if id == "workbench-summary" {
                 app.navigation.screen = Screen::Workbench;
                 app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
-                app.details = Some(Details::new("worker:t1".into()));
+                let mut details = Details::new("worker:t1".into());
+                details.bind(app.active_conversation_key());
+                app.details = Some(details);
             }
         }
         "graph-empty" | "graph-compact" => {
@@ -933,7 +935,9 @@ fn apply_fixture(app: &mut App, id: &str) {
             ]}}));
             app.navigation.screen = Screen::Workbench;
             app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
-            app.details = Some(Details::new("worker:t1".into()));
+            let mut details = Details::new("worker:t1".into());
+            details.bind(app.active_conversation_key());
+            app.details = Some(details);
         }
         "new-session-empty" => {
             apply_fixture(app, "new-session-composer");
@@ -950,7 +954,9 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.target = WorkbenchTarget::Session;
             app.navigation
                 .update_presentation(|presentation| presentation.tab = WorkbenchTab::Summary);
-            app.details = Some(Details::new("conversation".into()));
+            let mut details = Details::new("conversation".into());
+            details.bind(app.active_conversation_key());
+            app.details = Some(details);
         }
         "workbench-chat-empty" | "new-session-composer" => {
             app.navigation.screen = Screen::Workbench;
@@ -958,7 +964,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             if id == "new-session-composer" {
                 app.navigation.target = WorkbenchTarget::Session;
                 let mut details = Details::new("orchestrator".into());
-                details.conversation = app.conversation.clone();
+                details.bind(app.active_conversation_key());
                 details.editing = true;
                 let composer_key = details.composer_key();
                 details.drafts.borrow_mut().insert(
@@ -981,7 +987,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
             app.navigation.focus = NavigationFocus::Composer;
             let mut details = Details::new("worker:t1".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.editing = true;
             let mode = match id {
                 "composer-steer" => crate::lean::store::Delivery::Steer,
@@ -989,7 +995,7 @@ fn apply_fixture(app: &mut App, id: &str) {
                 _ => crate::lean::store::Delivery::Queue,
             };
             details.drafts.borrow_mut().insert(
-                (app.conversation.clone(), "worker:t1".into()),
+                (app.active_conversation_key(), "worker:t1".into()),
                 details::Composer {
                     input: InputBuffer::with_text("Please coordinate with the other agents"),
                     mode,
@@ -1025,7 +1031,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.screen = Screen::Workbench;
             app.navigation.target = WorkbenchTarget::Agent("worker:t4".into());
             let mut details = Details::new("worker:t4".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.task = Some(
                 json!({"id":"t4","title":"Integrate reviewed change","goal":"Preserve and integrate the approved output","status":"needs_user","round":1,"change_kind":"code","reason":"Manual changes overlap with the reviewed worker branch"}),
             );
@@ -1044,7 +1050,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.screen = Screen::Workbench;
             app.navigation.target = WorkbenchTarget::Agent("worker:t4".into());
             let mut details = Details::new("worker:t4".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.task = Some(
                 json!({"id":"t4","title":"Integrate reviewed change","goal":"Preserve and integrate the approved output","status":"approved","round":1,"change_kind":"code","integration":{"outcome":"integrated","source":"task_branch","detail":"Reviewed branch merged into the session"}}),
             );
@@ -1069,7 +1075,8 @@ fn apply_fixture(app: &mut App, id: &str) {
                 );
                 app.view.user_decision = true;
             }
-            app.interview_forms.insert(app.conversation.clone(), form);
+            app.interview_forms
+                .insert(app.active_conversation_key(), form);
             app.view.workflow_phase = Some("interview".into());
             app.view.interview_question = Some((42, serde_json::from_value(json!({
                 "id":"scope-confirmation","context":"Confirm the work scope.","question":"Should the adapter include every remaining section 2 view?","options":["Include all listed views","Limit to named surfaces"]
@@ -1163,7 +1170,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             if id.starts_with("session-delete") {
                 picker.delete_target = Some(target.clone());
                 app.conversation_deletions
-                    .insert((target.project.clone(), target.id.clone()));
+                    .insert(app.conversation_key(&target.id));
             }
             app.picker = Some(picker);
             app.conversations_request_id = 7;
@@ -1175,8 +1182,8 @@ fn apply_fixture(app: &mut App, id: &str) {
                 });
             } else if id == "session-delete-error" {
                 app.apply_update(Update::ConversationDeleted {
+                    conversation: app.conversation_key(&target.id),
                     project: target.project,
-                    id: target.id,
                     result: Err("RAW delete failure".into()),
                 });
             }
@@ -1247,7 +1254,7 @@ fn apply_fixture(app: &mut App, id: &str) {
                 presentation.tab = WorkbenchTab::Pty;
             });
             let mut details = Details::new("orchestrator".into());
-            details.conversation = app.conversation.clone();
+            details.bind(app.active_conversation_key());
             details.native_areas[0] = Rect::new(25, 2, 50, 10);
             details.editing = false;
             app.details = Some(details);
@@ -1304,7 +1311,7 @@ fn apply_fixture(app: &mut App, id: &str) {
                 error: None,
             };
             app.native_views.insert(
-                format!("{}:orchestrator", app.conversation),
+                (app.active_conversation_key(), "orchestrator".into()),
                 native_view::capture_fixture_view(
                     screen,
                     (id == "native-pty-error")
@@ -1333,7 +1340,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             app.navigation.focus = NavigationFocus::Composer;
             app.input = InputBuffer::with_text("Summarize this attached design note");
             app.image_drafts.insert(
-                app.conversation.clone(),
+                app.active_conversation_key(),
                 vec![std::path::PathBuf::from("/capture/architecture-note.png")],
             );
         }
@@ -1429,9 +1436,10 @@ fn apply_fixture(app: &mut App, id: &str) {
         }
         "interview-error" => {
             apply_fixture(app, "interview-question");
+            let active = app.active_conversation_key();
             let form = app
                 .interview_forms
-                .get_mut(&app.conversation)
+                .get_mut(&active)
                 .expect("question fixture");
             form.error = Some("Fixture answer delivery failed".into());
             form.scroll_by(true, usize::MAX);
@@ -1446,7 +1454,7 @@ fn apply_fixture(app: &mut App, id: &str) {
             // state the confirm path reaches when the daemon refuses.
             app.decision_submissions.insert(
                 (
-                    app.conversation.clone(),
+                    app.active_conversation_key(),
                     decision_queue::QueueId::Approval("approval-fixture-42".into()),
                 ),
                 decision_queue::Submit::Failed {
@@ -1549,13 +1557,14 @@ fn apply_fixture(app: &mut App, id: &str) {
 fn apply_workbench_fixture(app: &mut App, id: &str) {
     if id == "workbench-tab-diff" {
         apply_fixture(app, "native-pty");
+        let active = app.active_conversation_key();
         if let Some(mut native) = app
             .native_views
-            .remove(&format!("{}:orchestrator", app.conversation))
+            .remove(&(active.clone(), "orchestrator".into()))
         {
             native_view::bind_capture_owner(&mut native, "capture-session:1");
             app.native_views
-                .insert(format!("{}:worker:t1", app.conversation), native);
+                .insert((active, "worker:t1".into()), native);
         }
         for session in &mut app.workbench_sessions {
             session.role = "worker:t1".into();
@@ -1589,7 +1598,7 @@ fn apply_workbench_fixture(app: &mut App, id: &str) {
         presentation.split = id == "workbench-tab-diff";
     });
     let mut details = Details::new(key.into());
-    details.conversation = app.conversation.clone();
+    details.bind(app.active_conversation_key());
     details.task = Some(
         json!({"id":"t1","title":"Prepare implementation","status":"working","round":1,"spec":spec}),
     );
@@ -1736,12 +1745,12 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
         }),
         "interview-error" => app
             .interview_forms
-            .get(&app.conversation)
+            .get(&app.active_conversation_key())
             .is_some_and(|form| form.error.is_some()),
         "decision-queue-failure" => app
             .decision_submissions
             .get(&(
-                app.conversation.clone(),
+                app.active_conversation_key(),
                 decision_queue::QueueId::Approval("approval-fixture-42".into()),
             ))
             .is_some_and(|submit| matches!(submit, decision_queue::Submit::Failed { .. })),
@@ -2016,8 +2025,9 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
     } = geometry;
     let mut app = App::test_app();
     apply_fixture(&mut app, fixture.id);
+    let conversation = app.active_conversation_key();
     if let Some(details) = &mut app.details {
-        details.conversation = app.conversation.clone();
+        details.bind(conversation);
     }
     let native_fixture_state = app
         .native_views
@@ -2243,7 +2253,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "recovery-summary" => app.view.tasks.first().is_some_and(|task| task.status == "needs_user" && task.reason.is_some()) && agent_selected(&app, "worker:t4"),
         "recovery-integrated" => app.view.tasks.first().and_then(|task| task.integration.as_ref()).is_some_and(|value| value["outcome"] == "integrated") && agent_selected(&app, "worker:t4"),
         "unblock" | "unblock-manual-fix" => app.unblock.is_some(),
-        "composer-attachment" => app.image_drafts.get(&app.conversation).is_some_and(|paths| !paths.is_empty()),
+        "composer-attachment" => app.image_drafts.get(&app.active_conversation_key()).is_some_and(|paths| !paths.is_empty()),
         "composer-broadcast" | "composer-steer" | "composer-interrupt" => app.details.as_ref().is_some_and(|details| details.drafts.borrow().values().any(|draft| match fixture.id { "composer-broadcast" => draft.address.as_deref() == Some("all"), "composer-steer" => draft.mode == crate::lean::store::Delivery::Steer, _ => draft.mode == crate::lean::store::Delivery::Interrupt })),
         "workbench-tab-conversation" => app.navigation.presentation().tab == WorkbenchTab::Conversation,
         "workbench-tab-checks" => app.navigation.presentation().tab == WorkbenchTab::Summary,

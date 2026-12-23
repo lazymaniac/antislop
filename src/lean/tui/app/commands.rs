@@ -29,7 +29,7 @@ impl App {
             Command::OpenRigorPicker => {
                 if self.view.team_recommended {
                     self.rigor_recommendations_shown
-                        .insert(self.conversation.clone());
+                        .insert(self.active_conversation_key());
                 }
                 self.picker = Some(Picker::rigor(&self.view));
             }
@@ -107,7 +107,7 @@ impl App {
             && !self.observer
             && self
                 .rigor_recommendations_shown
-                .insert(self.conversation.clone())
+                .insert(self.active_conversation_key())
             && self.notice.is_none()
         {
             self.notice = Some(format!(
@@ -230,14 +230,14 @@ impl App {
     ) {
         let client = self.client.clone();
         let updates = self.updates.clone();
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         let generation = self.generation;
         let rev_for_req = revision.clone();
         std::thread::spawn(move || {
             let reply = client
                 .call(&Request::Conversation(
                     crate::lean::daemon::ConversationRequest::RevisePlan {
-                        conversation: conversation.clone(),
+                        conversation: conversation.conversation.clone(),
                         operation_id: Some(crate::id()),
                         revision: Box::new(rev_for_req),
                         request_ai_review,
@@ -258,9 +258,10 @@ impl App {
 
     fn open_interview_answer(&mut self) {
         self.sync_interview();
+        let active = self.active_conversation_key();
         if let Some(form) = self
             .interview_forms
-            .get_mut(&self.conversation)
+            .get_mut(&active)
             .filter(|form| !form.sent)
         {
             form.visible = true;

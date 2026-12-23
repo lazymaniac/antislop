@@ -13,12 +13,12 @@
 //! [`super::App::route_head_keys`] for the split and [`super::App::head_keys`]
 //! for the rule the dock names in its key hint.
 
-use super::{Focus, NavigationFocus, Screen, WorkbenchTab, interview, view};
+use super::{ConversationKey, Focus, NavigationFocus, Screen, WorkbenchTab, interview, view};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 pub(super) mod session_actions;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum PromptFocus {
     #[default]
     Idle,
@@ -217,10 +217,11 @@ impl super::App {
     /// The latest unresolved prompt directed to the user. Replayed copies
     /// retain their sequence, so unrelated events do not reacquire focus.
     pub(super) fn newest_prompt_arrival(&self) -> Option<u64> {
+        let active = self.active_conversation_key();
         let question = self.view.interview_question.as_ref().and_then(|(seq, _)| {
             let sent = self
                 .interview_forms
-                .get(&self.conversation)
+                .get(&active)
                 .is_some_and(|form| form.event == *seq && form.sent);
             (!sent).then_some(*seq)
         });
@@ -300,7 +301,7 @@ impl super::App {
     pub(in crate::lean::tui) fn live_question(&self) -> Option<&interview::Form> {
         let (event, _) = self.view.interview_question.as_ref()?;
         self.interview_forms
-            .get(&self.conversation)
+            .get(&self.active_conversation_key())
             .filter(|form| form.event == *event && !form.sent)
     }
 
@@ -308,13 +309,13 @@ impl super::App {
     /// item no one has answered yet is [`Submit::Idle`].
     pub(in crate::lean::tui) fn submission(&self, id: &QueueId) -> Submit {
         self.decision_submissions
-            .get(&(self.conversation.clone(), id.clone()))
+            .get(&(self.active_conversation_key(), id.clone()))
             .cloned()
             .unwrap_or(Submit::Idle)
     }
 
-    pub(super) fn retire_decision(&mut self, conversation: &str, id: QueueId) {
-        let key = (conversation.to_owned(), id);
+    pub(super) fn retire_decision(&mut self, conversation: &ConversationKey, id: QueueId) {
+        let key = (conversation.clone(), id);
         self.decision_submissions.remove(&key);
         self.raised_options.remove(&key);
     }
@@ -333,7 +334,7 @@ impl super::App {
         };
         let raised = self
             .raised_options
-            .get(&(self.conversation.clone(), decision.id.clone()))
+            .get(&(self.active_conversation_key(), decision.id.clone()))
             .copied()
             .unwrap_or(default);
         // A re-published dialog or a rebuilt card can offer fewer options than
@@ -347,11 +348,12 @@ impl super::App {
     /// to show wherever that decision carries its own cursor: the interview
     /// form and the session completion card.
     pub(in crate::lean::tui) fn raise_head_option(&mut self, id: &QueueId, option: usize) {
+        let active = self.active_conversation_key();
         self.raised_options
-            .insert((self.conversation.clone(), id.clone()), option);
+            .insert((active.clone(), id.clone()), option);
         match id {
             QueueId::Question(event) => {
-                if let Some(form) = self.interview_forms.get_mut(&self.conversation)
+                if let Some(form) = self.interview_forms.get_mut(&active)
                     && form.event == *event
                 {
                     form.selected = option;
@@ -434,9 +436,10 @@ impl super::App {
                 }
             }
             Confirmation::OpenAnswer { event, option } => {
+                let active = self.active_conversation_key();
                 if let Some(form) = self
                     .interview_forms
-                    .get_mut(&self.conversation)
+                    .get_mut(&active)
                     .filter(|form| form.event == event)
                 {
                     form.selected = option;
@@ -642,9 +645,10 @@ impl super::App {
     /// that queued it. Only a question head has one; every other head leaves
     /// PgUp and PgDn as the transcript scroll `chat_key` gives them.
     fn scroll_head_body(&mut self, event: u64, down: bool) {
+        let active = self.active_conversation_key();
         if let Some(form) = self
             .interview_forms
-            .get_mut(&self.conversation)
+            .get_mut(&active)
             .filter(|form| form.event == event)
         {
             form.scroll_question_rows(down);
@@ -662,7 +666,7 @@ impl super::App {
                 Some("Wait for session history to catch up before answering an approval.".into());
             return;
         }
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         let operation_id = crate::id();
         let answer = choice.to_owned();
         self.decision_submissions.insert(
@@ -677,7 +681,7 @@ impl super::App {
         let choice = choice.to_owned();
         std::thread::spawn(move || {
             let (result, delivery_uncertain) = client.submit_approval_answer(
-                conversation.clone(),
+                conversation.conversation.clone(),
                 request.clone(),
                 operation_id.clone(),
                 choice,

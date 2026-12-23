@@ -1,6 +1,7 @@
 use super::super::{dashboard, document, native_view};
 use super::*;
 use crate::lean::store::SessionInfo;
+use crate::lean::tui::ConversationKey;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -178,7 +179,7 @@ pub struct Composer {
     pub mode: crate::lean::store::Delivery,
 }
 
-pub type Drafts = std::rc::Rc<std::cell::RefCell<HashMap<(String, String), Composer>>>;
+pub type Drafts = std::rc::Rc<std::cell::RefCell<HashMap<(ConversationKey, String), Composer>>>;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Details {
@@ -216,6 +217,7 @@ pub struct Details {
     pub fetched_events: u64,
     pub fetch_in_flight: bool,
     pub task_uuid: Option<String>,
+    pub daemon: std::path::PathBuf,
     pub conversation: String,
     pub drafts: Drafts,
     pub editing: bool,

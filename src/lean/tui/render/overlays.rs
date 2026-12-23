@@ -75,7 +75,8 @@ fn draw_interview(app: &mut App, frame: &mut Frame, theme: &Theme) {
         area.width,
         height,
     );
-    if let Some(form) = app.interview_forms.get_mut(&app.conversation) {
+    let active = app.active_conversation_key();
+    if let Some(form) = app.interview_forms.get_mut(&active) {
         form.draw(frame, area, theme);
     }
 }

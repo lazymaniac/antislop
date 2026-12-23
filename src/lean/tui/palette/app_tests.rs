@@ -49,7 +49,7 @@ fn recommendation_notice_preserves_focus_and_explicit_picker_preselects_rigor() 
     search.query = "saved query".into();
     app.picker = Some(search);
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         idle: false,
         observer: false,

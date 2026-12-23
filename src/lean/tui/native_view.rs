@@ -230,7 +230,7 @@ mod tests {
             pid: None,
         }];
         app.workbench_sessions_after = 5;
-        let key = format!("{}:worker:t1", app.conversation);
+        let key = (app.active_conversation_key(), "worker:t1".to_owned());
         let (commands, _received) = mpsc::sync_channel(8);
         let stopped = Arc::new(AtomicBool::new(false));
         app.native_views.insert(
@@ -263,7 +263,7 @@ mod tests {
         app.details.as_mut().unwrap().resume_round = true;
         app.sync_native_views();
         assert_eq!(
-            app.native_views[&format!("{}:worker:t1#r0", app.conversation)].identity,
+            app.native_views[&(app.active_conversation_key(), "worker:t1#r0".into())].identity,
             "round:0"
         );
     }
@@ -323,16 +323,17 @@ mod tests {
             dimensions: (40, 10),
             identity: "cli-1:run:0".into(),
         };
+        let active = app.active_conversation_key();
         app.native_views
-            .insert(format!("{}:worker:t1", app.conversation), view);
+            .insert((active.clone(), "worker:t1".into()), view);
         app.sync_native_views();
         assert!(
             app.native_views
-                .contains_key(&format!("{}:worker:t1", app.conversation))
+                .contains_key(&(active.clone(), "worker:t1".into()))
         );
         assert!(
             !app.native_views
-                .contains_key(&format!("{}:orchestrator", app.conversation))
+                .contains_key(&(active, "orchestrator".into()))
         );
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -456,7 +457,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let panel = app.details.as_ref().unwrap().native_areas[0];
-        let controller = &app.native_views[&format!("{}:orchestrator", app.conversation)];
+        let controller = &app.native_views[&(app.active_conversation_key(), "orchestrator".into())];
         assert_eq!(controller.dimensions, (panel.width, panel.height));
         assert!(panel.width > 1 && panel.height > 1);
     }
@@ -477,7 +478,7 @@ mod tests {
             error: None,
         }));
         let stopped = Arc::new(AtomicBool::new(false));
-        let key = format!("{}:orchestrator", app.conversation);
+        let key = (app.active_conversation_key(), "orchestrator".to_owned());
         app.native_views.insert(
             key.clone(),
             View {
@@ -620,7 +621,7 @@ mod tests {
             let (commands, received) = mpsc::sync_channel(8);
             let stopped = Arc::new(AtomicBool::new(false));
             let marker = format!("{role}-pty");
-            let key = format!("{}:{role}:task-uuid", app.conversation);
+            let key = (app.active_conversation_key(), format!("{role}:task-uuid"));
             app.native_views.insert(
                 key.clone(),
                 View {
@@ -824,7 +825,7 @@ mod tests {
             .update_presentation(|presentation| presentation.native_input = true);
         let (commands, received) = mpsc::sync_channel(8);
         app.native_views.insert(
-            format!("{}:orchestrator", app.conversation),
+            (app.active_conversation_key(), "orchestrator".into()),
             View {
                 state: Arc::new(std::sync::Mutex::new(Snapshot::default())),
                 commands,
@@ -866,7 +867,8 @@ mod tests {
     #[test]
     fn unconfirmed_native_text_is_recovered_without_overwriting_other_drafts() {
         let mut app = App::test_app();
-        let current = app.conversation.clone();
+        let current = app.active_conversation_key();
+        let another = app.conversation_key("another");
         app.input.insert_str("main draft");
         app.agent_drafts
             .borrow_mut()
@@ -875,10 +877,11 @@ mod tests {
             .input
             .insert_str("existing ");
         let mut details = Details::new("orchestrator".into());
+        details.bind(app.active_conversation_key());
         details.drafts = app.agent_drafts.clone();
         details.native_focus = true;
         app.details = Some(details);
-        for (conversation, text) in [(&current, "👩‍💻"), (&"another".into(), "other text")] {
+        for (conversation, text) in [(&current, "👩‍💻"), (&another, "other text")] {
             app.apply_update(Update::NativeInputRejected {
                 conversation: conversation.clone(),
                 role: "orchestrator".into(),
@@ -897,9 +900,7 @@ mod tests {
                 .contains("the daemon disconnected")
         );
         assert_eq!(
-            drafts[&("another".into(), "orchestrator".into())]
-                .input
-                .text,
+            drafts[&(another, "orchestrator".into())].input.text,
             "other text"
         );
         assert_eq!(app.input.text, "main draft");

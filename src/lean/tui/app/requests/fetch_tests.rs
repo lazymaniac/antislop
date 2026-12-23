@@ -74,7 +74,7 @@ fn delayed_a_to_b_to_a_reuses_the_active_fetch_and_single_worker() {
     let coordinator = ResultFetchCoordinator::new();
     let request = |id: &str, selection| ResultFetchRequest {
         identity: ResultFetchIdentity {
-            conversation: "conversation".into(),
+            conversation: ConversationKey::new(state.path(), "conversation"),
             generation: 7,
             key: "orchestrator".into(),
             id: format!("result_document:{id}"),
@@ -141,7 +141,7 @@ fn changing_conversation_cancels_partial_content_before_fetching_the_new_session
     let coordinator = ResultFetchCoordinator::new();
     let request = |conversation: &str, id: &str, selection| ResultFetchRequest {
         identity: ResultFetchIdentity {
-            conversation: conversation.into(),
+            conversation: ConversationKey::new(state.path(), conversation),
             generation: 7,
             key: "orchestrator".into(),
             id: format!("result_document:{id}"),
@@ -161,7 +161,7 @@ fn changing_conversation_cancels_partial_content_before_fetching_the_new_session
         .recv_timeout(std::time::Duration::from_secs(5))
         .unwrap();
     assert!(
-        matches!(update, Update::ResultDocument { conversation, id, .. } if conversation == "session-b" && id == "result_document:B")
+        matches!(update, Update::ResultDocument { conversation, id, .. } if conversation.conversation == "session-b" && id == "result_document:B")
     );
     assert_eq!(server.join().unwrap(), 2);
     assert_eq!(
@@ -309,9 +309,9 @@ fn conversation_picker_and_delete_return_before_daemon_reply_and_keep_new_contex
             conversations: Vec::new(),
         },
         workspace::ProjectConn {
-            path: state.path().join("project-b"),
-            name: "B".into(),
-            client: Client::at(&state.path().join("other-state")),
+            path: state.path().join("project-a-linked"),
+            name: "A-linked".into(),
+            client: app.client.clone(),
             branch: None,
             conversations: Vec::new(),
         },
@@ -371,13 +371,13 @@ fn deletion_replies_keep_other_pending_decisions_and_their_selection() {
     picker.status = Some("Deleting session...".into());
     picker.delete_target = Some(second.clone());
     app.picker = Some(picker);
-    app.conversation_deletions
-        .insert((first.project.clone(), first.id.clone()));
-    app.conversation_deletions
-        .insert((second.project.clone(), second.id.clone()));
+    let first_key = app.conversation_key(&first.id);
+    let second_key = app.conversation_key(&second.id);
+    app.conversation_deletions.insert(first_key.clone());
+    app.conversation_deletions.insert(second_key.clone());
     app.apply_conversation_deleted(
+        first_key,
         first.project.clone(),
-        first.id.clone(),
         Err("RAW first deletion failure".into()),
     );
     assert!(app.notice.as_ref().unwrap().contains("first"));
@@ -391,7 +391,7 @@ fn deletion_replies_keep_other_pending_decisions_and_their_selection() {
     assert_eq!(picker.delete_target, Some(second.clone()));
     assert_eq!(picker.status.as_deref(), Some("Deleting session..."));
     assert_eq!(picker.selected, 1);
-    app.apply_conversation_deleted(second.project.clone(), second.id.clone(), Ok(json!({})));
+    app.apply_conversation_deleted(second_key, second.project.clone(), Ok(json!({})));
     assert!(app.notice.as_ref().unwrap().contains("second"));
     let picker = app.picker.as_ref().unwrap();
     assert!(picker.delete_target.is_none());
@@ -411,7 +411,7 @@ fn saved_panels_keep_only_their_own_tab_memory() {
         details.scroll = index;
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.details.is_none());
-        let saved = &app.detail_states[&(app.conversation.clone(), key.clone())];
+        let saved = &app.detail_states[&(app.active_conversation_key(), key.clone())];
         assert!(
             saved
                 .workbench_memory

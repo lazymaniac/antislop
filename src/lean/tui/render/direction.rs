@@ -895,7 +895,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             })
             .unwrap_or(ORCHESTRATOR)
             .to_owned();
-        let images = app.image_drafts.get(&app.conversation).map_or(0, Vec::len);
+        let images = app
+            .image_drafts
+            .get(&app.active_conversation_key())
+            .map_or(0, Vec::len);
         // A failure that keeps the queue head unanswered outranks the chat
         // notice: the dock is asking the user to answer that decision, so it
         // says why the last answer did not land. The head carries it already,
@@ -1090,7 +1093,8 @@ fn draw_extension(
     );
     if head.question_body {
         let focused = app.interview_visible();
-        if let Some(form) = app.interview_forms.get_mut(&app.conversation) {
+        let active = app.active_conversation_key();
+        if let Some(form) = app.interview_forms.get_mut(&active) {
             let raised = head.raised;
             // The form owns its own padding, which costs two of the rows a
             // minimum terminal can give; below that it paints compact.

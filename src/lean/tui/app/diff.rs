@@ -36,7 +36,7 @@ impl App {
         if let Some((_, task)) = key.split_once(':') {
             self.diff = Some(
                 self.diff_states
-                    .get(&(self.conversation.clone(), key.to_owned()))
+                    .get(&(self.active_conversation_key(), key.to_owned()))
                     .cloned()
                     .unwrap_or_else(|| DiffView::new(task.to_owned())),
             );
@@ -60,7 +60,7 @@ impl App {
         });
         let task = diff.task.clone();
         let plan_id = plan.clone();
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         let generation = self.generation;
         let client = self.client.clone();
         let updates = self.updates.clone();

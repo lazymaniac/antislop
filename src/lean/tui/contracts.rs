@@ -7,12 +7,12 @@ pub enum Update {
         result: std::result::Result<Value, String>,
     },
     ConversationDeleted {
+        conversation: ConversationKey,
         project: String,
-        id: String,
         result: std::result::Result<Value, String>,
     },
     SessionAction {
-        conversation: String,
+        conversation: ConversationKey,
         completion: u64,
         operation_id: String,
         action: crate::lean::daemon::SessionActionKind,
@@ -20,7 +20,7 @@ pub enum Update {
         delivery_uncertain: bool,
     },
     ResultDocument {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         key: String,
         selection: u64,
@@ -28,37 +28,37 @@ pub enum Update {
         result: std::result::Result<document::Document, String>,
     },
     NativeInputRejected {
-        conversation: String,
+        conversation: ConversationKey,
         role: String,
         input: crate::lean::terminal::Input,
         error: String,
     },
     WorkbenchSessions {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         request_id: u64,
         result: std::result::Result<Vec<crate::lean::store::SessionInfo>, String>,
     },
     PlanHistory {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         offset: usize,
         reply: std::result::Result<crate::lean::store::PlansPage, String>,
     },
     InterviewResult {
-        conversation: String,
+        conversation: ConversationKey,
         question: u64,
         result: std::result::Result<(), String>,
     },
     ApprovalResult {
-        conversation: String,
+        conversation: ConversationKey,
         request: String,
         operation_id: String,
         result: std::result::Result<(), String>,
         delivery_uncertain: bool,
     },
     AgentMessage {
-        conversation: String,
+        conversation: ConversationKey,
         recipient: String,
         operation: String,
         text: String,
@@ -81,23 +81,23 @@ pub enum Update {
         result: crate::config::ModelListing,
     },
     Doing {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         roles: std::collections::HashMap<String, crate::lean::native::Doing>,
     },
     ExecutionQueue {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         positions: std::collections::HashMap<String, usize>,
     },
     Events {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         events: Vec<Value>,
         idle: bool,
         observer: bool,
     },
-    Conversation(String),
+    Conversation(ConversationKey),
     ConversationCreated {
         project: std::path::PathBuf,
         state_dir: std::path::PathBuf,
@@ -107,7 +107,7 @@ pub enum Update {
     },
     Notice(String),
     RecoveryConsent {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         plan: String,
         task: String,
@@ -121,6 +121,7 @@ pub enum Update {
     /// The directory must be trusted before it is opened.
     /// The conversations of a connected project, as it last listed them.
     ProjectStatus {
+        daemon: std::path::PathBuf,
         path: std::path::PathBuf,
         conversations: Vec<Value>,
     },
@@ -134,7 +135,7 @@ pub enum Update {
     },
     /// A task's change, for the diff view of `task`.
     Diff {
-        conversation: String,
+        conversation: ConversationKey,
         plan: Option<String>,
         generation: u64,
         request_id: u64,
@@ -145,7 +146,7 @@ pub enum Update {
     /// is the task's round when the fetch was issued; a reply for a round
     /// that already moved on is dropped instead of shown stale.
     Task {
-        conversation: String,
+        conversation: ConversationKey,
         plan: Option<String>,
         generation: u64,
         request_id: u64,
@@ -155,7 +156,7 @@ pub enum Update {
         documents: std::collections::HashMap<String, document::Document>,
     },
     TaskFailed {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         plan: String,
         request_id: u64,
@@ -163,14 +164,14 @@ pub enum Update {
         error: String,
     },
     SendResult {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         request_id: u64,
         sent_text: String,
         result: std::result::Result<(), String>,
     },
     CommentResult {
-        conversation: String,
+        conversation: ConversationKey,
         plan: Option<String>,
         operation_id: String,
         generation: u64,
@@ -179,7 +180,7 @@ pub enum Update {
         result: std::result::Result<(), String>,
     },
     PlanRevisionResult {
-        conversation: String,
+        conversation: ConversationKey,
         generation: u64,
         revision: crate::lean::store::PlanRevision,
         request_ai_review: bool,
@@ -372,6 +373,7 @@ pub struct ConversationState {
     pub diff: Option<DiffView>,
     pub plan_view: Option<PlanView>,
     pub scroll: usize,
+    pub found: Option<usize>,
     pub task_request_id: u64,
     pub diff_request_id: u64,
     pub navigation: NavigationState,
@@ -386,6 +388,12 @@ pub struct ConversationState {
     pub flow_editor: Option<flow_editor::FlowEditor>,
     pub recovery_consent: Option<consent::RecoveryConsent>,
     pub graph_link_source: Option<String>,
+    pub(in crate::lean::tui) unblock: Option<unblock::Unblock>,
+    pub(in crate::lean::tui) graph_filters: Option<graph_filters::FilterMenu>,
+    pub graph_expanded: Option<String>,
+    pub graph_tab: usize,
+    pub graph_card_scroll: usize,
+    pub observer: bool,
     /// Latest event known to supersede an earlier completion card.
     completion_history_after: u64,
 }
@@ -421,12 +429,17 @@ impl ConversationState {
         self.relations = app.relations;
         self.offset = app.offset;
         self.scroll = app.scroll;
+        self.found = app.found;
         self.navigation = app.navigation.clone();
         self.graph_scope = app.graph_scope.clone();
         self.graph_visibility_exception = app.graph_visibility_exception.clone();
         self.graph_collapsed = app.graph_collapsed.clone();
         self.graph_grouping = app.graph_grouping;
         self.graph_viewport = app.graph_viewport;
+        self.graph_expanded = app.graph_expanded.clone();
+        self.graph_tab = app.graph_tab;
+        self.graph_card_scroll = app.graph_card_scroll;
+        self.observer = app.observer;
     }
 
     fn capture_overlays(&mut self, app: &App) {
@@ -436,6 +449,8 @@ impl ConversationState {
         self.flow_editor = app.flow_editor.clone();
         self.graph_link_source = app.graph_link_source.clone();
         self.recovery_consent = app.recovery_consent.clone();
+        self.unblock = app.unblock.clone();
+        self.graph_filters = app.graph_filters.clone();
     }
 
     fn capture_requests(&mut self, app: &App) {
@@ -475,12 +490,19 @@ impl ConversationState {
         app.relations = self.relations;
         app.offset = self.offset;
         app.scroll = self.scroll;
+        app.found = self.found;
         app.navigation = self.navigation.clone();
         app.graph_scope = self.graph_scope.clone();
         app.graph_visibility_exception = self.graph_visibility_exception.clone();
         app.graph_collapsed = self.graph_collapsed.clone();
         app.graph_grouping = self.graph_grouping;
         app.graph_viewport = self.graph_viewport;
+        app.graph_expanded = self.graph_expanded.clone();
+        app.graph_tab = self.graph_tab;
+        app.graph_card_scroll = self.graph_card_scroll;
+        app.graph_anim = None;
+        app.graph_anim_anchor = None;
+        app.observer = self.observer;
     }
 
     fn restore_overlays(&self, app: &mut App) {
@@ -490,6 +512,8 @@ impl ConversationState {
         app.flow_editor = self.flow_editor.clone();
         app.graph_link_source = self.graph_link_source.clone();
         app.recovery_consent = self.recovery_consent.clone();
+        app.unblock = self.unblock.clone();
+        app.graph_filters = self.graph_filters.clone();
     }
 
     fn restore_requests(&self, app: &mut App) {

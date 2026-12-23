@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::{ConversationKey, Screen};
 
 impl App {
     #[cfg(test)]
@@ -13,7 +14,7 @@ impl App {
             .expect("live terminal owner");
         let (commands, received) = mpsc::sync_channel(16);
         self.native_views.insert(
-            format!("{}:{role}", self.conversation),
+            (self.active_conversation_key(), role),
             View {
                 state: Arc::new(std::sync::Mutex::new(Snapshot::default())),
                 commands,
@@ -32,7 +33,7 @@ impl App {
     }
 
     fn wanted_native_views(&self) -> Vec<WantedView> {
-        if self.navigation.screen == crate::lean::tui::Screen::Workbench {
+        if self.navigation.screen == Screen::Workbench {
             let Some(details) = self.details.as_ref() else {
                 return Vec::new();
             };
@@ -55,16 +56,16 @@ impl App {
     }
 
     fn retain_native_views(&mut self, wanted: &[WantedView]) -> (bool, bool) {
-        let prefix = format!("{}:", self.conversation);
+        let active = self.active_conversation_key();
         let mut retired = false;
         let mut initial_identity_discovery = false;
         self.native_views.retain(|key, view| {
             let keep = wanted.iter().any(|entry| {
-                *key == format!("{prefix}{}", entry.role) && view.identity == entry.identity
+                key.0 == active && key.1 == entry.role && view.identity == entry.identity
             });
             if !keep && view.identity.starts_with("waiting:") {
                 initial_identity_discovery |= wanted.iter().any(|entry| {
-                    *key == format!("{prefix}{}", entry.role) && view.identity != entry.identity
+                    key.0 == active && key.1 == entry.role && view.identity != entry.identity
                 });
             }
             retired |= !keep;
@@ -80,7 +81,7 @@ impl App {
                 details.native_focus = false;
             }
         }
-        if reset_input && self.navigation.screen == crate::lean::tui::Screen::Workbench {
+        if reset_input && self.navigation.screen == Screen::Workbench {
             self.navigation
                 .update_presentation(|presentation| presentation.native_input = false);
         }
@@ -90,7 +91,7 @@ impl App {
     }
 
     fn attach_native_view(&mut self, entry: WantedView) {
-        let key = format!("{}:{}", self.conversation, entry.role);
+        let key = (self.active_conversation_key(), entry.role.clone());
         let controller = self.native_views.entry(key).or_insert_with(|| {
             View::start(
                 self.client.clone(),
@@ -109,14 +110,14 @@ impl App {
         }
     }
     fn native_key_role(&self) -> Option<String> {
-        if self.navigation.screen == crate::lean::tui::Screen::Workbench {
+        if self.navigation.screen == Screen::Workbench {
             let details = self.details.as_ref()?;
             return self.workbench_native_binding(details).map(|(role, _)| role);
         }
         None
     }
     pub(in crate::lean::tui) fn native_focused(&self) -> bool {
-        if self.navigation.screen == crate::lean::tui::Screen::Workbench {
+        if self.navigation.screen == Screen::Workbench {
             if self.native_input_blocked() {
                 return false;
             }
@@ -131,7 +132,7 @@ impl App {
             };
             return self
                 .native_views
-                .get(&format!("{}:{role}", self.conversation))
+                .get(&(self.active_conversation_key(), role))
                 .is_none_or(|view| view.identity == identity);
         }
         false
@@ -139,29 +140,27 @@ impl App {
 
     pub(in crate::lean::tui) fn native_send(&mut self, input: Input) {
         if let Some(role) = self.native_key_role() {
+            let active = self.active_conversation_key();
             let result = self
                 .native_views
-                .get(&format!("{}:{role}", self.conversation))
+                .get(&(active.clone(), role.clone()))
                 .ok_or_else(|| crate::Error::Invalid("native terminal is not ready".into()))
                 .and_then(|v| v.send(Command::Input(input.clone())));
             if let Err(error) = result {
-                self.recover_native_input(
-                    &self.conversation.clone(),
-                    &role,
-                    input,
-                    &error.to_string(),
-                );
+                self.recover_native_input(&active, &role, input, &error.to_string());
             }
         }
     }
     pub(in crate::lean::tui) fn recover_native_input(
         &mut self,
-        conversation: &str,
+        conversation: &ConversationKey,
         role: &str,
         input: Input,
         error: &str,
     ) {
-        if self.navigation.screen == crate::lean::tui::Screen::Workbench {
+        if *conversation == self.active_conversation_key()
+            && self.navigation.screen == Screen::Workbench
+        {
             self.navigation
                 .update_presentation(|presentation| presentation.native_input = false);
         }
@@ -173,17 +172,28 @@ impl App {
         self.restore_native_composer(conversation, role, &message);
     }
 
-    fn save_native_draft(&mut self, conversation: &str, role: &str, text: &str, message: &str) {
+    fn save_native_draft(
+        &mut self,
+        conversation: &ConversationKey,
+        role: &str,
+        text: &str,
+        message: &str,
+    ) {
         let mut drafts = self.agent_drafts.borrow_mut();
         let draft = drafts
-            .entry((conversation.into(), role.into()))
+            .entry((conversation.clone(), role.into()))
             .or_default();
         draft.input.insert_str(text);
         draft.error = Some(message.to_owned());
     }
 
-    fn restore_native_composer(&mut self, conversation: &str, role: &str, message: &str) {
-        if self.conversation != conversation {
+    fn restore_native_composer(
+        &mut self,
+        conversation: &ConversationKey,
+        role: &str,
+        message: &str,
+    ) {
+        if self.active_conversation_key() != *conversation {
             return;
         }
         self.notice = Some(message.to_owned());
@@ -199,14 +209,14 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn native_retry(&mut self) {
-        if self.navigation.screen != crate::lean::tui::Screen::Workbench {
+        if self.navigation.screen != Screen::Workbench {
             return;
         }
         self.fetch_workbench_sessions();
         if let Some(role) = self.native_key_role() {
             match self
                 .native_views
-                .get(&format!("{}:{role}", self.conversation))
+                .get(&(self.active_conversation_key(), role))
             {
                 Some(view) => {
                     if let Err(error) = view.send(Command::Retry) {

@@ -640,7 +640,7 @@ fn session_snapshot_loads_result_artifact_from_session_api_for_display() {
     app.details = Some(details);
     let round = snapshot.task["round"].as_u64().unwrap_or(0);
     app.apply_update(crate::lean::tui::Update::Task {
-        conversation: "conversation-1".into(),
+        conversation: app.conversation_key("conversation-1"),
         plan: None,
         generation: app.generation,
         request_id: 1,
@@ -705,7 +705,7 @@ fn result_document_replies_are_scoped_to_the_current_conversation_and_selection(
     app.details = Some(details);
 
     app.apply_update(crate::lean::tui::Update::ResultDocument {
-        conversation: "previous-conversation".into(),
+        conversation: app.conversation_key("previous-conversation"),
         generation: 3,
         key: "orchestrator".into(),
         selection: 3,
@@ -713,7 +713,7 @@ fn result_document_replies_are_scoped_to_the_current_conversation_and_selection(
         result: Ok(stale_document.clone()),
     });
     app.apply_update(crate::lean::tui::Update::ResultDocument {
-        conversation: "current-conversation".into(),
+        conversation: app.conversation_key("current-conversation"),
         generation: 4,
         key: "orchestrator".into(),
         selection: 2,
@@ -734,7 +734,7 @@ fn result_document_replies_are_scoped_to_the_current_conversation_and_selection(
         .remove("result_document:doc-current");
 
     app.apply_update(crate::lean::tui::Update::ResultDocument {
-        conversation: "current-conversation".into(),
+        conversation: app.conversation_key("current-conversation"),
         generation: 4,
         key: "orchestrator".into(),
         selection: 3,

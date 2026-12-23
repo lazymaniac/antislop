@@ -37,7 +37,7 @@ fn chat_app_with_a_queued_approval() -> App {
 /// arrived with.
 fn raised(app: &App, id: &QueueId) -> usize {
     app.raised_options
-        .get(&(app.conversation.clone(), id.clone()))
+        .get(&(app.active_conversation_key(), id.clone()))
         .copied()
         .unwrap_or(0)
 }
@@ -96,12 +96,12 @@ fn apply_history_page(app: &mut App, events: Vec<Value>, history_pending: bool) 
             .and_then(|event| event["seq"].as_u64())
             .unwrap_or(app.view.after);
         app.history_bounds
-            .entry(app.conversation.clone())
+            .entry(app.active_conversation_key())
             .or_default()
             .fetch_max(page_end.saturating_add(1), Ordering::SeqCst);
     }
     app.apply_update(Update::Events {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         generation: app.generation,
         events,
         idle: false,
@@ -269,7 +269,7 @@ fn approval_submission_survives_switch_during_replay() {
     else {
         panic!("expected an approval attempt");
     };
-    assert_eq!(conversation, "session-a");
+    assert_eq!(conversation.conversation, "session-a");
     assert_eq!(request, "cli");
     assert_eq!(
         app.submission(&head).operation(),
@@ -598,7 +598,7 @@ fn completion_submission_survives_switch_during_paged_replay() {
         )
         .unwrap();
         app.apply_update(dispatched(&updates));
-        assert!(app.session_action_submissions[&app.conversation].contains_key(&4));
+        assert!(app.session_action_submissions[&app.active_conversation_key()].contains_key(&4));
         apply_page(
             &mut app,
             vec![event(
@@ -780,7 +780,10 @@ fn lost_continue_reply_stays_guarded_and_history_can_withdraw_the_card() {
         assert!(app.decision_queue().is_empty());
         // The persisted continuation withdraws the card. Only an exact receipt
         // can distinguish this submission from another client's same-text request.
-        assert!(app.session_action_submissions[&app.conversation][&4][0].delivery_uncertain);
+        assert!(
+            app.session_action_submissions[&app.active_conversation_key()][&4][0]
+                .delivery_uncertain
+        );
         assert_eq!(
             completion_result(&app, 4, SessionActionKind::ContinueWork),
             Some(SessionActionResult::Queued { message: 1 })
@@ -812,7 +815,7 @@ fn lost_continue_reply_stays_guarded_and_history_can_withdraw_the_card() {
                 summary: "PR #12 opened".into()
             })
         );
-        let submissions = &app.session_action_submissions[&app.conversation];
+        let submissions = &app.session_action_submissions[&app.active_conversation_key()];
         assert!(submissions[&4][0].delivery_uncertain);
         assert!(!submissions.contains_key(&6));
     }
@@ -1108,7 +1111,8 @@ fn same_text_continue_requests_keep_the_newer_completion_actionable() {
 
         let assert_outcomes = |app: &App| {
             let expected_message = if lost_reply {
-                let attempt = &app.session_action_submissions[&app.conversation][&4][0];
+                let attempt =
+                    &app.session_action_submissions[&app.active_conversation_key()][&4][0];
                 assert!(attempt.delivery_uncertain);
                 assert!(
                     attempt
@@ -1199,10 +1203,13 @@ fn newer_continue_refusal_survives_ambiguous_history_across_pages() {
             assert_eq!(completion_result(app, 8, action), Some(refused.clone()));
             assert_eq!(completion_result(app, 4, action), Some(lost.clone()));
             assert_eq!(app.decision_queue()[0].id, QueueId::Completion(8));
-            assert!(app.session_action_submissions[&app.conversation][&4][0].delivery_uncertain);
+            assert!(
+                app.session_action_submissions[&app.active_conversation_key()][&4][0]
+                    .delivery_uncertain
+            );
             assert!(
                 app.session_action_acknowledgements
-                    .get(&app.conversation)
+                    .get(&app.active_conversation_key())
                     .is_none_or(|receipts| receipts.is_empty())
             );
         };
@@ -1419,7 +1426,9 @@ fn persisted_success_follows_the_newer_action_after_its_transport_failure() {
         completion_result(&app, 7, action),
         Some(SessionActionResult::Queued { message: 2 })
     );
-    assert!(app.session_action_submissions[&app.conversation][&7][0].delivery_uncertain);
+    assert!(
+        app.session_action_submissions[&app.active_conversation_key()][&7][0].delivery_uncertain
+    );
 
     apply_page(
         &mut app,
@@ -1652,7 +1661,8 @@ fn unrelated_failed_turn_does_not_mask_a_successful_flat_pr_result() {
             if ambiguous {
                 assert!(frame_text(&mut app).contains("PR #12 opened"));
                 assert!(
-                    app.session_action_submissions[&app.conversation][&4][0].delivery_uncertain
+                    app.session_action_submissions[&app.active_conversation_key()][&4][0]
+                        .delivery_uncertain
                 );
                 if replay {
                     // Finish loading history before testing the submission guard.
@@ -1783,7 +1793,7 @@ fn assert_late_flat_pr_result_preserves_newer_request(completion: u64, newer_sta
         assert!(frame_text(&mut app).contains("PR #5 opened"));
         if completion != 4 {
             assert!(
-                app.session_action_submissions[&app.conversation][&completion][0]
+                app.session_action_submissions[&app.active_conversation_key()][&completion][0]
                     .delivery_uncertain
             );
         }
@@ -2766,7 +2776,7 @@ fn older_acceptance_and_outcome_preserve_the_newer_submission() {
         apply_page(&mut app, vec![older.clone()]);
         let older_operation = confirm(&mut app, 4);
         let acknowledgement = Update::SessionAction {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             completion: 4,
             operation_id: older_operation,
             action,
@@ -2816,7 +2826,7 @@ fn older_acceptance_and_outcome_preserve_the_newer_submission() {
             details: "fixture daemon refused the newer request".into(),
         };
         app.apply_update(Update::SessionAction {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             completion: 7,
             operation_id: newer_operation,
             action,
@@ -2916,7 +2926,8 @@ fn foreign_request_before_ack_does_not_reassign_local_pr() {
         let assert_outcomes = |app: &mut App| {
             let expected = if lost_reply {
                 assert!(
-                    app.session_action_submissions[&app.conversation][&4][0].delivery_uncertain
+                    app.session_action_submissions[&app.active_conversation_key()][&4][0]
+                        .delivery_uncertain
                 );
                 assert!(frame_text(app).contains("succeeded: PR #42 opened"));
                 SessionActionResult::Queued { message: 1 }
@@ -3393,7 +3404,8 @@ fn an_orchestrator_owned_approval_stays_out_until_it_escalates() {
 #[test]
 fn a_failed_answer_retries_the_pinned_choice() {
     let mut app = App::test_app();
-    let conversation = app.conversation.clone();
+    let conversation = app.active_conversation_key();
+    let another = app.conversation_key("another-conversation");
     app.view
         .apply(&approval_requested(3, "cli", "user", "Allow?"));
     let key = (conversation.clone(), QueueId::Approval("cli".into()));
@@ -3429,7 +3441,7 @@ fn a_failed_answer_retries_the_pinned_choice() {
     // conversation's dialog arrives here too. It names the same request id,
     // which is only unique within a conversation.
     app.apply_approval_result(Update::ApprovalResult {
-        conversation: "another-conversation".into(),
+        conversation: another.clone(),
         request: "cli".into(),
         operation_id: operation_id.clone(),
         result: Err("another conversation's dialog failed".into()),
@@ -3440,10 +3452,8 @@ fn a_failed_answer_retries_the_pinned_choice() {
         "another conversation's answer settled this one's decision"
     );
     assert!(
-        !app.decision_submissions.contains_key(&(
-            "another-conversation".into(),
-            QueueId::Approval("cli".into())
-        )),
+        !app.decision_submissions
+            .contains_key(&(another, QueueId::Approval("cli".into()))),
         "an answer nobody sent here created submit state"
     );
     app.apply_approval_result(Update::ApprovalResult {

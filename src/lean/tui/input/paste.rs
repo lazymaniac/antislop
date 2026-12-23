@@ -59,10 +59,8 @@ impl App {
         })();
         match result {
             Ok(()) => {
-                let pending = self
-                    .image_drafts
-                    .entry(self.conversation.clone())
-                    .or_default();
+                let active = self.active_conversation_key();
+                let pending = self.image_drafts.entry(active).or_default();
                 if !pending.contains(&path) {
                     pending.push(path.clone());
                 }
@@ -108,7 +106,8 @@ impl App {
         if self.input_owner(InputKind::Paste) != InputOwner::Interview {
             return false;
         }
-        if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+        let active = self.active_conversation_key();
+        if let Some(form) = self.interview_forms.get_mut(&active) {
             form.paste(text);
         }
         true

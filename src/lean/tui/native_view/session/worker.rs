@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::ConversationKey;
 
 pub(super) struct WorkerStart {
     pub client: Client,
@@ -263,7 +264,7 @@ impl Worker {
 
     fn reject_input(&self, input: Input, error: String) {
         let _ = self.updates.send(Update::NativeInputRejected {
-            conversation: self.conversation.clone(),
+            conversation: ConversationKey::new(self.client.state_dir(), &self.conversation),
             role: self.role.clone(),
             input,
             error,

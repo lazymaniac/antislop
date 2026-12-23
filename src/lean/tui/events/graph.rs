@@ -40,11 +40,10 @@ impl App {
         if self.expanded_card_key(key) {
             return true;
         }
-        if self
-            .selected_work_stage()
-            .as_deref()
-            .is_some_and(|key| self.inspector_messages.matches(&self.conversation, key))
-            && self.inspector_messages.key(key)
+        if self.selected_work_stage().as_deref().is_some_and(|key| {
+            self.inspector_messages
+                .matches(&self.active_conversation_key(), key)
+        }) && self.inspector_messages.key(key)
         {
             return true;
         }

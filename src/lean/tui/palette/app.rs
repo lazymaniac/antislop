@@ -1,6 +1,6 @@
 use super::super::{App, Focus};
 use super::{Action, Command, Help, Kind, Picker};
-use crate::lean::tui::{InputBuffer, NavigationFocus};
+use crate::lean::tui::{ConversationKey, InputBuffer, NavigationFocus};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -114,14 +114,6 @@ impl App {
         let Some(selected) = selected else {
             return true;
         };
-        if selected.id == self.conversation {
-            self.notice =
-                Some("Stop this session and switch to another session before deleting it.".into());
-            if let Some(picker) = &mut self.picker {
-                picker.confirm_delete = false;
-            }
-            return true;
-        }
         let Some(client) = self
             .projects
             .iter()
@@ -139,10 +131,16 @@ impl App {
             }
             return true;
         };
-        if !self
-            .conversation_deletions
-            .insert((selected.project.clone(), selected.id.clone()))
-        {
+        let target_key = ConversationKey::new(client.state_dir(), &selected.id);
+        if target_key == self.active_conversation_key() {
+            self.notice =
+                Some("Stop this session and switch to another session before deleting it.".into());
+            if let Some(picker) = &mut self.picker {
+                picker.confirm_delete = false;
+            }
+            return true;
+        }
+        if !self.conversation_deletions.insert(target_key.clone()) {
             return true;
         }
         if let Some(picker) = &mut self.picker {
@@ -160,8 +158,8 @@ impl App {
                 ))
                 .map_err(|error| error.to_string());
             let _ = updates.send(crate::lean::tui::Update::ConversationDeleted {
+                conversation: target_key,
                 project: selected.project,
-                id: selected.id,
                 result,
             });
         });
@@ -170,15 +168,14 @@ impl App {
 
     pub(in crate::lean::tui) fn apply_conversation_deleted(
         &mut self,
+        conversation: ConversationKey,
         project: String,
-        id: String,
         result: Result<serde_json::Value, String>,
     ) {
-        self.conversation_deletions
-            .remove(&(project.clone(), id.clone()));
+        self.conversation_deletions.remove(&conversation);
         let selected = super::ConversationItem {
             project,
-            id,
+            id: conversation.conversation.clone(),
             title: String::new(),
         };
         if let Some(picker) = &mut self.picker
@@ -204,21 +201,33 @@ impl App {
                         .collect();
                     picker.set_conversations(items, &self.view);
                 }
-                self.conversation_states.remove(&selected.id);
-                self.history_bounds.remove(&selected.id);
-                self.conversation_drafts.remove(&selected.id);
-                self.interview_forms.remove(&selected.id);
-                self.conversation_projects.remove(&selected.id);
+                self.conversation_states.remove(&conversation);
+                self.inspector_messages.forget(&conversation);
+                self.history_bounds.remove(&conversation);
+                self.conversation_drafts.remove(&conversation);
+                self.interview_forms.remove(&conversation);
+                self.conversation_projects.remove(&conversation);
+                self.image_drafts.remove(&conversation);
+                self.rigor_recommendations_shown.remove(&conversation);
                 self.decision_submissions
-                    .retain(|(owner, _), _| owner != &selected.id);
+                    .retain(|(owner, _), _| owner != &conversation);
                 self.raised_options
-                    .retain(|(owner, _), _| owner != &selected.id);
-                self.session_action_submissions.remove(&selected.id);
-                self.session_action_acknowledgements.remove(&selected.id);
-                self.deleted_conversations.insert((
-                    std::path::PathBuf::from(&selected.project),
-                    selected.id.clone(),
-                ));
+                    .retain(|(owner, _), _| owner != &conversation);
+                self.session_action_submissions.remove(&conversation);
+                self.session_action_acknowledgements.remove(&conversation);
+                self.send_operations
+                    .retain(|(owner, _), _| owner != &conversation);
+                self.comment_operations
+                    .retain(|(owner, _, _), _| owner != &conversation);
+                self.detail_states
+                    .retain(|(owner, _), _| owner != &conversation);
+                self.diff_states
+                    .retain(|(owner, _), _| owner != &conversation);
+                self.agent_drafts
+                    .borrow_mut()
+                    .retain(|(owner, _), _| owner != &conversation);
+                self.deleted_conversations
+                    .insert(conversation, std::path::PathBuf::from(&selected.project));
                 if let Some(project) = self
                     .projects
                     .iter_mut()
@@ -332,37 +341,25 @@ impl App {
     }
 
     fn switch_conversation(&mut self, id: String, project_path: Option<&str>) {
-        if id == self.conversation {
+        if self.projects.is_empty() {
+            if id != self.conversation {
+                self.open(id);
+            }
             return;
         }
         let selected_path = project_path
             .map(std::path::PathBuf::from)
-            .or_else(|| self.conversation_projects.get(&id).cloned());
-        if self.projects.is_empty() {
-            self.open(id);
-            return;
-        }
+            .or_else(|| self.conversation_owner(&self.conversation_key(&id)));
         let Some(selected_path) = selected_path else {
             self.notice = Some("✗ Session project is unknown; session was not opened".into());
             return;
         };
-        let Some(index) = self
-            .projects
-            .iter()
-            .position(|project| project.path == selected_path)
-        else {
-            self.notice = Some(format!(
-                "✗ Project connection for {} is unavailable; session was not opened",
-                selected_path.display()
-            ));
+        let Some(index) = self.project_index(&selected_path) else {
+            self.reject_unavailable_project(&selected_path);
             return;
         };
-        self.conversation_projects.insert(id.clone(), selected_path);
-        if index != self.active_project {
-            self.switch_project(index, Some(id));
-        } else {
-            self.open(id);
-        }
+        let key = ConversationKey::new(self.projects[index].client.state_dir(), &id);
+        let _ = self.switch_within_project(index, &selected_path, key);
     }
 
     fn address_recipient(&mut self, recipient: &str) {

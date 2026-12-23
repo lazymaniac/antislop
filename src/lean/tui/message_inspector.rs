@@ -1,4 +1,5 @@
 //! Full recent messages with independent scrolling from the graph canvas.
+use super::attention::ConversationKey;
 use super::render::transcript_cards::message_card_props;
 use super::theme::{CardProps, Row, Theme, card, draw_rows, scrollbar, split_row};
 use super::view::{MessageEntry, View};
@@ -11,8 +12,8 @@ mod format;
 #[derive(Default)]
 pub(super) struct MessageInspector {
     pub area: Rect,
-    positions: HashMap<(String, String), usize>,
-    context: Option<(String, String, u16, Theme)>,
+    positions: HashMap<(ConversationKey, String), usize>,
+    context: Option<(ConversationKey, String, u16, Theme)>,
     messages: Vec<MessageEntry>,
     rows: Vec<Row>,
     height: usize,
@@ -24,7 +25,7 @@ impl MessageInspector {
         frame: &mut Frame,
         area: Rect,
         view: &View,
-        conversation: &str,
+        conversation: &ConversationKey,
         key: &str,
         theme: &Theme,
     ) {
@@ -36,7 +37,7 @@ impl MessageInspector {
         let body = Rect::new(area.x, area.y + 1, area.width - 1, area.height - 1 - hint);
         self.height = usize::from(body.height);
         self.prepare(view, conversation, key, body.width, theme);
-        let identity = (conversation.to_owned(), key.to_owned());
+        let identity = (conversation.clone(), key.to_owned());
         let max = self.rows.len().saturating_sub(self.height);
         let top = self.positions.entry(identity).or_default();
         // Switching conversations clears View before its history is replayed.
@@ -94,8 +95,15 @@ impl MessageInspector {
         }
     }
 
-    fn prepare(&mut self, view: &View, conversation: &str, key: &str, width: u16, theme: &Theme) {
-        let context = (conversation.to_owned(), key.to_owned(), width, *theme);
+    fn prepare(
+        &mut self,
+        view: &View,
+        conversation: &ConversationKey,
+        key: &str,
+        width: u16,
+        theme: &Theme,
+    ) {
+        let context = (conversation.clone(), key.to_owned(), width, *theme);
         let messages: Vec<_> = view
             .messages
             .iter()
@@ -134,7 +142,7 @@ impl MessageInspector {
         }
         if let Some(top) = self
             .positions
-            .get_mut(&(conversation.to_owned(), key.to_owned()))
+            .get_mut(&(conversation.clone(), key.to_owned()))
             && *top > 0
         {
             *top = top.saturating_add(added);
@@ -143,12 +151,25 @@ impl MessageInspector {
         self.context = Some(context);
     }
 
-    pub fn matches(&self, conversation: &str, key: &str) -> bool {
+    pub fn forget(&mut self, conversation: &ConversationKey) {
+        self.positions.retain(|(owner, _), _| owner != conversation);
+        if self
+            .context
+            .as_ref()
+            .is_some_and(|context| &context.0 == conversation)
+        {
+            self.context = None;
+            self.messages.clear();
+            self.rows.clear();
+        }
+    }
+
+    pub fn matches(&self, conversation: &ConversationKey, key: &str) -> bool {
         !self.area.is_empty()
             && self
                 .context
                 .as_ref()
-                .is_some_and(|context| context.0 == conversation && context.1 == key)
+                .is_some_and(|context| &context.0 == conversation && context.1 == key)
     }
 
     pub fn scroll(&mut self, down: bool, amount: usize) {
@@ -233,9 +254,19 @@ mod tests {
         });
         let mut inspector = MessageInspector::default();
         let theme = Theme::new(true, false);
+        let conversation = ConversationKey::new(std::path::Path::new("/dev/null"), "c");
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
         terminal
-            .draw(|frame| inspector.draw(frame, frame.area(), &view, "c", "orchestrator", &theme))
+            .draw(|frame| {
+                inspector.draw(
+                    frame,
+                    frame.area(),
+                    &view,
+                    &conversation,
+                    "orchestrator",
+                    &theme,
+                )
+            })
             .unwrap();
         let text = inspector
             .rows
@@ -250,7 +281,16 @@ mod tests {
         assert!(text.contains("👩‍💻é") && text.contains("👨‍👩‍👧‍👦"));
         inspector.key(KeyEvent::new(KeyCode::End, KeyModifiers::SHIFT));
         terminal
-            .draw(|frame| inspector.draw(frame, frame.area(), &view, "c", "orchestrator", &theme))
+            .draw(|frame| {
+                inspector.draw(
+                    frame,
+                    frame.area(),
+                    &view,
+                    &conversation,
+                    "orchestrator",
+                    &theme,
+                )
+            })
             .unwrap();
         let screen = terminal
             .backend()
@@ -261,6 +301,9 @@ mod tests {
             .collect::<String>();
         assert!(screen.contains("COMPLETE TAIL"));
         inspector.scroll(false, usize::MAX);
-        assert_eq!(inspector.positions[&("c".into(), "orchestrator".into())], 0);
+        assert_eq!(
+            inspector.positions[&(conversation, "orchestrator".into())],
+            0
+        );
     }
 }

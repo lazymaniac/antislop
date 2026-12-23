@@ -14,13 +14,13 @@ impl App {
             unreachable!("update routed to wrong handler");
         };
         self.apply_delivery_events(&conversation, &events);
-        if conversation == self.conversation && generation == self.generation {
+        if conversation == self.active_conversation_key() && generation == self.generation {
             self.observer = observer;
             self.apply_active_event_batch(&events, idle);
         }
     }
 
-    fn apply_delivery_events(&mut self, conversation: &str, events: &[Value]) {
+    fn apply_delivery_events(&mut self, conversation: &ConversationKey, events: &[Value]) {
         for event in events {
             match event["kind"].as_str() {
                 Some("mail_delivered") => self.apply_mail_delivered(conversation, event),
@@ -32,7 +32,7 @@ impl App {
         }
     }
 
-    fn apply_mail_delivered(&mut self, conversation: &str, event: &Value) {
+    fn apply_mail_delivered(&mut self, conversation: &ConversationKey, event: &Value) {
         for ((owner, _), composer) in self.agent_drafts.borrow_mut().iter_mut() {
             if owner != conversation || !delivery_matches(composer, event) {
                 continue;
@@ -56,7 +56,7 @@ impl App {
         }
     }
 
-    fn apply_mail_delivery_failed(&mut self, conversation: &str, event: &Value) {
+    fn apply_mail_delivery_failed(&mut self, conversation: &ConversationKey, event: &Value) {
         for ((owner, _), composer) in self.agent_drafts.borrow_mut().iter_mut() {
             if owner != conversation || !failure_matches(composer, event) {
                 continue;
@@ -123,7 +123,7 @@ impl App {
         use decision_queue::QueueId;
 
         let mut manual_plan = false;
-        let conversation = self.conversation.clone();
+        let conversation = self.active_conversation_key();
         let active_completion = |view: &View| match view.active_completion() {
             Some(TranscriptCard::Completion { seq, .. }) => Some(*seq),
             _ => None,

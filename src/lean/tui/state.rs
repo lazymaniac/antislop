@@ -6,16 +6,17 @@ use super::*;
 mod update;
 
 pub struct App {
-    pub(super) native_views: std::collections::HashMap<String, native_view::View>,
+    pub(super) native_views:
+        std::collections::HashMap<(ConversationKey, String), native_view::View>,
     pub(super) workbench_sessions: Vec<crate::lean::store::SessionInfo>,
     /// Most recently issued CLI owner fetch; older concurrent replies are stale.
     pub(super) workbench_sessions_request_id: u64,
-    pub(super) workbench_sessions_inflight: Option<(String, u64, u64)>,
+    pub(super) workbench_sessions_inflight: Option<(ConversationKey, u64, u64)>,
     pub(super) workbench_sessions_pending: bool,
     pub(super) workbench_sessions_after: u64,
     pub(super) workbench_sessions_fetch_after: u64,
     pub(super) conversations_request_id: u64,
-    pub(super) conversation_deletions: std::collections::HashSet<(String, String)>,
+    pub(super) conversation_deletions: std::collections::HashSet<ConversationKey>,
     pub(super) plan_history: Option<planhistory::Browser>,
     pub(super) graph_layout_cache: graph::LayoutCache,
     pub(super) transcript_layout: TranscriptLayout,
@@ -32,12 +33,12 @@ pub struct App {
     pub generation: u64,
     pub stop_poller: Arc<AtomicBool>,
     /// Highest history sequence advertised by the daemon for each conversation.
-    pub(super) history_bounds: std::collections::HashMap<String, Arc<AtomicU64>>,
+    pub(super) history_bounds: std::collections::HashMap<ConversationKey, Arc<AtomicU64>>,
     /// Frames drawn so far: advances spinners; tests set it directly.
     pub(super) tick: u64,
     pub view: View,
     pub(super) prompt_focus: decision_queue::PromptFocus,
-    pub interview_forms: std::collections::HashMap<String, interview::Form>,
+    pub interview_forms: std::collections::HashMap<ConversationKey, interview::Form>,
     pub input: InputBuffer,
     pub input_shown: usize,
     pub input_width: usize,
@@ -60,7 +61,7 @@ pub struct App {
     /// Frontend screen, workbench target, focus and per-target presentation.
     pub navigation: NavigationState,
     pub navigation_revision: u64,
-    pub send_navigation: std::collections::HashMap<(String, u64), (u64, u64)>,
+    pub send_navigation: std::collections::HashMap<(ConversationKey, u64), (u64, u64)>,
     /// The selected graph node, by key, so it survives new events.
     pub selected: String,
     /// The relations the graph draws.
@@ -72,7 +73,7 @@ pub struct App {
     pub plan_view: Option<PlanView>,
     pub editor: Option<Editor>,
     pub picker: Option<Picker>,
-    pub(super) rigor_recommendations_shown: std::collections::HashSet<String>,
+    pub(super) rigor_recommendations_shown: std::collections::HashSet<ConversationKey>,
     pub help: Option<Help>,
     pub help_scroll: usize,
     pub terminal_area: Rect,
@@ -92,26 +93,27 @@ pub struct App {
     pub diff_request_id: u64,
     pub task_request_id: u64,
     pub failed_send: Option<String>,
-    pub(super) image_drafts: std::collections::HashMap<String, Vec<std::path::PathBuf>>,
-    pub(super) send_images: std::collections::HashMap<(String, u64), Vec<std::path::PathBuf>>,
-    pub(super) send_operation_keys: std::collections::HashMap<(String, u64), String>,
+    pub(super) image_drafts: std::collections::HashMap<ConversationKey, Vec<std::path::PathBuf>>,
+    pub(super) send_images:
+        std::collections::HashMap<(ConversationKey, u64), Vec<std::path::PathBuf>>,
+    pub(super) send_operation_keys: std::collections::HashMap<(ConversationKey, u64), String>,
     pub failed_comment: Option<Editor>,
-    pub conversation_drafts: std::collections::HashMap<String, String>,
+    pub conversation_drafts: std::collections::HashMap<ConversationKey, String>,
     pub comment_drafts: std::collections::HashMap<String, String>,
     /// Stable idempotency ids for comment submissions, keyed by conversation,
     /// target and text so a failed retry keeps the same durable identity.
-    pub comment_operations: std::collections::HashMap<(String, String, String), String>,
+    pub comment_operations: std::collections::HashMap<(ConversationKey, String, String), String>,
     /// Stable idempotency ids for chat messages, keyed by conversation and
     /// text, so resending a failed message cannot post it twice.
-    pub send_operations: std::collections::HashMap<(String, String), String>,
+    pub send_operations: std::collections::HashMap<(ConversationKey, String), String>,
     /// Another frontend steers this conversation; this one watches until
     /// the user takes control.
     pub observer: bool,
     pub comment_draft_cursors: std::collections::HashMap<String, (usize, Option<u16>)>,
     pub comment_draft_anchors: std::collections::HashMap<String, DiffCommentAnchor>,
-    pub conversation_states: std::collections::HashMap<String, ConversationState>,
+    pub conversation_states: std::collections::HashMap<ConversationKey, ConversationState>,
     /// Exact owning project for frontend-preserved conversation state.
-    pub conversation_projects: std::collections::HashMap<String, std::path::PathBuf>,
+    pub conversation_projects: std::collections::HashMap<ConversationKey, std::path::PathBuf>,
     /// Which cards the graph shows.
     pub graph_scope: graph::Scope,
     /// One card exposed by clicking its active row in the Now panel.
@@ -146,7 +148,7 @@ pub struct App {
     pub(super) completion_error_scroll: super::render::direction::ErrorScroll,
     pub inspector_hits: Vec<(Rect, super::work_units::InspectorAction)>,
     pub(super) inspector_area: Rect,
-    pub(super) inspector_preview_key: (String, String),
+    pub(super) inspector_preview_key: (ConversationKey, String),
     pub(super) inspector_preview_offset: usize,
     pub(super) inspector_preview_more: bool,
     pub(super) inspector_messages: super::message_inspector::MessageInspector,
@@ -154,8 +156,8 @@ pub struct App {
     pub graph_card_scroll: usize,
     /// The expanded card's content area as last drawn, for hit testing.
     pub graph_card_area: Option<Rect>,
-    pub detail_states: std::collections::HashMap<(String, String), Details>,
-    pub diff_states: std::collections::HashMap<(String, String), DiffView>,
+    pub detail_states: std::collections::HashMap<(ConversationKey, String), Details>,
+    pub diff_states: std::collections::HashMap<(ConversationKey, String), DiffView>,
     pub details_scroll_memory: std::collections::HashMap<(String, usize), usize>,
     pub workbench_memory: std::collections::HashMap<(String, WorkbenchTab), (usize, String)>,
     pub details_query_memory: std::collections::HashMap<(String, usize), String>,
@@ -175,7 +177,7 @@ pub struct App {
     /// How far sending each queued decision's answer has gotten, keyed by
     /// conversation and queue item so a failure survives a conversation switch.
     pub(super) decision_submissions: std::collections::HashMap<
-        (String, super::decision_queue::QueueId),
+        (ConversationKey, super::decision_queue::QueueId),
         super::decision_queue::Submit,
     >,
     /// Which option of a queued decision the user raised with a first click.
@@ -183,16 +185,18 @@ pub struct App {
     /// keyed by conversation and queue item like [`Self::decision_submissions`]:
     /// it survives a view rebuild, and a decision leaving the queue drops it.
     pub(super) raised_options:
-        std::collections::HashMap<(String, super::decision_queue::QueueId), usize>,
+        std::collections::HashMap<(ConversationKey, super::decision_queue::QueueId), usize>,
     /// Session action attempts and their RPC results, keyed by conversation
     /// and completion sequence, until history supplies the action outcome.
     pub(super) session_action_submissions: std::collections::HashMap<
-        String,
+        ConversationKey,
         std::collections::HashMap<u64, Vec<SessionActionSubmission>>,
     >,
     /// Origin of acknowledged requests, retained when the view is replayed.
-    pub(super) session_action_acknowledgements:
-        std::collections::HashMap<String, std::collections::HashMap<u64, SessionActionReceipt>>,
+    pub(super) session_action_acknowledgements: std::collections::HashMap<
+        ConversationKey,
+        std::collections::HashMap<u64, SessionActionReceipt>,
+    >,
     /// The graph filter menu, while it is open.
     pub(super) graph_filters: Option<super::graph_filters::FilterMenu>,
     /// Direct DAG flow editor for in-place task contract and dependency edits.
@@ -208,7 +212,7 @@ pub struct App {
     /// Monotonic frontend identity for requests that create a session.
     pub new_conversation_request_id: u64,
     /// Filter a successful delete until a project poll confirms it is absent.
-    pub deleted_conversations: std::collections::HashSet<(std::path::PathBuf, String)>,
+    pub deleted_conversations: std::collections::HashMap<ConversationKey, std::path::PathBuf>,
 }
 
 macro_rules! initial_app {
@@ -361,6 +365,25 @@ macro_rules! initial_app {
 }
 
 impl App {
+    fn active_client(&self) -> &Client {
+        self.projects
+            .get(self.active_project)
+            .map(|project| &project.client)
+            .unwrap_or(&self.client)
+    }
+
+    pub fn daemon_key(&self) -> std::path::PathBuf {
+        attention::daemon_key(self.active_client().state_dir())
+    }
+
+    pub fn conversation_key(&self, conversation: impl Into<String>) -> ConversationKey {
+        ConversationKey::new(self.active_client().state_dir(), conversation)
+    }
+
+    pub fn active_conversation_key(&self) -> ConversationKey {
+        self.conversation_key(self.conversation.clone())
+    }
+
     /// Select graph/chat focus through the navigation model.
     pub fn set_focus(&mut self, focus: Focus) {
         self.navigation.set_surface_focus(focus);

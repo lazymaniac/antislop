@@ -364,7 +364,7 @@ fn refresh_app_from_core(app: &mut App, client: &Client, conversation: &str) {
         }))
         .unwrap();
     app.apply_update(Update::Events {
-        conversation: conversation.to_owned(),
+        conversation: app.conversation_key(conversation),
         generation: app.generation,
         events: reply["events"].as_array().cloned().unwrap_or_default(),
         idle: reply["idle"] == true,
@@ -576,7 +576,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         let update = updates
             .recv_timeout(Duration::from_secs(1))
             .expect("late send reply");
-        if matches!(&update, Update::SendResult { conversation: id, .. } if id == &other_conversation)
+        if matches!(&update, Update::SendResult { conversation: id, .. } if id.conversation == other_conversation)
         {
             late_reply_applied = true;
         }

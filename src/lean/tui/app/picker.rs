@@ -151,14 +151,26 @@ impl App {
                 id: item.id.clone(),
                 project: item.project.clone(),
             });
-        let picker = self.picker.as_mut().unwrap();
-        picker.current_conversation = current;
-        picker.set_conversations(items, &self.view);
-        if !picker.delete_target.as_ref().is_some_and(|target| {
-            self.conversation_deletions
-                .contains(&(target.project.clone(), target.id.clone()))
-        }) {
-            picker.status = None;
+        let delete_target = {
+            let picker = self.picker.as_mut().unwrap();
+            picker.current_conversation = current;
+            picker.set_conversations(items, &self.view);
+            picker.delete_target.clone()
+        };
+        let delete_pending = delete_target.as_ref().is_some_and(|target| {
+            let daemon = self
+                .projects
+                .iter()
+                .find(|project| project.path.to_string_lossy() == target.project)
+                .map(|project| attention::daemon_key(project.client.state_dir()))
+                .unwrap_or_else(|| self.daemon_key());
+            self.conversation_deletions.contains(&ConversationKey {
+                daemon,
+                conversation: target.id.clone(),
+            })
+        });
+        if !delete_pending {
+            self.picker.as_mut().unwrap().status = None;
         }
     }
 
@@ -199,7 +211,7 @@ impl App {
         };
         if self
             .deleted_conversations
-            .contains(&(std::path::PathBuf::from(&project), id.clone()))
+            .contains_key(&self.conversation_key(&id))
         {
             return None;
         }
@@ -225,7 +237,7 @@ impl App {
                 };
                 if self
                     .deleted_conversations
-                    .contains(&(project.path.clone(), id.to_owned()))
+                    .contains_key(&ConversationKey::new(project.client.state_dir(), id))
                 {
                     continue;
                 }
@@ -249,26 +261,30 @@ impl App {
     }
 
     fn append_saved_conversations(&self, items: &mut Vec<palette::ConversationItem>) {
-        for id in self.conversation_states.keys() {
-            if !items.iter().any(|item| &item.id == id) {
-                let mark = if id == &self.conversation {
-                    "(current) "
-                } else {
-                    ""
-                };
-                items.push(palette::ConversationItem {
-                    id: id.clone(),
-                    project: self
-                        .conversation_projects
-                        .get(id)
-                        .map(|path| path.to_string_lossy().into_owned())
-                        .or_else(|| {
-                            self.projects
-                                .get(self.active_project)
-                                .map(|project| project.path.to_string_lossy().into_owned())
+        let active = self.active_conversation_key();
+        for key in self.conversation_states.keys() {
+            let project = self
+                .conversation_projects
+                .get(key)
+                .map(|path| path.to_string_lossy().into_owned())
+                .or_else(|| {
+                    self.projects
+                        .iter()
+                        .find(|project| {
+                            attention::daemon_key(project.client.state_dir()) == key.daemon
                         })
-                        .unwrap_or_else(|| self.project.clone()),
-                    title: format!("{mark}{id} · saved state"),
+                        .map(|project| project.path.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| self.project.clone());
+            if !items
+                .iter()
+                .any(|item| item.id == key.conversation && item.project == project)
+            {
+                let mark = if *key == active { "(current) " } else { "" };
+                items.push(palette::ConversationItem {
+                    id: key.conversation.clone(),
+                    project,
+                    title: format!("{mark}{} · saved state", key.conversation),
                 });
             }
         }
@@ -314,7 +330,8 @@ impl App {
             (&details.key, details.content_tab(), query.finish())
         });
         format!(
-            "{}:{}:{}:{:?}:{:?}",
+            "{}:{}:{}:{}:{:?}:{:?}",
+            self.daemon_key().display(),
             self.conversation,
             self.generation,
             self.view.after,

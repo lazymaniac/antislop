@@ -84,7 +84,7 @@ fn a_second_confirm_must_not_post_a_second_answer() {
     // The daemon took the answer, but the dialog still waits to resolve, so
     // the row is still painted and still must not ask twice.
     app.apply_update(Update::ApprovalResult {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         request: "early".into(),
         operation_id: operation_id.clone(),
         result: Ok(()),
@@ -158,7 +158,7 @@ fn check_approval_choice_after_refusal(raise_while_sending: bool) {
     }
 
     app.apply_update(Update::ApprovalResult {
-        conversation: app.conversation.clone(),
+        conversation: app.active_conversation_key(),
         request: "early".into(),
         operation_id,
         result: Err("the daemon refused the answer".into()),

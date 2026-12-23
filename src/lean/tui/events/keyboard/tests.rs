@@ -174,7 +174,7 @@ fn enter_reaches_exactly_one_consumer() {
     );
     assert!(question.key(key_press(KeyCode::Enter)));
     assert!(
-        question.interview_forms[&question.conversation].sending,
+        question.interview_forms[&question.active_conversation_key()].sending,
         "a question head answered nothing"
     );
     assert!(
@@ -421,7 +421,7 @@ fn a_queued_head_holds_the_chat_keys_and_leaves_every_other_surface() {
 #[test]
 fn the_head_pages_its_own_body_and_leaves_the_transcript_alone() {
     let mut app = chat_app_with_a_queued_question();
-    let conversation = app.conversation.clone();
+    let conversation = app.active_conversation_key();
     assert_eq!(
         app.decision_queue().first().map(|head| head.id.clone()),
         Some(decision_queue::QueueId::Question(5)),
@@ -492,7 +492,7 @@ fn the_head_pages_its_own_body_and_leaves_the_transcript_alone() {
     let mut behind = chat_app_with_a_queued_approval();
     behind.view.apply(&interview_question_event(5));
     behind.sync_interview();
-    let conversation = behind.conversation.clone();
+    let conversation = behind.active_conversation_key();
     assert_eq!(
         behind
             .decision_queue()

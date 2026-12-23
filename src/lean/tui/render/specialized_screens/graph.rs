@@ -385,7 +385,7 @@ impl App {
             .selected_work_stage()
             .unwrap_or_else(|| unit.active_stage(&self.view).id.0.clone());
         self.inspector_area = area;
-        let preview_key = (self.conversation.clone(), selected.clone());
+        let preview_key = (self.active_conversation_key(), selected.clone());
         if self.inspector_preview_key != preview_key {
             self.inspector_preview_key = preview_key;
             self.inspector_preview_offset = 0;
@@ -617,6 +617,7 @@ impl App {
         body.extend(lines);
         frame.render_widget(Paragraph::new(body).style(theme.text()), content);
         if messages {
+            let conversation = self.active_conversation_key();
             let height = preview_height.min(available.saturating_sub(message_row));
             self.inspector_messages.draw(
                 frame,
@@ -627,7 +628,7 @@ impl App {
                     height as u16,
                 ),
                 &self.view,
-                &self.conversation,
+                &conversation,
                 &selected,
                 theme,
             );

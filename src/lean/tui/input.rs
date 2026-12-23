@@ -219,7 +219,8 @@ impl App {
     }
 
     fn remove_last_image_attachment(&mut self) {
-        if let Some(images) = self.image_drafts.get_mut(&self.conversation)
+        let active = self.active_conversation_key();
+        if let Some(images) = self.image_drafts.get_mut(&active)
             && let Some(path) = images.pop()
         {
             self.notice = Some(format!(
@@ -232,7 +233,7 @@ impl App {
     fn paste_clipboard_image(&mut self) {
         match super::clipboard::read_image() {
             Ok(bytes) => {
-                let directory = self.client.state_dir().join("clipboard-images");
+                let directory = self.daemon_key().join("clipboard-images");
                 let result = (|| -> crate::Result<std::path::PathBuf> {
                     crate::lean::daemon::private_directory(&directory)?;
                     let path = directory.join(format!("{}.png", crate::id()));

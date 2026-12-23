@@ -4,14 +4,12 @@ impl App {
     pub(in crate::lean::tui) fn sync_interview(&mut self) {
         if let Some((event, question)) = &self.view.interview_question {
             let autofocus = self.should_autofocus_question(*event);
-            let form = self
-                .interview_forms
-                .entry(self.conversation.clone())
-                .or_insert_with(|| {
-                    let mut form = interview::Form::new(*event, question.clone());
-                    form.visible = autofocus;
-                    form
-                });
+            let active = self.active_conversation_key();
+            let form = self.interview_forms.entry(active).or_insert_with(|| {
+                let mut form = interview::Form::new(*event, question.clone());
+                form.visible = autofocus;
+                form
+            });
             if form.event != *event {
                 *form = interview::Form::new(*event, question.clone());
                 form.visible = autofocus;
@@ -65,7 +63,8 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn send_interview_answer(&mut self, text: String) {
-        let Some(form) = self.interview_forms.get_mut(&self.conversation) else {
+        let conversation = self.active_conversation_key();
+        let Some(form) = self.interview_forms.get_mut(&conversation) else {
             return;
         };
         if form.sending || form.sent {
@@ -76,12 +75,11 @@ impl App {
         let question = form.event;
         let client = self.client.clone();
         let updates = self.updates.clone();
-        let conversation = self.conversation.clone();
         std::thread::spawn(move || {
             let result = client
                 .call(&Request::Conversation(
                     crate::lean::daemon::ConversationRequest::Send {
-                        conversation: conversation.clone(),
+                        conversation: conversation.conversation.clone(),
                         operation_id: Some(crate::id()),
                         text,
                         to: None,

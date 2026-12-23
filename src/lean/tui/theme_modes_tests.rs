@@ -479,7 +479,7 @@ fn native_cli_keeps_its_cells(theme: &Theme) {
         }],
     };
     app.native_views.insert(
-        format!("{}:orchestrator", app.conversation),
+        (app.active_conversation_key(), "orchestrator".into()),
         native_view::capture_fixture_view(screen, None),
     );
     let buffer = draw(&mut app, (120, 40));
@@ -735,7 +735,7 @@ fn compact_statuses() {
         assert!(!text(&buffer).contains("No tasks proposed"));
         application_cells(&buffer, &theme, "history loading");
         app.apply_update(Update::PlanHistory {
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             generation: app.generation,
             offset: 0,
             reply: Ok(page.clone()),

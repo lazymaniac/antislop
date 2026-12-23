@@ -26,7 +26,7 @@ impl App {
         else {
             unreachable!("update routed to wrong handler");
         };
-        let receipt_view = (conversation == self.conversation).then_some(&self.view);
+        let receipt_view = (conversation == self.active_conversation_key()).then_some(&self.view);
         let mut drafts = self.agent_drafts.borrow_mut();
         let composer = drafts.entry((conversation, recipient)).or_default();
         if composer.operation.as_ref() != Some(&operation) {
@@ -46,6 +46,7 @@ impl App {
                 question,
                 result,
             } => {
+                let active_key = self.active_conversation_key();
                 if let Some(form) = self
                     .interview_forms
                     .get_mut(&conversation)
@@ -56,8 +57,7 @@ impl App {
                         Ok(()) => {
                             form.sent = true;
                             form.error = None;
-                            if conversation == self.conversation
-                                && self.newest_prompt_arrival().is_none()
+                            if conversation == active_key && self.newest_prompt_arrival().is_none()
                             {
                                 self.prompt_focus = decision_queue::PromptFocus::Idle;
                             }
@@ -88,11 +88,12 @@ impl App {
         else {
             unreachable!("update routed to wrong handler");
         };
+        let active_key = self.active_conversation_key();
         let sent_navigation = self
             .send_navigation
             .remove(&(conversation.clone(), request_id));
         let navigate = result.is_ok()
-            && conversation == self.conversation
+            && conversation == active_key
             && sent_navigation == Some((self.generation, self.navigation_revision));
         let operation_key = self
             .send_operation_keys
@@ -111,20 +112,30 @@ impl App {
                     self.image_drafts.remove(&conversation);
                 }
             }
-            let clipboard_directory = self.client.state_dir().join("clipboard-images");
-            for path in sent_images
-                .iter()
-                .filter(|path| path.starts_with(&clipboard_directory))
-            {
+            let clipboard_directory =
+                attention::daemon_key(&conversation.daemon.join("clipboard-images"));
+            for path in sent_images.iter().filter(|path| {
+                path.parent()
+                    .is_some_and(|parent| attention::daemon_key(parent) == clipboard_directory)
+            }) {
                 if let Err(error) = std::fs::remove_file(path) {
+                    let origin = if conversation == active_key {
+                        String::new()
+                    } else {
+                        format!(
+                            " from session {} on {}",
+                            conversation.conversation,
+                            conversation.daemon.display()
+                        )
+                    };
                     self.notice = Some(format!(
-                        "Sent image is durable, but temporary clipboard file {} could not be removed: {error}",
+                        "Sent image{origin} is durable, but temporary clipboard file {} could not be removed: {error}",
                         path.display()
                     ));
                 }
             }
         }
-        if conversation == self.conversation && request_id == self.send_request_id {
+        if conversation == active_key && request_id == self.send_request_id {
             self.finish_active_send(sent_text, result);
         } else {
             self.finish_background_send(&conversation, request_id, sent_text, result);
@@ -162,7 +173,7 @@ impl App {
 
     fn finish_background_send(
         &mut self,
-        conversation: &str,
+        conversation: &ConversationKey,
         request_id: u64,
         sent_text: String,
         result: std::result::Result<(), String>,
@@ -197,7 +208,7 @@ impl App {
             unreachable!("update routed to wrong handler");
         };
         let succeeded = result.is_ok();
-        if conversation == self.conversation && request_id == self.comment_request_id {
+        if conversation == self.active_conversation_key() && request_id == self.comment_request_id {
             self.finish_active_comment(editor, result);
         } else {
             self.finish_background_comment(
@@ -209,7 +220,8 @@ impl App {
             );
         }
         if succeeded {
-            self.comment_operations.retain(|_, id| id != &operation_id);
+            self.comment_operations
+                .retain(|(owner, _, _), id| !(owner == &conversation && id == &operation_id));
         }
     }
 
@@ -243,7 +255,7 @@ impl App {
 
     fn finish_background_comment(
         &mut self,
-        conversation: &str,
+        conversation: &ConversationKey,
         plan: Option<&str>,
         request_id: u64,
         editor: Editor,
@@ -259,8 +271,10 @@ impl App {
         state.sending_comment = false;
         state.pending_comment = None;
         match result {
-            Ok(()) => clear_comment_failure(state, conversation, plan, &editor.target),
-            Err(_) => preserve_background_comment(state, conversation, plan, editor),
+            Ok(()) => {
+                clear_comment_failure(state, &conversation.conversation, plan, &editor.target)
+            }
+            Err(_) => preserve_background_comment(state, &conversation.conversation, plan, editor),
         }
     }
 
@@ -273,7 +287,7 @@ impl App {
         else {
             unreachable!("update routed to wrong handler");
         };
-        if conversation != self.conversation {
+        if conversation != self.active_conversation_key() {
             return;
         }
         match reply {

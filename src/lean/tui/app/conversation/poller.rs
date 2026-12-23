@@ -4,7 +4,7 @@ use std::collections::HashMap;
 pub(super) struct Poller {
     pub(super) client: Client,
     pub(super) updates: UpdateSender,
-    pub(super) conversation: String,
+    pub(super) conversation: ConversationKey,
     pub(super) generation: u64,
     pub(super) stop: Arc<AtomicBool>,
     pub(super) history_bound: Arc<AtomicU64>,
@@ -35,7 +35,7 @@ impl Poller {
     fn poll_once(&self, cursor: &mut HistoryCursor) -> bool {
         let result = self.client.call(&Request::History(
             crate::lean::daemon::HistoryRequest::Events {
-                conversation: self.conversation.clone(),
+                conversation: self.conversation.conversation.clone(),
                 after: cursor.after,
                 wait_ms: cursor.wait_ms,
             },
@@ -135,15 +135,16 @@ mod tests {
     fn replay_waits_for_unseen_completion_before_allowing_a_retry() {
         let mut app = App::test_app();
         let conversation = app.conversation.clone();
+        let conversation_key = app.active_conversation_key();
         let poller = |app: &mut App| Poller {
             client: app.client.clone(),
             updates: app.updates.clone(),
-            conversation: app.conversation.clone(),
+            conversation: app.active_conversation_key(),
             generation: app.generation,
             stop: app.stop_poller.clone(),
             history_bound: app
                 .history_bounds
-                .entry(app.conversation.clone())
+                .entry(app.active_conversation_key())
                 .or_default()
                 .clone(),
         };
@@ -166,14 +167,14 @@ mod tests {
             &mut cursor,
         );
         confirm(&mut app);
-        let operation_id = app.session_action_submissions[&conversation][&4][0]
+        let operation_id = app.session_action_submissions[&conversation_key][&4][0]
             .operation_id
             .clone();
         let refusal = SessionActionResult::Failed {
             details: "fixture daemon refused".into(),
         };
         app.apply_update(Update::SessionAction {
-            conversation: conversation.clone(),
+            conversation: conversation_key.clone(),
             completion: 4,
             operation_id: operation_id.clone(),
             action: SessionActionKind::CreatePr,
@@ -202,7 +203,7 @@ mod tests {
         app.open(conversation.clone());
         app.set_focus(Focus::Chat);
         app.apply_update(Update::Events {
-            conversation: conversation.clone(),
+            conversation: conversation_key.clone(),
             generation: initial.generation,
             events: vec![completion(99)],
             idle: true,
@@ -219,17 +220,20 @@ mod tests {
         );
         confirm(&mut app);
         assert_eq!(
-            app.session_action_submissions[&conversation][&4][0].operation_id, operation_id,
+            app.session_action_submissions[&conversation_key][&4][0].operation_id, operation_id,
             "reopening the conversation forgot the old poller's advertisement"
         );
         let unapplied_page = replay.event_update(
             json!({"events": [], "has_more": false, "latest_seq": 6}),
             &mut cursor,
         );
-        assert_eq!(app.history_bounds[&conversation].load(Ordering::SeqCst), 6);
+        assert_eq!(
+            app.history_bounds[&conversation_key].load(Ordering::SeqCst),
+            6
+        );
         confirm(&mut app);
         assert_eq!(
-            app.session_action_submissions[&conversation][&4][0].operation_id, operation_id,
+            app.session_action_submissions[&conversation_key][&4][0].operation_id, operation_id,
             "history advertised by the poller must guard confirmation before the page is applied"
         );
         app.apply_update(unapplied_page);
@@ -240,7 +244,7 @@ mod tests {
             &mut cursor,
         );
         confirm(&mut app);
-        let saved = &app.session_action_submissions[&conversation][&4][0];
+        let saved = &app.session_action_submissions[&conversation_key][&4][0];
         assert_eq!(
             saved.operation_id, operation_id,
             "historical card dispatched a retry"
@@ -257,7 +261,7 @@ mod tests {
             apply(&mut app, &replay, reply, &mut cursor);
             confirm(&mut app);
             assert_eq!(
-                app.session_action_submissions[&conversation][&4][0].operation_id,
+                app.session_action_submissions[&conversation_key][&4][0].operation_id,
                 operation_id
             );
             assert_eq!(cursor.wait_ms, 0);
@@ -278,7 +282,7 @@ mod tests {
         );
         confirm(&mut app);
         assert_eq!(
-            app.session_action_submissions[&conversation][&4][0].operation_id, operation_id,
+            app.session_action_submissions[&conversation_key][&4][0].operation_id, operation_id,
             "reopening the conversation forgot the advertised history"
         );
 
@@ -289,7 +293,7 @@ mod tests {
             &mut cursor,
         );
         confirm(&mut app);
-        assert!(!app.session_action_submissions[&conversation].contains_key(&7));
+        assert!(!app.session_action_submissions[&conversation_key].contains_key(&7));
 
         apply(
             &mut app,
@@ -299,11 +303,11 @@ mod tests {
         );
         confirm(&mut app);
         assert_eq!(
-            app.session_action_submissions[&conversation][&4][0].operation_id,
+            app.session_action_submissions[&conversation_key][&4][0].operation_id,
             operation_id
         );
         assert_eq!(
-            app.session_action_submissions[&conversation][&7][0].action,
+            app.session_action_submissions[&conversation_key][&7][0].action,
             SessionActionKind::CreatePr
         );
     }

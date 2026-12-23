@@ -465,13 +465,14 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
         "graph agent",
     );
     assert_eq!(app.navigation.background_focus, Focus::Chat);
+    let conversation_a_key = app.conversation_key(&conversation_a);
     if app
         .interview_forms
-        .get(&conversation_a)
+        .get(&conversation_a_key)
         .is_some_and(|form| form.visible && !form.sent)
     {
         assert!(
-            !app.interview_forms[&conversation_a]
+            !app.interview_forms[&conversation_a_key]
                 .question
                 .options
                 .is_empty(),
@@ -481,10 +482,10 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
         pump_until(
             &mut app,
             &updates,
-            |app| app.interview_forms[&conversation_a].sent,
+            |app| app.interview_forms[&conversation_a_key].sent,
             "interview answer acknowledgment",
         );
-        assert!(app.interview_forms[&conversation_a].sent);
+        assert!(app.interview_forms[&conversation_a_key].sent);
     }
     for _ in 0..3 {
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -657,10 +658,11 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     assert!(!app.navigation.presentation().native_input);
 
     let _ = fixture;
-    assert!(app.conversation_drafts.contains_key(&conversation_b));
+    let conversation_b_key = app.conversation_key(&conversation_b);
+    assert!(app.conversation_drafts.contains_key(&conversation_b_key));
     assert_eq!(
         app.conversation_drafts
-            .get(&conversation_b)
+            .get(&conversation_b_key)
             .map(String::as_str),
         Some("beta draft")
     );

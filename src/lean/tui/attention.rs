@@ -11,10 +11,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A conversation across daemons. `daemon` is its canonical state directory.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ConversationKey {
     pub daemon: PathBuf,
     pub conversation: String,
+}
+
+impl ConversationKey {
+    pub fn new(state: &Path, conversation: impl Into<String>) -> Self {
+        Self {
+            daemon: daemon_key(state),
+            conversation: conversation.into(),
+        }
+    }
 }
 
 /// What occurred, carrying the daemon's identity of this occurrence.

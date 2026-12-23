@@ -774,7 +774,10 @@ impl App {
             self.open_conversation_picker();
         } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
             self.picker = Some(Picker::new(Kind::Commands));
-        } else if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+        } else if let Some(form) = self
+            .interview_forms
+            .get_mut(&self.active_conversation_key())
+        {
             let event = form.event;
             if key.code == KeyCode::Enter && key.kind != event::KeyEventKind::Press {
                 return Some(true);
@@ -787,7 +790,7 @@ impl App {
             let selected = form.selected;
             self.raised_options.insert(
                 (
-                    self.conversation.clone(),
+                    self.active_conversation_key(),
                     decision_queue::QueueId::Question(event),
                 ),
                 selected,
@@ -1045,7 +1048,7 @@ mod recovery_tests {
         );
         app.route_unblock(key(KeyCode::Down));
         app.route_unblock(key(KeyCode::Enter));
-        let conversation = app.conversation.clone();
+        let conversation = app.active_conversation_key();
         let generation = app.generation;
         let Update::RecoveryConsent { result, .. } = updates
             .recv_timeout(std::time::Duration::from_secs(5))
