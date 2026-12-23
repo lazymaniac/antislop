@@ -812,9 +812,7 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
     app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
     // Frontend launched in A: Ctrl+O spawns in A.
     app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
-    let update_a = receiver
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .unwrap();
+    let update_a = recv_candidates(&receiver);
     if let Update::ModelCandidates {
         project, workspace, ..
     } = &update_a
@@ -835,9 +833,7 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
     // B's Ctrl+O must spawn B's wrapper, not A's, despite the frontend's
     // original launch directory.
     app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
-    let update_b = receiver
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .unwrap();
+    let update_b = recv_candidates(&receiver);
     if let Update::ModelCandidates {
         project, workspace, ..
     } = &update_b
@@ -1012,22 +1008,34 @@ fn write_args_gated_wrapper(project: &std::path::Path) {
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// The next discovery reply. Pollers started by a project switch share the
+/// channel, so the first queued update need not be the listing.
+fn recv_candidates(receiver: &crate::lean::tui::update_queue::UpdateReceiver) -> Update {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let update = receiver.recv_timeout(left).expect("discovery reply");
+        if matches!(update, Update::ModelCandidates { .. }) {
+            return update;
+        }
+    }
+}
+
 fn wait_for_pid_file(path: &std::path::Path, label: &str) -> i32 {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !path.exists() {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(path)
+            && let Ok(pid) = text.trim().parse::<i32>()
+            && pid > 0
+        {
+            return pid;
+        }
         assert!(
             std::time::Instant::now() < deadline,
-            "{label} pid file never appeared"
+            "{label} pid file never appeared with a positive pid"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    let pid: i32 = std::fs::read_to_string(path)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    assert!(pid > 0, "{label} pid is not positive");
-    pid
 }
 
 fn wait_until_dead(pid: i32, label: &str) {
@@ -1132,7 +1140,7 @@ fn discovery_repeated_open_coalesces_one_slow_launch() {
             .inflight
     );
     std::fs::write(project.path().join("release"), "").unwrap();
-    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let update = recv_candidates(&receiver);
     app.apply_update(update);
     let editor = app.config_editor.as_ref().unwrap();
     assert_eq!(
@@ -1168,8 +1176,23 @@ fn discovery_superseded_args_retires_slow_child_and_descendant() {
     set_args_via_app(&mut app, r#"["--changed"]"#);
     app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     wait_for_counter(project.path(), 2);
-    let second_child = wait_for_pid_file(&project.path().join("child.pid"), "second child");
-    assert_ne!(second_child, first_child);
+    // The wrapper counts before it records its pid: wait for the new one.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let second_child = loop {
+        let pid = std::fs::read_to_string(project.path().join("child.pid"))
+            .unwrap()
+            .trim()
+            .parse::<i32>();
+        match pid {
+            Ok(pid) if pid != first_child => break pid,
+            _ => {}
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "second child pid never appeared"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
     assert_eq!(
         app.discovery_runs.len(),
         1,
@@ -1182,7 +1205,7 @@ fn discovery_superseded_args_retires_slow_child_and_descendant() {
         "replacement child must stay live"
     );
     std::fs::write(project.path().join("release"), "").unwrap();
-    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let update = recv_candidates(&receiver);
     app.apply_update(update);
     let editor = app.config_editor.as_ref().unwrap();
     assert_eq!(
@@ -1227,7 +1250,7 @@ fn discovery_invalid_edit_retires_slow_run_and_valid_return_refetches() {
     wait_for_counter(project.path(), 2);
     assert_eq!(app.discovery_runs.len(), 1);
     std::fs::write(project.path().join("release"), "").unwrap();
-    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let update = recv_candidates(&receiver);
     app.apply_update(update);
     assert_eq!(
         app.config_editor
@@ -1290,7 +1313,7 @@ fn discovery_project_switch_preserves_slow_run_for_other_owner() {
     std::fs::write(project_a.path().join("release"), "").unwrap();
     std::fs::write(project_b.path().join("release"), "").unwrap();
     for _ in 0..2 {
-        let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+        let update = recv_candidates(&receiver);
         app.apply_update(update);
     }
     let state_a_key = state_a.path().to_string_lossy().into_owned();
@@ -1336,7 +1359,7 @@ fn discovery_cache_hit_does_not_relaunch_at_app_level() {
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
     let (mut app, receiver) = discovery_app_for(project.path(), state.path());
     app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
-    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let update = recv_candidates(&receiver);
     app.apply_update(update);
     assert_eq!(counter_count(project.path()), 1);
     app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -1358,7 +1381,7 @@ fn discovery_cache_hit_does_not_relaunch_at_app_level() {
     app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     set_args_via_app(&mut app, r#"["--other"]"#);
     app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let update = recv_candidates(&receiver);
     app.apply_update(update);
     assert_eq!(
         counter_count(project.path()),
@@ -1411,7 +1434,7 @@ fn discovery_binary_drift_retires_slow_child_at_app_level() {
         editor.selected = index;
     }
     app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let update = recv_candidates(&receiver);
     app.apply_update(update);
     assert_eq!(
         app.config_editor

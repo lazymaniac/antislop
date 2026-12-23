@@ -1216,6 +1216,42 @@ fn discovery_cancellation_kills_child_and_delivers_nothing() {
 }
 
 #[test]
+fn discovery_completed_run_reaps_stragglers_and_forgets_the_child_pid() {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    const SLEEP: &str = "30.246";
+    // The straggler holds no pipe, so only an explicit completion sweep
+    // reaches it before the pid is forgotten.
+    let script = discovery_script(
+        dir.path(),
+        "straggler",
+        &format!("sleep {SLEEP} >/dev/null 2>&1 &\nprintf 'done-model\\n'"),
+    );
+    let control = Arc::new(crate::config::DiscoveryControl::new());
+    let run = crate::config::DiscoveryRun::start(
+        control.clone(),
+        ProviderKind::Agy,
+        script,
+        vec![],
+        discovery_timeout(),
+        None,
+        |_listing| {},
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !run.is_finished() {
+        assert!(Instant::now() < deadline, "discovery never finished");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // A later cancel or drop must not signal a pid the system may reuse.
+    assert!(!control.owns_child());
+    while crate::lean::process_tree::listing_contains(&format!("sleep {SLEEP}")) {
+        assert!(Instant::now() < deadline, "straggler survived completion");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
 fn discovery_marker_is_scoped_to_the_owning_project() {
     let dir = tempfile::tempdir().unwrap();
     let tag = dir.path().join("tagged");

@@ -1014,7 +1014,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   2. Selecting a model writes it cleanly into the `model` field.
   3. Discovery failures display the raw error/hint visibly inside the picker while still allowing manual typing of a model name.
 
-### `UI-CF-005`: Compact Configuration, Model Picker & F1 Help
+### Additional case `UI-CF-005`: Compact Configuration, Model Picker & F1 Help
 - **Component / Surface:** Configuration Editor compact pager (`39×12`, `12×5`) and context help
 - **Priority:** P1
 - **Configurations:** `39×12`, `12×5`; `NO_COLOR=1`, `ANTISLOP_ASCII=1` (chrome only, user Unicode intact).

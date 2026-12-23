@@ -98,6 +98,22 @@ impl DiscoveryControl {
         *self.child.lock().unwrap_or_else(|e| e.into_inner()) = Some((pid, marker.to_owned()));
     }
 
+    /// End ownership once the child is reaped: sweep any straggler now and
+    /// forget the pid, so a later cancel or drop cannot signal an unrelated
+    /// process that the system gave the same number.
+    fn release(&self) {
+        self.kill_owned();
+        *self.child.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn owns_child(&self) -> bool {
+        self.child
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
     fn kill_owned(&self) {
         if let Some((pid, marker)) = self.child.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             process_tree::kill_tree(pid, &marker);
@@ -296,6 +312,7 @@ fn discover_models_with_control(
         process_tree::kill_tree(pid, &marker);
         let _ = child.kill();
         let _ = child.wait();
+        control.release();
         return fallback("Discovery cancelled before the provider CLI started.".into());
     }
     // Drain both pipes concurrently from the start: waiting first would
@@ -304,6 +321,7 @@ fn discover_models_with_control(
         process_tree::kill_tree(pid, &marker);
         let _ = child.kill();
         let _ = child.wait();
+        control.release();
         return fallback(format!("{}: missing piped output", command.display()));
     };
     let stdout_provider = *provider;
@@ -316,6 +334,7 @@ fn discover_models_with_control(
     reap_readers(&mut child, pid, &marker, &stdout_reader, &stderr_reader);
     let stdout = stdout_reader.join().unwrap_or_default();
     let stderr = stderr_reader.join().unwrap_or_default();
+    control.release();
     match waited {
         Ok(Wait::Exited(status)) if status.success() => {
             if stdout.models.is_empty() {

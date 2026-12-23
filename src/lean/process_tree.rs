@@ -52,8 +52,6 @@ pub(crate) fn marker(state: &Path) -> String {
     format!("{}#{}-{n}", state.display(), std::process::id())
 }
 
-/// Kills `root`'s descendants and every process tagged with `marker`;
-/// `root` itself is left to its owner.
 /// Kills `root` itself, its descendants, and every process tagged with
 /// `marker`, including the process group `root` leads. Discovery owns its
 /// child end to end, so unlike `kill_descendants` this reaps the root too.
@@ -76,6 +74,8 @@ pub(crate) fn kill_tree(root: i32, marker: &str) {
     kill(&[root]);
 }
 
+/// Kills `root`'s descendants and every process tagged with `marker`;
+/// `root` itself is left to its owner.
 pub(crate) fn kill_descendants(root: Option<i32>, marker: &str) {
     let table = processes();
     let mut doomed = root.map_or_else(Vec::new, |pid| descendants(&table, pid));
