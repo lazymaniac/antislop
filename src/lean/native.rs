@@ -42,6 +42,7 @@ pub(crate) const SCREEN_LINES: usize = 12;
 pub(crate) const APPROVAL_LINES: usize = 40;
 /// How far up the screen the last tool line is looked for.
 const DOING_LINES: usize = 40;
+const LOOKUP_INTERVAL: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub struct Registry {

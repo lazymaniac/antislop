@@ -141,6 +141,7 @@ fn prepare_dispatch(
         return Ok(Prepared::Replay);
     }
     require_open_turn(&mut state, name, turn)?;
+    state.used_tools = true;
     // A correctly scoped result is progress. Semantic validation can still
     // reject its contents without using the protocol correction deadline.
     if is_terminal(name) {

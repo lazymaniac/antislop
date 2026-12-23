@@ -1,6 +1,6 @@
 use super::*;
 use crate::{invalid, require};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Deterministic launch failures use the existing non-retry startup path.
 pub(crate) const CONFIGURATION_ERROR: &str = "[pi_configuration]";
@@ -120,20 +120,11 @@ pub(super) fn prepare(
 }
 
 /// Select and validate the durable session independently of process arguments.
-fn session_path(
-    sessions: &std::path::Path,
-    launch_id: &str,
-    resume: Option<&str>,
-) -> Result<String> {
+fn session_path(sessions: &Path, launch_id: &str, resume: Option<&str>) -> Result<String> {
     let session = match resume {
         Some(path) => {
-            let path = PathBuf::from(path);
-            require(
-                path.is_absolute(),
-                "Pi resume requires an absolute JSONL session path",
-            )?;
-            validate_resume(&path)?;
-            path
+            check_resume(path)?;
+            PathBuf::from(path)
         }
         None => sessions.join(format!("{launch_id}.jsonl")),
     };
@@ -141,6 +132,15 @@ fn session_path(
         .to_str()
         .ok_or_else(|| invalid("Pi session path is not UTF-8"))?
         .to_owned())
+}
+
+pub(crate) fn check_resume(path: &str) -> Result<()> {
+    let path = Path::new(path);
+    require(
+        path.is_absolute(),
+        "Pi resume requires an absolute JSONL session path",
+    )?;
+    validate_resume(path)
 }
 
 /// `unsloth start pi` splits a hub repo:variant before resolving the backend

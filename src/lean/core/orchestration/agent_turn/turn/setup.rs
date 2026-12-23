@@ -1,4 +1,6 @@
 use super::*;
+use crate::config::ProviderKind;
+use crate::lean::launch::providers::pi;
 
 pub(super) fn wait_until_resumed(
     core: &Core,
@@ -23,8 +25,13 @@ pub(super) fn begin<'a>(core: &Core, setup: TurnSetup<'a>) -> Result<TurnState<'
         .expect("session lifecycle mutex");
     core.require_accepting()?;
     let start = TurnStart::new(core, setup)?;
-    let (inbox, history_mail) =
-        pending_inbox(core, start.conversation, &start.role, start.upto_message)?;
+    let (inbox, history_mail) = pending_inbox(
+        core,
+        start.conversation,
+        &start.role,
+        start.upto_message,
+        start.recovery_origin.as_deref(),
+    )?;
     let comments = pending_comments(core, start.conversation, &start.role, start.upto_message)?;
     let turn = core.store.start_turn_inner(
         start.conversation,
@@ -58,6 +65,7 @@ struct TurnStart<'a> {
 
     upto_message: u64,
     provider: String,
+    decision: Option<rounds::ResumeDecision>,
     resume: Option<String>,
     recovery_origin: Option<String>,
     assignment: Option<store::WorkflowAssignment>,
@@ -67,7 +75,7 @@ impl<'a> TurnStart<'a> {
     fn new(core: &Core, setup: TurnSetup<'a>) -> Result<Self> {
         let parts = SetupParts::from_setup(setup);
         let provider = profile_provider(&parts.profile);
-        let resume = resume_session(core, &parts, &provider)?;
+        let (resume, decision) = resume_session(core, &parts, &provider)?;
         Ok(Self {
             session_policy: parts.session_policy,
             conversation: parts.conversation,
@@ -79,6 +87,7 @@ impl<'a> TurnStart<'a> {
 
             upto_message: parts.upto_message,
             provider,
+            decision,
             resume,
             recovery_origin: parts.recovery_origin,
             assignment: parts.assignment,
@@ -102,6 +111,7 @@ impl<'a> TurnStart<'a> {
 
             provider: self.provider,
             resume: self.resume,
+            decision: self.decision,
             inbox,
             history_mail,
             comments,
@@ -115,8 +125,13 @@ fn pending_inbox(
     conversation: &str,
     role: &str,
     upto_message: u64,
+    origin: Option<&str>,
 ) -> Result<(Vec<store::Mail>, std::collections::HashSet<u64>)> {
-    let inbox = core.store.pending_mail(conversation, role)?;
+    let mut inbox = core.store.pending_mail(conversation, role)?;
+    if let Some(origin) = origin {
+        inbox.extend(core.store.unfinished_mail(conversation, role, origin)?);
+        inbox.sort_by_key(|mail| mail.id);
+    }
     if role != ORCHESTRATOR {
         return Ok((inbox, Default::default()));
     }
@@ -225,14 +240,48 @@ fn profile_provider(profile: &Result<ResolvedProfile>) -> String {
         .to_string()
 }
 
-fn resume_session(core: &Core, setup: &SetupParts<'_>, provider: &str) -> Result<Option<String>> {
-    core.session_for_turn(
-        setup.conversation,
-        &setup.role,
-        provider,
-        &setup.session_policy,
-        setup.profile.as_ref().ok(),
-        &setup.cwd,
-        &setup.add_dirs,
-    )
+fn resume_session(
+    core: &Core,
+    setup: &SetupParts<'_>,
+    provider: &str,
+) -> Result<(Option<String>, Option<rounds::ResumeDecision>)> {
+    let mut decision = None;
+    let mut resume = match &setup.recovery_origin {
+        Some(origin) => {
+            let selected = core.interrupted_session(
+                origin,
+                &rounds::RecoveryScope {
+                    conversation: setup.conversation,
+                    role: &setup.role,
+                    provider,
+                    plan_id: setup.plan_id.as_deref(),
+                    policy: &setup.session_policy,
+                    assignment: setup.assignment.as_ref(),
+                    profile: setup.profile.as_ref().ok(),
+                    cwd: &setup.cwd,
+                    add_dirs: &setup.add_dirs,
+                },
+            )?;
+            let session = selected.session().map(str::to_owned);
+            decision = Some(selected);
+            session
+        }
+        None => core.session_for_turn(
+            setup.conversation,
+            &setup.role,
+            provider,
+            &setup.session_policy,
+            setup.profile.as_ref().ok(),
+            &setup.cwd,
+            &setup.add_dirs,
+        )?,
+    };
+    if provider == agent::name(ProviderKind::Pi)
+        && let Some(path) = &resume
+        && let Err(error) = pi::check_resume(path)
+    {
+        decision = Some(rounds::ResumeDecision::fresh(error.to_string()));
+        resume = None;
+    }
+    Ok((resume, decision))
 }

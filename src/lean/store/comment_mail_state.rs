@@ -359,20 +359,41 @@ impl Store {
             "SELECT id,sender,recipient,kind,text,created_ms FROM mail
              WHERE conversation_id=?1 AND recipient=?2 AND delivered_turn IS NULL ORDER BY id",
         )?;
-        let rows = statement.query_map(params![conversation, role], |row| {
-            Ok(Mail {
-                id: row.get::<_, i64>(0)? as u64,
-                sender: row.get(1)?,
-                recipient: row.get(2)?,
-                kind: row.get(3)?,
-                text: self.content.sql_text(row, 4)?,
-                created_ms: row.get(5)?,
-                delivered_turn: None,
-                delivered_ms: None,
-                state: "queued".into(),
-            })
+        let rows = statement.query_map(params![conversation, role], |row| self.queued_mail(row))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Mail handed to the interrupted turn `origin` that no result confirmed.
+    pub(in crate::lean) fn unfinished_mail(
+        &self,
+        conversation: &str,
+        role: &str,
+        origin: &str,
+    ) -> Result<Vec<Mail>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT id,sender,recipient,kind,text,created_ms FROM mail
+             WHERE conversation_id=?1 AND recipient=?2 AND delivered_turn=?3
+               AND EXISTS(SELECT 1 FROM turns WHERE id=?3 AND status<>'done') ORDER BY id",
+        )?;
+        let rows = statement.query_map(params![conversation, role, origin], |row| {
+            self.queued_mail(row)
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    fn queued_mail(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<Mail> {
+        Ok(Mail {
+            id: row.get::<_, i64>(0)? as u64,
+            sender: row.get(1)?,
+            recipient: row.get(2)?,
+            kind: row.get(3)?,
+            text: self.content.sql_text(row, 4)?,
+            created_ms: row.get(5)?,
+            delivered_turn: None,
+            delivered_ms: None,
+            state: "queued".into(),
+        })
     }
 
     pub fn pending_mail_conversations(&self) -> Result<Vec<String>> {

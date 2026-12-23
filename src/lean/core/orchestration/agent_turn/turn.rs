@@ -17,6 +17,8 @@ pub(super) struct TurnState<'a> {
 
     pub(super) provider: String,
     pub(super) resume: Option<String>,
+    /// Set for recovery launches and whenever an earlier session was dropped.
+    pub(super) decision: Option<rounds::ResumeDecision>,
     pub(super) inbox: Vec<store::Mail>,
     pub(super) history_mail: std::collections::HashSet<u64>,
     pub(super) comments: Vec<u64>,
@@ -72,7 +74,7 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(
+        prompt: impl FnMut(
             crate::lean::prompt_context::SessionContext,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
         ) -> String,

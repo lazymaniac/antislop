@@ -257,7 +257,7 @@ impl Core {
             Some(assignment),
             |_first, request, inputs| {
                 let audit_request = if request.is_empty() {
-                    sources
+                    sources.clone()
                 } else {
                     format!(
                         prompts::template!(AUDIT_NEW_MESSAGES),

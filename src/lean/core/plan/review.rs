@@ -18,11 +18,7 @@ impl Core {
         project: &Path,
         cancel: &AtomicBool,
         assignment: Option<store::WorkflowAssignment>,
-        prompt: impl FnOnce(
-            bool,
-            &str,
-            &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> String,
+        prompt: impl FnMut(bool, &str, &mut crate::lean::agent_tools::turn_inputs::TurnInputs) -> String,
     ) -> Result<std::result::Result<Verdict, String>> {
         self.review_with_report_assignment(
             conversation,
@@ -45,7 +41,7 @@ impl Core {
         project: &Path,
         cancel: &AtomicBool,
         assignment: Option<store::WorkflowAssignment>,
-        prompt: impl FnOnce(
+        mut prompt: impl FnMut(
             bool,
             &str,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
@@ -75,7 +71,7 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(
+        prompt: impl FnMut(
             crate::lean::prompt_context::SessionContext,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
         ) -> String,

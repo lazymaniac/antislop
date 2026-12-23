@@ -6,12 +6,13 @@ pub(super) fn prepare_prompt(
     core: &Core,
     state: &TurnState<'_>,
     spec: &agent::Spec,
-    prompt: impl FnOnce(
+    prompt: impl FnMut(
         crate::lean::prompt_context::SessionContext,
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
     ) -> String,
     inputs: &mut TurnInputs,
 ) -> Result<String> {
+    let mut prompt = prompt;
     use crate::lean::prompt_context::{PromptContext, SessionContext, SessionStart};
     // A resumed session that predates this daemon start gets the one-line
     // restart notice in its Assignment instead of a full re-paste.
@@ -38,6 +39,15 @@ pub(super) fn prepare_prompt(
     }
     if task_role(&state.role).is_some() && core.config_snapshot().policy.single_agent {
         context.section(prompts::EXECUTION_MODE_LABEL, prompts::SINGLE_AGENT_POLICY);
+    }
+    if let Some(decision) = &state.decision {
+        context.section(
+            prompts::RECOVERY_LABEL,
+            match decision {
+                rounds::ResumeDecision::Reuse { .. } => prompts::RESUMED_RECOVERY,
+                rounds::ResumeDecision::Fresh { .. } => prompts::FRESH_RECOVERY,
+            },
+        );
     }
     context.section(prompts::INBOX_LABEL, inbox_text(state));
     let mut assignment = prompt(session, inputs);
@@ -398,6 +408,7 @@ mod tests {
                             add_dirs: vec![],
                             provider: "fixture".into(),
                             resume: (start != SessionStart::Initial).then_some(session),
+                            decision: None,
                             inbox: vec![],
                             history_mail: Default::default(),
                             comments: vec![],
@@ -597,6 +608,7 @@ mod tests {
                     add_dirs: vec![],
                     provider: "fixture".into(),
                     resume: (start != SessionStart::Initial).then(|| format!("{role}-{start:?}")),
+                    decision: None,
                     inbox: vec![],
                     history_mail: Default::default(),
                     comments: vec![],
@@ -736,6 +748,7 @@ mod tests {
                 add_dirs: vec![],
                 provider: "fixture".into(),
                 resume: None,
+                decision: None,
                 inbox: vec![],
                 history_mail: Default::default(),
                 comments: vec![],
@@ -800,6 +813,7 @@ mod tests {
             add_dirs: vec![],
             provider: "fixture".into(),
             resume: Some("old-session".into()),
+            decision: None,
             inbox: vec![],
             history_mail: Default::default(),
             comments: vec![],

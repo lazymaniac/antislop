@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::ProviderKind;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 
 struct PreparedAgent {
@@ -11,22 +12,23 @@ pub(super) fn execute(
     core: &Core,
     state: TurnState<'_>,
     cancel: &AtomicBool,
-    prompt: impl FnOnce(
+    prompt: impl FnMut(
         crate::lean::prompt_context::SessionContext,
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
     ) -> String,
     events: &TurnEvents<'_>,
 ) -> Result<agent::Outcome> {
+    let mut state = state;
     let profile = state.profile.as_ref().map_err(clone_error)?.clone();
-    execute_profile(core, &state, profile, cancel, prompt, events)
+    execute_profile(core, &mut state, profile, cancel, prompt, events)
 }
 
 fn execute_profile(
     core: &Core,
-    state: &TurnState<'_>,
+    state: &mut TurnState<'_>,
     profile: ResolvedProfile,
     cancel: &AtomicBool,
-    prompt: impl FnOnce(
+    mut prompt: impl FnMut(
         crate::lean::prompt_context::SessionContext,
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
     ) -> String,
@@ -35,18 +37,87 @@ fn execute_profile(
     let _execution = enter_execution(core, state, cancel)?;
     check_task_inputs(core, &state.role)?;
     check_retained_inputs(core, state)?;
+    if let Some(rounds::ResumeDecision::Fresh { reason }) = &state.decision {
+        announce_fresh_session(events, &state.role, reason);
+        core.native.retire_role(state.conversation, &state.role)?;
+    }
     let mut prepared = prepare_agent(core, state, profile)?;
     announce_execution_started(state, events)?;
-    let mut inputs = TurnInputs::default();
-    let text = prompt::prepare_prompt(core, state, &prepared.spec, prompt, &mut inputs)?;
-    events.prompt_bytes.set(Some(text.len()));
-    check_task_inputs(core, &state.role)?;
-    events.announce("agent", json!({"type":"prompt", "text": text}));
-    let inputs = Arc::new(std::sync::Mutex::new(inputs));
-    let handler = tool_handler(core, state, inputs.clone());
-    let outcome = run_cli(core, state, &mut prepared, &text, &handler, cancel, events);
-    *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
-    outcome
+    loop {
+        let mut inputs = TurnInputs::default();
+        let text = prompt::prepare_prompt(core, state, &prepared.spec, &mut prompt, &mut inputs)?;
+        events.prompt_bytes.set(Some(text.len()));
+        check_task_inputs(core, &state.role)?;
+        events.announce("agent", json!({"type":"prompt", "text": text}));
+        let inputs = Arc::new(std::sync::Mutex::new(inputs));
+        let handler = tool_handler(core, state, inputs.clone());
+        let outcome = run_cli(core, state, &mut prepared, &text, &handler, cancel, events);
+        *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
+        let Some(reason) = rejected_resume(state, &prepared, &outcome, cancel) else {
+            return outcome;
+        };
+        recover_fresh(core, state, &mut prepared, reason, events)?;
+    }
+}
+
+/// The diagnostic of a resume the provider refused before the agent used any
+/// tool, so the turn can run again without the session.
+fn rejected_resume(
+    state: &TurnState<'_>,
+    prepared: &PreparedAgent,
+    outcome: &Result<agent::Outcome>,
+    cancel: &AtomicBool,
+) -> Option<String> {
+    let error = outcome.as_ref().err()?;
+    (is_rejected_session(error, state.resume.as_deref())
+        && !prepared.native.used_tools()
+        && !cancel.load(Ordering::SeqCst))
+    .then(|| agent::persisted_error(&error.to_string()))
+}
+
+fn recover_fresh(
+    core: &Core,
+    state: &mut TurnState<'_>,
+    prepared: &mut PreparedAgent,
+    reason: String,
+    events: &TurnEvents<'_>,
+) -> Result<()> {
+    announce_fresh_session(events, &state.role, &reason);
+    core.native.retire_role(state.conversation, &state.role)?;
+    state.resume = None;
+    state.decision = Some(rounds::ResumeDecision::fresh(reason));
+    prepared.spec.resume = None;
+    prepared.native = core.native.prepare_scoped(
+        core,
+        state.conversation,
+        &state.role,
+        &prepared.spec,
+        &prepared.scope,
+    )?;
+    rebind_identity(core, state, prepared)
+}
+
+fn announce_fresh_session(events: &TurnEvents<'_>, role: &str, reason: &str) {
+    let reason = agent::persisted_error(reason);
+    events.announce(
+        "notice",
+        json!({"text":format!("Starting a new {role} session with the retained context: {reason}")}),
+    );
+}
+
+/// Pi binds its path only once the process took the prompt.
+fn rebind_identity(core: &Core, state: &TurnState<'_>, prepared: &PreparedAgent) -> Result<()> {
+    if prepared.spec.provider == ProviderKind::Pi {
+        return Ok(());
+    }
+    let identity = prepared.native.identity();
+    if identity.is_some() && identity != state.resume {
+        core.store.unbind_session(&state.turn.id)?;
+    }
+    if let Some(identity) = identity {
+        core.store.set_session(&state.turn.id, &identity)?;
+    }
+    Ok(())
 }
 
 fn enter_execution(
@@ -388,12 +459,11 @@ fn run_cli(
         let result = prepared
             .native
             .run(&core.native, &state.turn.id, text, cancel);
-        if let Err(error) = &result
-            && crate::lean::ORCHESTRATION_ROLES.contains(&state.role.as_str())
-        {
+        if let Err(error) = &result {
             if is_rejected_session(error, state.resume.as_deref()) {
                 core.store
                     .retire_session(&state.turn.id, &agent::persisted_error(&error.to_string()))?;
+                return result;
             } else if (prepared.spec.provider != crate::config::ProviderKind::Pi
                 || !prepared.native.failed_before_start())
                 && let Some(identity) = prepared.native.identity()
@@ -424,6 +494,7 @@ fn run_cli(
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         restart_native(core, state, prepared, handler)?;
+        rebind_identity(core, state, prepared)?;
     }
 }
 
@@ -432,6 +503,17 @@ fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool {
         return false;
     }
     let diagnostic = error.to_string().to_ascii_lowercase();
+    if [
+        "[login_required]",
+        "[provider_limit]",
+        "[unexpected_dialog]",
+        "[cancelled]",
+    ]
+    .iter()
+    .any(|marker| diagnostic.contains(marker))
+    {
+        return false;
+    }
     (diagnostic.contains("session ") && diagnostic.contains(" was not found"))
         || [
             "session not found",
@@ -441,6 +523,9 @@ fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool {
             "session has expired",
             "cannot resume session",
             "unable to resume thread",
+            "no conversation found",
+            "no saved session found",
+            "invalid session identifier",
         ]
         .iter()
         .any(|marker| diagnostic.contains(marker))

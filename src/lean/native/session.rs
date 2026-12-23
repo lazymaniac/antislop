@@ -1,4 +1,6 @@
 use super::*;
+use crate::config::ProviderKind;
+use std::cell::Cell;
 impl Session {
     pub(super) fn start(
         core: &Core,
@@ -378,7 +380,7 @@ impl Session {
         cancel: &AtomicBool,
     ) -> Result<agent::Outcome> {
         let recorded = self.submit_turn(turn, prompt, cancel)?;
-        let finish = self.wait_for_result(turn, cancel, recorded)?;
+        let finish = self.wait_for_result(registry, turn, cancel, recorded)?;
         if self.pi.is_some() {
             *self.finished_pi_turn.lock().map_err(invalid)? = Some(turn.to_owned());
         }
@@ -454,17 +456,20 @@ impl Session {
 
     fn wait_for_result(
         &self,
+        registry: &Registry,
         turn: &str,
         cancel: &AtomicBool,
         recorded: bool,
     ) -> Result<mcp::Finish> {
         let readiness = Mutex::new(readiness::Tracker::default());
-        let activity = std::cell::Cell::new(0);
+        let activity = Cell::new(0);
+        let lookup = Cell::new(None);
         let result = self
             .gateway
             .wait(turn, cancel, || {
                 if recorded {
                     self.record_pi_activity(turn, &activity)?;
+                    self.bind_identity(registry, turn, &lookup)?;
                 }
                 self.check_alive()?;
                 self.serve_approval(cancel)
@@ -490,7 +495,42 @@ impl Session {
         result
     }
 
-    fn record_pi_activity(&self, turn: &str, seen: &std::cell::Cell<u64>) -> Result<()> {
+    /// Persists the identifier as soon as the CLI shows it, so an
+    /// interrupted turn keeps it. OpenCode is asked only after a tool call
+    /// proves that its own session exists.
+    fn bind_identity(
+        &self,
+        registry: &Registry,
+        turn: &str,
+        lookup: &Cell<Option<Instant>>,
+    ) -> Result<()> {
+        if self.identity().is_some() {
+            return Ok(());
+        }
+        if self.gateway.session().is_none() {
+            let due = lookup
+                .get()
+                .is_none_or(|at: Instant| at.elapsed() >= LOOKUP_INTERVAL);
+            if self.spec.provider != ProviderKind::Opencode || !self.gateway.used_tools() || !due {
+                return Ok(());
+            }
+            lookup.set(Some(Instant::now()));
+        }
+        self.learn_identity(registry);
+        if let Some(identity) = self.identity()
+            && let Some(core) = self.core.upgrade()
+        {
+            core.store.set_session(turn, &identity)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the agent called a tool in the latest turn.
+    pub(crate) fn used_tools(&self) -> bool {
+        self.gateway.used_tools()
+    }
+
+    fn record_pi_activity(&self, turn: &str, seen: &Cell<u64>) -> Result<()> {
         let (Some(pi), Some(core)) = (&self.pi, self.core.upgrade()) else {
             return Ok(());
         };

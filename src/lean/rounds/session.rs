@@ -1,4 +1,14 @@
 use super::*;
+use crate::config::ProviderKind;
+use crate::lean::launch::providers::pi;
+
+struct OriginTurn {
+    conversation: String,
+    role: String,
+    provider: String,
+    plan: Option<String>,
+    session: Option<String>,
+}
 
 impl Core {
     #[allow(clippy::too_many_arguments)]
@@ -94,6 +104,188 @@ impl Core {
             && profile.is_some_and(|profile| profile.profile == context.profile)
             && context.cwd == cwd
             && context.add_dirs == add_dirs)
+    }
+
+    /// Whether the exact session of the interrupted turn `origin` can carry
+    /// this launch, and if not, why.
+    pub(in crate::lean) fn interrupted_session(
+        &self,
+        origin: &str,
+        scope: &RecoveryScope<'_>,
+    ) -> Result<ResumeDecision> {
+        let Some(turn) = self.origin_turn(origin)? else {
+            return Ok(ResumeDecision::fresh(
+                "the interrupted turn no longer exists",
+            ));
+        };
+        let changed = match self.changed_assignment(origin, &turn, scope)? {
+            Some(reason) => Some(reason),
+            None => match self.changed_task_input(origin, scope)? {
+                Some(reason) => Some(reason),
+                None => self.changed_execution(origin, scope)?,
+            },
+        };
+        if let Some(reason) = changed {
+            return Ok(ResumeDecision::fresh(reason));
+        }
+        let context = self.store.run_context(scope.conversation, origin)?;
+        let Some(session) = turn.session.or_else(|| {
+            context.and_then(|context| context.provider_thread_id.or(context.provider_session_id))
+        }) else {
+            return Ok(ResumeDecision::fresh(
+                "no provider session identifier was recorded before the interruption",
+            ));
+        };
+        if self
+            .store
+            .session_rejected(scope.conversation, scope.provider, &session)?
+        {
+            return Ok(ResumeDecision::fresh(
+                "the provider already rejected the recorded session",
+            ));
+        }
+        if scope.provider == agent::name(ProviderKind::Pi)
+            && let Err(error) = pi::check_resume(&session)
+        {
+            return Ok(ResumeDecision::fresh(error.to_string()));
+        }
+        Ok(ResumeDecision::Reuse { session })
+    }
+
+    fn origin_turn(&self, origin: &str) -> Result<Option<OriginTurn>> {
+        Ok(self
+            .store
+            .db()
+            .query_row(
+                "SELECT conversation_id,role,provider,plan_id,session_id FROM turns WHERE id=?1",
+                [origin],
+                |row| {
+                    Ok(OriginTurn {
+                        conversation: row.get(0)?,
+                        role: row.get(1)?,
+                        provider: row.get(2)?,
+                        plan: row.get(3)?,
+                        session: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    fn changed_assignment(
+        &self,
+        origin: &str,
+        turn: &OriginTurn,
+        scope: &RecoveryScope<'_>,
+    ) -> Result<Option<String>> {
+        if turn.conversation != scope.conversation || turn.role != scope.role {
+            return Ok(Some(
+                "the interrupted turn belongs to a different conversation or role".into(),
+            ));
+        }
+        if turn.provider != scope.provider {
+            return Ok(Some(format!(
+                "the provider changed from {} to {}",
+                turn.provider, scope.provider
+            )));
+        }
+        let other_plan = match scope.plan_id {
+            Some(plan) => turn.plan.as_deref() != Some(plan),
+            None => turn.plan.is_some() && task_role(scope.role).is_none(),
+        };
+        if other_plan {
+            return Ok(Some("the plan changed".into()));
+        }
+        let recorded = {
+            let db = self.store.db();
+            let mut query = db.prepare(
+                "SELECT owner_kind,owner_id,request_key FROM turn_assignments WHERE turn_id=?1
+                 UNION SELECT owner_kind,owner_id,request_key FROM interruption_claims
+                 WHERE origin_turn_id=?1 AND owner_kind<>'turn'",
+            )?;
+            query
+                .query_map([origin], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let matches = match scope.assignment {
+            Some(current) => recorded.iter().any(|(kind, id, key)| {
+                *kind == current.owner_kind
+                    && *id == current.owner_id
+                    && (key.is_none() || *key == current.request_key)
+            }),
+            None => recorded.is_empty(),
+        };
+        Ok((!matches).then(|| "the assignment differs from the interrupted one".into()))
+    }
+
+    fn changed_task_input(
+        &self,
+        origin: &str,
+        scope: &RecoveryScope<'_>,
+    ) -> Result<Option<String>> {
+        let recorded: Option<(String, u32, Option<i64>)> = self
+            .store
+            .db()
+            .query_row(
+                "SELECT s.task_id,s.round,i.generation FROM turn_scopes s
+                 LEFT JOIN turn_inputs i ON i.turn_id=s.turn_id
+                 WHERE s.turn_id=?1 AND s.task_id IS NOT NULL",
+                [origin],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let target = match scope.policy {
+            SessionPolicy::TaskRound { task, round } => Some((task.as_str(), *round)),
+            _ => None,
+        };
+        let Some((task, round, generation)) = recorded else {
+            return Ok(target.map(|_| "the interrupted turn recorded no task round".into()));
+        };
+        let Some(current) = self.store.task_by_id(&task)? else {
+            return Ok(Some("the task no longer exists".into()));
+        };
+        let (expected_task, expected_round) = target.unwrap_or((&task, current.round));
+        Ok(if expected_task != task {
+            Some("the interrupted turn worked on a different task".into())
+        } else if expected_round != round {
+            Some(format!(
+                "the task moved from round {round} to round {expected_round}"
+            ))
+        } else if generation.is_some_and(|generation| generation != current.input_generation) {
+            Some("the task inputs changed".into())
+        } else {
+            None
+        })
+    }
+
+    fn changed_execution(&self, origin: &str, scope: &RecoveryScope<'_>) -> Result<Option<String>> {
+        let Some(context) = self.store.run_context(scope.conversation, origin)? else {
+            return Ok(Some("no execution context was recorded".into()));
+        };
+        let Some(profile) = scope.profile else {
+            return Ok(Some("no execution profile is configured".into()));
+        };
+        let recorded = self.execution_signature(scope.conversation, origin)?;
+        Ok(if context.profile != profile.profile {
+            Some(format!(
+                "the profile changed from {} to {}",
+                context.profile, profile.profile
+            ))
+        } else if recorded.as_deref() != Some(execution_signature(profile)?.as_str()) {
+            Some("the profile's execution settings changed".into())
+        } else if context.cwd != scope.cwd {
+            Some("the working directory changed".into())
+        } else if context.add_dirs != scope.add_dirs {
+            Some("the additional directories changed".into())
+        } else {
+            None
+        })
     }
 
     /// The execution signature recorded by the latest turn that produced `session`.

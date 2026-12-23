@@ -110,7 +110,7 @@ fn run_review_turn(input: ReviewTurn<'_>) -> Result<Option<String>> {
             tasks::reviewer_result_prompt(
                 &input.reviewdir.to_string_lossy(),
                 input.spec,
-                input.report,
+                input.report.clone(),
                 input.changes,
                 first || input.round == 1,
                 input.upstream,

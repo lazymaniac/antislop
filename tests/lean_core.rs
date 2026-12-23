@@ -836,7 +836,7 @@ fn a_rejected_provider_session_is_reported_and_retired_before_recovery() {
     std::fs::write(
         &wrapper,
         format!(
-            "#!/bin/sh\nhas_resume=0\nfor arg; do [ \"$arg\" = resume ] && has_resume=1; done\ncase \"$*\" in *reject-session*) if [ $has_resume -eq 1 ]; then echo 'Session T1 was not found' >&2; exit 1; fi;; esac\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\nhas_resume=0\nfor arg; do [ \"$arg\" = resume ] && has_resume=1; done\ncase \"$*\" in *reject-session*) if [ $has_resume -eq 1 ]; then echo 'Session T1 was not found (Authorization: Bearer sk-secret-token-value)' >&2; exit 1; fi;; esac\nexec '{}' \"$@\"\n",
             codex.display()
         ),
     )
@@ -849,41 +849,17 @@ fn a_rejected_provider_session_is_reported_and_retired_before_recovery() {
     common::interactive(&wrapper);
     let core = Core::open(&dir.path().join("state"), config(&wrapper)).unwrap();
     let conversation = core.start(&project).unwrap();
+    let planner_turn = core
+        .store
+        .start_turn(&conversation.id, "planner", "codex", 0, None)
+        .unwrap();
+    core.store.set_session(&planner_turn.id, "P1").unwrap();
+    core.store
+        .finish_turn(&planner_turn.id, TurnStatus::Done, None)
+        .unwrap();
     core.send(&conversation.id, "first request").unwrap();
     wait_idle(&core, &conversation.id);
     core.send(&conversation.id, "reject-session follow-up")
-        .unwrap();
-    wait_idle(&core, &conversation.id);
-    let failed = core
-        .store
-        .last_turn(&conversation.id, "orchestrator")
-        .unwrap()
-        .unwrap();
-    assert_eq!(failed.status, TurnStatus::Failed);
-    assert!(
-        failed
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("Session T1 was not found")
-    );
-    assert_eq!(failed.session_id, None);
-    assert!(
-        core.store
-            .last_session(&conversation.id, "orchestrator", "codex")
-            .unwrap()
-            .is_none()
-    );
-    let events = core.store.events_since(&conversation.id, 0, 500).unwrap();
-    assert!(events.iter().any(|event| {
-        event.kind == "provider_session_lost"
-            && event.turn_id.as_deref() == Some(failed.id.as_str())
-            && event.payload["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.contains("Session T1 was not found"))
-    }));
-
-    core.send(&conversation.id, "start a fresh session")
         .unwrap();
     wait_idle(&core, &conversation.id);
     let recovered = core
@@ -891,7 +867,43 @@ fn a_rejected_provider_session_is_reported_and_retired_before_recovery() {
         .last_turn(&conversation.id, "orchestrator")
         .unwrap()
         .unwrap();
-    assert_eq!(recovered.status, TurnStatus::Done);
+    assert_eq!(recovered.status, TurnStatus::Done, "{:?}", recovered.error);
+    assert_eq!(
+        core.store
+            .last_session(&conversation.id, "planner", "codex")
+            .unwrap()
+            .as_deref(),
+        Some("P1"),
+        "retiring the orchestrator session must not retire another role's scope"
+    );
+    let events = core.store.events_since(&conversation.id, 0, 500).unwrap();
+    let lost = events
+        .iter()
+        .filter(|event| event.kind == "provider_session_lost")
+        .collect::<Vec<_>>();
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].turn_id.as_deref(), Some(recovered.id.as_str()));
+    assert_eq!(lost[0].payload["role"], "orchestrator");
+    assert_eq!(lost[0].payload["provider"], "codex");
+    assert_eq!(lost[0].payload["session"], "T1");
+    let lost_reason = lost[0].payload["reason"].as_str().unwrap();
+    assert!(
+        lost_reason.contains("Session T1 was not found"),
+        "{lost_reason}"
+    );
+    assert!(
+        !lost_reason.contains("sk-secret-token-value"),
+        "secret leaked in provider_session_lost: {lost_reason}"
+    );
+    assert!(events.iter().any(|event| {
+        event.kind == "notice"
+            && event.turn_id.as_deref() == Some(recovered.id.as_str())
+            && event.payload["text"].as_str().is_some_and(|text| {
+                text.contains("retained context")
+                    && text.contains("Session T1 was not found")
+                    && !text.contains("sk-secret-token-value")
+            })
+    }));
     let calls = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
     let calls: Vec<_> = calls
         .split("\n---\n")

@@ -112,23 +112,51 @@ impl Store {
             [turn],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
-        tx.execute("UPDATE turns SET session_id=NULL WHERE id=?1", [turn])?;
-        tx.execute(
-            "UPDATE run_contexts SET provider_thread_id=NULL,provider_session_id=NULL WHERE turn_id=?1",
+        let session: Option<String> = tx.query_row(
+            "SELECT coalesce(t.session_id,r.provider_thread_id,r.provider_session_id)
+             FROM turns t LEFT JOIN run_contexts r ON r.turn_id=t.id WHERE t.id=?1",
             [turn],
+            |row| row.get(0),
         )?;
+        clear_session_identity(&tx, turn)?;
         tx.execute(
             "INSERT INTO events(conversation_id,turn_id,kind,payload,created_ms)
              VALUES(?1,?2,'provider_session_lost',?3,?4)",
             params![
                 conversation,
                 turn,
-                serde_json::json!({"role":role,"provider":provider,"reason":reason}).to_string(),
+                serde_json::json!({"role":role,"provider":provider,"session":session,"reason":reason}).to_string(),
                 now_ms()
             ],
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Drops the identity of a process that never took the running turn, so
+    /// its replacement can be bound.
+    pub(in crate::lean) fn unbind_session(&self, turn: &str) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        clear_session_identity(&tx, turn)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn session_rejected(
+        &self,
+        conversation: &str,
+        provider: &str,
+        session: &str,
+    ) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1
+                 AND kind='provider_session_lost'
+                 AND json_extract(payload,'$.provider')=?2
+                 AND json_extract(payload,'$.session')=?3)",
+            params![conversation, provider, session],
+            |row| row.get(0),
+        )?)
     }
 
     /// Turns left running by a daemon that stopped become interrupted; nothing
@@ -408,5 +436,14 @@ fn advance_workflow(
             ],
         )?;
     }
+    Ok(())
+}
+
+fn clear_session_identity(tx: &rusqlite::Transaction<'_>, turn: &str) -> Result<()> {
+    tx.execute("UPDATE turns SET session_id=NULL WHERE id=?1", [turn])?;
+    tx.execute(
+        "UPDATE run_contexts SET provider_thread_id=NULL,provider_session_id=NULL WHERE turn_id=?1",
+        [turn],
+    )?;
     Ok(())
 }

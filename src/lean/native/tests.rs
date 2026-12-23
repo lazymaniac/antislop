@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::ProviderKind;
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
@@ -1972,11 +1973,13 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
             .collect::<Vec<_>>();
         assert_eq!(
             launches.len(),
-            3,
-            "one failed startup and one successful process per round"
+            5,
+            "one failed startup plus one process per completed worker turn"
         );
         assert_eq!(launches[1]["session_file"], histories[0]);
-        assert_eq!(launches[2]["session_file"], histories[1]);
+        assert_eq!(launches[2]["session_file"], histories[0]);
+        assert_eq!(launches[3]["session_file"], histories[1]);
+        assert_eq!(launches[4]["session_file"], histories[1]);
         let events = core.store.events_since(&conversation, 0, 1000).unwrap();
         assert_eq!(
             events
@@ -2288,4 +2291,162 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
         orch_tools.contains(&"merge_session_with_main"),
         "{orch_tools:?}"
     );
+}
+
+#[test]
+fn a_session_id_is_bound_during_the_turn_kept_on_interrupt_and_launched_again() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let binary = dir.path().join("early-codex");
+    std::fs::write(
+        &binary,
+        r#"#!/usr/bin/env python3
+import json, os, time, urllib.request
+body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+    "name": "record_evidence", "_meta": {"threadId": "thread-early"},
+    "arguments": {"turn": os.environ["FIXTURE_TURN"], "label": "l", "text": "t"}}}
+urllib.request.urlopen(urllib.request.Request(
+    os.environ["ANTISLOP_MCP_URL"], json.dumps(body).encode(),
+    {"Authorization": "Bearer " + os.environ["ANTISLOP_MCP_TOKEN"],
+     "Content-Type": "application/json"}), timeout=30).read()
+time.sleep(60)
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fixture::interactive(&binary);
+    let conversation = core
+        .store
+        .create_conversation(dir.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let turn = core
+        .store
+        .start_turn(&conversation, "worker:task", "codex", 0, None)
+        .unwrap();
+    let mut spec = agent::Spec {
+        provider: ProviderKind::Codex,
+        binary,
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: dir.path().into(),
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(&core, &conversation, "worker:task", &spec, "")
+        .unwrap();
+    session
+        .set_tool_handler(Arc::new(|_, _| Ok(serde_json::json!({"recorded":true}))))
+        .unwrap();
+    assert_eq!(
+        session.identity(),
+        None,
+        "nothing is invented before launch"
+    );
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (worker, registry, stop, id) = (
+        session.clone(),
+        core.clone(),
+        cancel.clone(),
+        turn.id.clone(),
+    );
+    let running =
+        std::thread::spawn(move || worker.run(&registry.native, &id, "work", &stop).map(drop));
+    let bound = || {
+        core.store
+            .last_turn(&conversation, "worker:task")
+            .unwrap()
+            .unwrap()
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while bound().session_id.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(bound().session_id.as_deref(), Some("thread-early"));
+    assert_eq!(bound().status, store::TurnStatus::Running);
+    cancel.store(true, Ordering::SeqCst);
+    assert!(running.join().unwrap().is_err());
+    core.store.interrupt_running_turns().unwrap();
+    assert_eq!(bound().session_id.as_deref(), Some("thread-early"));
+
+    spec.resume = bound().session_id;
+    let gateway = mcp::Gateway::start().unwrap();
+    gateway.set_role("worker:task").unwrap();
+    for (provider, expected) in [
+        (ProviderKind::Codex, ["resume", "thread-early"]),
+        (ProviderKind::Claude, ["--resume", "thread-early"]),
+        (ProviderKind::Opencode, ["--session", "thread-early"]),
+    ] {
+        spec.provider = provider;
+        let launch = launch::command(&spec, &gateway).unwrap();
+        let args = launch
+            .command
+            .get_argv()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(args.windows(2).any(|pair| pair == expected), "{args:?}");
+        assert_eq!(launch.session.as_deref(), Some("thread-early"));
+    }
+}
+
+#[test]
+fn ambiguous_provider_discovery_binds_no_session() {
+    let dir = test_tempdir();
+    let project = dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let core = core(dir.path());
+    let binary = opencode(dir.path());
+    let script = std::fs::read_to_string(&binary).unwrap();
+    let one = r#""directory": os.getcwd()}]))"#;
+    assert!(script.contains(one));
+    std::fs::write(
+        &binary,
+        script.replace(
+            one,
+            r#""directory": os.getcwd()},
+                      {"id": "ses_other", "created": int(time.time() * 1000),
+                       "directory": os.getcwd()}]))"#,
+        ),
+    )
+    .unwrap();
+    let spec = agent::Spec {
+        provider: ProviderKind::Opencode,
+        binary,
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: project,
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(&core, "c", "orchestrator", &spec, "")
+        .unwrap();
+    let outcome = run_turn(&core, &session).unwrap();
+    assert_eq!(outcome.session, None);
+    assert_eq!(session.identity(), None);
+}
+
+#[test]
+fn pi_resume_validation_names_missing_and_corrupt_sessions() {
+    let dir = test_tempdir();
+    let path = dir.path().join("session.jsonl");
+    let check =
+        || launch::providers::pi::check_resume(path.to_str().unwrap()).map_err(|e| e.to_string());
+    assert!(check().unwrap_err().contains("Pi resume session"));
+    std::fs::write(&path, "{broken\n").unwrap();
+    assert!(check().unwrap_err().contains("Pi resume JSONL entry 1"));
+    std::fs::write(
+        &path,
+        "{\"type\":\"session\",\"version\":3,\"id\":\"s\"}\n{\"type\":\"message\",\"id\":\"m\"}\n",
+    )
+    .unwrap();
+    check().unwrap();
 }
