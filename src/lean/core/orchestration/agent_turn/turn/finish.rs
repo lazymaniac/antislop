@@ -26,6 +26,9 @@ fn finish_success(
         // still running after its worker has already left.
         return finish_failure(core, error, events, cancel);
     }
+    if let Err(error) = core.bind_reframing_handoff(&events.conversation, &turn.id, None) {
+        return finish_failure(core, error, events, cancel);
+    }
     events.announce("agent_final", json!({"text": outcome.text}));
     if let Some(error) = events.persistence_error.borrow_mut().take() {
         core.store

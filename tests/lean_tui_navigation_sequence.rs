@@ -127,13 +127,17 @@ impl NavigationFixture {
 import json, sys
 prompt = sys.argv[-1]
 plan = {"tasks": [{"id":"t1","title":"Update navigation artifact","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Change navigation-artifact.txt from baseline to the exact text 'from real worker'","change_kind":"code","kind":"implementation","reviewer":{"summary":"file content"}}]}
-if "SESSION PHASE: INTERVIEW." in prompt:
+thread = "navigation-orchestrator"
+if "Then call submit_reframing" in prompt:
+    thread = "navigation-orchestrator-reframing"
+    answer = "```reframing\n" + json.dumps({"expert_contrast": "none", "rawest_material": "the request", "methods_and_tools": "inspection", "independent_evidence": "none available", "reframed_request": "exercise a real navigation artifact"}) + "\n```"
+elif "SESSION PHASE: INTERVIEW." in prompt:
     answer = "```requirements\nGoal, scope and acceptance: exercise a real navigation artifact.\n```"
 elif "You are the planner" in prompt or "SESSION PHASE: planning" in prompt:
     answer = "Plan.\n```plan\n" + json.dumps(plan) + "\n```"
 else:
     answer = "fixture orchestration response"
-print(json.dumps({"type":"thread.started","thread_id":"navigation-orchestrator"}))
+print(json.dumps({"type":"thread.started","thread_id":thread}))
 print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":answer}}))
 print(json.dumps({"type":"turn.completed","usage":{}}))
 "##)

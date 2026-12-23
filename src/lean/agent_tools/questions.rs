@@ -221,6 +221,12 @@ impl Core {
             self.store.workflow(conversation)?.interviewing(),
             "submit_reframing is only available during an open interview",
         )?;
+        // A later turn continues from the record; it never reframes again.
+        require(
+            self.reframing_handoff(conversation)?
+                .is_none_or(|record| record.origin_turn == turn),
+            "this request is already reframed; continue the interview from the record",
+        )?;
         let result = turn_result::tool_result("submit_reframing", args)?;
         self.store
             .record_interview_reframing(conversation, turn, &result)?;
@@ -245,6 +251,12 @@ impl Core {
             },
             "the tool is unavailable for this role or phase",
         )?;
+        if orchestrator && interviewing {
+            require(
+                !self.reframing_eligible_turn(conversation, turn)?,
+                "a work request is reframed first: call submit_reframing, or finish_turn for an information-only answer",
+            )?;
+        }
         let mut result = turn_result::tool_result(tool, args)?;
         if role == PLANNER
             && let TurnResult::Question { question } = &mut result

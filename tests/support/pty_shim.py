@@ -227,6 +227,9 @@ def words_result(text, prompt=""):
         if not isinstance(verdict, dict) or "approved" not in verdict:
             verdict = {"approved": False, "findings": []}
         return "review", plain_review_args(without(text, block) if block else text, verdict)
+    reframing = fenced(text, "reframing")
+    if reframing is not None and "submit_reframing" in tools:
+        return "submit_reframing", json.loads(reframing.group(1))
     if "ask_user" in tools:
         block = fenced(text, "question")
         if block is not None:
@@ -536,6 +539,7 @@ def show(suffix):
 
 
 def main():
+    global resume
     # The terminal is set up before connecting, as the real CLIs draw their
     # UI first: the runtime may type the prompt as soon as the gateway sees
     # the session, and a cooked terminal would turn its Enter into a newline,
@@ -545,6 +549,9 @@ def main():
     sys.stdout.write("\x1b[?2004h")
     sys.stdout.flush()
     dialog("startup", fd)
+    # A test can refuse the launch that follows a recorded reframing.
+    if os.path.exists(here + ".reframed") and show(".fail_fresh"):
+        return 1
     # A resumed CLI first replays its earlier conversation (`.history`).
     show(".history")
     # Like the real CLIs, connect to the gateway while starting.
@@ -552,6 +559,8 @@ def main():
     rpc("notifications/initialized")
     listed = rpc("tools/list", None, 2)
     tools.update(tool["name"] for tool in listed["result"]["tools"])
+    with open(here + ".launches", "a") as record:
+        record.write(json.dumps({"pid": os.getpid(), "resume": resume, "tools": sorted(tools)}) + "\n")
     buffer = b""
     while True:
         chunk = os.read(fd, 65536)
@@ -600,7 +609,6 @@ def main():
         ):
             wait_for_readiness_reminder(fd)
         # Like the real CLIs, the next prompt continues this session.
-        global resume
         resume = seen or resume
         refused = finish(turn, text, seen, prompt)
         while refused is not None:

@@ -1588,6 +1588,27 @@ fn pi_pty_executes_shipped_extension_and_terminal_prose_does_not_finish_the_turn
     }
 }
 
+#[test]
+fn interview_reframing_retires_a_primed_pi_session_before_the_fresh_launch() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let spec = pi_lifecycle_spec(&core, dir.path(), false);
+    let prepare = || {
+        core.native
+            .prepare_scoped(&core, "c", "orchestrator", &spec, "")
+    };
+    let first = prepare().unwrap();
+    first.primed.store(true, Ordering::SeqCst);
+    *first.identity.lock().unwrap() = Some("reframing.jsonl".into());
+    // Without retirement Pi refuses a fresh launch over a primed session.
+    let refused = prepare().err().expect("the primed session is guarded");
+    assert!(refused.to_string().contains("already has context"));
+    core.native.retire_role("c", "orchestrator").unwrap();
+    let fresh = prepare().unwrap();
+    assert!(!Arc::ptr_eq(&first, &fresh));
+    assert_ne!(fresh.identity().as_deref(), Some("reframing.jsonl"));
+}
+
 fn pi_lifecycle_spec(core: &Core, directory: &Path, wrapped: bool) -> agent::Spec {
     let script = directory.join(if wrapped { "unsloth" } else { "pi-lifecycle" });
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/pi_extension.mjs");

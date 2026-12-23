@@ -14,13 +14,17 @@ fn fake_codex(dir: &Path) -> PathBuf {
         r#"#!/usr/bin/env python3
 import json, sys
 prompt = sys.argv[-1]
-if "SESSION PHASE: INTERVIEW." in prompt:
+thread = "orch"
+if "Then call submit_reframing" in prompt:
+    thread = "orch-reframing"
+    answer = "```reframing\n" + json.dumps({"expert_contrast": "none", "rawest_material": "the request", "methods_and_tools": "inspection", "independent_evidence": "none available", "reframed_request": "inspect the requested fixture"}) + "\n```"
+elif "SESSION PHASE: INTERVIEW." in prompt:
     answer = "```requirements\nGoal, scope and acceptance: inspect the requested fixture.\n```"
 elif "propose" in prompt or "SESSION PHASE: planning" in prompt:
     answer = "Plan:\n```plan\n{\"tasks\": [{\"id\": \"t1\", \"title\": \"T1\", \"goal\": \"g\", \"change_kind\": \"none\", \"kind\": \"analysis\", \"reviewer\": {\"summary\": \"f\"}}]}\n```"
 else:
     answer = "answer: " + prompt.splitlines()[-1] if prompt else "answer: ok"
-print(json.dumps({"type": "thread.started", "thread_id": "orch"}))
+print(json.dumps({"type": "thread.started", "thread_id": thread}))
 print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
 print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}))
 "#,
@@ -526,7 +530,7 @@ fn test_sessions_structured_data() {
     assert_eq!(context["profile"], "orchestrator");
     assert_eq!(context["cwd"], project.to_str().unwrap());
     assert!(context.get("access").is_none());
-    assert_eq!(context["provider_thread_id"], "orch");
+    assert_eq!(context["provider_thread_id"], "orch-reframing");
     assert!(context["provider_session_id"].is_null());
     let other = daemon.call_raw(&json!({"op":"start"})).unwrap();
     let hidden = daemon

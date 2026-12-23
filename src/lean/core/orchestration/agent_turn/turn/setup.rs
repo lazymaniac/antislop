@@ -43,13 +43,19 @@ struct TurnStart<'a> {
     upto_message: u64,
     provider: String,
     resume: Option<String>,
+    handoff: bool,
+    replace_session: bool,
 }
 
 impl<'a> TurnStart<'a> {
     fn new(core: &Core, setup: TurnSetup<'a>) -> Result<Self> {
         let parts = SetupParts::from_setup(setup);
         let provider = profile_provider(&parts.profile);
-        let resume = resume_session(core, &parts, &provider)?;
+        let (resume, handoff, replace_session) = core.interview_session(
+            parts.conversation,
+            &parts.role,
+            resume_session(core, &parts, &provider)?,
+        )?;
         Ok(Self {
             session_policy: parts.session_policy,
             conversation: parts.conversation,
@@ -62,6 +68,8 @@ impl<'a> TurnStart<'a> {
             upto_message: parts.upto_message,
             provider,
             resume,
+            handoff,
+            replace_session,
         })
     }
 
@@ -82,6 +90,8 @@ impl<'a> TurnStart<'a> {
 
             provider: self.provider,
             resume: self.resume,
+            handoff: self.handoff,
+            replace_session: self.replace_session,
             inbox,
             history_mail,
             comments,

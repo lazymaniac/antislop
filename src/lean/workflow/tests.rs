@@ -1075,6 +1075,46 @@ fn interview_reframing_failed_write_leaves_no_partial_state() {
 }
 
 #[test]
+fn interview_reframing_handoff_completes_with_the_write_that_applies_its_result() {
+    let question: crate::lean::interview::Question = serde_json::from_value(serde_json::json!({
+        "id":"q","context":"c","question":"Which?","options":[{"label":"A"},{"label":"B"}]
+    }))
+    .unwrap();
+    for requirements in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("state.db")).unwrap();
+        let conversation = store.create_conversation("project").unwrap().id;
+        let request = store.add_message(&conversation, "user", "Request").unwrap();
+        let origin = orchestrator_turn(&store, &conversation, request.seq);
+        store
+            .record_interview_reframing(&conversation, &origin, &reframing_result("Reframed"))
+            .unwrap();
+        finish(&store, &origin);
+        let fresh = orchestrator_turn(&store, &conversation, request.seq);
+        let entry = store.pending_interview_reframings(&conversation).unwrap()[0].entry_seq;
+        store
+            .bind_interview_reframing(&conversation, entry, &fresh, "fresh")
+            .unwrap();
+        finish(&store, &fresh);
+        if requirements {
+            store
+                .interview_summary(&conversation, "Goal", request.seq)
+                .unwrap();
+        } else {
+            store
+                .ask_interview_question(&conversation, &question)
+                .unwrap();
+        }
+        assert!(
+            store
+                .pending_interview_reframings(&conversation)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn interview_reframing_handoff_binds_one_fresh_session_and_recovers_an_abandoned_claim() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("state.db")).unwrap();

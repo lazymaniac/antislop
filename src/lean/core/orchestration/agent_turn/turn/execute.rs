@@ -90,6 +90,9 @@ fn prepare_agent(
         contract.require_not_deferred()?;
     }
     let scope = session_scope(core, state, &profile_name, effort, &spec)?;
+    if state.replace_session {
+        core.native.retire_role(state.conversation, &state.role)?;
+    }
     let native =
         core.native
             .prepare_scoped(core, state.conversation, &state.role, &spec, &scope)?;
@@ -402,7 +405,8 @@ fn run_cli(
                 core.store.set_session(&state.turn.id, &identity)?;
             }
         }
-        if !should_retry(&prepared.native, &result, cancel) {
+        // A failed handoff stays pending; it is retried only on request.
+        if state.handoff || !should_retry(&prepared.native, &result, cancel) {
             // The result is recorded, so the CLI would only keep generating
             // a closing message. Workers and reviewers start each round on a
             // fresh conversation, so end the process now; the provider

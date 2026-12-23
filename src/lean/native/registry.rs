@@ -207,7 +207,12 @@ impl Registry {
                 self.generation.load(Ordering::SeqCst),
             )
         };
+        // A CLI reads its tool list once: a turn that must reframe needs one
+        // launched with that tool.
+        let lists_tools = !matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR)
+            || !core.reframing_eligible(conversation)?;
         if let Some(session) = existing
+            && (lists_tools || session.reframing)
             && session.signature == signature
             && !session.stop.load(Ordering::SeqCst)
             && (spec.resume == session.identity() || !session.primed.load(Ordering::SeqCst))

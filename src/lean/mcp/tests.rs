@@ -968,6 +968,12 @@ fn reframing_mode_scopes_submit_reframing_only_for_interviewing_orchestrator() {
     gateway.set_reframing_mode(true).unwrap();
     assert!(gateway.tool_names().contains(&"submit_reframing"));
     assert!(!gateway.tool_names().contains(&"submit_requirements"));
+    assert!(!gateway.tool_names().contains(&"ask_user"));
+    assert!(gateway.tool_names().contains(&"finish_turn"));
+    gateway.set_reframing_mode(false).unwrap();
+    assert!(gateway.tool_names().contains(&"ask_user"));
+    assert!(gateway.tool_names().contains(&"submit_requirements"));
+    gateway.set_reframing_mode(true).unwrap();
     let footer = gateway.completion_footer(None, "t1").unwrap();
     assert!(footer.contains("`submit_reframing`"), "{footer}");
 }

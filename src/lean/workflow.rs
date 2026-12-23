@@ -208,6 +208,7 @@ impl Store {
         )?;
         require(changed == 1, "session is not in interview")?;
         tx.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'interview_question',?2,?3)", params![conversation,serde_json::to_string(question)?,now_ms()])?;
+        retire_claimed_reframing(&tx, conversation)?;
         tx.commit()?;
         Ok(())
     }
@@ -245,6 +246,7 @@ impl Store {
         require(changed == 1, "session is not in interview")?;
         tx.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'workflow',?2,?3)",
             params![conversation,serde_json::json!({"phase":"interview","summary":summary,"upto_message":upto}).to_string(),now_ms()])?;
+        retire_claimed_reframing(&tx, conversation)?;
         tx.commit()?;
         Ok(())
     }
@@ -977,6 +979,17 @@ impl Store {
     }
 }
 
+/// Completes a claimed handoff in the transaction that applies the fresh
+/// turn's question or requirements, so a daemon stop between the two cannot
+/// run the handoff again.
+fn retire_claimed_reframing(tx: &rusqlite::Transaction<'_>, conversation: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE interview_reframings SET state='completed',completed_turn=claimed_turn,completed_session=claimed_session,updated_ms=?2 WHERE conversation_id=?1 AND state='claimed'",
+        params![conversation, now_ms()],
+    )?;
+    Ok(())
+}
+
 /// The original messages as stored; a content reference stays a reference.
 fn source_message_rows(
     tx: &rusqlite::Transaction<'_>,
@@ -1149,7 +1162,18 @@ fn reframing_boundary(
     {
         return Ok(None);
     }
-    let upto = upto as u64;
+    // A runtime notice at the turn's boundary does not move the request: the
+    // gate follows the newest user message the turn covers.
+    let Some(upto) = db
+        .query_row(
+            "SELECT MAX(seq) FROM messages WHERE conversation_id=?1 AND author='user' AND seq<=?2",
+            params![conversation, upto],
+            |row| row.get::<_, Option<i64>>(0),
+        )?
+        .map(|seq| seq as u64)
+    else {
+        return Ok(None);
+    };
     // A stale running turn must not win a race with the active orchestrator.
     let active: Option<String> = db
         .query_row(
@@ -1164,17 +1188,6 @@ fn reframing_boundary(
     let Some(entry) = interview_entry(db, conversation)? else {
         return Ok(None);
     };
-    let boundary: Option<String> = db
-        .query_row(
-            "SELECT author FROM messages WHERE seq=?1 AND conversation_id=?2",
-            params![upto as i64, conversation],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if boundary.as_deref() != Some("user") {
-        // Information-only turns do not consume the entry's opportunity.
-        return Ok(None);
-    }
     let already_recorded: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM interview_reframings WHERE entry_seq=?1 AND conversation_id=?2)",
         params![entry.seq as i64, conversation],

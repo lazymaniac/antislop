@@ -55,6 +55,8 @@ pub struct Session {
     core: Weak<Core>,
     pub(crate) spec: agent::Spec,
     signature: String,
+    /// Whether the CLI was launched with `submit_reframing` listed.
+    reframing: bool,
     gateway: mcp::Gateway,
     pi: Option<launch::providers::pi::PiLaunchState>,
     pub(crate) terminal: Mutex<terminal::Session>,

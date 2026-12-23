@@ -7,4 +7,5 @@ pub(in crate::lean) mod orchestrator_turn;
 pub(in crate::lean) mod planner_turn;
 pub(in crate::lean) mod planning_context;
 pub(in crate::lean) mod prompt_helpers;
+mod reframing;
 pub(in crate::lean) mod unanswered;

@@ -109,6 +109,21 @@ pub(crate) const INTERVIEW_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n
     - If an unresolved choice would change the outcome, scope, constraints, or acceptance criteria, use ask_user. Ask one question in the user's language. Give brief context and 2–6 distinct options with their consequences. Put the recommended option first.\n\
     - Otherwise, use submit_requirements. Provide a short title, a dedicated conventional Git branch name (type/short-kebab-slug, e.g. feat/ui-design-specialist or fix/login-timeout), and a Markdown scope with the goal, scope boundaries, constraints, decisions, assumptions, and observable acceptance criteria. Include edge and failure cases where they affect the outcome. Leave implementation and task breakdown to planning.\n";
 
+/// The first turn of a work entry: deepen the request, record it, stop.
+pub(crate) const REFRAMING_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n\
+    If the user only wants information and there is no work request, answer with finish_turn now. Do not reframe.\n\n\
+    For a work request, before any question or requirements, check:\n\
+    1. What would a top professional in this field do that the user did not mention?\n\
+    2. What is the rawest primary material (code, logs, data, specifications, sources)? Read it where you can, and name what you inspected and what is missing.\n\
+    3. Which concrete methods, tools and commands should the work use?\n\
+    4. Which independent evidence, tests, or reproducible or falsifying checks would show the result is right? State the gaps explicitly.\n\n\
+    Then call submit_reframing. Write reframed_request as the user's request, in their language, rewritten to ask for that deepened result: keep their intent and every target they named, mark expert additions as assumptions or proposals, and do not widen the scope silently. Do not ask the user anything in this turn; the interview continues from your record.\n";
+
+pub(crate) const REFRAMING_HANDOFF_INSTRUCTIONS: &str = "\nThe request below was already reframed; continue the interview from it and do not reframe again. The reframed request is authoritative for the work. The original input is provenance: it shows what the user actually said. Its expert additions are proposals, not decisions of the user. Any user message outside these blocks arrived later and clarifies or overrides them.\n";
+pub(crate) const REFRAMED_REQUEST_LABEL: &str = "Reframed request (authoritative)";
+pub(crate) const REFRAMING_CHECKS_LABEL: &str = "Recorded checks";
+pub(crate) const ORIGINAL_INPUT_LABEL: &str = "Original user input (provenance)";
+
 // core/orchestration/planner_turn/prompt.rs
 pub(crate) const PLANNING_REPORT_INDEX_LABEL: &str = "Completed planning report references";
 pub(crate) const PLANNER_READ_REPORTS: &str = "\nRead the supplied planning reports below with read_planning_result before drafting (follow each cursor until complete=true).\n";

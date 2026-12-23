@@ -171,7 +171,7 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
         // finishing path; ordinary mode never lists it.
         if state.reframing && state.interviewing {
             names.push(SUBMIT_REFRAMING);
-            names.retain(|name| *name != SUBMIT_REQUIREMENTS);
+            names.retain(|name| !matches!(*name, SUBMIT_REQUIREMENTS | ASK_USER));
         }
         // The session action tools accept one state only: after a session
         // completed with its branch preserved.

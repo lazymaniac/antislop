@@ -300,9 +300,7 @@ impl Gateway {
         Ok(())
     }
 
-    // The downstream turn-boundary task activates this scoped mode; ordinary
-    // gateways keep the default false and never expose the tool.
-    #[allow(dead_code)]
+    /// Set from the running turn's boundary; see `Core::reframing_eligible`.
     pub(crate) fn set_reframing_mode(&self, enabled: bool) -> Result<()> {
         self.shared.state.lock().map_err(invalid)?.reframing = enabled;
         Ok(())
