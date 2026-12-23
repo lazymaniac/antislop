@@ -21,7 +21,7 @@ fn render_reviewer_prompt(
 ) -> String {
     let task_context = reviewer_task_context(task);
     let blocker = prompts::REVIEWER_BLOCKER_GUIDANCE;
-    let obligations = obligations_text(&obligations(task));
+    let obligations = obligations_text(&review_obligations(task));
     let binding = reviewer_binding(task);
     let risks = risks_note(task);
     let artifact_note = if task.change_kind() == ChangeKind::Artifact {
@@ -260,10 +260,18 @@ fn render_reviewer_followup(
         report = report,
         changes = change_note(changes),
         check_comments = check_comments.to_owned(),
-        obligations = obligations_text(&obligations(task)),
+        obligations = obligations_text(&review_obligations(task)),
         COVERAGE_FORMAT = COVERAGE_FORMAT,
         blocker = prompts::REVIEWER_BLOCKER_GUIDANCE
     )
+}
+
+/// Obligations for an initial or follow-up independent task review; the
+/// authored list alone for a reserved-id collision, which plan validation
+/// rejects. Plain `code_review_prompt` keeps the authored list.
+fn review_obligations(task: &TaskContract) -> Vec<(String, String)> {
+    task_review_obligations(task, &format!("reviewer:{}", task.id))
+        .unwrap_or_else(|_| obligations(task))
 }
 
 /// A code review the user asked for on a writer's change.

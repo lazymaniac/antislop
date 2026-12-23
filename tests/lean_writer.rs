@@ -1778,6 +1778,60 @@ fn repair_rounds_reuse_one_task_branch_and_keep_earlier_changes_visible() {
 }
 
 #[test]
+fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(dir.path());
+    let (codex, agy) = fake_clis(dir.path());
+    let first_review = dir.path().join("first-task-review");
+    let script = std::fs::read_to_string(&agy).unwrap();
+    let covered = "return head + \"```verdict\\n\" + json.dumps(data) + \"\\n```\"";
+    assert!(script.contains(covered));
+    let script = script.replace(
+        covered,
+        &format!(
+            "if \"H002\" in ids and not os.path.exists({first_review:?}):\n        open({first_review:?}, \"a\").close()\n        data[\"coverage\"][\"H002\"] = {{\"status\": \"issue\", \"note\": \"hello.txt:1 ends with a trailing space\"}}\n        data[\"approved\"] = False\n    {covered}"
+        ),
+    );
+    std::fs::write(&agy, script).unwrap();
+    let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
+    let conversation =
+        run_plan_with_team(&core, &project, antislop::lean::tasks::Team::NoQualityGates);
+    let task = original_tasks(&core, &conversation)[0].clone();
+
+    assert_eq!(task.status, "approved", "{:?}", task.report);
+    assert_eq!(task.round, 2, "the H002 issue caused a repair round");
+    let status = |round: u32, id: &str| {
+        core.store
+            .checks(&task.id, round)
+            .unwrap()
+            .into_iter()
+            .find(|check| check["id"] == id)
+            .unwrap_or_else(|| panic!("no {id} check in round {round}"))["status"]
+            .clone()
+    };
+    assert_eq!(status(1, "H002"), "issue");
+    let first = core.store.task_round(&task.id, 1).unwrap();
+    let findings = first["verdict"]["findings"].to_string();
+    assert!(
+        findings.contains("H002") && findings.contains("hello.txt:1 ends with a trailing space"),
+        "the writer's repair findings name H002: {first}"
+    );
+    for id in antislop::lean::tasks::HYGIENE_OBLIGATION_IDS {
+        assert_eq!(status(2, id), "ok", "{id}");
+    }
+    let spec: antislop::lean::tasks::TaskContract =
+        serde_json::from_value(task.spec.clone()).unwrap();
+    let feedback = task.feedback.expect("the task ended with card feedback");
+    assert_eq!(
+        feedback["coverage"]["total"],
+        antislop::lean::tasks::obligations(&spec).len()
+            + antislop::lean::tasks::HYGIENE_OBLIGATION_IDS.len()
+    );
+    assert_eq!(feedback["coverage"]["missing"], 0);
+    assert_eq!(feedback["coverage"]["unknown"], serde_json::json!([]));
+}
+
+#[test]
 fn separate_writer_tasks_keep_separate_branches_and_checkouts() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());

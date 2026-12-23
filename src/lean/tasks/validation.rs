@@ -4,10 +4,89 @@ use crate::lean::prompts;
 /// The id of the obligation to meet the task's own goal.
 pub const GOAL_CHECK: &str = "goal";
 
+/// Stable ids for the hygiene obligations appended to independent code
+/// reviews. Reserved in authored acceptance criteria so a verdict cannot
+/// have two different obligations under one coverage key.
+pub const HYGIENE_OBLIGATION_IDS: [&str; 4] = ["H001", "H002", "H003", "H004"];
+
+const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 4] = [
+    (
+        "H001",
+        "Minimal imports: inspect the actual imports and diff, not just the worker's report; flag an unnecessary fully qualified import and allow one only for a genuine naming conflict or ambiguity; preserving existing style and avoiding unrelated import rewrites do not excuse a style-only qualified import",
+    ),
+    (
+        "H002",
+        "Clean whitespace: inspect added or changed text lines for space/tab-only blank lines and trailing spaces or tabs; exclude binary files and unrelated pre-existing violations",
+    ),
+    (
+        "H003",
+        "Cleanup: remove task-created scratch, helper, temporary, log and cache artifacts from both the delivered commit and the worker checkout; preserve intentional source, tests, fixtures, declared outputs, required project files, and user or baseline files",
+    ),
+    (
+        "H004",
+        "Clarity: new implementation code must be self-explanatory and must not depend on explanatory comments; do not add or require explanatory comments, and do not delete unrelated existing comments",
+    ),
+];
+
+/// Whether an id belongs to the hygiene set.
+pub fn is_hygiene_obligation_id(id: &str) -> bool {
+    HYGIENE_OBLIGATION_IDS.contains(&id)
+}
+
+/// The four hygiene obligations, in stable order.
+pub fn hygiene_obligations() -> Vec<(String, String)> {
+    HYGIENE_OBLIGATION_TEXT
+        .iter()
+        .map(|(id, text)| ((*id).to_owned(), (*text).to_owned()))
+        .collect()
+}
+
+/// Whether this is an independent task review that owes the hygiene checks:
+/// a `reviewer:` turn for a code-changing task that is not an Options task,
+/// an Options owner, an Options-prerequisite dependent, a report-only
+/// review, or an integration batch. Other review roles (plain `code-review`,
+/// `auditor`, `plan-reviewer`) keep the authored list.
+pub fn task_review_applies(task: &TaskContract, role: &str) -> bool {
+    role.strip_prefix("reviewer:").is_some()
+        && !task.integration_batch
+        && !is_report_only_review_task(task)
+        && task.changes_code()
+        && task.kind != WorkKind::Options
+        && task.options_for.is_none()
+        && !super::worker::has_options_prerequisite(task)
+}
+
+/// Obligations for a task-review turn: the authored goal, criteria and
+/// risks in their existing order, plus exactly H001–H004 when the review
+/// applies. An authored criterion colliding with a reserved H id is an
+/// error rather than a silent rename or overwrite.
+pub fn task_review_obligations(
+    task: &TaskContract,
+    role: &str,
+) -> crate::Result<Vec<(String, String)>> {
+    if let Some(criterion) = task
+        .acceptance_criteria
+        .iter()
+        .find(|criterion| is_hygiene_obligation_id(&criterion.id))
+    {
+        return Err(crate::Error::Invalid(format!(
+            "task {}: acceptance criterion {} collides with reserved hygiene obligation {}",
+            task.id, criterion.id, criterion.id
+        )));
+    }
+    let mut result = obligations(task);
+    if task_review_applies(task, role) {
+        result.extend(hygiene_obligations());
+    }
+    Ok(result)
+}
+
 /// What a task's reviewer must account for in its verdict, with ids: the
 /// task's goal (`goal`), each acceptance criterion assigned to it (by its
 /// task-local id) and its kind's share of the risk catalog (`R001`…). Nothing
 /// else: no generated risks and no checks the runtime adds on its own.
+/// Authored compatibility list; use [`task_review_obligations`] for an
+/// independent code review.
 pub fn obligations(task: &TaskContract) -> Vec<(String, String)> {
     std::iter::once((
         GOAL_CHECK.to_owned(),

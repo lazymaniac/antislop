@@ -171,7 +171,8 @@ impl Execution<'_> {
         finished: FinishedWorker,
         started: std::time::SystemTime,
     ) -> Result<bool> {
-        let obligations = tasks::obligations(&self.spec);
+        let obligations = tasks::task_review_obligations(&self.spec, &self.reviewer)
+            .unwrap_or_else(|_| tasks::obligations(&self.spec));
         let incomplete = !tasks::unaccounted(&verdict, &obligations).is_empty();
         tasks::settle(
             &mut verdict,

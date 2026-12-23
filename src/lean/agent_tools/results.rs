@@ -96,7 +96,7 @@ impl Core {
                 .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
             self.store.assert_task_inputs(&task)?;
             let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
-            result.validate_task(&spec, reviewer)?;
+            result.validate_task_for_role(&spec, role)?;
             if reviewer && let TurnResult::Review { verdict, .. } = result {
                 self.check_review_evidence(conversation, turn, &task, &spec, verdict)?;
             }

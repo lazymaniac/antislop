@@ -123,6 +123,25 @@ fn checks_show_live_progress_before_any_verdict() {
 }
 
 #[test]
+fn an_applicable_code_task_lists_the_hygiene_checks() {
+    let mut task = reviewer_task(serde_json::json!({}));
+    let ids = |task: &Value| {
+        check_rows(task)
+            .into_iter()
+            .map(|row| row.id)
+            .filter(|id| id.starts_with('H'))
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        ids(&task).is_empty(),
+        "no hygiene checks without code changes"
+    );
+    task["spec"]["change_kind"] = "code".into();
+    task["spec"]["kind"] = "implementation".into();
+    assert_eq!(ids(&task), crate::lean::tasks::HYGIENE_OBLIGATION_IDS);
+}
+
+#[test]
 fn checks_fall_back_to_the_verdict_and_flag_what_it_skipped() {
     let task = reviewer_task(serde_json::json!({"verdict": {"coverage": {
             "goal": {"status": "issue", "note": "broken"}}}}));

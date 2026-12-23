@@ -230,6 +230,85 @@ mod tests {
         assert!(matches!(failure, TurnResult::Review { verdict, .. } if !verdict.approved));
     }
 
+    fn scoped_checks(spec: &TaskContract, role: &str) -> serde_json::Map<String, serde_json::Value> {
+        crate::lean::tasks::task_review_obligations(spec, role)
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| (id.clone(), json!({"status": "ok", "note": format!("inspected {id}")})))
+            .collect()
+    }
+
+    #[test]
+    fn reviewer_admission_uses_ordinary_rules_for_h_issues() {
+        let spec = task();
+        let obligations = crate::lean::tasks::task_review_obligations(&spec, "reviewer:local").unwrap();
+        let clean = task_tool_result("review", &json!({"report": "Reviewed", "checks": scoped_checks(&spec, "reviewer:local"), "findings": []})).unwrap();
+        clean.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        assert!(matches!(clean, TurnResult::Review { ref verdict, .. } if verdict.approved));
+        // A non-reviewer role keeps the authored list and rejects H keys.
+        assert!(clean.validate_task_for_role(&spec, "worker:local").is_err());
+
+        let mut missing = scoped_checks(&spec, "reviewer:local");
+        missing.remove("H003");
+        let incomplete = task_tool_result("review", &json!({"report": "Reviewed", "checks": missing, "findings": []})).unwrap();
+        assert!(incomplete.validate_task_for_role(&spec, "reviewer:local").is_err());
+
+        // Concrete H002 fixture: line 2 is space-only, line 3 ends with a space.
+        const AFTER: &[&str] = &[
+            "use crate::other::Value;",
+            "   ",
+            "pub fn parse_value(value: Value) -> Value { value } ",
+        ];
+        assert_eq!(AFTER[1], "   ");
+        assert!(AFTER[2].ends_with(' '));
+        let mut violating = scoped_checks(&spec, "reviewer:local");
+        violating["H002"] = json!({"status": "issue", "note": "src/lib.rs:2 is a space-only blank line and src/lib.rs:3 ends with a trailing space"});
+        // Note-only: admitted by ordinary coverage/consistency, but not approved;
+        // ordinary settlement supplies the blocking check finding.
+        let note_only = task_tool_result("review", &json!({"report": "Reviewed", "checks": violating.clone(), "findings": []})).unwrap();
+        note_only.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        let TurnResult::Review { mut verdict, .. } = note_only else { panic!("a review") };
+        assert!(!verdict.approved);
+        crate::lean::tasks::settle(&mut verdict, &obligations, false);
+        assert!(!verdict.approved);
+        assert!(verdict.findings.iter().any(|finding| finding["check"] == "H002" && finding["severity"] == "medium" && finding["issue"].as_str().unwrap_or_default().contains("src/lib.rs:2")), "{:?}", verdict.findings);
+        // An ordinary blocking linked finding is also admitted and cannot approve.
+        let linked = task_tool_result("review", &json!({"report": "Reviewed", "checks": violating, "findings": [{"check": "H002", "severity": "high", "issue": "H002: src/lib.rs:2 is a space-only blank line", "where": "src/lib.rs:2"}]} )).unwrap();
+        linked.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        let TurnResult::Review { mut verdict, .. } = linked else { panic!("a review") };
+        assert!(!verdict.approved);
+        crate::lean::tasks::settle(&mut verdict, &obligations, false);
+        assert!(!verdict.approved && verdict.findings.len() == 1 && verdict.findings[0]["severity"] == "high");
+        // Generic consistency still rejects an issue whose only finding is low.
+        let mut low = scoped_checks(&spec, "reviewer:local");
+        low["H002"] = json!({"status": "issue", "note": "src/lib.rs:2 is a space-only blank line"});
+        let low_only = task_tool_result("review", &json!({"report": "Reviewed", "checks": low, "findings": [{"check": "H002", "severity": "low", "issue": "tidy whitespace", "where": "src/lib.rs:2"}]} )).unwrap();
+        assert!(low_only.validate_task_for_role(&spec, "reviewer:local").unwrap_err().to_string().contains("all low"));
+        // Blocked cannot approve, either by derivation or by settlement.
+        let mut blocked = scoped_checks(&spec, "reviewer:local");
+        blocked["H001"] = json!({"status": "blocked", "note": "could not inspect src/lib.rs"});
+        let result = task_tool_result("review", &json!({"report": "Reviewed", "checks": blocked, "findings": []})).unwrap();
+        result.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        let TurnResult::Review { mut verdict, .. } = result else { panic!("a review") };
+        assert!(!verdict.approved);
+        crate::lean::tasks::settle(&mut verdict, &obligations, false);
+        assert!(!verdict.approved && verdict.findings.iter().any(|finding| finding["check"] == "H001"));
+        // An empty note is rejected when the review is built.
+        let mut empty = scoped_checks(&spec, "reviewer:local");
+        empty["H002"] = json!({"status": "ok", "note": " "});
+        assert!(task_tool_result("review", &json!({"report": "Reviewed", "checks": empty, "findings": []})).is_err());
+    }
+
+    #[test]
+    fn reviewer_admission_admits_a_reasoned_h_na() {
+        let spec = task();
+        let mut checks = scoped_checks(&spec, "reviewer:local");
+        checks["H002"] = json!({"status": "n/a", "note": "only assets/logo.bin changed: Binary files a/assets/logo.bin and b/assets/logo.bin differ; no added or changed text lines"});
+        let na = task_tool_result("review", &json!({"report": "Reviewed", "checks": checks, "findings": []})).unwrap();
+        na.validate_task_for_role(&spec, "reviewer:local").unwrap();
+        assert!(matches!(na, TurnResult::Review { verdict, .. } if verdict.approved));
+    }
+
     #[test]
     fn the_runtime_names_a_question_by_its_content() {
         let args = json!({"context": "Scope decides the work.", "question": "Which scope?",

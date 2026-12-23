@@ -96,7 +96,9 @@ fn prepare_review(core: &Core, work: &mut RecoveryWork) -> Result<ManualReview> 
         core.set_status(&work.req.conversation, &mut work.task, status::REVIEWING)?;
     }
     let verdict = run_reviewer(core, work, &snapshot, &changes)?;
-    let obligations = tasks::obligations(&work.spec);
+    let obligations =
+        tasks::task_review_obligations(&work.spec, &format!("reviewer:{}", work.task.id))
+            .unwrap_or_else(|_| tasks::obligations(&work.spec));
     let mut verdict = verdict;
     tasks::settle(
         &mut verdict,
@@ -682,7 +684,8 @@ fn feedback(
     round: u32,
 ) -> serde_json::Value {
     let (effect, effect_cut) = tasks::effect(&review.stat, fixed);
-    let obligations = tasks::obligations(spec);
+    let obligations = tasks::task_review_obligations(spec, &format!("reviewer:{}", spec.id))
+        .unwrap_or_else(|_| tasks::obligations(spec));
     json!({ "round": round, "effect": effect, "effect_cut": effect_cut,
         "coverage": tasks::coverage(&review.verdict, &obligations),
         "manual_snapshot": { "result": review.snapshot, "round": round } })

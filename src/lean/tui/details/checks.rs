@@ -26,7 +26,8 @@ pub fn check_rows(stored: &Value) -> Vec<CheckRow> {
         &spec.goal,
         spec.summary.as_deref(),
     );
-    obligations(&spec)
+    crate::lean::tasks::task_review_obligations(&spec, &format!("reviewer:{}", spec.id))
+        .unwrap_or_else(|_| obligations(&spec))
         .into_iter()
         .map(|(id, text)| {
             let text = if id == crate::lean::tasks::GOAL_CHECK {

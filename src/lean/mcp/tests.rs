@@ -614,9 +614,11 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     assert!(schema["properties"]["goal"].is_object());
     assert!(schema["properties"]["C1"].is_object());
     assert!(schema["properties"]["C1"].get("description").is_none());
-    let ids = crate::lean::tasks::obligations(&task).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    let scoped = crate::lean::tasks::task_review_obligations(&task, "reviewer:t").unwrap();
+    let ids = scoped.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
     assert_eq!(review["inputSchema"]["properties"]["findings"]["items"]["properties"]["check"]["enum"], json!(ids));
-    assert_eq!(schema["required"].as_array().unwrap().len(),crate::lean::tasks::obligations(&task).len());
+    assert_eq!(schema["required"].as_array().unwrap().len(), scoped.len());
+    assert!(ids.iter().any(|id| id == "H001"), "code review schema includes H001: {ids:?}");
 }
 
 #[test]

@@ -145,7 +145,8 @@ pub(super) fn record_checks(
     spec: &TaskContract,
     verdict: &Verdict,
 ) -> Result<()> {
-    let obligations = tasks::obligations(spec);
+    let obligations = tasks::task_review_obligations(spec, &format!("reviewer:{}", task.id))
+        .unwrap_or_else(|_| tasks::obligations(spec));
     for (id, _) in &obligations {
         record_one(core, conversation, task, verdict, id);
     }
@@ -226,7 +227,8 @@ fn set_feedback(
     summary_effect: Option<(String, bool)>,
     repairs: u64,
 ) {
-    let obligations = tasks::obligations(spec);
+    let obligations = tasks::task_review_obligations(spec, &format!("reviewer:{}", task.id))
+        .unwrap_or_else(|_| tasks::obligations(spec));
     let effect = summary_effect
         .or_else(|| changes.map(|change| (change.to_owned(), false)))
         .or_else(|| (!spec.change_kind.has_delivery()).then(|| tasks::report_effect(report)));
