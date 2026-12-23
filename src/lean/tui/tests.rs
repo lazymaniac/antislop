@@ -676,6 +676,31 @@ fn graph_chat_focus_shows_its_draft_and_a_paused_turn_is_not_working() {
     let blocked = shown(&mut app, 120, 40);
     assert!(blocked.contains("! Worker · needs decision"), "{blocked}");
     assert!(!blocked.contains("Worker · failed"), "{blocked}");
+
+    // On a shared unit, each stage uses its own task status rather than the
+    // selected stage's task status.
+    app.view.tasks.insert(
+        0,
+        view::TaskRow {
+            id: "opt".into(),
+            kind: "options".into(),
+            status: "failed".into(),
+            ..Default::default()
+        },
+    );
+    app.view.tasks[1].depends_on.push("opt".into());
+    app.view.task_meta.insert(
+        "opt".into(),
+        view::TaskMeta {
+            options_for: Some("t1".into()),
+            ..Default::default()
+        },
+    );
+    app.generation += 1;
+    let shared = shown(&mut app, 120, 40);
+    assert!(shared.contains("! Worker · needs decision"), "{shared}");
+    assert!(shared.contains("Options · failed"), "{shared}");
+    assert!(!shared.contains("Options · needs decision"), "{shared}");
 }
 
 #[test]

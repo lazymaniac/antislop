@@ -15,7 +15,7 @@ impl App {
 
     /// Whether the graph is laid out, and so clicked and steered, as the
     /// office; the same rule, and theme, its painter applied last.
-    fn office_layout(&self) -> bool {
+    pub(super) fn office_layout(&self) -> bool {
         self.graph_theme
             .unwrap_or_else(Theme::from_env)
             .with_office(self.office_view)

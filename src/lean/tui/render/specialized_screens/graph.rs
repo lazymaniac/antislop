@@ -377,6 +377,7 @@ impl App {
         theme: &Theme,
     ) {
         use crate::lean::tui::work_units::InspectorAction;
+        use crate::lean::{task_role, tasks::status::NEEDS_USER};
         frame.render_widget(Block::default().style(theme.card()), area);
         let Some(unit) = graph.work.for_stage(&self.selected) else {
             return;
@@ -399,7 +400,7 @@ impl App {
         let available = usize::from(content.height);
         let mut lines = Vec::new();
         let mut hits = Vec::new();
-        let active_task = crate::lean::task_role(&selected)
+        let active_task = task_role(&selected)
             .and_then(|(id, _)| self.view.tasks.iter().find(|task| task.id == id));
         let task = active_task.or_else(|| {
             unit.task
@@ -408,9 +409,13 @@ impl App {
         });
         for stage in &unit.stages {
             let health = graph::health(&self.view, &stage.id.0);
+            let stage_task = task_role(&stage.id.0)
+                .and_then(|(id, _)| self.view.tasks.iter().find(|t| t.id == id));
             let needs_decision = health == graph::Health::Problem
-                && (task.is_some_and(|t| t.status == "needs_user")
-                    || self.view.approvals.iter().any(|a| a.role == stage.id.0));
+                && (stage_task.is_some_and(|t| t.status == NEEDS_USER)
+                    || unit
+                        .approvals_awaiting_user(&self.view)
+                        .any(|a| self.view.agent_key(&a.role) == stage.id.0));
             let (glyph, state) = if self.view.paused && health == graph::Health::Working {
                 (theme.glyphs().paused.into(), "paused")
             } else if needs_decision {
@@ -459,7 +464,7 @@ impl App {
             )
         });
         for member in &unit.stages {
-            if let Some((id, _)) = crate::lean::task_role(&member.id.0)
+            if let Some((id, _)) = task_role(&member.id.0)
                 && let Some(member_task) = self.view.tasks.iter().find(|task| task.id == id)
                 && task.is_none_or(|selected| selected.id != member_task.id)
                 && let Some(reason) = &member_task.reason
