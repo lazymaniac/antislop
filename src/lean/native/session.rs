@@ -97,6 +97,10 @@ impl Session {
         self.identity.lock().ok()?.clone()
     }
 
+    pub(crate) fn process_id(&self) -> Option<u32> {
+        self.terminal.lock().ok()?.process_id()
+    }
+
     pub(crate) fn touch(&self) {
         if let Ok(mut touched) = self.touched.lock() {
             *touched = Instant::now();

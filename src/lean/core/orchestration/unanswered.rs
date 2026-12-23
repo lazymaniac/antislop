@@ -1,6 +1,38 @@
 use crate::lean::*;
 
 impl Core {
+    pub(in crate::lean) fn apply_committed_replies(
+        self: &Arc<Self>,
+        conversation: &str,
+        cancel: &AtomicBool,
+    ) {
+        let apply = || -> Result<()> {
+            while !self.fenced()
+                && let Some(reply) = self.store.committed_reply(conversation)?
+            {
+                let answer =
+                    serde_json::from_str::<turn_result::TurnResult>(&reply.result)?.encode()?;
+                if reply.current && reply.role == PLANNER {
+                    self.apply_planner_receipt(conversation, reply.upto, &answer, cancel)?;
+                } else if reply.current {
+                    self.apply_orchestrator_receipt(conversation, reply.upto, &answer, cancel)?;
+                }
+                if self.fenced() {
+                    break;
+                }
+                self.store
+                    .complete_committed_turn(&reply.turn, reply.current)?;
+            }
+            Ok(())
+        };
+        if let Err(error) = apply() {
+            self.notice(
+                conversation,
+                &format!("could not apply an interrupted reply: {error}"),
+            );
+        }
+    }
+
     /// The next message boundary for the orchestrator or planner.
     pub(in crate::lean) fn unanswered(&self, conversation: &str) -> Result<Option<u64>> {
         // A failed turn counts as handled (the next message asks again); one

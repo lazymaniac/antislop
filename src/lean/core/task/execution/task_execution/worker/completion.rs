@@ -14,6 +14,9 @@ pub(in crate::lean) fn complete_report(
     worktree: Option<&Path>,
     raw: String,
 ) -> Result<Option<WorkerCompletion>> {
+    if core.fenced() {
+        return Ok(None);
+    }
     task.report = Some(raw.clone());
     core.store.update_task(task)?;
     let result: turn_result::TurnResult = serde_json::from_str(&raw)?;
@@ -28,6 +31,9 @@ fn finish_report(
     worktree: Option<&Path>,
     result: turn_result::TurnResult,
 ) -> Result<Option<WorkerCompletion>> {
+    if core.fenced() {
+        return Ok(None);
+    }
     match result {
         turn_result::TurnResult::Completed {
             report,

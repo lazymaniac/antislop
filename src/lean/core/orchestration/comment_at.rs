@@ -258,6 +258,16 @@ impl Core {
     }
 
     pub fn cancel(&self, conversation: &str) {
+        if let Err(error) = self.store.record_explicit_cancellation(conversation) {
+            self.notice(
+                conversation,
+                &format!("could not persist cancellation: {error}"),
+            );
+        }
+        self.cancel_for_shutdown(conversation);
+    }
+
+    pub(in crate::lean) fn cancel_for_shutdown(&self, conversation: &str) {
         if self
             .activity
             .finishing

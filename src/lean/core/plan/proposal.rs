@@ -273,7 +273,22 @@ impl Core {
             config,
             cancel,
         } = publication;
-        let review = self.review_plan(conversation, project, plan, specs, config, cancel)?;
+        if self.fenced() {
+            return Ok(());
+        }
+        let review = self.review_plan(
+            conversation,
+            project,
+            plan,
+            specs,
+            config,
+            cancel,
+            text,
+            addressed,
+        )?;
+        if self.fenced() {
+            return Ok(());
+        }
         if cancel.load(Ordering::SeqCst) {
             self.cancel_proposed_plan(&plan.id)?;
             return Ok(());
@@ -286,7 +301,7 @@ impl Core {
         drop(_graph);
         // A cancel that arrived after the review but before the activated plan
         // registered its own flag would otherwise be lost.
-        if cancel.load(Ordering::SeqCst) {
+        if cancel.load(Ordering::SeqCst) && !self.fenced() {
             self.cancel(conversation);
         }
         Ok(())

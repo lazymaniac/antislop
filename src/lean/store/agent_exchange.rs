@@ -135,6 +135,13 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
+        if turn_interrupted(&tx, turn)? {
+            crate::require(
+                previous.as_ref() == Some(&encoded),
+                "turn was interrupted; its result was not recorded",
+            )?;
+            return Ok(());
+        }
         if let Some(previous) = previous {
             crate::require(previous == encoded, "turn already has a different result")?;
         } else {

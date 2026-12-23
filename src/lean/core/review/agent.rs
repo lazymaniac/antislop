@@ -117,12 +117,13 @@ fn review_audit(
         core.plan_report(conversation, plan, cancel)?;
         return Ok(());
     }
-    core.review(
+    core.review_with_assignment(
         conversation,
         AUDITOR,
         None,
         project,
         cancel,
+        Some(queued_assignment(core, conversation, AUDITOR, None, &[])?),
         |_, request, inputs| {
             tasks::render_no_plan_audit(&project.to_string_lossy(), request, inputs)
         },
@@ -148,12 +149,13 @@ fn review_plan(
         None => None,
     };
     let team_guidance = core.store.team_guidance(conversation)?;
-    core.review(
+    core.review_with_assignment(
         conversation,
         role,
         plan,
         project,
         cancel,
+        Some(queued_assignment(core, conversation, role, plan, &specs)?),
         |initial, request, inputs| {
             let request = match &scope_context {
                 Some(scope) => format!("{scope}\nNew messages:\n{request}"),
@@ -175,6 +177,35 @@ fn review_plan(
     )?
     .map_err(Error::Invalid)?;
     Ok(())
+}
+
+fn queued_assignment(
+    core: &Core,
+    conversation: &str,
+    role: &str,
+    plan: Option<&str>,
+    specs: &[TaskContract],
+) -> Result<store::WorkflowAssignment> {
+    let requests: Vec<_> = core
+        .store
+        .pending_mail(conversation, role)?
+        .into_iter()
+        .map(|mail| json!({"id": mail.id, "text": mail.text}))
+        .collect();
+    Ok(store::WorkflowAssignment {
+        owner_kind: if role == AUDITOR {
+            "queued_audit"
+        } else {
+            "queued_review"
+        }
+        .into(),
+        owner_id: plan.unwrap_or(conversation).into(),
+        payload: Some(
+            json!({"role": role, "plan": plan, "specs": specs, "requests": requests}).to_string(),
+        ),
+        request_key: None,
+        binding: None,
+    })
 }
 
 fn task_contracts(tasks: &[Task]) -> Result<Vec<TaskContract>> {

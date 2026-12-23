@@ -80,6 +80,9 @@ impl Core {
         plan: &PreparedPlan,
         review: &std::result::Result<Verdict, String>,
     ) -> Result<()> {
+        if self.fenced() {
+            return Ok(());
+        }
         // Review runs outside the graph lock. An accepted plan may have
         // started since this draft was prepared; never publish it over workers.
         if let Err(error) = self.ensure_replacement_plan_allowed(conversation) {

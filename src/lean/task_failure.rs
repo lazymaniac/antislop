@@ -2,6 +2,9 @@ use super::*;
 impl Core {
     /// Records a scheduled task execution failure with its raw cause.
     pub(super) fn fail_scheduled_task(&self, conversation: &str, task: &mut Task, error: &Error) {
+        if self.fenced() {
+            return;
+        }
         append_report_entry(task, "runtime", &error.to_string());
         let _ = self.stop(conversation, task, status::FAILED, Some(&error.to_string()));
     }
@@ -14,6 +17,9 @@ impl Core {
         role: &str,
         cancel: &AtomicBool,
     ) -> Result<()> {
+        if self.fenced() {
+            return Ok(());
+        }
         let error = self
             .store
             .last_turn(conversation, role)?
@@ -32,6 +38,9 @@ impl Core {
         role: &str,
         error: &str,
     ) -> Result<()> {
+        if self.fenced() {
+            return Ok(());
+        }
         append_failed_turn(task, next, role, error);
         self.stop(
             conversation,

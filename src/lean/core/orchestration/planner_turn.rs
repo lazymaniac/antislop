@@ -40,6 +40,17 @@ impl Core {
         self.handle_planner_answer(&context, &answer, cancel)
     }
 
+    pub(in crate::lean) fn apply_planner_receipt(
+        self: &Arc<Self>,
+        conversation: &str,
+        upto: u64,
+        answer: &str,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let context = self.planner_turn_context(conversation, upto)?;
+        self.handle_planner_answer(&context, answer, cancel)
+    }
+
     fn planner_turn_context<'a>(
         &self,
         conversation: &'a str,
@@ -297,6 +308,8 @@ fn planner_setup<'a>(context: &PlannerTurnContext<'a>) -> TurnSetup<'a> {
         add_dirs: vec![],
 
         upto_message: context.upto,
+        recovery_origin: None,
+        assignment: None,
     }
 }
 

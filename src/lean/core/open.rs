@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::daemon::activation;
 
 /// Work the previous process left in flight.
 struct InterruptedWork {
@@ -48,7 +49,9 @@ impl Core {
         {
             self.maybe_continue_plan(conversation, &plan)?;
         }
-        if self.unanswered(conversation)?.is_some() {
+        if self.unanswered(conversation)?.is_some()
+            || self.store.committed_reply(conversation)?.is_some()
+        {
             self.wake(conversation);
         }
         if self
@@ -133,7 +136,7 @@ fn recover_agents_and_turns(store: &Store, state: &Path) -> Result<InterruptedWo
     reap_orphaned_agents(store)?;
     let running = store
         .db()
-        .prepare("SELECT DISTINCT conversation_id FROM turns WHERE status='running'")?
+        .prepare("SELECT DISTINCT conversation_id FROM turns WHERE status='running' AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id) AND NOT EXISTS(SELECT 1 FROM workflow_cancellations c WHERE c.owner_kind='turn' AND c.owner_id=turns.id)")?
         .query_map([], |row| row.get(0))?
         .collect::<std::result::Result<_, _>>()?;
     let cut_off = store.interrupt_running_turns()?;
@@ -188,7 +191,7 @@ fn spawn_native_reaper(core: &Arc<Core>) {
 }
 
 fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Startup) -> Result<()> {
-    crate::lean::daemon::activation::recover(core)?;
+    activation::recover(core)?;
     core.restore_session_branches()?;
     core.store.interrupt_revision_jobs()?;
     if let Err(error) =
@@ -199,14 +202,13 @@ fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Star
     finish_interviews(core)?;
     // Confirm a runtime handoff before registering any plan runner. Otherwise
     // a runner can exit on the pending marker just as confirmation resumes it.
-    let accepting =
-        !crate::lean::daemon::activation::pending(core) && !core.state.join("stopped").exists();
+    let accepting = !activation::pending(core) && !core.state.join("stopped").exists();
     let runnable = if accepting {
         requeue_interrupted(core, &interrupted.plans)
     } else {
         Vec::new()
     };
-    if accepting && startup == Startup::Hold {
+    if startup == Startup::Hold && !activation::pending(core) {
         hold_interrupted_work(core, &interrupted, &runnable)?;
     }
     wake_planning(core)?;
@@ -251,6 +253,12 @@ fn hold_interrupted_work(
             .map(|(conversation, _)| conversation.clone()),
     );
     held.extend(core.store.pending_mail_conversations()?);
+    held.extend(
+        core.store
+            .pending_interruption_claims_all()?
+            .into_iter()
+            .map(|claim| claim.conversation_id),
+    );
     for conversation in core.store.conversations()? {
         if core.delivered_answers_pending(&conversation.id)? {
             held.insert(conversation.id);

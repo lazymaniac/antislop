@@ -17,6 +17,15 @@ impl Store {
         }
         // Additive runtime tables; no existing session is repaired or resumed.
         connection.execute_batch(include_str!("runtime_policy.sql"))?;
+        connection.execute_batch(include_str!("interruption_schema.sql"))?;
+        let turns_have_origin: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('turns') WHERE name='recovery_origin')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !turns_have_origin {
+            connection.execute("ALTER TABLE turns ADD COLUMN recovery_origin TEXT", [])?;
+        }
         connection.execute_batch("PRAGMA foreign_keys=ON;")?;
         let migration =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -228,6 +237,15 @@ impl Store {
         )?;
         tx.execute("DELETE FROM agent_results WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM agent_evidence WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
+        tx.execute("DELETE FROM turn_assignments WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
+        tx.execute(
+            "DELETE FROM interruption_claims WHERE conversation_id=?1",
+            [conversation],
+        )?;
+        tx.execute(
+            "DELETE FROM workflow_cancellations WHERE conversation_id=?1",
+            [conversation],
+        )?;
         tx.execute("DELETE FROM turn_inputs WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?1)", [conversation])?;
         tx.execute("DELETE FROM scope_revision_proposals WHERE request IN (SELECT id FROM plan_revision_jobs WHERE conversation_id=?1)",[conversation])?;
         tx.execute("DELETE FROM plan_scopes WHERE plan_id IN (SELECT id FROM plans WHERE conversation_id=?1)",[conversation])?;

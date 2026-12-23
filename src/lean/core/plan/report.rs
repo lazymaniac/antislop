@@ -14,7 +14,7 @@ impl Core {
         Ok(self.finished_plan_report(conversation, plan_id, cancel)?.0)
     }
 
-    pub(super) fn finished_plan_report(
+    pub(in crate::lean) fn finished_plan_report(
         self: &Arc<Self>,
         conversation: &str,
         plan_id: &str,
@@ -55,12 +55,30 @@ impl Core {
         text: &mut String,
     ) -> Result<u64> {
         let code_review = self.store.team(input.conversation)? == tasks::Team::CodeReview;
+        if self.fenced() {
+            return Ok(0);
+        }
         let binding = self.final_audit_binding(input.conversation, input.plan_id)?;
+        let assignment = store::WorkflowAssignment {
+            owner_kind: "audit".into(),
+            owner_id: input.plan_id.to_owned(),
+            payload: Some(
+                json!({
+                    "plan": input.plan_id,
+                    "binding": binding,
+                    "results": input.results,
+                })
+                .to_string(),
+            ),
+            request_key: None,
+            binding: Some(binding.clone()),
+        };
         let mut audit = self.run_report_audit(
             input.conversation,
             input.plan_id,
             input.cancel,
             input.results,
+            assignment,
         )?;
         let audit_report = audit.as_ref().ok().map(|(report, _)| report.clone());
         let source = self.locks.source(input.conversation);
@@ -78,6 +96,9 @@ impl Core {
             audit = Err(reason);
         } else if self.final_audit_binding(input.conversation, input.plan_id)? != binding {
             audit=Err("plan, scope or integrated files changed during final audit; audit the current result again".into());
+        }
+        if self.fenced() {
+            return Ok(0);
         }
         let mut verdict = audit.map(|(_, verdict)| verdict);
         apply_audit_gates(&mut verdict, input.tasks);
@@ -183,6 +204,7 @@ impl Core {
         plan_id: &str,
         cancel: &AtomicBool,
         results: &str,
+        assignment: store::WorkflowAssignment,
     ) -> Result<std::result::Result<(String, Verdict), String>> {
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
         let integrated = if git::is_repository(&project) {
@@ -226,12 +248,13 @@ impl Core {
                 )
             })
             .unwrap_or_default();
-        self.review_with_report(
+        self.review_with_report_assignment(
             conversation,
             AUDITOR,
             Some(plan_id),
             &integrated,
             cancel,
+            Some(assignment),
             |_first, request, inputs| {
                 let audit_request = if request.is_empty() {
                     sources

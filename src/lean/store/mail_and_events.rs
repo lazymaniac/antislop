@@ -54,6 +54,10 @@ impl Store {
         }
         let mut db = self.db();
         let tx = db.transaction()?;
+        if turn_interrupted(&tx, turn)? {
+            tx.commit()?;
+            return Ok(());
+        }
         let now = now_ms();
         for id in ids {
             tx.execute(

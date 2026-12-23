@@ -6,6 +6,9 @@ pub(super) fn finish(
     events: TurnEvents<'_>,
     cancel: &AtomicBool,
 ) -> Result<Option<String>> {
+    if core.store.turn_interrupted(&events.turn.id)? {
+        return Ok(None);
+    }
     match outcome {
         Ok(outcome) => finish_success(core, outcome, events, cancel),
         Err(error) => finish_failure(core, error, events, cancel),
@@ -33,9 +36,13 @@ fn finish_success(
         return Err(error);
     }
     core.store.finish_turn(&turn.id, TurnStatus::Done, None)?;
+    if core.store.turn_interrupted(&turn.id)? {
+        return Ok(None);
+    }
     let delivered = events.inbox.iter().map(|mail| mail.id).collect::<Vec<_>>();
     core.store
         .mark_delivered(&events.conversation, &delivered, &turn.id)?;
+    core.store.settle_recovery_successor(&turn.id)?;
     events.announce(
         "turn_finished",
         json!({
@@ -62,8 +69,12 @@ fn finish_failure(
     let error = agent::persisted_error(&error.to_string());
     core.store
         .finish_turn(&events.turn.id, status, Some(&error))?;
+    if core.store.turn_interrupted(&events.turn.id)? {
+        return Ok(None);
+    }
     record_failed_mail(&events, &error);
     let steered = core.store.requeue_steered(&events.turn.id)?;
+    core.store.settle_recovery_successor(&events.turn.id)?;
     if !steered.is_empty() {
         events.announce(
             "mail_delivery_failed",

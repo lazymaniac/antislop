@@ -456,6 +456,14 @@ impl Core {
         outcome: Result<()>,
         reply_to_planner: bool,
     ) {
+        if self.fenced() {
+            self.revisions
+                .jobs
+                .lock()
+                .expect("revision jobs mutex")
+                .remove(owner);
+            return;
+        }
         if let Err(error) = self.store.finish_revision_job(request, &outcome) {
             self.notice(
                 owner,

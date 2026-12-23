@@ -114,6 +114,10 @@ impl Core {
         plan_id: &str,
         cancel: &AtomicBool,
     ) -> Result<bool> {
+        if self.fenced() {
+            self.clear_running_plan(conversation);
+            return Ok(true);
+        }
         let snapshot = self.audited_plan_snapshot(plan_id)?;
         let report = self.finished_plan_report(conversation, plan_id, cancel);
         let _graph = self.locks.graph();
@@ -160,6 +164,10 @@ impl Core {
         // Cancellation and the plan-to-orchestrator handoff use this same
         // lock order, so a cancelled plan cannot wake a new uncancelled turn.
         if cancel.load(Ordering::SeqCst) {
+            plans.remove(conversation);
+            return;
+        }
+        if self.fenced() {
             plans.remove(conversation);
             return;
         }
@@ -215,6 +223,7 @@ impl Core {
 
     pub(in crate::lean) fn orchestrate(self: &Arc<Self>, conversation: &str, cancel: &AtomicBool) {
         loop {
+            self.apply_committed_replies(conversation, cancel);
             let Some(upto) = self.next_orchestration_upto(conversation, cancel) else {
                 return;
             };

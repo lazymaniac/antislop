@@ -48,6 +48,9 @@ impl Core {
             request: lease.request,
             checkpoints: &checkpoints,
         })?;
+        if self.fenced() {
+            return Ok(());
+        }
         require(!context.cancel.load(Ordering::SeqCst), "revision cancelled")?;
         if context.revision.scope.is_some() {
             let interrupted = self.cancel_affected_tasks(&affected);
@@ -90,13 +93,27 @@ impl Core {
             .store
             .previous_revision_findings(&context.revision.plan, context.revision.base_revision)?;
         let team_guidance = self.store.team_guidance(context.conversation)?;
+        let request_key = self
+            .store
+            .revision_job(data.request)?
+            .get("request_key")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let assignment = store::WorkflowAssignment {
+            owner_kind: "revision_job".into(),
+            owner_id: data.request.to_owned(),
+            payload: Some(serde_json::to_string(&context.revision)?),
+            request_key,
+            binding: None,
+        };
         let review = self
-            .review(
+            .review_with_assignment(
                 context.conversation,
                 PLAN_REVIEWER,
                 Some(&context.revision.plan),
                 &context.project,
                 context.cancel,
+                Some(assignment),
                 |initial, request, inputs| {
                     let full_scope_review = context.revision.scope.is_some();
                     let scope = if full_scope_review {

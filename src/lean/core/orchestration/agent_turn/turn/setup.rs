@@ -16,17 +16,33 @@ pub(super) fn wait_until_resumed(
 }
 
 pub(super) fn begin<'a>(core: &Core, setup: TurnSetup<'a>) -> Result<TurnState<'a>> {
+    let _lifecycle = core
+        .locks
+        .session_lifecycle
+        .lock()
+        .expect("session lifecycle mutex");
+    core.require_accepting()?;
     let start = TurnStart::new(core, setup)?;
     let (inbox, history_mail) =
         pending_inbox(core, start.conversation, &start.role, start.upto_message)?;
     let comments = pending_comments(core, start.conversation, &start.role, start.upto_message)?;
-    let turn = core.store.start_turn(
+    let turn = core.store.start_turn_inner(
         start.conversation,
         &start.role,
         &start.provider,
         start.upto_message,
         start.plan_id.as_deref(),
+        start.assignment.clone(),
+        start.recovery_origin.as_deref(),
     )?;
+    if start.recovery_origin.is_none() {
+        core.store.supersede_interruptions(
+            start.conversation,
+            &start.role,
+            start.assignment.as_ref(),
+        )?;
+    }
+    drop(_lifecycle);
     attribute_inbox(core, start.conversation, &inbox, &turn.id)?;
     Ok(start.finish(turn, inbox, history_mail, comments))
 }
@@ -43,6 +59,8 @@ struct TurnStart<'a> {
     upto_message: u64,
     provider: String,
     resume: Option<String>,
+    recovery_origin: Option<String>,
+    assignment: Option<store::WorkflowAssignment>,
 }
 
 impl<'a> TurnStart<'a> {
@@ -62,6 +80,8 @@ impl<'a> TurnStart<'a> {
             upto_message: parts.upto_message,
             provider,
             resume,
+            recovery_origin: parts.recovery_origin,
+            assignment: parts.assignment,
         })
     }
 
@@ -163,6 +183,8 @@ struct SetupParts<'a> {
     add_dirs: Vec<PathBuf>,
 
     upto_message: u64,
+    recovery_origin: Option<String>,
+    assignment: Option<store::WorkflowAssignment>,
 }
 
 impl<'a> SetupParts<'a> {
@@ -177,6 +199,8 @@ impl<'a> SetupParts<'a> {
             add_dirs,
 
             upto_message,
+            recovery_origin,
+            assignment,
         } = setup;
         Self {
             session_policy,
@@ -188,6 +212,8 @@ impl<'a> SetupParts<'a> {
             add_dirs,
 
             upto_message,
+            recovery_origin,
+            assignment,
         }
     }
 }

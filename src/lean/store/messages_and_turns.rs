@@ -121,10 +121,52 @@ impl Store {
         upto_message: u64,
         plan_id: Option<&str>,
     ) -> Result<Turn> {
+        self.start_turn_inner(
+            conversation,
+            role,
+            provider,
+            upto_message,
+            plan_id,
+            None,
+            None,
+        )
+    }
+
+    pub fn start_turn_with_assignment(
+        &self,
+        conversation: &str,
+        role: &str,
+        provider: &str,
+        upto_message: u64,
+        plan_id: Option<&str>,
+        assignment: Option<WorkflowAssignment>,
+    ) -> Result<Turn> {
+        self.start_turn_inner(
+            conversation,
+            role,
+            provider,
+            upto_message,
+            plan_id,
+            assignment,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::lean) fn start_turn_inner(
+        &self,
+        conversation: &str,
+        role: &str,
+        provider: &str,
+        upto_message: u64,
+        plan_id: Option<&str>,
+        assignment: Option<WorkflowAssignment>,
+        recovery_origin: Option<&str>,
+    ) -> Result<Turn> {
         let mut db = self.db();
         let tx = db.transaction()?;
         let resolved_plan = Self::resolve_turn_plan(&tx, role, plan_id)?;
-        let turn = Self::insert_turn(
+        let mut turn = Self::insert_turn(
             &tx,
             conversation,
             role,
@@ -132,6 +174,30 @@ impl Store {
             upto_message,
             resolved_plan,
         )?;
+        turn.recovery_origin = recovery_origin.map(str::to_string);
+        tx.execute(
+            "UPDATE turns SET recovery_origin=?2 WHERE id=?1",
+            params![turn.id, turn.recovery_origin],
+        )?;
+        if let Some(assignment) = assignment {
+            Self::clear_workflow_cancellation_tx(
+                &tx,
+                &assignment.owner_kind,
+                &assignment.owner_id,
+            )?;
+            tx.execute(
+                "INSERT INTO turn_assignments(turn_id,owner_kind,owner_id,payload,request_key,binding,event_floor) VALUES(?1,?2,?3,?4,?5,?6,(SELECT coalesce(max(seq),0) FROM events))",
+                params![turn.id, assignment.owner_kind, assignment.owner_id, assignment.payload, assignment.request_key, assignment.binding],
+            )?;
+        }
+        if let Some(origin) = recovery_origin {
+            let claimed = tx.execute(
+                "UPDATE interruption_claims SET disposition='successor',successor_turn_id=?2
+                 WHERE origin_turn_id=?1 AND disposition='pending' AND successor_turn_id IS NULL",
+                params![origin, turn.id],
+            )?;
+            crate::require(claimed > 0, "interruption claim is not pending")?;
+        }
         tx.commit()?;
         Ok(turn)
     }
@@ -204,15 +270,50 @@ impl Store {
         Ok(rows)
     }
 
+    pub fn recorded_processes(&self) -> Result<Vec<(u32, i64, String)>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT pid,started_ms,provider FROM native_processes
+             UNION
+             SELECT pid,started_ms,provider FROM turns
+             WHERE status='running' AND pid IS NOT NULL",
+        )?;
+        Ok(statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<std::result::Result<_, _>>()?)
+    }
+
     pub fn finish_turn(&self, turn: &str, status: TurnStatus, error: Option<&str>) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute(
-            "UPDATE turns SET status=?2,error=?3,finished_ms=?4 WHERE id=?1",
+            "UPDATE turns SET status=?2,error=?3,finished_ms=?4
+             WHERE id=?1 AND status='running' AND NOT EXISTS(
+               SELECT 1 FROM interruption_claims WHERE origin_turn_id=?1)",
             params![turn, status.as_str(), error, now_ms()],
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn start_turn_from_recovery(
+        &self,
+        conversation: &str,
+        role: &str,
+        provider: &str,
+        upto_message: u64,
+        plan_id: Option<&str>,
+        origin: &str,
+    ) -> Result<Turn> {
+        self.start_turn_inner(
+            conversation,
+            role,
+            provider,
+            upto_message,
+            plan_id,
+            None,
+            Some(origin),
+        )
     }
 
     /// The latest turn of `role`, which carries the session to resume and the
@@ -235,6 +336,7 @@ fn new_turn(role: &str, upto_message: u64, plan_id: Option<String>) -> Turn {
         error: None,
         upto_message,
         plan_id,
+        recovery_origin: None,
     }
 }
 
@@ -245,8 +347,8 @@ fn persist_turn(
     turn: &Turn,
 ) -> Result<()> {
     tx.execute(
-        "INSERT INTO turns(id,conversation_id,plan_id,role,provider,status,upto_message,started_ms)
-         VALUES(?1,?2,?3,?4,?5,'running',?6,?7)",
+        "INSERT INTO turns(id,conversation_id,plan_id,role,provider,status,upto_message,started_ms,recovery_origin)
+         VALUES(?1,?2,?3,?4,?5,'running',?6,?7,?8)",
         params![
             turn.id,
             conversation,
@@ -254,7 +356,8 @@ fn persist_turn(
             turn.role,
             provider,
             turn.upto_message as i64,
-            now_ms()
+            now_ms(),
+            turn.recovery_origin
         ],
     )?;
     Ok(())

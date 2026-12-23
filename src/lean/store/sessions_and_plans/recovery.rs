@@ -1,48 +1,390 @@
 use super::*;
+use crate::lean::{AUDITOR, ORCHESTRATION_ROLES, PLAN_REVIEWER, task_role};
+use rusqlite::{Connection, ToSql};
 
-type RunningTurn = (String, String, Option<String>, String);
+type WorkflowAssignmentRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+struct TurnDetails {
+    conversation: String,
+    plan: Option<String>,
+    role: String,
+    upto: i64,
+    pid: Option<u32>,
+    process_started_ms: i64,
+    provider: String,
+    task: Option<String>,
+    round: Option<i64>,
+    generation: i64,
+    has_context: bool,
+    checkpoint: Option<String>,
+}
+
+fn turn_details(tx: &rusqlite::Transaction<'_>, turn: &str) -> Result<TurnDetails> {
+    Ok(tx.query_row(
+        "SELECT t.conversation_id,t.plan_id,t.role,t.upto_message,t.pid,
+                coalesce((SELECT started_ms FROM native_processes p WHERE p.pid=t.pid),t.started_ms),
+                t.provider,s.task_id,s.round,
+                coalesce(x.generation,(SELECT generation FROM task_inputs WHERE task_id=s.task_id),0),
+                EXISTS(SELECT 1 FROM run_contexts r WHERE r.turn_id=t.id),
+                (SELECT result FROM tasks WHERE id=s.task_id)
+         FROM turns t
+         LEFT JOIN turn_scopes s ON s.turn_id=t.id
+         LEFT JOIN turn_inputs x ON x.turn_id=t.id
+         WHERE t.id=?1",
+        [turn],
+        |row| {
+            Ok(TurnDetails {
+                conversation: row.get(0)?,
+                plan: row.get(1)?,
+                role: row.get(2)?,
+                upto: row.get(3)?,
+                pid: row.get(4)?,
+                process_started_ms: row.get(5)?,
+                provider: row.get(6)?,
+                task: row.get(7)?,
+                round: row.get(8)?,
+                generation: row.get(9)?,
+                has_context: row.get(10)?,
+                checkpoint: row.get(11)?,
+            })
+        },
+    )?)
+}
+
+impl TurnDetails {
+    fn claim<'a>(
+        &'a self,
+        turn: &'a str,
+        owner_kind: &'a str,
+        owner_id: &'a str,
+        assignment: Option<&'a WorkflowAssignment>,
+    ) -> ClaimInput<'a> {
+        ClaimInput {
+            owner_kind,
+            owner_id,
+            origin_turn_id: Some(turn),
+            conversation: &self.conversation,
+            plan_id: self.plan.as_deref(),
+            task_id: self.task.as_deref(),
+            round: self.round,
+            generation: Some(self.generation),
+            role: Some(&self.role),
+            upto_message: Some(self.upto),
+            run_context_id: self.has_context.then_some(turn),
+            checkpoint_ref: self.checkpoint.as_deref(),
+            payload: assignment.and_then(|a| a.payload.as_deref()),
+            request_key: assignment.and_then(|a| a.request_key.as_deref()),
+            binding: assignment.and_then(|a| a.binding.as_deref()),
+            process: self
+                .pid
+                .map(|pid| (pid, self.process_started_ms, self.provider.as_str())),
+        }
+    }
+}
+
+fn applies_receipt(role: &str) -> bool {
+    ORCHESTRATION_ROLES.contains(&role) || role.starts_with("reviewer:")
+}
 
 pub(super) fn running_orchestrators(tx: &rusqlite::Transaction<'_>) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
         "SELECT DISTINCT conversation_id FROM turns
-         WHERE status='running' AND role IN ('orchestrator','comment-orchestrator')",
+         WHERE status='running' AND (role IN ('orchestrator','comment-orchestrator')
+             OR role='planner' AND EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id))
+           AND NOT EXISTS(SELECT 1 FROM workflow_cancellations c
+                          WHERE c.owner_kind='turn' AND c.owner_id=turns.id)",
     )?;
     Ok(statement
         .query_map([], |row| row.get(0))?
         .collect::<std::result::Result<_, _>>()?)
 }
 
-pub(super) fn record_turn_interruptions(tx: &rusqlite::Transaction<'_>) -> Result<()> {
-    for (turn, conversation, plan, role) in running_turn_rows(tx)? {
-        record_turn_interruption(tx, &turn, &conversation, plan.as_deref(), &role)?;
+pub(super) fn record_turn_interruptions(
+    store: &Store,
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<()> {
+    reconcile_receipts(tx)?;
+    for turn in running_turn_rows(tx)? {
+        if Store::cancellation_exists_tx(tx, "turn", &turn)? {
+            cancel_turn(tx, &turn)?;
+            continue;
+        }
+        let assignment: Option<WorkflowAssignment> = tx
+            .query_row(
+                "SELECT owner_kind,owner_id,payload,request_key,binding
+                 FROM turn_assignments WHERE turn_id=?1",
+                [&turn],
+                |row| {
+                    Ok(WorkflowAssignment {
+                        owner_kind: row.get(0)?,
+                        owner_id: row.get(1)?,
+                        payload: row.get(2)?,
+                        request_key: row.get(3)?,
+                        binding: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?;
+        if let Some(assignment) = &assignment
+            && Store::cancellation_exists_tx(tx, &assignment.owner_kind, &assignment.owner_id)?
+        {
+            cancel_turn(tx, &turn)?;
+            continue;
+        }
+        let details = turn_details(tx, &turn)?;
+        if insert_interruption_claim(tx, details.claim(&turn, "turn", &turn, None))? {
+            tx.execute(
+                "UPDATE mail SET delivered_turn=NULL,delivered_ms=NULL WHERE delivered_turn=?1",
+                [&turn],
+            )?;
+            settle_successor(tx, &turn)?;
+            record_turn_interruption(tx, &turn, &details)?;
+        }
+
+        let assignment = match assignment {
+            Some(assignment) => Some(assignment),
+            None => infer_workflow_assignment(tx, &details)?,
+        };
+        if let Some(a) = &assignment {
+            insert_interruption_claim(
+                tx,
+                details.claim(&turn, &a.owner_kind, &a.owner_id, Some(a)),
+            )?;
+        }
     }
+    record_completed_workflow_assignments(store, tx)?;
     tx.execute(
-        "UPDATE turns SET status='interrupted',finished_ms=?1 WHERE status='running'",
+        "UPDATE turns SET status='interrupted',finished_ms=?1
+         WHERE status='running' AND NOT EXISTS(
+           SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id)",
         [now_ms()],
     )?;
     Ok(())
 }
 
-fn running_turn_rows(tx: &rusqlite::Transaction<'_>) -> Result<Vec<RunningTurn>> {
+fn reconcile_receipts(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    let receipted: Vec<String> = tx
+        .prepare(
+            "SELECT id FROM turns t WHERE status='running'
+             AND EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=t.id)",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    for turn in receipted {
+        let details = turn_details(tx, &turn)?;
+        let pending =
+            applies_receipt(&details.role) && !Store::cancellation_exists_tx(tx, "turn", &turn)?;
+        insert_interruption_claim(tx, details.claim(&turn, "turn", &turn, None))?;
+        if pending {
+            tx.execute(
+                "UPDATE turns SET status='interrupted',finished_ms=?2 WHERE id=?1",
+                params![turn, now_ms()],
+            )?;
+            record_turn_interruption(tx, &turn, &details)?;
+        } else {
+            settle_claims(tx, "origin_turn_id=?2", &[&turn])?;
+            tx.execute(
+                "UPDATE turns SET status='done',finished_ms=?2,error=NULL WHERE id=?1",
+                params![turn, now_ms()],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn cancel_turn(tx: &rusqlite::Transaction<'_>, turn: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE turns SET status='cancelled',error='explicitly cancelled',finished_ms=?2 WHERE id=?1 AND status='running'",
+        params![turn, now_ms()],
+    )?;
+    Ok(())
+}
+
+fn infer_workflow_assignment(
+    tx: &rusqlite::Transaction<'_>,
+    details: &TurnDetails,
+) -> Result<Option<WorkflowAssignment>> {
+    let Some(plan) = details.plan.as_deref() else {
+        return Ok(None);
+    };
+    let role = details.role.as_str();
+    let owner = |kind: &str, id: &str| WorkflowAssignment {
+        owner_kind: kind.into(),
+        owner_id: id.into(),
+        payload: None,
+        request_key: None,
+        binding: None,
+    };
+    if role == PLAN_REVIEWER {
+        let revision: Option<(String, String, String)> = tx
+            .query_row(
+                "SELECT id,request_key,proposal FROM plan_revision_jobs
+                 WHERE conversation_id=?1 AND plan_id=?2 AND status='reviewing'
+                 ORDER BY rowid DESC LIMIT 1",
+                params![details.conversation, plan],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        return Ok(Some(match revision {
+            Some((id, request_key, payload)) => WorkflowAssignment {
+                payload: Some(payload),
+                request_key: Some(request_key),
+                ..owner("revision_job", &id)
+            },
+            None => owner("proposal", plan),
+        }));
+    }
+    if role == AUDITOR {
+        return Ok(Some(owner("audit", plan)));
+    }
+    if let Some(task) = role.strip_prefix("code-review:") {
+        return Ok(Some(owner("code_review", task)));
+    }
+    Ok(task_role(role).map(|(task, _)| owner("task", task)))
+}
+
+fn record_completed_workflow_assignments(
+    store: &Store,
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<()> {
+    let assignments: Vec<(WorkflowAssignmentRow, i64)> = {
+        let mut statement = tx.prepare(
+            "SELECT a.owner_kind,a.owner_id,a.turn_id,a.payload,a.request_key,a.binding,a.event_floor
+             FROM turn_assignments a JOIN turns t ON t.id=a.turn_id
+             WHERE t.status='done'
+               AND a.owner_kind IN ('proposal','audit','code_review','repair')",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok((
+                    (
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ),
+                    row.get(6)?,
+                ))
+            })?
+            .collect::<std::result::Result<_, _>>()?
+    };
+    for ((owner_kind, owner_id, turn, payload, request_key, binding), floor) in assignments {
+        if Store::cancellation_exists_tx(tx, &owner_kind, &owner_id)?
+            || Store::cancellation_exists_tx(tx, "turn", &turn)?
+        {
+            continue;
+        }
+        let terminal = match owner_kind.as_str() {
+            "proposal" => {
+                let proposed: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND status='proposed')
+                     AND NOT EXISTS(SELECT 1 FROM events WHERE plan_id=?1 AND kind='plan_proposed')",
+                    [&owner_id],
+                    |row| row.get(0),
+                )?;
+                !proposed
+            }
+            "audit" => tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE plan_id=?1 AND kind='audit' AND seq>?2)",
+                params![owner_id, floor],
+                |row| row.get(0),
+            )?,
+            "code_review" => tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM events
+                 WHERE plan_id=(SELECT plan_id FROM turns WHERE id=?2)
+                   AND seq>?3 AND kind='code_review' AND json_extract(payload,'$.status')='done'
+                   AND json_extract(payload,'$.id')=(SELECT json_extract(spec,'$.id') FROM tasks WHERE id=?1))",
+                params![owner_id, turn, floor],
+                |row| row.get(0),
+            )?,
+            _ => repair_persisted(store, tx, &owner_id, &turn)?,
+        };
+        if terminal {
+            continue;
+        }
+        let assignment = WorkflowAssignment {
+            owner_kind,
+            owner_id,
+            payload,
+            request_key,
+            binding,
+        };
+        let details = turn_details(tx, &turn)?;
+        insert_interruption_claim(
+            tx,
+            details.claim(
+                &turn,
+                &assignment.owner_kind,
+                &assignment.owner_id,
+                Some(&assignment),
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+fn repair_persisted(
+    store: &Store,
+    tx: &rusqlite::Transaction<'_>,
+    task: &str,
+    turn: &str,
+) -> Result<bool> {
+    let receipt: Option<(String, bool)> = tx
+        .query_row(
+            "SELECT r.result,
+                    coalesce((SELECT round FROM tasks WHERE id=?2)>(SELECT round FROM turn_scopes WHERE turn_id=?1),0)
+             FROM agent_results r WHERE r.turn_id=?1",
+            params![turn, task],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((receipt, later_round)) = receipt else {
+        return Ok(true);
+    };
+    let row: Option<Option<String>> = tx
+        .query_row("SELECT report FROM tasks WHERE id=?1", [task], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let Some(report) = row else {
+        return Ok(true);
+    };
+    let report = report
+        .map(|report| store.content.decode(&report))
+        .transpose()?
+        .unwrap_or_default();
+    let receipt: Value = serde_json::from_str(&receipt)?;
+    let reported = ["report", "checkpoint"]
+        .iter()
+        .find_map(|key| receipt[*key].as_str());
+    Ok(later_round || reported.is_some_and(|text| report.contains(text)))
+}
+
+fn running_turn_rows(tx: &rusqlite::Transaction<'_>) -> Result<Vec<String>> {
     let mut statement =
-        tx.prepare("SELECT id,conversation_id,plan_id,role FROM turns WHERE status='running'")?;
+        tx.prepare("SELECT id FROM turns WHERE status='running' AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id)")?;
     Ok(statement
-        .query_map([], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
+        .query_map([], |row| row.get(0))?
         .collect::<std::result::Result<_, _>>()?)
 }
 
 fn record_turn_interruption(
     tx: &rusqlite::Transaction<'_>,
     turn: &str,
-    conversation: &str,
-    plan: Option<&str>,
-    role: &str,
+    details: &TurnDetails,
 ) -> Result<()> {
     tx.execute(
         "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,'turn_finished',?4,?5)",
-        params![conversation, turn, plan, serde_json::json!({"role": role, "status": "interrupted", "error": "the daemon stopped while this turn ran"}).to_string(), now_ms()],
+        params![details.conversation, turn, details.plan, serde_json::json!({"role": details.role, "status": "interrupted", "error": "the daemon stopped while this turn ran"}).to_string(), now_ms()],
     )?;
     Ok(())
 }
@@ -72,12 +414,12 @@ impl Store {
         report: Option<&str>,
         was_running: bool,
     ) -> Result<()> {
-        let durable:Option<String>=tx.query_row("SELECT r.result FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id LEFT JOIN agent_results r ON r.turn_id=t.id WHERE s.task_id=?1 AND t.role='worker:'||?1 AND s.round=(SELECT round FROM tasks WHERE id=?1) AND x.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0) ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",[id],|r|r.get(0)).optional()?.flatten();
+        let durable: Option<String> = tx.query_row("SELECT r.result FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id LEFT JOIN agent_results r ON r.turn_id=t.id WHERE s.task_id=?1 AND t.role='worker:'||?1 AND s.round=(SELECT round FROM tasks WHERE id=?1) AND x.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0) ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",[id],|r|r.get(0)).optional()?.flatten();
         let completed = durable
             .as_ref()
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
             .is_some_and(|r| r["type"] == "completed");
-        let correction:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM mail WHERE conversation_id=(SELECT conversation_id FROM tasks WHERE id=?1) AND recipient='worker:'||?1 AND delivered_turn IS NULL)",[id],|r|r.get(0))?;
+        let correction: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM mail WHERE conversation_id=(SELECT conversation_id FROM tasks WHERE id=?1) AND recipient='worker:'||?1 AND delivered_turn IS NULL)",[id],|r|r.get(0))?;
         if completed && !correction {
             tx.execute("UPDATE tasks SET feedback=json_set(coalesce(feedback,'{}'),'$.resume_role','reviewer') WHERE id=?1",[id])?;
         }
@@ -216,4 +558,537 @@ pub(super) fn close_open_approvals(tx: &rusqlite::Transaction<'_>) -> Result<()>
         )?;
     }
     Ok(())
+}
+
+pub(in crate::lean::store) fn turn_interrupted(
+    db: &rusqlite::Connection,
+    turn: &str,
+) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM interruption_claims WHERE origin_turn_id=?1)",
+        [turn],
+        |row| row.get(0),
+    )?)
+}
+
+pub(in crate::lean) struct CommittedReply {
+    pub turn: String,
+    pub role: String,
+    pub upto: u64,
+    pub result: String,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InterruptionClaim {
+    pub id: String,
+    pub claim_key: String,
+    pub owner_kind: String,
+    pub owner_id: String,
+    pub origin_turn_id: Option<String>,
+    pub conversation_id: String,
+    pub plan_id: Option<String>,
+    pub task_id: Option<String>,
+    pub round: Option<i64>,
+    pub generation: Option<i64>,
+    pub role: Option<String>,
+    pub upto_message: Option<i64>,
+    pub run_context_id: Option<String>,
+    pub checkpoint_ref: Option<String>,
+    pub payload: Option<String>,
+    pub request_key: Option<String>,
+    pub binding: Option<String>,
+    pub pid: Option<u32>,
+    pub process_started_ms: Option<i64>,
+    pub provider: Option<String>,
+    pub disposition: String,
+    pub successor_turn_id: Option<String>,
+    pub created_ms: i64,
+    pub settled_ms: Option<i64>,
+}
+
+struct ClaimInput<'a> {
+    owner_kind: &'a str,
+    owner_id: &'a str,
+    origin_turn_id: Option<&'a str>,
+    conversation: &'a str,
+    plan_id: Option<&'a str>,
+    task_id: Option<&'a str>,
+    round: Option<i64>,
+    generation: Option<i64>,
+    role: Option<&'a str>,
+    upto_message: Option<i64>,
+    run_context_id: Option<&'a str>,
+    checkpoint_ref: Option<&'a str>,
+    payload: Option<&'a str>,
+    request_key: Option<&'a str>,
+    binding: Option<&'a str>,
+    process: Option<(u32, i64, &'a str)>,
+}
+
+fn interruption_key(owner_kind: &str, owner_id: &str, origin: Option<&str>) -> String {
+    format!("{owner_kind}:{owner_id}:{}", origin.unwrap_or_default())
+}
+
+fn insert_interruption_claim(
+    tx: &rusqlite::Transaction<'_>,
+    input: ClaimInput<'_>,
+) -> Result<bool> {
+    let (pid, started, provider) = input
+        .process
+        .map(|(pid, started, provider)| (Some(pid), Some(started), Some(provider)))
+        .unwrap_or((None, None, None));
+    let changed = tx.execute(
+        "INSERT OR IGNORE INTO interruption_claims(
+           id,claim_key,owner_kind,owner_id,origin_turn_id,conversation_id,plan_id,
+           task_id,round,generation,role,upto_message,run_context_id,checkpoint_ref,
+           payload,request_key,binding,pid,process_started_ms,provider,disposition,created_ms)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,'pending',?21)",
+        params![
+            crate::id(),
+            interruption_key(input.owner_kind, input.owner_id, input.origin_turn_id),
+            input.owner_kind,
+            input.owner_id,
+            input.origin_turn_id,
+            input.conversation,
+            input.plan_id,
+            input.task_id,
+            input.round,
+            input.generation,
+            input.role,
+            input.upto_message,
+            input.run_context_id,
+            input.checkpoint_ref,
+            input.payload,
+            input.request_key,
+            input.binding,
+            pid,
+            started,
+            provider,
+            now_ms()
+        ],
+    )?;
+    Ok(changed == 1)
+}
+
+fn decode_claim(row: &rusqlite::Row<'_>) -> rusqlite::Result<InterruptionClaim> {
+    Ok(InterruptionClaim {
+        id: row.get(0)?,
+        claim_key: row.get(1)?,
+        owner_kind: row.get(2)?,
+        owner_id: row.get(3)?,
+        origin_turn_id: row.get(4)?,
+        conversation_id: row.get(5)?,
+        plan_id: row.get(6)?,
+        task_id: row.get(7)?,
+        round: row.get(8)?,
+        generation: row.get(9)?,
+        role: row.get(10)?,
+        upto_message: row.get(11)?,
+        run_context_id: row.get(12)?,
+        checkpoint_ref: row.get(13)?,
+        payload: row.get(14)?,
+        request_key: row.get(15)?,
+        binding: row.get(16)?,
+        pid: row.get(17)?,
+        process_started_ms: row.get(18)?,
+        provider: row.get(19)?,
+        disposition: row.get(20)?,
+        successor_turn_id: row.get(21)?,
+        created_ms: row.get(22)?,
+        settled_ms: row.get(23)?,
+    })
+}
+
+const CLAIM_COLS: &str = "id,claim_key,owner_kind,owner_id,origin_turn_id,conversation_id,plan_id,task_id,round,generation,role,upto_message,run_context_id,checkpoint_ref,payload,request_key,binding,pid,process_started_ms,provider,disposition,successor_turn_id,created_ms,settled_ms";
+
+fn query_claims(
+    db: &Connection,
+    condition: &str,
+    values: &[&dyn ToSql],
+) -> Result<Vec<InterruptionClaim>> {
+    let mut statement = db.prepare(&format!(
+        "SELECT {CLAIM_COLS} FROM interruption_claims WHERE {condition}"
+    ))?;
+    Ok(statement
+        .query_map(values, decode_claim)?
+        .collect::<std::result::Result<_, _>>()?)
+}
+
+fn newest_claim(
+    db: &Connection,
+    condition: &str,
+    values: &[&dyn ToSql],
+) -> Result<Option<InterruptionClaim>> {
+    let newest = format!("{condition} ORDER BY created_ms DESC LIMIT 1");
+    Ok(query_claims(db, &newest, values)?.pop())
+}
+
+fn settle_claims(db: &Connection, condition: &str, values: &[&dyn ToSql]) -> Result<usize> {
+    let now = now_ms();
+    let mut bound: Vec<&dyn ToSql> = vec![&now];
+    bound.extend_from_slice(values);
+    Ok(db.execute(
+        &format!(
+            "UPDATE interruption_claims SET disposition='settled',settled_ms=?1 WHERE {condition}"
+        ),
+        bound.as_slice(),
+    )?)
+}
+
+fn settle_successor(db: &Connection, successor: &str) -> Result<usize> {
+    settle_claims(
+        db,
+        "successor_turn_id=?2 AND disposition='successor'",
+        &[&successor],
+    )
+}
+
+impl Store {
+    pub(in crate::lean) fn record_explicit_cancellation(&self, conversation: &str) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let now = now_ms();
+        tx.execute(
+            "INSERT OR REPLACE INTO workflow_cancellations(owner_kind,owner_id,conversation_id,created_ms)
+             SELECT 'turn',id,conversation_id,?2 FROM turns
+             WHERE conversation_id=?1 AND status='running'",
+            params![conversation, now],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO workflow_cancellations(owner_kind,owner_id,conversation_id,created_ms)
+             SELECT a.owner_kind,a.owner_id,t.conversation_id,?2
+             FROM turn_assignments a JOIN turns t ON t.id=a.turn_id
+             WHERE t.conversation_id=?1 AND t.status='running'",
+            params![conversation, now],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO workflow_cancellations(owner_kind,owner_id,conversation_id,created_ms)
+             SELECT 'revision_job',id,conversation_id,?2 FROM plan_revision_jobs
+             WHERE conversation_id=?1 AND status='reviewing'",
+            params![conversation, now],
+        )?;
+        settle_claims(
+            &tx,
+            "conversation_id=?2 AND disposition='pending'",
+            &[&conversation],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(in crate::lean::store) fn cancellation_exists_tx(
+        tx: &rusqlite::Transaction<'_>,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<bool> {
+        Ok(tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM workflow_cancellations WHERE owner_kind=?1 AND owner_id=?2)",
+            params![owner_kind, owner_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(in crate::lean::store) fn clear_workflow_cancellation_tx(
+        tx: &rusqlite::Transaction<'_>,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<()> {
+        tx.execute(
+            "DELETE FROM workflow_cancellations WHERE owner_kind=?1 AND owner_id=?2",
+            params![owner_kind, owner_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn pending_interruption_claims(
+        &self,
+        conversation: &str,
+    ) -> Result<Vec<InterruptionClaim>> {
+        query_claims(
+            &self.db(),
+            "conversation_id=?1 AND disposition='pending' ORDER BY created_ms",
+            &[&conversation],
+        )
+    }
+
+    pub fn pending_interruption_claims_all(&self) -> Result<Vec<InterruptionClaim>> {
+        query_claims(&self.db(), "disposition='pending' ORDER BY created_ms", &[])
+    }
+
+    pub fn interruption_claim_for_turn(&self, origin: &str) -> Result<Option<InterruptionClaim>> {
+        newest_claim(
+            &self.db(),
+            "origin_turn_id=?1 AND owner_kind='turn'",
+            &[&origin],
+        )
+    }
+
+    pub fn pending_workflow_interruption(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<Option<InterruptionClaim>> {
+        newest_claim(
+            &self.db(),
+            "owner_kind=?1 AND owner_id=?2 AND disposition='pending'",
+            &[&owner_kind, &owner_id],
+        )
+    }
+
+    pub fn workflow_interruption(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<Option<InterruptionClaim>> {
+        newest_claim(
+            &self.db(),
+            "owner_kind=?1 AND owner_id=?2",
+            &[&owner_kind, &owner_id],
+        )
+    }
+
+    pub fn recovery_origin_for_task(&self, task: &str, role: &str) -> Result<Option<String>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT origin_turn_id FROM interruption_claims
+             WHERE owner_kind='turn' AND task_id=?1 AND role=?2
+               AND disposition='pending' AND origin_turn_id IS NOT NULL
+             ORDER BY created_ms DESC LIMIT 1",
+                params![task, role],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn claim_interruption_successor(&self, origin: &str, successor: &str) -> Result<bool> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let changed = tx.execute(
+            "UPDATE interruption_claims SET disposition='successor',successor_turn_id=?2
+             WHERE origin_turn_id=?1 AND disposition='pending' AND successor_turn_id IS NULL",
+            params![origin, successor],
+        )?;
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    pub fn settle_interruption_claim(&self, origin: &str) -> Result<bool> {
+        Ok(settle_claims(
+            &self.db(),
+            "origin_turn_id=?2 AND disposition='successor' AND successor_turn_id IS NOT NULL",
+            &[&origin],
+        )? > 0)
+    }
+
+    pub fn settle_recovery_successor(&self, successor: &str) -> Result<bool> {
+        Ok(settle_successor(&self.db(), successor)? > 0)
+    }
+
+    pub fn reconcile_interruption_claim(&self, origin: &str) -> Result<Option<InterruptionClaim>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let status: Option<String> = tx
+            .query_row("SELECT status FROM turns WHERE id=?1", [origin], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if status.as_deref() == Some("done") {
+            settle_claims(
+                &tx,
+                "origin_turn_id=?2 AND disposition<>'settled'",
+                &[&origin],
+            )?;
+        }
+        tx.commit()?;
+        drop(db);
+        self.interruption_claim_for_turn(origin)
+    }
+
+    pub(in crate::lean::store) fn record_revision_interruption_tx(
+        tx: &rusqlite::Transaction<'_>,
+        job: &str,
+        conversation: &str,
+        plan_id: Option<&str>,
+        origin_turn_id: Option<&str>,
+        payload: &str,
+        request_key: &str,
+    ) -> Result<()> {
+        let inserted = insert_interruption_claim(
+            tx,
+            ClaimInput {
+                owner_kind: "revision_job",
+                owner_id: job,
+                origin_turn_id,
+                conversation,
+                plan_id,
+                task_id: None,
+                round: None,
+                generation: None,
+                role: None,
+                upto_message: None,
+                run_context_id: origin_turn_id,
+                checkpoint_ref: None,
+                payload: Some(payload),
+                request_key: Some(request_key),
+                binding: None,
+                process: None,
+            },
+        )?;
+        if !inserted {
+            tx.execute(
+                "UPDATE interruption_claims
+                 SET disposition='pending',successor_turn_id=NULL,settled_ms=NULL,created_ms=?2
+                 WHERE claim_key=?1 AND disposition<>'pending'",
+                params![
+                    interruption_key("revision_job", job, origin_turn_id),
+                    now_ms()
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn settle_workflow_interruption(&self, owner_kind: &str, owner_id: &str) -> Result<bool> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let settled = self.settle_workflow_interruption_tx(&tx, owner_kind, owner_id)?;
+        tx.commit()?;
+        Ok(settled)
+    }
+
+    pub(in crate::lean::store) fn settle_workflow_interruption_tx(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<bool> {
+        Ok(settle_claims(
+            tx,
+            "disposition='pending' AND ((owner_kind=?2 AND owner_id=?3)
+               OR origin_turn_id IN (SELECT origin_turn_id FROM interruption_claims
+                                     WHERE owner_kind=?2 AND owner_id=?3))",
+            &[&owner_kind, &owner_id],
+        )? > 0)
+    }
+
+    pub(in crate::lean) fn settle_task_interruptions(&self, task: &str) -> Result<()> {
+        settle_claims(
+            &self.db(),
+            "disposition='pending' AND (task_id=?2
+               OR owner_kind IN ('task','repair','code_review') AND owner_id=?2
+               OR origin_turn_id IN (SELECT origin_turn_id FROM interruption_claims
+                                     WHERE owner_kind IN ('task','repair','code_review') AND owner_id=?2))",
+            &[&task],
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn committed_reply(
+        &self,
+        conversation: &str,
+    ) -> Result<Option<CommittedReply>> {
+        let latest = self.last_orchestration_turn(conversation)?;
+        let reply = self
+            .db()
+            .query_row(
+                "SELECT t.id,t.role,t.upto_message,r.result,
+                        EXISTS(SELECT 1 FROM interruption_claims p
+                               WHERE p.conversation_id=c.conversation_id AND p.owner_kind='proposal'
+                                 AND p.disposition='pending' AND p.created_ms>=c.created_ms
+                                 AND p.origin_turn_id<>c.origin_turn_id)
+                 FROM interruption_claims c
+                 JOIN turns t ON t.id=c.origin_turn_id
+                 JOIN agent_results r ON r.turn_id=t.id
+                 WHERE c.conversation_id=?1 AND c.owner_kind='turn' AND c.disposition='pending'
+                   AND t.status='interrupted' AND t.role IN ('orchestrator','comment-orchestrator','planner')
+                 ORDER BY t.rowid DESC LIMIT 1",
+                [conversation],
+                |row| {
+                    Ok(CommittedReply {
+                        turn: row.get(0)?,
+                        role: row.get(1)?,
+                        upto: row.get::<_, i64>(2)? as u64,
+                        result: row.get(3)?,
+                        current: !row.get::<_, bool>(4)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(reply.map(|mut reply| {
+            reply.current &= latest.is_some_and(|turn| turn.id == reply.turn);
+            reply
+        }))
+    }
+
+    pub(in crate::lean) fn unapplied_task_review(
+        &self,
+        task: &Task,
+    ) -> Result<Option<(String, String)>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT t.id,r.result FROM turns t
+                 JOIN agent_results r ON r.turn_id=t.id
+                 JOIN turn_scopes s ON s.turn_id=t.id
+                 JOIN turn_inputs i ON i.turn_id=t.id
+                 WHERE s.task_id=?1 AND i.generation=?2 AND t.role='reviewer:'||?1
+                   AND t.status IN ('done','interrupted') AND json_extract(r.result,'$.type')='review'
+                   AND t.rowid>coalesce((SELECT max(w.rowid) FROM turns w
+                       JOIN turn_scopes ws ON ws.turn_id=w.id
+                       WHERE ws.task_id=?1 AND w.role='worker:'||?1),0)
+                 ORDER BY t.rowid DESC LIMIT 1",
+                params![task.id, task.input_generation],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub(in crate::lean) fn complete_committed_turn(&self, turn: &str, applied: bool) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let now = now_ms();
+        tx.execute(
+            "UPDATE turns SET status='done',finished_ms=?2,error=NULL
+             WHERE id=?1 AND status='interrupted'",
+            params![turn, now],
+        )?;
+        settle_claims(&tx, "origin_turn_id=?2 AND disposition='pending'", &[&turn])?;
+        tx.execute(
+            "UPDATE mail SET delivered_turn=CASE WHEN ?3 THEN delivered_turn END,
+                             delivered_ms=CASE WHEN ?3 THEN ?2 END
+             WHERE delivered_turn=?1 AND delivered_ms IS NULL",
+            params![turn, now, applied],
+        )?;
+        tx.execute(
+            "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms)
+             SELECT conversation_id,id,plan_id,'turn_finished',json_object('role',role,'status','done'),?2
+             FROM turns WHERE id=?1",
+            params![turn, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn turn_interrupted(&self, turn: &str) -> Result<bool> {
+        turn_interrupted(&self.db(), turn)
+    }
+
+    pub(in crate::lean) fn supersede_interruptions(
+        &self,
+        conversation: &str,
+        role: &str,
+        assignment: Option<&WorkflowAssignment>,
+    ) -> Result<()> {
+        let (kind, id) = assignment.map_or(("", ""), |a| (&a.owner_kind, &a.owner_id));
+        settle_claims(
+            &self.db(),
+            "conversation_id=?2 AND disposition='pending' AND (
+               (owner_kind='turn' AND (role=?3 OR task_id=?5))
+               OR (owner_kind=?4 AND (owner_id=?5 OR ?4 IN ('proposal','audit','revision_job'))))",
+            &[&conversation, &role, &kind, &id],
+        )?;
+        Ok(())
+    }
 }

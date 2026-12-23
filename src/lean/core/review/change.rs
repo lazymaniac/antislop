@@ -71,7 +71,7 @@ impl Core {
         // and cancellation, using the same outer lock as plan completion.
         let _plans = self.activity.plans.lock().expect("plans mutex");
         publish_code_review(&self, &work, &review);
-        if !work.cancel.load(Ordering::SeqCst) {
+        if !work.cancel.load(Ordering::SeqCst) && !self.fenced() {
             self.wake(&work.conversation);
         }
         self.activity
@@ -132,6 +132,8 @@ impl Core {
             return Ok(());
         }
         self.store.conversation(conversation)?;
+        self.store
+            .settle_workflow_interruption("proposal", plan_id)?;
         let changed = self
             .store
             .set_plan_status(plan_id, status::PROPOSED, status::CANCELLED)?;
@@ -204,7 +206,7 @@ fn review_comments(
 }
 
 fn execute_code_review(core: &Core, work: &CodeReview) -> std::result::Result<Verdict, String> {
-    let setup = review_turn_setup(core, work);
+    let setup = review_turn_setup(core, work).map_err(|error| error.to_string())?;
     let answer = core
         .turn(setup, &work.cancel, |_, inputs| review_prompt(work, inputs))
         .map_err(|error| error.to_string())?;
@@ -215,8 +217,8 @@ fn execute_code_review(core: &Core, work: &CodeReview) -> std::result::Result<Ve
     }
 }
 
-fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
-    TurnSetup {
+fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> Result<TurnSetup<'a>> {
+    Ok(TurnSetup {
         // Q1 (p8): every user-requested review starts a fresh independent
         // session instead of resuming the role session.
         session_policy: SessionPolicy::Independent,
@@ -230,7 +232,13 @@ fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
         add_dirs: vec![],
 
         upto_message: 0,
-    }
+        recovery_origin: None,
+        assignment: Some(store::WorkflowAssignment::for_task(
+            "code_review",
+            &work.task_id,
+            &serde_json::to_value(&work.spec)?,
+        )),
+    })
 }
 
 fn review_prompt(
@@ -265,6 +273,9 @@ fn publish_code_review(
     work: &CodeReview,
     review: &std::result::Result<Verdict, String>,
 ) {
+    if core.fenced() {
+        return;
+    }
     let mut payload = review_json(review);
     payload["id"] = json!(work.spec.id);
     payload["status"] = json!("done");

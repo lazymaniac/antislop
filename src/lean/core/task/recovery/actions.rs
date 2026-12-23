@@ -76,6 +76,7 @@ fn cancel(core: &Core, work: &mut RecoveryWork) -> Result<()> {
     let notice = "task cancelled; its outstanding requirements remain unsatisfied".to_string();
     note(&mut work.task, notice.clone());
     core.store.update_task(&work.task)?;
+    core.store.settle_task_interruptions(&work.task.id)?;
     core.announce_task(&work.req.conversation, &work.task, Some(&notice));
     work.notice = Some(notice);
     Ok(())

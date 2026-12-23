@@ -144,6 +144,9 @@ impl Core {
             "runtime is switching or stopping; retry after readiness is confirmed",
         )
     }
+    pub(in crate::lean) fn fenced(&self) -> bool {
+        self.state.join("stopped").exists()
+    }
     pub(in crate::lean) fn cancel_task_operations(&self, conversation: &str, task: &str) -> usize {
         self.activity
             .operations

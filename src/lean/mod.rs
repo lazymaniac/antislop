@@ -297,4 +297,6 @@ struct TurnSetup<'a> {
     add_dirs: Vec<PathBuf>,
 
     upto_message: u64,
+    recovery_origin: Option<String>,
+    assignment: Option<store::WorkflowAssignment>,
 }

@@ -15,6 +15,7 @@ pub(super) struct ReviewRound<'a> {
     pub findings: &'a [serde_json::Value],
     pub report: &'a str,
     pub changes: Option<&'a str>,
+    pub committed: Option<(String, String)>,
 }
 
 struct ReviewTurn<'a> {
@@ -63,6 +64,10 @@ fn request_review(input: &mut ReviewRound<'_>) -> Result<Option<String>> {
     input
         .core
         .set_status(input.conversation, input.task, status::REVIEWING)?;
+    if let Some((turn, result)) = input.committed.take() {
+        input.core.store.complete_committed_turn(&turn, true)?;
+        return Ok(Some(result));
+    }
     let setup = reviewer_setup::build(
         input.conversation,
         input.task,
@@ -145,6 +150,9 @@ pub(super) fn record_checks(
     spec: &TaskContract,
     verdict: &Verdict,
 ) -> Result<()> {
+    if core.fenced() {
+        return Ok(());
+    }
     let obligations = tasks::obligations(spec);
     for (id, _) in &obligations {
         record_one(core, conversation, task, verdict, id);
@@ -176,6 +184,9 @@ fn record_one(core: &Core, conversation: &str, task: &Task, verdict: &Verdict, i
 }
 
 pub(super) fn save_verdict(mut input: VerdictSave<'_>) -> Result<()> {
+    if input.core.fenced() {
+        return Ok(());
+    }
     stamp_verdict(input.task, &mut input.verdict);
     input.task.verdict = Some(serde_json::to_value(&input.verdict)?);
     set_feedback(

@@ -12,6 +12,9 @@ struct ManualReview {
 
 pub(super) fn apply(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     let review = prepare_review(core, work)?;
+    if core.fenced() {
+        return Ok(());
+    }
     update_review_state(work, &review)?;
     let fixed = git::changed_files(&work.project, &review.base, &review.snapshot)?;
     work.task.feedback = Some(feedback(&review, &work.spec, &fixed, work.task.round));
@@ -52,6 +55,9 @@ fn persist_manual(
     let _graph = core.locks.graph();
     let _integration = core.locks.integration();
     super::ensure_current(core, work)?;
+    if core.fenced() {
+        return Ok(());
+    }
     core.store.update_task(&work.task)?;
     core.announce_task(&work.req.conversation, &work.task, findings);
     manual_event(core, work, notice, snapshot, findings)?;

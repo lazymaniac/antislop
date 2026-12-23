@@ -105,23 +105,37 @@ fn force_shutdown(context: &Context<'_>, request: Request) -> Result<Route> {
     let core = context.core;
     Ok(match request {
         Request::Control(crate::lean::daemon::ControlRequest::ForceShutdown) => Route::Handled({
+            let _lifecycle = core
+                .locks
+                .session_lifecycle
+                .lock()
+                .expect("session lifecycle mutex");
+            std::fs::write(core.state.join("stopped"), [])?;
+            let processes = core.store.recorded_processes();
+            let turns = core.store.interrupt_running_turns();
+            let tasks = core.store.interrupt_unfinished_tasks();
+            let revisions = core.store.interrupt_revision_jobs();
+            drop(_lifecycle);
+            for (pid, started_ms, provider) in processes.iter().flatten() {
+                super::super::super::agent::reap(*pid, *started_ms, provider);
+            }
             core.cancel_operations();
             super::super::activation::cancel_all(core)?;
-            std::fs::write(core.state.join("stopped"), [])?;
             let deadline = Instant::now() + Duration::from_secs(5);
-            while core.busy() && Instant::now() < deadline {
+            loop {
                 for conversation in core.conversations()? {
-                    core.cancel(&conversation.id);
+                    core.cancel_for_shutdown(&conversation.id);
+                }
+                if !core.busy() || Instant::now() >= deadline {
+                    break;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
-            // End any CLI still alive before recording interrupted work.
-            for (pid, started_ms, provider) in core.store.running_processes()? {
-                super::super::super::agent::reap(pid, started_ms, &provider);
-            }
-            core.store.interrupt_running_turns()?;
-            core.store.interrupt_unfinished_tasks()?;
             core.native.shutdown()?;
+            processes?;
+            turns?;
+            tasks?;
+            revisions?;
             Value::Null
         }),
         request => Route::Unmatched(request),
@@ -177,3 +191,6 @@ fn runtime_notice(context: &Context<'_>, request: Request) -> Result<Route> {
         request => Route::Unmatched(request),
     })
 }
+
+#[cfg(test)]
+mod tests;

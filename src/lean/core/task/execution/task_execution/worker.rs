@@ -455,7 +455,7 @@ pub(super) fn run(input: WorkerRound<'_>) -> Result<Option<String>> {
 }
 
 fn run_worker_round(input: WorkerRound<'_>) -> Result<Option<String>> {
-    let setup = worker_setup(&input);
+    let setup = worker_setup(&input)?;
     run_worker_turn(
         input.core,
         input.cancel,
@@ -482,8 +482,8 @@ fn run_worker_turn(
     })
 }
 
-fn worker_setup<'a>(input: &WorkerRound<'a>) -> TurnSetup<'a> {
-    TurnSetup {
+fn worker_setup<'a>(input: &WorkerRound<'a>) -> Result<TurnSetup<'a>> {
+    Ok(TurnSetup {
         session_policy: SessionPolicy::TaskRound {
             task: input.task.id.clone(),
             round: input.round,
@@ -498,7 +498,13 @@ fn worker_setup<'a>(input: &WorkerRound<'a>) -> TurnSetup<'a> {
         cwd: input.workdir.to_path_buf(),
         add_dirs: worker_dirs(input.spec, input.add_dirs),
         upto_message: 0,
-    }
+        recovery_origin: None,
+        assignment: Some(store::WorkflowAssignment::for_task(
+            "task",
+            &input.task.id,
+            &serde_json::to_value(input.spec)?,
+        )),
+    })
 }
 
 fn worker_dirs(spec: &TaskContract, add_dirs: &[PathBuf]) -> Vec<PathBuf> {

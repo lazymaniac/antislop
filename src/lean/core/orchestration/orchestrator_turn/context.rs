@@ -168,6 +168,8 @@ fn turn_setup<'a>(
         add_dirs: vec![],
 
         upto_message: upto,
+        recovery_origin: None,
+        assignment: None,
     }
 }
 

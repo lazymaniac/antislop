@@ -254,6 +254,10 @@ impl Session {
         self.state.clone()
     }
 
+    pub(crate) fn process_id(&self) -> Option<u32> {
+        self.child.process_id()
+    }
+
     /// The CLI's exit status once it ended.
     pub(crate) fn exited(&mut self) -> Option<String> {
         self.child

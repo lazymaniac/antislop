@@ -382,6 +382,9 @@ fn run_cli(
         ))?;
     let mut attempts: u32 = 0;
     loop {
+        if let Some(pid) = prepared.native.process_id() {
+            core.store.set_turn_pid(&state.turn.id, pid)?;
+        }
         let result = prepared
             .native
             .run(&core.native, &state.turn.id, text, cancel);

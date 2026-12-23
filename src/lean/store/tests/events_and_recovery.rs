@@ -374,3 +374,295 @@ fn restarting_queued_tasks_does_not_invent_reports_or_accumulate_notices() {
         assert_eq!(twice[index].report, once[index].report);
     }
 }
+
+#[test]
+fn interruption_claim_survives_late_finish() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    let turn = store
+        .start_turn(&conversation.id, "orchestrator", "fixture", 3, None)
+        .unwrap();
+    store.interrupt_running_turns().unwrap();
+    let claim = store
+        .interruption_claim_for_turn(&turn.id)
+        .unwrap()
+        .expect("claim");
+    assert_eq!(claim.disposition, "pending");
+    assert_eq!(claim.role.as_deref(), Some("orchestrator"));
+    assert_eq!(claim.upto_message, Some(3));
+    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+    store
+        .finish_turn(&turn.id, TurnStatus::Failed, Some("late"))
+        .unwrap();
+    store
+        .finish_turn(&turn.id, TurnStatus::Cancelled, Some("late"))
+        .unwrap();
+    assert_eq!(
+        store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .unwrap()
+            .status,
+        TurnStatus::Interrupted
+    );
+    store.interrupt_running_turns().unwrap();
+    assert_eq!(
+        store
+            .pending_interruption_claims(&conversation.id)
+            .unwrap()
+            .len(),
+        1
+    );
+    let succ = store
+        .start_turn(&conversation.id, "orchestrator", "fixture", 3, None)
+        .unwrap();
+    assert!(
+        store
+            .claim_interruption_successor(&turn.id, &succ.id)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .claim_interruption_successor(&turn.id, &succ.id)
+            .unwrap()
+    );
+    assert!(store.settle_interruption_claim(&turn.id).unwrap());
+    assert_eq!(
+        store
+            .interruption_claim_for_turn(&turn.id)
+            .unwrap()
+            .unwrap()
+            .disposition,
+        "settled"
+    );
+    assert!(
+        store
+            .interruption_claim_for_turn(&succ.id)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn committed_turn_result_is_reconciled_without_replay() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    let turn = store
+        .start_turn(&conversation.id, "worker:task", "fixture", 4, None)
+        .unwrap();
+    let result = crate::lean::turn_result::TurnResult::Completed {
+        summary: "done".into(),
+        report: "committed report".into(),
+        commit_message: String::new(),
+        selection: None,
+    };
+    store.save_turn_result(&turn.id, &result).unwrap();
+    store.interrupt_running_turns().unwrap();
+    assert_eq!(
+        store
+            .last_turn(&conversation.id, "worker:task")
+            .unwrap()
+            .unwrap()
+            .status,
+        TurnStatus::Done
+    );
+    assert!(
+        store
+            .pending_interruption_claims(&conversation.id)
+            .unwrap()
+            .is_empty()
+    );
+    let late = crate::lean::turn_result::TurnResult::Completed {
+        summary: "late".into(),
+        report: "late report".into(),
+        commit_message: String::new(),
+        selection: None,
+    };
+    assert!(store.save_turn_result(&turn.id, &late).is_err());
+    let saved: String = store
+        .db()
+        .query_row(
+            "SELECT result FROM agent_results WHERE turn_id=?1",
+            [&turn.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(saved.contains("committed report"));
+    assert!(!saved.contains("late report"));
+}
+
+#[test]
+fn explicit_cancellation_is_not_forced_interruption() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    let turn = store
+        .start_turn(&conversation.id, "orchestrator", "fixture", 0, None)
+        .unwrap();
+    store
+        .record_explicit_cancellation(&conversation.id)
+        .unwrap();
+    assert!(store.interrupt_running_turns().unwrap().is_empty());
+    assert_eq!(
+        store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .unwrap()
+            .status,
+        TurnStatus::Cancelled
+    );
+    assert!(
+        store
+            .interruption_claim_for_turn(&turn.id)
+            .unwrap()
+            .is_none()
+    );
+    store.finish_turn(&turn.id, TurnStatus::Done, None).unwrap();
+    assert_eq!(
+        store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .unwrap()
+            .status,
+        TurnStatus::Cancelled
+    );
+}
+
+#[test]
+fn recovery_successor_persists_its_origin_once() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    let origin = store
+        .start_turn(&conversation.id, "orchestrator", "fixture", 2, None)
+        .unwrap();
+    store.interrupt_running_turns().unwrap();
+    let successor = store
+        .start_turn_from_recovery(
+            &conversation.id,
+            "orchestrator",
+            "fixture",
+            2,
+            None,
+            &origin.id,
+        )
+        .unwrap();
+    assert_eq!(
+        successor.recovery_origin.as_deref(),
+        Some(origin.id.as_str())
+    );
+    assert_eq!(
+        store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .unwrap()
+            .recovery_origin
+            .as_deref(),
+        Some(origin.id.as_str())
+    );
+    assert!(
+        !store
+            .claim_interruption_successor(&origin.id, &successor.id)
+            .unwrap()
+    );
+}
+
+#[test]
+fn interrupted_steering_and_successors_stay_recoverable_once() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    let origin = store
+        .start_turn(&conversation.id, "orchestrator", "fixture", 1, None)
+        .unwrap();
+    let mail = store
+        .add_mail(
+            &conversation.id,
+            "orchestrator",
+            &Mail {
+                id: 0,
+                sender: "user".into(),
+                recipient: "orchestrator".into(),
+                kind: "comment".into(),
+                text: "steer".into(),
+                created_ms: 0,
+                delivered_turn: None,
+                delivered_ms: None,
+                state: "queued".into(),
+            },
+        )
+        .unwrap();
+    assert!(
+        store
+            .mark_steered(&conversation.id, mail.id, &origin.id)
+            .unwrap()
+    );
+    store.interrupt_running_turns().unwrap();
+    let pending = store
+        .pending_mail(&conversation.id, "orchestrator")
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, mail.id);
+
+    let successor = store
+        .start_turn_from_recovery(
+            &conversation.id,
+            "orchestrator",
+            "fixture",
+            1,
+            None,
+            &origin.id,
+        )
+        .unwrap();
+    store.interrupt_running_turns().unwrap();
+    let claims = store.pending_interruption_claims(&conversation.id).unwrap();
+    assert_eq!(claims.len(), 1);
+    assert_eq!(
+        claims[0].origin_turn_id.as_deref(),
+        Some(successor.id.as_str())
+    );
+    let replaced = store.interruption_claim_for_turn(&origin.id).unwrap();
+    assert_eq!(replaced.unwrap().disposition, "settled");
+
+    store
+        .record_explicit_cancellation(&conversation.id)
+        .unwrap();
+    assert!(
+        store
+            .pending_interruption_claims(&conversation.id)
+            .unwrap()
+            .is_empty()
+    );
+    store.delete_session(&conversation.id).unwrap();
+}
+
+#[test]
+fn an_existing_database_gains_claims_without_reviving_history() {
+    let dir = test_tempdir();
+    let path = dir.path().join("core.db");
+    let store = Store::open(&path).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    for status in [TurnStatus::Done, TurnStatus::Cancelled] {
+        let turn = store
+            .start_turn(&conversation.id, "orchestrator", "fixture", 0, None)
+            .unwrap();
+        store.finish_turn(&turn.id, status, None).unwrap();
+    }
+    store
+        .db()
+        .execute_batch(
+            "DROP TABLE interruption_claims; DROP TABLE turn_assignments;
+             DROP TABLE workflow_cancellations;
+             ALTER TABLE turns DROP COLUMN recovery_origin;",
+        )
+        .unwrap();
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    assert!(store.interrupt_running_turns().unwrap().is_empty());
+    assert!(store.pending_interruption_claims_all().unwrap().is_empty());
+    let last = store.last_turn(&conversation.id, "orchestrator").unwrap();
+    assert_eq!(last.unwrap().status, TurnStatus::Cancelled);
+}

@@ -47,6 +47,14 @@ impl<'a> TurnEvents<'a> {
     }
 
     pub(super) fn announce(&self, kind: &str, payload: serde_json::Value) {
+        match self.store.turn_interrupted(&self.turn.id) {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(error) => {
+                self.persistence_error.borrow_mut().get_or_insert(error);
+                return;
+            }
+        }
         if let Err(error) = self.store.append_event(
             &self.conversation,
             Some(&self.turn.id),

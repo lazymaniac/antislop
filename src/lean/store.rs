@@ -86,6 +86,32 @@ pub struct Turn {
     pub upto_message: u64,
     #[serde(default)]
     pub plan_id: Option<String>,
+    #[serde(default)]
+    pub recovery_origin: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowAssignment {
+    pub owner_kind: String,
+    pub owner_id: String,
+    #[serde(default)]
+    pub payload: Option<String>,
+    #[serde(default)]
+    pub request_key: Option<String>,
+    #[serde(default)]
+    pub binding: Option<String>,
+}
+
+impl WorkflowAssignment {
+    pub(in crate::lean) fn for_task(owner_kind: &str, task: &str, contract: &Value) -> Self {
+        Self {
+            owner_kind: owner_kind.into(),
+            owner_id: task.into(),
+            payload: Some(contract.to_string()),
+            request_key: None,
+            binding: None,
+        }
+    }
 }
 
 /// One normalized mailbox address with pending mail and its owning task, if any.
@@ -313,6 +339,7 @@ mod plan_history;
 mod plan_tasks;
 #[path = "store/sessions_and_plans.rs"]
 mod sessions_and_plans;
+use sessions_and_plans::turn_interrupted;
 #[path = "store/setup_and_conversations.rs"]
 mod setup_and_conversations;
 #[path = "store/turn_status.rs"]

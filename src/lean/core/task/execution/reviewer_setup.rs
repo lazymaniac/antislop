@@ -15,11 +15,15 @@ pub(in crate::lean) fn build<'a>(
         },
         conversation,
         plan_id: Some(task.plan_id.clone()),
-        role,
+        role: role.clone(),
         profile,
         cwd: cwd.to_path_buf(),
         add_dirs,
 
         upto_message: 0,
+        recovery_origin: None,
+        assignment: Some(store::WorkflowAssignment::for_task(
+            "task", &task.id, &task.spec,
+        )),
     }
 }

@@ -846,3 +846,118 @@ fn options_carry_preserves_unchanged_and_reassesses_changed_owner_contracts() {
         assert_eq!(options.report.as_deref(), Some("Preserved result"));
     }
 }
+
+#[test]
+fn interruption_preserves_revision_job_disposition() {
+    let (_dir, store, conversation, _scope, baseline) = fixture();
+    let revision = PlanRevision {
+        scope: None,
+        plan: baseline[0].plan_id.clone(),
+        base_revision: 0,
+        reason: "keep".into(),
+        tasks: vec![],
+        retire: vec![],
+        replacements: Default::default(),
+        redo: vec![],
+        finding_actions: Vec::new(),
+    };
+    let (request, fresh) = store
+        .reserve_revision_job(&conversation, "durable", &revision)
+        .unwrap();
+    assert!(fresh);
+    store.interrupt_revision_jobs().unwrap();
+    let interrupted = store.revision_job(&request).unwrap();
+    assert_eq!(interrupted["state"], "interrupted");
+    assert_eq!(interrupted["request_key"], "durable");
+    assert_eq!(interrupted["payload"]["plan"], baseline[0].plan_id);
+    assert!(
+        store
+            .pending_workflow_interruption("revision_job", &request)
+            .unwrap()
+            .is_some()
+    );
+    store.finish_revision_job(&request, &Ok(())).unwrap();
+    assert_eq!(
+        store.revision_job(&request).unwrap()["state"],
+        "interrupted"
+    );
+    let (id, resumed) = store
+        .reserve_revision_job(&conversation, "durable", &revision)
+        .unwrap();
+    assert_eq!(id, request);
+    assert!(resumed);
+    let reinterrupted = || {
+        store.interrupt_revision_jobs().unwrap();
+        let claim = store
+            .pending_workflow_interruption("revision_job", &request)
+            .unwrap()
+            .expect("a re-interrupted revision job keeps a pending claim");
+        assert_eq!(claim.request_key.as_deref(), Some("durable"));
+        store
+            .reserve_revision_job(&conversation, "durable", &revision)
+            .unwrap();
+        claim.origin_turn_id
+    };
+    assert_eq!(reinterrupted(), None);
+    for _ in 0..8 {
+        let turn = store
+            .start_turn_with_assignment(
+                &conversation,
+                "plan-reviewer",
+                "fixture",
+                0,
+                Some(&revision.plan),
+                Some(crate::lean::store::WorkflowAssignment {
+                    owner_kind: "revision_job".into(),
+                    owner_id: request.clone(),
+                    payload: None,
+                    request_key: None,
+                    binding: None,
+                }),
+            )
+            .unwrap();
+        assert_eq!(reinterrupted(), Some(turn.id.clone()));
+        assert_eq!(reinterrupted(), Some(turn.id));
+    }
+    store
+        .finish_revision_job(&request, &Err(crate::invalid("review rejected")))
+        .unwrap();
+    assert_eq!(store.revision_job(&request).unwrap()["state"], "rejected");
+    assert!(
+        !store
+            .messages_after(&conversation, 0)
+            .unwrap()
+            .iter()
+            .any(|message| message.text.contains("Plan revision interrupted"))
+    );
+}
+
+#[test]
+fn explicit_revision_cancellation_survives_shutdown_capture() {
+    let (_dir, store, conversation, _scope, baseline) = fixture();
+    let revision = PlanRevision {
+        scope: None,
+        plan: baseline[0].plan_id.clone(),
+        base_revision: 0,
+        reason: "keep".into(),
+        tasks: vec![],
+        retire: vec![],
+        replacements: Default::default(),
+        redo: vec![],
+        finding_actions: Vec::new(),
+    };
+    let (request, _) = store
+        .reserve_revision_job(&conversation, "explicit", &revision)
+        .unwrap();
+    store.record_explicit_cancellation(&conversation).unwrap();
+    store.interrupt_revision_jobs().unwrap();
+    assert_eq!(store.revision_job(&request).unwrap()["state"], "rejected");
+    assert!(
+        store
+            .pending_workflow_interruption("revision_job", &request)
+            .unwrap()
+            .is_none()
+    );
+    store.finish_revision_job(&request, &Ok(())).unwrap();
+    assert_eq!(store.revision_job(&request).unwrap()["state"], "rejected");
+}

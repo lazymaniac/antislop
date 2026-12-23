@@ -13,7 +13,15 @@ impl Execution<'_> {
         self.task.round = round;
         self.task.verdict = None;
         let started = std::time::SystemTime::now();
+        let unapplied = self.task.feedback.as_ref().is_some_and(|feedback| {
+            feedback["resume_role"] == "reviewer" && feedback.get("coverage").is_none()
+        });
         let recheck = self.prepare_round(state)?;
+        let committed = if unapplied && recheck {
+            self.core.store.unapplied_task_review(self.task)?
+        } else {
+            None
+        };
         let Some(report) = self.worker_or_stop(round, state, recheck)? else {
             return Ok(false);
         };
@@ -23,8 +31,13 @@ impl Execution<'_> {
         if crate::lean::daemon::activation::gate_approval(self.core, self.task)? {
             return Ok(false);
         }
-        let Some(verdict) =
-            self.review_round(round, state, &finished.report, finished.changes.as_deref())?
+        let Some(verdict) = self.review_round(
+            round,
+            state,
+            &finished.report,
+            finished.changes.as_deref(),
+            committed,
+        )?
         else {
             return Ok(false);
         };
@@ -146,6 +159,7 @@ impl Execution<'_> {
         state: &RoundState,
         report: &str,
         changes: Option<&str>,
+        committed: Option<(String, String)>,
     ) -> Result<Option<Verdict>> {
         review::run(review::ReviewRound {
             core: self.core,
@@ -161,6 +175,7 @@ impl Execution<'_> {
             findings: &state.findings,
             report,
             changes,
+            committed,
         })
     }
 

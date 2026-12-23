@@ -71,6 +71,9 @@ impl<'a> Repair<'a> {
     }
 
     fn finish_repair_report(&mut self, report: String) -> Result<()> {
+        if self.core.fenced() {
+            return Ok(());
+        }
         let result: turn_result::TurnResult = serde_json::from_str(&report)?;
         match result {
             turn_result::TurnResult::Completed { report, .. } => self.apply_repair_report(report),
@@ -150,7 +153,7 @@ impl<'a> Repair<'a> {
 
     fn worker_report(&self, prompt: &str) -> Result<Option<String>> {
         let worker = format!("worker:{}", self.task.id);
-        let setup = self.worker_setup(worker.clone());
+        let setup = self.worker_setup(worker)?;
         let Some(answer) = self.core.turn(setup, self.cancel, |_, inputs| {
             let spec = inputs.task_contract(
                 self.spec,
@@ -164,8 +167,8 @@ impl<'a> Repair<'a> {
         Ok(Some(answer))
     }
 
-    fn worker_setup(&self, worker: String) -> TurnSetup<'_> {
-        TurnSetup {
+    fn worker_setup(&self, worker: String) -> Result<TurnSetup<'_>> {
+        Ok(TurnSetup {
             session_policy: SessionPolicy::TaskRound {
                 task: self.task.id.clone(),
                 round: self.task.round,
@@ -181,7 +184,13 @@ impl<'a> Repair<'a> {
             add_dirs: vec![],
 
             upto_message: 0,
-        }
+            recovery_origin: None,
+            assignment: Some(store::WorkflowAssignment::for_task(
+                "repair",
+                &self.task.id,
+                &serde_json::to_value(self.spec)?,
+            )),
+        })
     }
 
     fn worker_prompt(&self, prompt: &str, spec: &TaskContract) -> String {
@@ -189,6 +198,9 @@ impl<'a> Repair<'a> {
     }
 
     fn persist_repair(&mut self, report: String) -> Result<()> {
+        if self.core.fenced() {
+            return Ok(());
+        }
         self.core.store.assert_task_inputs(self.task)?;
         self.task.report = Some(report);
         self.task.verdict = None;
@@ -217,6 +229,9 @@ impl<'a> Repair<'a> {
     }
 
     fn queue_review(&mut self) -> Result<()> {
+        if self.core.fenced() {
+            return Ok(());
+        }
         if self.spec.integration_batch {
             return self
                 .core

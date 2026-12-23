@@ -1032,6 +1032,31 @@ fn the_cli_talks_to_one_daemon_that_outlives_it() {
         }
         command.output().unwrap()
     };
+    let database = rusqlite::Connection::open_with_flags(
+        dir.join("state/core.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let mut running = None;
+    common::wait_until("no CLI process was recorded", || {
+        running = database
+            .query_row(
+                "SELECT t.id,t.role,t.upto_message,p.pid FROM turns t, native_processes p
+                 WHERE t.status='running'",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i32>(3)?,
+                    ))
+                },
+            )
+            .ok();
+        running.is_some()
+    });
+    let (turn, role, upto, cli) = running.unwrap();
     let busy = stop(false);
     assert!(!busy.status.success(), "{busy:?}");
     assert!(
@@ -1076,6 +1101,15 @@ fn the_cli_talks_to_one_daemon_that_outlives_it() {
     );
     let store = antislop::lean::store::Store::open(&dir.join("state/core.db")).unwrap();
     assert!(store.running_processes().unwrap().is_empty());
+    let claim = store.interruption_claim_for_turn(&turn).unwrap().unwrap();
+    assert_eq!(claim.disposition, "pending");
+    assert_eq!(claim.role, Some(role));
+    assert_eq!(claim.upto_message, Some(upto));
+    assert!(claim.pid.is_some());
+    // SAFETY: signal zero only asks whether the process still exists.
+    common::wait_until("the CLI outlived the forced stop", || unsafe {
+        libc::kill(cli, 0) != 0
+    });
     drop(store);
     // The saved conversation remains usable after a forced shutdown.
     assert!(chat(dir, &project, "after force").contains("answer: after force"));
@@ -1204,6 +1238,26 @@ fn a_held_start_pauses_cut_off_work_until_the_user_continues() {
         "no agent starts while the restart holds the session"
     );
 
+    drop(core);
+    let core = Core::open_with(&state, config(&codex), antislop::lean::Startup::Hold).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(core.store.paused(&conversation.id).unwrap());
+    assert_eq!(
+        core.store
+            .last_turn(&conversation.id, "orchestrator")
+            .unwrap()
+            .unwrap()
+            .id,
+        cut_off.id
+    );
+    assert_eq!(
+        core.store
+            .pending_interruption_claims(&conversation.id)
+            .unwrap()
+            .len(),
+        1
+    );
+
     core.pause(&conversation.id, false).unwrap();
     wait_idle(&core, &conversation.id);
     let last = core
@@ -1215,6 +1269,12 @@ fn a_held_start_pauses_cut_off_work_until_the_user_continues() {
     assert_eq!(
         (last.author.as_str(), last.text.as_str()),
         ("orchestrator", "answer: what next?")
+    );
+    assert!(
+        core.store
+            .pending_interruption_claims(&conversation.id)
+            .unwrap()
+            .is_empty()
     );
 }
 
@@ -2213,5 +2273,289 @@ fn single_agent_serializes_conversations_before_starting_another_cli_turn() {
             .unwrap()
             .iter()
             .all(|turn| turn.status == "done")
+    );
+}
+
+#[test]
+fn force_stop_preserves_terminal_and_paused_work() {
+    use std::os::unix::process::CommandExt;
+    let dir = common::tempdir();
+    let dir = dir.path();
+    let _daemon = common::DaemonStateGuard(dir.join("state"));
+    let project = dir.join("project");
+    init_project(&project);
+    let codex = fake_codex(dir);
+    std::fs::write(
+        dir.join("antislop.toml"),
+        common::fixture_config_toml(&codex, None),
+    )
+    .unwrap();
+    assert!(chat(dir, &project, "first").contains("answer: first"));
+    let client = antislop::lean::daemon::Client::at(&dir.join("state"));
+    let conversation = client
+        .call(&antislop::lean::daemon::Request::Control(
+            antislop::lean::daemon::ControlRequest::Conversations,
+        ))
+        .unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let store = antislop::lean::store::Store::open(&dir.join("state/core.db")).unwrap();
+    let completed = store
+        .last_turn(&conversation, "orchestrator")
+        .unwrap()
+        .unwrap();
+    let other = store
+        .create_conversation(project.to_str().unwrap())
+        .unwrap()
+        .id;
+    store.set_paused(&other, true).unwrap();
+    let cancelled = store
+        .start_turn(&other, "orchestrator", "codex", 0, None)
+        .unwrap();
+    store
+        .finish_turn(&cancelled.id, TurnStatus::Cancelled, Some("explicit"))
+        .unwrap();
+
+    let script = dir.join("codex-idle");
+    std::fs::write(&script, "#!/bin/sh\nsleep 60\n").unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut idle = std::process::Command::new(&script)
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let database = rusqlite::Connection::open(dir.join("state/core.db")).unwrap();
+    database
+        .execute(
+            "INSERT INTO native_processes(pid,started_ms,provider)
+             VALUES(?1,CAST(unixepoch('subsec')*1000 AS INTEGER),'codex')",
+            [idle.id()],
+        )
+        .unwrap();
+    drop(database);
+
+    client
+        .call(&antislop::lean::daemon::Request::Conversation(
+            antislop::lean::daemon::ConversationRequest::Send {
+                conversation: conversation.clone(),
+                operation_id: None,
+                text: "sleepy".into(),
+                to: None,
+                images: vec![],
+            },
+        ))
+        .unwrap();
+    common::wait_until("the turn did not start", || {
+        store
+            .sessions(&conversation)
+            .unwrap()
+            .iter()
+            .any(|turn| turn.status == "running" && turn.pid.is_some())
+    });
+    let forced = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
+        .current_dir(dir)
+        .args(["stop", "--state", "state", "--force"])
+        .output()
+        .unwrap();
+    assert!(forced.status.success(), "{forced:?}");
+    common::wait_until("the idle CLI outlived the forced stop", || {
+        idle.try_wait().unwrap().is_some()
+    });
+    drop(store);
+
+    let turns = || {
+        let store = antislop::lean::store::Store::open(&dir.join("state/core.db")).unwrap();
+        (
+            store.sessions(&conversation).unwrap().len(),
+            store.sessions(&other).unwrap().len(),
+        )
+    };
+    let stopped = turns();
+    for _ in 0..2 {
+        let core = Core::open_with(
+            &dir.join("state"),
+            config(&codex),
+            antislop::lean::Startup::Hold,
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(core.store.paused(&conversation).unwrap());
+        assert!(core.store.paused(&other).unwrap());
+        assert!(
+            core.store
+                .pending_interruption_claims(&other)
+                .unwrap()
+                .is_empty()
+        );
+        for settled in [&completed.id, &cancelled.id] {
+            assert!(
+                core.store
+                    .interruption_claim_for_turn(settled)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert_eq!(
+            core.store
+                .pending_interruption_claims(&conversation)
+                .unwrap()
+                .len(),
+            1
+        );
+        drop(core);
+        assert_eq!(turns(), stopped);
+    }
+}
+
+#[test]
+fn interrupted_workflow_claims_keep_their_assignments() {
+    let dir = common::tempdir();
+    let project = dir.path().join("project");
+    init_project(&project);
+    let state = dir.path().join("state");
+    let codex = fake_codex(dir.path());
+    let core = Core::open(&state, config(&codex)).unwrap();
+    let conversation = core.start(&project).unwrap();
+    let plan_id = core
+        .store
+        .add_plan(&conversation.id, &[serde_json::json!({"id":"t1","title":"T","goal":"G","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"ok"}]})])
+        .unwrap()[0]
+        .plan_id
+        .clone();
+    let revision = antislop::lean::store::PlanRevision {
+        scope: None,
+        plan: plan_id.clone(),
+        base_revision: 0,
+        reason: "r".into(),
+        tasks: vec![],
+        retire: vec![],
+        replacements: Default::default(),
+        redo: vec![],
+        finding_actions: vec![],
+    };
+    let (request, _) = core
+        .store
+        .reserve_revision_job(&conversation.id, "fence-key", &revision)
+        .unwrap();
+    let assignment =
+        |kind: &str, id: &str, payload: String| antislop::lean::store::WorkflowAssignment {
+            owner_kind: kind.into(),
+            owner_id: id.into(),
+            payload: Some(payload),
+            request_key: (kind == "revision_job").then(|| "fence-key".into()),
+            binding: (kind == "audit").then(|| "audit-binding".into()),
+        };
+    let proposal = core
+        .store
+        .start_turn_with_assignment(
+            &conversation.id,
+            "plan-reviewer",
+            "codex",
+            0,
+            Some(&plan_id),
+            Some(assignment("proposal", &plan_id, "proposal-input".into())),
+        )
+        .unwrap();
+    let revision_turn = core
+        .store
+        .start_turn_with_assignment(
+            &conversation.id,
+            "plan-reviewer",
+            "codex",
+            0,
+            Some(&plan_id),
+            Some(assignment(
+                "revision_job",
+                &request,
+                serde_json::to_string(&revision).unwrap(),
+            )),
+        )
+        .unwrap();
+    let audit = core
+        .store
+        .start_turn_with_assignment(
+            &conversation.id,
+            "auditor",
+            "codex",
+            0,
+            Some(&plan_id),
+            Some(assignment("audit", &plan_id, "audit-input".into())),
+        )
+        .unwrap();
+
+    core.store.interrupt_running_turns().unwrap();
+    core.store.interrupt_revision_jobs().unwrap();
+    assert!(
+        core.store
+            .plan(&plan_id)
+            .unwrap()
+            .iter()
+            .all(|task| task.status == "proposed")
+    );
+    let proposal_claim = core
+        .store
+        .pending_workflow_interruption("proposal", &plan_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(proposal_claim.payload.as_deref(), Some("proposal-input"));
+    assert_eq!(
+        proposal_claim.origin_turn_id.as_deref(),
+        Some(proposal.id.as_str())
+    );
+    let revision_claim = core
+        .store
+        .pending_workflow_interruption("revision_job", &request)
+        .unwrap()
+        .unwrap();
+    assert_eq!(revision_claim.request_key.as_deref(), Some("fence-key"));
+    assert_eq!(
+        revision_claim.origin_turn_id.as_deref(),
+        Some(revision_turn.id.as_str())
+    );
+    let audit_claim = core
+        .store
+        .pending_workflow_interruption("audit", &plan_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(audit_claim.binding.as_deref(), Some("audit-binding"));
+    assert_eq!(
+        audit_claim.origin_turn_id.as_deref(),
+        Some(audit.id.as_str())
+    );
+
+    for turn in [&proposal, &revision_turn, &audit] {
+        core.store
+            .finish_turn(&turn.id, TurnStatus::Done, None)
+            .unwrap();
+        assert_eq!(
+            core.store
+                .last_turn(&conversation.id, &turn.role)
+                .unwrap()
+                .unwrap()
+                .status,
+            TurnStatus::Interrupted
+        );
+    }
+    core.store.finish_revision_job(&request, &Ok(())).unwrap();
+    core.store
+        .finish_revision_job(&request, &Err(antislop::Error::Invalid("late".into())))
+        .unwrap();
+    let receipt = core.store.revision_job(&request).unwrap();
+    assert_eq!(receipt["state"], "interrupted");
+    assert_eq!(receipt["request_key"], "fence-key");
+    assert_eq!(receipt["payload"]["reason"], "r");
+    let events = core.store.events_since(&conversation.id, 0, 1000).unwrap();
+    assert!(!events.iter().any(|event| {
+        (event.kind == "plan_review" && event.payload["approved"] == false)
+            || event.kind == "plan_rejected"
+            || event.kind == "audit"
+    }));
+    assert!(
+        !core
+            .store
+            .messages_after(&conversation.id, 0)
+            .unwrap()
+            .iter()
+            .any(|message| message.text.contains("Plan revision interrupted"))
     );
 }

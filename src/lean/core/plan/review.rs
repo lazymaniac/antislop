@@ -9,30 +9,42 @@ impl Core {
     /// An independent reviewer's verdict (a reviewer profile, its own
     /// session per role), or why there is none. `prompt` gets whether this is
     /// the session's first turn and the user's messages it has not seen.
-    pub(in crate::lean) fn review(
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::lean) fn review_with_assignment(
         self: &Arc<Self>,
         conversation: &str,
         role: &str,
         plan_id: Option<&str>,
         project: &Path,
         cancel: &AtomicBool,
+        assignment: Option<store::WorkflowAssignment>,
         prompt: impl FnOnce(
             bool,
             &str,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
         ) -> String,
     ) -> Result<std::result::Result<Verdict, String>> {
-        self.review_with_report(conversation, role, plan_id, project, cancel, prompt)
-            .map(|result| result.map(|outcome| outcome.verdict))
+        self.review_with_report_assignment(
+            conversation,
+            role,
+            plan_id,
+            project,
+            cancel,
+            assignment,
+            prompt,
+        )
+        .map(|result| result.map(|outcome| outcome.verdict))
     }
 
-    pub(in crate::lean) fn review_with_report(
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::lean) fn review_with_report_assignment(
         self: &Arc<Self>,
         conversation: &str,
         role: &str,
         plan_id: Option<&str>,
         project: &Path,
         cancel: &AtomicBool,
+        assignment: Option<store::WorkflowAssignment>,
         prompt: impl FnOnce(
             bool,
             &str,
@@ -43,7 +55,8 @@ impl Core {
         let answered = self.store.last_answered(conversation, role)?;
         let all = self.store.messages_by(conversation, "user", 0)?;
         let upto = all.last().map_or(0, |message| message.seq);
-        let setup = review_setup(conversation, role, plan_id, project, &config, upto);
+        let mut setup = review_setup(conversation, role, plan_id, project, &config, upto);
+        setup.assignment = assignment;
         let answer = self.turn(setup, cancel, |session, inputs| {
             let first = session.introduce();
             let initial = first || answered == 0;
@@ -120,5 +133,7 @@ fn review_setup<'a>(
         add_dirs: vec![],
 
         upto_message: upto,
+        recovery_origin: None,
+        assignment: None,
     }
 }
