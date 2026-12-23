@@ -11,7 +11,7 @@ use super::*;
 use crate::lean::tui::{taskinfo, unblock};
 
 /// Where people stop and things begin, in pixels from the desk's left edge.
-const GADGETS_X: i32 = 56;
+pub(super) const GADGETS_X: i32 = 56;
 /// Rows of the front: the state, then the title.
 const FRONT: i32 = 12;
 /// Columns of a bubble's text.
@@ -192,7 +192,7 @@ impl Room<'_> {
         // The shadow falls on the row below, where a link may enter the desk.
         stage.behind(
             (i32::from(node.x) * 2, bottom),
-            &[(2, 0, width - 4, 1, NIGHT)],
+            &[(2, 0, width - 4, 2, NIGHT)],
         );
         bottom - FRONT + 3
     }
@@ -400,10 +400,10 @@ impl Room<'_> {
 
     /// Only somebody at work, or in trouble, has something to say.
     fn say(&self, stage: &mut Stage, node: &Node, person: &Person) {
-        let (topic, inks) = match person.mood {
-            Mood::Asking => (Topic::Asking, (FLOOR, colors::NEEDS_ME)),
-            Mood::Trouble => (Topic::Trouble, (FLOOR, colors::FAILED)),
-            _ => (Topic::Busy, (FLOOR, 0xc9d3d0)),
+        let (topic, inks, prominent) = match person.mood {
+            Mood::Asking => (Topic::Asking, (FLOOR, colors::NEEDS_ME), true),
+            Mood::Trouble => (Topic::Trouble, colors::BUBBLE_TROUBLE, false),
+            _ => (Topic::Busy, colors::BUBBLE_BUSY, false),
         };
         // Everybody changes the subject at another moment.
         let turn = (self.tick + person.seed % TICKS_PER_QUIP) / TICKS_PER_QUIP + person.seed % 97;
@@ -417,15 +417,16 @@ impl Room<'_> {
             (i32::from(node.x) + BUBBLE_X, i32::from(node.y) + 1),
             lines,
             inks,
+            prominent,
         );
     }
 }
 
 /// What stands on the desk of `seed` and where: more while somebody works.
-fn things(seed: u64, width: i32, live: bool) -> Vec<(Gadget, i32)> {
+pub(super) fn things(seed: u64, width: i32, live: bool) -> Vec<(Gadget, i32)> {
     let mut dice = Dice::new(seed);
     let wanted = if live { 3 } else { 1 + (seed % 2) as usize };
-    let mut x = GADGETS_X + dice.roll(5) as i32;
+    let mut x = GADGETS_X + dice.roll(3) as i32 * 2;
     let mut placed: Vec<(Gadget, i32)> = Vec::new();
     for _ in 0..wanted {
         let start = dice.roll(Gadget::ALL.len());
@@ -438,7 +439,7 @@ fn things(seed: u64, width: i32, live: bool) -> Vec<(Gadget, i32)> {
             break;
         };
         placed.push((gadget, x));
-        x += gadget.width() + 3 + dice.roll(6) as i32;
+        x = (x + gadget.width() + 3 + dice.roll(6) as i32 + 1) & !1;
     }
     placed
 }

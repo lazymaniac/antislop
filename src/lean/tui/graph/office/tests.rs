@@ -1241,3 +1241,66 @@ fn a_resize_and_back_returns_to_the_same_view_of_the_same_desk() {
     assert_eq!(draw(&mut app, (160, 50)), panned);
     assert_eq!(app.offset, offset);
 }
+
+#[test]
+fn poses_and_desk_things_stay_within_their_space_in_every_frame() {
+    use super::desk::{GADGETS_X, things};
+    use super::gadgets::Gadget;
+    use super::pixmap::Pixmap;
+    let (columns, rows) = (60, 12);
+    let reach = |picture: &Pixmap| {
+        (0..rows * 4)
+            .flat_map(|y| (0..columns * 2).map(move |x| (x, y)))
+            .filter(|&(x, y)| picture.get(x, y).is_some())
+            .collect::<Vec<_>>()
+    };
+    let (left, base) = (20, furniture::DESK);
+    let bubble_headroom = 16;
+    for gadget in Gadget::ALL {
+        for (frame, awake) in (0..24).flat_map(|frame| [(frame, true), (frame, false)]) {
+            let mut picture = Pixmap::new(columns, rows);
+            gadget.draw(&mut picture, (left, base), frame, awake);
+            for (x, y) in reach(&picture) {
+                assert!(
+                    (left..left + gadget.width()).contains(&(x as i32))
+                        && (base - bubble_headroom..base).contains(&(y as i32)),
+                    "{gadget:?} frame {frame} leaves its place or the room under a bubble at {x},{y}"
+                );
+            }
+        }
+    }
+    for (seed, live) in (0..200).flat_map(|seed| [(seed, true), (seed, false)]) {
+        for (gadget, x) in things(seed, i32::from(MAX_DESK_WIDTH) * 2, live) {
+            assert_eq!(x % 2, 0, "{gadget:?} of seed {seed} straddles its cells");
+        }
+    }
+    for pose in [
+        Pose::Typing,
+        Pose::Reading,
+        Pose::Searching,
+        Pose::Watching,
+        Pose::Browsing,
+        Pose::Noting,
+        Pose::Phoning,
+        Pose::Thinking,
+        Pose::HandUp,
+        Pose::Panicking,
+        Pose::Sipping,
+        Pose::Sleeping,
+        Pose::Laughing,
+        Pose::Yelling,
+        Pose::Video,
+    ] {
+        for (seed, frame) in (0..12).flat_map(|seed| (0..24).map(move |frame| (seed, frame))) {
+            let mut picture = Pixmap::new(columns, rows);
+            people::seated(&mut picture, Job::Developer, pose, seed, frame);
+            furniture::emote(&mut picture, pose, frame);
+            for (x, y) in reach(&picture) {
+                assert!(
+                    (x as i32) < GADGETS_X,
+                    "{pose:?} seed {seed} frame {frame} reaches the desk things at {x},{y}"
+                );
+            }
+        }
+    }
+}

@@ -291,18 +291,18 @@ pub(super) fn shade(color: Rgb, percent: u32) -> Rgb {
 const HEAD: [&str; 16] = [
     "................",
     "................",
-    "...ssssssssss...",
-    "..ssssssssssss..",
-    "..ssssssssssss..",
-    "..ssssssssssss..",
-    "..ssssssssssss..",
+    "...sssssssssS...",
+    "..sssssssssssS..",
+    "..sssssssssssS..",
+    "..sssssssssssS..",
+    "..sssssssssssS..",
     ".SssssssssssssS.",
     ".SssssssssssssS.",
-    "..ssssssssssss..",
-    "..sssssSSsssss..",
-    "..ssssssssssss..",
-    "..ssssssssssss..",
-    "...ssssssssss...",
+    "..sssssssssssS..",
+    "..sssssSSssssS..",
+    "..sssssssssssS..",
+    "..sssssssssssS..",
+    "...sssssssssS...",
     "....SSSSSSSS....",
     "......SSSS......",
 ];
@@ -563,34 +563,29 @@ fn head(
             |letter| (letter == b'h').then_some(beard),
         );
     }
-    let dark = 0x1d1a22;
     eyes(picture, (x, y), style, pose, seed, frame);
-    let mouth = match pose {
-        Pose::Panicking => (6, 3),
-        Pose::Laughing => (8, 3),
-        Pose::Yelling => (8, 2 + (frame % 2) as i32 * 2),
-        Pose::Video => (6, 1),
-        Pose::Phoning if frame.is_multiple_of(2) => (3, 2),
-        Pose::HandUp | Pose::Sleeping => (2, 2),
-        _ => (4, 1),
+    let (mouth_w, mouth_color) = match pose {
+        Pose::Panicking => (6, 0x4a1d1c),
+        Pose::Yelling => (
+            6,
+            if frame.is_multiple_of(2) {
+                0x4a1d1c
+            } else {
+                0x702c28
+            },
+        ),
+        Pose::Laughing => (6, 0x7a3430),
+        Pose::Video => (4, 0x7a3430),
+        Pose::Phoning if frame.is_multiple_of(2) => (4, 0x6b2f2b),
+        Pose::HandUp | Pose::Sleeping | Pose::Sipping | Pose::Thinking => {
+            (2, shade(style.skin, 62))
+        }
+        _ => (4, 0x85433b),
     };
-    let color = if pose == Pose::Thinking {
-        shadow
-    } else {
-        0x8c3b35
-    };
-    picture.rect(
-        (x + 8 - mouth.0 / 2, y + 12 - i32::from(mouth.1 > 3)),
-        mouth,
-        color,
-    );
-    if matches!(pose, Pose::Laughing | Pose::Yelling) {
-        picture.rect((x + 5, y + 12 - i32::from(mouth.1 > 3)), (6, 1), 0xf4f6f8);
-    }
+    picture.rect((x + 8 - mouth_w / 2, y + 12), (mouth_w, 2), mouth_color);
     if style.face == Face::Moustache {
-        picture.rect((x + 4, y + 11), (8, 1), shade(style.hair_color, 85));
-        picture.rect((x + 3, y + 12), (2, 1), shade(style.hair_color, 85));
-        picture.rect((x + 11, y + 12), (2, 1), shade(style.hair_color, 85));
+        let stache = shade(style.hair_color, 85);
+        picture.rect((x + 4, y + 10), (8, 2), stache);
     }
     picture.stamp((x, y), hair_art(style.hair), |letter| match letter {
         b'h' => Some(style.hair_color),
@@ -598,14 +593,6 @@ fn head(
         b'w' => Some(shade(style.skin, 115)),
         _ => None,
     });
-    if style.face == Face::Glasses {
-        for left in [x + 3, x + 9] {
-            picture.rect((left, y + 5), (4, 1), dark);
-            picture.rect((left, y + 10), (4, 1), dark);
-            picture.rect((left - 1, y + 6), (1, 4), dark);
-            picture.rect((left + 4, y + 6), (1, 4), dark);
-        }
-    }
     gear(picture, (x, y), style);
 }
 
@@ -621,45 +608,34 @@ fn eyes(
     let closed = matches!(pose, Pose::Sleeping | Pose::Sipping)
         // A blink now and then, not everyone at once.
         || frame.wrapping_add(seed).is_multiple_of(19);
-    let brow = shade(style.hair_color, 80);
-    let worried = matches!(pose, Pose::HandUp | Pose::Panicking);
-    for (index, left) in [x + 4, x + 10].into_iter().enumerate() {
+    let shocked = matches!(pose, Pose::Panicking | Pose::Yelling);
+    let glasses = style.face == Face::Glasses;
+    if glasses {
+        for lens in [x + 2, x + 10] {
+            picture.rect((lens, y + 6), (4, 4), 0xcfe6f0);
+        }
+        picture.rect((x + 6, y + 6), (4, 2), 0x566074);
+    }
+    for left in [x + 4, x + 10] {
         if pose == Pose::Laughing {
-            // Eyes pressed shut: two little roofs.
-            let ink = shade(style.skin, 35);
-            picture.rect((left, y + 7), (2, 1), ink);
-            picture.set(left - 1, y + 8, ink);
-            picture.set(left + 2, y + 8, ink);
+            // Eyes pressed shut.
+            picture.rect((left, y + 8), (2, 2), shade(style.skin, 42));
             continue;
         }
         if closed {
-            picture.rect((left, y + 8), (2, 1), shade(style.skin, 45));
+            picture.rect((left, y + 8), (2, 2), shade(style.skin, 54));
             continue;
         }
-        if style.face != Face::Glasses {
-            let lift = i32::from(worried);
-            let inner = if index == 0 { left + 1 } else { left };
-            picture.rect((left - i32::from(index == 0), y + 5), (3, 1), brow);
-            picture.set(inner, y + 5 - lift, brow);
+        if shocked && !glasses {
+            picture.rect((left, y + 6), (2, 2), 0xf0f2ee);
+            picture.rect((left, y + 8), (2, 2), dark);
+            continue;
         }
-        if pose == Pose::Yelling {
-            let (out, inn) = if index == 0 {
-                (left - 1, left + 1)
-            } else {
-                (left + 1, left - 1)
-            };
-            picture.rect((out.min(left), y + 4), (2, 1), 0x2a1512);
-            picture.rect((inn.min(left), y + 5), (2, 1), 0x2a1512);
-        }
-        picture.rect((left, y + 6), (2, 4), 0xffffff);
-        let (column, row) = match pose {
-            Pose::Thinking => (1, 0),
-            Pose::Reading | Pose::Noting => ((frame / 2 % 2) as i32, 2),
-            Pose::Typing | Pose::Watching | Pose::Browsing => (1, 1),
-            Pose::Phoning => (0, 1),
-            _ => (1 - index as i32, 1),
+        let eye_y = match pose {
+            Pose::Thinking => y + 6,
+            _ => y + 8,
         };
-        picture.rect((left + column, y + 6 + row), (1, 2), dark);
+        picture.rect((left, eye_y), (2, 2), dark);
     }
 }
 
@@ -783,13 +759,11 @@ fn arms(picture: &mut Pixmap, style: &Style, pose: Pose, frame: u64) {
             hand(picture, (19, 24));
         }
         Pose::HandUp => {
-            let y = 3 - step;
-            picture.rect((9, y + 5), (5, 16), style.color);
-            picture.rect((9, y + 5), (1, 16), shade(style.color, 72));
-            picture.rect((9, y + 1), (5, 4), skin);
-            picture.rect((9, y - 1), (1, 2), skin);
-            picture.rect((11, y - 2), (1, 3), skin);
-            picture.rect((13, y - 1), (1, 2), skin);
+            let y = 4 - step * 2;
+            picture.rect((8, y + 6), (6, 14), style.color);
+            picture.rect((8, y + 6), (2, 14), shade(style.color, 72));
+            picture.rect((8, y), (6, 6), skin);
+            picture.rect((14, y + 2), (2, 4), shade(skin, 88));
         }
         Pose::Panicking => {
             for (arm, palm) in [(11, 15), (37, 33)] {
@@ -798,7 +772,7 @@ fn arms(picture: &mut Pixmap, style: &Style, pose: Pose, frame: u64) {
             }
         }
         Pose::Sipping => {
-            mug(picture, (23, 14), 0xf0f3f7);
+            mug(picture, (23, 14), 0xd4d9dc);
             picture.rect((28, 15), (3, 4), skin);
             picture.rect((30, 18), (5, 6), sleeve);
         }

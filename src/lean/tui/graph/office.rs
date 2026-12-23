@@ -458,7 +458,7 @@ fn free_spots(
 /// The floor at a pixel: dark tiles, and the light around live desks in
 /// three flat steps.
 fn floor(lights: &[Light], x: i32, y: i32) -> Rgb {
-    const REACH: (i32, i32) = (100, 34);
+    const REACH: (i32, i32) = (74, 24);
     let nearest = lights
         .iter()
         .map(|light| {
@@ -468,8 +468,8 @@ fn floor(lights: &[Light], x: i32, y: i32) -> Rgb {
         })
         .min_by_key(|(distance, _)| *distance);
     match nearest {
-        Some((0..42, light)) => light.colors[0],
-        Some((42..70, light)) => light.colors[1],
+        Some((0..40, light)) => light.colors[0],
+        Some((40..70, light)) => light.colors[1],
         Some((70..100, light)) => light.colors[2],
         _ if (x.div_euclid(16) + y.div_euclid(16)) % 2 == 0 => colors::FLOOR,
         _ => colors::TILE,

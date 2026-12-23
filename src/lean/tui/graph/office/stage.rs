@@ -58,19 +58,21 @@ impl Stage {
         (x, y): (i32, i32),
         lines: Vec<String>,
         (ink, paper): (Rgb, Rgb),
+        prominent: bool,
     ) {
         let widest = lines.iter().map(|line| line.width()).max().unwrap_or(0);
         let (width, height) = ((widest as i32 + 2) * 2, lines.len() as i32 * 4);
         let (left, top) = (x * 2, y * 4);
         self.bubbles.extend([
-            (left + 1, top, width - 2, height, paper),
-            (left, top + 1, width, height - 2, paper),
-            (left - 3, top + height - 3, 3, 1, paper),
-            (left - 2, top + height - 2, 2, 1, paper),
+            (left, top, width, height, paper),
+            (left - 2, top + height - 2, 2, 2, paper),
         ]);
-        let style = style(ink, paper).add_modifier(Modifier::BOLD);
+        let mut text_style = style(ink, paper);
+        if prominent {
+            text_style = text_style.add_modifier(Modifier::BOLD);
+        }
         for (row, line) in lines.into_iter().enumerate() {
-            self.write((x + 1, y + row as i32), line, style);
+            self.write((x + 1, y + row as i32), line, text_style);
         }
     }
 

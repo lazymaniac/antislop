@@ -126,14 +126,14 @@ fn legs(act: Act, step: u64) -> [Block; 2] {
 pub(super) fn dog(stage: &mut Stage, at: (i32, i32), left: bool, step: u64) {
     let beat = (step % 2) as i32;
     let mut body = [
-        (0, -7, 9, 4, HIGH),
+        (0, -8, 9, 4, HIGH),
         (8, -10, 5, 4, EDGE),
-        (8, -9, 2, 4, MID),
-        (beat, -3, 2, 3, HIGH),
-        (3 - beat, -3, 1, 3, MID),
-        (6 + beat, -3, 2, 3, HIGH),
-        (8 - beat, -3, 1, 3, MID),
-        (-2, -9 + beat * 2, 2, 2, HIGH),
+        (8, -8, 2, 4, MID),
+        (beat, -4, 2, 4, HIGH),
+        (3 - beat, -4, 2, 4, MID),
+        (6 + beat, -4, 2, 4, HIGH),
+        (8 - beat, -4, 2, 4, MID),
+        (-2, -10 + beat * 2, 2, 2, EDGE),
     ];
     if left {
         turned(&mut body, 13);
@@ -145,16 +145,16 @@ pub(super) fn dog(stage: &mut Stage, at: (i32, i32), left: bool, step: u64) {
 pub(super) fn cat(stage: &mut Stage, at: (i32, i32), left: bool, step: u64) {
     let beat = (step % 2) as i32;
     let mut body = [
-        (1, -6, 8, 3, HIGH),
+        (1, -6, 8, 4, HIGH),
         (8, -8, 4, 4, EDGE),
-        (8, -9, 1, 1, EDGE),
-        (11, -9, 1, 1, EDGE),
-        (1 + beat, -3, 1, 3, HIGH),
-        (3 - beat, -3, 1, 3, MID),
-        (6 + beat, -3, 1, 3, HIGH),
-        (8 - beat, -3, 1, 3, MID),
-        (0, -10, 1, 5, HIGH),
-        (beat - 1, -11, 1, 2, HIGH),
+        (8, -10, 2, 2, EDGE),
+        (11, -10, 2, 2, EDGE),
+        (1 + beat, -3, 2, 3, HIGH),
+        (3 - beat, -3, 2, 3, MID),
+        (6 + beat, -3, 2, 3, HIGH),
+        (8 - beat, -3, 2, 3, MID),
+        (0, -10, 2, 4, EDGE),
+        (beat - 1, -12, 2, 2, EDGE),
     ];
     if left {
         turned(&mut body, 13);
@@ -169,15 +169,15 @@ pub(super) fn sitting_cat(stage: &mut Stage, at: (i32, i32), paw: bool, step: u6
         at,
         &[
             (1, -6, 5, 6, HIGH),
-            (0, -11, 6, 5, EDGE),
-            (0, -12, 1, 1, EDGE),
-            (5, -12, 1, 1, EDGE),
-            (6, -1 - tail, 3, 1, HIGH),
+            (0, -10, 6, 4, EDGE),
+            (0, -12, 2, 2, EDGE),
+            (4, -12, 2, 2, EDGE),
+            (6, -2 - tail, 3, 2, HIGH),
             (
                 if paw { -3 } else { 1 },
                 -4,
                 if paw { 4 } else { 2 },
-                1,
+                2,
                 EDGE,
             ),
         ],
