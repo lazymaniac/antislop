@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::turn_result::REFRAMING_FIELDS;
 
 #[path = "history_queries/plan_pages.rs"]
 mod plan_pages;
@@ -39,14 +40,7 @@ impl Store {
             }
         }
         if kind == "interview_reframing" {
-            for field in [
-                "expert_contrast",
-                "rawest_material",
-                "methods_and_tools",
-                "independent_evidence",
-                "reframed_request",
-                "source_text",
-            ] {
+            for field in REFRAMING_FIELDS.into_iter().chain(["source_text"]) {
                 if let Some(text) = payload[field].as_str() {
                     payload[field] = self.content.decode(text)?.into();
                 }

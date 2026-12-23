@@ -1,5 +1,6 @@
 use super::review::task_tool_result;
 use super::types::{Alternative, Selection, TurnResult};
+use super::validation::REFRAMING_FIELDS;
 use crate::lean::tasks::PlannedTask;
 use crate::{Result, require};
 use serde::Deserialize;
@@ -117,15 +118,7 @@ fn reframing_tool_result(args: &serde_json::Value) -> Result<TurnResult> {
         .ok_or_else(|| crate::Error::Invalid("submit_reframing: expected an object".into()))?;
     for field in object.keys() {
         require(
-            matches!(
-                field.as_str(),
-                "turn"
-                    | "expert_contrast"
-                    | "rawest_material"
-                    | "methods_and_tools"
-                    | "independent_evidence"
-                    | "reframed_request"
-            ),
+            field == "turn" || REFRAMING_FIELDS.contains(&field.as_str()),
             &format!("submit_reframing: unknown field {field}"),
         )?;
     }

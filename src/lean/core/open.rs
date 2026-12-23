@@ -256,12 +256,9 @@ fn hold_interrupted_work(
     );
     held.extend(core.store.pending_mail_conversations()?);
     for conversation in core.store.conversations()? {
-        if core.reframing_handoff_due(&conversation.id)?.is_some() {
-            held.insert(conversation.id);
-        }
-    }
-    for conversation in core.store.conversations()? {
-        if core.delivered_answers_pending(&conversation.id)? {
+        if core.reframing_handoff_due(&conversation.id)?.is_some()
+            || core.delivered_answers_pending(&conversation.id)?
+        {
             held.insert(conversation.id);
         }
     }
