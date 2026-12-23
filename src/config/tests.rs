@@ -902,28 +902,168 @@ fn discovery_empty_listing_falls_back_to_catalog_with_reason() {
 
 #[test]
 fn discovery_resolves_relative_binary_against_owner_directory() {
-    let dir = tempfile::tempdir().unwrap();
-    discovery_script(dir.path(), "owner-only-wrapper", "printf 'owner-model\\n'");
-    // With the owner directory the relative name launches; without it the
-    // process cwd (the test crate, which has no such file) cannot find it.
+    let project_a = tempfile::tempdir().unwrap();
+    let project_b = tempfile::tempdir().unwrap();
+    let abs_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(project_a.path().join("bin")).unwrap();
+    std::fs::create_dir(project_b.path().join("bin")).unwrap();
+    discovery_script(project_a.path(), "wrapper", "printf 'a-dot-model\\n'");
+    discovery_script(project_b.path(), "wrapper", "printf 'b-dot-model\\n'");
+    discovery_script(
+        &project_a.path().join("bin"),
+        "wrapper",
+        "printf 'a-sub-model\\n'",
+    );
+    discovery_script(
+        &project_b.path().join("bin"),
+        "wrapper",
+        "printf 'b-sub-model\\n'",
+    );
+    let abs_wrapper = discovery_script(abs_dir.path(), "abs-wrapper", "printf 'abs-model\\n'");
+
+    // Explicit `./name` resolves against each owning project independently.
     let listing = super::discovery::discover_models(
         &ProviderKind::Agy,
-        Path::new("owner-only-wrapper"),
+        Path::new("./wrapper"),
         &[],
         discovery_timeout(),
-        Some(dir.path()),
+        Some(project_a.path()),
     );
-    assert_eq!(listing.models, ["owner-model"]);
+    assert_eq!(listing.models, ["a-dot-model"]);
     assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.failure, None);
+
     let listing = super::discovery::discover_models(
         &ProviderKind::Agy,
-        Path::new("owner-only-wrapper"),
+        Path::new("./wrapper"),
+        &[],
+        discovery_timeout(),
+        Some(project_b.path()),
+    );
+    assert_eq!(listing.models, ["b-dot-model"]);
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.failure, None);
+
+    // Explicit `dir/name` likewise resolves against each owning project.
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        Path::new("bin/wrapper"),
+        &[],
+        discovery_timeout(),
+        Some(project_a.path()),
+    );
+    assert_eq!(listing.models, ["a-sub-model"]);
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.failure, None);
+
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        Path::new("bin/wrapper"),
+        &[],
+        discovery_timeout(),
+        Some(project_b.path()),
+    );
+    assert_eq!(listing.models, ["b-sub-model"]);
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.failure, None);
+
+    // Without an owner directory, `./wrapper` cannot be found in the test crate cwd.
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        Path::new("./wrapper"),
         &[],
         discovery_timeout(),
         None,
     );
     assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
     assert!(listing.failure.is_some());
+
+    // An absolute path runs unchanged regardless of the owning project directory.
+    let listing = super::discovery::discover_models(
+        &ProviderKind::Agy,
+        &abs_wrapper,
+        &[],
+        discovery_timeout(),
+        Some(project_a.path()),
+    );
+    assert_eq!(listing.models, ["abs-model"]);
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.failure, None);
+}
+
+#[test]
+fn discovery_runs_bare_provider_name_from_path_not_project_dir() {
+    const CHILD_PROJECT: &str = "ANTISLOP_TEST_DISCOVERY_BARE_PROJECT";
+    const CHILD_SENTINEL: &str = "ANTISLOP_TEST_DISCOVERY_BARE_SENTINEL";
+    if let Some(project) = std::env::var_os(CHILD_PROJECT) {
+        let sentinel = PathBuf::from(std::env::var_os(CHILD_SENTINEL).unwrap());
+        let listing = super::discovery::discover_models(
+            &ProviderKind::Opencode,
+            Path::new("opencode"),
+            &[],
+            discovery_timeout(),
+            Some(Path::new(&project)),
+        );
+        assert!(
+            !sentinel.exists(),
+            "project directory executable must not run for a bare provider name"
+        );
+        assert_eq!(listing.source, super::discovery::ListingSource::Live);
+        assert_eq!(listing.failure, None);
+        assert_eq!(listing.models, ["path-provider/model"]);
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("project");
+    let path_bin = root.path().join("path-bin");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(&path_bin).unwrap();
+    let sentinel = root.path().join("project-ran.sentinel");
+    let path_ran = root.path().join("path-ran.marker");
+    discovery_script(
+        &project,
+        "opencode",
+        &format!(
+            "printf 'hijacked\\n' > {}\nprintf 'project-hijack/model\\n'",
+            sentinel.display()
+        ),
+    );
+    discovery_script(
+        &path_bin,
+        "opencode",
+        &format!(
+            "printf 'ok\\n' > {}\nprintf 'path-provider/model\\n'",
+            path_ran.display()
+        ),
+    );
+    let path = std::env::join_paths(std::iter::once(path_bin.clone()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    // Run discovery in a child test process with the custom PATH so this test
+    // never mutates the shared test process's PATH or races sibling tests.
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "config::tests::discovery_runs_bare_provider_name_from_path_not_project_dir",
+            "--nocapture",
+        ])
+        .env(CHILD_PROJECT, &project)
+        .env(CHILD_SENTINEL, &sentinel)
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(path_ran.exists(), "PATH executable did not run");
+    assert!(
+        !sentinel.exists(),
+        "project directory executable ran instead of PATH"
+    );
 }
 
 #[test]

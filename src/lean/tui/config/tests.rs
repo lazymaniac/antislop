@@ -2070,7 +2070,7 @@ fn log_count(path: &std::path::Path) -> usize {
 
 fn relative_wrapper_source() -> String {
     include_str!("../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"wrapper\"")
+        .replace("binary = \"agy\"", "binary = \"./wrapper\"")
 }
 
 #[test]

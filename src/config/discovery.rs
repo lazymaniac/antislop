@@ -220,11 +220,14 @@ fn catalog_listing(provider: &ProviderKind) -> Vec<String> {
 /// failure reason in [`ModelListing::failure`].
 ///
 /// `directory` is the canonical execution directory of the owning project.
-/// When present the child runs with `Command::current_dir(directory)` so a
-/// relative configured binary resolves against the owner, never against
-/// the frontend's process cwd or the directory of a (possibly global)
-/// configuration file. `None` preserves the caller's cwd for direct
-/// library-style callers.
+/// When present the child runs with `Command::current_dir(directory)`, and
+/// an explicit relative command containing a path separator (such as
+/// `./wrapper` or `bin/wrapper`) is joined to `directory` so it resolves
+/// against the owner rather than the frontend's process cwd or the
+/// directory of a (possibly global) configuration file. Bare command names
+/// (no path separator) are always looked up on `PATH` and never resolved
+/// from the project directory; absolute paths are used unchanged. `None`
+/// preserves the caller's cwd for direct library-style callers.
 #[cfg(test)]
 pub(crate) fn discover_models(
     provider: &ProviderKind,
@@ -274,14 +277,15 @@ fn discover_models_with_control(
         return fallback("Discovery cancelled before the provider CLI started.".into());
     }
     let marker = process_tree::marker(&discovery_state_hint(directory));
-    // A bare relative name is searched on PATH, not in the child's cwd,
-    // so a wrapper present in the owning project must be named by its
-    // owner-joined path; otherwise the original name (and PATH) is kept.
+    // Join only explicit relative paths (those with a path separator,
+    // matching `find_executable` in `lean::doctor`) to the owning project
+    // directory. Bare names go through PATH so a project file named like a
+    // provider (e.g. `./opencode`, `./agy`) can never shadow the PATH
+    // executable; absolute paths are used unchanged.
     let owned = directory
         .filter(|directory| !directory.as_os_str().is_empty())
-        .filter(|_| command.is_relative())
+        .filter(|_| command.is_relative() && command.components().count() > 1)
         .map(|directory| directory.join(command))
-        .filter(|joined| joined.exists())
         .unwrap_or_else(|| command.to_owned());
     let mut launch = Command::new(&owned);
     if let Some(directory) = directory.filter(|directory| !directory.as_os_str().is_empty()) {

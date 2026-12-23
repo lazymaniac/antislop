@@ -802,7 +802,7 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
     // One shared global config for both projects: its directory must not
     // decide where the relative `wrapper` runs.
     let source = include_str!("../../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"wrapper\"");
+        .replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, receiver) = App::test_app_with_client(Client::at(state_a.path()));
     app.projects = vec![
         workspace::ProjectConn::new(a.clone(), Client::at(state_a.path())),
@@ -916,7 +916,7 @@ fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
     let source = include_str!("../../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"wrapper\"");
+        .replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, _receiver) = App::test_app_with_client(Client::at(state.path()));
     app.projects = vec![workspace::ProjectConn::new(
         project.path().canonicalize().unwrap(),
@@ -1081,7 +1081,7 @@ fn discovery_app_for(
     state: &std::path::Path,
 ) -> (App, crate::lean::tui::UpdateReceiver) {
     let source = include_str!("../../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"wrapper\"");
+        .replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, receiver) = App::test_app_with_client(Client::at(state));
     app.projects = vec![workspace::ProjectConn::new(
         project.canonicalize().unwrap(),
@@ -1275,7 +1275,7 @@ fn discovery_project_switch_preserves_slow_run_for_other_owner() {
     write_release_gated_wrapper(project_a.path(), "a-model");
     write_release_gated_wrapper(project_b.path(), "b-model");
     let source = include_str!("../../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"wrapper\"");
+        .replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, receiver) = App::test_app_with_client(Client::at(state_a.path()));
     app.projects = vec![
         workspace::ProjectConn::new(
@@ -1459,7 +1459,7 @@ fn discovery_reload_retires_slow_run_and_clears_cache() {
     let state = tempfile::tempdir().unwrap();
     write_release_gated_wrapper(project.path(), "slow-model");
     let source = include_str!("../../../../../examples/antislop.toml")
-        .replace("binary = \"agy\"", "binary = \"wrapper\"");
+        .replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, _receiver) = App::test_app_with_client(Client::at(state.path()));
     app.projects = vec![workspace::ProjectConn::new(
         project.path().canonicalize().unwrap(),
