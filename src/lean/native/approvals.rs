@@ -97,7 +97,7 @@ pub(crate) fn detect(provider: ProviderKind, screen: &str) -> Option<Approval> {
         .filter(|line| !line.trim().is_empty())
         .collect();
     match provider {
-        ProviderKind::Claude => claude(&lines),
+        ProviderKind::Claude => claude(&lines, screen),
         ProviderKind::Codex => codex(&lines),
         ProviderKind::Opencode => opencode(&lines),
         ProviderKind::Agy => agy(&lines),
@@ -106,7 +106,8 @@ pub(crate) fn detect(provider: ProviderKind, screen: &str) -> Option<Approval> {
     }
 }
 
-fn claude(lines: &[&str]) -> Option<Approval> {
+/// `screen` is the unfiltered text behind `lines`, blank lines included.
+fn claude(lines: &[&str], screen: &str) -> Option<Approval> {
     let footer = lines.len().checked_sub(1)?;
     // 2.1.353 puts the hint anywhere in the last line: tool dialogs end
     // "tab to amend · … · esc to cancel" and the trust dialog
@@ -165,40 +166,41 @@ fn claude(lines: &[&str]) -> Option<Approval> {
     let (first, marked) = marked_choices(lines, footer)?;
     // 2.1.353 asks "Trust this folder?" over the path; older builds asked
     // "Accessing workspace:" and mentioned "one you trust".
-    if let Some(title) = lines
+    let trust_title = lines
         .iter()
-        .position(|line| line.trim_start().starts_with("Trust this folder?"))
+        .rposition(|line| line.trim_start().starts_with("Trust this folder?"));
+    let legacy_title = lines
+        .iter()
+        .rposition(|line| line.trim_start().starts_with("Accessing workspace:"));
+    // Scrollback can contain either layout. Only the latest title belongs to
+    // the dialog whose choices are at the bottom.
+    if let Some(title) =
+        trust_title.filter(|title| legacy_title.is_none_or(|legacy| *title > legacy))
     {
-        let mut path = String::new();
-        for line in lines.get(title + 1..first)? {
-            let text = line.trim();
-            if text.starts_with('/') {
-                path.push_str(text);
-            } else if !path.is_empty()
-                && !text.ends_with('.')
-                && ![
-                    "Files here",
-                    "This is",
-                    "Quick safety",
-                    "Claude Code",
-                    "Security",
-                ]
-                .iter()
-                .any(|prefix| text.starts_with(prefix))
-            {
-                // A wrapped path continues without sentence punctuation.
-                path.push_str(text);
-            } else if !path.is_empty() {
-                break;
-            }
-        }
-        return (!path.is_empty() && path.starts_with('/'))
+        // A title below the choices belongs to no dialog.
+        lines.get(title + 1..first)?;
+        // The path may wrap over several lines, broken anywhere. It ends at
+        // the explanation; the terminal's screen text has no blank lines.
+        let first_choice = lines[first].trim();
+        let raw: Vec<&str> = screen.lines().map(str::trim).collect();
+        let title = raw
+            .iter()
+            .rposition(|line| line.starts_with("Trust this folder?"))?;
+        let path = raw[title + 1..]
+            .iter()
+            .skip_while(|line| !line.starts_with('/'))
+            .copied()
+            .take_while(|line| {
+                !line.is_empty()
+                    && !line.starts_with("Files here can run code")
+                    && *line != first_choice
+            })
+            .collect::<String>();
+        return (!path.is_empty())
             .then(|| finish(Kind::Trust, path, navigation_choices(marked)))
             .flatten();
     }
-    let title = lines
-        .iter()
-        .position(|line| line.trim_start().starts_with("Accessing workspace:"))?;
+    let title = legacy_title?;
     if !lines
         .get(title..first)?
         .iter()
@@ -1207,6 +1209,71 @@ mod tests {
     }
 
     #[test]
+    fn claude_2_1_353_trust_joins_a_path_wrapped_over_several_lines() {
+        // Break points that look like the end of a sentence or the start of
+        // the explanation are still parts of the path.
+        let screen = fixture(CLAUDE_TRUST_LIVE).replace(
+            "/private/tmp/claude353/trustproj",
+            "/private/tmp/claude353/a-very-long-pro\n ject/more/of/it/and/.\n config/\n \
+             Security/worktree",
+        );
+        let approval = detect(ProviderKind::Claude, &screen).expect("dialog");
+        assert_eq!(
+            approval.summary,
+            "/private/tmp/claude353/a-very-long-project/more/of/it/and/.config/Security/worktree"
+        );
+    }
+
+    /// What `terminal::tail` shows of `text` once a CLI has printed it.
+    fn printed(text: &str) -> String {
+        printed_until(text, "esc to cancel")
+    }
+
+    fn printed_until(text: &str, expected: &str) -> String {
+        let dir = crate::test_resources::tempdir();
+        let config =
+            crate::config::Config::from_toml(include_str!("../../../examples/antislop.toml"))
+                .unwrap();
+        let core = crate::lean::Core::open(&dir.path().join("state"), config).unwrap();
+        // The child stays alive so that no output is lost with it.
+        let mut command = portable_pty::CommandBuilder::new("sh");
+        command.args([
+            "-c",
+            "printf %s \"$0\"; sleep 30",
+            &text.replace('\n', "\r\n"),
+        ]);
+        let session =
+            crate::lean::terminal::Session::spawn(command, core.weak.get().unwrap(), "sh", 120, 40)
+                .unwrap();
+        let screen = session.shared();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let shown = crate::lean::terminal::tail(&screen, 40);
+            if shown.contains(expected) {
+                return shown;
+            }
+            assert!(std::time::Instant::now() < deadline, "nothing printed");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn claude_2_1_353_trust_path_ends_before_the_explanation_on_a_real_screen() {
+        let path = "/private/tmp/claude353/trustproj";
+        let wrapped = fixture(CLAUDE_TRUST_LIVE)
+            .replace(path, "/private/tmp/claude353/trust\n pro\n j/.\n config");
+        for (text, expected) in [
+            (fixture(CLAUDE_TRUST_LIVE).to_owned(), path),
+            (wrapped, "/private/tmp/claude353/trustproj/.config"),
+        ] {
+            let screen = printed(&text);
+            assert!(!screen.contains("\n\n"), "{screen:?}");
+            let approval = detect(ProviderKind::Claude, &screen).expect("dialog");
+            assert_eq!(approval.summary, expected, "{screen:?}");
+        }
+    }
+
+    #[test]
     fn claude_2_1_353_wrapped_long_bash_target_stays_recognized() {
         let approval =
             detect(ProviderKind::Claude, fixture(CLAUDE_LONG_BASH_LIVE)).expect("dialog");
@@ -1281,6 +1348,49 @@ mod tests {
         let misplaced_legacy_title =
             "❯ No, exit\n  Accessing workspace:\ntab to amend · esc to cancel";
         assert!(detect(ProviderKind::Claude, misplaced_legacy_title).is_none());
+    }
+
+    #[test]
+    fn claude_2_1_353_trust_uses_the_current_dialog_not_an_earlier_one() {
+        let previous = fixture(CLAUDE_TRUST_LIVE).replace(
+            "/private/tmp/claude353/trustproj",
+            "/private/tmp/claude353/previous",
+        );
+        let current = fixture(CLAUDE_TRUST_LIVE).replace(
+            "/private/tmp/claude353/trustproj",
+            "/private/tmp/claude353/current",
+        );
+        let screen = format!("{previous}\n{}\n{current}", "status\n".repeat(12));
+        let approval = detect(ProviderKind::Claude, &screen).expect("current dialog");
+        assert_eq!(approval.summary, "/private/tmp/claude353/current");
+    }
+
+    #[test]
+    fn claude_legacy_trust_uses_the_current_dialog_not_an_earlier_one() {
+        let path = "/private/tmp/claude-501/";
+        let previous = fixture(CLAUDE_TRUST).replace(path, "/private/tmp/previous/");
+        let current = fixture(CLAUDE_TRUST).replace(path, "/private/tmp/current/");
+        let screen = format!("{previous}\n{current}");
+        let approval = detect(ProviderKind::Claude, &screen).expect("current dialog");
+        assert!(approval.summary.starts_with("/private/tmp/current/"));
+    }
+
+    #[test]
+    fn claude_mixed_versions_use_the_current_legacy_dialog_on_a_real_screen() {
+        let previous = fixture(CLAUDE_TRUST_LIVE).replace(
+            "/private/tmp/claude353/trustproj",
+            "/private/tmp/previous-new",
+        );
+        let current =
+            fixture(CLAUDE_TRUST).replace("/private/tmp/claude-501/", "/private/tmp/current/");
+        let screen = printed_until(&format!("{previous}\n{current}"), "Esc to cancel");
+        assert!(!screen.contains("\n\n"), "{screen:?}");
+        assert!(screen.contains("Accessing workspace:"), "{screen:?}");
+        let approval = detect(ProviderKind::Claude, &screen).expect("current dialog");
+        assert_eq!(
+            approval.summary,
+            "/private/tmp/current/-Users-sebastian-workspace-architect/e7c1fb6e-229f-4b4d-a487-d28e922fb074/scratchpad/work/claude"
+        );
     }
 
     #[test]
