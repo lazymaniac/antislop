@@ -125,6 +125,7 @@ impl App {
         self.graph_scope = Scope::default();
         self.graph_visibility_exception = None;
         self.graph_revealed = None;
+        self.graph_resize_anchors.forget();
         self.graph_collapsed.clear();
         self.graph_grouping = graph::GroupingMode::default();
         self.graph_viewport = None;

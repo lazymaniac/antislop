@@ -42,6 +42,8 @@ impl App {
         amount: u16,
         sideways: bool,
     ) {
+        // The user moved the view: there is nothing to return to.
+        self.graph_resize_anchors.forget();
         let (width, height) = self.graph_viewport.unwrap_or((40, 10));
         let (offset, max) = if sideways {
             (&mut self.offset.0, graph.width.saturating_sub(width))

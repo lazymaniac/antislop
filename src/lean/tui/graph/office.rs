@@ -33,6 +33,9 @@ use stage::Stage;
 
 /// Where a bubble starts: right of the head, in columns from the desk's edge.
 const BUBBLE_X: i32 = 28;
+/// The column of a desk where the lines of dependencies meet it: right of
+/// the head and left of the bubble.
+pub(super) const PORT_X: u16 = BUBBLE_X as u16 - 3;
 /// A desk in cells: whoever sits behind it, then two rows of text.
 pub(super) const DESK_HEIGHT: u16 = 10;
 /// A finished task keeps its desk, but only the desk.

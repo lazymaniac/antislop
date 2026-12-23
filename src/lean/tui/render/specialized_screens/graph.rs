@@ -358,13 +358,11 @@ impl App {
                 graph_area.height
             },
         );
-        if self
+        if let Some(viewport) = self
             .graph_viewport
-            .is_some_and(|viewport| viewport != (inner.width, inner.height))
+            .filter(|viewport| *viewport != (inner.width, inner.height))
         {
-            // Re-run the reveal against the layout rebuilt for this viewport,
-            // even when the selected key has not changed.
-            self.graph_revealed = None;
+            self.anchor_resized_view(viewport, (inner.width, inner.height));
         }
         self.graph_viewport = Some((inner.width, inner.height));
         self.graph_area = Some(inner);
@@ -672,8 +670,30 @@ impl App {
         inner
     }
 
+    /// A smaller viewport has to scroll further to the selection, so coming
+    /// back to an earlier size first returns to the scroll it had there. The
+    /// selection is then revealed in the layout rebuilt for this viewport,
+    /// which moves nothing if it is already in sight.
+    fn anchor_resized_view(&mut self, from: (u16, u16), to: (u16, u16)) {
+        self.follow_resize_anchors();
+        let earlier = self
+            .graph_resize_anchors
+            .change_views((from, self.offset), to);
+        self.offset = earlier.unwrap_or(self.offset);
+        self.graph_revealed = None;
+    }
+
+    fn follow_resize_anchors(&mut self) {
+        let mut anchors = std::mem::take(&mut self.graph_resize_anchors);
+        anchors.follow(self);
+        self.graph_resize_anchors = anchors;
+    }
+
     fn keep_graph_selection_visible(&mut self, graph: &Graph) {
         self.repair_graph_selection(graph);
+        // Every frame, so that returning to a card or layout later does not
+        // bring back a scroll from before it was left.
+        self.follow_resize_anchors();
         self.fit_graph_offset(graph);
         // The view follows the selection only when it moves, so the user
         // can scroll away from it.

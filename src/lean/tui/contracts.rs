@@ -1,3 +1,4 @@
+use super::state::ResizeAnchors;
 use super::*;
 
 pub enum Update {
@@ -375,6 +376,8 @@ pub struct ConversationState {
     pub workbench_memory: std::collections::HashMap<(String, WorkbenchTab), (usize, String)>,
     pub details_query_memory: std::collections::HashMap<(String, usize), String>,
     pub graph_viewport: Option<(u16, u16)>,
+    /// Earlier scrolls of this conversation's graph.
+    graph_resize_anchors: ResizeAnchors,
     pub flow_editor: Option<flow_editor::FlowEditor>,
     pub recovery_consent: Option<consent::RecoveryConsent>,
     pub graph_link_source: Option<String>,
@@ -419,6 +422,7 @@ impl ConversationState {
         self.graph_collapsed = app.graph_collapsed.clone();
         self.graph_grouping = app.graph_grouping;
         self.graph_viewport = app.graph_viewport;
+        self.graph_resize_anchors = app.graph_resize_anchors.clone();
     }
 
     fn capture_overlays(&mut self, app: &App) {
@@ -473,6 +477,7 @@ impl ConversationState {
         app.graph_collapsed = self.graph_collapsed.clone();
         app.graph_grouping = self.graph_grouping;
         app.graph_viewport = self.graph_viewport;
+        app.graph_resize_anchors = self.graph_resize_anchors.clone();
     }
 
     fn restore_overlays(&self, app: &mut App) {

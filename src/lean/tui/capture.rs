@@ -4319,19 +4319,16 @@ fn office_capture_sequences_are_reproducible_and_resize() {
     assert_ne!(frames[0]["cells"], frames[1]["cells"]);
     assert_eq!(frames[2]["cells"], first["cells"]);
 
-    // Baseline: the shrink keeps the selection, but from 120 columns up the
-    // restored view stays panned where the small viewport left it.
+    // The shrink keeps the selection, and restoring returns to the same view.
     for geometry in &GEOMETRIES[..BASE_GEOMETRY_COUNT] {
         let record = capture(resize, *geometry);
         let frames = record["sequence"].as_array().unwrap();
         let (initial, restored) = (&frames[0], &frames[2]);
         assert_eq!(initial["selected"], "worker:office");
         assert_eq!(restored["selected"], "worker:office");
-        let panned = geometry.width >= 120;
         for key in ["offset", "cells"] {
             assert_eq!(
-                initial[key] != restored[key],
-                panned,
+                initial[key], restored[key],
                 "restored {key} against initial at {}",
                 geometry.id
             );
