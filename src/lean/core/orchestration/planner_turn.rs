@@ -229,8 +229,12 @@ impl Core {
                 )
             }
             other => {
+                let author = match other {
+                    turn_result::TurnResult::Report { blocker: true, .. } => PLANNER_BLOCKER,
+                    _ => PLANNER,
+                };
                 self.store
-                    .add_message(context.conversation, PLANNER, &other.text())?;
+                    .add_message(context.conversation, author, &other.text())?;
                 self.emit_comment_reply(context.conversation, &context.comments.comments, &other)?;
                 Ok(())
             }

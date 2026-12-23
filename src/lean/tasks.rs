@@ -240,6 +240,18 @@ pub mod status {
     pub const REVIEWING: &str = "reviewing";
     pub const APPROVED: &str = "approved";
     pub const COORDINATING: &str = "coordinating";
+
+    /// Statuses in which a task's work has ended without a successor.
+    pub(in crate::lean) fn stops(status: &str) -> bool {
+        matches!(status, FAILED | NEEDS_USER | COORDINATING | WAITING)
+    }
+
+    /// Whether a task in `status` is a stop of its own. A wait for an answer
+    /// is its question's to surface, so only a wait the user must clear
+    /// counts.
+    pub(in crate::lean) fn holds_stop(status: &str, reason: Option<&str>) -> bool {
+        stops(status) && (status != WAITING || reason.is_some_and(super::needs_user_action))
+    }
     pub const NEEDS_USER: &str = "needs_user";
     pub const FAILED: &str = "failed";
     pub const SKIPPED: &str = "skipped";

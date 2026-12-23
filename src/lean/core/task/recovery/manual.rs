@@ -52,8 +52,7 @@ fn persist_manual(
     let _graph = core.locks.graph();
     let _integration = core.locks.integration();
     super::ensure_current(core, work)?;
-    core.store.update_task(&work.task)?;
-    core.announce_task(&work.req.conversation, &work.task, findings);
+    core.publish_task(&work.req.conversation, &work.task, findings)?;
     manual_event(core, work, notice, snapshot, findings)?;
     Ok(())
 }

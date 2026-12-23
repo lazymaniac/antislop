@@ -110,6 +110,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn attention_takes_no_control_or_follow_lease() {
+        let request = Request::Control(super::super::ControlRequest::Attention);
+        assert!(scope(&request).is_none());
+    }
+
+    #[test]
     fn the_first_frontend_to_change_a_conversation_steers_it_until_another_takes_control() {
         let leases = Leases::default();
         assert!(!leases.access("c", "a", Access::Follow).unwrap());

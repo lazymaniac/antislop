@@ -4075,3 +4075,95 @@ fn result_for(
         .find(|action| action.kind == kind)
         .and_then(|action| action.result.clone())
 }
+
+#[test]
+fn attention_items_carry_the_docks_identity_and_arrival() {
+    use crate::lean::AttentionKind;
+    use crate::lean::store::{ApprovalRequest, Store};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/worktree").unwrap().id;
+    let request = store
+        .open_approval(
+            &conversation,
+            &ApprovalRequest {
+                turn: "turn",
+                role: "worker:t1",
+                provider: "codex",
+                kind: "permission",
+                summary: "Run it?",
+                options: &json!([{"id":"a","label":"A"},{"id":"b","label":"B"}]),
+                fingerprint: "f",
+                decider: "orchestrator",
+            },
+        )
+        .unwrap();
+    store
+        .append_event(
+            &conversation,
+            None,
+            None,
+            "session_completed",
+            &json!({"summary":"Finished","cleanup_complete":true}),
+        )
+        .unwrap();
+    store
+        .ask_interview_question(
+            &conversation,
+            &serde_json::from_value(question_requested(0)["payload"].clone()).unwrap(),
+        )
+        .unwrap();
+    store.escalate_approval(&conversation, &request).unwrap();
+
+    let mut app = App::test_app();
+    app.conversation = conversation.clone();
+    for event in store.events_since(&conversation, 0, 100).unwrap() {
+        app.view.apply(&serde_json::to_value(event).unwrap());
+    }
+    app.sync_interview();
+    let dock: Vec<_> = app
+        .decision_queue()
+        .iter()
+        .map(|decision| {
+            let kind = match decision.id {
+                QueueId::Approval(_) => AttentionKind::Approval,
+                QueueId::Question(_) => AttentionKind::InterviewQuestion,
+                QueueId::Completion(_) => AttentionKind::SessionCompletion,
+            };
+            (kind, decision.seq)
+        })
+        .collect();
+    let snapshot: Vec<_> = store
+        .attention_snapshot()
+        .unwrap()
+        .items
+        .iter()
+        .map(|item| (item.kind, item.arrival_seq))
+        .collect();
+    assert_eq!(dock.len(), 3);
+    assert_eq!(snapshot, dock);
+
+    // Free text answers no question; the sent answer clears it in both.
+    let question = app.view.interview_question.as_ref().unwrap().1.id.clone();
+    for (text, open) in [
+        ("what do you mean?".to_owned(), true),
+        (format!("Interview answer ({question})\nAnswer: A"), false),
+    ] {
+        let after = app.view.after;
+        store.add_message(&conversation, "user", &text).unwrap();
+        for event in store.events_since(&conversation, after, 100).unwrap() {
+            app.view.apply(&serde_json::to_value(event).unwrap());
+        }
+        app.sync_interview();
+        assert_eq!(app.live_question().is_some(), open, "dock: {text}");
+        let items = store.attention_snapshot().unwrap().items;
+        assert_eq!(
+            items
+                .iter()
+                .any(|item| item.kind == AttentionKind::InterviewQuestion),
+            open,
+            "snapshot: {text}"
+        );
+    }
+}

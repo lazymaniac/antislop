@@ -10,20 +10,26 @@ impl Core {
         task: &Task,
         reason: Option<&str>,
     ) {
-        let revision_token = task_state_digest(std::slice::from_ref(task));
-        // The event's reason is the card's bounded line; the whole reason
-        // is already in the task's report or in the conversation, so a cut
-        // here never loses evidence the user or the orchestrator can read.
-        let reason = reason.map(|reason| tasks::bound(reason, tasks::DETAIL_LIMIT));
         let _ = self.store.append_event(
             conversation,
             None,
             Some(&task.plan_id),
             "task",
-            &json!({"id": task.spec["id"], "task": task.id, "title": task.spec["title"],
-                    "status": task.status, "round": task.round, "reason": reason,
-                    "revision_token": revision_token, "feedback": task.feedback}),
+            &task_event_payload(task, reason),
         );
+    }
+
+    /// Saves the task and announces it in one transaction.
+    pub(in crate::lean) fn publish_task(
+        &self,
+        conversation: &str,
+        task: &Task,
+        reason: Option<&str>,
+    ) -> Result<()> {
+        self.store.update_task_with_event(
+            task,
+            Some((conversation, &task_event_payload(task, reason))),
+        )
     }
 
     pub(in crate::lean) fn set_status(
@@ -50,10 +56,9 @@ impl Core {
     ) -> Result<()> {
         task.status = status.into();
         record_stop_reason(task, reason);
-        self.store.update_task(task)?;
+        self.publish_task(conversation, task, reason)?;
         self.record_stop_progress(conversation, task, status)?;
         self.queue_worktree_cleanup(&task.id);
-        self.announce_task(conversation, task, reason);
         Ok(())
     }
 
@@ -63,6 +68,18 @@ impl Core {
         }
         Ok(())
     }
+}
+
+fn task_event_payload(task: &Task, reason: Option<&str>) -> serde_json::Value {
+    // The event's reason is the card's bounded line; the whole reason is
+    // already in the task's report or in the conversation, so a cut here
+    // never loses evidence the user or the orchestrator can read.
+    json!({"id": task.spec["id"], "task": task.id, "title": task.spec["title"],
+            "status": task.status, "round": task.round,
+            "reason": reason.map(|reason| tasks::bound(reason, tasks::DETAIL_LIMIT)),
+            "revision_token": task_state_digest(std::slice::from_ref(task)),
+            "feedback": task.feedback, "input_generation": task.input_generation,
+            "stop_entry": false})
 }
 
 fn record_stop_reason(task: &mut Task, reason: Option<&str>) {

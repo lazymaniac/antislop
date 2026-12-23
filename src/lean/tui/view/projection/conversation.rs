@@ -372,13 +372,12 @@ fn update_user_message_state(view: &mut View, payload: &Value, text: &str) {
     if view.workflow_phase.as_deref() == Some("interview") && !view.user_decision {
         view.requirements_summary.clear();
     }
-    if view.user_decision
-        && view
-            .interview_question
-            .as_ref()
-            .is_some_and(|(_, question)| {
-                text.starts_with(&format!("Interview answer ({})\n", question.id))
-            })
+    if view
+        .interview_question
+        .as_ref()
+        .is_some_and(|(_, question)| {
+            text.starts_with(&format!("Interview answer ({})\n", question.id))
+        })
     {
         view.interview_question = None;
         view.user_decision = false;

@@ -280,8 +280,7 @@ fn mark_remaining_changes(
 }
 
 fn persist_integration(core: &Core, work: &RecoveryWork, notice: &str) -> Result<()> {
-    core.store.update_task(&work.task)?;
-    core.announce_task(&work.req.conversation, &work.task, None);
+    core.publish_task(&work.req.conversation, &work.task, None)?;
     integration_event(core, work, notice)?;
     Ok(())
 }

@@ -286,6 +286,9 @@ operations! {
     regular Control(ControlRequest) Shutdown,
     regular Control(ControlRequest) ForceShutdown,
     regular Control(ControlRequest) Conversations,
+    // Read-only daemon-wide attention snapshot; no conversation is named,
+    // so it takes no control or follow lease.
+    regular Control(ControlRequest) Attention,
     adapter Control(ControlRequest) Start {
         #[serde(default)]
         project: Option<String>,

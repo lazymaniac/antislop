@@ -135,6 +135,9 @@ fn conversations_and_start(context: &Context<'_>, request: Request) -> Result<Ro
         Request::Control(crate::lean::daemon::ControlRequest::Conversations) => {
             Route::Handled(json!(core.conversations()?))
         }
+        Request::Control(crate::lean::daemon::ControlRequest::Attention) => {
+            Route::Handled(json!(core.attention()?))
+        }
         Request::Control(crate::lean::daemon::ControlRequest::Start) => {
             Route::Handled(json!(core.start(project)?))
         }

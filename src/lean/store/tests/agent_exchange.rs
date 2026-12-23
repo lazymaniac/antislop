@@ -188,6 +188,7 @@ fn a_submission_is_recorded_once_before_acknowledgement() {
             .save_turn_result(
                 &turn.id,
                 &TurnResult::Report {
+                    blocker: false,
                     text: "changed".into(),
                     addressed: None,
                     audit_response: None,

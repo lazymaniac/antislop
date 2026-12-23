@@ -80,6 +80,62 @@ pub struct ConversationSummary {
     pub revision_token: String,
 }
 
+/// Why a conversation needs the user's attention. Decisions name the
+/// decision a frontend can act on; stops name work that ended without a
+/// successor. Serialized snake_case, matching the other wire enums.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionKind {
+    Approval,
+    UserDecision,
+    InterviewQuestion,
+    ScopeConfirmation,
+    /// A task agent's question the orchestrator deferred to the user.
+    AgentQuestion,
+    SessionCompletion,
+    TaskStop,
+    SessionStop,
+}
+
+/// One actionable decision or stopped occurrence in a daemon-wide snapshot.
+/// `identity` is stable across repeated reads of the same occurrence;
+/// `arrival_seq` is the event sequence at which it first became actionable
+/// (escalation re-stamps approvals), and `created_ms` is that event's time.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AttentionItem {
+    pub conversation: String,
+    /// The conversation's recorded owning project/worktree path, not the
+    /// daemon's launch worktree.
+    pub project: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    pub kind: AttentionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<String>,
+    pub identity: String,
+    pub arrival_seq: u64,
+    pub created_ms: i64,
+    pub title: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// A complete, read-only snapshot of every conversation the daemon serves.
+/// `watermark` is the daemon-wide event high-water sequence from the same
+/// read view as `items`, so a caller can reconcile against later events.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AttentionSnapshot {
+    pub items: Vec<AttentionItem>,
+    pub watermark: u64,
+    pub complete: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecoveryAction {

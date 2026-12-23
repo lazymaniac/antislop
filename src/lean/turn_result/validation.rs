@@ -12,6 +12,7 @@ impl TurnResult {
                 text,
                 addressed: None,
                 audit_response: None,
+                blocker: false,
             } => text.clone(),
             other => serde_json::to_string(other)?,
         })
@@ -28,6 +29,7 @@ impl TurnResult {
                     Self::Report {
                         addressed: None,
                         audit_response: None,
+                        blocker: false,
                         ..
                     }
                 )
@@ -36,6 +38,7 @@ impl TurnResult {
                 text: text.to_owned(),
                 addressed: None,
                 audit_response: None,
+                blocker: false,
             })
     }
 

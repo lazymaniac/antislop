@@ -217,6 +217,48 @@ impl Core {
         ))
     }
 
+    /// Read-only daemon-wide attention snapshot. The durable read is one
+    /// coherent store view; in-memory activity only suppresses stops whose
+    /// work is still live, never the watermark. Liveness is sampled on both
+    /// sides of the read so work ending during it cannot surface as stopped.
+    pub fn attention(&self) -> Result<AttentionSnapshot> {
+        let before = self.liveness()?;
+        let mut snapshot = self.store.attention_snapshot()?;
+        let after = self.liveness()?;
+        snapshot.items.retain(|item| {
+            ![&before, &after].into_iter().any(|sample| {
+                sample
+                    .get(&item.conversation)
+                    .is_some_and(|live| live.suppresses(item))
+            })
+        });
+        Ok(snapshot)
+    }
+
+    fn liveness(&self) -> Result<std::collections::HashMap<String, Liveness>> {
+        Ok(self
+            .store
+            .conversations()?
+            .into_iter()
+            .map(|conversation| {
+                let id = conversation.id;
+                let orchestrating = self
+                    .activity
+                    .running
+                    .lock()
+                    .expect("running mutex")
+                    .contains_key(&id);
+                let live = Liveness {
+                    busy: !self.is_idle(&id),
+                    orchestrating,
+                    planning: self.activity.plan_running(&id),
+                    reviewing: self.activity.agent_review_running(&id),
+                };
+                (id, live)
+            })
+            .collect())
+    }
+
     pub fn conversations(&self) -> Result<Vec<ConversationSummary>> {
         self.store
             .conversations()?
@@ -329,6 +371,31 @@ impl Core {
         text: &str,
     ) -> Result<Comment> {
         self.comment_at(conversation, plan_id, target, text, None, None)
+    }
+}
+
+/// What one conversation is doing in memory right now.
+struct Liveness {
+    busy: bool,
+    orchestrating: bool,
+    planning: bool,
+    reviewing: bool,
+}
+
+impl Liveness {
+    /// Failed and stopped tasks stay visible while unrelated work runs; a
+    /// coordination wait or an interruption is not a stop while anything does.
+    fn suppresses(&self, item: &AttentionItem) -> bool {
+        match item.kind {
+            AttentionKind::TaskStop => {
+                self.busy && matches!(item.status.as_str(), status::COORDINATING | "interrupted")
+            }
+            AttentionKind::SessionStop if item.role.as_deref() == Some(AUDITOR) => {
+                self.planning || self.reviewing
+            }
+            AttentionKind::SessionStop => self.orchestrating || self.reviewing,
+            _ => false,
+        }
     }
 }
 
