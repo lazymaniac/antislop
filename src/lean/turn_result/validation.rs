@@ -75,35 +75,29 @@ impl TurnResult {
         }
     }
 
+    /// Validates a result that carries no review verdict; a reviewer's
+    /// `Review` needs `validate_task_with_selection`.
     pub fn validate_task(&self, spec: &TaskContract, reviewer: bool) -> Result<()> {
-        // Legacy/default inheritance only: direct callers without a
-        // registered binding validate against the shipped defaults.
-        // Production reviewer results go through
-        // `validate_task_with_selection` with the pinned selection.
-        self.validate_task_with_selection(spec, reviewer, None)
+        self.validate_size(0)?;
+        self.validate_task_shape(spec, reviewer)
     }
 
+    /// Validates a reviewer's verdict against the risks selected for its
+    /// turn; any other result is validated by `validate_task`.
     pub fn validate_task_with_selection(
         &self,
         spec: &TaskContract,
         reviewer: bool,
-        selected_risks: Option<&[(String, String)]>,
+        selected_risks: &[(String, String)],
     ) -> Result<()> {
         if let Self::Review { report, verdict } = self
             && reviewer
         {
-            let obligations = match selected_risks {
-                Some(selected) => crate::lean::tasks::obligations_for(spec, selected),
-                None => crate::lean::tasks::obligations_for(
-                    spec,
-                    crate::lean::risks::default_for_task(spec),
-                ),
-            };
+            let obligations = crate::lean::tasks::obligations_for(spec, selected_risks);
             self.validate_size(minimum_coverage_bytes(&obligations)?)?;
             return validate_review(report, verdict, &obligations);
         }
-        self.validate_size(0)?;
-        self.validate_task_shape(spec, reviewer)
+        self.validate_task(spec, reviewer)
     }
 
     fn validate_size(&self, mandatory_bytes: usize) -> Result<()> {

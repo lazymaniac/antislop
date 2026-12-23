@@ -1009,14 +1009,14 @@ else:
     // A stale generation cannot register a review turn.
     assert!(
         core.store
-            .start_review_turn_marked(
-                &conversation,
-                &task.id,
-                "fixture",
-                0,
-                Some(&task.plan_id),
-                99,
-            )
+            .start_review_turn_marked(antislop::lean::store::ReviewTurnRequest {
+                conversation: &conversation,
+                task: &task.id,
+                provider: "fixture",
+                upto_message: 0,
+                plan_id: Some(&task.plan_id),
+                expected_generation: 99
+            })
             .is_err()
     );
     // Reopen retains A even though B is now active.

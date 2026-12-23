@@ -11,6 +11,11 @@ mod tests {
         .unwrap()
     }
 
+    fn validate_default_review(result: &TurnResult, spec: &TaskContract) -> crate::Result<()> {
+        let risks = crate::lean::risks::default_for_task(spec);
+        result.validate_task_with_selection(spec, true, &risks)
+    }
+
     #[test]
     fn a_reviewer_is_shown_the_recorded_selection() {
         let selection = Selection {
@@ -118,7 +123,7 @@ mod tests {
             json!({"type":"review","report":"Reviewed","verdict":{"approved":true,"findings":[]}}),
         )
         .unwrap();
-        assert!(result.validate_task(&task(), true).is_err());
+        assert!(validate_default_review(&result, &task()).is_err());
         // With an explicit pinned selection, a complete verdict over
         // exactly goal + criteria + the pinned ids validates, while a
         // verdict over the shipped defaults (or with an extra/unknown
@@ -139,9 +144,9 @@ mod tests {
         }))
         .unwrap();
         result
-            .validate_task_with_selection(&task(), true, Some(&pinned))
+            .validate_task_with_selection(&task(), true, &pinned)
             .unwrap();
-        assert!(result.validate_task(&task(), true).is_err());
+        assert!(validate_default_review(&result, &task()).is_err());
         // Extra unknown check.
         verdict["coverage"]["R001"] = json!({"status": "ok", "note": "not selected"});
         let result: TurnResult = serde_json::from_value(json!({
@@ -149,7 +154,7 @@ mod tests {
         }))
         .unwrap();
         assert!(result
-            .validate_task_with_selection(&task(), true, Some(&pinned))
+            .validate_task_with_selection(&task(), true, &pinned)
             .is_err());
         // Missing note on a pinned check.
         let mut verdict = json!({"approved": true, "findings": [], "coverage": {
@@ -163,7 +168,7 @@ mod tests {
         }))
         .unwrap();
         assert!(result
-            .validate_task_with_selection(&task(), true, Some(&pinned))
+            .validate_task_with_selection(&task(), true, &pinned)
             .is_err());
         // Issue whose only finding is low is inconsistent.
         verdict["coverage"]["R9001"] = json!({"status": "issue", "note": "bad"});
@@ -174,7 +179,7 @@ mod tests {
         }))
         .unwrap();
         assert!(result
-            .validate_task_with_selection(&task(), true, Some(&pinned))
+            .validate_task_with_selection(&task(), true, &pinned)
             .is_err());
         // An explicit empty pin requires only goal and authored criteria.
         let result: TurnResult = serde_json::from_value(json!({
@@ -186,7 +191,7 @@ mod tests {
         }))
         .unwrap();
         result
-            .validate_task_with_selection(&task(), true, Some(&[]))
+            .validate_task_with_selection(&task(), true, &[])
             .unwrap();
     }
 
@@ -307,15 +312,15 @@ mod tests {
             .into_iter().map(|(id, _)| (id, json!({"status":"ok","note":"Selection satisfies this obligation"}))).collect();
         let mut args = json!({"report":"Chosen approach is feasible; a regression test can confirm its premise.","checks":checks,"findings":[{"check":"goal","severity":"low","issue":"Optional test recommendation","where":"rationale"}]});
         let accepted = task_tool_result("review", &args).unwrap();
-        accepted.validate_task(&spec, true).unwrap();
+        validate_default_review(&accepted, &spec).unwrap();
         assert!(matches!(accepted, TurnResult::Review { verdict, .. } if verdict.approved));
         args["checks"]["goal"]["status"] = json!("issue");
         let ambiguous = task_tool_result("review", &args).unwrap();
-        assert!(ambiguous.validate_task(&spec, true).unwrap_err().to_string().contains("all low"));
+        assert!(validate_default_review(&ambiguous, &spec).unwrap_err().to_string().contains("all low"));
         args["findings"][0]["severity"] = json!("high");
         args["findings"][0]["issue"] = json!("The selected option cannot preserve drafts");
         let failure = task_tool_result("review", &args).unwrap();
-        failure.validate_task(&spec, true).unwrap();
+        validate_default_review(&failure, &spec).unwrap();
         assert!(matches!(failure, TurnResult::Review { verdict, .. } if !verdict.approved));
     }
 

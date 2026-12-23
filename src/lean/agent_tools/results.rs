@@ -109,7 +109,7 @@ impl Core {
                 {
                     store::ReviewRiskBinding::Pinned(risks)
                     | store::ReviewRiskBinding::Legacy(risks) => {
-                        risks.into_iter().map(|risk| (risk.id, risk.text)).collect()
+                        risks.into_iter().map(Into::into).collect()
                     }
                     store::ReviewRiskBinding::Unreviewed => {
                         return Err(Error::Invalid(format!(
@@ -118,7 +118,7 @@ impl Core {
                         )));
                     }
                 };
-                result.validate_task_with_selection(&spec, reviewer, Some(&selected))?;
+                result.validate_task_with_selection(&spec, reviewer, &selected)?;
             } else {
                 result.validate_task(&spec, reviewer)?;
             }

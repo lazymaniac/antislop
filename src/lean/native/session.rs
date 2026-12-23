@@ -77,10 +77,9 @@ impl Session {
                     .review_risk_binding(&task.id, task.input_generation)?
                 {
                     crate::lean::store::ReviewRiskBinding::Pinned(risks)
-                    | crate::lean::store::ReviewRiskBinding::Legacy(risks) => risks
-                        .into_iter()
-                        .map(|risk| (risk.id, risk.text))
-                        .collect::<Vec<_>>(),
+                    | crate::lean::store::ReviewRiskBinding::Legacy(risks) => {
+                        risks.into_iter().map(Into::into).collect::<Vec<_>>()
+                    }
                     crate::lean::store::ReviewRiskBinding::Unreviewed => {
                         crate::lean::risks::default_for_task(&contract)
                     }
@@ -705,8 +704,9 @@ fn update_review_selection(core: &Core, turn: &str, gateway: &mcp::Gateway) -> R
     }
     match core.store.review_risk_binding_for_turn(turn)? {
         crate::lean::store::ReviewRiskBinding::Pinned(risks)
-        | crate::lean::store::ReviewRiskBinding::Legacy(risks) => gateway
-            .set_review_selection(risks.into_iter().map(|risk| (risk.id, risk.text)).collect()),
+        | crate::lean::store::ReviewRiskBinding::Legacy(risks) => {
+            gateway.set_review_selection(risks.into_iter().map(Into::into).collect())
+        }
         crate::lean::store::ReviewRiskBinding::Unreviewed => Err(invalid(format!(
             "reviewer turn {turn} has no pinned review risk binding; register it with the risk-retention turn API before launch"
         ))),

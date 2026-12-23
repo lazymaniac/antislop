@@ -680,14 +680,14 @@ mod round_tests {
             )
             .unwrap();
         let _marked_turn = store
-            .start_review_turn_marked(
-                &conversation.id,
-                &marked.id,
-                "fixture",
-                0,
-                Some(&marked.plan_id),
-                0,
-            )
+            .start_review_turn_marked(ReviewTurnRequest {
+                conversation: &conversation.id,
+                task: &marked.id,
+                provider: "fixture",
+                upto_message: 0,
+                plan_id: Some(&marked.plan_id),
+                expected_generation: 0,
+            })
             .unwrap();
         marked.round = 1;
         marked.status = "approved".into();

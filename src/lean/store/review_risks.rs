@@ -32,6 +32,18 @@ impl ReviewRiskSelection {
     }
 }
 
+impl From<(String, String)> for ReviewRiskSelection {
+    fn from((id, text): (String, String)) -> Self {
+        Self { id, text }
+    }
+}
+
+impl From<ReviewRiskSelection> for (String, String) {
+    fn from(risk: ReviewRiskSelection) -> Self {
+        (risk.id, risk.text)
+    }
+}
+
 /// Typed outcome of looking up a generation's risk selection.
 ///
 /// `Unreviewed` means the generation has never been reviewed and has no
@@ -279,7 +291,7 @@ pub(crate) fn legacy_defaults_tx(tx: &Connection, task: &str) -> Result<Vec<Revi
     let contract = retained_contract_tx(tx, task)?;
     Ok(crate::lean::risks::default_for_task(&contract)
         .into_iter()
-        .map(|(id, text)| ReviewRiskSelection { id, text })
+        .map(Into::into)
         .collect())
 }
 
@@ -400,6 +412,17 @@ fn binding_from_db(db: &Connection, task: &str, generation: i64) -> Result<Revie
         return Ok(ReviewRiskBinding::Legacy(legacy_defaults_tx(db, task)?));
     }
     Ok(ReviewRiskBinding::Unreviewed)
+}
+
+/// Where and against which input generation a marked review turn registers.
+#[derive(Debug, Clone, Copy)]
+pub struct ReviewTurnRequest<'a> {
+    pub conversation: &'a str,
+    pub task: &'a str,
+    pub provider: &'a str,
+    pub upto_message: u64,
+    pub plan_id: Option<&'a str>,
+    pub expected_generation: i64,
 }
 
 enum ReviewPin<'a> {
@@ -548,9 +571,7 @@ impl Store {
         unreviewed: impl FnOnce() -> Result<Vec<(String, String)>>,
     ) -> Result<Value> {
         let selected: Vec<(String, String)> = match self.review_risk_binding(task, generation)? {
-            ReviewRiskBinding::Pinned(risks) => {
-                risks.into_iter().map(|risk| (risk.id, risk.text)).collect()
-            }
+            ReviewRiskBinding::Pinned(risks) => risks.into_iter().map(Into::into).collect(),
             // Legacy derivations use the saved contract, independently of
             // project overrides or the preview supplied by the caller.
             ReviewRiskBinding::Legacy(_) => crate::lean::risks::default_for_task(contract),
@@ -567,17 +588,19 @@ impl Store {
     /// Shared marked-turn registration: guards the expected generation,
     /// resolves or requires the pin, then writes `turns`, `turn_inputs` /
     /// `turn_scopes` and the turn binding marker in this transaction.
-    #[allow(clippy::too_many_arguments)]
     fn register_review_turn_tx(
         tx: &rusqlite::Transaction<'_>,
-        conversation: &str,
-        task: &str,
-        provider: &str,
-        upto_message: u64,
-        plan_id: Option<&str>,
-        expected_generation: i64,
+        request: ReviewTurnRequest<'_>,
         pin: ReviewPin<'_>,
     ) -> Result<Turn> {
+        let ReviewTurnRequest {
+            conversation,
+            task,
+            provider,
+            upto_message,
+            plan_id,
+            expected_generation,
+        } = request;
         let resolved_plan = Self::resolve_turn_plan(tx, &format!("reviewer:{task}"), plan_id)?;
         crate::require(
             task_belongs_tx(tx, task, conversation)?,
@@ -618,29 +641,14 @@ impl Store {
     /// generations pin derived defaults (candidate ignored); unreviewed
     /// generations pin `candidate`. The turn binding marker is written in
     /// the same transaction as `turn_scopes`/`turn_inputs`.
-    #[allow(clippy::too_many_arguments)]
     pub fn start_review_turn(
         &self,
-        conversation: &str,
-        task: &str,
-        provider: &str,
-        upto_message: u64,
-        plan_id: Option<&str>,
-        expected_generation: i64,
+        request: ReviewTurnRequest<'_>,
         candidate: &[ReviewRiskSelection],
     ) -> Result<Turn> {
         let mut db = self.db();
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let turn = Self::register_review_turn_tx(
-            &tx,
-            conversation,
-            task,
-            provider,
-            upto_message,
-            plan_id,
-            expected_generation,
-            ReviewPin::Candidate(candidate),
-        )?;
+        let turn = Self::register_review_turn_tx(&tx, request, ReviewPin::Candidate(candidate))?;
         tx.commit()?;
         Ok(turn)
     }
@@ -650,28 +658,10 @@ impl Store {
     /// defaults; unreviewed generations error instead of inventing a
     /// selection. The turn binding marker is written in the same
     /// transaction as `turn_scopes`/`turn_inputs`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn start_review_turn_marked(
-        &self,
-        conversation: &str,
-        task: &str,
-        provider: &str,
-        upto_message: u64,
-        plan_id: Option<&str>,
-        expected_generation: i64,
-    ) -> Result<Turn> {
+    pub fn start_review_turn_marked(&self, request: ReviewTurnRequest<'_>) -> Result<Turn> {
         let mut db = self.db();
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let turn = Self::register_review_turn_tx(
-            &tx,
-            conversation,
-            task,
-            provider,
-            upto_message,
-            plan_id,
-            expected_generation,
-            ReviewPin::RequirePinned,
-        )?;
+        let turn = Self::register_review_turn_tx(&tx, request, ReviewPin::RequirePinned)?;
         tx.commit()?;
         Ok(turn)
     }

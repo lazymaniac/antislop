@@ -39,7 +39,7 @@ fn a_verdict_counts_only_with_every_obligation_accounted_for() {
 
     let mut skipped = verdict(true, json!([]));
     assert_eq!(unaccounted(&skipped, &obligations).len(), obligations.len());
-    settle(&mut skipped, &obligations, false);
+    settle(&mut skipped, &obligations);
     assert!(!skipped.approved, "a skipped obligation never approves");
 
     let mut coverage = serde_json::Map::new();
@@ -70,7 +70,7 @@ fn a_verdict_counts_only_with_every_obligation_accounted_for() {
     verdict.coverage[&first.0] = serde_json::json!({"status": "issue", "note": "EUR + PLN"});
     verdict.coverage[&second.0] =
         serde_json::json!({"status": "blocked", "note": "no data to rerun"});
-    settle(&mut verdict, &obligations, false);
+    settle(&mut verdict, &obligations);
     assert!(!verdict.approved);
     assert_eq!(
         findings_text(&verdict.findings),
@@ -126,7 +126,7 @@ fn a_verdict_counts_only_with_the_pinned_selection_accounted_for() {
         // R086 is also a shipped default, so only the custom id is missing.
         ["R9001"]
     );
-    settle(&mut verdict, &obligations, false);
+    settle(&mut verdict, &obligations);
     assert!(!verdict.approved);
     // Complete pinned coverage settles as before; unknown extra ids
     // are counted nowhere.
@@ -149,7 +149,7 @@ fn a_verdict_counts_only_with_the_pinned_selection_accounted_for() {
         coverage,
     };
     assert!(unaccounted(&verdict, &obligations).is_empty());
-    settle(&mut verdict, &obligations, false);
+    settle(&mut verdict, &obligations);
     assert!(verdict.approved && verdict.findings.is_empty());
     // The prompt carries the pinned ids and edited text, not defaults.
     let prompt = reviewer_prompt("/p", &task, "report", None, &pinned);
@@ -193,7 +193,7 @@ fn an_issue_on_any_obligation_rejects_a_read_only_report_too() {
         findings: vec![],
         coverage: coverage("issue"),
     };
-    settle(&mut verdict, &obligations, true);
+    settle(&mut verdict, &obligations);
     assert!(!verdict.approved);
     assert_eq!(verdict.findings[0]["where"], risk.as_str());
     let mut clean = Verdict {
@@ -203,7 +203,7 @@ fn an_issue_on_any_obligation_rejects_a_read_only_report_too() {
         findings: vec![],
         coverage: coverage("ok"),
     };
-    settle(&mut clean, &obligations, true);
+    settle(&mut clean, &obligations);
     assert!(clean.approved && clean.findings.is_empty());
 }
 
@@ -307,16 +307,16 @@ fn a_reviewer_is_shown_its_earlier_blocking_findings_by_runtime_id() {
         serde_json::json!({"id": "goal:aaaa1111", "check": "goal", "severity": "medium", "issue": "map omits a file", "where": "x"}),
         serde_json::json!({"id": "goal:low00000", "check": "goal", "severity": "low", "issue": "typo", "where": "y"}),
     ];
-    let prompt = reviewer_turn_prompt(
-        "/p",
-        &task,
-        "report",
-        None,
-        false,
-        "",
-        &earlier,
-        &crate::lean::risks::default_for_task(&task),
-    );
+    let prompt = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &task,
+        report: "report",
+        changes: None,
+        fresh: false,
+        upstream: "",
+        earlier: &earlier,
+        selected_risks: &crate::lean::risks::default_for_task(&task),
+    });
     assert!(prompt.contains("- goal:aaaa1111 [goal, medium] map omits a file"));
     assert!(!prompt.contains("goal:low00000"));
     assert!(
@@ -327,16 +327,16 @@ fn a_reviewer_is_shown_its_earlier_blocking_findings_by_runtime_id() {
     assert!(prompt.contains("`resolution_evidence` with the same scenario"));
     assert!(prompt.contains("`carry_findings` for reproduced IDs"));
     assert!(prompt.contains("report new defects as new findings"));
-    let first = reviewer_turn_prompt(
-        "/p",
-        &task,
-        "report",
-        None,
-        true,
-        "",
-        &[],
-        &crate::lean::risks::default_for_task(&task),
-    );
+    let first = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &task,
+        report: "report",
+        changes: None,
+        fresh: true,
+        upstream: "",
+        earlier: &[],
+        selected_risks: &crate::lean::risks::default_for_task(&task),
+    });
     assert!(!first.contains("Put fixed IDs in `resolved`"));
     assert!(first.contains("List all measured violations of any assigned bound"));
     assert!(first.contains("You are the independent Task Reviewer"));
@@ -630,57 +630,57 @@ fn a_later_report_round_preserves_the_severity_of_new_in_scope_defects() {
     .unwrap();
     let earlier =
         [serde_json::json!({"id": "f1", "check": "R1", "severity": "medium", "issue": "x"})];
-    let first = reviewer_turn_prompt(
-        "/p",
-        &audit,
-        "report",
-        None,
-        true,
-        "",
-        &[],
-        &crate::lean::risks::default_for_task(&audit),
-    );
+    let first = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &audit,
+        report: "report",
+        changes: None,
+        fresh: true,
+        upstream: "",
+        earlier: &[],
+        selected_risks: &crate::lean::risks::default_for_task(&audit),
+    });
     assert!(
         first.contains("Keep new in-scope defects at their actual severity"),
         "{first}"
     );
-    let later = reviewer_turn_prompt(
-        "/p",
-        &audit,
-        "report",
-        None,
-        true,
-        "",
-        &earlier,
-        &crate::lean::risks::default_for_task(&audit),
-    );
+    let later = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &audit,
+        report: "report",
+        changes: None,
+        fresh: true,
+        upstream: "",
+        earlier: &earlier,
+        selected_risks: &crate::lean::risks::default_for_task(&audit),
+    });
     assert!(
         later.contains("Keep new in-scope defects at their actual severity"),
         "{later}"
     );
-    let resumed = reviewer_turn_prompt(
-        "/p",
-        &audit,
-        "report",
-        None,
-        false,
-        "",
-        &earlier,
-        &crate::lean::risks::default_for_task(&audit),
-    );
+    let resumed = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &audit,
+        report: "report",
+        changes: None,
+        fresh: false,
+        upstream: "",
+        earlier: &earlier,
+        selected_risks: &crate::lean::risks::default_for_task(&audit),
+    });
     assert!(resumed.contains("Re-verify earlier findings"), "{resumed}");
     let mut writer = audit.clone();
     writer.change_kind = crate::lean::tasks::ChangeKind::Code;
-    let prompt = reviewer_turn_prompt(
-        "/p",
-        &writer,
-        "report",
-        None,
-        true,
-        "",
-        &earlier,
-        &crate::lean::risks::default_for_task(&writer),
-    );
+    let prompt = reviewer_turn_prompt(ReviewerTurnPrompt {
+        project: "/p",
+        task: &writer,
+        report: "report",
+        changes: None,
+        fresh: true,
+        upstream: "",
+        earlier: &earlier,
+        selected_risks: &crate::lean::risks::default_for_task(&writer),
+    });
     assert!(
         prompt.contains("Keep new in-scope defects at their actual severity"),
         "{prompt}"

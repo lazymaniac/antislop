@@ -71,19 +71,15 @@ pub fn unaccounted<'a>(
 
 /// A verdict counts only with every obligation accounted for; one marked
 /// `issue` or `blocked` (it could not be settled; missing data is not `ok`)
-/// rejects it, and its note reaches the worker as a finding. For a read-only
-/// task (`read_only`) an `issue` on a risk (`R…`) describes the state of the
-/// code the report analyses, which the worker cannot change; it stays in the
-/// verdict's coverage and does not reject the report.
+/// rejects it, and its note reaches the worker as a finding.
 /// Returns the obligations the reviewer's verdict did not account for.
 pub fn settle<'a>(
     verdict: &mut Verdict,
     obligations: &'a [(String, String)],
-    read_only: bool,
 ) -> Vec<&'a (String, String)> {
     let missing = unaccounted(verdict, obligations);
     append_missing_finding(verdict, &missing);
-    append_unsettled_findings(verdict, obligations, read_only);
+    append_unsettled_findings(verdict, obligations);
     missing
 }
 
@@ -106,11 +102,7 @@ fn append_missing_finding(verdict: &mut Verdict, missing: &[&(String, String)]) 
     }));
 }
 
-fn append_unsettled_findings(
-    verdict: &mut Verdict,
-    obligations: &[(String, String)],
-    _read_only: bool,
-) {
+fn append_unsettled_findings(verdict: &mut Verdict, obligations: &[(String, String)]) {
     let mut severe = severe_checks(&verdict.findings);
     for (id, text) in obligations {
         append_unsettled_finding(verdict, &mut severe, id, text);

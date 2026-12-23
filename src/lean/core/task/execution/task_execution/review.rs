@@ -193,16 +193,7 @@ fn check_update(verdict: &Verdict, id: &str) -> Option<tasks::CheckUpdate> {
 pub(super) fn save_verdict(mut input: VerdictSave<'_>) -> Result<()> {
     stamp_verdict(input.task, &mut input.verdict);
     input.task.verdict = Some(serde_json::to_value(&input.verdict)?);
-    set_feedback(
-        input.task,
-        input.spec,
-        &input.verdict,
-        input.report,
-        input.changes,
-        input.summary_effect,
-        input.repairs,
-        &input.selected_risks,
-    );
+    set_feedback(&mut input);
     if input.spec.kind == WorkKind::Options && input.verdict.approved {
         let result = input.core.store.completed_task_output(input.task)?;
         let selection: turn_result::Selection =
@@ -233,19 +224,21 @@ fn stamp_verdict(task: &Task, verdict: &mut Verdict) {
     *verdict = serde_json::from_value(value).expect("stamped verdict deserializes");
 }
 
-#[allow(clippy::too_many_arguments)]
-fn set_feedback(
-    task: &mut Task,
-    spec: &TaskContract,
-    verdict: &Verdict,
-    report: &str,
-    changes: Option<&str>,
-    summary_effect: Option<(String, bool)>,
-    repairs: u64,
-    selected_risks: &[(String, String)],
-) {
+fn set_feedback(input: &mut VerdictSave<'_>) {
+    let VerdictSave {
+        task,
+        spec,
+        verdict,
+        report,
+        changes,
+        summary_effect,
+        repairs,
+        selected_risks,
+        ..
+    } = input;
     let obligations = tasks::obligations_for(spec, selected_risks);
     let effect = summary_effect
+        .take()
         .or_else(|| changes.map(|change| (change.to_owned(), false)))
         .or_else(|| (!spec.change_kind.has_delivery()).then(|| tasks::report_effect(report)));
     let (effect, effect_cut) = tasks::effect_keys(&effect);
@@ -261,7 +254,7 @@ fn set_feedback(
     if let Some(source) = carried {
         task.feedback.as_mut().unwrap()["carried_from"] = source.into();
     }
-    if repairs > 0 {
-        task.feedback.as_mut().expect("round feedback")["integration_repairs"] = json!(repairs);
+    if *repairs > 0 {
+        task.feedback.as_mut().expect("round feedback")["integration_repairs"] = json!(*repairs);
     }
 }

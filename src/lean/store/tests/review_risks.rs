@@ -111,14 +111,14 @@ fn turn_review_risk_bindings_index_migrates_pre_index_database() {
         first
     );
     let turn = store
-        .start_review_turn_marked(
-            &conversation,
-            &task.id,
-            "fixture",
-            0,
-            Some(&task.plan_id),
-            0,
-        )
+        .start_review_turn_marked(ReviewTurnRequest {
+            conversation: &conversation,
+            task: &task.id,
+            provider: "fixture",
+            upto_message: 0,
+            plan_id: Some(&task.plan_id),
+            expected_generation: 0,
+        })
         .unwrap();
     // Snapshot rows that must survive the index-only migration unchanged.
     let snapshot = |store: &Store| -> Vec<(String, String, i64, String)> {
@@ -273,7 +273,7 @@ fn large_pinned_catalog_review_has_room_for_mandatory_coverage() {
     const LIMIT: usize = 256 * 1024;
     assert!(serde_json::to_vec(&result).unwrap().len() > LIMIT);
     result
-        .validate_task_with_selection(&contract, true, Some(&selected))
+        .validate_task_with_selection(&contract, true, &selected)
         .unwrap();
 
     let mut without_coverage = result.clone();
@@ -286,7 +286,7 @@ fn large_pinned_catalog_review_has_room_for_mandatory_coverage() {
     };
     report.push_str(&"x".repeat(LIMIT - discretionary_bytes));
     result
-        .validate_task_with_selection(&contract, true, Some(&selected))
+        .validate_task_with_selection(&contract, true, &selected)
         .unwrap();
 
     // At the budget boundary, even one extra note byte exceeds the allowance.
@@ -296,7 +296,7 @@ fn large_pinned_catalog_review_has_room_for_mandatory_coverage() {
     }
     assert!(
         oversized
-            .validate_task_with_selection(&contract, true, Some(&selected))
+            .validate_task_with_selection(&contract, true, &selected)
             .unwrap_err()
             .to_string()
             .contains("exceeds 256 KiB")
@@ -307,7 +307,7 @@ fn large_pinned_catalog_review_has_room_for_mandatory_coverage() {
     }
     assert!(
         oversized
-            .validate_task_with_selection(&contract, true, Some(&selected))
+            .validate_task_with_selection(&contract, true, &selected)
             .unwrap_err()
             .to_string()
             .contains("exceeds 256 KiB")
@@ -321,7 +321,7 @@ fn large_pinned_catalog_review_has_room_for_mandatory_coverage() {
     }
     assert!(
         result
-            .validate_task_with_selection(&contract, true, Some(&selected))
+            .validate_task_with_selection(&contract, true, &selected)
             .is_err()
     );
     if let TurnResult::Review { report, .. } = &mut result {
@@ -329,7 +329,7 @@ fn large_pinned_catalog_review_has_room_for_mandatory_coverage() {
     }
     assert!(
         result
-            .validate_task_with_selection(&contract, true, Some(&selected))
+            .validate_task_with_selection(&contract, true, &selected)
             .unwrap_err()
             .to_string()
             .contains("use only the check ids")
@@ -433,24 +433,28 @@ fn task_review_risk_pin_is_immutable_and_generation_scoped() {
     assert!(
         store
             .start_review_turn(
-                &conversation,
-                &task.id,
-                "fixture",
-                0,
-                Some(&task.plan_id),
-                0,
+                ReviewTurnRequest {
+                    conversation: &conversation,
+                    task: &task.id,
+                    provider: "fixture",
+                    upto_message: 0,
+                    plan_id: Some(&task.plan_id),
+                    expected_generation: 0
+                },
                 &next
             )
             .is_err()
     );
     let turn = store
         .start_review_turn(
-            &conversation,
-            &task.id,
-            "fixture",
-            0,
-            Some(&task.plan_id),
-            1,
+            ReviewTurnRequest {
+                conversation: &conversation,
+                task: &task.id,
+                provider: "fixture",
+                upto_message: 0,
+                plan_id: Some(&task.plan_id),
+                expected_generation: 1,
+            },
             &different,
         )
         .unwrap();
@@ -749,14 +753,14 @@ fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
         custom.clone()
     );
     let marked = store
-        .start_review_turn_marked(
-            &conversation,
-            &task.id,
-            "fixture",
-            0,
-            Some(&task.plan_id),
-            1,
-        )
+        .start_review_turn_marked(ReviewTurnRequest {
+            conversation: &conversation,
+            task: &task.id,
+            provider: "fixture",
+            upto_message: 0,
+            plan_id: Some(&task.plan_id),
+            expected_generation: 1,
+        })
         .unwrap();
     drop(store);
     let store = Store::open(&path).unwrap();
@@ -790,25 +794,27 @@ fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
     assert!(store.review_risk_binding_for_turn(&marked.id).is_err());
     assert!(
         store
-            .start_review_turn_marked(
-                &conversation,
-                &task.id,
-                "fixture",
-                0,
-                Some(&task.plan_id),
-                1
-            )
+            .start_review_turn_marked(ReviewTurnRequest {
+                conversation: &conversation,
+                task: &task.id,
+                provider: "fixture",
+                upto_message: 0,
+                plan_id: Some(&task.plan_id),
+                expected_generation: 1
+            })
             .is_err()
     );
     assert!(
         store
             .start_review_turn(
-                &conversation,
-                &task.id,
-                "fixture",
-                0,
-                Some(&task.plan_id),
-                1,
+                ReviewTurnRequest {
+                    conversation: &conversation,
+                    task: &task.id,
+                    provider: "fixture",
+                    upto_message: 0,
+                    plan_id: Some(&task.plan_id),
+                    expected_generation: 1
+                },
                 &custom
             )
             .is_err()
@@ -833,14 +839,14 @@ fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
     assert!(store.review_risk_binding_for_turn(&marked.id).is_err());
     assert!(
         store
-            .start_review_turn_marked(
-                &conversation,
-                &task.id,
-                "fixture",
-                0,
-                Some(&task.plan_id),
-                1
-            )
+            .start_review_turn_marked(ReviewTurnRequest {
+                conversation: &conversation,
+                task: &task.id,
+                provider: "fixture",
+                upto_message: 0,
+                plan_id: Some(&task.plan_id),
+                expected_generation: 1
+            })
             .is_err()
     );
 
@@ -857,14 +863,14 @@ fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
     assert!(store.review_risk_binding(&task.id, 1).is_err());
     assert!(
         store
-            .start_review_turn_marked(
-                &conversation,
-                &task.id,
-                "fixture",
-                0,
-                Some(&task.plan_id),
-                1
-            )
+            .start_review_turn_marked(ReviewTurnRequest {
+                conversation: &conversation,
+                task: &task.id,
+                provider: "fixture",
+                upto_message: 0,
+                plan_id: Some(&task.plan_id),
+                expected_generation: 1
+            })
             .is_err()
     );
 
@@ -877,14 +883,14 @@ fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
         Vec::<ReviewRiskSelection>::new()
     );
     let empty_turn = store
-        .start_review_turn_marked(
-            &conversation,
-            &empty_task.id,
-            "fixture",
-            0,
-            Some(&empty_task.plan_id),
-            0,
-        )
+        .start_review_turn_marked(ReviewTurnRequest {
+            conversation: &conversation,
+            task: &empty_task.id,
+            provider: "fixture",
+            upto_message: 0,
+            plan_id: Some(&empty_task.plan_id),
+            expected_generation: 0,
+        })
         .unwrap();
     drop(store);
     let store = Store::open(&path).unwrap();
@@ -922,14 +928,14 @@ fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
             .get_or_pin_review_risks(&both.id, 0, 0, &custom)
             .unwrap();
         let turn = store
-            .start_review_turn_marked(
-                &conversation,
-                &both.id,
-                "fixture",
-                0,
-                Some(&both.plan_id),
-                0,
-            )
+            .start_review_turn_marked(ReviewTurnRequest {
+                conversation: &conversation,
+                task: &both.id,
+                provider: "fixture",
+                upto_message: 0,
+                plan_id: Some(&both.plan_id),
+                expected_generation: 0,
+            })
             .unwrap();
         assert_eq!(
             store.review_risk_binding_for_turn(&turn.id).unwrap(),
@@ -953,14 +959,14 @@ fn legacy_and_required_review_risk_bindings_are_distinct_after_reopen() {
         assert!(store.review_risk_binding(&both.id, 0).is_err());
         assert!(
             store
-                .start_review_turn_marked(
-                    &conversation,
-                    &both.id,
-                    "fixture",
-                    0,
-                    Some(&both.plan_id),
-                    0
-                )
+                .start_review_turn_marked(ReviewTurnRequest {
+                    conversation: &conversation,
+                    task: &both.id,
+                    provider: "fixture",
+                    upto_message: 0,
+                    plan_id: Some(&both.plan_id),
+                    expected_generation: 0
+                })
                 .is_err()
         );
         assert!(
@@ -1019,7 +1025,7 @@ fn review_error(
         report: "x".into(),
         verdict,
     }
-    .validate_task_with_selection(contract, true, Some(selected))
+    .validate_task_with_selection(contract, true, selected)
     .err()
     .map(|error| error.to_string())
 }
@@ -1088,7 +1094,7 @@ fn assert_large_catalog_settlement(
     }
     let reported = verdict.findings.clone();
 
-    let missing = crate::lean::tasks::settle(&mut verdict, &obligations, false);
+    let missing = crate::lean::tasks::settle(&mut verdict, &obligations);
 
     assert_eq!(missing, skipped.iter().collect::<Vec<_>>());
     assert!(!verdict.approved);

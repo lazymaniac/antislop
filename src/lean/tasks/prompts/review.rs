@@ -97,31 +97,32 @@ fn reviewer_task_context(task: &TaskContract) -> String {
     context
 }
 
+/// The inputs of one reviewer turn whose report and task are embedded.
+pub struct ReviewerTurnPrompt<'a> {
+    pub project: &'a str,
+    pub task: &'a TaskContract,
+    pub report: &'a str,
+    pub changes: Option<&'a str>,
+    pub fresh: bool,
+    pub upstream: &'a str,
+    /// The previous round's findings, whose fixes the reviewer confirms by id.
+    pub earlier: &'a [Value],
+    pub selected_risks: &'a [(String, String)],
+}
+
 /// Resumed reviewers need the same current dependency evidence as new sessions.
-/// `earlier` holds the previous round's findings, whose fixes the reviewer
-/// confirms by id.
-#[allow(clippy::too_many_arguments)]
-pub fn reviewer_turn_prompt(
-    project: &str,
-    task: &TaskContract,
-    report: &str,
-    changes: Option<&str>,
-    fresh: bool,
-    upstream: &str,
-    earlier: &[Value],
-    selected_risks: &[(String, String)],
-) -> String {
+pub fn reviewer_turn_prompt(turn: ReviewerTurnPrompt<'_>) -> String {
     reviewer_result_prompt(
-        project,
-        task,
-        ReviewReport::Text(report),
-        changes,
-        fresh,
-        upstream,
-        earlier,
+        turn.project,
+        turn.task,
+        ReviewReport::Text(turn.report),
+        turn.changes,
+        turn.fresh,
+        turn.upstream,
+        turn.earlier,
         "",
         &mut TurnInputs::embedded(),
-        selected_risks,
+        turn.selected_risks,
     )
 }
 

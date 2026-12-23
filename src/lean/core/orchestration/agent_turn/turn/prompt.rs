@@ -435,16 +435,18 @@ mod tests {
                             |session, _| {
                                 assert_eq!(session.start, start);
                                 if reviewer {
-                                    tasks::reviewer_turn_prompt(
-                                        &project.to_string_lossy(),
-                                        &contract,
-                                        "RESULT_SENTINEL",
-                                        None,
-                                        session.introduce(),
-                                        "",
-                                        &[],
-                                        &crate::lean::risks::default_for_task(&contract),
-                                    )
+                                    tasks::reviewer_turn_prompt(tasks::ReviewerTurnPrompt {
+                                        project: &project.to_string_lossy(),
+                                        task: &contract,
+                                        report: "RESULT_SENTINEL",
+                                        changes: None,
+                                        fresh: session.introduce(),
+                                        upstream: "",
+                                        earlier: &[],
+                                        selected_risks: &crate::lean::risks::default_for_task(
+                                            &contract,
+                                        ),
+                                    })
                                 } else {
                                     tasks::worker_turn_prompt(
                                         &project.to_string_lossy(),

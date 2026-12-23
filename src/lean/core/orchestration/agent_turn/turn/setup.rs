@@ -51,35 +51,25 @@ fn register_turn(core: &Core, start: &TurnStart<'_>) -> Result<store::Turn> {
             start.plan_id.as_deref(),
         );
     };
+    let request = |expected_generation| store::ReviewTurnRequest {
+        conversation: start.conversation,
+        task: task_id,
+        provider: &start.provider,
+        upto_message: start.upto_message,
+        plan_id: start.plan_id.as_deref(),
+        expected_generation,
+    };
     if let Some(generation) = start.review_generation {
-        return core.store.start_review_turn_marked(
-            start.conversation,
-            task_id,
-            &start.provider,
-            start.upto_message,
-            start.plan_id.as_deref(),
-            generation,
-        );
+        return core.store.start_review_turn_marked(request(generation));
     }
     let task = core
         .store
         .task_by_id(task_id)?
         .ok_or_else(|| Error::Invalid(format!("task {task_id} no longer exists")))?;
     let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
-    let candidate: Vec<_> =
-        crate::lean::risks::try_effective_for_task(&core.config_snapshot(), &spec)?
-            .into_iter()
-            .map(|(id, text)| store::ReviewRiskSelection::new(id, text))
-            .collect();
-    core.store.start_review_turn(
-        start.conversation,
-        task_id,
-        &start.provider,
-        start.upto_message,
-        start.plan_id.as_deref(),
-        task.input_generation,
-        &candidate,
-    )
+    let candidate = core.review_risk_candidate(&spec)?;
+    core.store
+        .start_review_turn(request(task.input_generation), &candidate)
 }
 
 impl<'a> TurnStart<'a> {

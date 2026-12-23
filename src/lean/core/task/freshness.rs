@@ -62,6 +62,19 @@ impl Core {
         Ok(task)
     }
 
+    /// The selection the active project `Config` would pin for `spec`.
+    pub(in crate::lean) fn review_risk_candidate(
+        &self,
+        spec: &crate::lean::tasks::TaskContract,
+    ) -> Result<Vec<crate::lean::store::ReviewRiskSelection>> {
+        Ok(
+            crate::lean::risks::try_effective_for_task(&self.config_snapshot(), spec)?
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        )
+    }
+
     /// Pin the reviewer's risk selection for `task`'s current input
     /// generation from the active project `Config`, or return the
     /// selection already pinned for that generation. First insertion
@@ -72,11 +85,7 @@ impl Core {
         task: &Task,
         spec: &crate::lean::tasks::TaskContract,
     ) -> Result<Vec<(String, String)>> {
-        let candidate: Vec<crate::lean::store::ReviewRiskSelection> =
-            crate::lean::risks::try_effective_for_task(&self.config_snapshot(), spec)?
-                .into_iter()
-                .map(|(id, text)| crate::lean::store::ReviewRiskSelection::new(id, text))
-                .collect();
+        let candidate = self.review_risk_candidate(spec)?;
         Ok(self
             .store
             .get_or_pin_review_risks(
@@ -86,7 +95,7 @@ impl Core {
                 &candidate,
             )?
             .into_iter()
-            .map(|risk| (risk.id, risk.text))
+            .map(Into::into)
             .collect())
     }
 
@@ -271,7 +280,7 @@ fn reviewer_profile(config: &Config, value: &serde_json::Value) -> Option<serde_
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::store::ReviewRiskSelection;
+    use crate::lean::store::{ReviewRiskSelection, ReviewTurnRequest};
 
     fn spec(id: &str) -> serde_json::Value {
         json!({
@@ -409,14 +418,14 @@ mod tests {
             .unwrap();
         let turn = core
             .store
-            .start_review_turn_marked(
-                &conversation,
-                &task.id,
-                "fixture",
-                0,
-                Some(&task.plan_id),
-                0,
-            )
+            .start_review_turn_marked(ReviewTurnRequest {
+                conversation: &conversation,
+                task: &task.id,
+                provider: "fixture",
+                upto_message: 0,
+                plan_id: Some(&task.plan_id),
+                expected_generation: 0,
+            })
             .unwrap();
         // Remove only the pin payload; the generation and turn markers
         // survive, so every consumer must error, never rebuild.
@@ -436,14 +445,14 @@ mod tests {
         );
         assert!(
             core.store
-                .start_review_turn_marked(
-                    &conversation,
-                    &task.id,
-                    "fixture",
-                    0,
-                    Some(&task.plan_id),
-                    0,
-                )
+                .start_review_turn_marked(ReviewTurnRequest {
+                    conversation: &conversation,
+                    task: &task.id,
+                    provider: "fixture",
+                    upto_message: 0,
+                    plan_id: Some(&task.plan_id),
+                    expected_generation: 0
+                })
                 .is_err()
         );
         assert!(core.task_checks(&task.plan_id, "marked").is_err());

@@ -1046,7 +1046,7 @@ fn review_selection_limits_cover_real_mcp_artifacts() {
         report.push_str(&"x".repeat(allowance - discretionary));
     }
     result
-        .validate_task_with_selection(&contract, true, Some(&selected))
+        .validate_task_with_selection(&contract, true, &selected)
         .unwrap();
     let result = result.encode().unwrap();
     let result = serde_json::to_vec(&json!({
