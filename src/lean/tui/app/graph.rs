@@ -14,9 +14,10 @@ impl App {
     }
 
     /// Whether the graph is laid out, and so clicked and steered, as the
-    /// office; the same rule its painter applies.
+    /// office; the same rule, and theme, its painter applied last.
     fn office_layout(&self) -> bool {
-        Theme::from_env()
+        self.graph_theme
+            .unwrap_or_else(Theme::from_env)
             .with_office(self.office_view)
             .office_cards()
     }

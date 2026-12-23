@@ -8,7 +8,8 @@ use super::*;
 pub(super) type Block = (i32, i32, i32, i32, Rgb);
 
 pub(super) struct Stage {
-    /// Silhouettes; the graph's lines run over them.
+    /// Silhouettes, desk shadows and the selection outline; the graph's lines
+    /// run over them.
     pub(super) back: Pixmap,
     /// Desks and people; they hide the lines.
     pub(super) front: Pixmap,

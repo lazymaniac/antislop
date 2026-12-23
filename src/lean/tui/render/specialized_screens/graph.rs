@@ -5,6 +5,8 @@ mod inspector;
 impl App {
     pub(super) fn draw_graph(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
         let theme = &theme.with_office(self.office_view);
+        // Keys and the pointer lay the graph out for the theme on screen.
+        self.graph_theme = Some(*theme);
         let (inner, now_area, progress, inspector) = self.graph_areas(frame, area, theme);
         self.now_area = now_area;
         if self.graph_anim.is_some() {
@@ -1027,10 +1029,12 @@ fn reveal_axis(offset: &mut u16, start: u16, size: u16, viewport: u16, margin: u
     if start < *offset {
         *offset = start.saturating_sub(margin);
     } else if start.saturating_add(size).saturating_add(margin) > offset.saturating_add(viewport) {
+        // A card wider than the viewport shows its left, where its text starts.
         *offset = start
             .saturating_add(size)
             .saturating_add(margin)
-            .saturating_sub(viewport);
+            .saturating_sub(viewport)
+            .min(start);
     }
 }
 
@@ -1049,7 +1053,7 @@ fn reveal_tall_axis(offset: &mut u16, start: u16, size: u16, viewport: u16) {
 
 #[cfg(test)]
 mod tests {
-    use super::{graph_position_marker_glyph, graph_title, graph_vertical_markers};
+    use super::{graph_position_marker_glyph, graph_title, graph_vertical_markers, reveal_axis};
     use crate::lean::tui::{graph::Graph, view::View};
     use ratatui::style::{Modifier, Style};
 
@@ -1080,6 +1084,18 @@ mod tests {
         assert_eq!(graph_vertical_markers(&graph, 0, 7), (false, true));
         assert_eq!(graph_vertical_markers(&graph, 8, 1), (true, false));
         assert_eq!(graph_vertical_markers(&graph, 0, 0), (false, true));
+    }
+
+    #[test]
+    fn a_card_wider_than_the_viewport_is_revealed_from_its_left() {
+        let revealed = |start, size, viewport| {
+            let mut offset = 0;
+            reveal_axis(&mut offset, start, size, viewport, 3);
+            offset
+        };
+        assert_eq!(revealed(20, 16, 12), 20);
+        assert_eq!(revealed(20, 16, 18), 20);
+        assert_eq!(revealed(20, 16, 30), 9);
     }
 
     #[test]

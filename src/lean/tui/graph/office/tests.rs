@@ -103,12 +103,14 @@ fn sprite(view: &View, key: &str, tick: u64) -> String {
 
 #[test]
 fn every_line_fits_the_narrowest_bubble_and_every_title_its_plate() {
-    let width = desk::BUBBLE_COLUMNS;
-    assert!(BUBBLE_X as usize + width + 2 <= usize::from(MIN_DESK_WIDTH) + 8);
-    for line in quips::all() {
-        let rows = wrap(line, width);
-        assert!(rows.len() <= 3, "{line:?} takes {rows:?}");
-        assert!(rows.iter().all(|row| row.width() <= width), "{rows:?}");
+    for desk_width in MIN_DESK_WIDTH..=MAX_DESK_WIDTH {
+        let width = desk::bubble_columns(desk_width);
+        assert!(BUBBLE_X as usize + width + 2 <= usize::from(desk_width));
+        for line in quips::all() {
+            let rows = wrap(line, width);
+            assert!(rows.len() <= 3, "{line:?} takes {rows:?}");
+            assert!(rows.iter().all(|row| row.width() <= width), "{rows:?}");
+        }
     }
     for job in Job::ALL {
         assert!(job.title().width() + 2 <= BUBBLE_X as usize);
@@ -401,7 +403,8 @@ fn everything_behind_the_desks_uses_a_small_dim_palette() {
     }
     let view = team();
     for viewport in VIEWPORTS {
-        let (graph, stage) = stage(&view, viewport, ORCHESTRATOR, 0);
+        // No selection: its outline is not part of the room.
+        let (graph, stage) = stage(&view, viewport, "", 0);
         let size = (graph.width.into(), graph.height.max(viewport.1).into());
         check("the room", painted(&stage, size));
     }
@@ -440,7 +443,7 @@ fn pull(status: &str, selected: bool) -> f64 {
             let pixels =
                 (top..top + height).flat_map(|y| (left..left + width).map(move |x| (x, y)));
             let differences = pixels
-                .filter_map(|(x, y)| stage.front.get(x, y))
+                .filter_map(|(x, y)| stage.front.get(x, y).or_else(|| stage.back.get(x, y)))
                 .map(|color| distance(lab(linear(color)), bare));
             differences.sum::<f64>() / (width * height) as f64
         })
@@ -613,7 +616,128 @@ fn only_the_selected_desk_has_a_frame() {
             usize::from(node.x) * 2 - 1,
             usize::from(node.y + node.height) * 4 - 1,
         );
-        let framed = stage.front.get(corner.0, corner.1) == Some(colors::TEXT);
+        let framed = stage.back.get(corner.0, corner.1) == Some(colors::TEXT);
         assert_eq!(framed, node.key == "worker:map", "{}", node.key);
+    }
+}
+
+#[test]
+fn a_selected_desk_covers_no_line_beside_or_below_it() {
+    let view = team();
+    for (viewport, key) in [((54, 24), "worker:map"), ((118, 44), "worker:map")] {
+        let (graph, stage) = stage(&view, viewport, key, 0);
+        let node = graph.node(key).unwrap();
+        let below = usize::from(node.y + node.height);
+        for column in usize::from(node.x) - 1..=usize::from(node.right()) {
+            assert!(
+                !stage.front.is_painted((column, below)),
+                "{viewport:?}: column {column} below the desk"
+            );
+            let row =
+                (below * 4..below * 4 + 4).flat_map(|y| [(column * 2, y), (column * 2 + 1, y)]);
+            for (x, y) in row {
+                assert_ne!(
+                    stage.back.get(x, y),
+                    Some(colors::TEXT),
+                    "{viewport:?}: the outline leaves the desk at {x},{y}"
+                );
+            }
+        }
+        for row in usize::from(node.y)..below {
+            for column in [usize::from(node.x) - 1, usize::from(node.right())] {
+                assert!(
+                    !stage.front.is_painted((column, row)),
+                    "{viewport:?}: {column},{row}"
+                );
+            }
+        }
+    }
+}
+
+/// A left click on the first screen cell of `node`, if it is on screen.
+fn click(app: &mut crate::lean::tui::App, node: &Node) -> bool {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let area = app.graph_area.unwrap();
+    let x = node.x.max(app.offset.0);
+    let y = node.y.max(app.offset.1);
+    if x >= node.right().min(app.offset.0 + area.width)
+        || y >= (node.y + node.height).min(app.offset.1 + area.height)
+    {
+        return false;
+    }
+    app.mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: area.x + x - app.offset.0,
+        row: area.y + y - app.offset.1,
+        modifiers: KeyModifiers::NONE,
+    });
+    true
+}
+
+#[test]
+fn hit_targets_follow_the_painted_layout_across_modes_and_sizes() {
+    use crate::lean::tui::{App, contracts::Screen};
+    use ratatui::{Terminal, backend::TestBackend};
+    let themes = [
+        office(),
+        Theme::new(false, false),
+        Theme::new(true, true),
+        Theme::new(false, true),
+    ];
+    let sizes = [(11, 4), (12, 5), (53, 13), (54, 14), (80, 24), (160, 50)];
+    for theme in themes {
+        for (width, height) in sizes {
+            for expanded in [false, true] {
+                let mut app = App::test_app();
+                app.view = team();
+                app.office_view = true;
+                app.navigation.screen = Screen::Graph;
+                app.selected = "worker:office".into();
+                app.graph_expanded = expanded.then(|| "worker:office".into());
+                app.scene_clock = None;
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                let mut draw = |app: &mut App| {
+                    terminal
+                        .draw(|frame| app.draw_with_theme(frame, &theme))
+                        .unwrap();
+                    terminal.backend().buffer().clone()
+                };
+                draw(&mut app);
+                let first = draw(&mut app);
+                let case = format!("{theme:?} {width}x{height} expanded {expanded}");
+                assert_eq!(first, draw(&mut app), "{case}");
+                // Below the minimum size nothing of the graph is shown.
+                if app.graph_viewport.is_none() {
+                    continue;
+                }
+                let graph = app.graph_for_key();
+                let desks =
+                    theme.with_office(true).office_cards() && super::fits(app.graph_viewport);
+                assert_eq!(graph.office, desks, "{case}");
+                // An open card keeps the selection to itself.
+                if expanded {
+                    let open = graph.node("worker:office").unwrap();
+                    if click(&mut app, open) {
+                        assert_eq!(app.selected, "worker:office", "{case}");
+                    }
+                    continue;
+                }
+                for node in graph.nodes.iter().filter(|node| node.visible) {
+                    app.selected = "worker:office".into();
+                    draw(&mut app);
+                    if click(&mut app, node) {
+                        assert_eq!(app.selected, node.key, "{case}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_desk_needs_exactly_the_smallest_office_viewport() {
+    let view = team();
+    for (viewport, desks) in [((53, 14), false), ((54, 13), false), ((54, 14), true)] {
+        assert_eq!(graph(&view, viewport).office, desks, "{viewport:?}");
     }
 }

@@ -123,6 +123,8 @@ pub struct App {
     pub graph_grouping: graph::GroupingMode,
     /// Graph cards show their agents as pixel-art office workers (Ctrl+P).
     pub office_view: bool,
+    /// The theme the graph was last painted with.
+    pub(in crate::lean::tui) graph_theme: Option<super::theme::Theme>,
     /// When the event loop started; unset while nothing animates.
     pub(super) scene_clock: Option<std::time::Instant>,
     /// The only card expanded in the graph, if any.
@@ -305,6 +307,7 @@ macro_rules! initial_app {
             graph_collapsed: std::collections::HashSet::new(),
             graph_grouping: graph::GroupingMode::default(),
             office_view: false,
+            graph_theme: None,
             scene_clock: None,
             graph_expanded: None,
             animate_graph: false,

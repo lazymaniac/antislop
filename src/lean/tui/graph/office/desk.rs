@@ -15,6 +15,14 @@ const GADGETS_X: i32 = 56;
 const FRONT: i32 = 12;
 /// Columns of a bubble's text.
 pub(super) const BUBBLE_COLUMNS: usize = 28;
+/// Columns of text a bubble has on a desk `width` columns wide: it starts
+/// beside the head and ends, padding included, on its own desk.
+pub(super) fn bubble_columns(width: u16) -> usize {
+    usize::from(width)
+        .saturating_sub(BUBBLE_X as usize + 2)
+        .min(BUBBLE_COLUMNS)
+}
+
 /// Pixels an empty desk leaves out: nobody's head is there.
 const EMPTY_DESK_SKIP: i32 = 12;
 
@@ -87,14 +95,13 @@ impl Room<'_> {
         let selected = node.key == self.selected;
         if selected {
             let (left, width) = (i32::from(node.x) * 2, i32::from(node.width) * 2);
-            stage.paint(
+            stage.paint((left, front - 4), &[(0, 1, width, 1, TEXT)]);
+            // The sides end with the desk: nothing below it can be cut off
+            // by the viewport. They go behind the lines, so an arrow beside
+            // the desk stays visible.
+            stage.behind(
                 (left, front - 4),
-                &[
-                    (-2, 1, 2, 13, TEXT),
-                    (width, 1, 2, 13, TEXT),
-                    (-2, 13, width + 4, 2, TEXT),
-                    (0, 1, width, 1, TEXT),
-                ],
+                &[(-2, 1, 2, 12, TEXT), (width, 1, 2, 12, TEXT)],
             );
         }
         let row = i32::from(node.y) + (front + 1 - i32::from(node.y) * 4) / 4;
@@ -179,8 +186,12 @@ impl Room<'_> {
                 (0, 3, width, 9, desk.front),
                 (0, 3, 2, 9, side),
                 (width - 2, 3, 2, 9, side),
-                (2, 12, width - 4, 1, NIGHT),
             ],
+        );
+        // The shadow falls on the row below, where a link may enter the desk.
+        stage.behind(
+            (i32::from(node.x) * 2, bottom),
+            &[(2, 0, width - 4, 1, NIGHT)],
         );
         bottom - FRONT + 3
     }
@@ -313,10 +324,14 @@ impl Room<'_> {
         };
         // Everybody changes the subject at another moment.
         let turn = (self.tick + person.seed % TICKS_PER_QUIP) / TICKS_PER_QUIP + person.seed % 97;
-        let mut lines = wrap(quips::line(person.job, topic, turn), BUBBLE_COLUMNS);
+        let mut lines = wrap(
+            quips::line(person.job, topic, turn),
+            bubble_columns(node.width),
+        );
         lines.truncate(3);
+        // One row down: the desk's top row is where a link from above arrives.
         stage.bubble(
-            (i32::from(node.x) + BUBBLE_X, i32::from(node.y)),
+            (i32::from(node.x) + BUBBLE_X, i32::from(node.y) + 1),
             lines,
             inks,
         );
