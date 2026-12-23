@@ -77,6 +77,7 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
+    use std::sync::Mutex;
     use std::time::Instant;
 
     #[test]
@@ -795,6 +796,768 @@ mod tests {
         );
         server.join().unwrap();
     }
+    enum ServerReply {
+        Data(Value),
+        Error(String),
+        Drop,
+    }
+
+    #[derive(Default)]
+    struct SocketFixture {
+        opens: Vec<(bool, std::time::Instant)>,
+        detaches: Vec<String>,
+        inputs: Vec<(String, u64, String)>,
+        resizes: Vec<(String, u16, u16)>,
+        open_count: usize,
+        read_failed: bool,
+        input_failed: bool,
+        resize_failed: bool,
+        gap_failed: bool,
+        scroll_failed: bool,
+        mouse_failed: bool,
+        accepted: Vec<(String, u64)>,
+        restorable: bool,
+    }
+
+    fn input_label(input: &Input) -> String {
+        match input {
+            Input::Paste { text } => text.clone(),
+            Input::Key { event } => format!("key:{:?}", event.code),
+            Input::Scroll { lines } => format!("scroll:{lines}"),
+            Input::Mouse { .. } => "mouse".into(),
+        }
+    }
+
+    fn screen_for(handle: &str, text: &str, error: Option<String>) -> Screen {
+        Screen {
+            handle: handle.into(),
+            revision: 1,
+            columns: 80,
+            rows: 24,
+            cursor: Some((0, 0)),
+            error,
+            cells: vec![crate::lean::terminal::Cell {
+                x: 0,
+                y: 0,
+                text: text.into(),
+                width: 2,
+                foreground: Some([255, 0, 0]),
+                background: None,
+                modifiers: 16,
+            }],
+        }
+    }
+
+    fn serve_socket(
+        listener: std::os::unix::net::UnixListener,
+        shared: Arc<Mutex<SocketFixture>>,
+        mut handler: impl FnMut(&mut SocketFixture, Request) -> ServerReply,
+    ) {
+        loop {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let read_result: std::result::Result<
+                Option<crate::lean::daemon::RequestEnvelope>,
+                crate::Error,
+            > = crate::transport::read(&mut std::io::BufReader::new(stream.try_clone().unwrap()));
+            let Ok(Some(envelope)) = read_result else {
+                continue;
+            };
+            let reply = {
+                let mut fixture = shared.lock().unwrap();
+                handler(&mut fixture, envelope.request)
+            };
+            match reply {
+                ServerReply::Data(value) => {
+                    let _ = crate::transport::write(
+                        &mut stream,
+                        &json!({"data": value, "error": null}),
+                    );
+                }
+                ServerReply::Error(message) => {
+                    let _ = crate::transport::write(
+                        &mut stream,
+                        &json!({"data": null, "error": message}),
+                    );
+                }
+                ServerReply::Drop => {}
+            }
+        }
+    }
+
+    fn fixture_view(directory: &crate::test_resources::TestDir, updates: UpdateSender) -> View {
+        View::start(
+            Client::at(directory.path()),
+            "conversation".into(),
+            "worker".into(),
+            80,
+            24,
+            updates,
+            "fixture".into(),
+        )
+    }
+
+    fn wait_for_handle(view: &View, handle: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if view
+                .state
+                .lock()
+                .unwrap()
+                .screen
+                .as_ref()
+                .is_some_and(|screen| screen.handle == handle)
+            {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no screen for handle {handle}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn wait_for_snapshot_default(view: &View, shared: &Arc<Mutex<SocketFixture>>) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let opened_retry = shared.lock().unwrap().open_count >= 2;
+            if opened_retry && *view.state.lock().unwrap() == Snapshot::default() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "snapshot did not clear");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn rejected_labels(receiver: &super::UpdateReceiver) -> Vec<String> {
+        let mut labels = Vec::new();
+        while let Ok(update) = receiver.try_recv() {
+            if let Update::NativeInputRejected { input, .. } = update {
+                labels.push(input_label(&input));
+            }
+        }
+        labels
+    }
+
+    #[test]
+    fn handle_loss_recovers_on_read_input_and_resize() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    retry,
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    fixture.opens.push((retry, Instant::now()));
+                    ServerReply::Data(
+                        serde_json::to_value(screen_for(
+                            &format!("h{}", fixture.open_count),
+                            "fresh",
+                            None,
+                        ))
+                        .unwrap(),
+                    )
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalRead {
+                    handle,
+                    ..
+                }) => {
+                    if !fixture.read_failed {
+                        fixture.read_failed = true;
+                        return ServerReply::Error("unknown or detached terminal handle".into());
+                    }
+                    let _ = handle;
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalInput {
+                    handle,
+                    sequence,
+                    input,
+                    ..
+                }) => {
+                    fixture.inputs.push((handle, sequence, input_label(&input)));
+                    if !fixture.input_failed {
+                        fixture.input_failed = true;
+                        return ServerReply::Error("unknown or detached terminal handle".into());
+                    }
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalResize {
+                    handle,
+                    columns,
+                    rows,
+                    ..
+                }) => {
+                    fixture.resizes.push((handle, columns, rows));
+                    if !fixture.resize_failed {
+                        fixture.resize_failed = true;
+                        return ServerReply::Error("unknown or detached terminal handle".into());
+                    }
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalDetach {
+                    handle,
+                    ..
+                }) => {
+                    fixture.detaches.push(handle);
+                    ServerReply::Data(Value::Null)
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, _receiver) = super::update_channel(256);
+        let mut view = fixture_view(&directory, updates);
+        // The first read fails, so the worker recovers to h2 on its own.
+        wait_for_handle(&view, "h2");
+        view.send(Command::Input(Input::Paste { text: "one".into() }))
+            .unwrap();
+        wait_for_handle(&view, "h3");
+        view.resize(40, 8);
+        wait_for_handle(&view, "h4");
+        view.send(Command::Input(Input::Paste {
+            text: "fresh".into(),
+        }))
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let done = {
+                let fixture = shared.lock().unwrap();
+                fixture
+                    .inputs
+                    .iter()
+                    .any(|(handle, seq, text)| handle == "h4" && *seq == 1 && text == "fresh")
+            };
+            if done {
+                let fixture = shared.lock().unwrap();
+                assert_eq!(
+                    fixture
+                        .opens
+                        .iter()
+                        .map(|(retry, _)| *retry)
+                        .collect::<Vec<_>>(),
+                    vec![false, true, true, true]
+                );
+                assert!(fixture.detaches.contains(&"h1".to_string()));
+                assert!(fixture.detaches.contains(&"h2".to_string()));
+                assert!(fixture.detaches.contains(&"h3".to_string()));
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "fresh input not delivered at sequence 1"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(view);
+    }
+
+    #[test]
+    fn sequence_gap_recovers_without_replaying_the_failed_input() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    ServerReply::Data(
+                        serde_json::to_value(screen_for(
+                            &format!("h{}", fixture.open_count),
+                            "fresh",
+                            None,
+                        ))
+                        .unwrap(),
+                    )
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalInput {
+                    handle,
+                    sequence,
+                    input,
+                    ..
+                }) => {
+                    fixture.inputs.push((handle, sequence, input_label(&input)));
+                    if sequence == 2 && !fixture.gap_failed {
+                        fixture.gap_failed = true;
+                        return ServerReply::Error("terminal input sequence has a gap".into());
+                    }
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalDetach {
+                    handle,
+                    ..
+                }) => {
+                    fixture.detaches.push(handle);
+                    ServerReply::Data(Value::Null)
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        wait_for_handle(&view, "h1");
+        view.send(Command::Input(Input::Paste {
+            text: "first".into(),
+        }))
+        .unwrap();
+        view.send(Command::Input(Input::Paste {
+            text: "second".into(),
+        }))
+        .unwrap();
+        wait_for_handle(&view, "h2");
+        view.send(Command::Input(Input::Paste {
+            text: "third".into(),
+        }))
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let done = {
+                let fixture = shared.lock().unwrap();
+                fixture
+                    .inputs
+                    .iter()
+                    .any(|(handle, seq, text)| handle == "h2" && *seq == 1 && text == "third")
+            };
+            if done {
+                let fixture = shared.lock().unwrap();
+                assert!(
+                    !fixture
+                        .inputs
+                        .iter()
+                        .any(|(handle, _, text)| handle == "h2" && text == "second")
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "recovery input not delivered");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(rejected_labels(&receiver), vec!["second"]);
+        drop(view);
+    }
+
+    #[test]
+    fn lost_ack_retries_same_handle_and_unconfirmed_input_is_not_replayed() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    ServerReply::Data(
+                        serde_json::to_value(screen_for(
+                            &format!("h{}", fixture.open_count),
+                            "fresh",
+                            None,
+                        ))
+                        .unwrap(),
+                    )
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalInput {
+                    handle,
+                    sequence,
+                    input,
+                    ..
+                }) => {
+                    let label = input_label(&input);
+                    let attempt = fixture
+                        .inputs
+                        .iter()
+                        .filter(|(h, s, _)| *h == handle && *s == sequence)
+                        .count()
+                        + 1;
+                    fixture
+                        .inputs
+                        .push((handle.clone(), sequence, label.clone()));
+                    if attempt == 1 && !fixture.accepted.contains(&(handle.clone(), sequence)) {
+                        fixture.accepted.push((handle.clone(), sequence));
+                    }
+                    match label.as_str() {
+                        "draft" if attempt == 1 => ServerReply::Drop,
+                        "unconfirmed" if attempt == 1 => ServerReply::Drop,
+                        "unconfirmed" => ServerReply::Error("the daemon disconnected".into()),
+                        "scroll:2" if !fixture.scroll_failed => {
+                            fixture.scroll_failed = true;
+                            ServerReply::Error("unknown or detached terminal handle".into())
+                        }
+                        "mouse" if !fixture.mouse_failed => {
+                            fixture.mouse_failed = true;
+                            ServerReply::Error("unknown or detached terminal handle".into())
+                        }
+                        _ => ServerReply::Data(Value::Null),
+                    }
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalDetach {
+                    handle,
+                    ..
+                }) => {
+                    fixture.detaches.push(handle);
+                    ServerReply::Data(Value::Null)
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        wait_for_handle(&view, "h1");
+        view.send(Command::Input(Input::Paste {
+            text: "draft".into(),
+        }))
+        .unwrap();
+        view.send(Command::Input(Input::Paste {
+            text: "unconfirmed".into(),
+        }))
+        .unwrap();
+        wait_for_handle(&view, "h2");
+        view.send(Command::Input(Input::Scroll { lines: 2 }))
+            .unwrap();
+        wait_for_handle(&view, "h3");
+        view.send(Command::Input(Input::Mouse {
+            event: event::MouseEvent {
+                kind: event::MouseEventKind::Down(event::MouseButton::Left),
+                column: 1,
+                row: 1,
+                modifiers: KeyModifiers::NONE,
+            },
+        }))
+        .unwrap();
+        wait_for_handle(&view, "h4");
+        view.send(Command::Input(Input::Paste {
+            text: "after".into(),
+        }))
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let done = {
+                let fixture = shared.lock().unwrap();
+                fixture
+                    .inputs
+                    .iter()
+                    .any(|(handle, seq, text)| handle == "h4" && *seq == 1 && text == "after")
+            };
+            if done {
+                let fixture = shared.lock().unwrap();
+                assert!(
+                    !fixture
+                        .inputs
+                        .iter()
+                        .any(|(handle, _, text)| handle != "h1" && text == "unconfirmed")
+                );
+                assert_eq!(
+                    fixture
+                        .accepted
+                        .iter()
+                        .filter(|(handle, _)| handle == "h1")
+                        .count(),
+                    2
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "recovery input not delivered");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(rejected_labels(&receiver), vec!["unconfirmed"]);
+        drop(view);
+    }
+
+    #[test]
+    fn no_restorable_session_clears_without_open_loop_then_new_view_attaches() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    if fixture.open_count == 1 || fixture.restorable {
+                        ServerReply::Data(
+                            serde_json::to_value(screen_for(
+                                &format!("h{}", fixture.open_count),
+                                "fresh",
+                                None,
+                            ))
+                            .unwrap(),
+                        )
+                    } else {
+                        ServerReply::Error("native session ended".into())
+                    }
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalRead {
+                    ..
+                }) => {
+                    if !fixture.read_failed {
+                        fixture.read_failed = true;
+                        return ServerReply::Error("native session ended".into());
+                    }
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalDetach {
+                    handle,
+                    ..
+                }) => {
+                    fixture.detaches.push(handle);
+                    ServerReply::Data(Value::Null)
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, _receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        // The first read reports the session ended; the retry open is
+        // authoritative, so the snapshot clears and stays cleared.
+        wait_for_snapshot_default(&view, &shared);
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(
+            shared.lock().unwrap().open_count,
+            2,
+            "ended view must not loop opens"
+        );
+        shared.lock().unwrap().restorable = true;
+        drop(view);
+        let (updates, _receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        wait_for_handle(&view, "h3");
+        drop(view);
+    }
+
+    #[test]
+    fn transient_open_failures_are_paced() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    retry,
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    fixture.opens.push((retry, Instant::now()));
+                    if fixture.open_count <= 3 {
+                        ServerReply::Error("the daemon disconnected".into())
+                    } else {
+                        ServerReply::Data(
+                            serde_json::to_value(screen_for("h4", "fresh", None)).unwrap(),
+                        )
+                    }
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, _receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        wait_for_handle(&view, "h4");
+        let opens = shared.lock().unwrap().opens.clone();
+        assert_eq!(opens.len(), 4);
+        assert!(opens.iter().all(|(retry, _)| !retry));
+        for pair in opens.windows(2) {
+            assert!(
+                pair[1].1.duration_since(pair[0].1) >= Duration::from_millis(150),
+                "open attempts must be paced"
+            );
+        }
+        drop(view);
+    }
+
+    #[test]
+    fn unclassified_open_error_stays_visible_until_explicit_retry() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    if fixture.open_count == 1 {
+                        ServerReply::Error("terminal backend rejected attachment".into())
+                    } else {
+                        ServerReply::Data(
+                            serde_json::to_value(screen_for("h2", "fresh", None)).unwrap(),
+                        )
+                    }
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, _receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let snapshot = view.state.lock().unwrap().clone();
+            if snapshot.error.as_deref() == Some("terminal backend rejected attachment") {
+                assert!(snapshot.screen.is_none());
+                break;
+            }
+            assert!(Instant::now() < deadline, "open error was not published");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(shared.lock().unwrap().open_count, 1);
+        assert_eq!(
+            view.state.lock().unwrap().error.as_deref(),
+            Some("terminal backend rejected attachment")
+        );
+
+        view.send(Command::Retry).unwrap();
+        wait_for_handle(&view, "h2");
+        assert_eq!(shared.lock().unwrap().open_count, 2);
+        drop(view);
+    }
+
+    #[test]
+    fn repeated_disconnected_screens_stay_empty_and_paced_then_healthy() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture::default()));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    retry,
+                    ..
+                }) => {
+                    fixture.open_count += 1;
+                    fixture.opens.push((retry, Instant::now()));
+                    if !fixture.restorable {
+                        ServerReply::Data(
+                            serde_json::to_value(screen_for(
+                                &format!("h{}", fixture.open_count),
+                                "stale",
+                                Some("native terminal disconnected; retry attachment: Input/output error (os error 5)".into()),
+                            ))
+                            .unwrap(),
+                        )
+                    } else {
+                        ServerReply::Data(
+                            serde_json::to_value(screen_for(
+                                &format!("h{}", fixture.open_count),
+                                "fresh",
+                                None,
+                            ))
+                            .unwrap(),
+                        )
+                    }
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalInput {
+                    handle,
+                    sequence,
+                    input,
+                    ..
+                }) => {
+                    fixture.inputs.push((handle, sequence, input_label(&input)));
+                    ServerReply::Data(Value::Null)
+                }
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalDetach {
+                    handle,
+                    ..
+                }) => {
+                    fixture.detaches.push(handle);
+                    ServerReply::Data(Value::Null)
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let (updates, receiver) = super::update_channel(256);
+        let view = fixture_view(&directory, updates);
+        view.send(Command::Input(Input::Paste {
+            text: "early".into(),
+        }))
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if shared.lock().unwrap().detaches.contains(&"h3".to_string()) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "disconnected opens did not continue"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*view.state.lock().unwrap(), Snapshot::default());
+        assert!(
+            shared.lock().unwrap().inputs.is_empty(),
+            "no input may reach a disconnected handle"
+        );
+        shared.lock().unwrap().restorable = true;
+        wait_for_handle(&view, "h4");
+        let fixture = shared.lock().unwrap();
+        assert!(fixture.detaches.contains(&"h1".to_string()));
+        assert!(fixture.detaches.contains(&"h2".to_string()));
+        assert!(fixture.detaches.contains(&"h3".to_string()));
+        for pair in fixture.opens.windows(2) {
+            assert!(
+                pair[1].1.duration_since(pair[0].1) >= Duration::from_millis(150),
+                "disconnected opens must be paced"
+            );
+        }
+        drop(fixture);
+        assert_eq!(rejected_labels(&receiver), vec!["early"]);
+        view.send(Command::Input(Input::Paste {
+            text: "fresh".into(),
+        }))
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let done = {
+                let fixture = shared.lock().unwrap();
+                fixture
+                    .inputs
+                    .iter()
+                    .any(|(handle, seq, text)| handle == "h4" && *seq == 1 && text == "fresh")
+            };
+            if done {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "fresh input not delivered after recovery"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(view);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let done = shared.lock().unwrap().detaches.contains(&"h4".to_string());
+            if done {
+                break;
+            }
+            assert!(Instant::now() < deadline, "stop must detach promptly");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn screen(text: &str) -> Screen {
         Screen {
             handle: "view".into(),
@@ -867,46 +1630,405 @@ mod tests {
     fn unconfirmed_native_text_is_recovered_without_overwriting_other_drafts() {
         let mut app = App::test_app();
         let current = app.conversation.clone();
+        app.navigation.screen = crate::lean::tui::Screen::Workbench;
+        app.navigation.target = WorkbenchTarget::Session;
+        app.navigation.focus = NavigationFocus::WorkbenchTerminal;
+        app.navigation
+            .update_presentation(|presentation| presentation.native_input = true);
         app.input.insert_str("main draft");
+        let mut details = Details::new("orchestrator".into());
+        details.conversation = current.clone();
+        details.drafts = app.agent_drafts.clone();
+        details.native_focus = true;
+        app.details = Some(details);
+        {
+            let mut drafts = app.agent_drafts.borrow_mut();
+            drafts
+                .entry((current.clone(), "orchestrator".into()))
+                .or_default()
+                .input
+                .insert_str("existing ");
+            let unrelated = drafts
+                .entry((current.clone(), "worker:task".into()))
+                .or_default();
+            unrelated.input.insert_str("keep this draft");
+            unrelated.error = Some("existing draft error".into());
+            drafts
+                .entry(("another".into(), "orchestrator".into()))
+                .or_default()
+                .input
+                .insert_str("background existing ");
+        }
+
+        app.apply_update(Update::NativeInputRejected {
+            conversation: current.clone(),
+            role: "orchestrator".into(),
+            input: Input::Paste {
+                text: "👩‍💻".into()
+            },
+            error: "the daemon disconnected".into(),
+        });
+        app.apply_update(Update::NativeInputRejected {
+            conversation: "another".into(),
+            role: "orchestrator".into(),
+            input: Input::Key {
+                event: event::KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+            },
+            error: "the daemon disconnected".into(),
+        });
+
+        {
+            let drafts = app.agent_drafts.borrow();
+            let draft = &drafts[&(current.clone(), "orchestrator".into())];
+            assert_eq!(draft.input.text, "existing 👩‍💻");
+            assert!(draft.error.is_none());
+            assert_eq!(
+                drafts[&("another".into(), "orchestrator".into())]
+                    .input
+                    .text,
+                "background existing x"
+            );
+            assert_eq!(
+                drafts[&(current.clone(), "worker:task".into())].input.text,
+                "keep this draft"
+            );
+            assert_eq!(
+                drafts[&(current.clone(), "worker:task".into())]
+                    .error
+                    .as_deref(),
+                Some("existing draft error")
+            );
+        }
+        assert_eq!(app.input.text, "main draft");
+        assert!(app.notice.is_none());
+        assert!(app.details.as_ref().unwrap().native_focus);
+        assert!(!app.details.as_ref().unwrap().editing);
+        assert!(app.navigation.presentation().native_input);
+        assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchTerminal);
+        assert_eq!(app.navigation.target, WorkbenchTarget::Session);
+
+        // Editing and a modal remain exactly as they were when a background
+        // rejection arrives; recovery never takes over the active composer.
+        app.details.as_mut().unwrap().editing = true;
+        app.help = Some(Help::Chat);
+        app.apply_update(Update::NativeInputRejected {
+            conversation: "another".into(),
+            role: "orchestrator".into(),
+            input: Input::Paste {
+                text: " 👩‍💻".into()
+            },
+            error: "another failure".into(),
+        });
+        assert!(app.details.as_ref().unwrap().editing);
+        assert!(app.help.is_some());
+        assert!(app.notice.is_none());
+        assert_eq!(
+            app.agent_drafts.borrow()[&("another".into(), "orchestrator".into())]
+                .input
+                .text,
+            "background existing x 👩‍💻"
+        );
+
+        // Non-text and empty failures must not even allocate a draft.
+        app.help = None;
+        for input in [
+            Input::Scroll { lines: 2 },
+            Input::Mouse {
+                event: event::MouseEvent {
+                    kind: event::MouseEventKind::ScrollDown,
+                    column: 0,
+                    row: 0,
+                    modifiers: KeyModifiers::NONE,
+                },
+            },
+            Input::Key {
+                event: event::KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+            },
+            Input::Key {
+                event: event::KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            },
+            Input::Paste {
+                text: String::new(),
+            },
+        ] {
+            app.apply_update(Update::NativeInputRejected {
+                conversation: current.clone(),
+                role: "no-text".into(),
+                input,
+                error: "not ready".into(),
+            });
+        }
+        assert!(
+            !app.agent_drafts
+                .borrow()
+                .contains_key(&(current, "no-text".into()))
+        );
+        assert!(app.notice.is_none());
+    }
+
+    #[test]
+    fn immediate_native_queue_failure_recovers_text_without_taking_over_composer() {
+        let mut app = App::test_app();
+        let current = app.conversation.clone();
+        app.navigation.screen = crate::lean::tui::Screen::Workbench;
+        app.navigation.target = WorkbenchTarget::Session;
+        app.navigation.focus = NavigationFocus::WorkbenchTerminal;
+        app.navigation
+            .update_presentation(|presentation| presentation.native_input = true);
+        app.input.insert_str("main draft");
+        app.notice = Some("existing notice".into());
+        let mut details = Details::new("orchestrator".into());
+        details.conversation = current.clone();
+        details.drafts = app.agent_drafts.clone();
+        details.native_focus = true;
+        app.details = Some(details);
         app.agent_drafts
             .borrow_mut()
             .entry((current.clone(), "orchestrator".into()))
             .or_default()
             .input
             .insert_str("existing ");
-        let mut details = Details::new("orchestrator".into());
-        details.drafts = app.agent_drafts.clone();
-        details.native_focus = true;
-        app.details = Some(details);
-        for (conversation, text) in [(&current, "👩‍💻"), (&"another".into(), "other text")] {
-            app.apply_update(Update::NativeInputRejected {
-                conversation: conversation.clone(),
-                role: "orchestrator".into(),
-                input: Input::Paste { text: text.into() },
-                error: "the daemon disconnected".into(),
-            });
-        }
+        app.agent_drafts
+            .borrow_mut()
+            .entry((current.clone(), "orchestrator".into()))
+            .or_default()
+            .error = Some("existing draft error".into());
+        let received = app.bind_native_input_for_test();
+        drop(received);
+        assert!(app.native_focused());
+
+        app.native_send(Input::Key {
+            event: event::KeyEvent::new(KeyCode::Char('Q'), KeyModifiers::NONE),
+        });
+        app.native_send(Input::Paste {
+            text: "👩‍💻".into()
+        });
+
         let drafts = app.agent_drafts.borrow();
-        let draft = &drafts[&(current, "orchestrator".into())];
-        assert_eq!(draft.input.text, "existing 👩‍💻");
-        assert!(
-            draft
-                .error
-                .as_deref()
-                .unwrap()
-                .contains("the daemon disconnected")
-        );
-        assert_eq!(
-            drafts[&("another".into(), "orchestrator".into())]
-                .input
-                .text,
-            "other text"
-        );
+        let draft = &drafts[&(current.clone(), "orchestrator".into())];
+        assert_eq!(draft.input.text, "existing Q👩‍💻");
+        assert_eq!(draft.error.as_deref(), Some("existing draft error"));
+        drop(drafts);
         assert_eq!(app.input.text, "main draft");
-        let details = app.details.as_ref().unwrap();
-        assert!(!details.native_focus);
-        assert!(details.editing);
+        assert_eq!(app.notice.as_deref(), Some("existing notice"));
+        assert!(app.native_focused());
+        assert!(app.details.as_ref().unwrap().native_focus);
+        assert!(!app.details.as_ref().unwrap().editing);
+
+        // Ctrl+] still owns the explicit exit path after a rejected input.
+        app.key(event::KeyEvent::new(
+            KeyCode::Char(']'),
+            KeyModifiers::CONTROL,
+        ));
+        assert!(!app.native_focused());
+        assert!(!app.navigation.presentation().native_input);
+        assert!(!app.details.as_ref().unwrap().native_focus);
     }
+    #[test]
+    fn text_rejected_by_a_resumed_round_is_kept_for_the_role_the_composer_addresses() {
+        let mut app = App::test_app();
+        let current = app.conversation.clone();
+        app.apply_update(Update::NativeInputRejected {
+            conversation: current.clone(),
+            role: "worker:task#r2".into(),
+            input: Input::Paste {
+                text: "round text".into(),
+            },
+            error: "the daemon disconnected".into(),
+        });
+        let drafts = app.agent_drafts.borrow();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(
+            drafts[&(current, "worker:task".into())].input.text,
+            "round text"
+        );
+        assert!(app.notice.is_none());
+    }
+
+    /// Runs the frontend's own cycle (updates, attachments, frame) until `done`.
+    fn pump_app(
+        app: &mut App,
+        receiver: &super::UpdateReceiver,
+        terminal: &mut Terminal<TestBackend>,
+        label: &str,
+        mut done: impl FnMut(&App, &str) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            while let Ok(update) = receiver.try_recv() {
+                app.apply_update(update);
+            }
+            app.sync_native_views();
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let text = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(app.notice.is_none(), "{label}: {:?}", app.notice);
+            assert!(!text.contains("disconnected"), "{label}: {text}");
+            assert!(!text.contains("detached"), "{label}: {text}");
+            assert!(!text.contains("could not be confirmed"), "{label}: {text}");
+            if done(app, &text) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{label}: {text}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn app_reattaches_silently_and_keeps_unconfirmed_text_for_the_explicit_composer() {
+        let directory = crate::test_resources::tempdir();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(directory.path()))
+                .unwrap();
+        let shared = Arc::new(Mutex::new(SocketFixture {
+            restorable: true,
+            ..SocketFixture::default()
+        }));
+        let server_shared = shared.clone();
+        std::thread::spawn(move || {
+            serve_socket(listener, server_shared, |fixture, request| match request {
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
+                    ..
+                }) if fixture.restorable => {
+                    fixture.open_count += 1;
+                    ServerReply::Data(
+                        serde_json::to_value(screen_for(
+                            &format!("h{}", fixture.open_count),
+                            "漢",
+                            None,
+                        ))
+                        .unwrap(),
+                    )
+                }
+                Request::Terminal(
+                    crate::lean::daemon::TerminalRequest::TerminalOpen { .. }
+                    | crate::lean::daemon::TerminalRequest::TerminalRead { .. },
+                ) if !fixture.restorable => ServerReply::Error("native session ended".into()),
+                Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalInput {
+                    handle,
+                    sequence,
+                    input,
+                    ..
+                }) => {
+                    let stale = matches!(handle.as_str(), "h1" | "h2" | "h3");
+                    fixture.inputs.push((handle, sequence, input_label(&input)));
+                    if stale {
+                        ServerReply::Error("unknown or detached terminal handle".into())
+                    } else {
+                        ServerReply::Data(Value::Null)
+                    }
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+
+        let (mut app, receiver) = App::test_app_with_client(Client::at(directory.path()));
+        let conversation = app.conversation.clone();
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        app.input.insert_str("main draft");
+        app.open_details("orchestrator".into());
+        app.navigation.update_presentation(|presentation| {
+            presentation.tab = WorkbenchTab::Pty;
+            presentation.native_input = true;
+        });
+        app.navigation.focus = NavigationFocus::WorkbenchTerminal;
+        let attached = |handle: &'static str| {
+            move |app: &App, text: &str| {
+                text.contains('漢')
+                    && app
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.native.get("orchestrator"))
+                        .and_then(|snapshot| snapshot.screen.as_ref())
+                        .is_some_and(|screen| screen.handle == handle)
+            }
+        };
+        let still_native = |app: &App| {
+            assert!(app.native_focused());
+            assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchTerminal);
+            assert!(!app.details.as_ref().unwrap().editing);
+            assert_eq!(app.input.text, "main draft");
+        };
+        pump_app(&mut app, &receiver, &mut terminal, "attach", attached("h1"));
+
+        // Scrolling and the mouse on a stale handle heal without a trace.
+        app.native_send(Input::Scroll { lines: 2 });
+        pump_app(&mut app, &receiver, &mut terminal, "scroll", attached("h2"));
+        app.native_send(Input::Mouse {
+            event: event::MouseEvent {
+                kind: event::MouseEventKind::ScrollDown,
+                column: 1,
+                row: 1,
+                modifiers: KeyModifiers::NONE,
+            },
+        });
+        pump_app(&mut app, &receiver, &mut terminal, "mouse", attached("h3"));
+        still_native(&app);
+        assert!(app.agent_drafts.borrow().is_empty());
+
+        // Unconfirmed text is kept, and the replacement never receives it.
+        app.native_send(Input::Paste {
+            text: "held 👩‍💻".into(),
+        });
+        pump_app(&mut app, &receiver, &mut terminal, "text", attached("h4"));
+        still_native(&app);
+        let key = (conversation, "orchestrator".to_owned());
+        {
+            let drafts = app.agent_drafts.borrow();
+            assert_eq!(drafts.len(), 1);
+            assert_eq!(drafts[&key].input.text, "held 👩‍💻");
+            assert!(drafts[&key].error.is_none());
+        }
+        app.native_send(Input::Paste {
+            text: "after".into(),
+        });
+        let inputs = shared.clone();
+        pump_app(&mut app, &receiver, &mut terminal, "after", move |_, _| {
+            inputs
+                .lock()
+                .unwrap()
+                .inputs
+                .contains(&("h4".into(), 1, "after".into()))
+        });
+        assert!(
+            shared
+                .lock()
+                .unwrap()
+                .inputs
+                .iter()
+                .all(|(handle, _, text)| handle == "h3" || !text.contains("held"))
+        );
+
+        // A session that really ended leaves an empty, error-free placeholder.
+        shared.lock().unwrap().restorable = false;
+        pump_app(&mut app, &receiver, &mut terminal, "end", |_, text| {
+            text.contains("native session has not started") && !text.contains('漢')
+        });
+        still_native(&app);
+
+        // Only the explicit composer shows the recovered text.
+        app.key(event::KeyEvent::new(
+            KeyCode::Char(']'),
+            KeyModifiers::CONTROL,
+        ));
+        assert!(!app.native_focused());
+        app.key(event::KeyEvent::new(
+            KeyCode::Char('k'),
+            KeyModifiers::CONTROL,
+        ));
+        assert!(app.details.as_ref().unwrap().editing);
+        assert_eq!(app.details.as_ref().unwrap().composer_key(), key);
+        pump_app(&mut app, &receiver, &mut terminal, "composer", |_, text| {
+            text.contains("held")
+        });
+        assert_eq!(app.input.text, "main draft");
+    }
+
     #[test]
     fn native_cells_keep_graphemes_bounds_and_no_color_modifiers() {
         let mut terminal = Terminal::new(TestBackend::new(8, 4)).unwrap();

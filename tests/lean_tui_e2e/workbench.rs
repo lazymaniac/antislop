@@ -87,7 +87,9 @@ cases! {
 const CTRL_B: &[u8] = b"\x02";
 const CTRL_D: &[u8] = b"\x04";
 const CTRL_U: &[u8] = b"\x15";
-const CTRL_RBRACKET: &[u8] = b"\x1d";
+// The enhanced-keyboard encoding: a bare 0x1d decodes as Ctrl+5, which native
+// input forwards to the CLI.
+const CTRL_RBRACKET: &[u8] = b"\x1b[93;5u";
 const SHIFT_UP: &[u8] = b"\x1b[1;2A";
 const SHIFT_DOWN: &[u8] = b"\x1b[1;2B";
 const ALT_UP: &[u8] = b"\x1b[1;3A";
@@ -724,6 +726,18 @@ fn summary_worker_reviewer_and_dashboard_folding() {
     );
 }
 
+/// Wait until the interactive provider has read the turn prompt naming
+/// `request`. Its log is durable, and input typed before this point can reach
+/// the PTY ahead of raw mode and be echoed instead of recorded.
+fn wait_for_prompt_read(tui: &mut Foreground, log: &std::path::Path, request: &str) {
+    tui.wait_for(&format!("provider read {request:?}"), |_| {
+        std::fs::read_to_string(log).is_ok_and(|log| {
+            log.lines()
+                .any(|line| line.starts_with("PASTE:") && line.contains(request))
+        })
+    });
+}
+
 fn live_pty_key_isolation_pin_and_zoom() {
     let root_dir = std::cell::RefCell::new(std::path::PathBuf::new());
     let mut fixture = Fixture::with_options(
@@ -766,6 +780,9 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(ENTER);
     // Exit composer before pressing Ctrl+T so Ctrl+T opens Session Workbench rather than cycling delivery mode.
     escape(&mut tui);
+    // A quiet frame does not prove Escape was handled on a loaded host; an
+    // unread Escape would also merge with Ctrl+T into one chord.
+    gone(&mut tui, "enter send");
     tui.key(CTRL_T);
     tui.wait_text("2 PTY");
     tui.key(b"2");
@@ -773,22 +790,39 @@ fn live_pty_key_isolation_pin_and_zoom() {
 
     // Press `t` to focus live PTY native input.
     tui.key(b"t");
-    settle(&mut tui);
-    let (_, _, cursor_visible) = tui.display.cursor();
-    assert!(
-        cursor_visible,
-        "hardware cursor should be visible while native PTY is focused"
+    tui.wait_for(
+        "hardware cursor visible while native PTY is focused",
+        |display| display.cursor().2,
     );
     // The provider's one-shot PTY-READY banner can be scrolled out of the
     // pane by the long "start pty" turn prompt paste, so prove the live PTY
     // handle with a fresh paste echo instead (same pattern as modals.rs).
+    let events = root_dir.borrow().join("pty-events.log");
+    wait_for_prompt_read(&mut tui, &events, "start pty");
+    // The daemon presses Enter a moment after its paste. Keys typed before
+    // that Enter is read could share one read with it.
+    tui.wait_for("provider read the turn's submit", |_| {
+        std::fs::read_to_string(&events).is_ok_and(|log| log.lines().any(|line| line == "SUBMIT"))
+    });
     tui.paste("pty-live-marker");
     tui.wait_text("PASTE:pty-live-marker");
 
     // Every key (normal chars, Esc, Ctrl+C, F5, F6, Ctrl+P, Ctrl+X, bracketed paste)
     // must be forwarded exclusively to the CLI — never intercepted by TUI shortcuts.
-    tui.key(b"hello");
-    tui.wait_text("KEY:o");
+    // One key per provider read: a loaded host would otherwise batch them.
+    for key in ["h", "e", "l", "l", "o"] {
+        let line = format!("KEY:{key}");
+        let seen = std::fs::read_to_string(&events)
+            .unwrap()
+            .lines()
+            .filter(|logged| *logged == line)
+            .count();
+        tui.key(key.as_bytes());
+        tui.wait_for(&line, |_| {
+            std::fs::read_to_string(&events)
+                .is_ok_and(|log| log.lines().filter(|logged| *logged == line).count() > seen)
+        });
+    }
     tui.key(ESC);
     tui.wait_text("KEY:ESC");
     tui.key(CTRL_C);
@@ -853,9 +887,21 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(b"z");
     tui.wait_text("PASTE:pasted-pty-marker");
 
-    // Cleanly stop the interactive PTY provider before fixture teardown.
-    std::fs::write(root_dir.borrow().join("pty-exit"), "1").unwrap();
-    tui.wait_text("PTY-EXIT");
+    // Stop through the real PTY input path. The fixture writes its event log
+    // before writing the screen frame, so the log is a durable exit signal and
+    // no persistent sentinel makes a restored provider exit again.
+    tui.key(b"t");
+    settle(&mut tui);
+    tui.paste("PTY_EXIT");
+    let exit_log = root_dir.borrow().join("pty-events.log");
+    tui.wait_for("PTY exit recorded", |_| {
+        std::fs::read_to_string(&exit_log).is_ok_and(|log| log.contains("PTY-EXIT"))
+    });
+    // The cleared view keeps native-input mode, so Ctrl+] still owns the exit
+    // and must come before the frontend's own quit key.
+    tui.wait_text("native session has not started");
+    tui.key(CTRL_RBRACKET);
+    settle(&mut tui);
 
     quit(tui, &mut fixture);
 }
@@ -1278,29 +1324,84 @@ fn native_input_rejected_recovery_and_retry() {
     // The startup PTY-READY banner can be buried by the "start pty" turn
     // prompt paste, so sync on a fresh paste echo that proves the session's
     // PTY handle is live before killing it.
+    let exit_log = root_dir.borrow().join("pty-events.log");
+    wait_for_prompt_read(&mut tui, &exit_log, "start pty");
     tui.paste("recovery-probe");
     tui.wait_text("PASTE:recovery-probe");
 
-    // Terminate the provider process via sentinel so the daemon rejects incoming PTY input.
-    std::fs::write(root_dir.borrow().join("pty-exit"), "1").unwrap();
-    tui.wait_text("PTY-EXIT");
-    // Give daemon a brief moment to close the PTY session handle, then paste text while still focused.
-    tui.pump_for(Duration::from_millis(250));
-    tui.paste("recovered-pty-draft");
-
-    // Native input exits automatically, surfaces recovery notice, and recovers text into composer draft.
-    tui.wait_for("native input recovery or exit", |display| {
-        display.find("recovered-pty-draft").is_some()
-            || display
-                .find("Native input could not be confirmed")
-                .is_some()
-            || display.find("native session has not started").is_some()
+    // Exit through the actual PTY input path rather than relying on a frame
+    // which the worker may clear before it is rendered. There is deliberately
+    // no persistent exit sentinel for a restored provider to inherit.
+    tui.paste("PTY_EXIT");
+    tui.wait_for("PTY exit recorded", |_| {
+        std::fs::read_to_string(&exit_log).is_ok_and(|log| log.contains("PTY-EXIT"))
     });
+    // The worker clears the unusable attachment and exposes its empty,
+    // error-free waiting state.
+    tui.wait_text("native session has not started");
 
-    // Leave composer if opened and test manual `r` retry without panic or kill loop.
-    escape(&mut tui);
+    // Stale scrolling and text typed into the ended terminal change nothing on
+    // screen: no notice, no error and no composer taking over the terminal.
+    let silent = |tui: &Foreground, step: &str| {
+        for unexpected in [
+            "recovered-pty-draft",
+            "could not be confirmed",
+            "terminal is not ready",
+            "native terminal disconnected",
+            "unknown or detached",
+            "native session ended",
+        ] {
+            assert!(
+                tui.display.find(unexpected).is_none(),
+                "{step}: unexpected {unexpected:?}:\n{}",
+                tui.display.text()
+            );
+        }
+    };
+    let (px, py) = tui.wait_text("native session has not started");
+    tui.mouse(65, px, py, true);
+    tui.paste("recovered-pty-draft");
+    tui.pump_for(Duration::from_millis(500));
+    silent(&tui, "rejected input");
+    tui.wait_text("native session has not started");
+
+    // Ctrl+] leaves the terminal; the manual retry stays quiet as well.
+    tui.key(CTRL_RBRACKET);
+    settle(&mut tui);
     tui.key(b"r");
     settle(&mut tui);
+    silent(&tui, "manual retry");
+
+    // The next orchestrator turn starts a fresh CLI and the view attaches to
+    // it. The recovered text is never replayed into it.
+    let restarted = "restart pty";
+    tui.key(CTRL_K);
+    tui.key(restarted.as_bytes());
+    tui.key(ENTER);
+    escape(&mut tui);
+    wait_for_prompt_read(&mut tui, &exit_log, restarted);
+    tui.key(b"r");
+    settle(&mut tui);
+    tui.key(b"t");
+    settle(&mut tui);
+    tui.paste("reattached-probe");
+    tui.wait_text("PASTE:reattached-probe");
+    silent(&tui, "reattached");
+    tui.key(CTRL_RBRACKET);
+    settle(&mut tui);
+
+    // The orchestrator's explicit composer holds the text, unsent.
+    tui.key(SHIFT_DOWN);
+    settle(&mut tui);
+    tui.key(CTRL_K);
+    tui.wait_text("recovered-pty-draft");
+    let log = std::fs::read_to_string(&exit_log).unwrap();
+    assert!(
+        !log.contains("recovered-pty-draft"),
+        "recovered text must not be replayed:\n{log}"
+    );
+    assert_eq!(fixture.sent_count("recovered-pty-draft"), 0);
+    escape(&mut tui);
 
     quit(tui, &mut fixture);
 }

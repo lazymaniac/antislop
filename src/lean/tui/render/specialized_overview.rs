@@ -380,6 +380,37 @@ mod delivery_tests {
     }
 
     #[test]
+    fn cleared_native_snapshot_has_an_empty_error_free_placeholder() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut details = Details::new("orchestrator".into());
+        details
+            .native
+            .insert("orchestrator".into(), Default::default());
+        let area = Rect::new(0, 0, 60, 10);
+        let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
+        terminal
+            .draw(|frame| {
+                details.draw_workbench_terminal_for(
+                    frame,
+                    area,
+                    "orchestrator",
+                    &Theme::new(true, false),
+                );
+            })
+            .unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("native session has not started"), "{text}");
+        assert!(!text.contains("native terminal disconnected"), "{text}");
+        assert!(!text.contains("To "), "{text}");
+    }
+
+    #[test]
     fn the_composer_says_how_enter_delivers_the_message() {
         let mut composer = super::super::super::details::Composer::default();
         let hint = |composer: &super::super::super::details::Composer| {

@@ -1,5 +1,11 @@
 use super::*;
 
+const DISCONNECTED: &str = "native terminal disconnected; retry attachment";
+const UNKNOWN_HANDLE: &str = "unknown or detached terminal handle";
+const SEQUENCE_GAP: &str = "terminal input sequence has a gap";
+const SESSION_ENDED: &str = "native session ended";
+const DAEMON_DISCONNECTED: &str = "daemon disconnected";
+
 pub(super) struct WorkerStart {
     pub client: Client,
     pub conversation: String,
@@ -24,6 +30,13 @@ pub(super) struct Worker {
     sequence: u64,
     retry: bool,
     blocked: Option<String>,
+    next_open_at: Option<std::time::Instant>,
+    attempts: u32,
+    ended: bool,
+    /// True after an attachment was lost. A waiting restore error then means
+    /// that there is no session to restore, rather than the initial startup
+    /// wait for the first session identifier.
+    recovering: bool,
 }
 
 impl Worker {
@@ -41,6 +54,10 @@ impl Worker {
             sequence: 0,
             retry: false,
             blocked: None,
+            next_open_at: None,
+            attempts: 0,
+            ended: false,
+            recovering: false,
         }
     }
 
@@ -76,7 +93,13 @@ impl Worker {
     }
 
     fn open_if_needed(&mut self) {
-        if self.screen.is_some() || !self.should_open() {
+        if self.screen.is_some()
+            || self.ended
+            || self.stopped.load(Ordering::SeqCst)
+            || self
+                .next_open_at
+                .is_some_and(|at| std::time::Instant::now() < at)
+        {
             return;
         }
         let request = Request::Terminal(crate::lean::daemon::TerminalRequest::TerminalOpen {
@@ -86,48 +109,91 @@ impl Worker {
             rows: self.dimensions.1,
             retry: self.retry,
         });
-        let opened = self
-            .client
-            .call(&request)
-            .and_then(|value| serde_json::from_value(value).map_err(Into::into));
-        match opened {
-            Ok(screen) => self.screen = Some(screen),
-            Err(error) => self.set_error(error.to_string()),
+        match self.client.call(&request) {
+            Ok(value) => match serde_json::from_value::<Screen>(value) {
+                Ok(screen) => self.accept_opened(screen),
+                Err(error) => self.open_failed(crate::Error::Json(error)),
+            },
+            Err(error) => self.open_failed(error),
         }
     }
 
-    fn should_open(&self) -> bool {
-        self.output
-            .lock()
-            .expect("native view")
-            .error
-            .as_deref()
-            .is_none_or(|error| {
-                error.contains("native session has not started")
-                    || error.contains("has not reported this session's identifier")
-            })
+    fn accept_opened(&mut self, screen: Screen) {
+        if is_disconnected_screen(&screen) {
+            // terminal_open can legitimately return the same live child whose
+            // reader is gone. That is not a recovered attachment: abandon the
+            // handle and retain the pacing instead of publishing or using it.
+            self.detach_handle(screen.handle);
+            self.clear_output();
+            self.sequence = 0;
+            self.blocked = None;
+            self.retry = true;
+            self.recovering = true;
+            self.schedule_reopen();
+            return;
+        }
+        self.screen = Some(screen);
+        self.attempts = 0;
+        self.next_open_at = None;
+        self.recovering = false;
+        self.blocked = None;
+        self.clear_output_error();
+    }
+
+    fn open_failed(&mut self, error: crate::Error) {
+        let message = error.to_string();
+        if is_authoritative_open_error(&message)
+            || (self.recovering && is_waiting_open_error(&message))
+        {
+            // The session is genuinely gone or cannot be restored. Leave an
+            // empty, error-free view; App::sync_native_views can attach a new
+            // identity later without this worker starting a retry storm.
+            self.ended = true;
+            self.recovering = false;
+            self.sequence = 0;
+            self.blocked = None;
+            self.next_open_at = None;
+            self.clear_output();
+            return;
+        }
+        if is_transient_open_error(&error) || is_waiting_open_error(&message) {
+            self.clear_output();
+            self.schedule_reopen();
+            return;
+        }
+        // Preserve errors which are not attachment recovery conditions. As
+        // before, an explicit retry (or a new view identity) is required.
+        self.ended = true;
+        self.set_error(message);
+    }
+
+    fn schedule_reopen(&mut self) {
+        self.attempts = self.attempts.saturating_add(1);
+        let shift = self.attempts.saturating_sub(1).min(4);
+        let delay = Duration::from_millis(200u64 << shift);
+        self.next_open_at = Some(std::time::Instant::now() + delay);
     }
 
     fn retry_session(&mut self) {
         if let Some(old) = self.screen.take() {
-            let _ = self.client.call(&Request::Terminal(
-                crate::lean::daemon::TerminalRequest::TerminalDetach {
-                    conversation: self.conversation.clone(),
-                    role: self.role.clone(),
-                    handle: old.handle,
-                },
-            ));
+            self.detach_handle(old.handle);
         }
-        *self.output.lock().expect("native view") = Snapshot::default();
+        self.clear_output();
         self.sequence = 0;
         self.blocked = None;
         self.retry = true;
+        self.ended = false;
+        self.recovering = false;
+        self.attempts = 0;
+        self.next_open_at = None;
     }
 
     fn apply_command(&mut self, command: Command) {
         if let Command::Resize(columns, rows) = command {
             self.dimensions = (columns, rows);
-            self.send_command(Command::Resize(columns, rows));
+            if self.screen.is_some() {
+                self.send_command(Command::Resize(columns, rows));
+            }
             return;
         }
         if self.reject_blocked(&command) {
@@ -149,6 +215,9 @@ impl Worker {
 
     fn reject_not_ready(&self, command: Command) {
         if let Command::Input(input) = command {
+            if self.recovering && matches!(input, Input::Scroll { .. } | Input::Mouse { .. }) {
+                return;
+            }
             self.reject_input(input, "native terminal is not ready".into());
         }
     }
@@ -172,7 +241,34 @@ impl Worker {
         } else {
             self.client.call(&request)
         };
-        self.record_result(result, rejected_input);
+        match result {
+            Ok(_) => {
+                if is_input {
+                    self.sequence += 1;
+                }
+                self.blocked = None;
+                self.clear_output_error();
+            }
+            Err(error) if is_recovery_error(&error) => {
+                if let Some(input) = &rejected_input
+                    && matches!(input, Input::Key { .. } | Input::Paste { .. })
+                {
+                    // call_input has already retried this exact handle and
+                    // sequence. Report the unconfirmed text once, but never
+                    // send it to the replacement handle.
+                    self.reject_input(input.clone(), error.to_string());
+                }
+                self.handle_dead();
+            }
+            Err(error) => {
+                let message = error.to_string();
+                if let Some(input) = rejected_input {
+                    self.blocked = Some(message.clone());
+                    self.reject_input(input, message.clone());
+                }
+                self.set_error(message);
+            }
+        }
     }
 
     fn request(&self, command: Command, screen: &Screen) -> Request {
@@ -199,28 +295,6 @@ impl Worker {
         }
     }
 
-    fn record_result(&mut self, result: Result<Value>, rejected_input: Option<Input>) {
-        let is_input = rejected_input.is_some();
-        match result {
-            Ok(_) => {
-                if is_input {
-                    self.sequence += 1;
-                }
-                self.set_error(String::new());
-            }
-            Err(error) => {
-                let message = error.to_string();
-                if is_input {
-                    self.blocked = Some(message.clone());
-                }
-                if let Some(input) = rejected_input {
-                    self.reject_input(input, message.clone());
-                }
-                self.set_error(message);
-            }
-        }
-    }
-
     fn read_screen(&mut self) {
         let Some(screen) = &self.screen else {
             return;
@@ -233,32 +307,67 @@ impl Worker {
         });
         match self.client.call(&request) {
             Ok(value) if !value.is_null() => match serde_json::from_value::<Screen>(value) {
+                Ok(next) if is_disconnected_screen(&next) => self.handle_dead(),
                 Ok(next) => self.screen = Some(next),
-                Err(error) => self.set_error(error.to_string()),
+                Err(error) => {
+                    let error = crate::Error::Json(error);
+                    if is_recovery_error(&error) {
+                        self.handle_dead();
+                    } else {
+                        self.set_error(error.to_string());
+                    }
+                }
             },
+            Err(error) if is_recovery_error(&error) => self.handle_dead(),
             Err(error) => self.set_error(error.to_string()),
             _ => {}
         }
     }
 
     fn publish_screen(&self) {
-        self.output.lock().expect("native view").screen = self.screen.clone();
+        let mut output = self.output.lock().expect("native view");
+        output.screen = self.screen.clone();
     }
 
     fn detach(&self) {
         if let Some(screen) = &self.screen {
-            let _ = self.client.call(&Request::Terminal(
-                crate::lean::daemon::TerminalRequest::TerminalDetach {
-                    conversation: self.conversation.clone(),
-                    role: self.role.clone(),
-                    handle: screen.handle.clone(),
-                },
-            ));
+            self.detach_handle(screen.handle.clone());
         }
     }
 
+    fn detach_handle(&self, handle: String) {
+        let _ = self.client.call(&Request::Terminal(
+            crate::lean::daemon::TerminalRequest::TerminalDetach {
+                conversation: self.conversation.clone(),
+                role: self.role.clone(),
+                handle,
+            },
+        ));
+    }
+
+    fn handle_dead(&mut self) {
+        if let Some(old) = self.screen.take() {
+            self.detach_handle(old.handle);
+        }
+        self.clear_output();
+        self.sequence = 0;
+        self.blocked = None;
+        self.retry = true;
+        self.ended = false;
+        self.recovering = true;
+        self.schedule_reopen();
+    }
+
+    fn clear_output(&self) {
+        *self.output.lock().expect("native view") = Snapshot::default();
+    }
+
+    fn clear_output_error(&self) {
+        self.output.lock().expect("native view").error = None;
+    }
+
     fn set_error(&self, error: String) {
-        self.output.lock().expect("native view").error = (!error.is_empty()).then_some(error);
+        self.output.lock().expect("native view").error = Some(error);
     }
 
     fn reject_input(&self, input: Input, error: String) {
@@ -269,4 +378,77 @@ impl Worker {
             error,
         });
     }
+}
+
+fn is_disconnected_screen(screen: &Screen) -> bool {
+    screen
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains(DISCONNECTED))
+}
+
+fn is_recovery_error(error: &crate::Error) -> bool {
+    match error {
+        crate::Error::Io(_) | crate::Error::Json(_) => true,
+        crate::Error::Invalid(message) => [
+            UNKNOWN_HANDLE,
+            SEQUENCE_GAP,
+            SESSION_ENDED,
+            DISCONNECTED,
+            DAEMON_DISCONNECTED,
+            "terminal input not accepted:",
+        ]
+        .iter()
+        .any(|marker| message.contains(marker)),
+        crate::Error::Sql(_) => false,
+    }
+}
+
+fn is_waiting_open_error(message: &str) -> bool {
+    message.contains("native session has not started")
+        || message.contains("has not reported this session's identifier")
+}
+
+fn is_transient_open_error(error: &crate::Error) -> bool {
+    match error {
+        crate::Error::Io(_) | crate::Error::Json(_) => true,
+        crate::Error::Invalid(message) => {
+            is_waiting_open_error(message)
+                || [
+                    DAEMON_DISCONNECTED,
+                    "worktree cleanup is in progress; retry native restore",
+                    "too many attached terminal views",
+                    "single-agent execution",
+                    "terminal has no screen",
+                ]
+                .iter()
+                .any(|marker| message.contains(marker))
+        }
+        crate::Error::Sql(_) => false,
+    }
+}
+
+fn is_authoritative_open_error(message: &str) -> bool {
+    if is_waiting_open_error(message) {
+        return false;
+    }
+    [
+        SESSION_ENDED,
+        "no session was recorded for that round",
+        "recorded no working directory to resume in",
+        "profile no longer exists",
+        "provider is not configured",
+        "provider changed",
+        "execution profile changed",
+        "start a fresh task turn before attaching",
+        "start a new turn before attaching",
+        "Pi session already has context",
+        "native session launch cancelled",
+        "invalid round in the session name",
+        "[process_exit]",
+        "[cancelled]",
+        "the agent session was stopped",
+    ]
+    .iter()
+    .any(|marker| message.contains(marker))
 }
