@@ -635,6 +635,50 @@ fn clicking_now_focuses_and_scrolls_to_active_agent() {
 }
 
 #[test]
+fn graph_chat_focus_shows_its_draft_and_a_paused_turn_is_not_working() {
+    let mut app = test_app();
+    app.view.tasks = vec![view::TaskRow {
+        id: "t1".into(),
+        status: "working".into(),
+        ..Default::default()
+    }];
+    app.selected = "worker:t1".into();
+    app.set_focus(Focus::Chat);
+    let shown = |app: &mut App, width, height| {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let cells = terminal.backend().buffer().content();
+        cells.iter().map(|cell| cell.symbol()).collect::<String>()
+    };
+    let empty = shown(&mut app, 120, 40);
+    assert!(empty.contains("Give direction"), "{empty}");
+    assert!(empty.contains("Worker · working"), "{empty}");
+
+    app.input = InputBuffer::with_text("zażółć 👩‍💻");
+    for (width, height) in [(120, 40), (40, 12), (12, 5)] {
+        let drafted = shown(&mut app, width, height);
+        assert!(drafted.contains("zażó"), "{width}x{height}: {drafted}");
+        assert!(!drafted.contains("Give direction"), "{drafted}");
+    }
+    // Moving to the graph keeps the draft for later and hides the editor.
+    app.set_focus(Focus::Graph);
+    let away = shown(&mut app, 120, 40);
+    assert!(away.contains("Give direction"), "{away}");
+    assert_eq!(app.input.text, "zażółć 👩‍💻");
+
+    app.view.paused = true;
+    let paused = shown(&mut app, 120, 40);
+    assert!(paused.contains("Worker · paused"), "{paused}");
+    assert!(!paused.contains("Worker · working"), "{paused}");
+
+    app.view.paused = false;
+    app.view.tasks[0].status = "needs_user".into();
+    let blocked = shown(&mut app, 120, 40);
+    assert!(blocked.contains("! Worker · needs decision"), "{blocked}");
+    assert!(!blocked.contains("Worker · failed"), "{blocked}");
+}
+
+#[test]
 fn now_click_mapping_contains_only_the_rows_shown_in_the_bar() {
     let mut app = test_app();
     app.view.tasks = (0..12)

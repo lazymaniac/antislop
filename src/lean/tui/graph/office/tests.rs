@@ -880,6 +880,39 @@ fn a_selected_desk_covers_no_line_beside_or_below_it() {
     }
 }
 
+#[test]
+fn a_bubble_the_scroll_cuts_is_not_said_at_all() {
+    let view = team();
+    let viewport = (118, 44);
+    let graph = graph(&view, viewport);
+    let node = graph.node("worker:office").unwrap();
+    let top = node.y + 1;
+    let said = |tick: u64, origin: u16, height: u16, row: u16| {
+        let mut canvas = Canvas::new_window(0, origin, viewport.0, height);
+        graph.render_with(
+            &view,
+            &mut canvas,
+            Relations::default(),
+            ORCHESTRATOR,
+            &office(),
+            tick,
+        );
+        (node.x + BUBBLE_X as u16..node.right()).any(|x| {
+            canvas
+                .cell(x, row)
+                .is_some_and(|cell| Canvas::glyph(cell).chars().any(char::is_alphabetic))
+        })
+    };
+    // A minute at which the developer needs a second line.
+    let tick = (0..200)
+        .map(|turn| turn * TICKS_PER_QUIP)
+        .find(|&tick| said(tick, 0, 44, top + 1))
+        .unwrap();
+    assert!(said(tick, top, 20, top), "whole at the top edge");
+    assert!(!said(tick, top + 1, 20, top + 1), "its first line cut off");
+    assert!(!said(tick, 0, top + 1, top), "its last line cut off");
+}
+
 /// A left click on the first screen cell of `node`, if it is on screen.
 fn click(app: &mut crate::lean::tui::App, node: &Node) -> bool {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};

@@ -14,6 +14,8 @@ pub(super) struct Stage {
     /// Desks and people; they hide the lines.
     pub(super) front: Pixmap,
     origin: (i32, i32),
+    /// The cells of the room that are on screen.
+    view: Rect,
     words: Vec<(i32, i32, String, Style)>,
     bubbles: Vec<Block>,
 }
@@ -27,6 +29,12 @@ impl Stage {
             origin: (
                 i32::from(canvas.origin_x) * CELL_W as i32,
                 i32::from(canvas.origin_y) * CELL_H as i32,
+            ),
+            view: Rect::new(
+                canvas.origin_x,
+                canvas.origin_y,
+                canvas.width,
+                canvas.height,
             ),
             words: Vec::new(),
             bubbles: Vec::new(),
@@ -52,7 +60,8 @@ impl Stage {
         self.words.push((x, y, text.into(), style));
     }
 
-    /// A comic bubble at a cell, its tail to the speaker on the left.
+    /// A comic bubble at a cell, its tail to the speaker on the left. It is
+    /// said whole or not at all: a line cut off reads as nonsense.
     pub(super) fn bubble(
         &mut self,
         (x, y): (i32, i32),
@@ -61,6 +70,13 @@ impl Stage {
         prominent: bool,
     ) {
         let widest = lines.iter().map(|line| line.width()).max().unwrap_or(0);
+        let (Ok(bx), Ok(by)) = (u16::try_from(x), u16::try_from(y)) else {
+            return;
+        };
+        let said = Rect::new(bx, by, widest as u16 + 2, lines.len() as u16);
+        if self.view.intersection(said) != said {
+            return;
+        }
         let (width, height) = ((widest as i32 + 2) * 2, lines.len() as i32 * 4);
         let (left, top) = (x * 2, y * 4);
         self.bubbles.extend([

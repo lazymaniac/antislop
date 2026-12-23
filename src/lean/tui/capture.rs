@@ -3473,11 +3473,8 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
             if fixture.id == "office-focus" {
                 assert_eq!(each("focus"), ["Chat", "Graph", "Chat"]);
                 assert_eq!(each("draft"), [OFFICE_DRAFT; 3]);
-                // At the 12-column minimum the baseline paints both focuses
-                // alike; only from 80 columns does the footer name the send key.
-                assert_eq!(
-                    sequence[0]["cells"] != sequence[1]["cells"],
-                    width >= 40,
+                assert_ne!(
+                    sequence[0]["cells"], sequence[1]["cells"],
                     "focus paint at {width}x{height}"
                 );
                 assert_eq!(sequence[0]["cells"], sequence[2]["cells"]);

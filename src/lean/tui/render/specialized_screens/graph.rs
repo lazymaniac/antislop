@@ -407,7 +407,18 @@ impl App {
                 .and_then(|id| self.view.tasks.iter().find(|task| task.id == id))
         });
         for stage in &unit.stages {
-            let state = graph::health(&self.view, &stage.id.0);
+            let health = graph::health(&self.view, &stage.id.0);
+            let needs_decision = health == graph::Health::Problem
+                && (task.is_some_and(|t| t.status == "needs_user")
+                    || self.view.approvals.iter().any(|a| a.role == stage.id.0));
+            let (glyph, state) = if self.view.paused && health == graph::Health::Working {
+                (theme.glyphs().paused.into(), "paused")
+            } else if needs_decision {
+                ("!".into(), "needs decision")
+            } else {
+                let glyph = graph::stage_glyph(&self.view, &stage.id.0, theme);
+                (glyph, health.name())
+            };
             let style = if stage.id.0 == selected {
                 theme.selected()
             } else {
@@ -415,13 +426,7 @@ impl App {
             };
             hits.push((lines.len(), InspectorAction::Stage(stage.id.0.clone())));
             lines.push(Line::styled(
-                format!(
-                    "{} {} {} {}",
-                    graph::stage_glyph(&self.view, &stage.id.0, theme),
-                    stage.label,
-                    theme.glyphs().dot,
-                    state.name(),
-                ),
+                format!("{glyph} {} {} {state}", stage.label, theme.glyphs().dot),
                 style,
             ));
         }
