@@ -17,6 +17,9 @@ impl App {
         if conversation == self.active_conversation_key() && generation == self.generation {
             self.observer = observer;
             self.apply_active_event_batch(&events, idle);
+            self.sync_stop_reasons();
+            self.mark_attention_replay_observed(&conversation, generation);
+            self.try_complete_attention_landing();
         }
     }
 
@@ -77,7 +80,7 @@ impl App {
         let latest_prompt = self.newest_prompt_arrival();
         if latest_prompt > previous_prompt {
             self.prompt_focus = decision_queue::PromptFocus::Focused;
-        } else if latest_prompt.is_none() {
+        } else if latest_prompt.is_none() && !self.explicit_selected_decision_live() {
             self.prompt_focus = decision_queue::PromptFocus::Idle;
         }
         self.sync_interview();

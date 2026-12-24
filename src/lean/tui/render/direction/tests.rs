@@ -132,6 +132,7 @@ fn the_queue_head_paints_at_the_minimum_terminal_in_every_mode() {
 fn the_head_line_is_bounded_grapheme_safe_and_mode_correct() {
     let option = "Run 👩‍💻 café\u{202E}now\u{1b}[31mpainted";
     let head = Head {
+        position: 1,
         waiting: 2,
         raised: 0,
         option: vec![Text::verbatim(option)],
@@ -188,6 +189,7 @@ fn the_head_line_is_bounded_grapheme_safe_and_mode_correct() {
 #[test]
 fn a_long_summary_is_sanitized_only_as_far_as_the_row_shows() {
     let head = Head {
+        position: 1,
         waiting: 1,
         raised: 0,
         option: vec![Text::verbatim(format!("{}👩‍👩‍👧‍👦z", "x".repeat(10_000)))],

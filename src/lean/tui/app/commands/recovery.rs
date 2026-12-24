@@ -37,6 +37,73 @@ impl App {
         }
     }
 
+    /// Opens the recovery surface for an exact revalidated session/role stop
+    /// target with its actual raw stop reason, without falling back to any
+    /// unrelated task or invoking a recovery action.
+    pub(in crate::lean::tui) fn open_named_session_stop(
+        &mut self,
+        role: &str,
+        plan: Option<&str>,
+        status: &str,
+        raw_reason: Option<&str>,
+    ) -> bool {
+        let role = self.view.agent_key(role);
+        let running = self
+            .view
+            .agents
+            .get(&role)
+            .is_some_and(|agent| agent.running);
+        if running {
+            return false;
+        }
+        match role.as_str() {
+            view::AUDITOR => {
+                if let (Some(expected), Some(active)) = (plan, self.view.plan.as_deref())
+                    && expected != active
+                {
+                    return false;
+                }
+                let Some(plan_id) = self.view.plan.as_deref().or(plan) else {
+                    return false;
+                };
+                let reason = raw_reason
+                    .filter(|text| !text.trim().is_empty())
+                    .or(self.view.audit_error.as_deref())
+                    .unwrap_or("final audit stopped");
+                let surface = unblock::Unblock::auditor_stop(plan_id, status, reason);
+                self.suspend_overlays_for_landing();
+                self.unblock = Some(surface);
+                true
+            }
+            ORCHESTRATOR | crate::lean::PLANNER | crate::lean::COMMENT_ORCHESTRATOR => {
+                let reason = raw_reason
+                    .filter(|text| !text.trim().is_empty())
+                    .or_else(|| {
+                        self.view
+                            .agents
+                            .get(&role)
+                            .map(|agent| agent.activity.as_str())
+                            .filter(|text| !text.trim().is_empty())
+                    })
+                    .unwrap_or("session stopped");
+                let surface = unblock::Unblock::orchestrator_stop(&role, status, reason);
+                self.suspend_overlays_for_landing();
+                self.unblock = Some(surface);
+                true
+            }
+            view::PLAN_REVIEWER => {
+                if let (Some(expected), Some(active)) = (plan, self.view.plan.as_deref())
+                    && expected != active
+                {
+                    return false;
+                }
+                self.open_landed_summary(role, raw_reason);
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn targets_orchestrator(&self, named: &Option<String>) -> bool {
         matches!(
             named.as_deref(),

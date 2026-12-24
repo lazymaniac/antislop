@@ -4177,3 +4177,165 @@ fn attention_items_carry_the_docks_identity_and_arrival() {
         );
     }
 }
+
+#[test]
+fn selecting_non_head_decision_renders_and_acts_only_on_it_then_restores_oldest() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+    let (mut app, updates) = replay_app();
+    // Queue three outstanding decisions in arrival order:
+    // 1. approval:first (seq 3)
+    // 2. question (seq 5)
+    // 3. approval:second (seq 7)
+    // 4. completion (seq 9)
+    // Plus an informational orchestrator-held approval (seq 4) that stays out of the queue.
+    apply_page(
+        &mut app,
+        vec![
+            approval_requested(3, "first", "user", "First approval summary"),
+            approval_requested(4, "orch-held", "orchestrator", "Orchestrator held summary"),
+            question_requested(5),
+            approval_requested(7, "second", "user", "Second approval summary"),
+            session_completed(9),
+        ],
+    );
+    assert_eq!(app.decision_queue().len(), 4);
+    assert_eq!(app.decisions_waiting(), 5);
+    assert_eq!(
+        app.selected_decision().map(|d| d.id),
+        Some(QueueId::Approval("first".into()))
+    );
+
+    // Jump directly to the later approval ("second", position 3 of 4).
+    assert!(app.select_decision(QueueId::Approval("second".into())));
+    let rendered = frame_text(&mut app);
+    assert!(
+        rendered.contains("Second approval summary"),
+        "dock must render selected non-head approval:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("3 of 4"),
+        "dock head line must show selected position 3 of 4:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains("First approval summary"),
+        "dock must not render the non-selected head:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains("Orchestrator held summary"),
+        "orchestrator-held approval must remain informational:\n{rendered}"
+    );
+
+    // Mouse highlight & click on the second option ("Deny") must address only "second".
+    let highlight_rect = app
+        .direction_choices
+        .iter()
+        .find_map(|(rect, action)| {
+            matches!(
+                action,
+                crate::lean::tui::render::direction::Action::Highlight(1)
+            )
+            .then_some(*rect)
+        })
+        .expect("second option highlight rect");
+    app.mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: highlight_rect.x,
+        row: highlight_rect.y,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert_eq!(raised(&app, &QueueId::Approval("second".into())), 1);
+    assert_eq!(raised(&app, &QueueId::Approval("first".into())), 0);
+
+    // Keyboard Enter confirms only "second" with "deny".
+    assert!(app.key(key(KeyCode::Enter)));
+    let reply = dispatched(&updates);
+    match reply {
+        Update::ApprovalResult { request, .. } => assert_eq!(request, "second"),
+        _other => panic!("expected ApprovalResult for second, got unexpected update"),
+    }
+    assert_eq!(
+        app.submission(&QueueId::Approval("first".into())),
+        Submit::Idle
+    );
+    assert_ne!(
+        app.submission(&QueueId::Approval("second".into())),
+        Submit::Idle
+    );
+
+    // Resolving "second" restores the oldest remaining item ("first").
+    apply_page(
+        &mut app,
+        vec![event(10, "approval_resolved", json!({"request": "second"}))],
+    );
+    assert_eq!(
+        app.selected_decision().map(|d| d.id),
+        Some(QueueId::Approval("first".into()))
+    );
+    let rendered = frame_text(&mut app);
+    assert!(rendered.contains("First approval summary"));
+    assert!(rendered.contains("1 of 3"));
+
+    // Jump directly to the non-head completion (position 3 of 3) and verify keyboard/mouse target it.
+    assert!(app.select_decision(QueueId::Completion(9)));
+    assert!(app.completion_heads_the_queue());
+    let rendered = frame_text(&mut app);
+    assert!(rendered.contains("Queue ordering landed"));
+    assert!(rendered.contains("3 of 3"));
+
+    // Jump directly to the non-head question (position 2 of 3) and verify interview form is shown.
+    assert!(app.select_decision(QueueId::Question(5)));
+    assert!(!app.completion_heads_the_queue());
+    assert!(app.interview_visible());
+    let rendered = frame_text(&mut app);
+    assert!(rendered.contains("Which scope should the team take?"));
+
+    // Answering/resolving the question restores oldest remaining ("first").
+    apply_page(
+        &mut app,
+        vec![event(
+            11,
+            "message",
+            json!({"author": "user", "text": "Interview answer (scope)\nQueue only"}),
+        )],
+    );
+    assert_eq!(
+        app.selected_decision().map(|d| d.id),
+        Some(QueueId::Approval("first".into()))
+    );
+}
+
+#[test]
+fn stale_or_unseen_decision_submission_is_guarded() {
+    let (mut app, updates) = replay_app();
+    apply_page(
+        &mut app,
+        vec![
+            approval_requested(3, "orch-only", "orchestrator", "Orch held"),
+            question_requested(5),
+        ],
+    );
+    // Cannot select or submit an orchestrator-held or nonexistent approval.
+    assert!(!app.select_decision(QueueId::Approval("orch-only".into())));
+    app.send_approval_decision("orch-only".into(), "allow");
+    assert_no_dispatch(&updates);
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("no longer waiting"))
+    );
+
+    // Question submission is guarded while history replay is pending.
+    app.history_bounds
+        .entry(app.active_conversation_key())
+        .or_default()
+        .store(20, Ordering::SeqCst);
+    assert!(app.history_replay_pending());
+    app.send_interview_answer("Interview answer (scope)\nQueue only".into());
+    assert_no_dispatch(&updates);
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("catch up"))
+    );
+}

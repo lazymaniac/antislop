@@ -213,6 +213,8 @@ impl App {
                     .retain(|(owner, _), _| owner != &conversation);
                 self.raised_options
                     .retain(|(owner, _), _| owner != &conversation);
+                self.selected_decisions.remove(&conversation);
+                self.forget_attention_jump(&conversation);
                 self.session_action_submissions.remove(&conversation);
                 self.session_action_acknowledgements.remove(&conversation);
                 self.send_operations

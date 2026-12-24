@@ -1,0 +1,1124 @@
+use super::*;
+use crate::lean::daemon::Client;
+use crate::lean::store::Task;
+use crate::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
+use crate::lean::tui::decision_queue::{PromptFocus, QueueId};
+use crate::lean::tui::workspace::ProjectConn;
+use crate::lean::{Config, Core};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Terminal, backend::TestBackend};
+use serde_json::{Value, json};
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::path::Path;
+use std::sync::{Arc, atomic::Ordering, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn frame_text(app: &mut App) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    crate::lean::tui::tests::terminal_text(&terminal)
+}
+
+fn attention_snapshot(watermark: u64, items: &[Value]) -> Value {
+    json!({"items": items, "watermark": watermark, "complete": true})
+}
+
+fn approval_item(conv: &str, project: &Path, request: &str, seq: u64) -> Value {
+    json!({
+        "conversation": conv,
+        "project": project.to_string_lossy(),
+        "label": conv,
+        "kind": "approval",
+        "identity": format!("approval:{request}"),
+        "arrival_seq": seq,
+        "created_ms": seq as i64,
+        "title": format!("Approve {request}"),
+        "status": "open",
+        "role": "worker:t1",
+    })
+}
+
+fn task_stop_item(
+    conv: &str,
+    project: &Path,
+    plan: &str,
+    task: &str,
+    seq: u64,
+    status: &str,
+    reason: &str,
+) -> Value {
+    // As the daemon does: the task goes by its database id, not its plan id.
+    let task = format!("uuid-{task}");
+    let identity = if seq == 0 {
+        format!("legacy-task:{plan}:{task}:1:0")
+    } else {
+        format!("task:{plan}:{task}:1:0:{seq}")
+    };
+    json!({
+        "conversation": conv,
+        "project": project.to_string_lossy(),
+        "label": conv,
+        "plan": plan,
+        "task": task,
+        "kind": "task_stop",
+        "subtype": status,
+        "identity": identity,
+        "arrival_seq": seq,
+        "created_ms": seq as i64,
+        "title": format!("Task {task}"),
+        "status": status,
+        "reason": reason,
+    })
+}
+
+fn session_stop_item(
+    conv: &str,
+    project: &Path,
+    role: &str,
+    plan: Option<&str>,
+    seq: u64,
+    status: &str,
+    reason: &str,
+) -> Value {
+    json!({
+        "conversation": conv,
+        "project": project.to_string_lossy(),
+        "label": conv,
+        "plan": plan,
+        "role": role,
+        "kind": "session_stop",
+        "subtype": status,
+        "identity": format!("session:{role}:turn-{seq}"),
+        "arrival_seq": seq,
+        "created_ms": seq as i64,
+        "title": format!("{role} {status}"),
+        "status": status,
+        "reason": reason,
+    })
+}
+
+fn approval_event(seq: u64, request: &str, summary: &str) -> Value {
+    json!({
+        "seq": seq,
+        "kind": "approval_requested",
+        "payload": {
+            "request": request,
+            "role": "worker:t1",
+            "provider": "codex",
+            "summary": summary,
+            "decider": "user",
+            "options": [
+                {"id": "allow", "label": "Allow", "decision": "allow_once"},
+                {"id": "deny", "label": "Deny", "decision": "deny"}
+            ]
+        }
+    })
+}
+
+fn plan_and_stopped_task_events(plan: &str, task: &str, status: &str, reason: &str) -> Vec<Value> {
+    vec![
+        json!({
+            "seq": 1,
+            "kind": "plan_proposed",
+            "plan_id": plan,
+            "payload": {
+                "plan": plan,
+                "document": "# Plan",
+                "tasks": [
+                    {"id": "t1", "title": "First task", "status": "working", "change_kind": "code"},
+                    {"id": task, "title": "Target stopped task", "status": "queued", "change_kind": "code"}
+                ]
+            }
+        }),
+        json!({
+            "seq": 2,
+            "kind": "task",
+            "plan_id": plan,
+            "payload": {
+                "id": task,
+                "task": format!("uuid-{task}"),
+                "status": status,
+                "round": 1,
+                "reason": reason,
+                "stop_entry": true
+            }
+        }),
+    ]
+}
+
+fn poll_attention(app: &mut App, scope: &attention::DaemonScope, items: &[Value], watermark: u64) {
+    let project = app
+        .projects
+        .iter()
+        .find(|p| daemon_key(p.client.state_dir()) == scope.daemon)
+        .map(|p| p.path.clone())
+        .unwrap_or_else(|| PathBuf::from("/project/a"));
+    let (generation, serial) = scope.poll_turn(&project).unwrap();
+    app.apply_update(Update::Attention {
+        daemon: scope.daemon.clone(),
+        generation,
+        serial,
+        reply: Ok(attention_snapshot(watermark, items)),
+    });
+}
+
+fn deliver_events(app: &mut App, events: Vec<Value>, bound: Option<u64>) {
+    let active = app.active_conversation_key();
+    if let Some(bound) = bound {
+        app.history_bounds
+            .entry(active.clone())
+            .or_default()
+            .store(bound, Ordering::SeqCst);
+    }
+    app.apply_update(Update::Events {
+        conversation: active,
+        generation: app.generation,
+        events,
+        idle: false,
+        observer: false,
+    });
+}
+
+#[test]
+fn attention_jump_same_conversation_lands_on_decision_task_stop_and_session_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().canonicalize().unwrap();
+    let mut app = App::test_app();
+    let scope = app.attention.register(app.client.state_dir(), &proj);
+    app.projects = vec![ProjectConn::new(proj.clone(), app.client.clone())];
+    app.active_project = 0;
+    app.conversation = "conv-1".into();
+
+    // Seed events: two approvals (seq 3, seq 4), a stopped task (t2, seq 2), and no recovery invoked.
+    let mut evs = plan_and_stopped_task_events("p1", "t2", "failed", "raw task crash E_BOOM");
+    evs.push(approval_event(3, "req-old", "Older approval"));
+    evs.push(approval_event(4, "req-new", "Later approval"));
+    evs.push(json!({
+        "seq": 5,
+        "kind": "turn_finished",
+        "turn_id": "turn-5",
+        "payload": {"role": "orchestrator", "status": "failed", "error": "raw orchestrator failure 503"}
+    }));
+    deliver_events(&mut app, evs, Some(5));
+
+    let items = [
+        task_stop_item(
+            "conv-1",
+            &proj,
+            "p1",
+            "t2",
+            2,
+            "failed",
+            "raw task crash E_BOOM",
+        ),
+        approval_item("conv-1", &proj, "req-old", 3),
+        approval_item("conv-1", &proj, "req-new", 4),
+        session_stop_item(
+            "conv-1",
+            &proj,
+            "orchestrator",
+            Some("p1"),
+            5,
+            "failed",
+            "raw orchestrator failure 503",
+        ),
+    ];
+    poll_attention(&mut app, &scope, &items, 5);
+
+    // 1. Same-conversation jump to later approval selects exact non-head decision.
+    let later_key = AttentionKey {
+        conversation: app.active_conversation_key(),
+        occurrence: Occurrence::Approval("approval:req-new".into()),
+    };
+    app.jump_to_attention(&later_key).unwrap();
+    assert!(!app.has_pending_attention_landing());
+    assert_eq!(
+        app.selected_decision().map(|d| d.id),
+        Some(QueueId::Approval("req-new".into()))
+    );
+    assert_eq!(app.prompt_focus, PromptFocus::Focused);
+    assert!(frame_text(&mut app).contains("Later approval"));
+
+    // 2. Same-conversation jump to stopped task opens exact task workbench summary with raw reason.
+    let task_key = AttentionKey {
+        conversation: app.active_conversation_key(),
+        occurrence: Occurrence::Task("task:p1:uuid-t2:1:0:2".into()),
+    };
+    app.jump_to_attention(&task_key).unwrap();
+    assert_eq!(app.navigation.screen, Screen::Workbench);
+    assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Summary);
+    assert_eq!(
+        app.details.as_ref().map(|d| d.key.as_str()),
+        Some("worker:t2")
+    );
+    assert!(
+        app.unblock.is_none(),
+        "task stop must not open recovery modal or invoke action"
+    );
+    let text = frame_text(&mut app);
+    assert!(
+        text.contains("raw task crash E_BOOM"),
+        "raw task stop reason must be visible:\n{text}"
+    );
+
+    // 3. Same-conversation jump to session stop opens named recovery surface with raw reason.
+    let session_key = AttentionKey {
+        conversation: app.active_conversation_key(),
+        occurrence: Occurrence::Session("session:orchestrator:turn-5".into()),
+    };
+    app.jump_to_attention(&session_key).unwrap();
+    let unblock = app.unblock.as_ref().expect("named session stop surface");
+    assert_eq!(unblock.task, "orchestrator");
+    assert_eq!(unblock.reason, "raw orchestrator failure 503");
+    assert!(frame_text(&mut app).contains("raw orchestrator failure 503"));
+}
+
+#[test]
+fn attention_jump_session_stop_presents_raw_reason_even_when_no_tasks_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().canonicalize().unwrap();
+    let mut app = App::test_app();
+    let scope = app.attention.register(app.client.state_dir(), &proj);
+    app.projects = vec![ProjectConn::new(proj.clone(), app.client.clone())];
+    app.active_project = 0;
+    app.conversation = "conv-empty".into();
+
+    // No plan, no tasks at all — only a session stop turn_finished.
+    deliver_events(
+        &mut app,
+        vec![json!({
+            "seq": 3,
+            "kind": "turn_finished",
+            "turn_id": "turn-3",
+            "payload": {"role": "planner", "status": "failed", "error": "planner raw timeout 42s"}
+        })],
+        Some(3),
+    );
+    let items = [session_stop_item(
+        "conv-empty",
+        &proj,
+        "planner",
+        None,
+        3,
+        "failed",
+        "planner raw timeout 42s",
+    )];
+    poll_attention(&mut app, &scope, &items, 3);
+
+    let key = AttentionKey {
+        conversation: app.active_conversation_key(),
+        occurrence: Occurrence::Session("session:planner:turn-3".into()),
+    };
+    app.jump_to_attention(&key).unwrap();
+    assert!(app.view.tasks.is_empty());
+    let unblock = app.unblock.as_ref().expect("named session stop surface");
+    assert_eq!(unblock.title, "Planner");
+    assert_eq!(unblock.reason, "planner raw timeout 42s");
+    assert!(frame_text(&mut app).contains("planner raw timeout 42s"));
+}
+
+#[test]
+fn attention_jump_delayed_paged_replay_waits_and_stale_or_resolved_cancels_with_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().canonicalize().unwrap();
+    let mut app = App::test_app();
+    let scope = app.attention.register(app.client.state_dir(), &proj);
+    app.projects = vec![ProjectConn::new(proj.clone(), app.client.clone())];
+    app.active_project = 0;
+    app.conversation = "conv-a".into();
+
+    // Destination conv-b has target approval at seq 8 (after first replay page!).
+    let items = [
+        approval_item("conv-b", &proj, "req-early", 2),
+        approval_item("conv-b", &proj, "req-target", 8),
+    ];
+    poll_attention(&mut app, &scope, &items, 10);
+
+    let target_key = AttentionKey {
+        conversation: ConversationKey::new(app.client.state_dir(), "conv-b"),
+        occurrence: Occurrence::Approval("approval:req-target".into()),
+    };
+    app.jump_to_attention(&target_key).unwrap();
+    assert_eq!(app.conversation, "conv-b");
+    assert!(app.has_pending_attention_landing());
+
+    // First replay page arrives (seq 1..=5, bound=10): must NOT land yet.
+    deliver_events(
+        &mut app,
+        vec![approval_event(2, "req-early", "Early approval")],
+        Some(10),
+    );
+    assert!(app.has_pending_attention_landing());
+    assert_eq!(
+        app.selected_decision().map(|d| d.id),
+        Some(QueueId::Approval("req-early".into()))
+    );
+
+    // Second replay page reaches seq 8, but history_replay_pending is still true (bound=10).
+    deliver_events(
+        &mut app,
+        vec![approval_event(8, "req-target", "Target approval")],
+        Some(10),
+    );
+    assert!(
+        app.has_pending_attention_landing(),
+        "must wait for history_replay_pending to clear"
+    );
+
+    // Final replay page reaches bound 10: now lands on exact target!
+    deliver_events(
+        &mut app,
+        vec![json!({"seq": 10, "kind": "notice", "payload": {"text": "caught up"}})],
+        Some(10),
+    );
+    assert!(!app.has_pending_attention_landing());
+    assert_eq!(
+        app.selected_decision().map(|d| d.id),
+        Some(QueueId::Approval("req-target".into()))
+    );
+
+    // Now test a jump whose target is resolved before replay finishes -> cancels with notice!
+    app.open("conv-a".into());
+    let items_c = [approval_item("conv-c", &proj, "req-gone", 4)];
+    poll_attention(&mut app, &scope, &items_c, 10);
+    let gone_key = AttentionKey {
+        conversation: ConversationKey::new(app.client.state_dir(), "conv-c"),
+        occurrence: Occurrence::Approval("approval:req-gone".into()),
+    };
+    app.jump_to_attention(&gone_key).unwrap();
+    assert!(app.has_pending_attention_landing());
+    deliver_events(
+        &mut app,
+        vec![
+            approval_event(4, "req-gone", "Will resolve"),
+            json!({"seq": 11, "kind": "approval_resolved", "payload": {"request": "req-gone"}}),
+        ],
+        Some(11),
+    );
+    assert!(!app.has_pending_attention_landing());
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("resolved") || n.contains("no longer present")),
+        "expected stale/resolved notice, got: {:?}",
+        app.notice
+    );
+}
+
+#[test]
+fn attention_jump_legacy_eventless_record_waits_for_replay_completion_without_synthetic_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().canonicalize().unwrap();
+    let mut app = App::test_app();
+    let scope = app.attention.register(app.client.state_dir(), &proj);
+    app.projects = vec![ProjectConn::new(proj.clone(), app.client.clone())];
+    app.active_project = 0;
+    app.conversation = "conv-a".into();
+
+    let items = [task_stop_item(
+        "conv-legacy",
+        &proj,
+        "p-legacy",
+        "t-legacy",
+        0,
+        "needs_user",
+        "legacy stop reason",
+    )];
+    poll_attention(&mut app, &scope, &items, 2);
+    let key = AttentionKey {
+        conversation: ConversationKey::new(app.client.state_dir(), "conv-legacy"),
+        occurrence: Occurrence::Task("legacy-task:p-legacy:uuid-t-legacy:1:0".into()),
+    };
+    app.jump_to_attention(&key).unwrap();
+    assert!(
+        app.has_pending_attention_landing(),
+        "legacy eventless record must wait for replay observation"
+    );
+
+    // Replay completes with the plan/task state (no synthetic event required).
+    deliver_events(
+        &mut app,
+        plan_and_stopped_task_events("p-legacy", "t-legacy", "needs_user", "legacy stop reason"),
+        Some(2),
+    );
+    assert!(!app.has_pending_attention_landing());
+    assert_eq!(app.navigation.screen, Screen::Workbench);
+    assert_eq!(
+        app.details.as_ref().map(|d| d.key.as_str()),
+        Some("worker:t-legacy")
+    );
+    assert!(frame_text(&mut app).contains("legacy stop reason"));
+}
+
+#[test]
+fn attention_jump_preserves_draft_search_overlays_native_input_and_cancels_on_manual_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().canonicalize().unwrap();
+    let mut app = App::test_app();
+    let scope = app.attention.register(app.client.state_dir(), &proj);
+    app.projects = vec![ProjectConn::new(proj.clone(), app.client.clone())];
+    app.active_project = 0;
+    app.conversation = "conv-origin".into();
+
+    // Set up origin draft, details with search query, graph filter overlay, and help overlay.
+    app.input = InputBuffer::with_text("origin draft 👩‍💻");
+    app.open_details("worker:t1".into());
+    app.details.as_mut().unwrap().query = "origin search".into();
+    app.details.as_mut().unwrap().scroll = 9;
+    app.graph_filters = Some(Default::default());
+    app.help = Some(Help::Graph);
+
+    let items = [
+        approval_item("conv-origin", &proj, "req-same", 3),
+        approval_item("conv-other", &proj, "req-other", 6),
+    ];
+    poll_attention(&mut app, &scope, &items, 6);
+    deliver_events(
+        &mut app,
+        vec![approval_event(3, "req-same", "Same conv approval")],
+        Some(3),
+    );
+
+    // Same-conversation jump suspends overlays, preserves draft, and return restores everything.
+    let same_key = AttentionKey {
+        conversation: app.active_conversation_key(),
+        occurrence: Occurrence::Approval("approval:req-same".into()),
+    };
+    app.jump_to_attention(&same_key).unwrap();
+    assert!(app.help.is_none());
+    assert!(app.graph_filters.is_none());
+    assert_eq!(app.input.text, "origin draft 👩‍💻");
+    assert!(app.can_return_from_attention_jump());
+
+    assert!(app.return_from_attention_jump());
+    assert_eq!(app.input.text, "origin draft 👩‍💻");
+    assert_eq!(app.help, Some(Help::Graph));
+    assert!(app.graph_filters.is_some());
+    assert_eq!(
+        app.details.as_ref().map(|d| (d.query.as_str(), d.scroll)),
+        Some(("origin search", 9))
+    );
+
+    // Native terminal input blocks jump initiation and is untouched by background arrivals.
+    app.help = None;
+    app.graph_filters = None;
+    app.navigation.screen = Screen::Workbench;
+    app.prompt_focus = PromptFocus::Dismissed;
+    app.navigation.target = WorkbenchTarget::Agent("worker:t1".into());
+    app.navigation.update_presentation(|p| {
+        p.tab = WorkbenchTab::Pty;
+        p.native_input = true;
+    });
+    assert!(app.native_focused());
+    let other_key = AttentionKey {
+        conversation: ConversationKey::new(app.client.state_dir(), "conv-other"),
+        occurrence: Occurrence::Approval("approval:req-other".into()),
+    };
+    assert!(
+        app.jump_to_attention(&other_key).is_err(),
+        "must never initiate jump from native input"
+    );
+    assert_eq!(app.conversation, "conv-origin");
+    assert!(app.native_focused());
+
+    // Leave native input, start a cross-conversation jump, then supersede it with a manual switch.
+    app.navigation
+        .update_presentation(|p| p.native_input = false);
+    assert!(!app.native_focused());
+    app.jump_to_attention(&other_key).unwrap();
+    assert_eq!(app.conversation, "conv-other");
+    assert!(app.has_pending_attention_landing());
+
+    // Newer manual switch cancels the pending landing so late events cannot land.
+    app.open("conv-manual".into());
+    assert!(!app.has_pending_attention_landing());
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("cancelled"))
+    );
+    deliver_events(
+        &mut app,
+        vec![approval_event(6, "req-other", "Other approval")],
+        Some(6),
+    );
+    assert_eq!(app.conversation, "conv-manual");
+    assert!(!app.has_pending_attention_landing());
+}
+
+#[test]
+fn attention_jump_same_id_cross_daemon_and_unregistered_linked_worktree() {
+    let temp = tempfile::tempdir().unwrap();
+    let state_a = tempfile::tempdir().unwrap();
+    let state_b = tempfile::tempdir().unwrap();
+    let proj_a = temp.path().join("proj-a");
+    let proj_b = temp.path().join("proj-b");
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+    let path_a = proj_a.canonicalize().unwrap();
+    let path_b = proj_b.canonicalize().unwrap();
+
+    let (seen_a_tx, seen_a_rx) = mpsc::channel::<Value>();
+    let listener_a = UnixListener::bind(crate::lean::daemon::socket(state_a.path())).unwrap();
+    thread::spawn(move || {
+        for stream in listener_a.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = if op == "events" {
+                    json!({"events": [], "idle": true})
+                } else {
+                    let _ = seen_a_tx.send(parsed);
+                    json!({"ok": true})
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let (seen_b_tx, seen_b_rx) = mpsc::channel::<Value>();
+    let listener_b = UnixListener::bind(crate::lean::daemon::socket(state_b.path())).unwrap();
+    thread::spawn(move || {
+        for stream in listener_b.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = if op == "events" {
+                    json!({"events": [], "idle": true})
+                } else {
+                    let _ = seen_b_tx.send(parsed);
+                    json!({"ok": true})
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let client_a = Client::at(state_a.path());
+    let client_b = Client::at(state_b.path());
+    let (mut app, updates) = App::test_app_with_client(client_a.clone());
+    let scope_a = app.attention.register(state_a.path(), &path_a);
+    let scope_b = app.attention.register(state_b.path(), &path_b);
+    app.projects = vec![
+        ProjectConn::new(path_a.clone(), client_a.clone()),
+        ProjectConn::new(path_b.clone(), client_b.clone()),
+    ];
+    app.active_project = 0;
+    app.project = app.projects[0].name.clone();
+    app.conversation = "shared-id".into();
+
+    let key_a = ConversationKey::new(state_a.path(), "shared-id");
+    let key_b = ConversationKey::new(state_b.path(), "shared-id");
+
+    // Set disjoint state on A: draft, search query, overlay, and decision.
+    app.input = InputBuffer::with_text("draft A 👩‍💻");
+    app.open_details("worker:t1".into());
+    app.details.as_mut().unwrap().query = "query A".into();
+    app.graph_filters = Some(Default::default());
+    deliver_events(
+        &mut app,
+        vec![approval_event(3, "req-a", "Approval on daemon A")],
+        Some(3),
+    );
+    poll_attention(
+        &mut app,
+        &scope_a,
+        &[approval_item("shared-id", &path_a, "req-a", 3)],
+        3,
+    );
+    poll_attention(
+        &mut app,
+        &scope_b,
+        &[
+            approval_item("shared-id", &path_b, "req-b1", 2),
+            approval_item("shared-id", &path_b, "req-b2", 9),
+        ],
+        9,
+    );
+
+    // Jump from A to B's later decision (req-b2 at seq 9).
+    let target_b = AttentionKey {
+        conversation: key_b.clone(),
+        occurrence: Occurrence::Approval("approval:req-b2".into()),
+    };
+    app.jump_to_attention(&target_b).unwrap();
+    assert_eq!(app.active_project, 1);
+    assert_eq!(app.active_conversation_key(), key_b);
+    assert!(app.has_pending_attention_landing());
+
+    // First page on B (seq 2, bound 9): still waiting for B's own replay bound.
+    deliver_events(
+        &mut app,
+        vec![approval_event(2, "req-b1", "First B approval")],
+        Some(9),
+    );
+    assert!(app.has_pending_attention_landing());
+
+    // Second page on B reaches seq 9: lands on req-b2 (2 of 2).
+    deliver_events(
+        &mut app,
+        vec![approval_event(9, "req-b2", "Later B approval")],
+        Some(9),
+    );
+    assert!(!app.has_pending_attention_landing());
+    assert_eq!(
+        app.selected_decision().map(|d| d.id),
+        Some(QueueId::Approval("req-b2".into()))
+    );
+    let rendered = frame_text(&mut app);
+    assert!(rendered.contains("Later B approval"));
+    assert!(rendered.contains("2 of 2"));
+
+    // Submit B's selected item via keyboard -> must go ONLY to B's client for req-b2.
+    assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    let rpc_b = seen_b_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("B client must receive approval answer");
+    assert_eq!(rpc_b["request"]["op"], "answer_approval");
+    assert_eq!(rpc_b["request"]["conversation"], "shared-id");
+    assert_eq!(rpc_b["request"]["request"], "req-b2");
+    assert!(
+        seen_a_rx.try_recv().is_err(),
+        "A client must never receive B's submission"
+    );
+
+    // Drain ApprovalResult update for B.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            let done = matches!(update, Update::ApprovalResult { .. });
+            app.apply_update(update);
+            if done {
+                break;
+            }
+        }
+    }
+
+    // Return to A and verify its original draft, query, overlay, and decision are still present.
+    assert!(app.return_from_attention_jump());
+    assert_eq!(app.active_project, 0);
+    assert_eq!(app.active_conversation_key(), key_a);
+    assert_eq!(app.input.text, "draft A 👩‍💻");
+    assert_eq!(
+        app.details.as_ref().map(|d| d.query.as_str()),
+        Some("query A")
+    );
+    assert!(app.graph_filters.is_some());
+    assert!(
+        app.attention_queue()
+            .get(&AttentionKey {
+                conversation: key_a,
+                occurrence: Occurrence::Approval("approval:req-a".into()),
+            })
+            .is_some()
+    );
+}
+
+/// One project whose conversations "conv-a" and "conv-b" each wait on an approval.
+fn two_conversations(proj: &Path) -> (App, AttentionKey, AttentionKey) {
+    let mut app = App::test_app();
+    let scope = app.attention.register(app.client.state_dir(), proj);
+    app.projects = vec![ProjectConn::new(proj.to_owned(), app.client.clone())];
+    app.active_project = 0;
+    app.conversation = "conv-a".into();
+    poll_attention(
+        &mut app,
+        &scope,
+        &[
+            approval_item("conv-a", proj, "req-a", 3),
+            approval_item("conv-b", proj, "req-b", 4),
+        ],
+        4,
+    );
+    deliver_events(
+        &mut app,
+        vec![approval_event(3, "req-a", "Approval A")],
+        Some(3),
+    );
+    let key = |conversation: &str, request: &str| AttentionKey {
+        conversation: ConversationKey::new(app.client.state_dir(), conversation),
+        occurrence: Occurrence::Approval(format!("approval:{request}")),
+    };
+    let (a, b) = (key("conv-a", "req-a"), key("conv-b", "req-b"));
+    (app, a, b)
+}
+
+#[test]
+fn attention_jump_return_keeps_newer_draft_and_delivery_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().canonicalize().unwrap();
+    let (mut app, same, _) = two_conversations(&proj);
+    app.input = InputBuffer::with_text("before");
+    app.sending = true;
+    app.pending_send = Some("in flight".into());
+    app.selected = "worker:t1".into();
+    app.graph_filters = Some(Default::default());
+
+    app.jump_to_attention(&same).unwrap();
+    assert!(app.graph_filters.is_none());
+    app.sending = false;
+    app.pending_send = None;
+    app.input = InputBuffer::with_text("typed after landing");
+    app.selected = "reviewer:t1".into();
+
+    assert!(app.return_from_attention_jump());
+    assert_eq!(app.input.text, "typed after landing");
+    assert!(!app.sending && app.pending_send.is_none());
+    assert_eq!(app.selected, "worker:t1");
+    assert!(app.graph_filters.is_some());
+}
+
+#[test]
+fn attention_jump_keeps_overlays_of_every_conversation_it_covers() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().canonicalize().unwrap();
+    let (mut app, same, other) = two_conversations(&proj);
+    let comment = |text: &str| Editor {
+        diff_anchor: None,
+        target: "plan".into(),
+        input: InputBuffer::with_text(text),
+    };
+    app.open("conv-b".into());
+    app.editor = Some(comment("unsent B"));
+    app.graph_filters = Some(Default::default());
+    app.open("conv-a".into());
+    deliver_events(
+        &mut app,
+        vec![approval_event(3, "req-a", "Approval A")],
+        Some(3),
+    );
+    app.editor = Some(comment("unsent A"));
+
+    // Two jumps without a return in between: neither draft may be dropped.
+    app.jump_to_attention(&same).unwrap();
+    assert!(app.editor.is_none());
+    app.jump_to_attention(&other).unwrap();
+    deliver_events(
+        &mut app,
+        vec![approval_event(4, "req-b", "Approval B")],
+        Some(4),
+    );
+    assert!(!app.has_pending_attention_landing());
+    assert!(app.editor.is_none() && app.graph_filters.is_none());
+
+    assert!(app.return_from_attention_jump());
+    assert_eq!(app.conversation, "conv-a");
+    assert_eq!(app.editor, Some(comment("unsent A")));
+    app.open("conv-b".into());
+    assert_eq!(app.editor, Some(comment("unsent B")));
+    assert!(app.graph_filters.is_some());
+}
+
+#[test]
+fn attention_jump_started_by_a_key_survives_that_key_but_not_the_next_navigation() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().canonicalize().unwrap();
+    let (mut app, _, other) = two_conversations(&proj);
+    let revision = app.navigation_revision;
+    app.jump_to_attention(&other).unwrap();
+    // `key` and `mouse` count a navigation only if the revision stood still.
+    assert_ne!(app.navigation_revision, revision);
+    assert!(app.has_pending_attention_landing());
+
+    app.set_focus(Focus::Chat);
+    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    assert!(
+        app.has_pending_attention_landing(),
+        "typing is no navigation"
+    );
+    app.help = None;
+    app.key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE));
+    assert!(app.help.is_some(), "F1 opens help");
+    assert!(!app.has_pending_attention_landing());
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|text| text.contains("cancelled"))
+    );
+}
+
+#[test]
+fn attention_jump_return_is_dropped_with_its_deleted_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().canonicalize().unwrap();
+    let (mut app, same, other) = two_conversations(&proj);
+    app.jump_to_attention(&other).unwrap();
+    app.apply_update(Update::ConversationDeleted {
+        conversation: same.conversation,
+        project: proj.to_string_lossy().into_owned(),
+        result: Ok(json!({})),
+    });
+    assert!(!app.can_return_from_attention_jump());
+    assert!(!app.return_from_attention_jump());
+    assert_eq!(app.conversation, "conv-b");
+}
+
+/// A real daemon core whose plan has task "a" working after a long goal.
+struct RealTask {
+    _dir: tempfile::TempDir,
+    core: Arc<Core>,
+    conversation: String,
+    task: Task,
+}
+
+impl RealTask {
+    fn working() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let conversation = core.store.create_conversation("/project/a").unwrap().id;
+        let spec = json!({"id": "a", "title": "Task a", "goal": "long goal\n".repeat(60),
+            "kind": "implementation", "change_kind": "code",
+            "acceptance_criteria": [{"id": "C1", "text": "verified"}],
+            "reviewer": {"summary": "Check"}});
+        let mut task = core
+            .store
+            .add_plan(&conversation, std::slice::from_ref(&spec))
+            .unwrap()
+            .remove(0);
+        core.store
+            .append_event(
+                &conversation,
+                None,
+                Some(&task.plan_id),
+                "plan_proposed",
+                &json!({"plan": task.plan_id, "document": "# Plan", "tasks": [spec]}),
+            )
+            .unwrap();
+        task.round = 1;
+        core.set_status(&conversation, &mut task, "working")
+            .unwrap();
+        Self {
+            _dir: dir,
+            core,
+            conversation,
+            task,
+        }
+    }
+
+    /// The app after jumping to the one stopped task from another
+    /// conversation, fed the daemon's own snapshot and events.
+    fn jump(&self) -> App {
+        let snapshot = serde_json::to_value(self.core.attention().unwrap()).unwrap();
+        let stops: Vec<_> = snapshot["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["kind"] == "task_stop")
+            .collect();
+        assert_eq!(stops.len(), 1, "{snapshot}");
+        assert_eq!(stops[0]["task"], self.task.id.as_str());
+        let project = PathBuf::from("/project/a");
+        let mut app = App::test_app();
+        app.conversation = "elsewhere".into();
+        let scope = app.attention.register(app.client.state_dir(), &project);
+        let (generation, serial) = scope.poll_turn(&project).unwrap();
+        app.apply_update(Update::Attention {
+            daemon: scope.daemon.clone(),
+            generation,
+            serial,
+            reply: Ok(snapshot.clone()),
+        });
+        app.jump_to_attention(&AttentionKey {
+            conversation: ConversationKey::new(app.client.state_dir(), &self.conversation),
+            occurrence: Occurrence::Task(stops[0]["identity"].as_str().unwrap().into()),
+        })
+        .unwrap();
+        assert!(app.has_pending_attention_landing());
+        let events = self
+            .core
+            .store
+            .events_since(&self.conversation, 0, 100)
+            .unwrap()
+            .into_iter()
+            .map(|event| serde_json::to_value(event).unwrap())
+            .collect();
+        deliver_events(&mut app, events, snapshot["watermark"].as_u64());
+        assert!(!app.has_pending_attention_landing());
+        app
+    }
+}
+
+fn assert_landed_on_worker_a(app: &App) {
+    assert_eq!(
+        app.details.as_ref().map(|details| details.key.as_str()),
+        Some("worker:a"),
+        "notice: {:?}",
+        app.notice
+    );
+    assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Summary);
+    assert!(app.unblock.is_none());
+}
+
+#[test]
+fn attention_jump_lands_on_a_real_stopped_task_with_its_whole_reason() {
+    let mut real = RealTask::working();
+    let reason = format!("{}TAIL_MARK", "error detail ".repeat(80));
+    let RealTask {
+        core,
+        conversation,
+        task,
+        ..
+    } = &mut real;
+    core.stop(conversation, task, "failed", Some(&reason))
+        .unwrap();
+
+    let mut app = real.jump();
+    assert_landed_on_worker_a(&app);
+    let row = app.view.tasks[0].reason.as_deref().unwrap();
+    assert!(!row.contains("TAIL_MARK"), "the event carries a cut line");
+    assert!(frame_text(&mut app).contains("TAIL_MARK"));
+}
+
+#[test]
+fn attention_jump_lands_on_a_real_task_interrupted_by_a_restart() {
+    let real = RealTask::working();
+    let store = &real.core.store;
+    store
+        .start_turn(
+            &real.conversation,
+            &format!("worker:{}", real.task.id),
+            "codex",
+            0,
+            Some(&real.task.plan_id),
+        )
+        .unwrap();
+    store.interrupt_running_turns().unwrap();
+    store.interrupt_unfinished_tasks().unwrap();
+    let reason = real.core.attention().unwrap().items[0]
+        .reason
+        .clone()
+        .expect("interruption reason");
+
+    let mut app = real.jump();
+    assert_landed_on_worker_a(&app);
+    assert_eq!(app.view.tasks[0].status, "working", "no event tells of it");
+    let text = frame_text(&mut app);
+    assert!(text.contains(&format!("Reason: {reason}")), "{text}");
+}
+
+#[test]
+fn attention_jump_shows_the_current_round_of_a_stop_viewed_at_an_older_one() {
+    let mut app = stopped_task_app("t2");
+    app.open_details("worker:t2".into());
+    let details = app.details.as_mut().unwrap();
+    details.available_rounds = vec![0, 1];
+    details.selected_round = Some(0);
+    let key = app.attention.records()[0].key.clone();
+    app.jump_to_attention(&key).unwrap();
+    assert_eq!(app.details.as_ref().unwrap().selected_round, None);
+    assert_eq!(app.navigation.presentation().round, None);
+    assert!(frame_text(&mut app).contains("raw crash"));
+}
+
+#[test]
+fn attention_jump_tells_an_unknown_task_from_a_resolved_one_and_reopens_the_picker() {
+    let mut app = stopped_task_app("other");
+    app.open_conversation_picker();
+    let picker = app.picker.is_some();
+    assert!(picker);
+    let key = app.attention.records()[0].key.clone();
+    app.jump_to_attention(&key).unwrap();
+
+    assert!(!app.has_pending_attention_landing());
+    assert!(app.details.is_none() && app.unblock.is_none());
+    let notice = app.notice.clone().unwrap();
+    assert!(notice.contains("still needs attention"), "{notice}");
+    assert!(notice.contains("raw crash"), "{notice}");
+    assert!(!notice.contains("resolved"), "{notice}");
+    assert!(app.picker.is_some(), "the cancelled jump closed the picker");
+}
+
+/// One conversation with task "t2" stopped, whose queue names `queued`.
+fn stopped_task_app(queued: &str) -> App {
+    let project = PathBuf::from("/project/a");
+    let mut app = App::test_app();
+    app.conversation = "conv-1".into();
+    let scope = app.attention.register(app.client.state_dir(), &project);
+    deliver_events(
+        &mut app,
+        plan_and_stopped_task_events("p1", "t2", "failed", "raw crash"),
+        Some(2),
+    );
+    let item = task_stop_item("conv-1", &project, "p1", queued, 2, "failed", "raw crash");
+    poll_attention(&mut app, &scope, &[item], 2);
+    app
+}
+
+/// A CLI error whose end lies far below what one screen shows.
+fn long_reason() -> String {
+    let tail: String = (0..60)
+        .map(|row| format!("terminal row {row} {}\n", "error detail ".repeat(12)))
+        .collect();
+    format!("CLI exited with status 1\n{tail}TAIL_MARK")
+}
+
+fn session_stop_app(role: &str, reason: &str) -> App {
+    let project = PathBuf::from("/project/a");
+    let mut app = App::test_app();
+    app.conversation = "conv-1".into();
+    let scope = app.attention.register(app.client.state_dir(), &project);
+    let mut events = plan_and_stopped_task_events("p1", "t2", "working", "");
+    events.push(json!({
+        "seq": 3,
+        "kind": "turn_finished",
+        "turn_id": "turn-3",
+        "plan_id": "p1",
+        "payload": {"role": role, "status": "failed", "error": "cut"}
+    }));
+    deliver_events(&mut app, events, Some(3));
+    let item = session_stop_item("conv-1", &project, role, Some("p1"), 3, "failed", reason);
+    poll_attention(&mut app, &scope, &[item], 3);
+    let conversation = app.active_conversation_key();
+    app.jump_to_attention(&AttentionKey {
+        conversation,
+        occurrence: Occurrence::Session(format!("session:{role}:turn-3")),
+    })
+    .unwrap();
+    assert!(!app.has_pending_attention_landing());
+    app
+}
+
+#[test]
+fn attention_jump_shows_the_whole_reason_of_every_session_stop() {
+    let short = format!(
+        "CLI exited with status 1\n{}TAIL_MARK",
+        "error detail ".repeat(12)
+    );
+    for role in [
+        ORCHESTRATOR,
+        crate::lean::PLANNER,
+        crate::lean::COMMENT_ORCHESTRATOR,
+        view::AUDITOR,
+        view::PLAN_REVIEWER,
+    ] {
+        let mut app = session_stop_app(role, &short);
+        let text = frame_text(&mut app);
+        assert!(text.contains("CLI exited with status 1"), "{role}:\n{text}");
+        assert!(text.contains("TAIL_MARK"), "{role}:\n{text}");
+
+        let mut app = session_stop_app(role, &long_reason());
+        let text = frame_text(&mut app);
+        assert!(text.contains("CLI exited with status 1"), "{role}:\n{text}");
+        assert!(!text.contains("TAIL_MARK"), "{role}:\n{text}");
+        let mut seen = text;
+        for _ in 0..20 {
+            app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+            seen.push_str(&frame_text(&mut app));
+        }
+        assert!(frame_text(&mut app).contains("TAIL_MARK"), "{role}");
+        for row in 0..60 {
+            assert!(
+                seen.contains(&format!("terminal row {row} ")),
+                "{role} {row}"
+            );
+        }
+    }
+}

@@ -78,8 +78,9 @@ impl App {
             self.plan_history.is_some(),
             self.editor.is_some(),
         );
+        let revision = self.navigation_revision;
         let keep_running = self.key_inner(key);
-        if self.navigation != before
+        let navigated = self.navigation != before
             || overlay_before
                 != (
                     self.help,
@@ -87,9 +88,10 @@ impl App {
                     self.plan_view.is_some(),
                     self.plan_history.is_some(),
                     self.editor.is_some(),
-                )
-        {
+                );
+        if navigated && self.navigation_revision == revision {
             self.navigation_revision = self.navigation_revision.wrapping_add(1);
+            self.cancel_superseded_attention_landing();
         }
         self.text_selection
             .invalidate_context(&self.selection_context());

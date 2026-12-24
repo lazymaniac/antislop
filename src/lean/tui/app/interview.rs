@@ -37,6 +37,9 @@ impl App {
     }
 
     fn question_at_head(&self, event: u64) -> bool {
+        if let Some(selected) = self.selected_decision() {
+            return selected.id == decision_queue::QueueId::Question(event);
+        }
         let earlier_approval = self
             .view
             .approvals
@@ -63,11 +66,20 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn send_interview_answer(&mut self, text: String) {
+        if self.history_replay_pending() {
+            self.notice =
+                Some("Wait for session history to catch up before answering a question.".into());
+            return;
+        }
+        let Some(live_event) = self.live_question().map(|form| form.event) else {
+            self.notice = Some("That question is no longer waiting for an answer.".into());
+            return;
+        };
         let conversation = self.active_conversation_key();
         let Some(form) = self.interview_forms.get_mut(&conversation) else {
             return;
         };
-        if form.sending || form.sent {
+        if form.event != live_event || form.sending || form.sent {
             return;
         }
         form.sending = true;

@@ -438,6 +438,9 @@ pub struct View {
     mail: HashMap<u64, String>,
     /// Task row index by the task's database id.
     task_rows: HashMap<String, usize>,
+    /// Full reason of each stop in the attention queue, by the task's
+    /// database id or the session role.
+    pub(super) stop_reasons: HashMap<String, String>,
 }
 
 pub fn dim() -> Style {

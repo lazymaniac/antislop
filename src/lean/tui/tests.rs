@@ -4070,7 +4070,8 @@ fn workbench_summary_shows_task_goal_and_keeps_recovery_in_its_dialog() {
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let recovery = rows(&terminal);
     assert!(recovery.contains("Task actions t1"));
-    assert!(recovery.contains("raw cause line one raw cause line two"));
+    assert!(recovery.contains("raw cause line one "));
+    assert!(recovery.contains("raw cause line two "));
     assert!(recovery.contains("Retry with a hint for the worker"));
     app.unblock = None;
 

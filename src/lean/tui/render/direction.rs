@@ -238,8 +238,10 @@ impl ErrorScroll {
 /// hands it to every caller that asks about the head, so a long CLI summary is
 /// formatted once per draw rather than once per surface that looks.
 pub(in crate::lean::tui) struct Head {
+    /// 1-based position of this selected decision in the arrival-ordered queue.
+    position: usize,
     /// Decisions the dock can put in front of the user, the first of which is
-    /// this head, so the head line reads `1 of N`. A dialog still held by the
+    /// the default head, so the head line reads `position of N`. A dialog still held by the
     /// orchestrator is not in this count: it has no row to show, and only
     /// [`App::decisions_waiting`] reports it, in the header.
     waiting: usize,
@@ -284,15 +286,16 @@ impl Head {
     /// the confirm action and every other option a raise. `None` while nothing
     /// is queued.
     pub(in crate::lean::tui) fn docked(app: &App) -> Option<Self> {
-        let queue = app.decision_queue();
-        let head = queue.first()?;
+        let (head, position, waiting) = app.selected_decision_slot()?;
+        let head = &head;
         let failures: Vec<_> = app.completion_delivery_failures(&head.id).collect();
         if let Some(&(attempt, error)) = failures
             .iter()
             .find(|(attempt, _)| attempt.delivery_uncertain)
         {
             return Some(Self {
-                waiting: queue.len(),
+                position,
+                waiting,
                 raised: 0,
                 option: vec![Text::chrome(format!(
                     "{} · delivery uncertain",
@@ -446,7 +449,8 @@ impl Head {
             None
         };
         Some(Self {
-            waiting: queue.len(),
+            position,
+            waiting,
             raised,
             option,
             delivery_uncertain: false,
@@ -504,10 +508,18 @@ fn head_line(head: &Head, width: usize, theme: &Theme) -> String {
     // terminal's glyph set, and a CLI's words are sanitized and cut but keep
     // their own characters.
     let option = painted(&head.option, width, theme);
-    captioned_head_line(head.waiting, &option, width, theme, head.delivery_uncertain)
+    captioned_head_line(
+        head.position,
+        head.waiting,
+        &option,
+        width,
+        theme,
+        head.delivery_uncertain,
+    )
 }
 
 fn captioned_head_line(
+    position: usize,
     waiting: usize,
     option: &str,
     width: usize,
@@ -515,9 +527,9 @@ fn captioned_head_line(
     prioritize_option: bool,
 ) -> String {
     for marker in [
-        format!("{HEAD_LABEL} · 1 of {waiting} · "),
-        format!("{HEAD_MARKER} 1 of {waiting} · "),
-        format!("{HEAD_MARKER} 1/{waiting} "),
+        format!("{HEAD_LABEL} · {position} of {waiting} · "),
+        format!("{HEAD_MARKER} {position} of {waiting} · "),
+        format!("{HEAD_MARKER} {position}/{waiting} "),
     ] {
         let marker = theme.chrome(&marker);
         let room = width.saturating_sub(marker.width());
@@ -534,7 +546,7 @@ fn captioned_head_line(
     }
     // With no room left for the option, the position is the part that stays:
     // it is what tells the user another decision waits behind this one.
-    let position = theme.chrome(&format!("{HEAD_MARKER} 1/{waiting}"));
+    let position = theme.chrome(&format!("{HEAD_MARKER} {position}/{waiting}"));
     if position.width() <= width {
         return position;
     }
@@ -1211,8 +1223,14 @@ fn draw_delivery_diagnostic(
         }
         let mut line = theme.chrome(line);
         if diagnostic.heading.len() == 1 {
-            line =
-                captioned_head_line(head.waiting, &line, usize::from(context.width), theme, true);
+            line = captioned_head_line(
+                head.position,
+                head.waiting,
+                &line,
+                usize::from(context.width),
+                theme,
+                true,
+            );
         }
         frame.render_widget(
             Paragraph::new(line).style(theme.decision()),

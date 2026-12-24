@@ -103,7 +103,7 @@ impl App {
         {
             return false;
         }
-        let Some(head) = self.decision_queue().into_iter().next() else {
+        let Some(head) = self.selected_decision() else {
             return false;
         };
         let option = self.head_option(&head);

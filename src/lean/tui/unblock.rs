@@ -2,7 +2,7 @@
 //! do about it. The choices are the recovery actions the daemon offers.
 
 use super::super::RecoveryAction;
-use super::view::{TaskRow, clean, truncate};
+use super::view::{TaskRow, clean, fit_hint, truncate, wrap};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
@@ -103,15 +103,26 @@ pub struct Unblock {
     pub selected: usize,
     /// Where each choice was drawn, for the mouse.
     pub rects: Vec<Rect>,
+    /// First shown row of the wrapped reason, and how many rows were drawn.
+    reason_scroll: usize,
+    reason_page: usize,
 }
 
 impl Unblock {
     pub fn auditor(plan: &str, reason: &str) -> Self {
+        Self::auditor_stop(plan, "stopped", reason)
+    }
+
+    pub fn auditor_stop(plan: &str, status: &str, reason: &str) -> Self {
         Self {
             plan: plan.into(),
             task: super::view::AUDITOR.into(),
             title: "End-to-End & Final Audit".into(),
-            status: "stopped".into(),
+            status: if status.trim().is_empty() {
+                "stopped".into()
+            } else {
+                status.into()
+            },
             reason: reason.into(),
             choices: vec![choice(
                 RecoveryAction::RestartAgent,
@@ -120,25 +131,45 @@ impl Unblock {
             )],
             selected: 0,
             rects: Vec::new(),
+            reason_scroll: 0,
+            reason_page: 1,
         }
     }
 
     pub fn orchestrator() -> Self {
+        Self::orchestrator_stop(
+            super::super::ORCHESTRATOR,
+            "working",
+            "Restart orchestration while preserving conversation history and task work.",
+        )
+    }
+
+    pub fn orchestrator_stop(role: &str, status: &str, reason: &str) -> Self {
+        let title = match role {
+            super::super::ORCHESTRATOR => "Orchestrator",
+            crate::lean::PLANNER => "Planner",
+            crate::lean::COMMENT_ORCHESTRATOR => "Comment Orchestrator",
+            other => other,
+        };
         let mut modal = Self::new(
             "",
             &TaskRow {
                 id: super::super::ORCHESTRATOR.into(),
-                title: "Orchestrator".into(),
-                status: "working".into(),
-                reason: Some(
-                    "Restart orchestration while preserving conversation history and task work."
-                        .into(),
-                ),
+                title: title.into(),
+                status: if status.trim().is_empty() {
+                    "stopped".into()
+                } else {
+                    status.into()
+                },
+                reason: Some(reason.into()),
                 ..TaskRow::default()
             },
         );
-        modal.choices[0].label = "Restart the orchestrator in a fresh session";
-        modal.choices[0].asks_text = false;
+        modal.choices = vec![choice(
+            RecoveryAction::RestartAgent,
+            "Restart the orchestrator in a fresh session",
+            false,
+        )];
         modal
     }
 
@@ -155,6 +186,8 @@ impl Unblock {
             choices: choices_for(task),
             selected: 0,
             rects: Vec::new(),
+            reason_scroll: 0,
+            reason_page: 1,
         }
     }
 
@@ -168,6 +201,14 @@ impl Unblock {
             }
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
                 self.selected = (self.selected + 1).min(last);
+                Outcome::None
+            }
+            KeyCode::PageUp => {
+                self.scroll_reason(false, self.reason_page);
+                Outcome::None
+            }
+            KeyCode::PageDown => {
+                self.scroll_reason(true, self.reason_page);
                 Outcome::None
             }
             KeyCode::Char(c @ '1'..='9') => {
@@ -186,6 +227,20 @@ impl Unblock {
         }
     }
 
+    /// Scrolls a reason longer than its rows; drawing stops it at the end.
+    fn scroll_reason(&mut self, down: bool, rows: usize) {
+        self.reason_scroll = if down {
+            self.reason_scroll.saturating_add(rows)
+        } else {
+            self.reason_scroll.saturating_sub(rows)
+        };
+    }
+
+    /// The wheel moves the reason by a few rows, never past unread ones.
+    pub fn wheel(&mut self, down: bool) {
+        self.scroll_reason(down, self.reason_page.min(3));
+    }
+
     pub fn click(&mut self, col: u16, row: u16) -> Outcome {
         let at = Position::new(col, row);
         match self.rects.iter().position(|rect| rect.contains(at)) {
@@ -201,7 +256,10 @@ impl Unblock {
         let theme = super::theme::Theme::from_env();
         let separator = theme.chrome("·");
         let area = frame.area();
-        let boxed = centered_box(area, self.choices.len());
+        let width = box_width(area);
+        let text_width = usize::from(width.saturating_sub(4)).max(1);
+        let reason = wrap(&clean(&self.reason), text_width);
+        let boxed = centered_box(area, width, self.choices.len(), reason.len().max(1));
         frame.render_widget(Clear, boxed);
         let block = Block::default()
             .borders(Borders::ALL)
@@ -214,28 +272,51 @@ impl Unblock {
             ));
         let inner = block.inner(boxed);
         frame.render_widget(block, boxed);
-        let text_width = usize::from(inner.width.saturating_sub(2)).max(1);
-        let lines = self.lines(inner, text_width);
+        let lines = self.lines(inner, text_width, &reason);
         frame.render_widget(Paragraph::new(lines), inner);
     }
 
-    fn lines(&mut self, inner: Rect, text_width: usize) -> Vec<Line<'static>> {
-        let mut lines = title_lines(&self.title, &self.reason, text_width);
-        self.rects = choice_rects(inner, self.choices.len());
+    fn lines(&mut self, inner: Rect, text_width: usize, reason: &[String]) -> Vec<Line<'static>> {
+        // The title, a blank row, the choices and the footer keep their rows.
+        let free = usize::from(inner.height).saturating_sub(self.choices.len() + 3);
+        self.reason_page = free.clamp(1, reason.len().max(1));
+        self.reason_scroll = self
+            .reason_scroll
+            .min(reason.len().saturating_sub(self.reason_page));
+        let end = (self.reason_scroll + self.reason_page).min(reason.len());
+        let mut lines = title_lines(&self.title, &reason[self.reason_scroll..end], text_width);
+        self.rects = choice_rects(inner, lines.len() as u16, self.choices.len());
         lines.extend(choice_lines(
             &self.choices,
             self.selected,
             inner,
             text_width,
         ));
-        append_footer(&mut lines, inner.height, text_width);
+        let hint = if reason.len() > self.reason_page {
+            let shown = format!(
+                "PgUp/PgDn reason {}-{end}/{}",
+                self.reason_scroll + 1,
+                reason.len()
+            );
+            fit_hint(
+                &[&shown, "↑/↓ choose", "Enter or 1-9 do it", "Esc back"],
+                text_width,
+                true,
+            )
+        } else {
+            "↑/↓ choose · Enter or 1-9 do it · Esc back".into()
+        };
+        append_footer(&mut lines, inner.height, text_width, &hint);
         lines
     }
 }
 
-fn centered_box(area: Rect, choices: usize) -> Rect {
-    let width = area.width.saturating_sub(4).clamp(12, 78);
-    let height = (choices as u16 + 8).min(area.height);
+fn box_width(area: Rect) -> u16 {
+    area.width.saturating_sub(4).clamp(12, 78)
+}
+
+fn centered_box(area: Rect, width: u16, choices: usize, reason_rows: usize) -> Rect {
+    let height = (choices + reason_rows + 7).min(usize::from(area.height)) as u16;
     Rect::new(
         area.x + area.width.saturating_sub(width) / 2,
         area.y + area.height.saturating_sub(height) / 2,
@@ -244,24 +325,28 @@ fn centered_box(area: Rect, choices: usize) -> Rect {
     )
 }
 
-fn title_lines(title: &str, reason: &str, width: usize) -> Vec<Line<'static>> {
-    vec![
-        Line::from(Span::styled(
-            truncate(&clean(title), width),
-            Style::default().add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(
-            truncate(&clean(reason).replace('\n', " "), width),
-            super::theme::Theme::from_env().error(),
-        )),
-        Line::raw(""),
-    ]
+fn title_lines(title: &str, reason: &[String], width: usize) -> Vec<Line<'static>> {
+    let error = super::theme::Theme::from_env().error();
+    let mut lines = vec![Line::from(Span::styled(
+        truncate(&clean(title), width),
+        Style::default().add_modifier(Modifier::BOLD),
+    ))];
+    lines.extend(
+        reason
+            .iter()
+            .map(|row| Line::from(Span::styled(row.clone(), error))),
+    );
+    if reason.is_empty() {
+        lines.push(Line::raw(""));
+    }
+    lines.push(Line::raw(""));
+    lines
 }
 
-fn choice_rects(inner: Rect, count: usize) -> Vec<Rect> {
+fn choice_rects(inner: Rect, top: u16, count: usize) -> Vec<Rect> {
     (0..count)
         .map(|index| {
-            let y = inner.y + 3 + index as u16;
+            let y = inner.y + top + index as u16;
             if y < inner.bottom().saturating_sub(1) {
                 Rect::new(inner.x, y, inner.width, 1)
             } else {
@@ -300,16 +385,12 @@ fn choice_lines(
         .collect()
 }
 
-fn append_footer(lines: &mut Vec<Line<'static>>, height: u16, width: usize) {
+fn append_footer(lines: &mut Vec<Line<'static>>, height: u16, width: usize, hint: &str) {
     if height > lines.len() as u16 {
         let gap = height - 1 - lines.len() as u16;
         lines.extend((0..gap).map(|_| Line::raw("")));
         lines.push(Line::from(Span::styled(
-            truncate(
-                &super::theme::Theme::from_env()
-                    .chrome("↑/↓ choose · Enter or 1-9 do it · Esc back"),
-                width,
-            ),
+            truncate(&super::theme::Theme::from_env().chrome(hint), width),
             super::theme::Theme::from_env().dim(),
         )));
     }
@@ -435,5 +516,38 @@ mod tests {
         };
         assert_eq!(choice.action, RecoveryAction::IntegrateWithConsent);
         assert_eq!(modal.click(0, 0), Outcome::None);
+    }
+
+    #[test]
+    fn a_long_reason_scrolls_while_the_choices_stay_in_reach() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let mut task = row("needs_user", true);
+        let rows: String = (0..40).map(|n| format!("row {n}\n")).collect();
+        task.reason = Some(format!("{rows}TAIL_MARK"));
+        let mut modal = Unblock::new("p1", &task);
+        for (w, h) in [(80, 24), (40, 12), (12, 5)] {
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let mut draw = |modal: &mut Unblock| {
+                term.draw(|f| modal.draw(f)).unwrap();
+                super::super::tests::terminal_text(&term)
+            };
+            assert!(draw(&mut modal).contains("row 0"));
+            // Twelve columns split the mark over two rows, shown in turn.
+            let mut seen = String::new();
+            for _ in 0..200 {
+                modal.wheel(true);
+                seen.push_str(&draw(&mut modal));
+            }
+            assert!(seen.contains("TAIL_M"), "{w}x{h}");
+            if h > 5 {
+                let rect = modal.rects[4];
+                assert!(matches!(modal.click(rect.x, rect.y), Outcome::Choose(_)));
+                assert!(draw(&mut modal).contains("5. Restart the agent"));
+            }
+            for _ in 0..200 {
+                press(&mut modal, KeyCode::PageUp);
+            }
+        }
     }
 }

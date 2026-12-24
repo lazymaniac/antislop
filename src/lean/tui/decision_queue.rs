@@ -273,6 +273,58 @@ impl super::App {
         queue
     }
 
+    /// The currently selected decision, its 1-based position in the arrival-ordered
+    /// queue, and the total number of queued decisions. Defaults to the oldest
+    /// outstanding decision (position 1) unless an explicit selection is still live.
+    pub(in crate::lean::tui) fn selected_decision_slot(
+        &self,
+    ) -> Option<(Decision<'_>, usize, usize)> {
+        let mut queue = self.decision_queue();
+        if queue.is_empty() {
+            return None;
+        }
+        let total = queue.len();
+        let active = self.active_conversation_key();
+        let index = self
+            .selected_decisions
+            .get(&active)
+            .and_then(|wanted| queue.iter().position(|decision| decision.id == *wanted))
+            .unwrap_or(0);
+        Some((queue.swap_remove(index), index + 1, total))
+    }
+
+    /// The decision currently shown in the dock and addressed by dock actions.
+    pub(in crate::lean::tui) fn selected_decision(&self) -> Option<Decision<'_>> {
+        self.selected_decision_slot()
+            .map(|(decision, _, _)| decision)
+    }
+
+    /// Explicitly select `id` for the active conversation if it is currently queued.
+    pub(in crate::lean::tui) fn select_decision(&mut self, id: QueueId) -> bool {
+        if !self
+            .decision_queue()
+            .iter()
+            .any(|decision| decision.id == id)
+        {
+            return false;
+        }
+        let active = self.active_conversation_key();
+        self.selected_decisions.insert(active, id);
+        true
+    }
+
+    /// Whether the active conversation has an explicit selected decision that is
+    /// still live in the queue.
+    pub(in crate::lean::tui) fn explicit_selected_decision_live(&self) -> bool {
+        let active = self.active_conversation_key();
+        let Some(selected) = self.selected_decisions.get(&active) else {
+            return false;
+        };
+        self.decision_queue()
+            .iter()
+            .any(|decision| decision.id == *selected)
+    }
+
     /// How many decisions wait for an answer, which is what the header counts:
     /// every decision the dock can put in front of the user, plus a dialog the
     /// daemon asked the orchestrator to decide. The user cannot answer such a
@@ -315,6 +367,9 @@ impl super::App {
     }
 
     pub(super) fn retire_decision(&mut self, conversation: &ConversationKey, id: QueueId) {
+        if self.selected_decisions.get(conversation) == Some(&id) {
+            self.selected_decisions.remove(conversation);
+        }
         let key = (conversation.clone(), id);
         self.decision_submissions.remove(&key);
         self.raised_options.remove(&key);
@@ -379,7 +434,7 @@ impl super::App {
     }
 
     pub(in crate::lean::tui) fn click_head_option(&mut self, option: usize) {
-        if let Some(head) = self.decision_queue().into_iter().next()
+        if let Some(head) = self.selected_decision()
             && let Some(retry) = self.completion_retry(&head.id, option)
             && !retry.retry_armed
         {
@@ -395,7 +450,7 @@ impl super::App {
     /// while an answer is pending. After refusal the selected option is sent,
     /// whether the user keeps the same choice or deliberately changes it.
     fn head_confirmation(&self, option: usize) -> Option<Confirmation> {
-        let head = self.decision_queue().into_iter().next()?;
+        let head = self.selected_decision()?;
         match head.subject {
             Subject::Approval(approval) => {
                 let choice = approval.options.get(option).map(|(id, ..)| id.clone())?;
@@ -601,7 +656,7 @@ impl super::App {
     /// snapshot of the queue rather than a borrow of it, because raising an
     /// option changes the view the queue reads.
     fn keystroke_head(&self) -> Option<HeadSnapshot> {
-        let head = self.decision_queue().into_iter().next()?;
+        let head = self.selected_decision()?;
         let delivery_uncertain = self
             .completion_delivery_failures(&head.id)
             .any(|(attempt, _)| attempt.delivery_uncertain);
@@ -664,6 +719,19 @@ impl super::App {
         if self.history_replay_pending() {
             self.notice =
                 Some("Wait for session history to catch up before answering an approval.".into());
+            return;
+        }
+        let Some(approval) = self
+            .view
+            .approvals
+            .iter()
+            .find(|approval| approval.request == request && approval.awaits_user())
+        else {
+            self.notice = Some("That approval is no longer waiting for your decision.".into());
+            return;
+        };
+        if !approval.options.iter().any(|(opt_id, ..)| opt_id == choice) {
+            self.notice = Some("That approval option is no longer available.".into());
             return;
         }
         let conversation = self.active_conversation_key();
@@ -750,8 +818,7 @@ impl super::App {
     /// the head answers a digit and a digit that raised an action the user
     /// never confirmed is a request the daemon has to undo.
     pub(in crate::lean::tui) fn completion_heads_the_queue(&self) -> bool {
-        self.decision_queue()
-            .first()
+        self.selected_decision()
             .is_none_or(|head| matches!(head.id, QueueId::Completion(_)))
     }
 }

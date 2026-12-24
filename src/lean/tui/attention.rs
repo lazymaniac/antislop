@@ -349,6 +349,17 @@ impl AttentionQueue {
         }
     }
 
+    pub(super) fn items_of<'a>(
+        &'a self,
+        key: &'a ConversationKey,
+    ) -> impl Iterator<Item = &'a AttentionItem> {
+        self.daemons
+            .get(&key.daemon)
+            .into_iter()
+            .flat_map(|daemon| &daemon.items)
+            .filter(|item| item.conversation == key.conversation)
+    }
+
     pub fn get(&self, key: &AttentionKey) -> Option<AttentionRecord> {
         let daemon = self.daemons.get(&key.conversation.daemon)?;
         daemon
@@ -362,12 +373,9 @@ impl AttentionQueue {
     }
 
     /// The recorded project of a conversation that has an entry.
-    pub fn owner(&self, key: &ConversationKey) -> Option<&Path> {
-        self.daemons
-            .get(&key.daemon)?
-            .items
-            .iter()
-            .find(|item| item.conversation == key.conversation)
+    pub fn owner<'a>(&'a self, key: &'a ConversationKey) -> Option<&'a Path> {
+        self.items_of(key)
+            .next()
             .map(|item| Path::new(&item.project))
     }
 

@@ -101,14 +101,16 @@ impl App {
             self.selected.clone(),
             self.details.as_ref().map(|details| details.key.clone()),
         );
+        let revision = self.navigation_revision;
         let result = self.mouse_inner(mouse);
         let after = (
             self.navigation.clone(),
             self.selected.clone(),
             self.details.as_ref().map(|details| details.key.clone()),
         );
-        if before != after {
+        if before != after && self.navigation_revision == revision {
             self.navigation_revision = self.navigation_revision.wrapping_add(1);
+            self.cancel_superseded_attention_landing();
         }
         result
     }
@@ -188,7 +190,7 @@ impl App {
                 render::direction::Action::Highlight(index) => {
                     // A first click only raises the option, so nothing is sent
                     // until a click lands on the option the dock highlights.
-                    if let Some(head) = self.decision_queue().into_iter().next() {
+                    if let Some(head) = self.selected_decision() {
                         let id = head.id.clone();
                         self.raise_head_option(&id, index);
                     }
@@ -610,6 +612,12 @@ impl App {
     }
 
     fn click_unblock(&mut self, mouse: event::MouseEvent) {
+        if let MouseEventKind::ScrollUp | MouseEventKind::ScrollDown = mouse.kind
+            && let Some(modal) = self.unblock.as_mut()
+        {
+            modal.wheel(mouse.kind == MouseEventKind::ScrollDown);
+            return;
+        }
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
             return;
         }

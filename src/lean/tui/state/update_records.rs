@@ -258,6 +258,8 @@ impl App {
             unreachable!("update routed to wrong handler");
         };
         self.attention.apply(&daemon, generation, serial, reply);
+        self.sync_stop_reasons();
+        self.try_complete_attention_landing();
     }
 
     /// The attention entries of every connected daemon.

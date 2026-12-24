@@ -2,6 +2,7 @@ use super::contracts::*;
 use super::decision_queue::session_actions::{SessionActionReceipt, SessionActionSubmission};
 use super::render::transcript_cache::TranscriptLayout;
 use super::*;
+use std::collections::HashMap;
 
 mod update;
 
@@ -186,6 +187,14 @@ pub struct App {
     /// it survives a view rebuild, and a decision leaving the queue drops it.
     pub(super) raised_options:
         std::collections::HashMap<(ConversationKey, super::decision_queue::QueueId), usize>,
+    /// Explicitly selected queued decision per conversation (e.g. from an
+    /// attention jump). Defaults to the oldest outstanding decision when unset
+    /// or once the selected item resolves.
+    pub(super) selected_decisions: HashMap<ConversationKey, super::decision_queue::QueueId>,
+    /// Pending attention landing waiting for destination history replay.
+    pub(super) pending_attention_landing: Option<app::attention_jump::PendingAttentionLanding>,
+    /// Saved origin state for returning from an attention jump.
+    pub(super) attention_return: Option<app::attention_jump::AttentionReturn>,
     /// Session action attempts and their RPC results, keyed by conversation
     /// and completion sequence, until history supplies the action outcome.
     pub(super) session_action_submissions: std::collections::HashMap<
@@ -350,6 +359,9 @@ macro_rules! initial_app {
             recovery_consent: None,
             decision_submissions: Default::default(),
             raised_options: Default::default(),
+            selected_decisions: Default::default(),
+            pending_attention_landing: None,
+            attention_return: None,
             session_action_submissions: Default::default(),
             session_action_acknowledgements: Default::default(),
             graph_filters: None,

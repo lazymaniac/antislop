@@ -75,6 +75,7 @@ impl App {
     }
 
     fn activate_conversation(&mut self, conversation: String) {
+        self.cancel_pending_attention_on_switch();
         self.stop_poller.store(true, Ordering::SeqCst);
         self.generation += 1;
         self.conversation = conversation;

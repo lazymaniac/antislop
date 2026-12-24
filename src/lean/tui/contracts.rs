@@ -469,6 +469,35 @@ impl ConversationState {
         self.restore_requests(app);
     }
 
+    /// Restores where the user was looking, but neither the composer nor the
+    /// state of requests, which may have moved on since the capture.
+    pub(super) fn restore_view(&self, app: &mut App) {
+        let mut latest = Self::capture(app);
+        latest.details_scroll_memory = self.details_scroll_memory.clone();
+        latest.details_query_memory = self.details_query_memory.clone();
+        latest.workbench_memory = self.workbench_memory.clone();
+        latest.editor = latest.editor.or_else(|| self.editor.clone());
+        latest.flow_editor = latest.flow_editor.or_else(|| self.flow_editor.clone());
+        let mut view = self.clone();
+        view.flow_editor = latest.flow_editor.clone();
+        view.observer = latest.observer;
+        latest.restore_composer(app);
+        latest.restore_requests(app);
+        view.restore_navigation(app);
+        view.restore_overlays(app);
+    }
+
+    /// Reopens the overlays of `saved` whose place is free.
+    pub(super) fn resume_overlays(&mut self, saved: Self) {
+        self.editor = self.editor.take().or(saved.editor);
+        self.diff = self.diff.take().or(saved.diff);
+        self.plan_view = self.plan_view.take().or(saved.plan_view);
+        self.flow_editor = self.flow_editor.take().or(saved.flow_editor);
+        self.recovery_consent = self.recovery_consent.take().or(saved.recovery_consent);
+        self.unblock = self.unblock.take().or(saved.unblock);
+        self.graph_filters = self.graph_filters.take().or(saved.graph_filters);
+    }
+
     fn restore_composer(&self, app: &mut App) {
         app.input = self.input.clone();
         app.editor = self.editor.clone();

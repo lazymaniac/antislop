@@ -17,8 +17,8 @@ pub(super) fn task_brief(details: &Details, view: &View) -> Rc<DetailRecord> {
         .task_id()
         .and_then(|id| view.tasks.iter().find(|task| task.id == id));
     let snapshot = details.task.as_ref().map(|task| &task["spec"]);
-    let brief = task
-        .filter(|_| details.selected_round.is_none())
+    let live_task = task.filter(|_| details.selected_round.is_none());
+    let brief = live_task
         .and_then(|task| brief_text(&task.kind, &task.title, &task.goal, task.summary.as_deref()))
         .or_else(|| {
             let task = snapshot?;
@@ -29,16 +29,44 @@ pub(super) fn task_brief(details: &Details, view: &View) -> Rc<DetailRecord> {
                 task["summary"].as_str(),
             )
         });
-    match brief {
-        Some(brief) => record(
-            brief.lines().map(|line| plain(line.to_owned())).collect(),
-            "\n",
-        ),
-        None => record(
-            vec![(dim(), "No task description is available.".into())],
-            " ",
-        ),
+    let separator = if brief.is_some() { "\n" } else { " " };
+    let mut lines = match brief {
+        Some(brief) => brief.lines().map(|line| plain(line.to_owned())).collect(),
+        None => vec![(dim(), "No task description is available.".into())],
+    };
+    if let Some(task) = live_task
+        && let Some(reason) = stop_reason(view, task).filter(|reason| !reason.trim().is_empty())
+    {
+        let mut stopped = reason_lines(reason);
+        if task
+            .uuid
+            .as_ref()
+            .is_some_and(|uuid| view.stop_reasons.contains_key(uuid))
+        {
+            // Work that needs attention says why before a goal of any length.
+            stopped.push(plain(String::new()));
+            lines.splice(0..0, stopped);
+        } else {
+            lines.push((dim(), String::new()));
+            lines.extend(stopped);
+        }
     }
+    record(lines, separator)
+}
+
+/// The attention queue's full reason of a current stop, else the bounded line
+/// of the task's last event.
+fn stop_reason<'a>(view: &'a View, task: &'a TaskRow) -> Option<&'a str> {
+    let full = task
+        .uuid
+        .as_ref()
+        .and_then(|uuid| view.stop_reasons.get(uuid));
+    full.or(task.reason.as_ref()).map(String::as_str)
+}
+
+fn reason_lines(reason: &str) -> Vec<(Style, String)> {
+    let reason = format!("Reason: {reason}");
+    reason.lines().map(|line| plain(line.to_owned())).collect()
 }
 
 pub(super) fn role_brief(details: &Details, view: &View) -> Rc<DetailRecord> {
@@ -95,6 +123,13 @@ pub(super) fn role_brief(details: &Details, view: &View) -> Rc<DetailRecord> {
     }
     if lines.is_empty() {
         lines.push((dim(), "No work description is available.".into()));
+    }
+    if details.selected_round.is_none()
+        && let Some(reason) = view.stop_reasons.get(key)
+    {
+        let mut stopped = reason_lines(reason);
+        stopped.push(plain(String::new()));
+        lines.splice(0..0, stopped);
     }
     record(lines, "\n")
 }
@@ -279,7 +314,7 @@ fn task_summary_lines(view: &View, task: &TaskRow) -> Vec<(Style, String)> {
         "Task status: {}{round}",
         status_label(&task.status)
     ))];
-    if let Some(reason) = &task.reason {
+    if let Some(reason) = stop_reason(view, task) {
         lines.push(plain(format!("Reason: {reason}")));
     } else if let Some(why) = taskinfo::cause(task) {
         lines.push(plain(format!("Reason: {why}")));

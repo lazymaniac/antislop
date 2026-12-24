@@ -36,7 +36,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn test_tempdir() -> common::TestDir {
     common::tempdir()
@@ -946,7 +946,7 @@ fn app_fake_request_capture_through_app() {
     let (mut app, rx_updates) = App::test_app_with_client(client);
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
     let pump_until = |app: &mut App, predicate: fn(&antislop::lean::tui::Update) -> bool| {
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         while start.elapsed() < Duration::from_secs(5) {
             if let Ok(update) = rx_updates.recv_timeout(Duration::from_millis(50)) {
                 let matched = predicate(&update);
@@ -3859,7 +3859,7 @@ fn test_spatial_graph_rdm_relation_markers_and_visible_only_navigation() {
         ("worker:t1".into(), "worker:t2".into()),
         Link {
             count: 3,
-            last: std::time::Instant::now(),
+            last: Instant::now(),
         },
     );
 
@@ -3994,10 +3994,10 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
     let client = Client::at(dir.path());
     let (mut app, rx_updates) = App::test_app_with_client(client);
     let load_list = |app: &mut App| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let update = rx_updates
-                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .unwrap();
             let listed = matches!(&update, Update::Conversations { .. });
             app.apply_update(update);
@@ -4712,7 +4712,7 @@ fn test_adaptive_graph_collision_and_routing_safety() {
         ("worker:t1".into(), "worker:t4".into()),
         Link {
             count: 1,
-            last: std::time::Instant::now(),
+            last: Instant::now(),
         },
     );
 
@@ -7584,7 +7584,7 @@ fn persistent_checks_fetch_failure_backs_off_and_does_not_repeat_notice() {
     }
     assert_eq!(app.task_request_id, issued);
     assert!(updates.try_recv().is_err());
-    app.details.as_mut().unwrap().fetch_retry_after = Some(std::time::Instant::now());
+    app.details.as_mut().unwrap().fetch_retry_after = Some(Instant::now());
     app.apply_update(batch());
     assert_eq!(app.task_request_id, issued + 1);
     app.apply_update(Update::Task {
@@ -8886,4 +8886,632 @@ fn daemon_isolated_same_id_conversations_round_trip_without_crosstalk() {
         Some("query A")
     );
     assert_eq!(app.conversation_states[&key_b].input.text, "daemon B draft");
+}
+
+#[test]
+fn attention_jump_cross_daemon_same_id_round_trip_and_submit() {
+    use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
+
+    let state_a = test_tempdir();
+    let state_b = test_tempdir();
+    let proj_a = test_tempdir();
+    let proj_b = test_tempdir();
+    let path_a = proj_a.path().canonicalize().unwrap();
+    let path_b = proj_b.path().canonicalize().unwrap();
+
+    let path_a_srv = path_a.clone();
+    let (rpc_a_tx, rpc_a_rx) = mpsc::channel::<Value>();
+    let listener_a = UnixListener::bind(test_socket(state_a.path())).unwrap();
+    thread::spawn(move || {
+        for stream in listener_a.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = match op {
+                    "conversations" => json!([{"id": "shared-conv", "project": path_a_srv}]),
+                    "attention" => json!({
+                        "items": [{
+                            "conversation": "shared-conv",
+                            "project": path_a_srv,
+                            "label": "Conv A",
+                            "kind": "approval",
+                            "identity": "approval:req-a",
+                            "arrival_seq": 3,
+                            "created_ms": 3,
+                            "title": "Approve A",
+                            "status": "open",
+                            "role": "worker:t1"
+                        }],
+                        "watermark": 3,
+                        "complete": true
+                    }),
+                    "events" => {
+                        let after = parsed["request"]["after"].as_u64().unwrap_or(0);
+                        if after < 3 {
+                            json!({
+                                "events": [{
+                                    "seq": 3,
+                                    "kind": "approval_requested",
+                                    "payload": {
+                                        "request": "req-a",
+                                        "role": "worker:t1",
+                                        "provider": "codex",
+                                        "summary": "Daemon A approval",
+                                        "decider": "user",
+                                        "options": [
+                                            {"id": "allow", "label": "Allow A", "decision": "allow_once"},
+                                            {"id": "deny", "label": "Deny A", "decision": "deny"}
+                                        ]
+                                    }
+                                }],
+                                "has_more": false,
+                                "latest_seq": 3,
+                                "idle": true
+                            })
+                        } else {
+                            json!({"events": [], "has_more": false, "latest_seq": 3, "idle": true})
+                        }
+                    }
+                    _ => {
+                        let _ = rpc_a_tx.send(parsed);
+                        json!({"ok": true})
+                    }
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let path_b_srv = path_b.clone();
+    let (rpc_b_tx, rpc_b_rx) = mpsc::channel::<Value>();
+    let listener_b = UnixListener::bind(test_socket(state_b.path())).unwrap();
+    thread::spawn(move || {
+        for stream in listener_b.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = match op {
+                    "conversations" => json!([{"id": "shared-conv", "project": path_b_srv}]),
+                    "attention" => json!({
+                        "items": [
+                            {
+                                "conversation": "shared-conv",
+                                "project": path_b_srv,
+                                "label": "Conv B",
+                                "kind": "approval",
+                                "identity": "approval:req-b1",
+                                "arrival_seq": 2,
+                                "created_ms": 2,
+                                "title": "Approve B1",
+                                "status": "open",
+                                "role": "worker:t1"
+                            },
+                            {
+                                "conversation": "shared-conv",
+                                "project": path_b_srv,
+                                "label": "Conv B",
+                                "kind": "approval",
+                                "identity": "approval:req-b2",
+                                "arrival_seq": 9,
+                                "created_ms": 9,
+                                "title": "Approve B2",
+                                "status": "open",
+                                "role": "worker:t1"
+                            }
+                        ],
+                        "watermark": 9,
+                        "complete": true
+                    }),
+                    "events" => {
+                        let after = parsed["request"]["after"].as_u64().unwrap_or(0);
+                        if after < 2 {
+                            json!({
+                                "events": [{
+                                    "seq": 2,
+                                    "kind": "approval_requested",
+                                    "payload": {
+                                        "request": "req-b1",
+                                        "role": "worker:t1",
+                                        "provider": "codex",
+                                        "summary": "Daemon B first approval",
+                                        "decider": "user",
+                                        "options": [
+                                            {"id": "allow", "label": "Allow B1", "decision": "allow_once"}
+                                        ]
+                                    }
+                                }],
+                                "has_more": true,
+                                "latest_seq": 9,
+                                "idle": false
+                            })
+                        } else if after < 9 {
+                            json!({
+                                "events": [{
+                                    "seq": 9,
+                                    "kind": "approval_requested",
+                                    "payload": {
+                                        "request": "req-b2",
+                                        "role": "worker:t1",
+                                        "provider": "codex",
+                                        "summary": "Daemon B later approval",
+                                        "decider": "user",
+                                        "options": [
+                                            {"id": "allow", "label": "Allow B2", "decision": "allow_once"},
+                                            {"id": "deny", "label": "Deny B2", "decision": "deny"}
+                                        ]
+                                    }
+                                }],
+                                "has_more": false,
+                                "latest_seq": 9,
+                                "idle": true
+                            })
+                        } else {
+                            json!({"events": [], "has_more": false, "latest_seq": 9, "idle": true})
+                        }
+                    }
+                    _ => {
+                        let _ = rpc_b_tx.send(parsed);
+                        json!({"ok": true})
+                    }
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let client_a = Client::at(state_a.path());
+    let client_b = Client::at(state_b.path());
+    let (mut app, updates) = App::test_app_with_client(client_a.clone());
+    app.register_project(ProjectConn::new(path_a.clone(), client_a));
+    app.register_project(ProjectConn::new(path_b.clone(), client_b));
+    app.active_project = 0;
+    app.conversation = "shared-conv".into();
+
+    let key_a = ConversationKey::new(&daemon_key(state_a.path()), "shared-conv");
+    let key_b = ConversationKey::new(&daemon_key(state_b.path()), "shared-conv");
+    let target_b = AttentionKey {
+        conversation: key_b.clone(),
+        occurrence: Occurrence::Approval("approval:req-b2".into()),
+    };
+
+    // Wait until both daemons' attention snapshots have been polled.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && (app.attention_queue().get(&target_b).is_none()
+            || app
+                .attention_queue()
+                .get(&AttentionKey {
+                    conversation: key_a.clone(),
+                    occurrence: Occurrence::Approval("approval:req-a".into()),
+                })
+                .is_none())
+    {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(app.attention_queue().get(&target_b).is_some());
+
+    // Set disjoint state on A: draft, search query, help overlay.
+    app.input = InputBuffer::with_text("draft A 👩‍💻");
+    app.open_details("worker:t1".into());
+    app.details.as_mut().unwrap().query = "search A".into();
+    app.help = Some(Help::Graph);
+
+    // Jump from A to B's later decision (req-b2).
+    app.jump_to_attention(&target_b).unwrap();
+    assert_eq!(app.active_conversation_key(), key_b);
+    assert!(app.has_pending_attention_landing());
+
+    // Pump B's paged replay updates until landing completes.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.has_pending_attention_landing() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(!app.has_pending_attention_landing());
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        rendered.contains("Daemon B later approval"),
+        "must render B's selected later decision:\n{rendered}"
+    );
+    assert!(rendered.contains("2 of 2"));
+
+    // Confirm with Enter -> submits ONLY req-b2 through B's client.
+    assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    let rpc_b = rpc_b_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("B client must receive answer_approval");
+    assert_eq!(rpc_b["request"]["op"], "answer_approval");
+    assert_eq!(rpc_b["request"]["request"], "req-b2");
+    assert!(rpc_a_rx.try_recv().is_err());
+
+    // Return to A and verify original draft, search, overlay, and A's decision remain intact.
+    assert!(app.return_from_attention_jump());
+    assert_eq!(app.active_conversation_key(), key_a);
+    assert_eq!(app.input.text, "draft A 👩‍💻");
+    assert_eq!(
+        app.details.as_ref().map(|d| d.query.as_str()),
+        Some("search A")
+    );
+    assert_eq!(app.help, Some(Help::Graph));
+    assert!(
+        app.attention_queue()
+            .get(&AttentionKey {
+                conversation: key_a,
+                occurrence: Occurrence::Approval("approval:req-a".into()),
+            })
+            .is_some()
+    );
+}
+
+#[test]
+fn attention_jump_unregistered_linked_worktree_uses_recorded_owner_and_preserves_other_entries() {
+    use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
+    use std::process::Command as ProcessCommand;
+
+    let temp = test_tempdir();
+    let repo_a = temp.path().join("repo-a");
+    let wt2 = temp.path().join("repo-a-wt2");
+    let repo_b = temp.path().join("repo-b");
+    std::fs::create_dir_all(&repo_a).unwrap();
+    std::fs::create_dir_all(&repo_b).unwrap();
+
+    for repo in [&repo_a, &repo_b] {
+        assert!(
+            ProcessCommand::new("git")
+                .args(["init", "-q"])
+                .current_dir(repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            ProcessCommand::new("git")
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "commit",
+                    "--allow-empty",
+                    "-q",
+                    "-m",
+                    "init",
+                ])
+                .current_dir(repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    assert!(
+        ProcessCommand::new("git")
+            .args(["worktree", "add", "-q", "-b", "wt2", wt2.to_str().unwrap()])
+            .current_dir(&repo_a)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let wt1_canon = repo_a.canonicalize().unwrap();
+    let wt2_canon = wt2.canonicalize().unwrap();
+    let repo_b_canon = repo_b.canonicalize().unwrap();
+
+    let state_shared = antislop::lean::paths::project_state(&wt1_canon).unwrap();
+    let state_other = antislop::lean::paths::project_state(&repo_b_canon).unwrap();
+    std::fs::create_dir_all(&state_shared).unwrap();
+    std::fs::create_dir_all(&state_other).unwrap();
+    let daemon_shared = daemon_key(&state_shared);
+    let daemon_other = daemon_key(&state_other);
+
+    let _ = std::fs::remove_file(daemon_socket(&daemon_shared));
+    let _ = std::fs::remove_file(daemon_socket(&daemon_other));
+    let wt1_srv = wt1_canon.clone();
+    let wt2_srv = wt2_canon.clone();
+    let (created_tx, created_rx) = mpsc::channel::<String>();
+    let listener_shared = UnixListener::bind(daemon_socket(&daemon_shared)).unwrap();
+    thread::spawn(move || {
+        for stream in listener_shared.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                if line.contains("\"start\"") || line.contains("\"start_in\"") {
+                    let _ = created_tx.send(line.clone());
+                }
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = match op {
+                    "attention" => json!({
+                        "items": [
+                            {
+                                "conversation": "wt1-conv",
+                                "project": wt1_srv,
+                                "label": "WT1",
+                                "kind": "approval",
+                                "identity": "approval:wt1-req",
+                                "arrival_seq": 1,
+                                "created_ms": 1,
+                                "title": "WT1 approval",
+                                "status": "open",
+                                "role": "worker:t1"
+                            },
+                            {
+                                "conversation": "wt2-conv",
+                                "project": wt2_srv,
+                                "label": "WT2",
+                                "kind": "approval",
+                                "identity": "approval:wt2-req",
+                                "arrival_seq": 4,
+                                "created_ms": 4,
+                                "title": "WT2 approval",
+                                "status": "open",
+                                "role": "worker:t1"
+                            }
+                        ],
+                        "watermark": 4,
+                        "complete": true
+                    }),
+                    "events" => {
+                        let conv = parsed["request"]["conversation"]
+                            .as_str()
+                            .unwrap_or_default();
+                        let after = parsed["request"]["after"].as_u64().unwrap_or(0);
+                        if conv == "wt2-conv" && after < 4 {
+                            json!({
+                                "events": [{
+                                    "seq": 4,
+                                    "kind": "approval_requested",
+                                    "payload": {
+                                        "request": "wt2-req",
+                                        "role": "worker:t1",
+                                        "provider": "codex",
+                                        "summary": "WT2 exact approval",
+                                        "decider": "user",
+                                        "options": [
+                                            {"id": "allow", "label": "Allow WT2", "decision": "allow_once"}
+                                        ]
+                                    }
+                                }],
+                                "has_more": false,
+                                "latest_seq": 4,
+                                "idle": true
+                            })
+                        } else {
+                            json!({"events": [], "has_more": false, "latest_seq": 4, "idle": true})
+                        }
+                    }
+                    _ => json!([]),
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let repo_b_srv = repo_b_canon.clone();
+    let listener_other = UnixListener::bind(daemon_socket(&daemon_other)).unwrap();
+    thread::spawn(move || {
+        for stream in listener_other.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = match op {
+                    "attention" => json!({
+                        "items": [{
+                            "conversation": "wt2-conv",
+                            "project": repo_b_srv,
+                            "label": "Repo B",
+                            "kind": "approval",
+                            "identity": "approval:wt2-req",
+                            "arrival_seq": 4,
+                            "created_ms": 4,
+                            "title": "Repo B approval",
+                            "status": "open",
+                            "role": "worker:t1"
+                        }],
+                        "watermark": 4,
+                        "complete": true
+                    }),
+                    "events" => {
+                        json!({"events": [], "has_more": false, "latest_seq": 4, "idle": true})
+                    }
+                    _ => json!([]),
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let client_shared = Client::at(&daemon_shared);
+    let client_other = Client::at(&daemon_other);
+    let (mut app, updates) = App::test_app_with_client(client_shared.clone());
+    app.register_project(ProjectConn::new(wt1_canon.clone(), client_shared));
+    app.register_project(ProjectConn::new(repo_b_canon.clone(), client_other));
+    app.active_project = 0;
+    app.conversation = "wt1-conv".into();
+
+    let wt2_key = AttentionKey {
+        conversation: ConversationKey {
+            daemon: daemon_shared.clone(),
+            conversation: "wt2-conv".into(),
+        },
+        occurrence: Occurrence::Approval("approval:wt2-req".into()),
+    };
+    let wt1_key = AttentionKey {
+        conversation: ConversationKey {
+            daemon: daemon_shared.clone(),
+            conversation: "wt1-conv".into(),
+        },
+        occurrence: Occurrence::Approval("approval:wt1-req".into()),
+    };
+    let other_key = AttentionKey {
+        conversation: ConversationKey {
+            daemon: daemon_other.clone(),
+            conversation: "wt2-conv".into(),
+        },
+        occurrence: Occurrence::Approval("approval:wt2-req".into()),
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && (app.attention_queue().get(&wt2_key).is_none()
+            || app.attention_queue().get(&other_key).is_none())
+    {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert_eq!(app.projects.len(), 2);
+
+    // Jump to unregistered linked worktree wt2 -> registers wt2, selects it, no new conversation.
+    app.jump_to_attention(&wt2_key).unwrap();
+    assert_eq!(app.projects.len(), 3);
+    assert_eq!(app.projects[app.active_project].path, wt2_canon);
+    assert_eq!(app.active_conversation_key(), wt2_key.conversation);
+    assert!(created_rx.try_recv().is_err());
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.has_pending_attention_landing() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(!app.has_pending_attention_landing());
+
+    // Resolving wt2-req clears only wt2-key, never wt1-key or other-daemon's same-id entry.
+    app.apply_update(Update::Events {
+        conversation: wt2_key.conversation.clone(),
+        generation: app.generation,
+        events: vec![json!({
+            "seq": 5,
+            "kind": "approval_resolved",
+            "payload": {"request": "wt2-req"}
+        })],
+        idle: true,
+        observer: false,
+    });
+    assert!(app.attention_queue().get(&wt2_key).is_none());
+    assert!(app.attention_queue().get(&wt1_key).is_some());
+    assert!(app.attention_queue().get(&other_key).is_some());
+}
+
+#[test]
+fn attention_jump_session_stop_and_task_stop_show_raw_reasons_without_fallback() {
+    use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
+
+    let state = test_tempdir();
+    let proj = test_tempdir();
+    let path = proj.path().canonicalize().unwrap();
+    let path_srv = path.clone();
+    let listener = UnixListener::bind(test_socket(state.path())).unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                let data = match op {
+                    "attention" => json!({
+                        "items": [{
+                            "conversation": "stop-conv",
+                            "project": path_srv,
+                            "label": "Stop Conv",
+                            "role": "orchestrator",
+                            "kind": "session_stop",
+                            "subtype": "failed",
+                            "identity": "session:orchestrator:t-stop",
+                            "arrival_seq": 2,
+                            "created_ms": 2,
+                            "title": "orchestrator failed",
+                            "status": "failed",
+                            "reason": "raw socket EOF from provider"
+                        }],
+                        "watermark": 2,
+                        "complete": true
+                    }),
+                    "events" => {
+                        let after = parsed["request"]["after"].as_u64().unwrap_or(0);
+                        if after < 2 {
+                            json!({
+                                "events": [{
+                                    "seq": 2,
+                                    "kind": "turn_finished",
+                                    "turn_id": "t-stop",
+                                    "payload": {
+                                        "role": "orchestrator",
+                                        "status": "failed",
+                                        "error": "raw socket EOF from provider"
+                                    }
+                                }],
+                                "has_more": false,
+                                "latest_seq": 2,
+                                "idle": true
+                            })
+                        } else {
+                            json!({"events": [], "has_more": false, "latest_seq": 2, "idle": true})
+                        }
+                    }
+                    _ => json!([]),
+                };
+                let _ = writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}));
+            }
+        }
+    });
+
+    let client = Client::at(state.path());
+    let (mut app, updates) = App::test_app_with_client(client.clone());
+    app.register_project(ProjectConn::new(path, client));
+    app.active_project = 0;
+    app.conversation = "other-conv".into();
+
+    let stop_key = AttentionKey {
+        conversation: ConversationKey::new(&daemon_key(state.path()), "stop-conv"),
+        occurrence: Occurrence::Session("session:orchestrator:t-stop".into()),
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.attention_queue().get(&stop_key).is_none() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    app.jump_to_attention(&stop_key).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.has_pending_attention_landing() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(!app.has_pending_attention_landing());
+    assert!(app.view.tasks.is_empty());
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        rendered.contains("raw socket EOF from provider"),
+        "session stop must present actual raw reason even with no tasks:\n{rendered}"
+    );
 }

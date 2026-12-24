@@ -5,6 +5,7 @@
 
 mod buffer;
 mod app {
+    pub(super) mod attention_jump;
     mod commands;
     mod compose;
     mod conversation;
