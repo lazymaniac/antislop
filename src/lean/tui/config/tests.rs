@@ -2607,3 +2607,67 @@ fn detail_pager_stays_on_the_last_line_so_up_moves_immediately() {
     assert_eq!(editor.selected, index);
     assert_eq!(editor.inputs(), before);
 }
+
+#[test]
+fn normal_view_footer_shows_every_action_whole() {
+    const ACTIONS: [&str; 8] = [
+        "Ctrl+S save/apply",
+        "Ctrl+R reload: discards dirty on success",
+        "Ctrl+O models",
+        "Esc close",
+        "F1 help",
+        "Ctrl+D delete",
+        "F2 detail",
+        "Shift+Left/Right section",
+    ];
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "/project/antislop.toml".into(),
+    )
+    .unwrap();
+    editor.selected = editor
+        .fields
+        .iter()
+        .position(|field| field.path == ["policy", "local_commits"])
+        .unwrap();
+    editor.status = "status-marker".into();
+
+    for (width, height) in [(80, 24), (60, 20), (160, 40), (40, 12), (40, 9)] {
+        let size = (width, height);
+        let (mut terminal, _) = render_config(&editor, width, height);
+        let cursor = terminal.get_cursor_position().unwrap();
+        let rows: Vec<String> = terminal
+            .backend()
+            .buffer()
+            .content
+            .chunks(usize::from(width))
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+            .collect();
+        let status = rows
+            .iter()
+            .position(|row| row.contains("status-marker"))
+            .unwrap_or_else(|| panic!("no status row at {size:?}: {rows:#?}"));
+        let first = rows
+            .iter()
+            .position(|row| row.contains(ACTIONS[0]))
+            .unwrap_or_else(|| panic!("no footer at {size:?}: {rows:#?}"));
+        let shown: Vec<&str> = rows[first..status]
+            .iter()
+            .flat_map(|row| row.trim().split(" | "))
+            .collect();
+        assert_eq!(shown, ACTIONS, "{size:?}");
+        assert!(usize::from(cursor.y) < first, "{size:?}");
+        assert!(rows[usize::from(cursor.y)].contains("Local"), "{size:?}");
+        assert!(
+            rows[..first]
+                .iter()
+                .any(|row| row.starts_with('>') || row.trim_start().starts_with('>')),
+            "active section hidden at {size:?}: {rows:#?}"
+        );
+    }
+
+    editor.pending = true;
+    let (_, text) = render_config(&editor, 80, 24);
+    assert!(text.contains("Applying..."), "{text}");
+    assert!(!text.contains("Ctrl+S"), "{text}");
+}

@@ -1,8 +1,5 @@
 use super::*;
-use ratatui::{
-    layout::Rect,
-    text::{Line, Span},
-};
+use ratatui::{layout::Rect, text::Line};
 use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -51,6 +48,31 @@ enum TextTone {
     Error,
     Header,
     Selected,
+}
+
+const FOOTER_ACTIONS: [&str; 8] = [
+    "Ctrl+S save/apply",
+    "Ctrl+R reload: discards dirty on success",
+    "Ctrl+O models",
+    "Esc close",
+    "F1 help",
+    "Ctrl+D delete",
+    "F2 detail",
+    "Shift+Left/Right section",
+];
+
+fn action_rows(actions: &[&str], width: usize) -> Vec<String> {
+    let mut rows: Vec<String> = Vec::new();
+    for action in actions {
+        match rows.last_mut() {
+            Some(row) if row.width() + 3 + action.width() <= width => {
+                row.push_str(" | ");
+                row.push_str(action);
+            }
+            _ => rows.push((*action).to_owned()),
+        }
+    }
+    rows
 }
 
 /// One planned row for the active section. Planning is cheap (no value
@@ -144,7 +166,15 @@ impl ConfigEditor {
             panel_area,
         );
         let title = Line::styled(theme.clean(&panel.title()), theme.title());
-        let footer_y = panel_area.bottom().saturating_sub(2);
+        let actions: &[&str] = if self.pending {
+            &["Applying..."]
+        } else {
+            &FOOTER_ACTIONS
+        };
+        let action_rows = action_rows(actions, usize::from(panel_area.width));
+        let footer_y = panel_area
+            .bottom()
+            .saturating_sub(action_rows.len() as u16 + 1);
         let content_y = (panel_area.y + 2).min(footer_y);
         let content_height = footer_y.saturating_sub(content_y);
         let left_width = (panel_area.width / 4)
@@ -193,7 +223,16 @@ impl ConfigEditor {
                 Line::styled(super::super::sanitize_line(&label), style)
             })
             .collect();
-        frame.render_widget(Paragraph::new(section_rows), left);
+        let active_row = panel
+            .sections
+            .iter()
+            .position(|section| section.key == active)
+            .unwrap_or(0);
+        let first_row = active_row.saturating_sub(usize::from(left.height).saturating_sub(1));
+        frame.render_widget(
+            Paragraph::new(section_rows.into_iter().skip(first_row).collect::<Vec<_>>()),
+            left,
+        );
 
         let viewport = usize::from(right.height);
         let mut cursor = None;
@@ -234,25 +273,16 @@ impl ConfigEditor {
             frame.render_widget(Paragraph::new(visible), right);
         }
 
-        let status = self.status_line();
-        let actions = if self.pending {
-            "Applying..."
-        } else {
-            "Ctrl+S save/apply | Ctrl+R reload (discards dirty on success) | Ctrl+O models | Esc close"
-        };
-        // Actions and status keep their own rows: a long action strip must
-        // never cut the status note or the Gemini effort hint.
+        let mut footer: Vec<Line<'static>> = action_rows
+            .into_iter()
+            .map(|row| Line::styled(row, theme.accent()))
+            .collect();
+        footer.push(Line::styled(
+            super::super::sanitize_line(&self.status_line()),
+            theme.dim(),
+        ));
         frame.render_widget(
-            Paragraph::new(vec![
-                Line::from(vec![Span::styled(
-                    super::super::sanitize_line(actions),
-                    theme.accent(),
-                )]),
-                Line::from(vec![Span::styled(
-                    super::super::sanitize_line(&status),
-                    theme.dim(),
-                )]),
-            ]),
+            Paragraph::new(footer),
             Rect::new(
                 panel_area.x,
                 footer_y,
