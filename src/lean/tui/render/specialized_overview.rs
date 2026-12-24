@@ -37,7 +37,7 @@ impl Details {
                 match error {
                     Some(error) => Paragraph::new(theme.clean(error)).style(theme.warning()),
                     None => Paragraph::new(theme.chrome(
-                        "native session has not started · t input/retry · Ctrl+K direction",
+                        "native session has not started · t terminal · T retry · i direction",
                     ))
                     .style(theme.dim()),
                 };
@@ -254,7 +254,7 @@ fn native_status(
         .unwrap_or(if details.native_focus && active {
             "Ctrl+] preview"
         } else {
-            "t native input · Ctrl+K message · r retry"
+            "t native input · i message · T retry"
         })
         .to_owned()
 }
@@ -289,13 +289,13 @@ fn composer_status(
         return error.to_owned();
     }
     if details.history_unavailable {
-        return "No retained historical CLI snapshot; press o to open that earlier CLI session."
+        return "No retained historical CLI snapshot; press L to open that earlier CLI session."
             .into();
     }
     if details.selected_round.is_some() {
-        theme.chrome("Earlier round · o resume this session (read-only)")
+        theme.chrome("Earlier round · L resume this session (read-only)")
     } else {
-        theme.chrome("Attaching terminal… · r retry")
+        theme.chrome("Attaching terminal… · T retry")
     }
 }
 

@@ -2253,15 +2253,15 @@ mod tests {
     fn main_footer_hints_prioritized_by_width() {
         // Chat hints
         let wide = main_footer_hint(PanelFocus::Chat, false, false, None, 120);
-        assert!(wide.contains("Alt+Enter newline"));
-        assert!(wide.contains("F1 help"));
+        assert!(wide.contains("i type"));
+        assert!(wide.contains("? help"));
 
         let medium = main_footer_hint(PanelFocus::Chat, false, false, None, 80);
-        assert!(medium.contains("Ctrl+P"));
+        assert!(medium.contains(": actions"));
 
         let narrow = main_footer_hint(PanelFocus::Chat, false, false, None, 55);
-        assert!(narrow.contains("Esc"));
-        assert!(!narrow.contains("Alt+Enter"));
+        assert!(narrow.contains("i type") && narrow.contains(": actions"));
+        assert!(!narrow.contains("? help"));
 
         // Graph hints
         let graph_wide = main_footer_hint(PanelFocus::Graph, false, false, None, 120);
@@ -2269,7 +2269,7 @@ mod tests {
         assert!(graph_wide.contains("v diff"));
 
         let graph_narrow = main_footer_hint(PanelFocus::Graph, false, false, None, 55);
-        assert!(graph_narrow.contains("Tab chat"));
+        assert!(graph_narrow.contains("i type") && graph_narrow.contains(": actions"));
     }
 
     #[test]

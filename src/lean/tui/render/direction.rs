@@ -1,6 +1,6 @@
 //! One bottom dock for direction, editing, questions and contextual actions.
 use super::super::decision_queue::{HeadKeys, QueueId, Subject};
-use super::super::input_owner::{InputKind, InputOwner};
+use super::super::input_owner::{InputKind, InputOwner, Mode};
 use super::super::sanitize::sanitize_bounded;
 use super::super::*;
 use crate::lean::daemon::SessionActionResult;
@@ -699,7 +699,9 @@ pub(super) fn keybar(
                 ("↑ ↓ choice", KeyCode::Down, KeyModifiers::NONE),
                 head.confirm_key,
                 ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-                ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
+                (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
+                ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
+                ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
             ],
             theme,
         );
@@ -710,13 +712,18 @@ pub(super) fn keybar(
     }
     let claim = head.map_or(HeadKeys::NONE, |head| head.keys);
     let keys = if app.interview_visible() {
-        vec![
+        let mut keys = vec![
             ("enter answer", KeyCode::Enter, KeyModifiers::NONE),
             ("tab choices", KeyCode::Tab, KeyModifiers::NONE),
             ("PgDn review", KeyCode::PageDown, KeyModifiers::NONE),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
-        ]
+        ];
+        if app.mode() == Mode::Navigation {
+            keys.push((": actions", KeyCode::Char(':'), KeyModifiers::NONE));
+            keys.push(("? help", KeyCode::Char('?'), KeyModifiers::NONE));
+            keys.push(("i type", KeyCode::Char('i'), KeyModifiers::NONE));
+        }
+        keys
     } else if claim.confirm {
         // A queued decision holds Enter, so the hint says what the keys do now
         // rather than promising a send the head has taken. The send keeps a
@@ -741,7 +748,6 @@ pub(super) fn keybar(
             send,
             choice,
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
         ]
     } else {
         vec![
@@ -754,7 +760,6 @@ pub(super) fn keybar(
             ),
             ("ctrl t mode", KeyCode::Char('t'), KeyModifiers::CONTROL),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
         ]
     };
     super::chrome::keybar(app, frame, area, &keys, theme);
@@ -1060,7 +1065,7 @@ fn draw_extension(
                 frame,
                 head_row,
                 &Row {
-                    label: vec![Text::chrome("Review plan · Ctrl+L")],
+                    label: vec![Text::chrome("Review plan · p")],
                     action: Some(Action::Plan),
                     mark: Mark::Prompt,
                 },

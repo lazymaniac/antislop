@@ -17,9 +17,9 @@ impl PlanView {
             return;
         }
         let hints = if read_only {
-            &["Tasks (v)", "arrows select", "Shift+↑/↓ pan"][..]
+            &["Tasks (b)", "arrows select", "Shift+↑/↓ pan"][..]
         } else {
-            &["Tasks (v)", "arrows select", "d remove", "Shift+↑/↓ scroll"][..]
+            &["Tasks (b)", "arrows select", "D remove", "Shift+↑/↓ pan"][..]
         };
         let title = fit_hint(hints, usize::from(area.width.saturating_sub(4)), false);
         let block = panel(&format!(" {title} "), self.graph_focused, theme);
@@ -174,7 +174,7 @@ impl PlanView {
                     if read_only {
                         &["Selected task", "report in document"]
                     } else {
-                        &["Selected task", "c comment", "Ctrl+u/d scroll"]
+                        &["Selected task", "c comment", "Shift+PgUp/PgDn scroll"]
                     },
                     usize::from(area.width.saturating_sub(4)),
                     false,
@@ -213,15 +213,25 @@ impl PlanView {
         if view.tasks.is_empty() {
             return false;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
-            match key.code {
-                KeyCode::Char('d') => self.task_scroll = self.task_scroll.saturating_add(3),
-                KeyCode::Char('u') => self.task_scroll = self.task_scroll.saturating_sub(3),
-                _ => return false,
-            }
+        if key.modifiers == KeyModifiers::SHIFT
+            && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown)
+        {
+            self.task_scroll = if key.code == KeyCode::PageDown {
+                self.task_scroll.saturating_add(3)
+            } else {
+                self.task_scroll.saturating_sub(3)
+            };
             return true;
         }
-        if key.modifiers.contains(KeyModifiers::SHIFT) {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            return false;
+        }
+        if key.modifiers.contains(KeyModifiers::SHIFT)
+            && matches!(
+                key.code,
+                KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down
+            )
+        {
             let (x, y) = &mut self.graph_offset;
             match key.code {
                 KeyCode::Left => *x = x.saturating_sub(4),
@@ -240,7 +250,7 @@ impl PlanView {
             KeyCode::Down | KeyCode::Char('j') => (self.graph_selected + 1).min(last),
             KeyCode::PageUp => self.graph_selected.saturating_sub(5),
             KeyCode::PageDown => (self.graph_selected + 5).min(last),
-            KeyCode::Home | KeyCode::Char('g') => 0,
+            KeyCode::Home => 0,
             KeyCode::End | KeyCode::Char('G') => last,
             KeyCode::Left | KeyCode::Right => {
                 let task = &view.tasks[self.graph_selected];

@@ -336,7 +336,7 @@ fn replay_all_events(app: &mut App, client: &Client, conversation: &str) {
 }
 
 fn select_from_palette(app: &mut App, team: Team) {
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
     for ch in team.name().chars() {
         app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
     }

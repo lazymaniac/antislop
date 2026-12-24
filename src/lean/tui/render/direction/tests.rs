@@ -300,6 +300,7 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
         app.enhanced_keyboard = enhanced;
         app.set_focus(Focus::Chat);
         app.navigation.focus = NavigationFocus::Composer;
+        app.navigation.focus = NavigationFocus::Composer;
         if !draft.is_empty() {
             app.input = InputBuffer::with_text(draft);
         }
@@ -351,12 +352,10 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
             "the hint named a highlight the gate left elsewhere at {enhanced} \
              with {draft:?}: {screen:?}"
         );
-        for standing in ["esc back", "F1 help"] {
-            assert!(
-                screen.contains(&theme.chrome(standing)),
-                "the rule lost the key {standing:?} has always had: {screen:?}"
-            );
-        }
+        assert!(
+            screen.contains(&theme.chrome("esc back")),
+            "the rule lost the way back it has always had: {screen:?}"
+        );
         // The rule the hint paints is the one the head itself carries, so
         // the keyboard and the dock can never disagree about a key.
         let keys = Head::docked(&app).expect("the decision is queued").keys;
@@ -370,6 +369,7 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
     // names nothing at all.
     let mut idle = App::test_app();
     idle.set_focus(Focus::Chat);
+    idle.navigation.focus = NavigationFocus::Composer;
     idle.navigation.focus = NavigationFocus::Composer;
     let screen = painted(&draw(&mut idle, 100, 30, &theme));
     assert!(
@@ -394,6 +394,7 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
 fn a_failed_answer_reaches_the_status_line_as_the_daemon_wrote_it() {
     let mut app = app_with(&[approval(3, "run", "Run the capture check")]);
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.focus = NavigationFocus::Composer;
     let dialog = QueueId::Approval("run".into());
     assert_eq!(app.decision_queue()[0].id, dialog);
@@ -617,7 +618,7 @@ fn a_queued_head_answers_before_the_prompt_to_review_a_plan() {
         let theme = Theme::from_env();
         let terminal = draw(&mut app, 100, 30, &theme);
         let screen = painted(&terminal);
-        let prompt = theme.chrome("Review plan · Ctrl+L");
+        let prompt = theme.chrome("Review plan · p");
         assert_eq!(
             screen.contains(&prompt),
             prompt_shown,
@@ -829,8 +830,8 @@ fn collapsed_direction_input_has_empty_lines_above_and_below_text() {
                 );
             }
             app.key(crossterm::event::KeyEvent::new(
-                KeyCode::Char('k'),
-                KeyModifiers::CONTROL,
+                KeyCode::Char('i'),
+                KeyModifiers::NONE,
             ));
             let terminal = draw(&mut app, width, height, &theme);
             let input = app.direction_input_area;

@@ -446,7 +446,7 @@ impl super::App {
         }
     }
 
-    /// The chat surface the queue head may hold, and nothing else: the graph,
+    /// The composer the queue head may hold, and nothing else: the graph,
     /// the workbench panes and the attached CLI, the agent composer, the plan
     /// review and an open comment editor each keep their own Enter and their own
     /// digits, and an expanded graph card keeps the dock's rows. The focus test
@@ -455,10 +455,7 @@ impl super::App {
     /// rule would take a digit that belongs to a tab.
     fn chat_surface_holds_keys(&self) -> bool {
         self.navigation.background_focus == Focus::Chat
-            && matches!(
-                self.navigation.focus,
-                NavigationFocus::Chat | NavigationFocus::Composer
-            )
+            && self.navigation.focus == NavigationFocus::Composer
             && self.editor.is_none()
             && self.plan_view.is_none()
             && !self.details.as_ref().is_some_and(|details| details.editing)
@@ -585,9 +582,7 @@ impl super::App {
                 self.raise_head_option(&head.id, option);
                 Some(true)
             }
-            KeyCode::Char(digit @ '1'..='9')
-                if owner != InputOwner::Composer && !control && !alt =>
-            {
+            KeyCode::Char(digit @ '1'..='9') if docked && !control && !alt => {
                 let option = head.named(digit)?;
                 self.raise_head_option(&head.id, option);
                 Some(true)

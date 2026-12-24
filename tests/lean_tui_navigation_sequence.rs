@@ -381,7 +381,7 @@ fn open_reviewer_workbench(
         "real task diff loaded before selecting PTY",
     );
     assert!(draw(&mut app).contains("navigation-artifact.txt"));
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
     assert!(app.navigation.presentation().pinned);
     assert_eq!(
         app.navigation.presentation().terminal_owner.as_deref(),
@@ -455,7 +455,7 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     let conversation_a = app.conversation.clone();
     assert!(!conversation_a.is_empty());
 
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input.insert_str("first conversation draft");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     pump_until(
@@ -510,7 +510,7 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     draw(&mut app);
     assert!(app.navigation.presentation().zoomed);
     assert_eq!(app.details.as_ref().unwrap().selected_round, None);
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
     pump_until(
         &mut app,
         &updates,
@@ -620,7 +620,7 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     assert_ne!(conversation_a, conversation_b);
     app.input.insert_str("beta draft");
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
     wait_for("conversation picker", || app.picker.is_some());
     let limit = app.picker.as_ref().unwrap().conversations.len();
     let mut selected_a = false;
@@ -887,7 +887,7 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
         "real task diff loaded before selecting PTY",
     );
     assert!(draw(&mut app).contains("navigation-artifact.txt"));
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
     assert!(app.navigation.presentation().pinned);
     let owner = app
         .navigation
@@ -982,22 +982,22 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
     let keys = [
         (
             "F5",
-            KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE),
             false,
         ),
         (
             "F6",
-            KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
             false,
         ),
         (
             "Ctrl+P",
-            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
+            KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE),
             false,
         ),
         (
             "Ctrl+X",
-            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
+            KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE),
             false,
         ),
         (

@@ -127,7 +127,7 @@ pub struct App {
     pub graph_revealed: Option<String>,
     pub graph_collapsed: std::collections::HashSet<String>,
     pub graph_grouping: graph::GroupingMode,
-    /// Graph cards show their agents as pixel-art office workers (Ctrl+P).
+    /// Graph cards show their agents as pixel-art office workers.
     pub office_view: bool,
     /// When the event loop started; unset while nothing animates.
     pub(super) scene_clock: Option<std::time::Instant>,

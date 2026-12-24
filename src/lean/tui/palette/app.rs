@@ -6,10 +6,12 @@ use unicode_segmentation::UnicodeSegmentation;
 
 impl App {
     pub(in crate::lean::tui) fn help_here(&self) -> Help {
-        if self.picker.is_some() {
-            Help::Picker
-        } else if self.editor.is_some() {
+        if self.editor.is_some() {
             Help::Comment
+        } else if self.plan_history.is_some() {
+            Help::History
+        } else if self.plan_view.is_some() {
+            Help::Plan
         } else if self.diff.is_some() {
             Help::Diff
         } else if self.details.is_some() {
@@ -38,15 +40,9 @@ impl App {
             }
             KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(5),
             KeyCode::PageDown => self.help_scroll = (self.help_scroll + 5).min(max_scroll),
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.help_scroll = self.help_scroll.saturating_sub(3)
-            }
-            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.help_scroll = (self.help_scroll + 3).min(max_scroll)
-            }
             KeyCode::Home => self.help_scroll = 0,
             KeyCode::End => self.help_scroll = max_scroll,
-            KeyCode::Esc | KeyCode::F(1) | KeyCode::Char('?') => {
+            KeyCode::Esc | KeyCode::Char('?') => {
                 self.help = None;
                 self.help_scroll = 0;
                 return true;
@@ -410,6 +406,9 @@ impl App {
         match command {
             Command::Quit => false,
             command => {
+                if command != Command::Help {
+                    self.plan_history = None;
+                }
                 self.run_command(command);
                 true
             }

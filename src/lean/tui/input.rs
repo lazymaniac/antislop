@@ -65,7 +65,6 @@ impl App {
             || self.editor.is_some()
             || self.flow_editor.is_some()
             || self.graph_filters.is_some()
-            || self.interview_visible()
             || self
                 .details
                 .as_ref()
@@ -84,10 +83,18 @@ impl App {
             details.editing = true;
         }
         self.enter_composer();
-        if self.prompt_focus == decision_queue::PromptFocus::Dismissed {
-            self.prompt_focus = decision_queue::PromptFocus::Idle;
-        }
+        self.rearm_dismissed_decision();
         true
+    }
+
+    pub(super) fn rearm_dismissed_decision(&mut self) {
+        if self.prompt_focus == decision_queue::PromptFocus::Dismissed {
+            self.prompt_focus = if self.decision_queue().is_empty() {
+                decision_queue::PromptFocus::Idle
+            } else {
+                decision_queue::PromptFocus::Focused
+            };
+        }
     }
 
     pub fn comment_key(conversation: &str, plan: Option<&str>, target: &str) -> String {
@@ -263,12 +270,6 @@ impl App {
             KeyCode::Backspace if alt => self.remove_last_image_attachment(),
             KeyCode::Esc => self.chat_escape(),
             KeyCode::Char('a') if control => self.input.move_home(),
-            KeyCode::Char('r') if control => self.chat_history_or_resume(),
-            KeyCode::Char('x') if control => self.run_workflow(Command::Cancel),
-            KeyCode::Char('u') if control && self.input.is_empty() => self.scroll += 5,
-            KeyCode::Char('d') if control && self.input.is_empty() => {
-                self.scroll = self.scroll.saturating_sub(5);
-            }
             KeyCode::Char('s') if control => self.submit(),
             // What reaches this arm is a send, because the queue head takes the
             // key it claims before the composer route gets here: Ctrl+Enter
@@ -328,14 +329,6 @@ impl App {
                 self.history_draft_cursor,
                 self.history_draft_preferred_col,
             );
-        }
-    }
-
-    fn chat_history_or_resume(&mut self) {
-        if self.input.is_empty() && self.view.plan_resumable() {
-            self.run_workflow(Command::Resume);
-        } else {
-            self.picker = Some(Picker::new(Kind::History));
         }
     }
 

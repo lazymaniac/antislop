@@ -1,6 +1,3 @@
-pub(super) const SELECTION_HELP: &str =
-    "Ctrl+Y           copy selection (drag / double click selects)";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     InterviewQuestion,
@@ -43,6 +40,10 @@ pub enum Command {
     DirectExecute,
     LinkTask,
     ToggleOfficeView,
+    Palette,
+    Compose,
+    SearchHere,
+    Copy,
 }
 
 pub(super) const COMMANDS: [(Command, &str); 9] = [
@@ -60,15 +61,15 @@ pub(super) const COMMANDS: [(Command, &str); 9] = [
     ),
     (
         Command::ConversationDetails,
-        "Conversation details (inspector) · Ctrl+T",
+        "Conversation details (inspector)",
     ),
     (
         Command::TakeControl,
         "Take control: steer this conversation from this window",
     ),
-    (Command::Projects, "Open projects · Ctrl+G"),
-    (Command::SwitchConversation, "Open sessions · Ctrl+O"),
-    (Command::NewConversation, "New session · Ctrl+N"),
+    (Command::Projects, "Open projects"),
+    (Command::SwitchConversation, "Open sessions"),
+    (Command::NewConversation, "New session"),
     (
         Command::ToggleOfficeView,
         "Graph style: switch classic / office (pixel-art agents)",

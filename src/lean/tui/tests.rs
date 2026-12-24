@@ -106,7 +106,7 @@ fn ctrl_k_opens_the_shared_composer_without_changing_its_session_draft() {
     let mut app = test_app();
     app.input = InputBuffer::with_text("keep this draft 👩‍💻");
 
-    app.key(key_ctrl('k'));
+    app.key(key_press(KeyCode::Char('i')));
 
     assert_eq!(app.input.text, "keep this draft 👩‍💻");
     assert_eq!(app.navigation.screen, Screen::Graph);
@@ -182,6 +182,7 @@ fn image_file_drop_is_an_attachment_and_removal_preserves_the_text_draft() {
     std::fs::write(&image, crate::lean::content::valid_png_fixture()).unwrap();
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("please inspect");
     app.paste(&image.to_string_lossy());
     assert_eq!(app.input.text, "please inspect");
@@ -199,6 +200,7 @@ fn image_file_drop_is_an_attachment_and_removal_preserves_the_text_draft() {
 fn pasted_prose_ending_in_an_image_filename_remains_chat_text() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     let pasted = "the mockup is in screenshot.png";
 
     app.paste(pasted);
@@ -219,6 +221,7 @@ fn multiline_prose_with_an_image_path_remains_chat_text() {
     let pasted = format!("Please review this draft:\n{}", image.display());
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
 
     app.paste(&pasted);
 
@@ -237,6 +240,7 @@ fn invalid_image_drop_reports_error_without_replacing_unsent_text() {
     std::fs::write(&image, b"plain text").unwrap();
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("keep this draft");
     app.paste(&image.to_string_lossy());
     assert_eq!(app.input.text, "keep this draft");
@@ -257,6 +261,7 @@ fn invalid_image_drop_reports_error_without_replacing_unsent_text() {
 fn missing_image_file_uri_reports_error_without_replacing_unsent_text() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("preserve this draft");
 
     app.paste("file:///definitely/missing/attachment.png");
@@ -286,6 +291,7 @@ fn multiple_dropped_file_uris_attach_as_a_batch() {
     let pasted = format!("file://{first_uri}\n{}", second.display());
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("keep my text");
     app.paste(&pasted);
     assert_eq!(app.input.text, "keep my text");
@@ -526,7 +532,7 @@ fn workbench_historical_diff_does_not_render_the_current_diff() {
             .unwrap()
             .contains("No historical diff")
     );
-    for key in [KeyCode::Char('r'), KeyCode::Char('R')] {
+    for key in [KeyCode::Char('r'), KeyCode::Char('V')] {
         app.notice = None;
         let request_id = app.diff_request_id;
         app.key(key_press(key));
@@ -758,6 +764,7 @@ fn clicking_now_without_an_active_agent_leaves_graph_state_unchanged() {
     app.selected = "worker:t1".into();
     app.offset = (3, 4);
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let now = app.now_area.expect("activity status rendered");
@@ -1492,14 +1499,14 @@ pub fn key_ctrl(ch: char) -> event::KeyEvent {
 fn global_navigation_shortcuts_route_before_screens_and_keep_editor_ctrl_k() {
     let mut app = test_app();
     app.diff = Some(DiffView::new("t1".into()));
-    assert!(app.key_inner(key_ctrl('p')));
+    assert!(app.key_inner(key_press(KeyCode::Char(':'))));
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Commands);
     app.picker = None;
-    assert!(app.key_inner(key_ctrl('f')));
+    assert!(app.key_inner(key_press(KeyCode::Char('F'))));
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::History);
 
     app.picker = None;
-    assert!(app.key_inner(key_ctrl('t')));
+    assert!(app.key_inner(key_press(KeyCode::Char('w'))));
     assert_eq!(app.navigation.screen, Screen::Workbench);
     assert_eq!(app.navigation.target, WorkbenchTarget::Session);
     assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Summary);
@@ -1525,7 +1532,7 @@ fn global_navigation_shortcuts_route_before_screens_and_keep_editor_ctrl_k() {
 }
 
 #[test]
-fn configuration_keeps_ctrl_p_palette_access_and_contextual_help() {
+fn configuration_types_the_palette_and_help_keys_into_its_fields() {
     let mut app = test_app();
     app.config_editor = Some(
         config::ConfigEditor::new(
@@ -1534,17 +1541,16 @@ fn configuration_keeps_ctrl_p_palette_access_and_contextual_help() {
         )
         .unwrap(),
     );
-    assert!(app.key_inner(key_ctrl('p')));
-    assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Commands);
-    app.picker = None;
-    assert!(app.key_inner(key_press(KeyCode::F(1))));
-    assert_eq!(app.help, Some(Help::Picker));
-    assert!(
-        Help::Picker
-            .lines_for_width(80)
-            .iter()
-            .any(|line| line.contains("Shift+Left/Right"))
-    );
+    for ch in [':', '?'] {
+        assert!(app.key_inner(key_press(KeyCode::Char(ch))));
+    }
+    assert!(app.picker.is_none() && app.help.is_none());
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let screen = terminal_text(&terminal);
+    for key in ["Ctrl+N add", "Ctrl+D delete"] {
+        assert!(screen.contains(key), "{key} is missing: {screen}");
+    }
 }
 
 #[test]
@@ -1602,7 +1608,11 @@ fn interview_owns_global_navigation_shortcuts_except_its_command_palette() {
         "preserve this answer"
     );
 
-    assert!(app.key_inner(key_ctrl('p')));
+    app.interview_forms
+        .get_mut(&app.conversation)
+        .unwrap()
+        .selected = 0;
+    assert!(app.key_inner(key_press(KeyCode::Char(':'))));
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Commands);
     assert_eq!(
         app.interview_forms[&app.conversation].input.text,
@@ -1736,7 +1746,8 @@ fn reopening_a_workbench_target_does_not_restore_a_closed_composer_focus() {
         ..Default::default()
     });
     app.open_details("worker:t1".into());
-    app.key(key_ctrl('k'));
+    app.details.as_mut().unwrap().task_uuid = Some("task-uuid".into());
+    app.key(key_press(KeyCode::Char('i')));
     assert!(app.details.as_ref().unwrap().editing);
     app.open_details("reviewer:t1".into());
     app.open_details("worker:t1".into());
@@ -1908,9 +1919,7 @@ fn phone_controls_open_inspector_and_full_width_session_tasks() {
         let hit = app
             .chrome_keys
             .iter()
-            .find(|(_, code, modifiers)| {
-                *code == KeyCode::Char('b') && *modifiers == KeyModifiers::CONTROL
-            })
+            .find(|(_, code, modifiers)| *code == KeyCode::Char('b') && modifiers.is_empty())
             .unwrap()
             .0;
         app.mouse(event::MouseEvent {
@@ -1926,9 +1935,7 @@ fn phone_controls_open_inspector_and_full_width_session_tasks() {
         let hit = app
             .chrome_keys
             .iter()
-            .find(|(_, code, modifiers)| {
-                *code == KeyCode::Char('b') && *modifiers == KeyModifiers::CONTROL
-            })
+            .find(|(_, code, modifiers)| *code == KeyCode::Char('b') && modifiers.is_empty())
             .unwrap()
             .0;
         assert_eq!(hit.y + 1, app.workbench_areas.footer.bottom());
@@ -1959,7 +1966,7 @@ fn proposed_plan_opens_for_review_and_keeps_a_persistent_entry_after_dismissal()
         let mut app = test_app();
         app.input = InputBuffer::with_text("Unsent draft 👩‍💻");
         if editing {
-            app.key(key_ctrl('k'));
+            app.key(key_press(KeyCode::Char('i')));
         }
         app.apply_update(Update::Events {
             conversation: app.conversation.clone(), generation: app.generation,
@@ -2015,7 +2022,7 @@ fn workbench_navigation_keeps_role_tab_round_focus_and_split_preferences_per_tar
     assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchContent);
     assert!(app.key_inner(key_press(KeyCode::Tab)));
     assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchContent);
-    assert!(app.key_inner(key_ctrl('b')));
+    assert!(app.key_inner(key_press(KeyCode::Char('b'))));
     assert!(!app.navigation.presentation().list_visible);
     app.navigation
         .update_presentation(|presentation| presentation.split = false);
@@ -2027,13 +2034,13 @@ fn workbench_navigation_keeps_role_tab_round_focus_and_split_preferences_per_tar
     assert!(app.key_inner(key_press(KeyCode::Char('.'))));
     assert_eq!(app.navigation.presentation().round, None);
 
-    assert!(app.key_inner(key_ctrl('w')));
+    assert!(app.key_inner(key_press(KeyCode::Char('W'))));
     assert_eq!(
         app.navigation.target,
         WorkbenchTarget::Agent("reviewer:t1".into())
     );
     assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchContent);
-    assert!(app.key_inner(key_ctrl('w')));
+    assert!(app.key_inner(key_press(KeyCode::Char('W'))));
     assert_eq!(
         app.navigation.target,
         WorkbenchTarget::Agent("worker:t1".into())
@@ -2151,6 +2158,7 @@ fn escape_closes_plan_view_before_restoring_zoomed_split() {
 fn a_decision_nobody_answered_stays_queued_and_enter_answers_it() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.view.approvals.push(view::PendingApproval {
         request: "r1".into(),
         seq: 5,
@@ -2189,7 +2197,7 @@ fn a_decision_nobody_answered_stays_queued_and_enter_answers_it() {
 fn ctrl_m_opens_workflow_rigor_picker_from_chat_and_graph() {
     let mut app = test_app();
     app.input = InputBuffer::with_text("draft stays here");
-    assert!(app.key(key_ctrl('m')));
+    assert!(app.key(key_press(KeyCode::Char('M'))));
     assert!(matches!(
         app.picker.as_ref().map(|picker| picker.kind),
         Some(Kind::Rigor)
@@ -2198,7 +2206,7 @@ fn ctrl_m_opens_workflow_rigor_picker_from_chat_and_graph() {
 
     app.picker = None;
     app.set_focus(Focus::Graph);
-    assert!(app.key(key_ctrl('m')));
+    assert!(app.key(key_press(KeyCode::Char('M'))));
     assert!(matches!(
         app.picker.as_ref().map(|picker| picker.kind),
         Some(Kind::Rigor)
@@ -2220,6 +2228,7 @@ fn ctrl_enter_sends_chat_where_ctrl_m_keeps_the_workflow_rigor_picker() {
 
     app.set_focus(Focus::Chat);
     app.navigation.focus = NavigationFocus::Composer;
+    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("send this, do not open a picker");
     assert!(app.key(enter));
     assert!(app.picker.is_none(), "Ctrl+Enter still opened a picker");
@@ -2231,8 +2240,8 @@ fn ctrl_enter_sends_chat_where_ctrl_m_keeps_the_workflow_rigor_picker() {
 
     // Ctrl+M answers for every terminal, including the composer that owns the
     // draft the send above took.
-    app.navigation.focus = NavigationFocus::Chat;
-    assert!(app.key(key_ctrl('m')));
+    app.navigation.focus = NavigationFocus::Navigation;
+    assert!(app.key(key_press(KeyCode::Char('M'))));
     assert!(matches!(
         app.picker.as_ref().map(|picker| picker.kind),
         Some(Kind::Rigor)
@@ -2244,7 +2253,7 @@ fn help_and_picker_keep_ownership_when_routing_keys() {
     let mut app = test_app();
     app.input = InputBuffer::with_text("chat draft 👩‍💻");
     app.picker = Some(Picker::new(Kind::History));
-    app.show_help(Help::Picker);
+    app.show_help(Help::Chat);
 
     assert!(app.key(key_press(KeyCode::Char('x'))));
     assert_eq!(app.picker.as_ref().unwrap().query, "");
@@ -2426,10 +2435,10 @@ fn created_session_hands_the_goal_to_the_existing_composer() {
 #[test]
 fn project_and_session_shortcuts_and_palette_entries_are_available() {
     let mut app = test_app();
-    app.key(key_ctrl('g'));
+    app.key(key_press(KeyCode::Char('O')));
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Projects);
     app.key(key_press(KeyCode::Esc));
-    app.key(key_ctrl('o'));
+    app.key(key_press(KeyCode::Char('o')));
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Conversations);
 
     let picker = Picker::new(Kind::Commands);
@@ -2474,6 +2483,7 @@ fn native_escape_accepts_legacy_and_enhanced_ctrl_bracket() {
 fn ac_key_01_unconditional_pageup_transcript_scroll() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("multiline\ndraft\nmessage");
     app.input.cursor = 5;
     app.key(key_press(KeyCode::PageUp));
@@ -2488,6 +2498,7 @@ fn ac_key_01_unconditional_pageup_transcript_scroll() {
 fn ac_key_02_empty_input_history_scroll() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     assert!(app.input.is_empty());
     app.key(key_press(KeyCode::Up));
     assert_eq!(app.scroll, 1);
@@ -2499,6 +2510,7 @@ fn ac_key_02_empty_input_history_scroll() {
 fn chat_history_escape_restores_grapheme_safe_draft_cursor() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     let draft = "e\u{301}👩‍💻 draft";
     let cursor = "e\u{301}👩‍💻".len();
     app.input = InputBuffer::with_text(draft);
@@ -2599,7 +2611,7 @@ fn draft_preservation_across_panel_switching_and_modals() {
     assert!(app.editor.is_none());
     assert_eq!(app.input.text, "@t2 please investigate");
 
-    app.key(key_ctrl('k'));
+    app.key(key_press(KeyCode::Char('i')));
     assert_eq!(app.navigation.background_focus, Focus::Chat);
     assert_eq!(app.input.text, "@t2 please investigate");
 }
@@ -2690,7 +2702,7 @@ fn interview_draft_survives_background_failure_and_conversation_switches() {
 #[test]
 fn interview_home_preserves_unsent_answers_without_requesting_approval() {
     let mut app = test_app();
-    app.key(key_ctrl('k'));
+    app.key(key_press(KeyCode::Char('i')));
     app.view.workflow_phase = Some("interview".into());
     app.view.requirements_summary = "Goal and criteria".into();
     app.input = InputBuffer::with_text("Correction 👩‍💻");
@@ -2705,6 +2717,7 @@ fn interview_home_preserves_unsent_answers_without_requesting_approval() {
 fn chat_ctrl_a_plan_accept_vs_readline_home() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.view.apply(&serde_json::json!({
         "seq": 1,
         "kind": "plan_proposed",
@@ -2723,6 +2736,7 @@ fn chat_ctrl_a_plan_accept_vs_readline_home() {
 fn paste_routing_respects_help_modal_and_active_overlays() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("draft");
 
     // When Help is open, paste does NOT touch chat draft
@@ -2930,7 +2944,7 @@ fn ac_resp_01_app_draw_main_compact_switch_at_84_cols() {
     let text: String = buffer.content.iter().map(|c| c.symbol()).collect();
     assert!(text.contains("> antislop"));
     assert!(text.contains("00:00"));
-    assert!(text.contains("ctrl k"));
+    assert!(text.contains("i type"));
 
     // Switch to Focus::Graph
     app.set_focus(Focus::Graph);
@@ -2943,7 +2957,7 @@ fn ac_resp_01_app_draw_main_compact_switch_at_84_cols() {
     let text: String = buffer.content.iter().map(|c| c.symbol()).collect();
     assert!(text.contains("> antislop"));
     assert!(text.contains("00:00"));
-    assert!(text.contains("ctrl k"));
+    assert!(text.contains("i type"));
 }
 
 #[test]
@@ -2978,6 +2992,7 @@ fn app_draw_transcript_empty_state() {
     app.navigation
         .update_presentation(|presentation| presentation.tab = WorkbenchTab::Conversation);
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     assert!(app.view.transcript.is_empty());
     let backend = TestBackend::new(80, 24);
     let mut terminal = Terminal::new(backend).unwrap();
@@ -3035,7 +3050,7 @@ fn ac_edit_exact_width_chat_and_comment_cursor_stays_inside_inner_viewport() {
 
     for comment in [false, true] {
         let mut app = test_app();
-        app.key(key_ctrl('k'));
+        app.key(key_press(KeyCode::Char('i')));
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
         for (width, height) in [(60, 12), (100, 30), (60, 12), (12, 5), (60, 12)] {
             terminal.backend_mut().resize(width, height);
@@ -3241,8 +3256,8 @@ fn ac_help_app_draw_all_shortcuts_accessible_at_60x12() {
     assert!(text2.contains("delete to start / end of line"));
     assert!(text2.contains("attach an image from the system clipboard"));
     assert!(text2.contains("remove the latest pending image"));
-    assert!(text2.contains("cancel running work"));
-    assert!(text2.contains("pause / continue outside editors"));
+    assert!(text2.contains("cancel work"));
+    assert!(text2.contains("pause / continue"));
     assert!(text2.contains("always sent as chat"));
     assert!(text2.contains("search conversation"));
     assert!(text2.contains("command palette"));
@@ -3391,7 +3406,7 @@ fn the_plan_opens_from_every_panel_and_rejecting_asks_for_a_reason() {
         status: "proposed".into(),
         ..view::TaskRow::default()
     }];
-    app.key(key_ctrl('l'));
+    app.key(key_press(KeyCode::Char('p')));
     assert!(
         app.plan_view.is_some(),
         "Ctrl+L opens the plan from the chat"
@@ -3399,7 +3414,7 @@ fn the_plan_opens_from_every_panel_and_rejecting_asks_for_a_reason() {
     app.plan_view = None;
     // Even with the cursor in the draft, the shortcut does not type.
     app.input.insert_char('x');
-    app.key(key_ctrl('l'));
+    app.key(key_press(KeyCode::Char('p')));
     assert!(app.plan_view.is_some());
     assert_eq!(app.input.text, "x");
 
@@ -3409,7 +3424,7 @@ fn the_plan_opens_from_every_panel_and_rejecting_asks_for_a_reason() {
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let text = terminal_text(&terminal);
     assert!(text.contains("> antislop") && text.contains("feature/plan-ui"));
-    assert!(text.contains("C comment plan") && text.contains("Esc back"));
+    assert!(text.contains("W comment plan") && text.contains("Esc back"));
     assert_eq!(app.input.text, "x");
 
     app.handle_plan_action(PlanAction::Reject);
@@ -3875,6 +3890,7 @@ fn the_chat_shows_that_the_orchestrator_is_sending_then_thinking() {
     app.navigation
         .update_presentation(|presentation| presentation.tab = WorkbenchTab::Conversation);
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.view
         .cards
         .push(view::TranscriptCard::Message(view::MessageEntry {
@@ -4293,7 +4309,7 @@ fn footer_has_one_keybar_row_and_help_preserves_the_draft() {
     let hit = app
         .chrome_keys
         .iter()
-        .find(|(_, code, _)| *code == KeyCode::F(1))
+        .find(|(_, code, _)| *code == KeyCode::Char('?'))
         .unwrap()
         .0;
     assert_eq!(hit.y, 48);
@@ -4342,6 +4358,7 @@ fn the_footer_row_names_the_keys_that_are_live() {
         orchestrator: false,
         options: vec![("allow".into(), "Allow".into(), "allow".into())],
     });
+    app.prompt_focus = decision_queue::PromptFocus::Focused;
     let held = drawn(&mut app);
     assert!(
         held.contains(&theme.chrome("enter confirm")),
@@ -4352,6 +4369,7 @@ fn the_footer_row_names_the_keys_that_are_live() {
             && !held.contains(&theme.chrome("↑ ↓ focus")),
         "the row still promised keys the queued head took: {held:?}"
     );
+    app.prompt_focus = decision_queue::PromptFocus::Idle;
     // The canvas holds its own Enter, so the head leaves it there and the row
     // keeps naming the surface's rule rather than a confirm that cannot happen.
     app.set_focus(Focus::Graph);
@@ -4366,6 +4384,7 @@ fn the_footer_row_names_the_keys_that_are_live() {
     // draft sends with Enter, so the row names that send instead of an inspect
     // that would drop the draft.
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("draft");
     app.enhanced_keyboard = true;
     let enhanced = drawn(&mut app);
@@ -4415,6 +4434,7 @@ fn the_drawn_header_counts_a_dialog_the_user_cannot_answer_yet() {
     };
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.view.tasks = vec![view::TaskRow {
         id: "t1".into(),
         title: "Task t1".into(),
@@ -4737,7 +4757,7 @@ fn direction_bar_buttons_and_keybar_are_clickable_and_modal_safe() {
     let actions = app
         .chrome_keys
         .iter()
-        .find(|(_, code, _)| *code == KeyCode::Char('p'))
+        .find(|(_, code, _)| *code == KeyCode::Char(':'))
         .unwrap()
         .0;
     app.mouse(click(actions));
@@ -4764,7 +4784,7 @@ fn copy_shortcut_queues_text_for_the_rendering_thread() {
             modifiers: KeyModifiers::NONE,
         });
     }
-    assert!(app.key(key_ctrl('y')));
+    assert!(app.key(key_press(KeyCode::Char('y'))));
     let text = app
         .pending_clipboard
         .take()
@@ -4839,11 +4859,8 @@ fn a_wrapped_list_item_continues_under_its_text() {
 #[test]
 fn the_inspector_has_a_shortcut_a_terminal_does_not_send_as_tab() {
     let mut app = App::test_app();
-    app.key(event::KeyEvent::new(
-        KeyCode::Char('t'),
-        event::KeyModifiers::CONTROL,
-    ));
-    let details = app.details.as_ref().expect("Ctrl+T opens the inspector");
+    app.key(key_press(KeyCode::Char('w')));
+    let details = app.details.as_ref().expect("w opens the inspector");
     assert_eq!(details.key, "conversation");
 }
 
@@ -5044,14 +5061,14 @@ fn session_send_opens_conversation_only_if_navigation_has_not_moved() {
             title: "Selected task".into(),
             ..Default::default()
         });
-        app.key(key_ctrl('k'));
+        app.key(key_press(KeyCode::Char('i')));
         app.paste("Keep the branch 👩‍💻 é");
         app.key(key_press(KeyCode::Enter));
         accepted_rx.recv_timeout(Duration::from_secs(3)).unwrap();
         if navigation != "none" {
             app.key(key_press(KeyCode::Esc));
             if navigation == "keyboard" {
-                app.key(key_ctrl('t'));
+                app.key(key_press(KeyCode::Char('w')));
                 assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Summary);
             } else {
                 let mut terminal =
@@ -5098,7 +5115,7 @@ fn canvas_and_stage_composers_own_their_keys_and_preserve_independent_drafts() {
         reviewer_summary: Some("Review".into()),
         ..Default::default()
     }];
-    app.key(key_ctrl('k'));
+    app.key(key_press(KeyCode::Char('i')));
     app.paste("Session 👩‍💻 é");
     app.key(key_ctrl('j'));
     // `d` is chat text here. It used to name a decision surface that could
@@ -5109,7 +5126,7 @@ fn canvas_and_stage_composers_own_their_keys_and_preserve_independent_drafts() {
     assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);
     app.key(key_press(KeyCode::Esc));
     app.open_details("reviewer:t1".into());
-    app.key(key_ctrl('k'));
+    app.key(key_press(KeyCode::Char('i')));
     app.paste("Review draft");
     app.key(key_ctrl('j'));
     app.key(key_press(KeyCode::Char('h')));
@@ -5121,7 +5138,7 @@ fn canvas_and_stage_composers_own_their_keys_and_preserve_independent_drafts() {
     );
     app.key(key_press(KeyCode::Esc));
     app.open_details("worker:t1".into());
-    app.key(key_ctrl('k'));
+    app.key(key_press(KeyCode::Char('i')));
     app.paste("Worker draft");
     app.key(key_press(KeyCode::Esc));
     app.open_details("reviewer:t1".into());
@@ -5136,6 +5153,7 @@ fn canvas_and_stage_composers_own_their_keys_and_preserve_independent_drafts() {
 fn modal_input_help_precedes_background_composer_buttons() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("unsent 👩‍💻 é");
     let focus = app.navigation.clone();
@@ -5168,6 +5186,7 @@ fn modal_input_help_precedes_background_composer_buttons() {
 fn modal_input_flow_blocks_paste_and_background_pointer_navigation() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("draft");
     app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t1"));
     let title = app.flow_editor.as_ref().unwrap().title_input.text.clone();
@@ -5207,7 +5226,7 @@ fn modal_input_help_picker_and_comment_editor_have_one_owner() {
     });
     app.picker = Some(Picker::new(Kind::Commands));
     app.picker.as_mut().unwrap().query = "query".into();
-    app.show_help(Help::Picker);
+    app.show_help(Help::Chat);
     app.paste(" ignored");
     app.key(key_press(KeyCode::Char('x')));
     assert_eq!(app.picker.as_ref().unwrap().query, "query");
@@ -5281,7 +5300,7 @@ fn modal_input_help_is_visible_over_flow_and_configuration() {
         } else {
             app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t1"));
         }
-        app.key(key_press(KeyCode::F(1)));
+        app.show_help(Help::Chat);
         assert!(app.help.is_some());
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
@@ -5484,6 +5503,7 @@ fn the_keys_that_replaced_the_decision_layer_reach_the_chat_surface() {
     for code in [KeyCode::F(2), KeyCode::Char('d')] {
         let mut app = test_app();
         app.set_focus(Focus::Chat);
+        app.navigation.focus = NavigationFocus::Composer;
         app.input = InputBuffer::with_text("draft");
         app.view.approvals.push(view::PendingApproval {
             request: "permission".into(),
@@ -5512,6 +5532,7 @@ fn modal_input_image_drop_belongs_to_picker_or_comment_editor() {
     for picker in [false, true] {
         let mut app = test_app();
         app.set_focus(Focus::Chat);
+        app.navigation.focus = NavigationFocus::Composer;
         app.input = InputBuffer::with_text("chat draft");
         app.editor = Some(Editor {
             diff_anchor: None,
@@ -5575,6 +5596,7 @@ fn modal_input_preserves_event_specific_form_and_composer_exceptions() {
     let mut app = test_app();
     app.open_details("conversation".into());
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.focus = NavigationFocus::Composer;
     app.details.as_mut().unwrap().searching = true;
     app.details.as_mut().unwrap().query = "kept search".into();
@@ -6011,7 +6033,7 @@ fn graph_inspector_prioritizes_each_selected_roles_content_and_preserves_actions
             assert_eq!(app.input.text, "Unsent 👩‍💻 é draft");
         }
 
-        app.key(key_press(KeyCode::Char('o')));
+        app.key(key_press(KeyCode::Char('Z')));
         assert_eq!(app.navigation.screen, Screen::Graph);
         if width == 80 {
             let hit = app
@@ -6231,6 +6253,7 @@ pub(in crate::lean::tui) fn raised(app: &App, id: &decision_queue::QueueId) -> u
 pub(in crate::lean::tui) fn chat_app_with_a_queued_approval() -> App {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.view.apply(&serde_json::json!({
         "seq": 3,
         "kind": "approval_requested",
@@ -6257,6 +6280,7 @@ pub(in crate::lean::tui) fn chat_app_with_a_queued_approval() -> App {
 pub(in crate::lean::tui) fn chat_app_with_a_queued_completion() -> App {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.view.apply(&serde_json::json!({
         "seq": 9,
         "kind": "session_completed",
@@ -6282,6 +6306,7 @@ pub(in crate::lean::tui) fn interview_question_event(seq: u64) -> serde_json::Va
 pub(in crate::lean::tui) fn chat_app_with_a_queued_question() -> App {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.view.apply(&interview_question_event(5));
     app.sync_interview();
     app

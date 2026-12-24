@@ -67,6 +67,7 @@ fn enter_reaches_exactly_one_consumer() {
         // before this task there were two consumers of that digit.
         let mut app = chat_app_with_a_queued_completion();
         app.enhanced_keyboard = enhanced;
+        dock(&mut app);
         assert_eq!(
             app.decision_queue().first().map(|head| head.id.clone()),
             Some(decision_queue::QueueId::Completion(9)),
@@ -104,6 +105,7 @@ fn enter_reaches_exactly_one_consumer() {
         // With no head at all the keys are chat's, exactly as before.
         let mut quiet = test_app();
         quiet.set_focus(Focus::Chat);
+        quiet.navigation.focus = NavigationFocus::Composer;
         quiet.input = InputBuffer::with_text("send this");
         assert!(quiet.key(key_press(KeyCode::Enter)));
         assert!(
@@ -112,6 +114,7 @@ fn enter_reaches_exactly_one_consumer() {
         );
         let mut arrowed = test_app();
         arrowed.set_focus(Focus::Chat);
+        arrowed.navigation.focus = NavigationFocus::Composer;
         assert!(arrowed.key(key_press(KeyCode::Down)));
         assert!(
             arrowed.history_index.is_none() && arrowed.input.text.is_empty(),
@@ -120,32 +123,31 @@ fn enter_reaches_exactly_one_consumer() {
     }
 
     // On a terminal that cannot tell the two chords apart, Enter stays with the
-    // surface a draft was written on, at either chat focus: the head waits for
-    // a key the user can name rather than answering behind that draft.
-    for focus in [NavigationFocus::Chat, NavigationFocus::Composer] {
-        let mut app = chat_app_with_a_queued_approval();
-        app.enhanced_keyboard = false;
-        app.navigation.focus = focus;
-        app.input = InputBuffer::with_text("a draft with no chord of its own");
-        assert!(app.key(key_press(KeyCode::Enter)));
-        assert_eq!(
-            app.pending_send.as_deref(),
-            Some("a draft with no chord of its own"),
-            "Enter did not send the draft {focus:?} was holding"
-        );
-        assert_eq!(
-            app.submission(&head),
-            decision_queue::Submit::Idle,
-            "the head answered a draft {focus:?} was still sending"
-        );
-    }
+    // composer a draft was written in: the head waits for a key the user can
+    // name rather than answering behind that draft.
+    let mut app = chat_app_with_a_queued_approval();
+    app.enhanced_keyboard = false;
+    app.navigation.focus = NavigationFocus::Composer;
+    app.input = InputBuffer::with_text("a draft with no chord of its own");
+    assert!(app.key(key_press(KeyCode::Enter)));
+    assert_eq!(
+        app.pending_send.as_deref(),
+        Some("a draft with no chord of its own"),
+        "Enter did not send the draft the composer was holding"
+    );
+    assert_eq!(
+        app.submission(&head),
+        decision_queue::Submit::Idle,
+        "the head answered a draft the composer was still sending"
+    );
 
-    // The same two focuses, on the terminal that tells the two chords apart
+    // The same composer, on the terminal that tells the two chords apart
     // and so gives the head the Enter a draft cannot use: the head answers and
     // chat posts nothing, which is the half of the rule the composer reads.
-    for focus in [NavigationFocus::Chat, NavigationFocus::Composer] {
+    for focus in [NavigationFocus::Navigation, NavigationFocus::Composer] {
         let mut app = chat_app_with_a_queued_approval();
         app.navigation.focus = focus;
+        app.prompt_focus = decision_queue::PromptFocus::Focused;
         assert!(app.key(key_press(KeyCode::Enter)));
         assert!(
             matches!(
@@ -324,6 +326,7 @@ fn a_digit_behind_the_head_is_text_and_not_an_action() {
     // The same digit while the completion itself heads the queue raises the
     // action it names, and still posts nothing until that head is confirmed.
     let mut alone = chat_app_with_a_queued_completion();
+    dock(&mut alone);
     assert!(alone.key(digit));
     assert_eq!(
         raised(&alone, &completion),
@@ -529,7 +532,7 @@ fn the_head_pages_its_own_body_and_leaves_the_transcript_alone() {
 #[test]
 fn composer_returns_to_previous_surface() {
     use crate::lean::tui::input_owner::Mode;
-    let ctrl_k = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL);
+    let ctrl_k = key_press(KeyCode::Char('i'));
     let mut app = App::test_app();
     app.open("returning".into());
     app.open_details("conversation".into());
@@ -711,7 +714,7 @@ fn text_owners_insert_every_printable() {
     }
 
     let mut app = chat_app_with_a_queued_question();
-    app.prompt_focus = decision_queue::PromptFocus::Focused;
+    dock(&mut app);
     let conversation = app.conversation.clone();
     app.key(key_press(KeyCode::Char('2')));
     assert_eq!(app.interview_forms[&conversation].selected, 1);
@@ -757,6 +760,7 @@ enum Field {
 fn typing_in(field: Field) -> App {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     enter(&mut app, field);
     app
 }
@@ -861,6 +865,7 @@ fn prompt_arriving_mid_typing_keeps_the_draft() {
 fn a_question_summoned_behind_an_approval_leaves_the_composer_its_keys() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     arrive(&mut app, approval_event());
     arrive(&mut app, interview_question_event(5));
     app.view.user_decision = true;
@@ -892,6 +897,7 @@ fn entering_a_text_field_releases_a_summoned_question() {
     ] {
         let mut app = test_app();
         app.set_focus(Focus::Chat);
+        app.navigation.focus = NavigationFocus::Composer;
         if command == Command::AddressMessage {
             app.enter_composer();
         }
@@ -931,7 +937,7 @@ fn a_focused_dock_consumes_unlisted_letters() {
         arrive(&mut app, approval_event());
         assert_eq!(app.input_owner(InputKind::Key), InputOwner::Decision);
         let navigation = app.navigation.clone();
-        for ch in "abcdefghijklmnopqrstuvwxyz?/@: ".chars() {
+        for ch in "abcdefghjklmnpqrstuvwxyz/@ ".chars() {
             assert!(app.key(key_press(KeyCode::Char(ch))), "quit at {ch}");
         }
         assert_eq!(app.navigation, navigation, "{screen:?}");
@@ -940,5 +946,26 @@ fn a_focused_dock_consumes_unlisted_letters() {
         assert!(app.plan_view.is_none() && app.unblock.is_none());
         assert!(!answered(&app, false));
         assert!(app.pending_send.is_none() && app.input.is_empty());
+
+        assert!(app.key(key_press(KeyCode::Char(':'))));
+        assert!(app.picker.take().is_some(), "{screen:?}: `:`");
+        assert!(app.key(key_press(KeyCode::Char('?'))));
+        assert!(app.help.take().is_some(), "{screen:?}: `?`");
+        assert!(app.key(key_press(KeyCode::Char('o'))));
+        assert!(app.picker.take().is_some(), "{screen:?}: `o`");
+        assert!(app.key(key_press(KeyCode::Char('i'))));
+        assert_eq!(
+            app.navigation.focus,
+            NavigationFocus::Composer,
+            "{screen:?}"
+        );
+        assert!(!answered(&app, false));
     }
 }
+
+fn dock(app: &mut App) {
+    app.navigation.focus = NavigationFocus::Navigation;
+    app.prompt_focus = decision_queue::PromptFocus::Focused;
+}
+
+mod surfaces;

@@ -422,7 +422,7 @@ fn assert_mode_badges(theme: &Theme) {
         let mut composer = app();
         composer.enter_composer();
         badge(&mut composer, size, "TXT", "composer");
-        composer.show_help(Help::Picker);
+        composer.show_help(Help::Chat);
         badge(&mut composer, size, "NAV", "help over composer");
 
         let mut picker = app();
@@ -475,6 +475,7 @@ fn assert_mode_badges(theme: &Theme) {
 
     let mut chat = app();
     chat.set_focus(Focus::Chat);
+    chat.navigation.focus = NavigationFocus::Composer;
     badge(&mut chat, (100, 30), "TXT", "chat fallthrough");
 
     let mut terminal_app = app();

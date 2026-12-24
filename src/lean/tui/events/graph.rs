@@ -85,8 +85,6 @@ impl App {
             KeyCode::Down => -1,
             KeyCode::PageUp => height - 1,
             KeyCode::PageDown => 1 - height,
-            KeyCode::Char('u') if control => height / 2,
-            KeyCode::Char('d') if control => -(height / 2),
             _ => return false,
         };
         self.scroll_expanded_card(lines);
@@ -122,7 +120,7 @@ impl App {
         }
     }
 
-    /// The expanded card's tabs; a Diff opened with `4` or `d` counts too.
+    /// The expanded card's tabs; a Diff opened with `4` or `v` counts too.
     fn graph_tab_count(&self) -> usize {
         self.graph_expanded
             .as_deref()
@@ -161,16 +159,10 @@ impl App {
         let down = match key.code {
             KeyCode::PageDown => Some(true),
             KeyCode::PageUp => Some(false),
-            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(true),
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(false),
             _ => None,
         }?;
         let height = self.graph_viewport.map_or(10, |(_, height)| height);
-        let amount = if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
-            height.saturating_sub(2).max(1)
-        } else {
-            (height / 2).max(1)
-        };
+        let amount = height.saturating_sub(2).max(1);
         self.pan_graph(graph, down, amount, false);
         Some(true)
     }
@@ -203,13 +195,11 @@ impl App {
     }
 
     fn graph_action_key(&mut self, key: KeyEvent) -> bool {
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('b') {
-            if self.terminal_area.width < 120 {
-                self.navigation.compact_secondary = !self.navigation.compact_secondary;
-            } else {
-                self.graph_inspector_visible = !self.graph_inspector_visible;
-            }
-            return true;
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return false;
         }
         match key.code {
             KeyCode::Esc => {
@@ -220,10 +210,13 @@ impl App {
                     self.navigation.compact_secondary = false;
                 }
             }
-            KeyCode::Char('q') => return self.confirm_quit_if_unsent(),
-            KeyCode::Char('?') => self.show_help(Help::Graph),
-            KeyCode::Char('/') => self.picker = Some(Picker::new(Kind::Agents)),
-            KeyCode::Char('p') => self.run_workflow(Command::Plan),
+            KeyCode::Char('b') => {
+                if self.terminal_area.width < 120 {
+                    self.navigation.compact_secondary = !self.navigation.compact_secondary;
+                } else {
+                    self.graph_inspector_visible = !self.graph_inspector_visible;
+                }
+            }
             KeyCode::Char('u') => self.open_unblock(
                 if self.selected == ORCHESTRATOR && self.view.audit_retryable() {
                     None
@@ -231,24 +224,20 @@ impl App {
                     self.selected_work_stage()
                 },
             ),
-            KeyCode::Char('t')
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
+            KeyCode::Char('t') => {
                 if let Some(key) = self.selected_work_stage() {
                     self.activate_inspector(crate::lean::tui::work_units::InspectorAction::Pty(
                         key,
                     ));
+                } else {
+                    self.notice = Some("✗ no agent is selected to open a terminal for".into());
                 }
             }
-            KeyCode::Char('v') => {
-                if let Some(key) = self.selected_work_stage() {
-                    self.open_diff(&key);
-                }
-            }
+            KeyCode::Char('v') => match self.selected_work_stage() {
+                Some(key) if key.contains(':') => self.open_diff(&key),
+                _ => self.notice = Some("✗ no task is selected to show changes for".into()),
+            },
             KeyCode::Char('z') => self.toggle_selected_collapse(),
-            KeyCode::Char(' ') => self.run_workflow(Command::PauseOrContinue),
             KeyCode::Char('g') => self.graph_grouping = self.graph_grouping.next(),
             KeyCode::Char('f') => self.open_graph_filters(),
             KeyCode::Char(digit @ '1'..='3') if self.graph_expanded.is_some() => {
@@ -259,13 +248,11 @@ impl App {
             }
             KeyCode::Char('c') => self.open_graph_comment(),
             KeyCode::Char('e') => self.open_flow_edit(),
-            KeyCode::Char('a') => self.open_flow_add_dependent(),
+            KeyCode::Char('A') => self.open_flow_add_dependent(),
             KeyCode::Char('S') => self.open_flow_split(),
-            KeyCode::Char('h') => self.run_workflow(Command::Plans),
             KeyCode::Char('D') | KeyCode::Delete | KeyCode::Backspace => self.open_flow_retire(),
             KeyCode::Char('l') => self.toggle_flow_link(),
             KeyCode::Char('s') => self.open_live_steer(),
-            KeyCode::Char('R') => self.run_workflow(Command::OpenRigorPicker),
             KeyCode::Enter => {
                 if self.graph_link_source.is_some() {
                     self.toggle_flow_link();
@@ -276,7 +263,7 @@ impl App {
                     self.open_details(target);
                 }
             }
-            _ => {}
+            _ => return false,
         }
         true
     }

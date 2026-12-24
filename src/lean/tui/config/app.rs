@@ -13,11 +13,7 @@ impl App {
         {
             return false;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
-            return false;
-        } else if key.code == KeyCode::F(1) {
-            self.show_help(super::super::palette::Help::Picker);
-        } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
             self.reload_config();
         } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
             self.save_config();
@@ -116,7 +112,7 @@ fn config_reply(
                 .map_err(|error| error.to_string())?,
         )?;
         if current.base_source != source || current.path != path {
-            return Err("Configuration changed externally. Reopen it (F8) or use Ctrl+R to reload; draft preserved.".into());
+            return Err("Configuration changed externally. Reopen it (C) or use Ctrl+R to reload; draft preserved.".into());
         }
     }
     client.call(&request).map_err(|error| error.to_string())

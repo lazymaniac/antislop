@@ -144,13 +144,13 @@ pub fn diff_header(
 /// The widest hint that fits: each threshold is its hint's own width.
 pub fn diff_footer_hint(width: usize) -> &'static str {
     if width >= 113 {
-        "↑/↓ select · [/] file · Tab files/lines · f file list · c comment · R code review · r refresh · ? help · Esc back"
+        "↑/↓ select · [/] file · Tab files/lines · f file list · c comment · V code review · r refresh · ? help · Esc back"
     } else if width >= 99 {
-        "↑/↓ select · [/] file · Tab files/lines · c comment · R code review · r refresh · ? help · Esc back"
+        "↑/↓ select · [/] file · Tab files/lines · c comment · V code review · r refresh · ? help · Esc back"
     } else if width >= 68 {
-        "↑/↓ select · [/] file · Tab switch · c comment · R review · Esc back"
+        "↑/↓ select · [/] file · Tab switch · c comment · V review · Esc back"
     } else if width >= 49 {
-        "↑/↓ · [/] file · Tab · c comment · R review · Esc"
+        "↑/↓ · [/] file · Tab · c comment · V review · Esc"
     } else if width >= 39 {
         "↑/↓ · [/] file · Tab · c com · Esc back"
     } else {

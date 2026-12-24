@@ -122,6 +122,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.project = project.to_string_lossy().into_owned();
     app.conversation = conversation_id.clone();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.screen = Screen::Graph;
 
     let mut dialog_path = codex.as_os_str().to_owned();
@@ -157,6 +158,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     // belongs to that pane, so these answers are given on the chat surface,
     // where the dock and the keys that confirm it are.
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     let head = draw(&mut app);
     assert!(head.contains("Yes, proceed"), "{head}");
     assert!(head.contains("don't ask again"), "{head}");
@@ -211,6 +213,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.details = None;
     app.navigation.screen = Screen::Graph;
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.focus = NavigationFocus::Composer;
     app.key(key(KeyCode::Enter));
     let painted = refusal.split(' ').take(2).collect::<Vec<_>>().join(" ");
@@ -275,6 +278,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.details = None;
     app.navigation.screen = Screen::Graph;
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.key(key(KeyCode::Enter));
     wait_until("the retried answer did not resolve the approval", || {
         events(&daemon.client, &conversation_id)
@@ -318,14 +322,14 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     );
 
     app.key(key(KeyCode::Esc));
-    app.key(key_ctrl('l'));
+    app.key(KeyEvent::from(KeyCode::Char('p')));
     assert!(app.plan_view.is_some());
     draw(&mut app);
     let action = app
         .plan_view
         .as_mut()
         .unwrap()
-        .key(key(KeyCode::Char('C')), &app.view);
+        .key(key(KeyCode::Char('W')), &app.view);
     assert_eq!(action, PlanAction::CommentWholePlan);
     app.handle_plan_action(action);
     assert_eq!(
@@ -355,12 +359,12 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     pump_until_plan(&mut app, &updates, &conversation_id, |app| {
         app.view.plan.as_deref() == Some(original_plan.as_str())
     });
-    app.key(key_ctrl('l'));
+    app.key(KeyEvent::from(KeyCode::Char('p')));
     let action = app
         .plan_view
         .as_mut()
         .unwrap()
-        .key(key(KeyCode::Char('C')), &app.view);
+        .key(key(KeyCode::Char('W')), &app.view);
     app.handle_plan_action(action);
     assert_eq!(
         app.editor.as_ref().unwrap().input.text,
@@ -381,7 +385,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
             .iter()
             .all(|s| s == "proposed")
     );
-    app.key(key(KeyCode::Char('R')));
+    app.key(key(KeyCode::Char('V')));
     pump_until_plan(&mut app, &updates, &conversation_id, |app| {
         app.view.plan.as_deref() != Some(original_plan.as_str())
             && app.view.plan_proposed()
@@ -515,6 +519,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     rejected.project = project.to_string_lossy().into_owned();
     rejected.conversation = rejection_id.clone();
     rejected.set_focus(Focus::Chat);
+    rejected.navigation.focus = NavigationFocus::Composer;
     rejected.navigation.screen = Screen::Graph;
     pump_until_plan(&mut rejected, &rejected_updates, &rejection_id, |app| {
         !app.view.approvals.is_empty()
@@ -557,7 +562,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
         latest_statuses(&state, &rejection_id)
     );
     rejected.key(key(KeyCode::Esc));
-    rejected.key(key_ctrl('l'));
+    rejected.key(KeyEvent::from(KeyCode::Char('p')));
     let action = rejected
         .plan_view
         .as_mut()
@@ -646,6 +651,7 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     app.project = project.to_string_lossy().into_owned();
     app.conversation = conversation_id.clone();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.screen = Screen::Graph;
     let mut dialog_path = codex.as_os_str().to_owned();
     dialog_path.push(".dialog.turn");
@@ -711,8 +717,8 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     assert_eq!(app.navigation.screen, Screen::Workbench);
     // Dismiss the autofocused pending decision so navigation shortcuts reach the workbench.
     app.key(key(KeyCode::Esc));
-    app.key(key_ctrl('t'));
-    app.key(key_ctrl('k'));
+    app.key(key(KeyCode::Char('w')));
+    app.key(key(KeyCode::Char('i')));
     assert_eq!(app.navigation.focus, NavigationFocus::Composer);
     assert_eq!(app.navigation.background_focus, Focus::Chat);
     app.key(key(KeyCode::Esc));
@@ -722,6 +728,8 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         Focus::Chat,
         "leaving the composer for the pane moved the background surface off chat"
     );
+    // Writing gave the decision its rows back, so set it aside again.
+    app.key(key(KeyCode::Esc));
     let tab = app.navigation.presentation().tab;
     app.key(key(KeyCode::Char('2')));
     assert_eq!(
@@ -831,7 +839,8 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
 
     // Ctrl+M is the only route to the rigor picker, and it stays that way with
     // a decision waiting.
-    app.key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL));
+    app.key(key(KeyCode::Esc));
+    app.key(KeyEvent::new(KeyCode::Char('M'), KeyModifiers::NONE));
     assert!(
         app.picker.is_some(),
         "Ctrl+M stopped reaching the rigor picker"
@@ -908,7 +917,8 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     // decision queued behind it is untouched.
     on_chat_surface(&mut app);
     app.input.clear();
-    app.key(key_ctrl('l'));
+    // A waiting decision's rows keep `p`, so the plan is opened by command.
+    app.run_workflow(antislop::lean::tui::palette::Command::Plan);
     assert!(
         app.plan_view.is_some(),
         "the plan review did not open with a decision queued"
@@ -952,7 +962,9 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         "the comment editor's Enter did not put its comment on the wire"
     );
     assert_no_answer_for(&mut app, &updates, &second, "the comment editor's Enter");
-    for _ in 0..2 {
+    // Close the review, leave the composer, then set the waiting decision aside
+    // so the canvas has its Enter.
+    for _ in 0..3 {
         app.key(key(KeyCode::Esc));
     }
     assert!(app.editor.is_none() && app.plan_view.is_none());
@@ -972,7 +984,7 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         .unwrap_or(stage);
     app.key(key(KeyCode::Enter));
     assert_eq!(app.navigation.screen, Screen::Workbench);
-    app.key(key(KeyCode::Char('p')));
+    app.key(key(KeyCode::Char('P')));
     assert!(app.navigation.presentation().pinned);
     app.key(key(KeyCode::Char('t')));
     assert_eq!(app.navigation.presentation().tab, WorkbenchTab::Pty);
@@ -1035,6 +1047,8 @@ fn on_chat_surface(app: &mut App) {
     app.graph_expanded = None;
     app.navigation.screen = Screen::Graph;
     app.set_focus(Focus::Chat);
+    app.key(key(KeyCode::Char('i')));
+    app.navigation.focus = NavigationFocus::Composer;
 }
 
 /// The same, on the graph: with a workbench open its pane would take the key,
@@ -1280,10 +1294,6 @@ fn git(project: &Path, args: &[&str]) {
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
-}
-
-fn key_ctrl(ch: char) -> KeyEvent {
-    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
 }
 
 fn draw(app: &mut App) -> String {

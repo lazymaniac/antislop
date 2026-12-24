@@ -193,6 +193,7 @@ mod tests {
             KeyModifiers::CONTROL,
         ));
         app.input = InputBuffer::with_text("Retained draft 👩‍💻é");
+        app.navigation.focus = crate::lean::tui::NavigationFocus::Composer;
         app.view.idle = false;
         app.view.activity = Some("Orchestrator is working".into());
         app.view.apply(
@@ -253,7 +254,7 @@ mod tests {
                 assert_eq!(app.selected, "worker:t1");
                 app.selected = ORCHESTRATOR.into();
                 app.key(event::KeyEvent::new(
-                    KeyCode::F(5),
+                    KeyCode::Char('u'),
                     event::KeyModifiers::NONE,
                 ));
                 let f5 = app.unblock.take();
@@ -328,7 +329,7 @@ mod tests {
         let mut app = App::test_app();
         app.input = InputBuffer::with_text("chat draft");
         app.open_diff("worker:t1");
-        let project_key = event::KeyEvent::new(KeyCode::Char('g'), event::KeyModifiers::CONTROL);
+        let project_key = event::KeyEvent::new(KeyCode::Char('O'), event::KeyModifiers::NONE);
         app.key(project_key);
         assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Projects);
         app.key(event::KeyEvent::new(
@@ -555,10 +556,7 @@ mod tests {
         for (width, height) in [(80, 24), (160, 50)] {
             let mut app = App::test_app();
             app.input = InputBuffer::with_text("direction draft 👩‍💻é");
-            app.key(event::KeyEvent::new(
-                KeyCode::Char('k'),
-                KeyModifiers::CONTROL,
-            ));
+            app.key(event::KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| app.draw(frame)).unwrap();
             assert!(app.direction_input_area.y >= height - 8);
@@ -574,19 +572,13 @@ mod tests {
             );
             assert!(app.graph_area.unwrap().bottom() <= app.direction_area.y);
             if width == 160 {
-                let help = app
-                    .chrome_keys
-                    .iter()
-                    .find(|(_, code, _)| *code == KeyCode::F(1))
-                    .unwrap()
-                    .0;
+                assert!(
+                    app.chrome_keys
+                        .iter()
+                        .all(|(_, code, _)| *code != KeyCode::Char('?'))
+                );
                 let send = app.direction_actions.unwrap().0;
-                app.mouse(event::MouseEvent {
-                    kind: event::MouseEventKind::Down(event::MouseButton::Left),
-                    column: help.x,
-                    row: help.y,
-                    modifiers: KeyModifiers::NONE,
-                });
+                app.show_help(crate::lean::tui::palette::Help::Chat);
                 assert!(app.help.is_some());
                 app.mouse(event::MouseEvent {
                     kind: event::MouseEventKind::Down(event::MouseButton::Left),
@@ -830,7 +822,7 @@ mod tests {
         assert_eq!(buffer[(2, 46)].bg, crate::lean::tui::theme::ayu::RAISED);
         assert_eq!(buffer[(2, 47)].bg, crate::lean::tui::theme::ayu::RAISED);
         assert_eq!(buffer[(4, 46)].symbol(), ":");
-        assert_eq!(buffer[(2, 48)].symbol(), "i");
+        assert_eq!(buffer[(2, 48)].symbol(), ":");
         assert!(app.composer_opener.is_some_and(|rect| rect.height == 3));
         app.view.tasks.push(view::TaskRow {
             id: "t1".into(),

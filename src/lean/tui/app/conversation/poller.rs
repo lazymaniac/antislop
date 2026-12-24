@@ -152,6 +152,7 @@ mod tests {
             app.apply_update(replay.event_update(reply, cursor));
         };
         let confirm = |app: &mut App| {
+            app.prompt_focus = crate::lean::tui::decision_queue::PromptFocus::Focused;
             for code in [event::KeyCode::Char('2'), event::KeyCode::Enter] {
                 assert!(app.key(event::KeyEvent::new(code, event::KeyModifiers::NONE)));
             }
@@ -355,7 +356,7 @@ mod tests {
     #[test]
     fn only_an_untouched_empty_session_opens_in_the_composer() {
         use crate::lean::tui::NavigationFocus;
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use crossterm::event::{KeyCode, KeyEvent};
         let mut app = App::test_app();
         app.open("empty".into());
         assert_ne!(app.navigation.focus, NavigationFocus::Composer);
@@ -373,7 +374,7 @@ mod tests {
         assert_eq!(app.navigation.focus, NavigationFocus::Graph);
 
         app.open("navigated".into());
-        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::from(KeyCode::Char(':')));
         app.key(KeyEvent::from(KeyCode::Esc));
         replay(&mut app, json!([]));
         assert_eq!(app.navigation.focus, NavigationFocus::Graph);

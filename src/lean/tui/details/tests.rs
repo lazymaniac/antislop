@@ -30,7 +30,7 @@ fn a_panel_without_a_terminal_says_what_it_waits_for() {
     details.native.clear();
     details.selected_round = Some(1);
     terminal.draw(|frame| details.draw(frame, &view)).unwrap();
-    assert!(screen(&terminal).contains("o resume this session"));
+    assert!(screen(&terminal).contains("L resume this session"));
 }
 
 #[test]

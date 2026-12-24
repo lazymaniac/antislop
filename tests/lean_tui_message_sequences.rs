@@ -416,7 +416,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     let proxy = Proxy::start(&proxy_state, &state);
     let (mut app, updates) = App::test_app_with_client(proxy.client());
     app.open(conversation.clone());
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input = InputBuffer::with_text("sequence fixture request");
     proxy.drop_next_reply();
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -561,7 +561,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         "late reply must target another session"
     );
     app.open(other_conversation.clone());
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input = InputBuffer::with_text("late reply draft");
     proxy.hold_next_send_reply();
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -589,7 +589,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     assert_eq!(app.conversation, conversation);
     assert_eq!(app.input.text, "draft in the active session");
     app.input.clear();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
     assert!(
         app.picker.is_some(),
@@ -770,10 +770,10 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         // 'a' is the real Summary-view action that opens the agent composer.
         // Keep the transition on App::key so a shortcut/routing regression
         // fails before any draft or send assertions can mask it.
-        workbench_app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        workbench_app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         assert!(
             workbench_app.details.as_ref().unwrap().editing,
-            "agent composer opens from the Summary-view 'a' shortcut: tab={}, task_uuid={:?}, focus={:?}, selected_round={:?}, native_focus={}, native_input={}, diff={}",
+            "agent composer opens from the Summary-view 'i' shortcut: tab={}, task_uuid={:?}, focus={:?}, selected_round={:?}, native_focus={}, native_input={}, diff={}",
             workbench_app.details.as_ref().unwrap().tab,
             workbench_app.details.as_ref().unwrap().task_uuid,
             workbench_app.navigation.focus,

@@ -126,6 +126,35 @@ fn d3_configuration_screen_shows_sections_fields_errors_and_actions() {
 }
 
 #[test]
+fn config_key_lines_stay_whole_at_narrow_widths() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "project.toml".into(),
+    )
+    .unwrap();
+    for (width, height) in [(12, 5), (30, 8), (40, 9), (60, 20), (100, 30)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| editor.draw_with_theme(frame, &Theme::from_env(), None))
+            .unwrap();
+        let cells = &terminal.backend().buffer().content;
+        let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+        let add = ["Ctrl+N add", "^N"];
+        let delete = ["Ctrl+D delete", "^D"];
+        if width >= 40 && height >= 9 {
+            assert!(text.contains("Configuration"), "{width}x{height}: {text}");
+        }
+        for keys in [add, delete] {
+            assert!(
+                keys.iter().any(|key| text.contains(key)),
+                "{width}x{height} lost {keys:?}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn selected_long_field_keeps_its_cursor_segment_visible() {
     use ratatui::{Terminal, backend::TestBackend};
     let mut editor = ConfigEditor::new(

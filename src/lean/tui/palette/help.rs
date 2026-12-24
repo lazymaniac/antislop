@@ -1,4 +1,4 @@
-use super::catalog::SELECTION_HELP;
+use super::super::keymap::{self, Keys};
 use super::*;
 /// Where the help was opened, for the keys it lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -8,31 +8,53 @@ pub enum Help {
     Details,
     Diff,
     Comment,
-    Picker,
+    Plan,
+    History,
 }
 
 impl Help {
-    fn lines(self) -> &'static [&'static str] {
+    fn lines(self) -> Vec<String> {
         match self {
-            Help::Chat => help_chat(),
-            Help::Graph => help_graph(),
-            Help::Details => help_details(),
-            Help::Diff => help_diff(),
-            Help::Comment => help_comment(),
-            Help::Picker => help_picker(),
+            Help::Chat => surface(help_chat(), &[]),
+            Help::Graph => surface(help_graph(), keymap::GRAPH),
+            Help::Details => surface(help_details(), keymap::WORKBENCH),
+            Help::Diff => surface(help_diff(), keymap::DIFF),
+            Help::Comment => surface(help_comment(), &[]),
+            Help::Plan => surface(help_plan(), keymap::PLAN),
+            Help::History => surface(help_history(), keymap::HISTORY),
         }
+    }
+
+    fn global_lines(self) -> Vec<String> {
+        let unavailable: &[char] = match self {
+            Help::Chat | Help::Graph | Help::Details => &[],
+            Help::Diff => &['/', 'y'],
+            Help::Comment | Help::Plan | Help::History => return Vec::new(),
+        };
+        std::iter::once("Global keys (while not writing)".to_owned())
+            .chain(
+                keymap::GLOBAL
+                    .iter()
+                    .filter(|binding| !unavailable.contains(&binding.key))
+                    .map(|binding| key_line(&keymap::name(binding.key), binding.label)),
+            )
+            .chain(
+                [
+                    "Ctrl+Y           copy selection while writing",
+                    "Ctrl+C           quit frontend; daemon work continues",
+                    "Editors keep their text-editing keys; Esc leaves the editor first",
+                    "Native PTY: Ctrl+]      navigation; Shift+Up/Down agents; other keys go to CLI",
+                ]
+                .map(str::to_owned),
+            )
+            .collect()
     }
 
     pub fn lines_for_width(self, inner: usize) -> Vec<String> {
         self.lines()
-            .iter()
-            .chain(
-                matches!(self, Help::Chat | Help::Graph | Help::Details | Help::Diff)
-                    .then_some(help_global())
-                    .into_iter()
-                    .flatten(),
-            )
-            .flat_map(|line| help_line(line, inner))
+            .into_iter()
+            .chain(self.global_lines())
+            .flat_map(|line| help_line(&line, inner))
             .collect()
     }
 
@@ -207,10 +229,21 @@ fn append_help_word(current: &mut String, word: &str, width: usize, out: &mut Ve
     }
 }
 
+fn key_line(key: &str, label: &str) -> String {
+    format!("{key:<17}{label}")
+}
+
+fn surface(lines: &[&str], keys: Keys) -> Vec<String> {
+    keys.iter()
+        .map(|(key, label)| key_line(&keymap::name(*key), label))
+        .chain(lines.iter().map(|line| (*line).to_owned()))
+        .collect()
+}
+
 fn help_chat() -> &'static [&'static str] {
     &[
-        // A decision that waits for an answer owns the keys below until it is
-        // answered, which is the one exception each of these lines carries.
+        // A decision that waits for an answer owns the keys below while the
+        // composer is active, which is the exception each of these lines carries.
         "Enter            send to the displayed recipient, or confirm a waiting decision's highlighted choice",
         "Ctrl+Enter       send while a waiting decision holds Enter",
         "Ctrl+V           attach an image from the system clipboard",
@@ -219,31 +252,19 @@ fn help_chat() -> &'static [&'static str] {
         "Alt+Enter, Ctrl+J  newline in draft",
         "↑/↓              line in draft; sent history at edges (a waiting decision moves its choice while the draft is empty)",
         "PgUp/PgDn        scroll conversation (a decision with a body of its own pages that body)",
-        SELECTION_HELP,
         // Named below the first page: the terminal that needs it is the one the
         // keybar already tells about, and the first page stays the composer's
         // own essentials.
         "Ctrl+S           that send where a terminal cannot tell Ctrl+Enter from Enter",
-        "Ctrl+D / Ctrl+U  half page down / up (empty draft)",
         "Ctrl+R           change recipient (including broadcast)",
+        "Ctrl+T           queue / steer / interrupt the running turn",
         "Ctrl+A / Ctrl+E  line start / end",
         "Ctrl+U / Ctrl+K  editors: delete to start / end of line",
         "Ctrl+W           delete word left",
-        "Ctrl+E           move to end of line",
-        "Ctrl+X           cancel running work",
-        "Space            pause / continue outside editors",
-        "Ctrl+N / O / G    new / switch conversation / project",
-        "Ctrl+F / Ctrl+L  search conversation / open plan",
-        "Ctrl+T           session Workbench",
-        "Ctrl+P           command palette",
-        "F1 / [?]         help",
         "Planning starts after you confirm the scope",
-        "h / u            plan history / recovery outside editors",
-        "F7 / F8          reject proposed plan / configuration",
-        "/direct text     run the text as a 1-task plan (other actions: Ctrl+P)",
-        "text             always sent as chat; actions use keys or Ctrl+P",
+        "/direct text     run the text as a 1-task plan (other actions: command palette)",
+        "text             typed text is always sent as chat; keys act once you leave the composer",
         "Esc              close composer and retain draft",
-        "Ctrl+C           exit outside native input",
     ]
 }
 
@@ -251,31 +272,10 @@ fn help_graph() -> &'static [&'static str] {
     &[
         "arrows           select a work card",
         "Enter            open selected or remembered stage in Workbench",
-        "Ctrl+B           show / hide the graph inspector",
-        "/                find agent",
-        "Ctrl+K           give direction to the orchestrator",
-        "Space            pause / continue",
-        "t / v            open selected stage PTY / changes",
-        "u                agent actions: restart orchestrator/worker or unblock",
-        "c                comment on selected element",
-        "g                toggle grouping (dependencies / state)",
-        "1-4              show / hide dependencies, review, messages, supervision",
-        "f                filters: relations, cards by state and provider",
-        "z                fold / unfold a work card",
+        "Tab/Shift+Tab    select a stage in the inspector",
         "PgUp/PgDn, wheel scroll the graph (Shift+wheel sideways)",
         "Inspector wheel / Shift+PgUp/PgDn  scroll full messages",
         "Shift+Home/End   first / last message row in inspector",
-        SELECTION_HELP,
-        "Ctrl+D / Ctrl+U  half page down / up",
-        "Ctrl+P           command palette (also graph style: classic / office)",
-        "Ctrl+T           session Workbench",
-        "Ctrl+R           resume plan when available",
-        "F1 / ? / [?]     help",
-        "Tab/Shift+Tab    select a stage in the inspector",
-        "q                quit (work continues in daemon)",
-        "e / a / S        flow editor: edit task / add dependent / split",
-        "h / D / l        plan history / retire task / link dependency",
-        "s / R            steer agent / workflow rigor",
     ]
 }
 
@@ -285,29 +285,11 @@ fn help_details() -> &'static [&'static str] {
         "Left/Right, Shift+Left/Right  previous / next Workbench tab",
         "Shift+Up/Down    previous / next agent from any Workbench pane",
         "Tab/Shift+Tab    sidebar / content / terminal focus",
-        "Ctrl+B           show / hide the task and agent list",
-        "z                zoom focused panel / restore split",
         "Alt+Up/Down      resize terminal in split view",
-        "p                pin / unpin terminal owner",
         "Alt+Left/Right   previous / next result document",
-        "Workbench       , / . select round; . on newest follows live work",
-        "F5 / u          task recovery actions; 1–3 session completion actions",
-        "Space / Ctrl+X  pause/continue or cancel the current session",
-        "Ctrl+P          command palette",
-        "t / Ctrl+K       native CLI input / selected stage composer",
-        "Ctrl+R           composer: change recipient, including broadcast",
-        "Ctrl+T           composer: queue / steer / interrupt the running turn",
-        "Ctrl+]           leave native PTY input; return to Workbench navigation",
+        "u                task recovery actions; 1–3 session completion actions",
         "PTY: Ctrl+]      navigation; Shift+Up/Down agents; other keys go to CLI",
-        "Ctrl+W           switch worker / reviewer target",
-        "h / r            plan history / retry native attachment",
         "↑/↓ PgUp/PgDn    scroll conversation and other content",
-        "gg / G           first / last entry; G follows live session",
-        "m                task dashboard / terminals (Overview)",
-        "Ctrl+D / Ctrl+U  half page down / up",
-        "c                comment on agent",
-        SELECTION_HELP,
-        "r / o / x        resolve / reopen / delete comment",
         "Enter            fold / expand dashboard card (Overview)",
         "Esc              back to graph",
     ]
@@ -316,19 +298,36 @@ fn help_details() -> &'static [&'static str] {
 fn help_diff() -> &'static [&'static str] {
     &[
         "↑/↓ PgUp/PgDn    select line (or file)",
-        "Ctrl+D / Ctrl+U  half page down / up",
-        "[/] or ←/→       previous / next file",
+        "←/→              previous / next file",
         "Workbench: Tab   sidebar / content / terminal (Shift+Tab reverses)",
         "Shift+Left/Right  previous / next Workbench tab",
-        "Ctrl+B / z       Workbench list / zoom focused panel",
-        "Alt+Up/Down / p  resize split / pin terminal owner",
+        "b / z            Workbench list / zoom focused panel",
+        "Alt+Up/Down / P  resize split / pin terminal owner",
         ", / .            Workbench round; . on newest follows live",
-        "Terminal: t      focus and enter native PTY; Ctrl+] returns",
-        "f                hide / show the file list",
-        "c                comment on line or file",
-        "R                code review of this change",
-        "r                refresh",
+        "t                focus and enter native PTY; Ctrl+] returns",
         "Esc              Workbench Summary / back from graph inspector",
+    ]
+}
+
+fn help_plan() -> &'static [&'static str] {
+    &[
+        "↑/↓ PgUp/PgDn    move",
+        "Home / End       top / bottom",
+        "←/→, Tab, Enter  choose and press a button",
+        "Shift+PgUp/PgDn  scroll the selected task (graph panel)",
+        ":                command palette",
+        "?                help",
+        "Esc, q           close",
+    ]
+}
+
+fn help_history() -> &'static [&'static str] {
+    &[
+        "↑/↓ PgUp/PgDn    scroll the report, or select a task in the graph panel",
+        "Home / End       top / bottom",
+        "Shift+arrows     pan the graph panel",
+        ":                command palette",
+        "Esc              close",
     ]
 }
 
@@ -345,52 +344,5 @@ fn help_comment() -> &'static [&'static str] {
         "Ctrl+U / Ctrl+K  editors: delete to start / end of line",
         "Ctrl+W, Alt+Backspace  delete word left",
         "Esc              cancel comment (chat draft stays)",
-    ]
-}
-
-fn help_picker() -> &'static [&'static str] {
-    &[
-        "text             filter list by typed words",
-        "Backspace        delete last query character",
-        "↑/↓              select item from list",
-        "PgUp/PgDn        move through a long list",
-        "Home/End         first / last item",
-        "Enter            confirm selected item",
-        "Del              delete the selected conversation (asks y/n)",
-        "Esc              close list (chat draft stays)",
-        "Configuration editor",
-        "Shift+Left/Right  previous / next section",
-        "Up / Down        previous / next field",
-        "Tab              move between fields",
-        "Enter            cycle a choice",
-        "Ctrl+N / Ctrl+D  add / delete provider, profile or route",
-        "Ctrl+O           discover and pick a model on a model field",
-        "  in the picker  Up/Down move · Enter pick · Esc cancel",
-        "Ctrl+S           validate and apply the draft",
-        "Ctrl+R           refresh without losing a dirty draft",
-        "Ctrl+P           open command palette",
-        "Esc              close configuration",
-    ]
-}
-
-fn help_global() -> &'static [&'static str] {
-    &[
-        "Global navigation (outside editors, forms and native PTY)",
-        "F1               context help",
-        "Ctrl+P           command palette",
-        "Ctrl+T / Ctrl+I  session Workbench (Ctrl+I where distinct from Tab)",
-        "Ctrl+F / Ctrl+K  conversation search / session composer",
-        "Global workflow actions (also available through Ctrl+P):",
-        "Ctrl+N / Ctrl+O  new / switch conversation",
-        "Ctrl+G / Ctrl+L  project picker / plan",
-        "Ctrl+M           workflow rigor",
-        "Enter            send chat, or confirm the decision waiting for an answer",
-        "F3 / F4 / F5     interview question / plan history / task actions",
-        "F6 / F7 / F8     pause-continue / reject plan / configuration",
-        "Ctrl+X           cancel running work",
-        "Ctrl+Y           copy selected application text",
-        "Ctrl+C           quit frontend; daemon work continues",
-        "Editors keep their text-editing keys; Esc leaves the editor first",
-        "Native PTY: Ctrl+]      navigation; Shift+Up/Down agents; other keys go to CLI",
     ]
 }

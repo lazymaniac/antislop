@@ -1,4 +1,6 @@
 use super::super::decision_queue::HeadKeys;
+use super::super::input_owner::Mode;
+use super::super::keymap;
 use super::super::*;
 use ratatui::layout::Alignment;
 
@@ -31,6 +33,7 @@ fn draw_plan(
         super::chrome::branded_area(app, frame, theme),
         head.is_some(),
     );
+    let area = super::chrome::notice_row(app, frame, area, theme);
     let plan = app.plan_view.as_mut().unwrap();
     // PlanView::draw and its presentation helpers remain pending ownership transfer
     // to tui-specialized-screens; this coordinator only dispatches and syncs viewport state.
@@ -236,21 +239,38 @@ fn draw_workbench_dock(
     if super::direction::keybar(app, frame, keys, theme, head) {
         return;
     }
+    if app.mode() == Mode::Pty {
+        super::chrome::keybar(
+            app,
+            frame,
+            keys,
+            &[
+                ("ctrl ] release", KeyCode::Char(']'), KeyModifiers::CONTROL),
+                ("shift ↑/↓ agent", KeyCode::Down, KeyModifiers::SHIFT),
+            ],
+            theme,
+        );
+        return;
+    }
+    let actions = keymap::entry(Command::Palette, "actions");
+    let typing = keymap::entry(Command::Compose, "type");
+    let help = keymap::entry(Command::Help, "help");
     super::chrome::keybar(
         app,
         frame,
         keys,
         &[
-            ("ctrl b tasks", KeyCode::Char('b'), KeyModifiers::CONTROL),
+            (actions.0.as_str(), actions.1, actions.2),
+            (typing.0.as_str(), typing.1, typing.2),
+            ("b tasks", KeyCode::Char('b'), KeyModifiers::NONE),
             ("shift ← tabs", KeyCode::Left, KeyModifiers::SHIFT),
             ("shift →", KeyCode::Right, KeyModifiers::SHIFT),
             ("tab panes", KeyCode::Tab, KeyModifiers::NONE),
             ("t terminal", KeyCode::Char('t'), KeyModifiers::NONE),
-            ("p pin", KeyCode::Char('p'), KeyModifiers::NONE),
+            ("P pin", KeyCode::Char('P'), KeyModifiers::NONE),
             ("z expand", KeyCode::Char('z'), KeyModifiers::NONE),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
+            (help.0.as_str(), help.1, help.2),
         ],
         theme,
     );
@@ -391,7 +411,7 @@ fn draw_workbench_list(
             Rect::new(area.x, area.bottom() - 3, area.width, 1),
         );
         frame.render_widget(
-            Paragraph::new(theme.chrome("p · pin this terminal")).style(theme.dim()),
+            Paragraph::new(theme.chrome("P · pin this terminal")).style(theme.dim()),
             Rect::new(area.x, area.bottom() - 1, area.width, 1),
         );
     }
@@ -423,42 +443,39 @@ impl App {
         let claimed = head.map_or(HeadKeys::NONE, |head| head.claimed_keys());
         let confirm = if let Some(head) = head.filter(|_| claimed.confirm) {
             head.confirm_key
-        } else if self.navigation.background_focus == Focus::Chat && !self.input.is_empty() {
-            ("enter send", KeyCode::Enter, KeyModifiers::NONE)
         } else {
             ("enter inspect", KeyCode::Enter, KeyModifiers::NONE)
         };
-        super::chrome::keybar(
-            self,
-            frame,
-            footer,
-            &[
-                (
-                    if self.navigation.compact_secondary {
-                        "canvas"
-                    } else {
-                        "inspector"
-                    },
-                    KeyCode::Char('b'),
-                    KeyModifiers::CONTROL,
-                ),
-                (
-                    if claimed.selection {
-                        "↑ ↓ choice"
-                    } else {
-                        "↑ ↓ focus"
-                    },
-                    KeyCode::Down,
-                    KeyModifiers::NONE,
-                ),
-                confirm,
-                (pause, KeyCode::Char(' '), KeyModifiers::NONE),
-                ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
-                ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
-                ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
-            ],
-            theme,
-        );
+        let actions = keymap::entry(Command::Palette, "actions");
+        let typing = keymap::entry(Command::Compose, "type");
+        let history = keymap::entry(Command::Plans, "history");
+        let help = keymap::entry(Command::Help, "help");
+        let inspector = if self.navigation.compact_secondary {
+            "b canvas"
+        } else {
+            "b inspector"
+        };
+        let mut hints = vec![
+            (actions.0.as_str(), actions.1, actions.2),
+            (typing.0.as_str(), typing.1, typing.2),
+            (history.0.as_str(), history.1, history.2),
+            (help.0.as_str(), help.1, help.2),
+            (
+                if claimed.selection {
+                    "↑ ↓ choice"
+                } else {
+                    "↑ ↓ focus"
+                },
+                KeyCode::Down,
+                KeyModifiers::NONE,
+            ),
+            confirm,
+            (pause, KeyCode::Char(' '), KeyModifiers::NONE),
+        ];
+        if self.navigation.background_focus == Focus::Graph && self.diff.is_none() {
+            hints.insert(1, (inspector, KeyCode::Char('b'), KeyModifiers::NONE));
+        }
+        super::chrome::keybar(self, frame, footer, &hints, theme);
     }
 
     pub(super) fn draw_main(

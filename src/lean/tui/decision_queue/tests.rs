@@ -22,6 +22,7 @@ fn key(code: KeyCode) -> KeyEvent {
 fn chat_app_with_a_queued_approval() -> App {
     let mut app = App::test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.view.apply(&approval_requested(
         3,
         "capture",
@@ -112,6 +113,7 @@ fn apply_history_page(app: &mut App, events: Vec<Value>, history_pending: bool) 
 fn switched(app: &mut App, conversation: &str) {
     app.open(conversation.into());
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
 }
 
 fn replay_app() -> (App, UpdateReceiver) {
@@ -122,6 +124,7 @@ fn replay_app_at(state: &Path) -> (App, UpdateReceiver) {
     let (mut app, updates) = App::test_app_with_client(Client::at(state));
     app.conversation = "session-a".into();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     (app, updates)
 }
 
@@ -339,6 +342,7 @@ fn lost_approval_acknowledgement_keeps_replayed_answer_pending() {
     let (mut app, updates) = App::test_app_with_client(Client::at(state.path()));
     app.conversation = "session-a".into();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     let approval = approval_requested(4, "cli", "user", "Allow?");
     let head = QueueId::Approval("cli".into());
     apply_page(&mut app, vec![approval.clone()]);
@@ -370,6 +374,7 @@ fn lost_approval_acknowledgement_keeps_replayed_answer_pending() {
     app.apply_update(reply);
     assert_eq!(app.submission(&head), pending);
     assert!(frame_text(&mut app).contains("the daemon disconnected"));
+    dock(&mut app);
     for code in [KeyCode::Enter, KeyCode::Char('2'), KeyCode::Enter] {
         assert!(app.key(key(code)));
     }
@@ -390,6 +395,7 @@ fn approval_refusal_during_partial_replay_allows_same_choice_retry() {
     let approval = approval_requested(501, "cli", "user", "Allow?");
     let head = QueueId::Approval("cli".into());
     apply_page(&mut app, vec![approval.clone()]);
+    dock(&mut app);
     assert!(app.key(key(KeyCode::Char('2'))));
     app.input = InputBuffer::with_text("draft for the first session");
     assert!(app.key(key(KeyCode::Enter)));
@@ -520,6 +526,7 @@ fn completion_submission_survives_switch_during_paged_replay() {
         app.enhanced_keyboard = false;
         let completion = session_completed(4);
         apply_page(&mut app, vec![completion.clone()]);
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char(digit))));
         assert!(app.key(key(KeyCode::Enter)));
         if let Some(listener) = &listener {
@@ -563,11 +570,13 @@ fn completion_submission_survives_switch_during_paged_replay() {
         assert!(frame.contains("Alt+R then Enter to retry"), "{frame}");
         assert!(frame.contains(&details), "{frame}");
         assert!(!frame.contains("delivery uncertain"), "{frame}");
-        for focus in [NavigationFocus::Chat, NavigationFocus::Composer] {
+        for focus in [NavigationFocus::Navigation, NavigationFocus::Composer] {
             app.navigation.focus = focus;
+            app.prompt_focus = PromptFocus::Focused;
             assert_compact_retry_dock(&mut app, action, &details, "Alt+R then Enter to retry");
         }
         app.set_focus(Focus::Chat);
+        app.navigation.focus = NavigationFocus::Composer;
 
         let listener = listener.get_or_insert_with(|| UnixListener::bind(&path).unwrap());
         listener.set_nonblocking(true).unwrap();
@@ -723,7 +732,7 @@ fn lost_continue_reply_stays_guarded_and_history_can_withdraw_the_card() {
                 switched(&mut app, "session-a");
                 apply_page(&mut app, vec![completion.clone()]);
             }
-            for focus in [NavigationFocus::Chat, NavigationFocus::Composer] {
+            for focus in [NavigationFocus::Navigation, NavigationFocus::Composer] {
                 app.navigation.focus = focus;
                 for theme in [Theme::new(true, false), Theme::new(false, true)] {
                     for width in [40, 48, 60, 72, 80] {
@@ -748,6 +757,7 @@ fn lost_continue_reply_stays_guarded_and_history_can_withdraw_the_card() {
             }
         }
         app.set_focus(Focus::Chat);
+        app.navigation.focus = NavigationFocus::Composer;
 
         let mut received_empty_history = false;
         for _ in 0..2 {
@@ -795,6 +805,7 @@ fn lost_continue_reply_stays_guarded_and_history_can_withdraw_the_card() {
         );
 
         apply_page(&mut app, vec![session_completed(6)]);
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let (mut stream, request) = completion_rpc(&listener, Duration::from_secs(3)).unwrap();
@@ -842,6 +853,7 @@ fn compact_uncertain_completion_exposes_timeout_and_decode_diagnostics() {
         let (mut app, updates) = replay_app_at(state.path());
         apply_page(&mut app, vec![session_completed(4)]);
         let action = if malformed {
+            dock(&mut app);
             assert!(app.key(key(KeyCode::Char('3'))));
             SessionActionKind::MergeWithMain
         } else {
@@ -1264,6 +1276,7 @@ fn replay_cannot_confirm_a_superseded_completion() {
         &mut app,
         vec![older.clone(), resumed.clone(), newer.clone()],
     );
+    dock(&mut app);
     assert!(app.key(key(KeyCode::Char('2'))));
     assert!(app.key(key(KeyCode::Enter)));
     let reply = dispatched(&updates);
@@ -1273,6 +1286,7 @@ fn replay_cannot_confirm_a_superseded_completion() {
         switched(&mut app, "session-b");
         switched(&mut app, "session-a");
         apply_page(&mut app, vec![older.clone()]);
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         assert_eq!(completion_result(&app, 4, action), None);
@@ -1280,6 +1294,7 @@ fn replay_cannot_confirm_a_superseded_completion() {
     }
 
     apply_page(&mut app, vec![resumed, newer]);
+    dock(&mut app);
     assert!(app.key(key(KeyCode::Enter)));
     assert_no_dispatch(&updates);
     assert_eq!(
@@ -1316,6 +1331,7 @@ fn persisted_completion_success_wins_over_transport_failure_in_view_and_replay()
     for (failure_first, persisted_result) in [(false, pr_success()), (true, flat_result)] {
         let (mut app, updates) = replay_app();
         apply_page(&mut app, vec![session_completed(4)]);
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let reply = dispatched(&updates);
@@ -1386,6 +1402,7 @@ fn persisted_success_follows_the_newer_action_after_its_transport_failure() {
         json!({"status": "succeeded", "summary": "PR #12 opened"}),
     );
     apply_page(&mut app, vec![older.clone()]);
+    dock(&mut app);
     assert!(app.key(key(KeyCode::Char('2'))));
     assert!(app.key(key(KeyCode::Enter)));
     let Update::SessionAction {
@@ -1411,6 +1428,7 @@ fn persisted_success_follows_the_newer_action_after_its_transport_failure() {
         &mut app,
         vec![older_message.clone(), older_started.clone(), newer.clone()],
     );
+    dock(&mut app);
     assert!(app.key(key(KeyCode::Char('2'))));
     assert!(app.key(key(KeyCode::Enter)));
     let mut reply = dispatched(&updates);
@@ -1468,6 +1486,7 @@ fn sole_pr_request_settles_after_legacy_start_or_interrupted_restart() {
         let (mut app, updates) = replay_app();
         let completion = session_completed(4);
         apply_page(&mut app, vec![completion.clone()]);
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let mut reply = dispatched(&updates);
@@ -1618,6 +1637,7 @@ fn unrelated_failed_turn_does_not_mask_a_successful_flat_pr_result() {
             prior.sort_by_key(|event| event["seq"].as_u64());
         }
         apply_page(&mut app, prior.clone());
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let mut reply = dispatched(&updates);
@@ -1675,6 +1695,7 @@ fn unrelated_failed_turn_does_not_mask_a_successful_flat_pr_result() {
                     apply_page(&mut app, vec![event(10, "notice", json!({}))]);
                 }
                 assert!(!app.history_replay_pending());
+                dock(&mut app);
                 assert!(app.key(key(KeyCode::Char('2'))));
                 assert!(app.key(key(KeyCode::Enter)));
                 assert_no_dispatch(&updates);
@@ -1743,6 +1764,7 @@ fn assert_late_flat_pr_result_preserves_newer_request(completion: u64, newer_sta
     assert_eq!(completion_result(&app, 4, action), Some(first.clone()));
     assert!(app.view.session_action_outcome().is_none());
     if completion != 4 {
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let mut reply = dispatched(&updates);
@@ -1808,6 +1830,7 @@ fn assert_late_flat_pr_result_preserves_newer_request(completion: u64, newer_sta
         }
         assert!(!app.history_replay_pending());
         if completion != 4 {
+            dock(&mut app);
             assert!(app.key(key(KeyCode::Char('2'))));
             assert!(app.key(key(KeyCode::Enter)));
         } else {
@@ -1880,6 +1903,7 @@ fn late_persisted_pr_success_after_provider_exit_preserves_the_newer_request() {
 
         apply_page(&mut app, vec![older.clone()]);
         let confirm = |app: &mut App, completion| {
+            dock(app);
             assert!(app.key(key(KeyCode::Char('2'))));
             assert!(app.key(key(KeyCode::Enter)));
             let reply = dispatched(&updates);
@@ -1997,6 +2021,7 @@ fn chat_pr_result_does_not_settle_an_unrelated_local_submission() {
     let action = SessionActionKind::CreatePr;
     let completion = session_completed(4);
     apply_page(&mut app, vec![completion.clone()]);
+    dock(&mut app);
     assert!(app.key(key(KeyCode::Char('2'))));
     assert!(app.key(key(KeyCode::Enter)));
     let mut reply = dispatched(&updates);
@@ -2072,6 +2097,7 @@ fn pr_result_follows_snapshotted_turn_inputs_live_and_during_replay() {
         let (mut app, updates) = replay_app();
         apply_page(&mut app, vec![completion.clone()]);
         // Confirm before the poller delivers the concurrent chat request.
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let mut reply = dispatched(&updates);
@@ -2171,6 +2197,7 @@ fn chat_arriving_before_an_earlier_turn_queues_can_still_produce_a_pr() {
     let (mut app, updates) = replay_app();
     let completion = session_completed(4);
     apply_page(&mut app, vec![completion.clone()]);
+    dock(&mut app);
     assert!(app.key(key(KeyCode::Char('2'))));
     assert!(app.key(key(KeyCode::Enter)));
     let mut reply = dispatched(&updates);
@@ -2277,6 +2304,7 @@ fn comment_pr_result_keeps_later_completion_request_queued() {
     for with_turn in [true, false] {
         let (mut app, updates) = replay_app();
         apply_page(&mut app, vec![completion.clone()]);
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let mut reply = dispatched(&updates);
@@ -2476,6 +2504,7 @@ fn card_pr_result_settles_after_a_previously_answered_and_resolved_comment() {
 
         apply_page(&mut app, vec![completion.clone()]);
         apply_page(&mut app, prior.clone());
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let mut reply = dispatched(&updates);
@@ -2518,6 +2547,7 @@ fn older_action_failure_stays_on_its_row_after_replaying_pr_success() {
     let request = create_pr_message(5, 1);
     let persisted = pr_success();
     apply_page(&mut app, vec![completion.clone()]);
+    dock(&mut app);
     assert!(app.key(key(KeyCode::Char('3'))));
     assert!(app.key(key(KeyCode::Enter)));
     let mut reply = dispatched(&updates);
@@ -2536,6 +2566,7 @@ fn older_action_failure_stays_on_its_row_after_replaying_pr_success() {
     *result = merge_refusal.clone();
     app.apply_update(reply);
 
+    dock(&mut app);
     assert!(app.key(key(KeyCode::Char('2'))));
     assert!(app.key(key(KeyCode::Enter)));
     let late_reply = dispatched(&updates);
@@ -2595,6 +2626,7 @@ fn persisted_pr_success_uses_the_current_completion_after_an_abandoned_request()
         let older = session_completed(4);
         let newer = session_completed(8);
         apply_page(&mut app, vec![older.clone()]);
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let Update::SessionAction {
@@ -2682,6 +2714,7 @@ fn delayed_reply_for_older_completion_preserves_newer_cards_queued_action() {
         let (mut app, updates) = replay_app();
         let action = SessionActionKind::CreatePr;
         apply_page(&mut app, vec![session_completed(4)]);
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let older = dispatched(&updates);
@@ -2700,6 +2733,7 @@ fn delayed_reply_for_older_completion_preserves_newer_cards_queued_action() {
         }
         history.push(session_completed(7));
         apply_page(&mut app, history);
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let newer = dispatched(&updates);
@@ -2766,6 +2800,7 @@ fn older_acceptance_and_outcome_preserve_the_newer_submission() {
             }),
         ));
         let confirm = |app: &mut App, completion| {
+            dock(app);
             assert!(app.key(key(KeyCode::Char('2'))));
             assert!(app.key(key(KeyCode::Enter)));
             let Update::SessionAction {
@@ -2885,6 +2920,7 @@ fn foreign_request_before_ack_does_not_reassign_local_pr() {
     ] {
         let (mut app, updates) = replay_app();
         apply_page(&mut app, vec![older.clone()]);
+        dock(&mut app);
         assert!(app.key(key(KeyCode::Char('2'))));
         assert!(app.key(key(KeyCode::Enter)));
         let mut reply = dispatched(&updates);
@@ -2981,6 +3017,7 @@ fn two_acknowledged_pr_requests_in_one_turn_leave_the_result_at_session_level() 
         let older_message = if older_first { 1 } else { 2 };
         let newer_message = if older_first { 2 } else { 1 };
         let acknowledge = |app: &mut App, completion, message| {
+            dock(app);
             assert!(app.key(key(KeyCode::Char('2'))));
             assert!(app.key(key(KeyCode::Enter)));
             let mut reply = dispatched(&updates);
@@ -3051,6 +3088,7 @@ fn newer_refusal_keeps_unattributed_pr_success_at_session_level() {
         let mut replies = Vec::new();
         for (seq, card) in [(4, &older), (7, &newer)] {
             apply_page(&mut app, vec![card.clone()]);
+            dock(&mut app);
             assert!(app.key(key(KeyCode::Char('2'))));
             assert!(app.key(key(KeyCode::Enter)));
             let Update::SessionAction {
@@ -3237,7 +3275,7 @@ fn arriving_prompts_take_input_from_graph_composer_and_workbench_terminal() {
             assert!(app.native_focused());
             Some(received)
         } else {
-            app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+            app.key(key(KeyCode::Char('i')));
             assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);
             None
         };
@@ -3681,8 +3719,6 @@ fn highlight_movement_leaves_the_draft_and_history_untouched() {
         (key(KeyCode::BackTab), 0),
         (key(KeyCode::Down), 1),
         (key(KeyCode::Up), 0),
-        (key(KeyCode::Char('2')), 1),
-        (key(KeyCode::Char('1')), 0),
     ] {
         app.history = vec!["an earlier message".into()];
         let code = key.code;
@@ -3886,6 +3922,7 @@ fn highlight_movement_leaves_the_draft_and_history_untouched() {
     // at the composer it is a key the composer ignores. Either way the
     // head never answers it, and raises nothing.
     let mut cycled = chat_app_with_a_queued_approval();
+    cycled.navigation.focus = NavigationFocus::Navigation;
     cycled.input = InputBuffer::with_text("a draft waiting for its send");
     assert!(cycled.key(key(KeyCode::Tab)), "the draft lost Tab");
     assert_eq!(
@@ -3921,6 +3958,7 @@ fn a_head_with_one_option_answers_no_arrow_it_cannot_move() {
     let head = QueueId::Approval("confirm".into());
     let mut app = App::test_app();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.view.apply(&event(
         3,
         "approval_requested",
@@ -4023,6 +4061,7 @@ fn confirming_scope_from_the_queue_starts_planning() {
     let (mut app, updates) = App::test_app_with_client(Client::at(state.path()));
     app.conversation = conversation.clone();
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     apply_page(&mut app, initial_events);
     app.sync_interview();
     assert!(app.view.scope_confirmation_summary.is_some());
@@ -4091,4 +4130,11 @@ fn result_for(
         .iter()
         .find(|action| action.kind == kind)
         .and_then(|action| action.result.clone())
+}
+
+fn dock(app: &mut App) {
+    if app.navigation.focus == NavigationFocus::Composer {
+        app.navigation.focus = NavigationFocus::Navigation;
+    }
+    app.prompt_focus = PromptFocus::Focused;
 }

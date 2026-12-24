@@ -29,6 +29,7 @@ impl App {
             return;
         }
         let Some(plan) = self.view.plan.clone() else {
+            self.notice = Some("✗ there is no plan whose agents to act on".into());
             return;
         };
         match self.unblock_task(named) {

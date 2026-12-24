@@ -1422,6 +1422,7 @@ mod tests {
     fn slash_and_at_in_empty_chat_are_inserted_literally() {
         let mut app = App::test_app();
         app.set_focus(Focus::Chat);
+        app.navigation.focus = crate::lean::tui::NavigationFocus::Composer;
         for ch in "/tmp/path @".chars() {
             app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }

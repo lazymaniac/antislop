@@ -13,7 +13,11 @@ impl App {
             Command::Plan => self.open_current_plan(),
             Command::Reject => self.open_plan_rejection(),
             Command::Resume => self.resume_plan(),
-            Command::Cancel => self.request_cancel(),
+            Command::Cancel if self.has_work() => self.request_cancel(),
+            Command::Cancel => self.notice = Some("✗ there is nothing to cancel".into()),
+            Command::Pause | Command::Continue | Command::PauseOrContinue if !self.has_work() => {
+                self.notice = Some("✗ there is nothing to pause".into());
+            }
             Command::Pause => self.set_paused(true),
             Command::Continue => self.set_paused(false),
             Command::PauseOrContinue => self.set_paused(!self.view.paused),
@@ -46,6 +50,14 @@ impl App {
             Command::ToggleOfficeView => self.toggle_office_view(),
             _ => {}
         }
+    }
+
+    fn has_work(&self) -> bool {
+        self.view.plan.is_some()
+            || !self.view.tasks.is_empty()
+            || self.view.paused
+            || (self.view.after > 0 && !self.view.idle)
+            || self.view.agents.values().any(|agent| agent.running)
     }
 
     /// Switches the graph cards between the classic look and the office look.
@@ -144,7 +156,7 @@ impl App {
             && self.notice.is_none()
         {
             self.notice = Some(format!(
-                "Rigor recommendation: {} · {} · Ctrl+P rigor to review",
+                "Rigor recommendation: {} · {} · M to review rigor",
                 self.view.team.map_or("feature", |team| team.name()),
                 self.view.team_reason
             ));

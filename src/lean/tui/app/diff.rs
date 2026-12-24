@@ -99,13 +99,19 @@ impl App {
             && self.diff.as_ref().is_some_and(|diff| diff.task == task_id)
     }
 
-    pub(in crate::lean::tui) fn diff_key(&mut self, key: event::KeyEvent) {
+    pub(in crate::lean::tui) fn diff_key(&mut self, key: event::KeyEvent) -> bool {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return false;
+        }
         let historical_diff = self.historical_diff_selected();
         let Some(diff) = &mut self.diff else {
-            return;
+            return false;
         };
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => {
+            KeyCode::Esc => {
                 self.remember_workbench();
                 self.diff = None;
                 if self.navigation.screen == Screen::Workbench && self.graph_expanded.is_none() {
@@ -120,12 +126,11 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('?') => self.show_help(Help::Diff),
             KeyCode::Char('c') => {
                 if historical_diff {
                     self.notice =
                         Some("No historical diff is retained for the selected round.".into());
-                    return;
+                    return true;
                 }
                 if let Some(target) = diff.target() {
                     let visible_anchor = diff.comment_anchor.clone();
@@ -135,17 +140,25 @@ impl App {
                         input,
                         diff_anchor: draft_anchor.or(visible_anchor),
                     });
+                } else {
+                    self.notice = Some("✗ there is no line to comment on".into());
                 }
             }
             KeyCode::Char('r') if historical_diff => {
                 self.notice = Some("No historical diff is retained for the selected round.".into());
             }
+            KeyCode::Char('r') if self.view.plan.is_none() => {
+                self.notice = Some("✗ there is no change to refresh".into());
+            }
             KeyCode::Char('r') => self.fetch_diff(),
-            KeyCode::Char('R') => {
+            KeyCode::Char('f' | '[' | ']') if !diff.has_files() => {
+                self.notice = Some("✗ this diff has no files".into());
+            }
+            KeyCode::Char('V') => {
                 if historical_diff {
                     self.notice =
                         Some("No historical diff is retained for the selected round.".into());
-                    return;
+                    return true;
                 }
                 if let Some(plan) = self.view.plan.clone() {
                     let request = Request::Conversation(ConversationRequest::Review {
@@ -155,12 +168,23 @@ impl App {
                         revision_token: None,
                     });
                     self.request(request, Some("code review started"));
+                } else {
+                    self.notice = Some("✗ there is no plan to review".into());
                 }
             }
-            KeyCode::Char(ch @ ('u' | 'd')) if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                diff.half_page(ch == 'd');
-            }
-            code => diff.key(code),
+            KeyCode::Tab
+            | KeyCode::BackTab
+            | KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::PageUp
+            | KeyCode::PageDown
+            | KeyCode::Home
+            | KeyCode::End
+            | KeyCode::Char('f' | '[' | ']') => diff.key(key.code),
+            _ => return false,
         }
+        true
     }
 }

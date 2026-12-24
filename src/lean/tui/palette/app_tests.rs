@@ -210,7 +210,7 @@ fn plan_review_opens_regime_picker_and_keeps_plan_review_open_after_selection() 
     app.view.team = Some(Team::Feature);
     app.plan_view = Some(PlanView::new("p1".into()));
 
-    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('M'), KeyModifiers::NONE));
     assert_eq!(
         app.picker.as_ref().map(|picker| picker.kind),
         Some(Kind::Rigor)
@@ -280,10 +280,10 @@ fn plan_review_removes_selected_task_via_retire_confirmation_and_keeps_plan_revi
     plan_view.graph_selected = 1;
     app.plan_view = Some(plan_view);
 
-    app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE));
     assert!(
         app.flow_editor.is_some(),
-        "d in plan review opens the retire confirmation dialog"
+        "D in plan review opens the retire confirmation dialog"
     );
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 

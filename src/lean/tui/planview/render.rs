@@ -94,7 +94,7 @@ impl PlanView {
                 let height = lines.clamp(3, (chunks[1].height * 2 / 5).max(3));
                 Layout::vertical([Constraint::Length(height), Constraint::Min(1)]).areas(chunks[1])
             };
-            let block = graph::panel(" Description (v) ", !self.graph_focused, theme);
+            let block = graph::panel(" Description (b) ", !self.graph_focused, theme);
             let inner = block.inner(description).inner(ratatui::layout::Margin::new(
                 u16::from(description.width >= 24),
                 0,
@@ -222,12 +222,7 @@ impl PlanView {
                 format!(
                     " {}",
                     theme.chrome(&fit_hint(
-                        &[
-                            "R review drafts",
-                            "D delete draft",
-                            "r resolve",
-                            "o retry/reopen",
-                        ],
+                        &["V review drafts", "d delete draft", "r resolve/reopen",],
                         usize::from(width.saturating_sub(1)),
                         true,
                     ))
@@ -345,8 +340,10 @@ impl PlanView {
                         &[
                             "[ older",
                             "] newer",
-                            "v pane",
+                            "b pane",
                             "arrows navigate",
+                            "? help",
+                            ": actions",
                             "Esc close",
                         ],
                         usize::from(hint_width),

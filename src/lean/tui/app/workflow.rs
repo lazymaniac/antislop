@@ -7,6 +7,7 @@ impl App {
             PlanAction::Accept => self.accept_plan(),
             PlanAction::Reject => self.open_plan_rejection(),
             PlanAction::None => {}
+            PlanAction::Unavailable(reason) => self.notice = Some(format!("✗ {reason}")),
             PlanAction::CommentLine { line, .. } => self.open_plan_comment(Some(line)),
             PlanAction::CommentWholePlan => self.open_plan_comment(None),
             PlanAction::SubmitReview => self.submit_plan_review(),

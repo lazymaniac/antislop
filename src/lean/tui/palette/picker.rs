@@ -1,3 +1,4 @@
+use super::super::keymap;
 use super::catalog::COMMANDS;
 use super::picker_layout::PickerLayout;
 use super::*;
@@ -10,8 +11,12 @@ const SMALL_CHANGE_OPTIONS_SUMMARY: &str =
 fn command_items() -> Vec<(String, Action)> {
     COMMANDS
         .iter()
-        .map(|(command, label)| ((*label).to_owned(), Action::Run(*command)))
+        .map(|(command, label)| (keyed(label, *command), Action::Run(*command)))
         .collect()
+}
+
+fn keyed(label: &str, command: Command) -> String {
+    keymap::key_of(command).map_or_else(|| label.to_owned(), |key| format!("{label} · {key}"))
 }
 
 fn extended_command_items(view: &View) -> Vec<(String, Action)> {
@@ -20,11 +25,11 @@ fn extended_command_items(view: &View) -> Vec<(String, Action)> {
     let current = view.rigor_label();
     items.extend([
         (
-            "Pause / continue execution · Space".into(),
+            keyed("Pause / continue execution", Command::PauseOrContinue),
             Action::Run(Command::PauseOrContinue),
         ),
         (
-            "Cancel current work · Ctrl+X".into(),
+            keyed("Cancel current work", Command::Cancel),
             Action::Run(Command::Cancel),
         ),
         (
@@ -68,15 +73,15 @@ fn extended_command_items(view: &View) -> Vec<(String, Action)> {
             Action::Run(Command::SelectTeam(Team::Document)),
         ),
         (
-            "Flow editor: edit selected task contract in-place · e".into(),
+            "Flow editor: edit selected task contract in-place (e on graph)".into(),
             Action::Run(Command::EditTask),
         ),
         (
-            "Flow editor: add dependent task after selected · a".into(),
+            "Flow editor: add dependent task after selected (A on graph)".into(),
             Action::Run(Command::AddDependentTask),
         ),
         (
-            "Flow editor: split selected task into two steps · S".into(),
+            "Flow editor: split selected task into two steps (S on graph)".into(),
             Action::Run(Command::SplitTask),
         ),
         (
@@ -84,15 +89,15 @@ fn extended_command_items(view: &View) -> Vec<(String, Action)> {
             Action::Run(Command::HoldTask),
         ),
         (
-            "Flow editor: retire / remove selected task · D".into(),
+            "Flow editor: retire / remove selected task (D on graph)".into(),
             Action::Run(Command::RetireTask),
         ),
         (
-            "Flow editor: link / unlink dependency edge on graph · l".into(),
+            "Flow editor: link / unlink dependency edge on graph (l)".into(),
             Action::Run(Command::LinkTask),
         ),
         (
-            "Steer selected task's agent (queue / steer / interrupt) · s".into(),
+            "Steer selected task's agent (queue / steer / interrupt) (s on graph)".into(),
             Action::Run(Command::SteerAgent),
         ),
         (
@@ -100,19 +105,19 @@ fn extended_command_items(view: &View) -> Vec<(String, Action)> {
             Action::Run(Command::AcceptPlan),
         ),
         (
-            "Plans: browse plan history · F4 / h".into(),
+            keyed("Plans: browse plan history", Command::Plans),
             Action::Run(Command::Plans),
         ),
         (
-            "Plan: open current plan document · Ctrl+L".into(),
+            keyed("Plan: open current plan document", Command::Plan),
             Action::Run(Command::Plan),
         ),
         (
-            "Plan: reject proposed plan · F7".into(),
+            keyed("Plan: reject proposed plan", Command::Reject),
             Action::Run(Command::Reject),
         ),
         (
-            "Unblock or recover stopped task · F5".into(),
+            keyed("Unblock or recover stopped task", Command::TaskActions),
             Action::Run(Command::TaskActions),
         ),
     ]);

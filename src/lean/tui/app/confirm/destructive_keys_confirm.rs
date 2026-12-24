@@ -107,12 +107,13 @@ fn swallows_and_dismisses(app: &mut App, open: impl Fn(&mut App), requests: &Rec
 #[test]
 fn cancel_work_from_key_and_palette() {
     let (mut app, requests, _directory) = daemon_app();
+    app.view.paused = true;
     app.input = InputBuffer::with_text("draft");
     let key = |app: &mut App| {
-        control(app, 'x');
+        press(app, KeyCode::Char('X'));
     };
     let palette = |app: &mut App| {
-        control(app, 'p');
+        press(app, KeyCode::Char(':'));
         for ch in "cancel".chars() {
             press(app, KeyCode::Char(ch));
         }
@@ -154,7 +155,7 @@ fn delete_comment_from_plan_view() {
     app.run_workflow(Command::Plan);
     assert!(app.plan_view.is_some());
     let open = |app: &mut App| {
-        press(app, KeyCode::Char('D'));
+        press(app, KeyCode::Char('d'));
     };
     swallows_and_dismisses(&mut app, open, &requests);
     open(&mut app);
@@ -262,6 +263,7 @@ fn switching_conversation_clears_the_modal() {
 #[test]
 fn a_decision_arriving_waits_behind_the_modal() {
     let (mut app, requests, _directory) = daemon_app();
+    app.view.paused = true;
     app.run_workflow(Command::Cancel);
     app.prompt_focus = PromptFocus::Focused;
     app.picker = Some(Picker::new(Kind::Commands));
@@ -371,7 +373,7 @@ fn delete_comment_from_details() {
     details.selected_conversation_comment = Some(7);
     while requests.recv_timeout(Duration::from_millis(200)).is_ok() {}
     let open = |app: &mut App| {
-        press(app, KeyCode::Char('x'));
+        press(app, KeyCode::Char('d'));
     };
     swallows_and_dismisses(&mut app, open, &requests);
     open(&mut app);

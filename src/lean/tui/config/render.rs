@@ -1,6 +1,6 @@
 use super::*;
 use crate::lean::tui::render::clear_of_mode_badge;
-use ratatui::{layout::Rect, text::Span};
+use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
 impl ConfigEditor {
@@ -38,7 +38,29 @@ impl ConfigEditor {
             self.draw_compact(frame, area, theme);
             return;
         }
-        let panel = super::super::panel_area(area, 84);
+        let footer = |panel: Rect| {
+            let width = usize::from(panel.width.min(area.width.saturating_sub(3)));
+            if self.pending {
+                return vec!["Applying...".to_owned()];
+            }
+            key_rows(
+                &[
+                    "Ctrl+S save/apply",
+                    "Ctrl+N add",
+                    "Ctrl+D delete",
+                    "Ctrl+R refresh",
+                    "Ctrl+O models",
+                    "Esc close",
+                ],
+                " | ",
+                width,
+            )
+        };
+        let mut panel = super::super::panel_area(area, 84);
+        if usize::from(panel.height) < footer(panel).len() + 4 {
+            panel = area;
+        }
+        let actions = footer(panel);
         frame.render_widget(
             ratatui::widgets::Block::default().style(theme.panel()),
             panel,
@@ -52,7 +74,7 @@ impl ConfigEditor {
             theme.clean(&format!("Configuration ({origin}): {}", self.path)),
             theme.title(),
         );
-        let footer_y = panel.bottom().saturating_sub(2);
+        let footer_y = panel.bottom().saturating_sub(actions.len() as u16 + 1);
         let content_y = (panel.y + 2).min(footer_y);
         let content_height = footer_y.saturating_sub(content_y);
         let left_width = (panel.width / 4)
@@ -125,29 +147,25 @@ impl ConfigEditor {
         frame.render_widget(Paragraph::new(lines), right);
 
         let status = self.status_line();
-        let actions = if self.pending {
-            "Applying..."
-        } else {
-            "Ctrl+S save/apply | Ctrl+R refresh | Ctrl+O models | Esc close"
-        };
-        // Actions and status keep their own rows: a long action strip must
-        // never cut the status note or the Gemini effort hint.
         frame.render_widget(
-            Paragraph::new(vec![
-                Line::from(vec![Span::styled(
-                    super::super::sanitize_line(actions),
-                    theme.accent(),
-                )]),
-                Line::from(vec![Span::styled(
-                    super::super::sanitize_line(&status),
-                    theme.dim(),
-                )]),
-            ]),
-            Rect::new(
-                panel.x,
-                footer_y,
-                panel.width,
-                panel.bottom().saturating_sub(footer_y),
+            Paragraph::new(
+                actions
+                    .iter()
+                    .map(|row| Line::styled(super::super::sanitize_line(row), theme.accent()))
+                    .chain([Line::styled(
+                        super::super::sanitize_line(&status),
+                        theme.dim(),
+                    )])
+                    .collect::<Vec<_>>(),
+            ),
+            clear_of_mode_badge(
+                Rect::new(
+                    panel.x,
+                    footer_y,
+                    panel.width,
+                    panel.bottom().saturating_sub(footer_y),
+                ),
+                frame.area(),
             ),
         );
         if self.model_picker.is_some() {
@@ -282,7 +300,28 @@ impl ConfigEditor {
             );
             frame.set_cursor_position((area.x + column.min(area.width - 1), area.y + 1));
         }
-        if area.height > 3 {
+        let width = usize::from(area.width.saturating_sub(3));
+        let room = usize::from(area.height.saturating_sub(2));
+        let full = key_rows(
+            &[
+                "Ctrl+S save",
+                "Ctrl+N add",
+                "Ctrl+D delete",
+                "Ctrl+R refresh",
+                "Ctrl+O models",
+                "Esc close",
+            ],
+            " | ",
+            width,
+        );
+        let keys = if full.len() < room && full.iter().all(|row| row.width() <= width) {
+            full
+        } else {
+            key_rows(&["^S", "^N", "^D", "^R", "^O", "Esc"], " ", width)
+        };
+        let keys_height = (keys.len() as u16).min(area.height.saturating_sub(2));
+        let keys_y = area.bottom() - keys_height;
+        if keys_y > area.y + 2 {
             let status = self.status_line();
             let error = field.error.as_deref().unwrap_or(&status);
             frame.render_widget(
@@ -290,16 +329,13 @@ impl ConfigEditor {
                     fit(theme, error, usize::from(area.width)),
                     theme.dim(),
                 )),
-                Rect::new(area.x, area.bottom() - 2, area.width, 1),
+                Rect::new(area.x, keys_y - 1, area.width, 1),
             );
         }
-        if area.height > 2 {
+        for (y, row) in (keys_y..area.bottom()).zip(keys) {
             frame.render_widget(
-                Paragraph::new(Line::raw("Ctrl+S save | Ctrl+R refresh | Esc close")),
-                clear_of_mode_badge(
-                    Rect::new(area.x, area.bottom() - 1, area.width, 1),
-                    frame.area(),
-                ),
+                Paragraph::new(Line::raw(row)),
+                clear_of_mode_badge(Rect::new(area.x, y, area.width, 1), frame.area()),
             );
         }
     }
@@ -409,4 +445,18 @@ fn selected_field_line(field: &Field, width: usize) -> (String, u16) {
         format!("{prefix}{value}{error}"),
         (prefix_width + usize::from(column)).min(width.saturating_sub(1)) as u16,
     )
+}
+
+fn key_rows(keys: &[&str], separator: &str, width: usize) -> Vec<String> {
+    let mut rows: Vec<String> = Vec::new();
+    for key in keys {
+        match rows.last_mut() {
+            Some(row) if row.width() + separator.width() + key.width() <= width => {
+                row.push_str(separator);
+                row.push_str(key);
+            }
+            _ => rows.push((*key).to_owned()),
+        }
+    }
+    rows
 }

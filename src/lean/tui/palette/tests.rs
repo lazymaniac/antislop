@@ -38,7 +38,7 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
         Help::Chat
             .lines_for_width(100)
             .iter()
-            .any(|line| line.contains("Ctrl+T") && line.contains("session Workbench"))
+            .any(|line| line.starts_with("w ") && line.contains("Workbench"))
     );
     // The queue takes Enter, so the help has to name both ways a draft gets
     // sent behind a waiting head: the chord and the one a terminal without
@@ -56,7 +56,7 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
         Help::Graph
             .lines_for_width(100)
             .iter()
-            .any(|line| line.contains("Ctrl+T") && line.contains("session Workbench"))
+            .any(|line| line.starts_with("w ") && line.contains("Workbench"))
     );
 }
 
@@ -530,8 +530,8 @@ fn help_at_60x12_renders_all_controls_and_documents_shortcuts() {
     assert!(rendered2.contains("delete to start / end"));
     assert!(rendered2.contains("attach an image from the system clipboard"));
     assert!(rendered2.contains("remove the latest pending image"));
-    assert!(rendered2.contains("cancel running work"));
-    assert!(rendered2.contains("pause / continue outside editors"));
+    assert!(rendered2.contains("cancel work"));
+    assert!(rendered2.contains("pause / continue"));
     assert!(rendered2.contains("always sent as chat"));
     assert!(rendered2.contains("search conversation"));
     assert!(rendered2.contains("command palette"));
@@ -579,16 +579,17 @@ fn workbench_help_documents_navigation_and_native_key_ownership() {
     for entry in [
         "Shift+Left/Right",
         "Tab/Shift+Tab",
-        "Ctrl+B",
+        "show / hide task and agent list",
         "Alt+Up/Down",
-        "pin / unpin",
+        "pin terminal owner",
         "Alt+Left/Right",
         "Ctrl+]",
-        "F1",
-        "Ctrl+N / Ctrl+O",
-        "Ctrl+G / Ctrl+L",
-        "F3 / F4 / F5",
-        "F6 / F7 / F8",
+        "command palette",
+        "switch session",
+        "open projects",
+        "plan history",
+        "pause / continue",
+        "reject proposed plan",
         "Ctrl+Y",
         "Ctrl+C",
     ] {

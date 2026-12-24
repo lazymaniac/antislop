@@ -240,7 +240,7 @@ impl WorkbenchTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NavigationFocus {
     #[default]
-    Chat,
+    Navigation,
     Graph,
     WorkbenchList,
     WorkbenchContent,
@@ -310,7 +310,7 @@ impl NavigationState {
     pub fn set_surface_focus(&mut self, focus: Focus) {
         self.background_focus = focus;
         self.focus = match focus {
-            Focus::Chat => NavigationFocus::Chat,
+            Focus::Chat => NavigationFocus::Navigation,
             Focus::Graph => NavigationFocus::Graph,
         };
     }
