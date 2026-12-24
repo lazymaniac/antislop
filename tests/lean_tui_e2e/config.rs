@@ -167,19 +167,22 @@ fn navigate_to_value(fg: &mut Foreground, value: &str) {
     );
 }
 
-fn select_compact_section(fg: &mut Foreground, position: usize) {
-    let needle = format!("{position}/5");
+fn select_section(fg: &mut Foreground, marker: &str) {
     for _ in 0..5 {
-        if fg.display.find(&needle).is_some() {
+        if fg.display.find(marker).is_some() {
             return;
         }
         fg.key(SHIFT_RIGHT);
         settle(fg);
     }
     panic!(
-        "could not select compact section {position}/5; screen:\n{}",
+        "could not select section {marker:?}; screen:\n{}",
         fg.display.text()
     );
+}
+
+fn select_compact_section(fg: &mut Foreground, position: usize) {
+    select_section(fg, &format!("{position}/5"));
 }
 
 fn navigate_to_back(fg: &mut Foreground, label: &str) {
@@ -950,6 +953,7 @@ fn ui_cf_005() {
     compact_edit_reload_phase();
     compact_error_phase();
     unicode_theme_phase();
+    audited_sizes_phase();
 }
 
 /// Exercise the actual minimum-size PTY surface, not just its cursor: choice
@@ -1337,4 +1341,94 @@ fn unicode_theme_phase() {
         "Unicode draft was not persisted intact"
     );
     fg.wait_text("Saved and applied live.");
+}
+
+const FOOTER_KEYS: [&str; 8] = [
+    "Ctrl+S save/apply",
+    "Ctrl+R reload: discards dirty on success",
+    "Ctrl+O models",
+    "Ctrl+D delete",
+    "F1 help",
+    "F2 detail",
+    "Shift+Left/Right section",
+    "Esc close",
+];
+
+fn navigate_to_field_or_stacked_value(fg: &mut Foreground, label: &str) {
+    for _ in 0..40 {
+        if let Some((_, row)) = fg.display.find(label)
+            && (0..=1).contains(&(fg.display.cursor().1 - i64::from(row)))
+        {
+            return;
+        }
+        fg.key(DOWN);
+        settle(fg);
+    }
+    panic!(
+        "could not navigate to field {label:?}; screen:\n{}",
+        fg.display.text()
+    );
+}
+
+fn cursor_line(fg: &Foreground) -> String {
+    let row = usize::try_from(fg.display.cursor().1).unwrap();
+    fg.display.text().lines().nth(row).unwrap().to_owned()
+}
+
+fn audited_sizes_phase() {
+    let mut fixture = Fixture::new(|_, _| {});
+    for (columns, rows) in [(80, 24), (60, 20), (40, 12), (160, 50)] {
+        let mut fg = fixture.foreground(columns, rows, Keyboard::Degraded);
+        fg.assert_active();
+        fg.key(F8);
+        fg.wait_text("Configuration (project)");
+        settle(&mut fg);
+        println!("--- F8 {columns}x{rows} ---\n{}", fg.display.text());
+        for key in FOOTER_KEYS {
+            assert!(
+                fg.display.find(key).is_some(),
+                "{columns}x{rows} must show {key:?} in full:\n{}",
+                fg.display.text()
+            );
+        }
+
+        if (columns, rows) == (40, 12) {
+            navigate_to_field_or_stacked_value(&mut fg, "Orchestrator profile");
+            fg.wait_text("[ agent ]");
+
+            select_section(&mut fg, "> Profiles");
+            navigate_to_field_or_stacked_value(&mut fg, "agent: Profile arguments");
+            assert_eq!(
+                cursor_line(&fg).split_whitespace().last(),
+                Some("[]"),
+                "{}",
+                fg.display.text()
+            );
+            println!("--- empty arguments 40x12 ---\n{}", fg.display.text());
+            fg.key(END);
+            fg.key(b"typed");
+            fg.wait_text("[]typed");
+            settle(&mut fg);
+            let line = cursor_line(&fg);
+            assert!(line.contains("[]typed"), "{}", fg.display.text());
+            println!("--- typed arguments 40x12 ---\n{}", fg.display.text());
+        }
+
+        if (columns, rows) == (80, 24) {
+            select_section(&mut fg, "> Profiles");
+            navigate_to_field_or_stacked_value(&mut fg, "agent: Profile arguments");
+            fg.key(END);
+            fg.key(b"oops");
+            fg.wait_text("[]oops");
+            fg.key(CTRL_S);
+            fg.wait_text("ERROR: JSON array");
+            settle(&mut fg);
+            println!("--- malformed arguments 80x24 ---\n{}", fg.display.text());
+            assert!(
+                fg.display.find("JSON array of strings expected").is_some(),
+                "{}",
+                fg.display.text()
+            );
+        }
+    }
 }

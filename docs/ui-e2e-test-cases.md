@@ -1014,19 +1014,23 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   2. Selecting a model writes it cleanly into the `model` field.
   3. Discovery failures display the raw error/hint visibly inside the picker while still allowing manual typing of a model name.
 
-### Additional case `UI-CF-005`: Compact Configuration, Model Picker & F1 Help
-- **Component / Surface:** Configuration Editor compact pager (`39×12`, `12×5`) and context help
+### Additional case `UI-CF-005`: Compact & Full-Panel Configuration, Model Picker & F1 Help
+- **Component / Surface:** Configuration Editor compact pager (`39×12`, `12×5`), full panel at the audited sizes, and context help
 - **Priority:** P1
-- **Configurations:** `39×12`, `12×5`; `NO_COLOR=1`, `ANTISLOP_ASCII=1` (chrome only, user Unicode intact).
-- **Preconditions:** Project with a valid `antislop.toml` and a deterministic model-discovery provider.
+- **Configurations:** compact pager `39×12`, `12×5`; full panel `80×24`, `60×20`, `40×12`, `160×50`; `NO_COLOR=1`, `ANTISLOP_ASCII=1` (chrome only, user Unicode intact).
+- **Preconditions:** Project with a valid `antislop.toml` and a deterministic model-discovery provider; the full-panel phase uses a configuration based on `examples/antislop.toml`.
 - **User Actions:**
   1. Open the editor (`F8`); navigate sections (`Shift+←`/`Shift+→`) and fields (`↑`/`↓`) and observe the section-position pager.
   2. Press `F1`; scroll to the compact-view help entries; dismiss with `Esc` and confirm the editor and draft survive.
   3. On a model field, open the picker (`Ctrl+O`), pick a candidate (`Enter`), and save (`Ctrl+S`).
+  4. Open the editor at each full-panel size; at `40×12` view the orchestrator profile choice, then type into the empty profile arguments.
+  5. At `80×24`, make the profile arguments malformed and press `Ctrl+S`.
 - **Expected Design Results:**
   1. Every section and field is reachable by keyboard at compact sizes; the field window scrolls to the selection and long errors wrap below their field.
   2. The model picker is a bounded full-area viewport at compact sizes, keeps the selection visible, and picking writes the candidate into the field.
   3. `Ctrl+S` persists the picked model; the editor closes with `Esc` without discarding unrelated draft state.
+  4. Each full-panel size shows every footer action and help key in full (`Ctrl+S`, `Ctrl+R` with its discard warning, `Ctrl+O`, `Ctrl+D`, `F1`, `F2`, `Shift+Left/Right`, `Esc close`); at `40×12` the choice reads `[ agent ]` and arguments show `[]`, then the typed text.
+  5. The diagnostic states that a JSON array of strings is expected.
 
 ### `UI-CF-004`: Config Validation Errors, External Conflict Detection & Explicit Reload
 - **Component / Surface:** Config Editor Safety & Conflict Resolution
