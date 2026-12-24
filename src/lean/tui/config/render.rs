@@ -25,7 +25,10 @@ struct ControlValue {
     cursor: usize,
 }
 
+const MIN_TEXT_VALUE_WIDTH: usize = 12;
+
 struct RenderRow {
+    label_above: Option<Line<'static>>,
     line: Line<'static>,
     field: Option<usize>,
     cursor: Option<CursorPlacement>,
@@ -34,6 +37,7 @@ struct RenderRow {
 impl RenderRow {
     fn text(line: Line<'static>) -> Self {
         Self {
+            label_above: None,
             line,
             field: None,
             cursor: None,
@@ -256,20 +260,37 @@ impl ConfigEditor {
                     |row| matches!(row, PlannedRow::Field { index, .. } if *index == self.selected),
                 )
                 .unwrap_or(0);
-            let start = selected_row.saturating_sub(viewport.saturating_sub(1));
-            let mut visible = Vec::new();
-            for (offset, row) in plan.iter().skip(start).take(viewport).enumerate() {
-                let rendered = self.format_planned(row, theme, usize::from(right.width), false);
+            let width = usize::from(right.width);
+            let format = |row| self.format_planned(row, theme, width, false, viewport > 1);
+            let row_height = |row| 1 + usize::from(format(row).label_above.is_some());
+            let mut start = selected_row;
+            let mut used = plan.get(start).map_or(0, row_height);
+            while start > 0 {
+                used += row_height(&plan[start - 1]);
+                if used > viewport {
+                    break;
+                }
+                start -= 1;
+            }
+            let mut visible: Vec<Line<'static>> = Vec::new();
+            for row in plan.iter().skip(start) {
+                if visible.len() >= viewport {
+                    break;
+                }
+                let rendered = format(row);
+                visible.extend(rendered.label_above);
                 if rendered.field == Some(self.selected)
                     && let Some(placement) = rendered.cursor
+                    && visible.len() < viewport
                 {
                     cursor = Some((
                         right.x.saturating_add(placement.column),
-                        right.y.saturating_add(offset as u16),
+                        right.y.saturating_add(visible.len() as u16),
                     ));
                 }
                 visible.push(rendered.line);
             }
+            visible.truncate(viewport);
             frame.render_widget(Paragraph::new(visible), right);
         }
 
@@ -378,6 +399,7 @@ impl ConfigEditor {
         theme: &Theme,
         width: usize,
         compact: bool,
+        stack: bool,
     ) -> RenderRow {
         match row {
             PlannedRow::Text(text, tone) => RenderRow::text(Line::styled(
@@ -402,7 +424,7 @@ impl ConfigEditor {
                 if compact {
                     self.compact_field_row(*index, label, theme, width)
                 } else {
-                    self.field_row(*index, label, description, theme, width)
+                    self.field_row(*index, label, description, theme, width, stack)
                 }
             }
         }
@@ -457,6 +479,7 @@ impl ConfigEditor {
             theme.text()
         };
         RenderRow {
+            label_above: None,
             line: Line::styled(
                 fit(theme, &format!("{prefix} {first}{marker}"), width),
                 style,
@@ -473,6 +496,7 @@ impl ConfigEditor {
         description: &str,
         theme: &Theme,
         width: usize,
+        stack: bool,
     ) -> RenderRow {
         let Some(field) = self.fields.get(index) else {
             return RenderRow::text(Line::styled(fit(theme, label, width), theme.text()));
@@ -483,11 +507,33 @@ impl ConfigEditor {
         } else {
             label.to_owned()
         };
-        let prefix = format!("{label}  ");
-        let prefix_width = prefix.width().min(width);
-        let value_width = width.saturating_sub(prefix_width).max(1);
         let value = control_value(field, kind);
+        let needed_value_width = if kind == ControlKind::Text {
+            MIN_TEXT_VALUE_WIDTH
+        } else {
+            value.text.width()
+        } + usize::from(field.error.is_some());
+        let mut prefix = format!("{label}  ");
+        let room_beside_label = width.saturating_sub(prefix.width());
+        let crowded = room_beside_label < needed_value_width
+            || kind == ControlKind::Text && room_beside_label == value.text.width();
+        if crowded {
+            prefix = if stack {
+                "  ".into()
+            } else {
+                let short = label.rsplit(": ").next().unwrap_or(&label);
+                let budget = width.saturating_sub(needed_value_width + 3).max(1);
+                format!("{}  ", fit(theme, short, budget))
+            };
+        }
+        let prefix_width = prefix.width().min(width);
         let selected = index == self.selected;
+        let cursor_or_ellipsis_cell = field.error.is_some()
+            || kind == ControlKind::Text
+            || selected && value.text.width() > width.saturating_sub(prefix_width);
+        let value_width = width
+            .saturating_sub(prefix_width + usize::from(cursor_or_ellipsis_cell))
+            .max(1);
         let mut displayed_input = InputBuffer::with_text(value.text.clone());
         displayed_input.cursor = value.cursor;
         let layout = super::super::editor::compute_visual_lines(&value.text, value_width);
@@ -541,6 +587,8 @@ impl ConfigEditor {
         });
         let _ = description;
         RenderRow {
+            label_above: (crowded && stack)
+                .then(|| Line::styled(fit_label(theme, &label, width), style)),
             line: Line::styled(fit(theme, &text, width), style),
             field: Some(index),
             cursor,
@@ -911,7 +959,7 @@ impl ConfigEditor {
                     .iter()
                     .skip(start)
                     .take(body_height)
-                    .map(|row| self.format_planned(row, theme, width, true))
+                    .map(|row| self.format_planned(row, theme, width, true, false))
                     .collect();
                 if let Some(position) = rendered
                     .iter()
@@ -1150,6 +1198,21 @@ fn grapheme_cursor(text: &str, cursor: usize) -> usize {
         .map(|(index, _)| index)
         .find(|index| *index >= cursor)
         .unwrap_or(text.len())
+}
+
+fn fit_label(theme: &Theme, label: &str, width: usize) -> String {
+    match label.rsplit_once(": ") {
+        Some((entry, setting)) if label.width() > width => {
+            let entry_width = width.saturating_sub(setting.width() + 2);
+            if entry_width > 1 {
+                let entry = fit(theme, entry, entry_width);
+                fit(theme, &format!("{entry}: {setting}"), width)
+            } else {
+                fit(theme, setting, width)
+            }
+        }
+        _ => fit(theme, label, width),
+    }
 }
 
 fn fit(theme: &Theme, text: &str, width: usize) -> String {

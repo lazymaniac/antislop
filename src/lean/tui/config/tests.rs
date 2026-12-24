@@ -2,7 +2,10 @@ use super::model::kind_names;
 
 use super::*;
 use crate::config::ListingSource;
+use ratatui::{Terminal, backend::TestBackend};
 use std::fs;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 #[test]
 fn kind_names_rejects_an_empty_variant_without_panicking() {
     #[derive(serde::Deserialize)]
@@ -2670,4 +2673,175 @@ fn normal_view_footer_shows_every_action_whole() {
     let (_, text) = render_config(&editor, 80, 24);
     assert!(text.contains("Applying..."), "{text}");
     assert!(!text.contains("Ctrl+S"), "{text}");
+}
+
+fn screen_rows(terminal: &Terminal<TestBackend>, width: u16) -> Vec<String> {
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .chunks(usize::from(width))
+        .map(|row| {
+            let mut skip = 0;
+            row.iter()
+                .filter_map(|cell| {
+                    if skip > 0 {
+                        skip -= 1;
+                        return None;
+                    }
+                    skip = cell.symbol().width().saturating_sub(1);
+                    Some(cell.symbol())
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn cursor_row(editor: &ConfigEditor, width: u16, height: u16) -> (String, String, Vec<String>) {
+    let (mut terminal, _) = render_config(editor, width, height);
+    let cursor = terminal.get_cursor_position().unwrap();
+    let rows = screen_rows(&terminal, width);
+    let row = rows[usize::from(cursor.y)].clone();
+    let mut column = 0;
+    let before = row
+        .graphemes(true)
+        .take_while(|grapheme| {
+            column += grapheme.width();
+            column <= usize::from(cursor.x)
+        })
+        .collect();
+    (before, row, rows)
+}
+
+fn example_editor(path: &[&str]) -> (ConfigEditor, usize) {
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "/project/antislop.toml".into(),
+    )
+    .unwrap();
+    let index = editor
+        .fields
+        .iter()
+        .position(|field| {
+            field
+                .path
+                .iter()
+                .map(String::as_str)
+                .eq(path.iter().copied())
+        })
+        .unwrap();
+    editor.selected = index;
+    (editor, index)
+}
+
+#[test]
+fn narrow_profile_arguments_show_value_and_typed_text_at_the_cursor() {
+    let (mut editor, index) = example_editor(&["profiles", "agent", "args"]);
+    let (_, row, rows) = cursor_row(&editor, 40, 12);
+    assert!(row.contains("[]"), "{rows:#?}");
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("agent: Profile arguments")),
+        "{rows:#?}"
+    );
+    for character in "zq7".chars() {
+        editor.key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
+    }
+    let input = &editor.fields[index].input;
+    let typed = input.text[..input.cursor].to_owned();
+    assert!(typed.ends_with("zq7"), "{typed}");
+    let (before, row, rows) = cursor_row(&editor, 40, 12);
+    assert!(before.ends_with(&typed), "{before:?} {rows:#?}");
+    assert!(row.contains(&editor.fields[index].input.text), "{rows:#?}");
+}
+
+#[test]
+fn narrow_orchestrator_profile_choice_shows_its_whole_value() {
+    let (mut editor, index) = example_editor(&["orchestrator", "profile"]);
+    for error in [None, Some("invalid value")] {
+        editor.fields[index].error = error.map(Into::into);
+        for (width, height) in [(40, 12), (60, 20), (40, 9)] {
+            let (before, row, rows) = cursor_row(&editor, width, height);
+            assert!(row.contains("[ agent ]"), "{width}x{height}: {rows:#?}");
+            assert!(before.ends_with("[ agent"), "{width}x{height}: {before:?}");
+        }
+    }
+}
+
+#[test]
+fn long_labels_and_values_keep_the_active_segment_and_cursor_visible() {
+    let values = [
+        format!("{}TAIL", "long-value ".repeat(20)),
+        format!("{}终点", "漢字".repeat(60)),
+        format!("{}👩‍💻", "👩‍💻".repeat(50)),
+        format!("{}e\u{301}", "a\u{308}".repeat(90)),
+    ];
+    for path in [
+        ["profiles", "agent", "args"],
+        ["profiles", "agent", "command"],
+        ["profiles", "agent", "model"],
+    ] {
+        let (mut editor, index) = example_editor(&path);
+        for value in &values {
+            let tail = value.graphemes(true).next_back().unwrap();
+            editor.fields[index].input = InputBuffer::with_text(value);
+            for error in [None, Some("invalid value")] {
+                editor.fields[index].error = error.map(Into::into);
+                for (width, height) in [(40, 12), (60, 20), (80, 24), (160, 40), (40, 9)] {
+                    let (before, row, rows) = cursor_row(&editor, width, height);
+                    assert!(
+                        before.ends_with(tail),
+                        "{path:?} {tail:?} {width}x{height}: {row:?} {rows:#?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn end_cursor_follows_a_typed_value_of_every_length() {
+    for path in [
+        ["profiles", "agent", "args"].as_slice(),
+        &["orchestrator", "profile"],
+    ] {
+        let (mut editor, index) = example_editor(path);
+        for length in 1..150 {
+            editor.fields[index].input = InputBuffer::with_text("x".repeat(length));
+            for (width, height) in [(40, 12), (60, 20), (80, 24), (160, 40), (40, 9)] {
+                let (before, row, rows) = cursor_row(&editor, width, height);
+                assert!(
+                    before.ends_with('x') && !row[before.len()..].starts_with('x'),
+                    "{path:?} {length} {width}x{height}: {before:?} {rows:#?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn long_entry_names_keep_the_setting_name_in_a_stacked_label() {
+    let source = include_str!("../../../../examples/antislop.toml")
+        .replace("profiles.agent", "profiles.quality-reviewer")
+        .replace("\"agent\"", "\"quality-reviewer\"");
+    let mut editor = ConfigEditor::new(&source, "/project/antislop.toml".into()).unwrap();
+    let mut checked = 0;
+    for index in 0..editor.fields.len() {
+        let path = editor.fields[index].path.join(".");
+        let setting = match path.as_str() {
+            "profiles.quality-reviewer.args" => "Profile arguments",
+            "profiles.quality-reviewer.command" => "Profile command",
+            "routing.security_performance.executor" => "Executor profile",
+            "routing.security_performance.reviewer" => "Reviewer profile",
+            _ => continue,
+        };
+        editor.selected = index;
+        let (_, _, rows) = cursor_row(&editor, 40, 12);
+        assert!(
+            rows.iter().any(|row| row.contains(setting)),
+            "{path}: {rows:#?}"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 4);
 }
