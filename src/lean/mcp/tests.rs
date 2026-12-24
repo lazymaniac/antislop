@@ -696,7 +696,18 @@ fn result_footer_matches_the_gateway_tool_scope() {
         ..State::default()
     });
     assert!(!interview.iter().any(|entry| entry["name"] == "create_session_pr"));
-    assert!(!execution.iter().any(|entry| entry["name"] == "merge_session_with_main"));
+    // Delivery may include the merge, so execution offers it; a first
+    // interview has nothing to merge, a later one does.
+    assert!(!execution.iter().any(|entry| entry["name"] == "create_session_pr"));
+    assert!(execution.iter().any(|entry| entry["name"] == "merge_session_with_main"));
+    assert!(!interview.iter().any(|entry| entry["name"] == "merge_session_with_main"));
+    let finished = scoped_tool_list(&State {
+        role: "orchestrator".into(),
+        interviewing: true,
+        session_actions: true,
+        ..State::default()
+    });
+    assert!(finished.iter().any(|entry| entry["name"] == "merge_session_with_main"));
     assert!(open.iter().any(|entry| entry["name"] == "create_session_pr"));
     assert!(open.iter().any(|entry| entry["name"] == "merge_session_with_main"));
     gateway.set_role("planner").unwrap();

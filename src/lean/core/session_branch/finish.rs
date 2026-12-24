@@ -319,6 +319,24 @@ impl Core {
         Ok(crate::lean::tasks::bound(&summaries.join("\n"), 2_000))
     }
 
+    /// Commit result files the session checkout still holds, so a merge before
+    /// the session is finalized delivers all of them.
+    pub(in crate::lean) fn preserve_session_result(&self, conversation: &str) -> Result<()> {
+        if self.persisted_session_branch(conversation)?.is_none() {
+            return Ok(());
+        }
+        let record = self.load_session_branch(conversation)?;
+        if !record.worktree.exists() {
+            return Ok(());
+        }
+        let tasks = self.store.latest_plan(conversation)?;
+        let before = git::head(&record.worktree)?;
+        if self.preserve_final_result(&record, &tasks)? != before {
+            git::ok(&record.worktree, &["reset", "--quiet"])?;
+        }
+        Ok(())
+    }
+
     fn preserve_final_result(&self, record: &SessionBranch, tasks: &[Task]) -> Result<String> {
         let project = Path::new(&record.project);
         if record.worktree.exists() {

@@ -1,18 +1,52 @@
 use super::*;
 
+use std::collections::BTreeSet;
+use std::io::Write;
+use std::process::Stdio;
+
+/// Refs that keep the user's uncommitted files as they were before a merge
+/// combined them with the session's changes.
+const LOCAL_CHANGES: &str = "refs/antislop/local-changes";
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum SessionMergeOutcome {
-    Succeeded { commit: String },
-    Failed { details: String },
-    MissingInputs { inputs: Vec<String> },
+    Succeeded {
+        commit: String,
+        /// Files whose uncommitted changes were combined with the merge.
+        combined: Vec<String>,
+        /// Where those files are kept as they were before.
+        backup: Option<String>,
+    },
+    /// `files` need a decision in `checkout`; `main` has not moved.
+    Conflicts {
+        checkout: PathBuf,
+        files: Vec<String>,
+        /// The conflict is with uncommitted edits, not with commits on main.
+        local_changes: bool,
+    },
+    Failed {
+        details: String,
+    },
+    MissingInputs {
+        inputs: Vec<String>,
+    },
 }
 
-/// Merge a preserved session branch into the local `main` ref. A checked-out
-/// main is merged with Git's normal worktree safeguards; an unchecked main is
-/// updated by compare-and-swap after constructing the merge commit separately.
+/// A merge that is either complete or waiting in the conflict checkout.
+enum Merged {
+    Tree(String),
+    Conflicts(Vec<String>),
+}
+
+/// Merge a preserved session branch into the local `main` branch. The result
+/// is prepared completely before `main` moves. Uncommitted changes in the
+/// checkout of `main` stay: files the merge does not touch are left alone and
+/// the others are merged three-way. Conflicts open in `scratch`, a checkout
+/// owned by the runtime; the next call continues from what was resolved there.
 pub fn merge_session_into_main(
     project: &Path,
     session_branch: &str,
+    scratch: &Path,
 ) -> Result<SessionMergeOutcome> {
     if !project.is_dir() {
         return Ok(SessionMergeOutcome::MissingInputs {
@@ -33,60 +67,424 @@ pub fn merge_session_into_main(
             ),
         });
     }
-
-    let main_ref = resolve_ref(project, "refs/heads/main")?;
-    let Some(main) = main_ref else {
+    let Some(main) = resolve_ref(project, "refs/heads/main")? else {
         return Ok(SessionMergeOutcome::MissingInputs {
             inputs: vec!["local main branch (refs/heads/main)".into()],
         });
     };
-    let source_ref = format!("refs/heads/{session_branch}");
-    let source = resolve_ref(project, &source_ref)?;
-    let Some(source) = source else {
+    let Some(source) = resolve_ref(project, &format!("refs/heads/{session_branch}"))? else {
         return Ok(SessionMergeOutcome::MissingInputs {
             inputs: vec![format!("preserved session branch {session_branch}")],
         });
     };
     if is_ancestor(project, &source, &main)? {
-        return Ok(SessionMergeOutcome::Succeeded { commit: main });
+        close_scratch(project, scratch)?;
+        return Ok(SessionMergeOutcome::Succeeded {
+            commit: main,
+            combined: Vec::new(),
+            backup: None,
+        });
     }
 
-    if let Some(main_worktree) = checked_out_worktree(project, "refs/heads/main")? {
-        let status = git(
-            &main_worktree,
-            &["status", "--porcelain", "--untracked-files=all"],
+    let commit = match merge_commits(project, scratch, &main, &source, session_branch)? {
+        Ok(commit) => commit,
+        Err(files) => {
+            return Ok(SessionMergeOutcome::Conflicts {
+                checkout: scratch.to_owned(),
+                files,
+                local_changes: false,
+            });
+        }
+    };
+    let outcome = match checked_out_worktree(project, "refs/heads/main")? {
+        Some(worktree) => update_checkout(&worktree, scratch, &main, &commit)?,
+        None => {
+            let update = git(project, &["update-ref", "refs/heads/main", &commit, &main])?;
+            if update.status.success() {
+                merged(commit)
+            } else {
+                SessionMergeOutcome::Failed {
+                    details: format!(
+                        "git update-ref refs/heads/main {commit} {main}: {}",
+                        stderr(&update)
+                    ),
+                }
+            }
+        }
+    };
+    if matches!(outcome, SessionMergeOutcome::Succeeded { .. }) {
+        close_scratch(project, scratch)?;
+    }
+    Ok(outcome)
+}
+
+fn merged(commit: String) -> SessionMergeOutcome {
+    SessionMergeOutcome::Succeeded {
+        commit,
+        combined: Vec::new(),
+        backup: None,
+    }
+}
+
+/// The merge commit of `main` and `source`, or the files left to resolve.
+fn merge_commits(
+    project: &Path,
+    scratch: &Path,
+    main: &str,
+    source: &str,
+    branch: &str,
+) -> Result<std::result::Result<String, Vec<String>>> {
+    // While uncommitted edits are being resolved, the checkout already holds
+    // the finished merge of exactly these commits.
+    if scratch.exists() {
+        let parents = ok(scratch, &["rev-parse", "HEAD^@"]).unwrap_or_default();
+        if parents.lines().eq([main, source]) {
+            return head(scratch).map(Ok);
+        }
+    }
+    let tree = match merge_trees(project, scratch, main, source)? {
+        Merged::Tree(tree) => tree,
+        Merged::Conflicts(files) => return Ok(Err(files)),
+    };
+    let message = format!("Merge branch '{branch}'");
+    ok(
+        project,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            main,
+            "-p",
+            source,
+            "-m",
+            &message,
+        ],
+    )
+    .map(Ok)
+}
+
+/// Merge two commits without a checkout. A conflict opens `scratch`; a
+/// checkout already holding the same merge supplies its resolution.
+fn merge_trees(project: &Path, scratch: &Path, ours: &str, theirs: &str) -> Result<Merged> {
+    if holds_merge(scratch, ours, theirs)? {
+        return resolution(scratch);
+    }
+    let output = git(project, &["merge-tree", "--write-tree", ours, theirs])?;
+    if output.status.success() {
+        let text = String::from_utf8_lossy(&output.stdout);
+        return Ok(Merged::Tree(
+            text.lines().next().unwrap_or_default().to_owned(),
+        ));
+    }
+    crate::require(
+        output.status.code() == Some(1),
+        &format!(
+            "git merge-tree --write-tree {ours} {theirs}: {}",
+            git_output(&output)
+        ),
+    )?;
+    close_scratch(project, scratch)?;
+    if let Some(parent) = scratch.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    ok(
+        project,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            &scratch.to_string_lossy(),
+            ours,
+        ],
+    )?;
+    let merge = git(scratch, &["merge", "--no-ff", "--no-commit", theirs])?;
+    let files = unmerged(scratch)?;
+    crate::require(
+        !files.is_empty() || merge.status.success(),
+        &format!("git merge {theirs}: {}", git_output(&merge)),
+    )?;
+    if files.is_empty() {
+        return resolution(scratch);
+    }
+    Ok(Merged::Conflicts(files))
+}
+
+fn holds_merge(scratch: &Path, ours: &str, theirs: &str) -> Result<bool> {
+    if !scratch.exists() {
+        return Ok(false);
+    }
+    let merging = git(scratch, &["rev-parse", "--verify", "-q", "MERGE_HEAD"])?;
+    let merging = String::from_utf8_lossy(&merging.stdout).trim().to_owned();
+    // A snapshot of the same uncommitted files is a new commit every time.
+    Ok(!merging.is_empty()
+        && head(scratch)? == ours
+        && (merging == theirs
+            || tree_identity(scratch, &merging)? == tree_identity(scratch, theirs)?
+                && ok(scratch, &["rev-parse", &format!("{merging}^1")])?
+                    == ok(scratch, &["rev-parse", &format!("{theirs}^1")])?))
+}
+
+fn resolution(scratch: &Path) -> Result<Merged> {
+    let mut open: BTreeSet<String> = unmerged(scratch)?.into_iter().collect();
+    if open.is_empty() {
+        ok(scratch, &["add", "--update"])?;
+        for path in resolved_paths(scratch)? {
+            if has_conflict_markers(&scratch.join(&path)) {
+                open.insert(path);
+            }
+        }
+    }
+    if open.is_empty() {
+        ok(scratch, &["write-tree"]).map(Merged::Tree)
+    } else {
+        Ok(Merged::Conflicts(open.into_iter().collect()))
+    }
+}
+
+fn unmerged(dir: &Path) -> Result<Vec<String>> {
+    names(dir, &["diff", "--name-only", "--diff-filter=U", "-z"])
+}
+
+/// Files that were in conflict in this checkout and have been staged since.
+fn resolved_paths(dir: &Path) -> Result<BTreeSet<String>> {
+    Ok(names(dir, &["ls-files", "--resolve-undo", "-z"])?
+        .into_iter()
+        .filter_map(|entry| entry.split_once('\t').map(|(_, path)| path.to_owned()))
+        .collect())
+}
+
+fn has_conflict_markers(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| {
+        bytes
+            .split(|byte| *byte == b'\n')
+            .any(|line| line.starts_with(b"<<<<<<< ") || line.starts_with(b">>>>>>> "))
+    })
+}
+
+fn close_scratch(project: &Path, scratch: &Path) -> Result<()> {
+    if scratch.exists() {
+        ok(
+            project,
+            &["worktree", "remove", "--force", &scratch.to_string_lossy()],
         )?;
-        if !status.status.success() {
-            return Ok(SessionMergeOutcome::Failed {
-                details: format!("git status: {}", stderr(&status)),
+    }
+    prune_worktrees(project)
+}
+
+/// Move the checked-out `main` from `main` to `commit`, keeping every
+/// uncommitted change.
+fn update_checkout(
+    worktree: &Path,
+    scratch: &Path,
+    main: &str,
+    commit: &str,
+) -> Result<SessionMergeOutcome> {
+    if !unmerged(worktree)?.is_empty() {
+        return Ok(SessionMergeOutcome::Failed {
+            details: format!(
+                "The checkout of main at {} has an unfinished merge with conflicts; finish or abort it first.",
+                worktree.display()
+            ),
+        });
+    }
+    let incoming = names(
+        worktree,
+        &["diff", "--name-only", "--no-renames", "-z", main, commit],
+    )?;
+    let local = LocalFiles::read(worktree, main, &incoming)?;
+    if local.paths.is_empty() {
+        let update = fast_forward(worktree, commit)?;
+        return Ok(match update {
+            Ok(()) => merged(commit.to_owned()),
+            Err(details) => SessionMergeOutcome::Failed { details },
+        });
+    }
+    let combined = match merge_trees(worktree, scratch, commit, &local.commit)? {
+        Merged::Tree(tree) => tree,
+        Merged::Conflicts(files) => {
+            return Ok(SessionMergeOutcome::Conflicts {
+                checkout: scratch.to_owned(),
+                files,
+                local_changes: true,
             });
         }
-        if !status.stdout.is_empty() {
-            return Ok(SessionMergeOutcome::Failed {
-                details: format!(
-                    "Cannot merge session branch into main because its checked-out worktree has user changes; preserve or commit them first. `git status --porcelain`:\n{}",
-                    String::from_utf8_lossy(&status.stdout).trim_end()
-                ),
-            });
+    };
+    let backup = format!("{LOCAL_CHANGES}/{}", &commit[..12]);
+    ok(worktree, &["update-ref", &backup, &local.commit])?;
+    place(worktree, main, &local.paths, true)?;
+    if let Err(details) = fast_forward(worktree, commit)? {
+        local.restore(worktree)?;
+        ok(worktree, &["update-ref", "-d", &backup])?;
+        return Ok(SessionMergeOutcome::Failed { details });
+    }
+    place(worktree, &combined, &local.paths, false).map_err(|error| {
+        Error::Invalid(format!(
+            "main is merged at {commit}, but your uncommitted changes could not be put back: {error}. They are kept in {backup}"
+        ))
+    })?;
+    Ok(SessionMergeOutcome::Succeeded {
+        commit: commit.to_owned(),
+        combined: local.paths,
+        backup: Some(backup),
+    })
+}
+
+fn fast_forward(worktree: &Path, commit: &str) -> Result<std::result::Result<(), String>> {
+    let output = git(worktree, &["merge", "--ff-only", "--quiet", commit])?;
+    Ok(if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "git merge --ff-only {commit}: {}",
+            git_output(&output)
+        ))
+    })
+}
+
+/// The incoming paths that also hold uncommitted changes, with a commit of
+/// their current content on top of `main`. Its second parent is the index.
+struct LocalFiles {
+    paths: Vec<String>,
+    commit: String,
+    index: String,
+}
+
+impl LocalFiles {
+    fn read(worktree: &Path, main: &str, incoming: &[String]) -> Result<Self> {
+        let directory = tempfile::tempdir()?;
+        let index = directory.path().join("index");
+        run_git(worktree, Some(&index), &["read-tree", main], &[])?;
+        // Unlike `git add`, this also takes ignored files the merge would
+        // overwrite, and records files that are missing as deleted.
+        run_git(
+            worktree,
+            Some(&index),
+            &["update-index", "--add", "--remove", "-z", "--stdin"],
+            incoming,
+        )?;
+        let tree = run_git(worktree, Some(&index), &["write-tree"], &[])?;
+        let staged = ok(worktree, &["write-tree"])?;
+        let incoming: BTreeSet<_> = incoming.iter().cloned().collect();
+        let mut paths = BTreeSet::new();
+        for changed in [&tree, &staged] {
+            paths.extend(
+                names(
+                    worktree,
+                    &["diff", "--name-only", "--no-renames", "-z", main, changed],
+                )?
+                .into_iter()
+                .filter(|path| incoming.contains(path)),
+            );
         }
-        let head = git(&main_worktree, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-        let checked_out_head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
-        if !head.status.success() || checked_out_head != main {
-            return Ok(SessionMergeOutcome::Failed {
-                details: format!(
-                    "main moved while preparing the merge (refs/heads/main={main}, checked-out HEAD={}); retry the action",
-                    if head.status.success() {
-                        checked_out_head
-                    } else {
-                        stderr(&head)
-                    }
-                ),
-            });
-        }
-        return merge_checked_out_main(&main_worktree, session_branch);
+        let message = "Uncommitted changes before a merge into main";
+        let index = ok(
+            worktree,
+            &["commit-tree", &staged, "-p", main, "-m", message],
+        )?;
+        let commit = ok(
+            worktree,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                main,
+                "-p",
+                &index,
+                "-m",
+                message,
+            ],
+        )?;
+        Ok(Self {
+            paths: paths.into_iter().collect(),
+            commit,
+            index,
+        })
     }
 
-    merge_unchecked_main(project, &main, &source, session_branch)
+    /// Put the files and their staged versions back as they were read.
+    fn restore(&self, worktree: &Path) -> Result<()> {
+        place(worktree, &self.index, &self.paths, true)?;
+        place(worktree, &self.commit, &self.paths, false)
+    }
+}
+
+/// Make `paths` in the checkout match `tree`, and with `staged` also the index.
+fn place(worktree: &Path, tree: &str, paths: &[String], staged: bool) -> Result<()> {
+    let known: BTreeSet<_> = names(
+        worktree,
+        &["ls-tree", "-r", "-z", "--name-only", "--full-tree", tree],
+    )?
+    .into_iter()
+    .collect();
+    let (present, absent): (Vec<_>, Vec<_>) =
+        paths.iter().cloned().partition(|path| known.contains(path));
+    if staged && !absent.is_empty() {
+        run_git(
+            worktree,
+            None,
+            &["update-index", "--force-remove", "-z", "--stdin"],
+            &absent,
+        )?;
+    }
+    for path in &absent {
+        match std::fs::remove_file(worktree.join(path)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    if present.is_empty() {
+        return Ok(());
+    }
+    let source = format!("--source={tree}");
+    let mut arguments = vec!["--literal-pathspecs", "restore", &source, "--worktree"];
+    if staged {
+        arguments.push("--staged");
+    }
+    arguments.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+    run_git(worktree, None, &arguments, &present).map(drop)
+}
+
+/// Run Git with NUL-separated paths on stdin and, optionally, another index.
+fn run_git(dir: &Path, index: Option<&Path>, args: &[&str], paths: &[String]) -> Result<String> {
+    let mut command = command(dir);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let mut child = command.spawn()?;
+    let mut input = child.stdin.take().expect("piped stdin");
+    let written = paths.iter().try_for_each(|path| write!(input, "{path}\0"));
+    drop(input);
+    let output = child.wait_with_output()?;
+    crate::require(
+        output.status.success(),
+        &format!("git {}: {}", args.join(" "), git_output(&output)),
+    )?;
+    written?;
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// NUL-separated names printed by a Git command.
+fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>> {
+    let output = git(dir, args)?;
+    crate::require(
+        output.status.success(),
+        &format!("git {}: {}", args.join(" "), git_output(&output)),
+    )?;
+    output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            String::from_utf8(name.to_vec())
+                .map_err(|_| Error::Invalid("a changed file name is not valid UTF-8".into()))
+        })
+        .collect()
 }
 
 fn resolve_ref(project: &Path, reference: &str) -> Result<Option<String>> {
@@ -149,97 +547,6 @@ fn checked_out_worktree(project: &Path, branch_ref: &str) -> Result<Option<PathB
     Ok(None)
 }
 
-fn merge_checked_out_main(worktree: &Path, session_branch: &str) -> Result<SessionMergeOutcome> {
-    let merge = git(worktree, &["merge", "--no-ff", "--no-edit", session_branch])?;
-    if !merge.status.success() {
-        let original = git_output(&merge);
-        let abort = git(worktree, &["merge", "--abort"])?;
-        let details = if abort.status.success() {
-            original
-        } else {
-            format!("{original}\ngit merge --abort: {}", git_output(&abort))
-        };
-        return Ok(SessionMergeOutcome::Failed { details });
-    }
-    let head = git(worktree, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-    if !head.status.success() {
-        return Ok(SessionMergeOutcome::Failed {
-            details: format!("git rev-parse --verify HEAD: {}", stderr(&head)),
-        });
-    }
-    Ok(SessionMergeOutcome::Succeeded {
-        commit: String::from_utf8_lossy(&head.stdout).trim().to_owned(),
-    })
-}
-
-fn merge_unchecked_main(
-    project: &Path,
-    main: &str,
-    source: &str,
-    session_branch: &str,
-) -> Result<SessionMergeOutcome> {
-    let tree = git(project, &["merge-tree", "--write-tree", main, source])?;
-    if tree.status.code() == Some(1) {
-        return Ok(SessionMergeOutcome::Failed {
-            details: format!(
-                "git merge-tree --write-tree main {session_branch}:\n{}",
-                git_output(&tree)
-            ),
-        });
-    }
-    if !tree.status.success() {
-        return Ok(SessionMergeOutcome::Failed {
-            details: format!(
-                "git merge-tree --write-tree main {session_branch}: {}",
-                git_output(&tree)
-            ),
-        });
-    }
-    let tree_id = String::from_utf8_lossy(&tree.stdout)
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
-    if tree_id.is_empty() {
-        return Ok(SessionMergeOutcome::Failed {
-            details: "git merge-tree --write-tree returned no tree object".into(),
-        });
-    }
-    let commit = git(
-        project,
-        &[
-            "commit-tree",
-            &tree_id,
-            "-p",
-            main,
-            "-p",
-            source,
-            "-m",
-            &format!("Merge {session_branch} into main"),
-        ],
-    )?;
-    if !commit.status.success() {
-        return Ok(SessionMergeOutcome::Failed {
-            details: format!("git commit-tree: {}", stderr(&commit)),
-        });
-    }
-    let commit_id = String::from_utf8_lossy(&commit.stdout).trim().to_owned();
-    let update = git(
-        project,
-        &["update-ref", "refs/heads/main", &commit_id, main],
-    )?;
-    if !update.status.success() {
-        return Ok(SessionMergeOutcome::Failed {
-            details: format!(
-                "git update-ref refs/heads/main {commit_id} {main}: {}",
-                stderr(&update)
-            ),
-        });
-    }
-    Ok(SessionMergeOutcome::Succeeded { commit: commit_id })
-}
-
 fn stderr(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stderr).trim().to_owned()
 }
@@ -291,8 +598,8 @@ mod tests {
         run(path, &["commit", "-m", "session result"]);
         run(path, &["checkout", "-b", "user-work"]);
 
-        let outcome = merge_session_into_main(path, "antislop/session/test").unwrap();
-        let SessionMergeOutcome::Succeeded { commit } = outcome else {
+        let outcome = merge(path, "antislop/session/test").unwrap();
+        let SessionMergeOutcome::Succeeded { commit, .. } = outcome else {
             panic!("expected merge success, got {outcome:?}");
         };
         assert_eq!(run(path, &["rev-parse", "refs/heads/main"]), commit);
@@ -318,8 +625,8 @@ mod tests {
         run(path, &["add", "session.txt"]);
         run(path, &["commit", "-m", "session result"]);
         run(path, &["checkout", "main"]);
-        let outcome = merge_session_into_main(path, "antislop/session/test").unwrap();
-        let SessionMergeOutcome::Succeeded { commit } = outcome else {
+        let outcome = merge(path, "antislop/session/test").unwrap();
+        let SessionMergeOutcome::Succeeded { commit, .. } = outcome else {
             panic!("expected merge success, got {outcome:?}");
         };
         assert_eq!(run(path, &["rev-parse", "HEAD"]), commit);
@@ -339,13 +646,14 @@ mod tests {
         run(conflict, &["commit", "-m", "main edit"]);
         let main_before = run(conflict, &["rev-parse", "HEAD"]);
 
-        let outcome = merge_session_into_main(conflict, "antislop/session/conflict").unwrap();
-        let SessionMergeOutcome::Failed { details } = outcome else {
-            panic!("expected conflict failure, got {outcome:?}");
-        };
-        assert!(
-            details.contains("CONFLICT") || details.contains("conflict"),
-            "{details}"
+        let outcome = merge(conflict, "antislop/session/conflict").unwrap();
+        assert_eq!(
+            outcome,
+            SessionMergeOutcome::Conflicts {
+                checkout: scratch(conflict),
+                files: vec!["base.txt".into()],
+                local_changes: false,
+            }
         );
         assert_eq!(run(conflict, &["rev-parse", "HEAD"]), main_before);
         assert_eq!(
@@ -359,8 +667,7 @@ mod tests {
     fn missing_main_and_session_refs_are_reported() {
         let directory = tempfile::tempdir().unwrap();
         run(directory.path(), &["init", "--initial-branch=other"]);
-        let outcome =
-            merge_session_into_main(directory.path(), "antislop/session/missing").unwrap();
+        let outcome = merge(directory.path(), "antislop/session/missing").unwrap();
         assert_eq!(
             outcome,
             SessionMergeOutcome::MissingInputs {
@@ -374,38 +681,251 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let missing = directory.path().join("missing-project");
         assert_eq!(
-            merge_session_into_main(&missing, "antislop/session/missing").unwrap(),
+            merge(&missing, "antislop/session/missing").unwrap(),
             SessionMergeOutcome::MissingInputs {
                 inputs: vec![format!("project directory {}", missing.display())],
             }
         );
     }
 
-    #[test]
-    fn dirty_main_worktree_is_left_untouched() {
+    /// A session branch and a checkout of main that both start from ten lines.
+    fn diverged(session: impl FnOnce(&Path), local: impl FnOnce(&Path)) -> tempfile::TempDir {
         let directory = repo();
         let path = directory.path();
-        let base = run(path, &["rev-parse", "HEAD"]);
-        run(path, &["branch", "antislop/session/dirty", &base]);
-        run(path, &["checkout", "antislop/session/dirty"]);
-        std::fs::write(path.join("session.txt"), "session result\n").unwrap();
-        run(path, &["add", "session.txt"]);
-        run(path, &["commit", "-m", "session result"]);
+        std::fs::write(path.join("lines.txt"), lines(&[])).unwrap();
+        std::fs::write(path.join("other.txt"), "other\n").unwrap();
+        run(path, &["add", "."]);
+        run(path, &["commit", "-m", "lines"]);
+        run(path, &["checkout", "-b", BRANCH]);
+        session(path);
+        run(path, &["add", "--all"]);
+        run(path, &["commit", "-m", "session"]);
         run(path, &["checkout", "main"]);
-        std::fs::write(path.join("base.txt"), "user edit\n").unwrap();
-        run(path, &["add", "base.txt"]);
-        let main_before = run(path, &["rev-parse", "HEAD"]);
+        local(path);
+        directory
+    }
 
-        let outcome = merge_session_into_main(path, "antislop/session/dirty").unwrap();
-        let SessionMergeOutcome::Failed { details } = outcome else {
-            panic!("expected dirty worktree failure, got {outcome:?}");
-        };
-        assert!(details.contains("user changes"), "{details}");
-        assert_eq!(run(path, &["rev-parse", "HEAD"]), main_before);
-        assert_eq!(
-            std::fs::read_to_string(path.join("base.txt")).unwrap(),
-            "user edit\n"
+    const BRANCH: &str = "feat/session";
+
+    fn lines(changes: &[(usize, &str)]) -> String {
+        (1..=10)
+            .map(|line| {
+                changes
+                    .iter()
+                    .find(|(changed, _)| *changed == line)
+                    .map_or(format!("line {line}\n"), |(_, text)| format!("{text}\n"))
+            })
+            .collect()
+    }
+
+    fn read(path: &Path, name: &str) -> String {
+        std::fs::read_to_string(path.join(name)).unwrap()
+    }
+
+    fn scratch(project: &Path) -> PathBuf {
+        project.join(".git/session-merge")
+    }
+
+    fn merge(project: &Path, branch: &str) -> Result<SessionMergeOutcome> {
+        merge_session_into_main(project, branch, &scratch(project))
+    }
+
+    #[test]
+    fn changes_in_other_files_stay_exactly_as_they_are() {
+        let directory = diverged(
+            |path| std::fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap(),
+            |path| {
+                std::fs::write(path.join("base.txt"), "staged\n").unwrap();
+                run(path, &["add", "base.txt"]);
+                std::fs::write(path.join("other.txt"), "unstaged\n").unwrap();
+                std::fs::write(path.join("new.txt"), "untracked\n").unwrap();
+            },
         );
-        assert_eq!(run(path, &["status", "--porcelain"]), "M  base.txt");
+        let path = directory.path();
+        let before = run(path, &["status", "--porcelain"]);
+
+        let outcome = merge(path, BRANCH).unwrap();
+        assert_eq!(outcome, merged(run(path, &["rev-parse", "main"])));
+        assert_eq!(run(path, &["status", "--porcelain"]), before);
+        assert_eq!(read(path, "lines.txt"), lines(&[(1, "session")]));
+        assert_eq!(read(path, "other.txt"), "unstaged\n");
+        assert_eq!(
+            run(path, &["rev-parse", "main^2"]),
+            run(path, &["rev-parse", BRANCH])
+        );
+    }
+
+    #[test]
+    fn changes_in_the_same_files_are_combined_and_backed_up() {
+        let directory = diverged(
+            |path| {
+                std::fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap();
+                std::fs::write(path.join("other.txt"), "other\nsession\n").unwrap();
+                std::fs::write(path.join("same.txt"), "same\n").unwrap();
+            },
+            |path| {
+                std::fs::write(path.join("lines.txt"), lines(&[(9, "staged")])).unwrap();
+                run(path, &["add", "lines.txt"]);
+                std::fs::write(path.join("lines.txt"), lines(&[(9, "local")])).unwrap();
+                std::fs::write(path.join("same.txt"), "same\n").unwrap();
+                // Git itself would overwrite an ignored file silently.
+                std::fs::create_dir_all(path.join(".git/info")).unwrap();
+                std::fs::write(path.join(".git/info/exclude"), "same.txt\n").unwrap();
+            },
+        );
+        let path = directory.path();
+
+        let outcome = merge(path, BRANCH).unwrap();
+        let SessionMergeOutcome::Succeeded {
+            commit,
+            combined,
+            backup: Some(backup),
+        } = outcome
+        else {
+            panic!("expected combined changes, got {outcome:?}");
+        };
+        assert_eq!(run(path, &["rev-parse", "HEAD"]), commit);
+        assert_eq!(combined, ["lines.txt", "same.txt"]);
+        assert_eq!(
+            read(path, "lines.txt"),
+            lines(&[(1, "session"), (9, "local")])
+        );
+        assert_eq!(read(path, "other.txt"), "other\nsession\n");
+        assert_eq!(run(path, &["status", "--porcelain"]), "M lines.txt");
+        // Both the working copy and the staged version can be recovered.
+        let kept = |revision: &str| run(path, &["show", &format!("{revision}:lines.txt")]);
+        assert_eq!(kept(&backup), lines(&[(9, "local")]).trim());
+        assert_eq!(kept(&format!("{backup}^2")), lines(&[(9, "staged")]).trim());
+        assert!(!scratch(path).exists());
+    }
+
+    #[test]
+    fn a_locally_deleted_file_stays_deleted_or_becomes_a_conflict() {
+        for (session, conflict) in [("line 1\n", false), ("session\n", true)] {
+            let directory = diverged(
+                |path| {
+                    std::fs::write(path.join("base.txt"), "session\n").unwrap();
+                    std::fs::write(path.join("added.txt"), session).unwrap();
+                    if conflict {
+                        std::fs::write(path.join("lines.txt"), session).unwrap();
+                    }
+                },
+                |path| std::fs::remove_file(path.join("lines.txt")).unwrap(),
+            );
+            let path = directory.path();
+            let outcome = merge(path, BRANCH).unwrap();
+            assert_eq!(
+                matches!(outcome, SessionMergeOutcome::Conflicts { .. }),
+                conflict,
+                "{outcome:?}"
+            );
+            assert!(!path.join("lines.txt").exists());
+        }
+    }
+
+    #[test]
+    fn conflicting_local_changes_leave_main_alone_until_they_are_resolved() {
+        let directory = diverged(
+            |path| std::fs::write(path.join("lines.txt"), lines(&[(5, "session")])).unwrap(),
+            |path| std::fs::write(path.join("lines.txt"), lines(&[(5, "local")])).unwrap(),
+        );
+        let path = directory.path();
+        let main = run(path, &["rev-parse", "main"]);
+        let conflict = SessionMergeOutcome::Conflicts {
+            checkout: scratch(path),
+            files: vec!["lines.txt".into()],
+            local_changes: true,
+        };
+
+        assert_eq!(merge(path, BRANCH).unwrap(), conflict);
+        assert_eq!(run(path, &["rev-parse", "main"]), main);
+        assert_eq!(read(path, "lines.txt"), lines(&[(5, "local")]));
+        // Staging a file that still has markers does not count as resolved.
+        run(&scratch(path), &["add", "lines.txt"]);
+        assert_eq!(merge(path, BRANCH).unwrap(), conflict);
+
+        let resolved = lines(&[(5, "session and local")]);
+        std::fs::write(scratch(path).join("lines.txt"), &resolved).unwrap();
+        run(&scratch(path), &["add", "lines.txt"]);
+        let outcome = merge(path, BRANCH).unwrap();
+        assert!(
+            matches!(&outcome, SessionMergeOutcome::Succeeded { combined, .. } if combined == &["lines.txt"]),
+            "{outcome:?}"
+        );
+        assert_eq!(read(path, "lines.txt"), resolved);
+        assert_eq!(
+            run(path, &["show", "main:lines.txt"]),
+            lines(&[(5, "session")]).trim()
+        );
+        assert!(!scratch(path).exists());
+    }
+
+    #[test]
+    fn a_conflict_between_commits_and_then_with_local_changes_is_resolved_in_turn() {
+        let directory = diverged(
+            |path| std::fs::write(path.join("lines.txt"), lines(&[(5, "session")])).unwrap(),
+            |path| {
+                std::fs::write(path.join("lines.txt"), lines(&[(5, "main")])).unwrap();
+                run(path, &["commit", "-am", "main"]);
+                std::fs::write(path.join("lines.txt"), lines(&[(5, "local")])).unwrap();
+            },
+        );
+        let path = directory.path();
+        for (step, text) in [(false, "both"), (true, "both and local")] {
+            let outcome = merge(path, BRANCH).unwrap();
+            assert!(
+                matches!(outcome, SessionMergeOutcome::Conflicts { local_changes, .. } if local_changes == step),
+                "{outcome:?}"
+            );
+            std::fs::write(scratch(path).join("lines.txt"), lines(&[(5, text)])).unwrap();
+            run(&scratch(path), &["add", "lines.txt"]);
+        }
+        let outcome = merge(path, BRANCH).unwrap();
+        assert!(
+            matches!(outcome, SessionMergeOutcome::Succeeded { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(read(path, "lines.txt"), lines(&[(5, "both and local")]));
+        assert_eq!(
+            run(path, &["show", "main:lines.txt"]),
+            lines(&[(5, "both")]).trim()
+        );
+    }
+
+    #[test]
+    fn a_refused_update_puts_local_changes_back() {
+        let directory = diverged(
+            |path| {
+                std::fs::write(path.join("lines.txt"), lines(&[(1, "session")])).unwrap();
+                std::fs::create_dir(path.join("blocked")).unwrap();
+                std::fs::write(path.join("blocked/file.txt"), "session\n").unwrap();
+            },
+            |path| {
+                std::fs::write(path.join("lines.txt"), lines(&[(9, "staged")])).unwrap();
+                run(path, &["add", "lines.txt"]);
+                std::fs::write(path.join("lines.txt"), lines(&[(9, "local")])).unwrap();
+                // An untracked file where the session adds a directory.
+                std::fs::write(path.join("blocked"), "mine\n").unwrap();
+            },
+        );
+        let path = directory.path();
+        let state = || {
+            (
+                run(path, &["rev-parse", "main"]),
+                run(path, &["status", "--porcelain"]),
+                run(path, &["diff", "--cached"]),
+                read(path, "lines.txt"),
+                read(path, "blocked"),
+            )
+        };
+        let before = state();
+
+        let outcome = merge(path, BRANCH).unwrap();
+        assert!(
+            matches!(&outcome, SessionMergeOutcome::Failed { details } if details.contains("blocked")),
+            "{outcome:?}"
+        );
+        assert_eq!(state(), before);
+        assert!(run(path, &["for-each-ref", LOCAL_CHANGES]).is_empty());
     }
 }

@@ -474,10 +474,16 @@ fn maybe_restart_workflow(
     author: &str,
     text: &str,
 ) -> Result<()> {
-    // An answer to an open decision continues the current goal.
+    // An answer to an open decision continues the current goal, and merging or
+    // publishing the finished result is not a new one.
+    use crate::lean::daemon::SessionActionKind;
     if author != "user"
         || text.starts_with(crate::lean::COMMENT_PREFIX)
         || text.starts_with("Interview answer (")
+        || matches!(
+            SessionActionKind::from_request_text(text),
+            Some(SessionActionKind::MergeWithMain | SessionActionKind::CreatePr)
+        )
     {
         return Ok(());
     }

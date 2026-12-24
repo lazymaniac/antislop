@@ -77,7 +77,7 @@ pub(crate) const CURRENT_PLAN_INDEX_LABEL: &str =
 pub(crate) const ORCHESTRATOR_ROLE: &str =
     "You are the orchestrator of a team of coding agents. Answer in the user’s language.";
 
-pub(crate) const PLAN_DELIVERY_RESPONSE: &str = "\nAnswer the user in their language. State what was delivered, which checks ran and what they showed, and what remains open. Base your answer on the task results and the recorded audit. Read further evidence only when needed. Use finish_turn for the user-facing answer.\n";
+pub(crate) const PLAN_DELIVERY_RESPONSE: &str = "\nAnswer the user in their language. State what was delivered, which checks ran and what they showed, and what remains open. If the user asked for this work to be merged into main, and its audit did not reject it, call merge_session_with_main first and include its result. Base your answer on the task results and the recorded audit. Read further evidence only when needed. Use finish_turn for the user-facing answer.\n";
 
 pub(crate) const AUDIT_APPROVED_RESPONSE: &str =
     "The audit approved delivery. Report verified results and material limitations.\n";
@@ -150,10 +150,15 @@ pub(crate) const COORDINATION_GUIDANCE: &str = "\nCoordinate execution of the ac
     - When a task stops, use retry_task for a failed task with a concrete recovery step. Use resume_task when a coordinating task can continue under the same contract. Provide its current round, input_generation, and what resolved the blocker.\n\
     - When the plan needs a change, use request_replan with the affected task IDs, required outcome, reason, and evidence. Leave dependent questions open and finish the turn. When the runtime supplies a revision request ID, use answer_agent with wait_for_revision if the answer is known and the task must wait for that revision.\n\
     - For a CLI approval, use decide_approval for the request shown. Choose the narrowest sufficient permission. Deny unrelated actions. Escalate when the user must decide.\n\n\
+    - When the user asks to merge this session into main, do it yourself with merge_session_with_main once the plan is finished. A merge is never a task: do not use request_replan for it.\n\n\
     Use finish_turn to report actions taken and anything still waiting.\n";
 
-pub(crate) const ORCHESTRATOR_EXECUTION_RULES: &str =
-    "Inspect project files read-only. Coordinate through MCP.";
+pub(crate) const ORCHESTRATOR_EXECUTION_RULES: &str = "Inspect project files read-only, except in a conflict checkout that merge_session_with_main gives you. Coordinate through MCP.";
+
+/// Added to the interview of a session whose finished branch can be merged.
+pub(crate) const FINISHED_SESSION_REQUESTS: &str = "\nThe earlier work of this session is finished on its own branch. If the user only asks to merge it into main, call merge_session_with_main now, and for a pull request call create_session_pr. Then report the result with finish_turn. Do not use submit_requirements or ask for confirmation for this: it needs no scope, plan or tasks.\n";
+
+pub(crate) const RESOLVE_MERGE_CONFLICTS: &str = "main has not moved. Resolve the listed files in `checkout`, a separate checkout that is yours to edit: keep the intent of both sides and leave no conflict markers. Read both histories when the intent is unclear, and use ask_user only if the two sides want different behavior. Stage each file there with `git add` or `git rm`, but do not commit. Then call merge_session_with_main again. Do not edit the user's checkout and do not plan tasks for this.";
 
 pub(crate) const CURRENT_TASK_STATES_LABEL: &str = "Task states for this turn";
 
@@ -377,7 +382,7 @@ pub(crate) const TOOL_RESUME_TASK: &str = "Continue a coordinating task after re
 
 pub(crate) const TOOL_CREATE_SESSION_PR: &str = "Create a pull request for the branch recorded by this completed session. The branch is resolved from the session completion event; do not supply a branch. Returns and durably records a session_action_result with succeeded, failed (raw gh output), or missing_inputs; queued is never success.";
 
-pub(crate) const TOOL_MERGE_SESSION_WITH_MAIN: &str = "Merge the completed session branch with main through the existing orchestrator conversation. Returns and durably records a session_action_result with succeeded, failed, or missing_inputs; queued is never success.";
+pub(crate) const TOOL_MERGE_SESSION_WITH_MAIN: &str = "Merge this session's finished branch into the local main branch when the user asks for it. Works with uncommitted changes in the checkout of main: they stay uncommitted and are combined with the merge where both touch the same file. Never ask the user to commit or stash first. Returns `conflicts` with a checkout and the files to resolve there before you call it again. Otherwise it returns and durably records a session_action_result with succeeded, failed, or missing_inputs; queued is never success.";
 
 pub(crate) const TOOL_REQUEST_REPLAN: &str = "Hand a planning need to the Planner. Provide the required outcome, why the current plan cannot meet it, and relevant evidence or references. The Planner prepares the revised draft or a patch for the accepted plan. This tool records the request and does not change task contracts.";
 
@@ -489,6 +494,7 @@ pub(crate) const PLAN_DECOMPOSITION: &str = "TASK DECOMPOSITION:\n\
     - Keep a cohesive small change together. Do not create artificial micro-tasks for a single function or split focused tests into a separate task from their writer.\n\
     - Order shared-contract changes first. Assign affected callers, tests, and fixtures to that first task, or name the compatibility bridge and the follow-up task that removes it.\n\
     - Add depends_on only when a task actually needs another task's code, artifact, or report. Runtime-generated Options and quality gates do not count as decomposition.\n\
+    - Never plan a task that merges this session's result into main, prepares or verifies that merge, or moves main. The orchestrator does it after delivery; mention a requested merge in the plan text only.\n\
     - Make every task self-contained: put the relevant decisions, constraints, interfaces, file paths, and acceptance criteria in the task itself, never \"see planning report\". Optional planning_inputs are provenance for reviewers only.";
 
 pub(crate) const PLAN_FORMAT: &str = concat!(
@@ -508,7 +514,7 @@ pub(crate) const PREPARATION_REVIEW_RULES: &str = "Cited planning reports: read 
 
 pub(crate) const CODE_REVIEW_PLAN_RULES: &str = "CODE-REVIEW PLAN SAFEGUARDS:\n- Target: one explicit review scope derived from the user's request. If no target can be inferred, reject with a high finding requiring scope clarification before planning.\n- Read-only graph: every task uses `change_kind=none`, inspects that same target, and forbids editing or repairing project files. Reject any code-changing, refactoring, options, artifact-writing, or quality-gate task.\n- Structure and outputs: include required review/validation tasks with final synthesis depending on all of them. Require confirmed findings (severity, path/line, trigger, impact, evidence, remediation) separated from unresolved questions, checks actually run with outcomes, and coverage gaps. No confirmed findings is valid.\n";
 
-pub(crate) const PLAN_CHECKS: &str = "Check:\n- Scope coverage: every requirement, constraint, and qualifier in the confirmed scope has an owner with concrete, checkable acceptance criteria and no silent scope expansion.\n- Ownership and dependencies: distinct outcomes have independently checkable owners; dependency edges match real producers/consumers; approved work is preserved.\n- Feasibility against real code: inspect affected files and interfaces directly; verify commands, outputs, and change_kind are executable at each checkpoint.\n- Missing inputs: you cannot ask the user directly. If a required scope, source document, target, or decision is missing, unreadable, or contradicted by the repository, reject with a high finding naming the missing input and what is needed before approval. Do not guess or approve.\n";
+pub(crate) const PLAN_CHECKS: &str = "Check:\n- Scope coverage: every requirement, constraint, and qualifier in the confirmed scope has an owner with concrete, checkable acceptance criteria and no silent scope expansion.\n- Ownership and dependencies: distinct outcomes have independently checkable owners; dependency edges match real producers/consumers; approved work is preserved.\n- Feasibility against real code: inspect affected files and interfaces directly; verify commands, outputs, and change_kind are executable at each checkpoint.\n- Merging into main: the orchestrator merges the finished session itself. Reject a task that merges this session's result into main or moves main; a requested merge without a task is not missing scope.\n- Missing inputs: you cannot ask the user directly. If a required scope, source document, target, or decision is missing, unreadable, or contradicted by the repository, reject with a high finding naming the missing input and what is needed before approval. Do not guess or approve.\n";
 
 /// Emitted with PLAN_CHECKS only for plans that change code.
 pub(crate) const CODE_TRANSITION_PLAN_CHECKS: &str = "- Intermediate code states: callers, fixtures, and tests are assigned at the first affected transition or covered by an explicit compatibility bridge so every checkpoint builds and checks cleanly.\n";

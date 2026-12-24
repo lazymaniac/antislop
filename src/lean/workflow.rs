@@ -70,6 +70,15 @@ impl Store {
             .optional()?)
     }
 
+    /// Whether some goal of this conversation was finalized on its branch.
+    pub(in crate::lean) fn has_finished_goal(&self, conversation: &str) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
+            [conversation],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Execution decisions are independent of worker questions and workflow approval.
     pub fn ask_user_decision(
         &self,
