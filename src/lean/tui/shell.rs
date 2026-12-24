@@ -81,7 +81,7 @@ fn initialize(options: &Options, client: &Client) -> Result<(App, super::UpdateR
     app.input = InputBuffer::with_text(options.message.clone().unwrap_or_default());
     app.notice = client.notice.clone();
     app.terminal_area = Rect::default();
-    app.load_history(&options.state);
+    app.load_history(client.state_dir());
     app.register_project(workspace::ProjectConn::new(
         options.project.clone(),
         client.clone(),

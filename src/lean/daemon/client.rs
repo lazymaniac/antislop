@@ -39,6 +39,16 @@ impl Client {
         self
     }
 
+    /// Adds something the user should be told once connected.
+    pub(in crate::lean) fn add_notice(&mut self, notice: Option<String>) {
+        if let Some(notice) = notice {
+            self.notice = Some(match self.notice.take() {
+                Some(earlier) => format!("{earlier}\n{notice}"),
+                None => notice,
+            });
+        }
+    }
+
     /// The state directory this daemon serves, including custom `--state` paths.
     pub fn state_dir(&self) -> &Path {
         &self.state

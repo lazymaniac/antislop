@@ -19,6 +19,7 @@ pub mod interview;
 mod launch;
 mod mail;
 pub mod mcp;
+pub mod names;
 pub mod native;
 pub mod paths;
 #[cfg(test)]

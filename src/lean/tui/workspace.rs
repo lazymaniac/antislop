@@ -68,12 +68,12 @@ pub fn connect(path: &Path, executable: &Path) -> Result<ProjectConn, String> {
     }
     let config = super::super::cli::resolve_config(&path, None).map_err(|e| fail(&e))?;
     crate::config::Config::load(&config).map_err(|e| fail(&e))?;
-    let state = super::super::paths::project_state(&path).map_err(|e| fail(&e))?;
-    super::super::daemon::private_directory(&state).map_err(|e| fail(&e))?;
-    let state = state.canonicalize().map_err(|e| fail(&e))?;
-    let client = Client::connect(&path, &config, &state, executable)
+    let state = super::super::paths::open_project_state(&path).map_err(|e| fail(&e))?;
+    let directory = state.path.canonicalize().map_err(|e| fail(&e))?;
+    let mut client = Client::connect(&path, &config, &directory, executable)
         .map_err(|e| fail(&e))?
         .named();
+    client.add_notice(state.notice);
     Ok(ProjectConn::new(path, client))
 }
 

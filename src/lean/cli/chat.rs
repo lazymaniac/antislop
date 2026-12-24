@@ -21,15 +21,16 @@ pub(super) fn run(args: &[String]) -> Result<()> {
 }
 
 fn connect(args: &[String]) -> Result<(Options, Client)> {
-    let mut options = Options::parse(args)?;
+    let options = Options::parse(args)?;
     crate::config::Config::load(&options.config)?;
-    options.prepare()?;
-    let client = Client::connect(
+    let state = options.prepare()?;
+    let mut client = Client::connect(
         &options.project,
         &options.config,
-        &options.state,
+        &state.path,
         &std::env::current_exe()?,
     )?;
+    client.add_notice(state.notice);
     Ok((options, client))
 }
 

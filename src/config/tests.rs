@@ -741,6 +741,18 @@ fn discovery_empty_listing_falls_back_to_catalog_with_reason() {
 }
 
 #[test]
+fn model_discovery_creates_no_state_for_a_project_without_any() {
+    let project = tempfile::tempdir().unwrap();
+    let state = || crate::lean::paths::find_project_state(project.path()).unwrap();
+    assert_eq!(state(), None);
+    let script = discovery_script(project.path(), "list-models", "echo some-model\n");
+    let listing =
+        super::discovery::discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout());
+    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(state(), None);
+}
+
+#[test]
 fn catalog_covers_every_provider_kind_latest_first() {
     assert_eq!(super::catalog::CATALOG_VERSION, 1);
     // The pinned latest-first content probed during planning; the pin fails

@@ -7,6 +7,7 @@
 //! work.
 
 use super::daemon::{Client, Request};
+use super::paths::ProjectState;
 use crate::Result;
 use std::path::{Path, PathBuf};
 
@@ -53,7 +54,8 @@ fn checked_config(path: &Path) -> Result<PathBuf> {
 pub struct Options {
     pub project: PathBuf,
     pub config: PathBuf,
-    pub state: PathBuf,
+    /// The directory given with `--state`; none selects the project's own.
+    pub state: Option<PathBuf>,
     pub conversation: Option<String>,
     pub new: bool,
     pub message: Option<String>,
@@ -63,15 +65,7 @@ impl Options {
     pub fn parse(args: &[String]) -> Result<Self> {
         let project = std::env::current_dir()?.canonicalize()?;
         let parsed = ParsedArgs::parse(args)?;
-        let state = match parsed.state {
-            Some(state) => state,
-            None => super::paths::project_state(&project)?,
-        };
-        let state = if state.is_absolute() {
-            state
-        } else {
-            project.join(state)
-        };
+        let state = parsed.state.map(|state| project.join(state));
         let config = resolve_config(&project, parsed.config.as_deref())?;
         Ok(Self {
             project,
@@ -83,11 +77,20 @@ impl Options {
         })
     }
 
-    /// Creates the explicitly selected or global private state directory.
-    pub fn prepare(&mut self) -> Result<()> {
-        super::daemon::private_directory(&self.state)?;
-        self.state = self.state.canonicalize()?;
-        Ok(())
+    /// Creates the explicitly selected or the project's private state directory.
+    pub fn prepare(&self) -> Result<ProjectState> {
+        let mut state = match &self.state {
+            Some(path) => {
+                super::daemon::private_directory(path)?;
+                ProjectState {
+                    path: path.clone(),
+                    notice: None,
+                }
+            }
+            None => super::paths::open_project_state(&self.project)?,
+        };
+        state.path = state.path.canonicalize()?;
+        Ok(state)
     }
 
     /// The conversation to show: the one asked for, else the latest for this
@@ -219,10 +222,14 @@ pub fn setup(args: &[String]) -> Result<()> {
 /// CLI can be launched.
 pub fn doctor(args: &[String]) -> Result<()> {
     let options = Options::parse(args)?;
+    let state = match options.state {
+        Some(state) => Some(state),
+        None => super::paths::find_project_state(&options.project)?,
+    };
     let healthy = super::doctor::report(
         &options.project,
         &options.config,
-        &options.state,
+        state.as_deref(),
         &mut std::io::stdout(),
     )?;
     crate::require(healthy, "some profiles cannot be launched")
@@ -259,10 +266,14 @@ pub fn stop(args: &[String]) -> Result<()> {
         }
     }
     let state = match state {
-        Some(state) => state,
-        None => super::paths::project_state(&std::env::current_dir()?)?,
+        Some(state) => Some(state),
+        None => super::paths::find_project_state(&std::env::current_dir()?)?,
     };
-    if Client::stop(&state, force)? {
+    let stopped = match state {
+        Some(state) => Client::stop(&state, force)?,
+        None => false,
+    };
+    if stopped {
         println!("daemon stopped");
     } else {
         println!("daemon is not running");
