@@ -1,5 +1,6 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
+use crate::{config::ProviderKind, lean::core::orchestration::approvals::approver};
+use std::{env, fs, os::unix::fs::PermissionsExt, sync::mpsc, thread};
 
 #[test]
 fn turn_text_keeps_the_current_turn_and_gateway_completion_scope() {
@@ -1542,6 +1543,104 @@ fn real_cli_approval_dialogs_are_recognized_and_answered() {
         "the approved command ran: {}",
         outcome.text
     );
+}
+
+#[test]
+#[ignore = "requires installed authenticated Claude Code 2.1.353 with ANTISLOP_REAL_CLI_ARGS=\"--permission-mode manual\" and may consume provider quota"]
+fn claude_2_1_353_production_approver_pty_smoke() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let conversation = core
+        .store
+        .create_conversation(project.to_str().unwrap())
+        .unwrap()
+        .id;
+    let spec = agent::Spec {
+        provider: ProviderKind::Claude,
+        binary: "claude".into(),
+        args: env::var("ANTISLOP_REAL_CLI_ARGS")
+            .map(|args| args.split_whitespace().map(str::to_owned).collect())
+            .unwrap_or_default(),
+        model: None,
+        effort: None,
+        cwd: project.clone(),
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(&core, &conversation, "orchestrator", &spec, "")
+        .unwrap();
+    session
+        .set_approver(approver(
+            &core,
+            &conversation,
+            "orchestrator",
+            "live-turn",
+            &spec,
+        ))
+        .unwrap();
+    let target = outside.join("probe.txt");
+    let prompt = format!(
+        "Run exactly this shell command: touch {} . Then end the turn with finish_turn, text='probe passed'.",
+        target.display()
+    );
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (send, receive) = mpsc::channel();
+    let worker = session.clone();
+    let registry = core.clone();
+    let worker_cancel = cancel.clone();
+    thread::spawn(move || {
+        let _ = send.send(worker.run(&registry.native, "live-turn", &prompt, &worker_cancel));
+    });
+    let mut request = None;
+    for _ in 0..600 {
+        request = core
+            .store
+            .db()
+            .query_row(
+                "SELECT id FROM approvals WHERE conversation_id=?1 AND state='open'",
+                [&conversation],
+                |row| row.get::<_, String>(0),
+            )
+            .ok();
+        if request.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    let request = request.expect("Bash dialog reached the user");
+    let (kind, decider, summary): (String, String, String) = core
+        .store
+        .db()
+        .query_row(
+            "SELECT kind,decider,summary FROM approvals WHERE id=?1",
+            [&request],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    eprintln!("approval request {request}: kind={kind} decider={decider} summary={summary:?}");
+    assert_eq!(kind, "command");
+    assert_eq!(decider, "user");
+    core.answer_approval(&conversation, &request, "1").unwrap();
+    let outcome = receive
+        .recv_timeout(Duration::from_secs(120))
+        .expect("turn completes")
+        .unwrap();
+    assert!(target.exists(), "approved command ran: {}", outcome.text);
+    assert!(
+        !terminal::tail(&session.screen, 40).contains("Do you want to proceed?"),
+        "answered dialog disappeared"
+    );
+    let (state, choice, _) = core.store.approval_state(&request).unwrap();
+    eprintln!("approval resolved: state={state} choice={choice:?}");
+    assert_eq!(state, "answered");
+    assert_eq!(choice.as_deref(), Some("1"));
 }
 
 #[test]

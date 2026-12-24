@@ -3,6 +3,18 @@ use crate::config::{Config, ProviderKind};
 
 const COMMAND: &str = include_str!("../../../../../tests/fixtures/approvals/claude/command.txt");
 const TRUST: &str = include_str!("../../../../../tests/fixtures/approvals/claude/trust.txt");
+const TRUST_LIVE: &str =
+    include_str!("../../../../../tests/fixtures/approvals/claude/trust_live.txt");
+const BASH_LIVE: &str =
+    include_str!("../../../../../tests/fixtures/approvals/claude/bash_live.txt");
+const MCP_LIVE: &str = include_str!("../../../../../tests/fixtures/approvals/claude/mcp_live.txt");
+const WRITE_LIVE: &str =
+    include_str!("../../../../../tests/fixtures/approvals/claude/write_live.txt");
+const READ_LIVE: &str =
+    include_str!("../../../../../tests/fixtures/approvals/claude/read_live.txt");
+
+const TRUST_WRAPPED_LIVE: &str =
+    include_str!("../../../../../tests/fixtures/approvals/claude/trust_wrapped_live.txt");
 
 fn dialog(fixture: &str) -> Approval {
     approvals::detect(ProviderKind::Claude, fixture.split_once('\n').unwrap().1).unwrap()
@@ -370,6 +382,191 @@ fn trust_approval_does_not_match_a_sibling_prefix_or_ambiguous_target() {
 
     approval.summary = allocated.to_string_lossy().into_owned();
     assert!(automatic_choice(&seat, &approval).is_some());
+}
+
+#[test]
+fn claude_2_1_353_trust_live_matches_only_the_exact_allocated_directory() {
+    let (_directory, core, conversation) = setup();
+    let mut seat = seat(&core, &conversation, "worker:t1");
+    let approval = dialog(TRUST_LIVE);
+    assert_eq!(approval.kind, Kind::Trust);
+    seat.directories = vec![PathBuf::from("/private/tmp/claude353/trustproj")];
+    let verdict = core
+        .settle_approval(&seat, &approval, &AtomicBool::new(false), &|| true)
+        .unwrap();
+    assert_eq!(verdict, Verdict::Choose("2".into()));
+    let asked: i64 = core
+        .store
+        .db()
+        .query_row("SELECT count(*) FROM approvals", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(asked, 0);
+    let mut sibling = dialog(TRUST_LIVE);
+    sibling.summary = "/private/tmp/claude353/trustproj-evil".into();
+    assert!(automatic_choice(&seat, &sibling).is_none());
+    let done = settle(&core, &seat, sibling, true);
+    let (request, decider) = open_request(&core, &conversation);
+    assert_eq!(decider, "user");
+    core.answer_approval(&conversation, &request, "1").unwrap();
+    assert_eq!(
+        done.recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0
+            .unwrap(),
+        Verdict::Choose("1".into())
+    );
+}
+
+#[test]
+fn claude_2_1_353_own_mcp_is_automatic_but_foreign_mcp_is_delegated() {
+    let (_directory, core, conversation) = setup();
+    let seat = seat(&core, &conversation, "worker:t1");
+    let own_text = MCP_LIVE.replace("probe", "antislop");
+    let own =
+        approvals::detect(ProviderKind::Claude, own_text.split_once('\n').unwrap().1).unwrap();
+    assert_eq!(own.mcp_server(), Some("antislop"));
+    let verdict = core
+        .settle_approval(&seat, &own, &AtomicBool::new(false), &|| true)
+        .unwrap();
+    assert_eq!(verdict, Verdict::Choose("1".into()));
+    let foreign = dialog(MCP_LIVE);
+    assert_eq!(foreign.mcp_server(), Some("probe"));
+    assert!(automatic_choice(&seat, &foreign).is_none());
+    let done = settle(&core, &seat, foreign, true);
+    let (request, decider) = open_request(&core, &conversation);
+    assert_eq!(decider, "user");
+    core.answer_approval(&conversation, &request, "3").unwrap();
+    assert_eq!(
+        done.recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0
+            .unwrap(),
+        Verdict::Choose("3".into())
+    );
+}
+
+#[test]
+fn claude_2_1_353_automatic_mode_picks_only_the_one_time_yes() {
+    for fixture in [BASH_LIVE, MCP_LIVE, WRITE_LIVE, READ_LIVE] {
+        let (_directory, core, conversation) = setup();
+        core.set_approval_mode(&conversation, "automatic").unwrap();
+        let seat = seat(&core, &conversation, "worker:t1");
+        let approval = dialog(fixture);
+        assert_eq!(one_time_choice(&approval).as_deref(), Some("1"));
+        let verdict = core
+            .settle_approval(&seat, &approval, &AtomicBool::new(false), &|| true)
+            .unwrap();
+        assert_eq!(verdict, Verdict::Choose("1".into()));
+        let asked: i64 = core
+            .store
+            .db()
+            .query_row("SELECT count(*) FROM approvals", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(asked, 0);
+    }
+    let (_directory, core, conversation) = setup();
+    core.set_approval_mode(&conversation, "automatic").unwrap();
+    let seat = seat(&core, &conversation, "worker:t1");
+    let mut persistent = dialog(BASH_LIVE);
+    persistent.choices.remove(0);
+    persistent.choices[0].label = "Yes, and always allow access".into();
+    persistent.choices[0].decision = Decision::AllowAlways;
+    assert!(one_time_choice(&persistent).is_none());
+    let done = settle(&core, &seat, persistent, true);
+    let (request, decider) = open_request(&core, &conversation);
+    assert_eq!(decider, "user");
+    core.answer_approval(&conversation, &request, "3").unwrap();
+    assert_eq!(
+        done.recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0
+            .unwrap(),
+        Verdict::Choose("3".into())
+    );
+}
+
+#[test]
+fn claude_trust_of_a_wrapped_path_is_automatic_only_for_the_allocated_directory() {
+    let (_directory, core, conversation) = setup();
+    let mut seat = seat(&core, &conversation, "worker:t1");
+    let assert_user_decides = |seat: &ApprovalSeat, approval: Approval| {
+        let done = settle(&core, seat, approval, true);
+        let (request, decider) = open_request(&core, &conversation);
+        assert_eq!(decider, "user");
+        assert!(done.try_recv().is_err(), "nobody answered yet");
+        core.answer_approval(&conversation, &request, "1").unwrap();
+        let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(verdict.unwrap(), Verdict::Choose("1".into()));
+    };
+    seat.directories = vec![PathBuf::from(format!(
+        "/private/tmp/claude357/{}",
+        "m".repeat(130)
+    ))];
+    let verdict = core
+        .settle_approval(
+            &seat,
+            &dialog(TRUST_WRAPPED_LIVE),
+            &AtomicBool::new(false),
+            &|| true,
+        )
+        .unwrap();
+    assert_eq!(verdict, Verdict::Choose("2".into()));
+    seat.directories = vec![PathBuf::from("/tmp/myproject")];
+    let legacy = TRUST.replace(
+        "/private/tmp/claude-501/-Users-sebastian-workspace-architect/e7c1fb6e-229f-4b4d-a487-d28e922fb074/scratchpad/work/clau\n de",
+        "/tmp/my\n project",
+    );
+    let current = TRUST_LIVE.replace("/private/tmp/claude353/trustproj", "│ /tmp/my\n │ project");
+    for screen in [legacy, current] {
+        let approval = dialog(&screen);
+        assert_eq!(approval.summary, "/tmp/my project");
+        assert_user_decides(&seat, approval);
+    }
+    let rule = "─".repeat(120);
+    for (fixture, allocated) in [
+        (
+            TRUST_WRAPPED_LIVE,
+            format!("/private/tmp/claude357/{}", "m".repeat(130)),
+        ),
+        (
+            TRUST,
+            "/private/tmp/claude-501/-Users-sebastian-workspace-architect/e7c1fb6e-229f-4b4d-a487-d28e922fb074/scratchpad/work/claude"
+                .to_owned(),
+        ),
+    ] {
+        seat.directories = vec![PathBuf::from(allocated)];
+        let unruled = fixture.replace(&rule, "");
+        let approval = dialog(&unruled);
+        assert!(approval.summary.contains('\n'), "{}", approval.summary);
+        assert!(automatic_choice(&seat, &approval).is_none());
+        assert_user_decides(&seat, approval);
+    }
+}
+
+#[test]
+fn claude_sibling_trust_and_foreign_mcp_go_to_the_orchestrator_in_autonomous_mode() {
+    let mut sibling = dialog(TRUST_LIVE);
+    sibling.summary = "/private/tmp/claude353/trustproj-evil".into();
+    for (approval, choice) in [(sibling, "1"), (dialog(MCP_LIVE), "3")] {
+        let (_directory, core, conversation) = setup();
+        assert!(core.activity.start_orchestrator(&conversation).is_some());
+        core.store
+            .interview_summary(&conversation, "Inspect", 0)
+            .unwrap();
+        core.store.confirm_scope_for_test(&conversation);
+        core.set_approval_mode(&conversation, "autonomous").unwrap();
+        let mut seat = seat(&core, &conversation, "worker:t1");
+        seat.directories = vec![PathBuf::from("/private/tmp/claude353/trustproj")];
+        let done = settle(&core, &seat, approval, true);
+        let (request, decider) = open_request(&core, &conversation);
+        assert_eq!(decider, "orchestrator");
+        assert!(done.try_recv().is_err(), "nobody answered yet");
+        core.decide_approval_tool(&conversation, &json!({"request":request,"choice":choice}))
+            .unwrap();
+        let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(verdict.unwrap(), Verdict::Choose(choice.into()));
+        core.activity.running.lock().unwrap().remove(&conversation);
+    }
 }
 
 #[test]

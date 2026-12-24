@@ -1,0 +1,14 @@
+# claude 2.1.357 — trust, long path broken at a space
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /private/tmp/claude357/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm/my
+ │ pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel

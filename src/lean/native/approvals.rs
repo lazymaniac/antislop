@@ -6,6 +6,7 @@
 //! agent talking about permissions, or quoting a dialog in a report, never
 //! matches because prose is not followed by the footer on the last line.
 use crate::config::ProviderKind;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// A key typed into the CLI to answer a dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +98,7 @@ pub(crate) fn detect(provider: ProviderKind, screen: &str) -> Option<Approval> {
         .filter(|line| !line.trim().is_empty())
         .collect();
     match provider {
-        ProviderKind::Claude => claude(&lines),
+        ProviderKind::Claude => claude(&lines, screen),
         ProviderKind::Codex => codex(&lines),
         ProviderKind::Opencode => opencode(&lines),
         ProviderKind::Agy => agy(&lines),
@@ -106,10 +107,13 @@ pub(crate) fn detect(provider: ProviderKind, screen: &str) -> Option<Approval> {
     }
 }
 
-fn claude(lines: &[&str]) -> Option<Approval> {
+fn claude(lines: &[&str], screen: &str) -> Option<Approval> {
     let footer = lines.len().checked_sub(1)?;
     let hint = lines[footer].trim().to_ascii_lowercase();
-    if !hint.starts_with("esc to cancel") && !hint.starts_with("enter to confirm") {
+    if !(hint.starts_with("esc to cancel")
+        || hint.ends_with(" · esc to cancel")
+        || hint.starts_with("enter to confirm"))
+    {
         return None;
     }
     if let Some((first, numbered)) = numbered_choices(lines, footer) {
@@ -125,6 +129,9 @@ fn claude(lines: &[&str]) -> Option<Approval> {
             .filter(|line| !line.is_empty() && !is_rule(line) && !line.starts_with("Tip:"))
             .collect::<Vec<_>>();
         summary.reverse();
+        if summary.is_empty() {
+            return None;
+        }
         let mut server = None;
         let kind = if summary
             .first()
@@ -157,21 +164,73 @@ fn claude(lines: &[&str]) -> Option<Approval> {
             .map(|approval| Approval { server, ..approval });
     }
     let (first, marked) = marked_choices(lines, footer)?;
-    let title = lines
+    let trust_title = lines
         .iter()
-        .position(|line| line.trim_start().starts_with("Accessing workspace:"))?;
-    if !lines[title..first]
+        .rposition(|line| line.trim_start().starts_with("Trust this folder?"));
+    let legacy_title = lines
         .iter()
-        .any(|line| line.contains("one you trust"))
+        .rposition(|line| line.trim_start().starts_with("Accessing workspace:"));
+    let (title, heading) = match trust_title {
+        Some(title) if legacy_title.is_none_or(|legacy| title > legacy) => {
+            (title, "Trust this folder?")
+        }
+        _ => (legacy_title?, "Accessing workspace:"),
+    };
+    let body = lines.get(title + 1..first)?;
+    if heading == "Accessing workspace:" && !body.iter().any(|line| line.contains("one you trust"))
     {
         return None;
     }
-    let path = lines[title + 1..first]
-        .iter()
-        .take_while(|line| !line.trim_start().starts_with("Quick safety check"))
-        .map(|line| line.trim())
-        .collect::<String>();
+    let path = trust_path(screen, heading, lines[first].trim())?;
     finish(Kind::Trust, path, navigation_choices(marked))
+}
+
+fn trust_path(screen: &str, heading: &str, first_choice: &str) -> Option<String> {
+    let raw: Vec<&str> = screen.lines().map(str::trim_end).collect();
+    let title = raw
+        .iter()
+        .rposition(|line| line.trim_start().starts_with(heading))?;
+    let full_row_width = raw[..title]
+        .iter()
+        .rfind(|line| !line.trim().is_empty())
+        .filter(|line| is_solid_rule(line))
+        .map(|line| line.width() - 1);
+    let unmarked = |line: &str| line.trim().trim_start_matches('│').trim_start().to_owned();
+    let start = title
+        + 1
+        + raw[title + 1..]
+            .iter()
+            .position(|line| unmarked(line).starts_with('/'))?;
+    let barred = raw[start].trim_start().starts_with('│');
+    let mut path = unmarked(raw[start]);
+    for pair in raw[start..].windows(2) {
+        let (above, line) = (pair[0], pair[1].trim());
+        let ends = if barred {
+            !line.starts_with('│')
+        } else {
+            line.is_empty()
+                || line == first_choice
+                || line.starts_with("Files here can run code")
+                || line.starts_with("Quick safety check")
+        };
+        if ends {
+            break;
+        }
+        let next = if barred {
+            unmarked(line)
+        } else {
+            line.to_owned()
+        };
+        let next_starts_wide = next.chars().next().and_then(UnicodeWidthChar::width) == Some(2);
+        match full_row_width {
+            Some(full) if above.width() >= full => {}
+            Some(full) if above.width() + 1 == full && next_starts_wide => path.push('\n'),
+            Some(_) => path.push(' '),
+            None => path.push('\n'),
+        }
+        path.push_str(&next);
+    }
+    Some(path)
 }
 
 /// Agy draws a status line under its dialogs, so the footer is not the last line.
@@ -652,7 +711,11 @@ fn decision(label: &str) -> Decision {
         || label.starts_with("quit")
     {
         Decision::Deny
-    } else if label.contains("always") || label.contains("don't ask again") {
+    } else if label.contains("always")
+        || label.contains("don't ask again")
+        || label.contains("during this session")
+        || label.contains("for this session")
+    {
         Decision::AllowAlways
     } else if label.starts_with("yes")
         || label.starts_with("allow")
@@ -697,6 +760,20 @@ fn is_solid_rule(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        config::Config,
+        lean::{
+            Core,
+            terminal::{self, Session},
+        },
+        test_resources::tempdir,
+    };
+    use portable_pty::CommandBuilder;
+    use std::{
+        str::from_utf8,
+        thread,
+        time::{Duration, Instant},
+    };
 
     fn fixture(text: &str) -> &str {
         text.split_once('\n').map_or("", |(_, rest)| rest)
@@ -705,6 +782,22 @@ mod tests {
         include_str!("../../../tests/fixtures/approvals/claude/command.txt");
     const CLAUDE_TRUST: &str = include_str!("../../../tests/fixtures/approvals/claude/trust.txt");
     const CLAUDE_MCP: &str = include_str!("../../../tests/fixtures/approvals/claude/mcp.txt");
+    const CLAUDE_TRUST_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/trust_live.txt");
+    const CLAUDE_TRUST_WRAPPED_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/trust_wrapped_live.txt");
+    const CLAUDE_TRUST_SPACED_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/trust_spaced_live.txt");
+    const CLAUDE_BASH_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/bash_live.txt");
+    const CLAUDE_MCP_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/mcp_live.txt");
+    const CLAUDE_WRITE_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/write_live.txt");
+    const CLAUDE_READ_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/read_live.txt");
+    const CLAUDE_LONG_BASH_LIVE: &str =
+        include_str!("../../../tests/fixtures/approvals/claude/long_bash_live.txt");
     const CODEX_MCP: &str = include_str!("../../../tests/fixtures/approvals/codex/mcp.txt");
     const CODEX_COMMAND: &str = include_str!("../../../tests/fixtures/approvals/codex/command.txt");
     const CODEX_TRUST: &str = include_str!("../../../tests/fixtures/approvals/codex/trust.txt");
@@ -1069,6 +1162,340 @@ mod tests {
         )
         .unwrap();
         assert_ne!(first.fingerprint, other.fingerprint);
+    }
+
+    #[test]
+    fn claude_2_1_353_bash_dialog_uses_the_tab_to_amend_footer() {
+        let approval = detect(ProviderKind::Claude, fixture(CLAUDE_BASH_LIVE)).expect("dialog");
+        assert_eq!(approval.kind, Kind::Command);
+        assert!(approval.summary.starts_with("Bash command"));
+        assert!(
+            approval
+                .summary
+                .contains("touch /tmp/claude353/outside-bash-probe.txt")
+        );
+        assert_eq!(
+            labels(&approval),
+            [
+                "Yes",
+                "Yes, and always allow access to /tmp/claude353 from this project",
+                "Yes, and switch to auto mode · auto mode handles these prompts for you",
+                "No"
+            ]
+        );
+        assert_eq!(approval.choices[0].decision, Decision::Allow);
+        assert_eq!(approval.choices[0].keys, vec![Key::Char('1')]);
+        assert_eq!(approval.choices[1].decision, Decision::AllowAlways);
+        assert_eq!(approval.choices[2].decision, Decision::Other);
+        assert_eq!(approval.choices[3].decision, Decision::Deny);
+        assert_eq!(approval.choices[3].keys, vec![Key::Char('4')]);
+        assert_eq!(approval.mcp_server(), None);
+    }
+
+    #[test]
+    fn claude_2_1_353_mcp_dialog_names_the_probe_server() {
+        let approval = detect(ProviderKind::Claude, fixture(CLAUDE_MCP_LIVE)).expect("dialog");
+        assert_eq!(approval.kind, Kind::Mcp);
+        assert_eq!(approval.mcp_server(), Some("probe"));
+        assert!(approval.summary.contains("probe — Probe Echo"));
+        assert!(approval.summary.contains("text: \"hello probe\""));
+        assert_eq!(
+            labels(&approval),
+            [
+                "Yes",
+                "Yes, and don't ask again for probe — Probe Echo commands in /private/tmp/claude353/mcpproj",
+                "No"
+            ]
+        );
+        assert_eq!(approval.choices[0].keys, vec![Key::Char('1')]);
+        assert_eq!(approval.choices[1].decision, Decision::AllowAlways);
+        assert_eq!(approval.choices[2].decision, Decision::Deny);
+    }
+
+    #[test]
+    fn claude_2_1_353_write_and_read_dialogs_are_other_tool_permissions() {
+        let write = detect(ProviderKind::Claude, fixture(CLAUDE_WRITE_LIVE)).expect("dialog");
+        assert_eq!(write.kind, Kind::Other);
+        assert!(write.summary.contains("probe.txt"));
+        assert!(write.summary.contains("hello probe"));
+        assert_eq!(write.choices.len(), 3);
+        assert_eq!(write.choices[0].decision, Decision::Allow);
+        assert_eq!(write.choices[0].keys, vec![Key::Char('1')]);
+        assert_eq!(write.choices[1].decision, Decision::Other);
+        assert_eq!(write.choices[2].decision, Decision::Deny);
+
+        let read = detect(ProviderKind::Claude, fixture(CLAUDE_READ_LIVE)).expect("dialog");
+        assert_eq!(read.kind, Kind::Other);
+        assert!(read.summary.contains("Read(/etc/hosts"));
+        assert_eq!(read.choices[1].decision, Decision::AllowAlways);
+        assert_eq!(read.choices[0].keys, vec![Key::Char('1')]);
+    }
+
+    #[test]
+    fn claude_2_1_353_trust_dialog_moves_the_cursor() {
+        let approval = detect(ProviderKind::Claude, fixture(CLAUDE_TRUST_LIVE)).expect("dialog");
+        assert_eq!(approval.kind, Kind::Trust);
+        assert_eq!(approval.summary, "/private/tmp/claude353/trustproj");
+        assert_eq!(labels(&approval), ["No, exit", "Yes, I trust this folder"]);
+        assert_eq!(approval.choices[0].keys, vec![Key::Enter]);
+        assert_eq!(approval.choices[1].keys, vec![Key::Down, Key::Enter]);
+        assert_eq!(approval.choices[1].decision, Decision::Allow);
+    }
+
+    fn derived_wrapped_trust(rows: &[&str]) -> String {
+        let rows: Vec<String> = rows.iter().map(|row| format!("│ {row}")).collect();
+        fixture(CLAUDE_TRUST_LIVE).replace("/private/tmp/claude353/trustproj", &rows.join("\n "))
+    }
+
+    fn rows_filled_at_120_columns(path: &str) -> Vec<&str> {
+        path.as_bytes()
+            .chunks(116)
+            .map(|row| from_utf8(row).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn claude_2_1_357_capture_joins_a_full_width_row_without_a_space() {
+        let live = detect(ProviderKind::Claude, fixture(CLAUDE_TRUST_WRAPPED_LIVE)).unwrap();
+        assert_eq!(live.kind, Kind::Trust);
+        assert_eq!(
+            live.summary,
+            format!("/private/tmp/claude357/{}", "m".repeat(130))
+        );
+        assert_eq!(labels(&live), ["No, exit", "Yes, I trust this folder"]);
+        assert_eq!(live.choices[1].keys, vec![Key::Down, Key::Enter]);
+        assert_eq!(live.choices[1].decision, Decision::Allow);
+    }
+
+    #[test]
+    fn claude_2_1_357_capture_and_derived_short_rows_keep_the_space() {
+        let live = detect(ProviderKind::Claude, fixture(CLAUDE_TRUST_SPACED_LIVE)).unwrap();
+        assert_eq!(
+            live.summary,
+            format!(
+                "/private/tmp/claude357/{}/my {}",
+                "m".repeat(60),
+                "p".repeat(60)
+            )
+        );
+        let rule = "─".repeat(120);
+        let legacy = fixture(CLAUDE_TRUST).replace(
+            "/private/tmp/claude-501/-Users-sebastian-workspace-architect/e7c1fb6e-229f-4b4d-a487-d28e922fb074/scratchpad/work/clau\n de",
+            "/tmp/my\n project",
+        );
+        for screen in [derived_wrapped_trust(&["/tmp/my", "project"]), legacy] {
+            assert!(screen.contains(&rule), "{screen}");
+            let approval = detect(ProviderKind::Claude, &screen).expect("dialog");
+            assert_eq!(approval.summary, "/tmp/my project", "{screen}");
+            let unruled = screen.replace(&rule, "");
+            let approval = detect(ProviderKind::Claude, &unruled).expect("dialog");
+            assert_eq!(approval.summary, "/tmp/my\nproject", "{screen}");
+        }
+    }
+
+    #[test]
+    fn claude_trust_path_row_short_by_one_before_a_wide_character_is_ambiguous() {
+        let first = format!("/tmp/{}", "a".repeat(110));
+        let approval = detect(
+            ProviderKind::Claude,
+            &derived_wrapped_trust(&[&first, "界"]),
+        )
+        .unwrap();
+        assert_eq!(approval.summary, format!("{first}\n界"));
+    }
+
+    #[test]
+    fn claude_rejects_prose_ending_in_the_cancel_hint_and_empty_summaries() {
+        let prose = "Which option?\n❯ 1. Yes\n2. No\nPress esc to cancel";
+        for screen in [
+            prose.to_owned(),
+            format!("Tool use\nantislop — fake Tool: (MCP)\n{prose}"),
+            "Do you want to proceed?\n❯ 1. Yes\n2. No\nEsc to cancel".to_owned(),
+        ] {
+            assert!(detect(ProviderKind::Claude, &screen).is_none(), "{screen}");
+        }
+    }
+
+    fn printed(text: &str) -> String {
+        printed_until(text, "esc to cancel")
+    }
+
+    fn printed_until(text: &str, expected: &str) -> String {
+        let dir = tempdir();
+        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let mut command = CommandBuilder::new("sh");
+        command.args([
+            "-c",
+            "printf %s \"$0\"; sleep 30",
+            &text.replace('\n', "\r\n"),
+        ]);
+        let session = Session::spawn(command, core.weak.get().unwrap(), "sh", 120, 40).unwrap();
+        let screen = session.shared();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let shown = terminal::tail(&screen, 40);
+            if shown.contains(expected) {
+                return shown;
+            }
+            assert!(Instant::now() < deadline, "nothing printed");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn claude_2_1_353_trust_keeps_sentence_like_breaks_inside_a_wrapped_path() {
+        let head = "/private/tmp/claude353/";
+        let path = format!(
+            "{head}{}.{}Security{}",
+            "a".repeat(115 - head.len()),
+            "b".repeat(115),
+            "c".repeat(20)
+        );
+        let approval = detect(
+            ProviderKind::Claude,
+            &derived_wrapped_trust(&rows_filled_at_120_columns(&path)),
+        )
+        .unwrap();
+        assert_eq!(approval.summary, path);
+    }
+
+    #[test]
+    fn claude_2_1_353_trust_path_ends_before_the_explanation_on_a_real_screen() {
+        let path = "/private/tmp/claude353/trustproj";
+        let long = format!("{path}/{}/.config", "d".repeat(150));
+        for (text, expected) in [
+            (fixture(CLAUDE_TRUST_LIVE).to_owned(), path),
+            (
+                derived_wrapped_trust(&rows_filled_at_120_columns(&long)),
+                long.as_str(),
+            ),
+        ] {
+            let screen = printed(&text);
+            assert!(!screen.contains("\n\n"), "{screen:?}");
+            let approval = detect(ProviderKind::Claude, &screen).expect("dialog");
+            assert_eq!(approval.summary, expected, "{screen:?}");
+        }
+    }
+
+    #[test]
+    fn claude_2_1_353_wrapped_long_bash_target_stays_recognized() {
+        let approval =
+            detect(ProviderKind::Claude, fixture(CLAUDE_LONG_BASH_LIVE)).expect("dialog");
+        assert_eq!(approval.kind, Kind::Command);
+        assert!(approval.summary.contains("a-very-long-wrapped-probe-path"));
+        assert_eq!(approval.choices.len(), 4);
+        assert_eq!(approval.choices[0].keys, vec![Key::Char('1')]);
+    }
+
+    #[test]
+    fn claude_2_1_353_cursor_movement_keeps_the_fingerprint() {
+        let first = detect(ProviderKind::Claude, fixture(CLAUDE_BASH_LIVE)).unwrap();
+        let moved = detect(
+            ProviderKind::Claude,
+            &fixture(CLAUDE_BASH_LIVE)
+                .replace(" ❯ 1. Yes", "   1. Yes")
+                .replace("   2. Yes, and always", " ❯ 2. Yes, and always"),
+        )
+        .unwrap();
+        assert_eq!(first.fingerprint, moved.fingerprint);
+        assert_eq!(moved.choices[1].keys, vec![Key::Char('2')]);
+        let trust = detect(ProviderKind::Claude, fixture(CLAUDE_TRUST_LIVE)).unwrap();
+        let trust_moved = detect(
+            ProviderKind::Claude,
+            &fixture(CLAUDE_TRUST_LIVE)
+                .replace(" ❯ No, exit", "   No, exit")
+                .replace("   Yes, I trust this folder", " ❯ Yes, I trust this folder"),
+        )
+        .unwrap();
+        assert_eq!(trust.fingerprint, trust_moved.fingerprint);
+        assert_eq!(trust_moved.choices[1].keys, vec![Key::Enter]);
+        let other = detect(
+            ProviderKind::Claude,
+            &fixture(CLAUDE_BASH_LIVE).replace("outside-bash-probe", "other-probe"),
+        )
+        .unwrap();
+        assert_ne!(first.fingerprint, other.fingerprint);
+    }
+
+    #[test]
+    fn claude_2_1_353_rejects_prose_quotes_transcripts_and_truncation() {
+        let quoted = format!(
+            "The agent quoted:\n{}\nThen it went on talking.",
+            fixture(CLAUDE_BASH_LIVE)
+                .lines()
+                .take(6)
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        assert!(detect(ProviderKind::Claude, &quoted).is_none());
+        let after = format!(
+            "{}The agent went on to say more.\n",
+            fixture(CLAUDE_BASH_LIVE)
+        );
+        assert!(detect(ProviderKind::Claude, &after).is_none());
+        let truncated = fixture(CLAUDE_BASH_LIVE)
+            .lines()
+            .take(38)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(detect(ProviderKind::Claude, &truncated).is_none());
+        let no_footer = fixture(CLAUDE_BASH_LIVE).replace("esc to cancel", "esc to abort");
+        assert!(detect(ProviderKind::Claude, &no_footer).is_none());
+        let foreign = detect(ProviderKind::Codex, fixture(CLAUDE_BASH_LIVE));
+        assert!(foreign.is_none());
+        let trust_no_path =
+            fixture(CLAUDE_TRUST_LIVE).replace("/private/tmp/claude353/trustproj", "somewhere");
+        assert!(detect(ProviderKind::Claude, &trust_no_path).is_none());
+        let misplaced_trust_title =
+            "❯ No, exit\n  Trust this folder?\nenter to confirm · esc to cancel";
+        assert!(detect(ProviderKind::Claude, misplaced_trust_title).is_none());
+        let misplaced_legacy_title =
+            "❯ No, exit\n  Accessing workspace:\ntab to amend · esc to cancel";
+        assert!(detect(ProviderKind::Claude, misplaced_legacy_title).is_none());
+    }
+
+    #[test]
+    fn claude_2_1_353_trust_uses_the_current_dialog_not_an_earlier_one() {
+        let previous = fixture(CLAUDE_TRUST_LIVE).replace(
+            "/private/tmp/claude353/trustproj",
+            "/private/tmp/claude353/previous",
+        );
+        let current = fixture(CLAUDE_TRUST_LIVE).replace(
+            "/private/tmp/claude353/trustproj",
+            "/private/tmp/claude353/current",
+        );
+        let screen = format!("{previous}\n{}\n{current}", "status\n".repeat(12));
+        let approval = detect(ProviderKind::Claude, &screen).expect("current dialog");
+        assert_eq!(approval.summary, "/private/tmp/claude353/current");
+    }
+
+    #[test]
+    fn claude_legacy_trust_uses_the_current_dialog_not_an_earlier_one() {
+        let path = "/private/tmp/claude-501/";
+        let previous = fixture(CLAUDE_TRUST).replace(path, "/private/tmp/previous/");
+        let current = fixture(CLAUDE_TRUST).replace(path, "/private/tmp/current/");
+        let screen = format!("{previous}\n{current}");
+        let approval = detect(ProviderKind::Claude, &screen).expect("current dialog");
+        assert!(approval.summary.starts_with("/private/tmp/current/"));
+    }
+
+    #[test]
+    fn claude_mixed_versions_use_the_current_legacy_dialog_on_a_real_screen() {
+        let previous = fixture(CLAUDE_TRUST_LIVE).replace(
+            "/private/tmp/claude353/trustproj",
+            "/private/tmp/previous-new",
+        );
+        let current =
+            fixture(CLAUDE_TRUST).replace("/private/tmp/claude-501/", "/private/tmp/current-01/");
+        let screen = printed_until(&format!("{previous}\n{current}"), "Esc to cancel");
+        assert!(!screen.contains("\n\n"), "{screen:?}");
+        assert!(screen.contains("Accessing workspace:"), "{screen:?}");
+        let approval = detect(ProviderKind::Claude, &screen).expect("current dialog");
+        assert_eq!(
+            approval.summary,
+            "/private/tmp/current-01/-Users-sebastian-workspace-architect/e7c1fb6e-229f-4b4d-a487-d28e922fb074/scratchpad/work/claude"
+        );
     }
 
     #[test]
