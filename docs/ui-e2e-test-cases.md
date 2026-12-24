@@ -1015,9 +1015,9 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   3. Discovery failures display the raw error/hint visibly inside the picker while still allowing manual typing of a model name.
 
 ### Additional case `UI-CF-005`: Compact & Full-Panel Configuration, Model Picker & F1 Help
-- **Component / Surface:** Configuration Editor compact pager (`39×12`, `12×5`), full panel at the audited sizes, and context help
+- **Component / Surface:** Configuration Editor compact pager (`39×12`, `60×8`, `12×5`), full panel at the audited sizes, and context help
 - **Priority:** P1
-- **Configurations:** compact pager `39×12`, `12×5`; full panel `80×24`, `60×20`, `40×12`, `160×50`; `NO_COLOR=1`, `ANTISLOP_ASCII=1` (chrome only, user Unicode intact).
+- **Configurations:** compact pager `39×12`, `60×8`, `12×5`; full panel `80×24`, `60×20`, `40×12`, `160×50`; `NO_COLOR=1`, `ANTISLOP_ASCII=1` (chrome only, user Unicode intact).
 - **Preconditions:** Project with a valid `antislop.toml` and a deterministic model-discovery provider; the full-panel phase uses a configuration based on `examples/antislop.toml`.
 - **User Actions:**
   1. Open the editor (`F8`); navigate sections (`Shift+←`/`Shift+→`) and fields (`↑`/`↓`) and observe the section-position pager.
@@ -1031,6 +1031,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   3. `Ctrl+S` persists the picked model; the editor closes with `Esc` without discarding unrelated draft state.
   4. Each full-panel size shows every footer action and help key in full (`Ctrl+S`, `Ctrl+R` with its discard warning, `Ctrl+O`, `Ctrl+D`, `F1`, `F2`, `Shift+Left/Right`, `Esc close`); at `40×12` the choice reads `[ agent ]` and arguments show `[]`, then the typed text.
   5. The diagnostic states that a JSON array of strings is expected.
+  6. At `39×12` and `60×8` every action and navigation key is shown whole; at `12×5` the footer shows `F1 help`, whose page scrolls through every action. Typed text stays visible at the cursor.
 
 ### `UI-CF-004`: Config Validation Errors, External Conflict Detection & Explicit Reload
 - **Component / Surface:** Config Editor Safety & Conflict Resolution

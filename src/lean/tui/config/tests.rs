@@ -2,6 +2,7 @@ use super::model::kind_names;
 
 use super::*;
 use crate::config::ListingSource;
+use crate::lean::tui::Help;
 use ratatui::{Terminal, backend::TestBackend};
 use std::fs;
 use unicode_segmentation::UnicodeSegmentation;
@@ -1840,7 +1841,7 @@ fn compact_model_picker_is_a_bounded_full_area_viewport() {
         text.contains("> candidat"),
         "selected fallback model hidden: {text}"
     );
-    assert!(text.contains("Up/Down"), "picker controls hidden: {text}");
+    assert!(text.contains("F1 help"), "picker controls hidden: {text}");
 }
 
 #[test]
@@ -2026,11 +2027,12 @@ fn compact_empty_card_and_unicode_value_stay_intact() {
     editor.selected = index;
     editor.fields[index].input = InputBuffer::with_text("zażółć 👩‍💻 e\u{301} 中文");
     for (width, height) in [(12, 5), (39, 12)] {
-        let (_, text) = render_config(&editor, width, height);
-        assert!(
-            text.contains("zażółć"),
-            "CJK/ZWJ value split at {width}x{height}: {text}"
-        );
+        editor.fields[index].input.move_end();
+        let (before, _, rows) = cursor_row(&editor, width, height);
+        assert!(before.ends_with("e\u{301} 中文"), "{before:?} {rows:#?}");
+        editor.fields[index].input.move_home();
+        let (_, row, rows) = cursor_row(&editor, width, height);
+        assert!(row.contains("zażółć"), "{width}x{height}: {rows:#?}");
     }
 }
 
@@ -2884,4 +2886,322 @@ fn long_entry_names_keep_the_setting_name_in_a_stacked_label() {
         checked += 1;
     }
     assert_eq!(checked, 4);
+}
+
+const SWEEP: [(u16, u16); 6] = [(12, 5), (39, 12), (39, 8), (60, 8), (40, 9), (40, 12)];
+
+fn assert_whole_hints(rows: &[String], context: &str) {
+    const HINTS: [&str; 36] = [
+        "Ctrl+S save/apply",
+        "Ctrl+R reload: discards dirty on success",
+        "Ctrl+O models",
+        "Ctrl+D delete",
+        "Shift+Left/Right section",
+        "Ctrl+S save",
+        "Ctrl+R reload",
+        "F1 help",
+        "F2 detail",
+        "F2 next",
+        "Esc close",
+        "Esc back",
+        "Esc cancel",
+        "Enter add",
+        "Enter pick",
+        "Up/Down/Tab choose",
+        "Up/Down move",
+        "PgUp/PgDn page",
+        "Shift+←/→ sections",
+        "Shift+</> sections",
+        "↑/↓ fields",
+        "^/v fields",
+        "↑/↓ scroll",
+        "^/v scroll",
+        "↑/↓ choose",
+        "^/v choose",
+        "↑/↓ move",
+        "^/v move",
+        "Ctrl+N add",
+        "Ctrl+N: Add provider",
+        "Ctrl+N: Add profile",
+        "Ctrl+N: Add profile (global action)",
+        "Ctrl+N: Add route",
+        "Enter cycles the choice.",
+        "Enter cycles the choices.",
+        "Enter cycles the available choices.",
+    ];
+    const KEYS: [&str; 10] = [
+        "Ctr", "Shift", "Esc", "Ente", "F1", "F2", "PgU", "Up/", "↑", "^/",
+    ];
+    for row in rows {
+        for part in row.split(" | ").flat_map(|part| part.split("  ")) {
+            let part = part.rsplit("; ").next().unwrap().trim();
+            assert!(
+                !KEYS.iter().any(|key| part.starts_with(key)) || HINTS.contains(&part),
+                "{context}: cut hint {part:?} in {rows:#?}"
+            );
+        }
+    }
+}
+
+fn shown_rows(editor: &ConfigEditor, (width, height): (u16, u16), context: &str) -> Vec<String> {
+    let rows = screen_rows(&render_config(editor, width, height).0, width);
+    println!("--- {context} {width}x{height} ---\n{}", rows.join("\n"));
+    rows
+}
+
+fn has(rows: &[String], hint: &str) -> bool {
+    rows.iter().any(|row| row.contains(hint))
+}
+
+#[test]
+fn compact_view_shows_every_action_whole_or_points_to_the_full_list() {
+    let count = example_editor(&["policy", "local_commits"]).0.fields.len();
+    for index in 0..count {
+        let (mut editor, _) = example_editor(&["policy", "local_commits"]);
+        editor.selected = index;
+        for size in SWEEP {
+            let context = format!("field {index}");
+            let rows = shown_rows(&editor, size, &context);
+            assert_whole_hints(&rows, &format!("{context} {size:?}"));
+            assert!(has(&rows, "F1 help"), "{context} {size:?}: {rows:#?}");
+            if matches!(size, (39, 12 | 8) | (60, 8)) {
+                for hint in COMPACT_HINTS {
+                    assert!(has(&rows, hint), "{hint} {context} {size:?}: {rows:#?}");
+                }
+            }
+        }
+    }
+}
+
+const COMPACT_HINTS: [&str; 9] = [
+    "Ctrl+S save",
+    "Ctrl+R reload",
+    "Ctrl+O models",
+    "Ctrl+D delete",
+    "F1 help",
+    "F2 detail",
+    "Esc close",
+    "Shift+←/→ sections",
+    "↑/↓ fields",
+];
+
+#[test]
+fn small_views_keep_value_typed_text_and_error_with_the_hints() {
+    for path in [
+        ["profiles", "agent", "args"].as_slice(),
+        &["profiles", "agent", "model"],
+        &["orchestrator", "profile"],
+    ] {
+        for (width, height) in [(39, 12), (60, 8), (39, 8), (12, 5)] {
+            let (mut editor, index) = example_editor(path);
+            for length in 1..90 {
+                editor.fields[index].input = InputBuffer::with_text("x".repeat(length));
+                editor.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+                for error in [None, Some("invalid value")] {
+                    editor.fields[index].error = error.map(Into::into);
+                    let (before, _, rows) = cursor_row(&editor, width, height);
+                    assert!(
+                        before.ends_with('q'),
+                        "{path:?} {length} {width}x{height}: {before:?} {rows:#?}"
+                    );
+                    assert!(has(&rows, "F1 help"), "{width}x{height}: {rows:#?}");
+                }
+            }
+        }
+    }
+
+    for size in [(39, 12), (60, 8), (12, 5)] {
+        let (mut editor, index) = example_editor(&["profiles", "agent", "args"]);
+        editor.fields[index].input = InputBuffer::with_text("[]");
+        for character in "zq".chars() {
+            editor.key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
+        }
+        assert!(editor.source().is_none());
+        let (before, _, rows) = cursor_row(&editor, size.0, size.1);
+        assert!(before.ends_with("[]zq"), "{size:?}: {rows:#?}");
+        assert!(has(&rows, "JSON array"), "{size:?}: {rows:#?}");
+        let error = editor.fields[index].error.clone().unwrap();
+        let tail = error.rsplit(' ').next().unwrap();
+        editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        assert!(
+            (0..40).any(|_| {
+                let found = has(&shown_rows(&editor, size, "error page"), tail);
+                editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+                found
+            }),
+            "{size:?}"
+        );
+        editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(editor.fields[index].input.text, "[]zq");
+    }
+}
+
+#[test]
+fn overlays_and_detail_pages_show_whole_hints_at_every_boundary_size() {
+    let open_picker = |status: Option<&str>, count: usize| {
+        let (mut editor, _) = example_editor(&["profiles", "agent", "model"]);
+        editor.capture_discovery(
+            true,
+            ListingSource::Live,
+            (0..count).map(|i| format!("model-{i}")).collect(),
+            status.map(Into::into),
+        );
+        editor
+    };
+    let (mut adding, _) = example_editor(&["policy", "local_commits"]);
+    adding.adding = Some((
+        "providers".into(),
+        ["codex", "gemini", "claude"].map(String::from).to_vec(),
+        1,
+    ));
+    for (name, editor, keys) in [
+        ("add", &adding, ["choose", "Enter add", "Esc cancel"]),
+        (
+            "picker",
+            &open_picker(None, 9),
+            ["move", "Enter pick", "Esc cancel"],
+        ),
+        (
+            "picker error",
+            &open_picker(Some("raw listing error"), 9),
+            ["move", "Enter pick", "Esc cancel"],
+        ),
+        (
+            "picker empty",
+            &open_picker(None, 0),
+            ["move", "Enter pick", "Esc cancel"],
+        ),
+    ] {
+        for size in SWEEP {
+            let rows = shown_rows(editor, size, name);
+            assert_whole_hints(&rows, &format!("{name} {size:?}"));
+            assert!(has(&rows, ">") || name == "picker empty", "{rows:#?}");
+            assert!(
+                keys.iter().all(|key| has(&rows, key)) || has(&rows, "F1 help"),
+                "{name} {size:?}: {rows:#?}"
+            );
+            if size != (12, 5) {
+                assert!(has(&rows, "Esc cancel"), "{name} {size:?}: {rows:#?}");
+            }
+        }
+    }
+
+    let (mut editor, _) = example_editor(&["policy", "local_commits"]);
+    for page in ["Diagnostics", "Source", "Actions"] {
+        editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        for size in SWEEP {
+            let rows = shown_rows(&editor, size, page);
+            let hints = rows
+                .iter()
+                .position(|row| row.contains("Esc back"))
+                .unwrap_or_else(|| panic!("{page} {size:?}: {rows:#?}"));
+            assert_whole_hints(&rows[hints..], &format!("{page} {size:?}"));
+            assert!(has(&rows, "F1 help"), "{page} {size:?}: {rows:#?}");
+        }
+    }
+}
+
+fn scrolled(mut draw: impl FnMut(usize) -> Vec<String>) -> Vec<String> {
+    (0..120).flat_map(&mut draw).collect()
+}
+
+#[test]
+fn full_action_lists_are_reachable_at_every_boundary_size() {
+    for (width, height) in SWEEP {
+        let help = scrolled(|scroll| {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| Help::Config.draw_scroll(frame, scroll))
+                .unwrap();
+            let rows = screen_rows(&terminal, width);
+            if scroll == 0 {
+                println!("--- F1 {width}x{height} ---\n{}", rows.join("\n"));
+                assert!(rows[0].contains("Esc"), "{rows:#?}");
+            }
+            rows
+        });
+        let (mut editor, _) = example_editor(&["policy", "local_commits"]);
+        for _ in 0..3 {
+            editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        }
+        let page = scrolled(|_| {
+            let rows = screen_rows(&render_config(&editor, width, height).0, width);
+            editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+            rows
+        });
+        for (name, rows) in [("F1", &help), ("F2 Actions", &page)] {
+            for key in [
+                "Ctrl+S",
+                "Ctrl+R",
+                "Ctrl+O",
+                "Ctrl+N",
+                "Ctrl+D",
+                "F1",
+                "F2",
+                "Esc",
+                "Shift+←/→",
+                "save/apply",
+                "reload",
+                "discards",
+                "delete",
+                "help",
+                "close",
+                "section",
+            ] {
+                assert!(has(rows, key), "{name} {width}x{height} lacks {key}");
+            }
+        }
+        let words = Help::Config.lines_for_width(200).join(" ");
+        let words: Vec<_> = words
+            .split_whitespace()
+            .flat_map(|word| word.split('/'))
+            .map(|word| word.trim_end_matches(':'))
+            .collect();
+        let inner = usize::from(if width < 40 { width } else { width - 4 });
+        for line in Help::Config.lines_for_width(inner) {
+            assert!(line.width() <= inner, "{line:?}");
+            for word in line.split_whitespace().flat_map(|word| word.split('/')) {
+                assert!(
+                    words.contains(&word.trim_end_matches(':')),
+                    "{width}: {word:?} is cut in {line:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hints_stay_whole_in_ascii_without_color() {
+    let (editor, _) = example_editor(&["policy", "local_commits"]);
+    for (width, height) in SWEEP {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let theme = Theme::new(false, true);
+        terminal
+            .draw(|frame| {
+                editor.draw_with_theme_for_project(frame, &theme, None, Some("/project".as_ref()))
+            })
+            .unwrap();
+        let rows = screen_rows(&terminal, width);
+        assert!(rows.iter().all(|row| row.is_ascii()), "{rows:#?}");
+        assert_whole_hints(&rows, &format!("ascii {width}x{height}"));
+        assert!(has(&rows, "F1 help"), "{rows:#?}");
+    }
+}
+
+#[test]
+fn conflict_guidance_keeps_its_key_whole_and_is_readable_on_the_detail_page() {
+    let (mut editor, _) = example_editor(&["policy", "local_commits"]);
+    editor.conflict = true;
+    for size in SWEEP {
+        assert_whole_hints(&shown_rows(&editor, size, "conflict"), "conflict");
+    }
+    editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+    let page = scrolled(|_| {
+        let rows = screen_rows(&render_config(&editor, 12, 5).0, 12);
+        editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        rows
+    });
+    for word in ["externally.", "Ctrl+R:", "discard"] {
+        assert!(has(&page, word), "{word}");
+    }
 }

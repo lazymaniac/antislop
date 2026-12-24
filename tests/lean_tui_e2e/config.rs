@@ -16,6 +16,7 @@ const CTRL_D_BYTE: &[u8] = b"\x04";
 /// Shift+Right / Shift+Left section navigation (kitty CSI-u modifiers).
 const SHIFT_RIGHT: &[u8] = b"\x1b[1;2C";
 const SHIFT_LEFT: &[u8] = b"\x1b[1;2D";
+const HOME: &[u8] = b"\x1b[H";
 const END: &[u8] = b"\x1b[F";
 const F2: &[u8] = b"\x1b[12~";
 
@@ -947,6 +948,7 @@ fn ui_cf_005() {
         display.find("Config (project)").is_none()
     });
 
+    compact_actions_phase();
     compact_tiny_phase();
     compact_add_delete_phase(12, 5);
     compact_add_delete_phase(39, 12);
@@ -954,6 +956,83 @@ fn ui_cf_005() {
     compact_error_phase();
     unicode_theme_phase();
     audited_sizes_phase();
+}
+
+fn compact_actions_phase() {
+    let mut fixture = Fixture::with_options(
+        FixtureOptions {
+            custom_config_toml: Some(DISCOVERY_TOML.to_string()),
+            ..FixtureOptions::default()
+        },
+        |_, _| {},
+        |_, _| {},
+    );
+    let mut fg = fixture.foreground(39, 12, Keyboard::Degraded);
+    fg.assert_active();
+    fg.key(F8);
+    fg.wait_text("Config (project)");
+    select_compact_section(&mut fg, 3);
+    navigate_to_value(&mut fg, "base-model");
+    fg.key(END);
+    fg.key(b"-zq");
+    for (columns, rows) in [(39, 12), (60, 8)] {
+        fg.resize(columns, rows);
+        settle(&mut fg);
+        fg.wait_text("base-model-zq");
+        println!("--- F8 {columns}x{rows} ---\n{}", fg.display.text());
+        for action in [
+            "Ctrl+S save",
+            "Ctrl+R reload",
+            "Ctrl+O models",
+            "Ctrl+D delete",
+            "F1 help",
+            "F2 detail",
+            "Esc close",
+            "Shift+←/→ sections",
+            "↑/↓ fields",
+        ] {
+            assert!(
+                fg.display.find(action).is_some(),
+                "{columns}x{rows} must show {action:?} in full:\n{}",
+                fg.display.text()
+            );
+        }
+        assert!(cursor_line(&fg).contains("base-model-zq"));
+    }
+
+    fg.resize(12, 5);
+    settle(&mut fg);
+    fg.wait_text("F1 help");
+    println!("--- F8 12x5 ---\n{}", fg.display.text());
+    assert!(cursor_line(&fg).contains("-zq"), "{}", fg.display.text());
+    fg.key(F1);
+    fg.wait_text("help ↑/↓ Esc");
+    println!("--- F1 12x5 ---\n{}", fg.display.text());
+    let mut missing = vec![
+        "Ctrl+S:",
+        "save/apply:",
+        "Ctrl+R:",
+        "discards a",
+        "Esc: close;",
+        "Shift+←/→:",
+        "Ctrl+D:",
+        "Ctrl+O:",
+        "F2: detail",
+        "F1: this",
+    ];
+    for _ in 0..90 {
+        let screen = fg.display.text();
+        missing.retain(|action| !screen.contains(action));
+        if missing.is_empty() {
+            break;
+        }
+        fg.key(DOWN);
+        fg.pump_for(Duration::from_millis(30));
+    }
+    assert!(missing.is_empty(), "unreachable in help: {missing:?}");
+    escape(&mut fg);
+    fg.wait_text("F1 help");
+    assert!(cursor_line(&fg).contains("-zq"), "{}", fg.display.text());
 }
 
 /// Exercise the actual minimum-size PTY surface, not just its cursor: choice
@@ -1329,7 +1408,10 @@ fn unicode_theme_phase() {
 
     fg.resize(12, 5);
     settle(&mut fg);
+    fg.wait_text("中文");
+    fg.key(HOME);
     fg.wait_text("zażółć");
+    fg.key(END);
     fg.resize(160, 50);
     settle(&mut fg);
     fg.wait_text("Model override");

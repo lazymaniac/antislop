@@ -565,9 +565,9 @@ fn workbench_help_documents_navigation_and_native_key_ownership() {
 }
 
 #[test]
-fn picker_help_documents_compact_config_pager_and_stays_width_bounded() {
+fn configuration_help_documents_compact_config_pager_and_stays_width_bounded() {
     for inner in [20, 39, 60, 100] {
-        let lines = Help::Picker.lines_for_width(inner);
+        let lines = Help::Config.lines_for_width(inner);
         assert!(
             lines
                 .iter()
@@ -585,14 +585,8 @@ fn picker_help_documents_compact_config_pager_and_stays_width_bounded() {
             "F1 help missing at width {inner}: {lines:?}"
         );
     }
-    let help = Help::Picker.lines_for_width(100).join("\n");
-    for entry in [
-        "Shift+Left/Right",
-        "Ctrl+N / Ctrl+D",
-        "Ctrl+O",
-        "Ctrl+S",
-        "Ctrl+R",
-    ] {
+    let help = Help::Config.lines_for_width(100).join("\n");
+    for entry in ["Shift+←/→", "Ctrl+N / Ctrl+D", "Ctrl+O", "Ctrl+S", "Ctrl+R"] {
         assert!(help.contains(entry), "missing {entry}");
     }
     // Ctrl+R is an explicit reload that discards a dirty draft on success;
@@ -618,20 +612,20 @@ fn picker_help_documents_compact_config_pager_and_stays_width_bounded() {
     for (width, height) in [(12, 5), (39, 12)] {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
-        let max = Help::Picker.max_scroll(ratatui::layout::Rect::new(0, 0, width, height));
-        terminal
-            .draw(|frame| Help::Picker.draw_scroll(frame, max))
-            .unwrap();
-        let text: String = terminal
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|c| c.symbol())
-            .collect();
-        assert!(
-            text.contains("Ctrl+R") || text.contains("discards") || text.contains("F2"),
-            "config help tail not reachable at {width}x{height}: {text}"
-        );
+        let max = Help::Config.max_scroll(Rect::new(0, 0, width, height));
+        let mut text = String::new();
+        for scroll in 0..=max {
+            terminal
+                .draw(|frame| Help::Config.draw_scroll(frame, scroll))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            text.extend(buffer.content.iter().map(|cell| cell.symbol()));
+        }
+        for entry in ["Ctrl+R", "discards", "F2", "optional"] {
+            assert!(
+                text.contains(entry),
+                "{entry} not reachable at {width}x{height}: {text}"
+            );
+        }
     }
 }

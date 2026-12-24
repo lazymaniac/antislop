@@ -1,5 +1,8 @@
 use super::catalog::SELECTION_HELP;
 use super::*;
+use crate::lean::tui::visual_text_lines;
+use ratatui::layout::Margin;
+use std::mem;
 use unicode_width::UnicodeWidthStr;
 /// Where the help was opened, for the keys it lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,6 +13,7 @@ pub enum Help {
     Diff,
     Comment,
     Picker,
+    Config,
 }
 
 impl Help {
@@ -21,6 +25,7 @@ impl Help {
             Help::Diff => help_diff(),
             Help::Comment => help_comment(),
             Help::Picker => help_picker(),
+            Help::Config => help_config(),
         }
     }
 
@@ -41,12 +46,8 @@ impl Help {
         if area.width == 0 || area.height == 0 {
             return 0;
         }
-        let width = if area.width >= 8 {
-            area.width.saturating_sub(2).min(84)
-        } else {
-            area.width
-        };
-        let inner = usize::from(width.saturating_sub(2));
+        let (width, margin) = help_width(area.width);
+        let inner = usize::from(width - 2 * margin);
         let lines = self.lines_for_width(inner);
         let height = (lines.len() as u16 + 2).min(area.height).max(1);
         let visible_lines = usize::from(height.saturating_sub(2));
@@ -62,22 +63,28 @@ impl Help {
         if area.width == 0 || area.height == 0 {
             return;
         }
-        let width = help_width(area.width);
-        let inner = usize::from(width.saturating_sub(2));
+        let (width, margin) = help_width(area.width);
+        let inner = usize::from(width - 2 * margin);
         let lines = self.lines_for_width(inner);
-        draw_help_box(frame, area, width, lines, scroll);
+        draw_help_box(frame, area, (width, margin), lines, scroll);
     }
 }
 
-fn help_width(width: u16) -> u16 {
-    if width >= 8 {
-        width.saturating_sub(2).min(84)
+fn help_width(width: u16) -> (u16, u16) {
+    if width >= 40 {
+        ((width - 2).min(84), 1)
     } else {
-        width
+        (width, 0)
     }
 }
 
-fn draw_help_box(frame: &mut Frame, area: Rect, width: u16, lines: Vec<String>, scroll: usize) {
+fn draw_help_box(
+    frame: &mut Frame,
+    area: Rect,
+    (width, margin): (u16, u16),
+    lines: Vec<String>,
+    scroll: usize,
+) {
     let theme = crate::lean::tui::theme::Theme::from_env();
     let height = (lines.len() as u16 + 2).min(area.height).max(1);
     let box_area = help_box_area(area, width, height);
@@ -95,15 +102,15 @@ fn draw_help_box(frame: &mut Frame, area: Rect, width: u16, lines: Vec<String>, 
     frame.render_widget(
         Paragraph::new(theme.chrome(title)).style(theme.title()),
         Rect::new(
-            box_area.x + 1,
+            box_area.x + margin,
             box_area.y,
-            box_area.width.saturating_sub(2),
+            box_area.width.saturating_sub(2 * margin),
             1,
         ),
     );
     frame.render_widget(
         Paragraph::new(shown).style(theme.text()),
-        box_area.inner(ratatui::layout::Margin::new(1, 1)),
+        box_area.inner(Margin::new(margin, 1)),
     );
 }
 
@@ -122,6 +129,8 @@ fn help_title(width: u16, scrolling: bool) -> &'static str {
         (true, 26..) => " help · ↑/↓ · Esc ",
         (false, 36..) => " help · Esc closes ",
         (false, 14..) => " help · Esc ",
+        (true, 12..) => "help ↑/↓ Esc",
+        (false, 12..) => " help · Esc ",
         _ => " help ",
     }
 }
@@ -148,10 +157,7 @@ fn help_line(line: &str, inner: usize) -> Vec<String> {
     if compact.width() <= inner {
         return vec![compact];
     }
-    if let Some((key, desc)) = compact.split_once(": ") {
-        return wrap_help_description(key, desc, inner);
-    }
-    vec![truncate(&compact, inner)]
+    wrap_hint(&compact, inner)
 }
 
 /// A wide box keeps keys in their column and wraps a long description
@@ -175,7 +181,7 @@ fn aligned_help_line(line: &str, inner: usize) -> Vec<String> {
         let used = current.width();
         let words = used > indent;
         if words && used + 1 + word.width() > inner {
-            out.push(std::mem::replace(&mut current, " ".repeat(indent)));
+            out.push(mem::replace(&mut current, " ".repeat(indent)));
         } else if words {
             current.push(' ');
         }
@@ -185,29 +191,32 @@ fn aligned_help_line(line: &str, inner: usize) -> Vec<String> {
     out.into_iter().map(|row| truncate(&row, inner)).collect()
 }
 
-fn wrap_help_description(key: &str, desc: &str, width: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = format!("{key}: ");
-    for word in desc.split_whitespace() {
-        append_help_word(&mut current, word, width, &mut out);
-    }
-    if !current.is_empty() {
-        out.push(current);
-    }
-    out
-}
-
-fn append_help_word(current: &mut String, word: &str, width: usize, out: &mut Vec<String>) {
-    let has_prefix = current.ends_with(": ") || current.ends_with("   ");
-    let needed = word.width() + usize::from(!has_prefix);
-    if current.width() + needed > width && current.width() > 3 {
-        out.push(std::mem::replace(current, format!("   {word}")));
-    } else {
-        if !has_prefix {
-            current.push(' ');
+pub(in crate::lean::tui) fn wrap_hint(text: &str, width: usize) -> Vec<String> {
+    let indent = if width >= 20 { "   " } else { "" };
+    let room = width.saturating_sub(indent.len()).max(1);
+    let mut rows = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let pieces = if word.width() > room {
+            word.split_inclusive('/')
+                .flat_map(|piece| visual_text_lines(piece, room))
+                .collect()
+        } else {
+            vec![word.to_owned()]
+        };
+        for (index, piece) in pieces.iter().enumerate() {
+            let blank = current.trim().is_empty();
+            let gap = if blank || index > 0 { "" } else { " " };
+            if !blank && current.width() + gap.len() + piece.width() > width {
+                rows.push(mem::replace(&mut current, indent.to_owned()));
+            } else {
+                current.push_str(gap);
+            }
+            current.push_str(piece);
         }
-        current.push_str(word);
     }
+    rows.push(current);
+    rows
 }
 
 fn help_chat() -> &'static [&'static str] {
@@ -360,29 +369,32 @@ fn help_picker() -> &'static [&'static str] {
         "Home/End         first / last item",
         "Enter            confirm selected item",
         "Esc              close list (chat draft stays)",
-        "Configuration editor (F8)",
-        "Shift+Left/Right  previous / next section",
-        "Up / Down        previous / next field",
-        "Tab              move between fields",
+    ]
+}
+
+fn help_config() -> &'static [&'static str] {
+    &[
+        "Settings editor (F8)",
+        "Ctrl+S           save/apply: validate and apply the draft",
+        "Ctrl+R           reload: discards a dirty draft on success; a failed reload keeps the draft and shows the raw error",
+        "Esc              close; the draft is kept, also during a request",
+        "Shift+←/→        previous / next section",
+        "↑/↓, Tab         previous / next field",
         "Enter            cycle a choice",
         "Ctrl+N / Ctrl+D  add / delete provider, profile or route",
-        "Ctrl+O           discover and pick a model on a model field",
-        "  in the picker  Up/Down move · Enter pick · Esc cancel",
-        "Ctrl+S           validate and apply the draft",
-        "Ctrl+R           explicit reload: discards a dirty draft on success;",
-        "                 a failed reload keeps the draft and shows the raw error",
+        "Ctrl+O           models: discover and pick one on a model field",
+        "F2               detail pages: Diagnostics, Source, Actions",
+        "PgUp/PgDn, ↑/↓   scroll an open detail page; Esc back",
+        "Add chooser      ↑/↓/Tab choose, Enter add, Esc cancel",
+        "Model picker     ↑/↓ move, Enter pick, Esc cancel",
         "F8               reopen/refresh: preserves a dirty draft",
-        "Esc              close configuration (Esc during a request also keeps the draft)",
         "Ctrl+P           open command palette",
         "F1               this help while editing",
-        "F2               detail pages: Diagnostics / Source / Actions",
-        "PgUp/PgDn        scroll an open detail page (Up/Down scroll by one)",
         "Compact view (<40 columns or <9 rows)",
-        "  pager row: section position; Up/Down scrolls the field window",
-        "  long field errors wrap below their field and scroll with it;",
-        "  F2 Diagnostics pages the full error to its tail",
-        "  model picker and Add choices use the same full-area window at any size",
-        "  every action is keyboard-reachable; pointer use is optional",
+        "Second row       section position; ↑/↓ scrolls the field window",
+        "Long errors      wrap below their field; F2 Diagnostics shows them in full",
+        "Short of rows    F1 help stays visible and lists every key",
+        "Every action works from the keyboard; pointer use is optional",
     ]
 }
 

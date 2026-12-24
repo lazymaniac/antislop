@@ -1,4 +1,5 @@
 use super::super::App;
+use super::super::Help;
 use super::super::Update;
 use super::super::config;
 use crate::lean::daemon::Request;
@@ -16,7 +17,7 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
             return false;
         } else if key.code == KeyCode::F(1) {
-            self.show_help(super::super::palette::Help::Picker);
+            self.show_help(Help::Config);
         } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
             self.reload_config();
         } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {

@@ -1,3 +1,5 @@
+use super::super::{palette::wrap_hint, visual_text_lines};
+use super::model::DetailPage;
 use super::*;
 use ratatui::{layout::Rect, text::Line};
 use std::path::Path;
@@ -66,15 +68,88 @@ const FOOTER_ACTIONS: [&str; 8] = [
     "Shift+Left/Right section",
 ];
 
-fn action_rows(actions: &[&str], width: usize) -> Vec<String> {
+const COMPACT_ACTIONS: [&str; 7] = [
+    "Ctrl+S save",
+    "Ctrl+R reload",
+    "Ctrl+O models",
+    "Ctrl+D delete",
+    "F1 help",
+    "F2 detail",
+    "Esc close",
+];
+const COMPACT_NAVIGATION: [&str; 2] = ["Shift+←/→ sections", "↑/↓ fields"];
+const COMPACT_PRIORITY: [&str; 9] = [
+    "F1 help",
+    "Esc close",
+    "Ctrl+S save",
+    "F2 detail",
+    "Ctrl+R reload",
+    "Ctrl+O models",
+    "Ctrl+D delete",
+    "Shift+←/→ sections",
+    "↑/↓ fields",
+];
+const DETAIL_ACTIONS: [&str; 7] = [
+    "Esc back",
+    "F1 help",
+    "F2 next",
+    "↑/↓ scroll",
+    "PgUp/PgDn page",
+    "Ctrl+S save",
+    "Ctrl+R reload",
+];
+const ADDITION_ACTIONS: [&str; 3] = ["Up/Down/Tab choose", "Enter add", "Esc cancel"];
+const ADDITION_PRIORITY: [&str; 4] = ["F1 help", "Esc cancel", "Enter add", "↑/↓ choose"];
+const PICKER_ACTIONS: [&str; 3] = ["Up/Down move", "Enter pick", "Esc cancel"];
+const PICKER_PRIORITY: [&str; 4] = ["F1 help", "Esc cancel", "Enter pick", "↑/↓ move"];
+
+fn hint_rows(
+    theme: &Theme,
+    actions: &[&str],
+    priority: &[&str],
+    width: usize,
+    room: usize,
+) -> Vec<String> {
+    let chrome = |hints: &[&str]| -> Vec<String> {
+        hints
+            .iter()
+            .map(|hint| theme.chrome(hint))
+            .filter(|hint| hint.width() <= width)
+            .collect()
+    };
+    let shown = chrome(actions);
+    if shown.len() == actions.len() {
+        let rows = action_rows(&shown, width);
+        if rows.len() <= room {
+            return rows;
+        }
+    }
+    let mut rows = action_rows(&chrome(priority), width);
+    rows.truncate(room);
+    rows
+}
+
+fn fit_status(theme: &Theme, status: &str, width: usize) -> String {
+    let shown = fit(theme, status, width);
+    if !status.contains("Ctrl+") || theme.clean(status).width() <= width {
+        return shown;
+    }
+    match shown.rsplit_once(' ') {
+        Some((words, _)) => format!("{words}{}", theme.glyphs().ellipsis),
+        None => shown,
+    }
+}
+
+fn action_rows<T: AsRef<str>>(actions: &[T], width: usize) -> Vec<String> {
     let mut rows: Vec<String> = Vec::new();
     for action in actions {
+        let action = action.as_ref();
         match rows.last_mut() {
             Some(row) if row.width() + 3 + action.width() <= width => {
                 row.push_str(" | ");
                 row.push_str(action);
             }
-            _ => rows.push((*action).to_owned()),
+            _ => rows.push(action.to_owned()),
         }
     }
     rows
@@ -87,6 +162,7 @@ enum PlannedRow {
     Text(String, TextTone),
     Field { index: usize, label: String },
     Desc(String),
+    Add(&'static str, TextTone),
 }
 
 impl ConfigEditor {
@@ -169,10 +245,18 @@ impl ConfigEditor {
         let title = Line::styled(theme.clean(&panel.title()), theme.title());
         let actions: &[&str] = if self.pending {
             &["Applying..."]
+        } else if self.pager_detail.is_some() {
+            &DETAIL_ACTIONS
         } else {
             &FOOTER_ACTIONS
         };
-        let action_rows = action_rows(actions, usize::from(panel_area.width));
+        let action_rows = action_rows(
+            &actions
+                .iter()
+                .map(|action| theme.chrome(action))
+                .collect::<Vec<_>>(),
+            usize::from(panel_area.width),
+        );
         let footer_y = panel_area
             .bottom()
             .saturating_sub(action_rows.len() as u16 + 1);
@@ -238,7 +322,7 @@ impl ConfigEditor {
         let viewport = usize::from(right.height);
         let mut cursor = None;
         if let Some(detail) = self.pager_detail {
-            let lines = self.detail_lines(detail, &panel, usize::from(right.width));
+            let lines = self.detail_lines(detail, &panel, theme, usize::from(right.width));
             let start = self.clamp_pager_scroll(lines.len());
             let visible: Vec<Line<'static>> = lines
                 .iter()
@@ -296,7 +380,7 @@ impl ConfigEditor {
             .map(|row| Line::styled(row, theme.accent()))
             .collect();
         footer.push(Line::styled(
-            super::super::sanitize_line(&self.status_line()),
+            fit_status(theme, &self.status_line(), usize::from(panel_area.width)),
             theme.dim(),
         ));
         frame.render_widget(
@@ -338,8 +422,8 @@ impl ConfigEditor {
             "routing" => "Ctrl+N: Add route",
             _ => "Ctrl+N: Add profile (global action)",
         };
-        plan.push(PlannedRow::Text(
-            add_action.into(),
+        plan.push(PlannedRow::Add(
+            add_action,
             if self.selected_section.as_deref() == Some(section.key.as_str()) {
                 TextTone::Selected
             } else {
@@ -397,8 +481,8 @@ impl ConfigEditor {
         compact: bool,
         stack: bool,
     ) -> RenderRow {
-        match row {
-            PlannedRow::Text(text, tone) => RenderRow::text(Line::styled(
+        let toned = |text: &str, tone: TextTone| {
+            RenderRow::text(Line::styled(
                 fit(theme, text, width),
                 match tone {
                     TextTone::Accent => theme.accent(),
@@ -407,11 +491,28 @@ impl ConfigEditor {
                     TextTone::Header => theme.card_header(),
                     TextTone::Selected => theme.selected(),
                 },
-            )),
-            PlannedRow::Desc(text) => RenderRow::text(Line::styled(
-                fit(theme, &format!("  {text}"), width),
-                theme.dim(),
-            )),
+            ))
+        };
+        match row {
+            PlannedRow::Text(text, tone) => toned(text, *tone),
+            PlannedRow::Add(text, tone) => {
+                let short = text.split(" (").next().unwrap_or(text);
+                let shown = [*text, short]
+                    .into_iter()
+                    .find(|text| text.width() <= width)
+                    .unwrap_or("Ctrl+N add");
+                toned(shown, *tone)
+            }
+            PlannedRow::Desc(text) => {
+                let shown = match text.split_once("; ") {
+                    Some((purpose, _)) if text.width() + 2 > width => purpose,
+                    _ => text,
+                };
+                RenderRow::text(Line::styled(
+                    fit(theme, &format!("  {shown}"), width),
+                    theme.dim(),
+                ))
+            }
             PlannedRow::Field { index, label } => {
                 if compact {
                     self.compact_field_row(*index, label, theme, width)
@@ -423,8 +524,8 @@ impl ConfigEditor {
     }
 
     /// Value-first field row for narrow viewports: the decorated value is
-    /// kept whole where possible and the identity is shortened, so On/Off
-    /// and model text stay visible at 12 columns with a usable cursor.
+    /// kept whole where possible and the label is shortened or dropped. A
+    /// selected value longer than the row shows the part around its cursor.
     fn compact_field_row(
         &self,
         index: usize,
@@ -437,32 +538,36 @@ impl ConfigEditor {
         };
         let kind = control_kind(field);
         let value = control_value(field, kind);
-        let value_budget = width.saturating_sub(3).max(1);
-        let first = super::super::visual_text_lines(&value.text, value_budget)
-            .into_iter()
-            .next()
-            .unwrap_or_default();
-        let value_width = first.width().clamp(1, width.saturating_sub(1).max(1));
-        let prefix_budget = width.saturating_sub(value_width).saturating_sub(1).max(1);
-        let short = label.rsplit(": ").next().unwrap_or(label);
-        let prefix = fit(theme, short, prefix_budget);
-        let prefix_width = prefix.width();
         let selected = index == self.selected;
-        let mut cursor = None;
-        // Show the first visual segment: at minimum width the value's head
-        // (the actual text) stays visible and the cursor clamps into it;
-        // the full value is reachable via the F2 Diagnostics page.
-        if selected {
-            let mut displayed = InputBuffer::with_text(value.text.clone());
-            displayed.cursor = value.cursor;
-            let layout = super::super::editor::compute_visual_lines(&value.text, value_width);
-            let (column, _) = displayed.visual_cursor_from_lines(&layout);
-            cursor = Some(CursorPlacement {
-                column: (prefix_width + 1 + usize::from(column).min(first.width()))
-                    .min(width.saturating_sub(1)) as u16,
-            });
-        }
+        let short = label.rsplit(": ").next().unwrap_or(label);
         let marker = if field.error.is_some() { "!" } else { "" };
+        let cursor_cell = usize::from(selected && kind == ControlKind::Text);
+        let room = width.saturating_sub(marker.width() + cursor_cell).max(1);
+        let label_room = if width >= 24 {
+            short.width().min(width / 3) + 1
+        } else {
+            0
+        };
+        let value_room = room.saturating_sub(label_room).max(1);
+        let (value_width, value_cells) = if value.text.width() <= value_room {
+            let width = value.text.width().max(1);
+            (width, width)
+        } else {
+            let cell = usize::from(selected) - cursor_cell;
+            (value_room.saturating_sub(cell).max(1), value_room)
+        };
+        let (shown, column) = if selected {
+            cursor_window(&value, value_width)
+        } else {
+            (fit(theme, &value.text, value_width), 0)
+        };
+        let prefix = match room.saturating_sub(value_cells) {
+            budget @ 3.. => format!("{} ", fit(theme, short, budget - 1)),
+            _ => String::new(),
+        };
+        let cursor = selected.then(|| CursorPlacement {
+            column: (prefix.width() + column).min(width.saturating_sub(1)) as u16,
+        });
         let style = if field.error.is_some() {
             theme.error()
         } else if selected {
@@ -473,7 +578,7 @@ impl ConfigEditor {
         RenderRow {
             label_above: None,
             line: Line::styled(
-                fit(theme, &format!("{prefix} {first}{marker}"), width),
+                fit(theme, &format!("{prefix}{shown}{marker}"), width),
                 style,
             ),
             field: Some(index),
@@ -601,12 +706,19 @@ impl ConfigEditor {
     /// field (or active card) is materialized, never every field.
     fn detail_lines(
         &self,
-        page: super::model::DetailPage,
+        page: DetailPage,
         panel: &Panel<'_>,
+        theme: &Theme,
         width: usize,
     ) -> Vec<String> {
+        let status = if self.conflict {
+            conflict_status(self)
+        } else {
+            self.status.clone()
+        };
+        let status = (!status.is_empty()).then(|| format!("Status: {status}"));
         let logical: Vec<String> = match page {
-            super::model::DetailPage::Diagnostics => {
+            DetailPage::Diagnostics => {
                 if let Some(section) = &self.selected_section {
                     let mut lines = vec![format!("Card: {section}")];
                     if let Some(section) = panel.section(section) {
@@ -621,6 +733,7 @@ impl ConfigEditor {
                     if lines.len() == 3 {
                         lines.push("No diagnostics for this card.".into());
                     }
+                    lines.extend(status);
                     lines
                 } else if let Some(field) = self.fields.get(self.selected) {
                     let mut lines = vec![
@@ -632,15 +745,13 @@ impl ConfigEditor {
                     } else {
                         lines.push("No error on this field.".into());
                     }
-                    if !self.status.is_empty() {
-                        lines.push(format!("Status: {}", self.status));
-                    }
+                    lines.extend(status);
                     lines
                 } else {
                     vec!["No field selected.".into()]
                 }
             }
-            super::model::DetailPage::Source => vec![
+            DetailPage::Source => vec![
                 format!("Origin: {}", panel.origin.label()),
                 format!("Path: {}", panel.path),
                 match panel.origin {
@@ -656,23 +767,26 @@ impl ConfigEditor {
                 "A failed reload preserves the draft and shows the raw error.".into(),
                 "Esc during a request preserves the draft.".into(),
             ],
-            super::model::DetailPage::Actions => vec![
+            DetailPage::Actions => vec![
                 "Ctrl+S save/apply".into(),
                 "Ctrl+R reload: discards dirty draft on success; failure keeps it".into(),
                 "F8 reopen: refresh, keeps dirty draft".into(),
                 "Ctrl+N add provider/profile/route".into(),
                 "Ctrl+D delete selected entry".into(),
                 "Ctrl+O discover models on a model field".into(),
-                "F2 cycle detail pages (Diagnostics/Source/Actions)".into(),
-                "Up/Down fields; PgUp/PgDn scroll an open detail page".into(),
-                "Shift+Left/Right switch section".into(),
+                "F2 next page: Diagnostics, Source, Actions".into(),
+                "↑/↓ fields; PgUp/PgDn scroll an open detail page".into(),
+                "Shift+←/→ switch section".into(),
                 "F1 full help".into(),
                 "Esc close; draft kept".into(),
             ],
         };
         logical
             .into_iter()
-            .flat_map(|line| super::super::visual_text_lines(&line, width.max(1)))
+            .flat_map(|line| match page {
+                DetailPage::Actions => wrap_hint(&theme.chrome(&line), width.max(1)),
+                _ => visual_text_lines(&line, width.max(1)),
+            })
             .collect()
     }
 
@@ -691,7 +805,16 @@ impl ConfigEditor {
             theme.chrome(&format!("Add {section}")),
             theme.title(),
         )];
-        let visible = usize::from(area.height).saturating_sub(2).max(1);
+        let inset = if compact { 0 } else { 2 };
+        let room = usize::from(area.height).saturating_sub(lines.len() + inset);
+        let hints = hint_rows(
+            theme,
+            &ADDITION_ACTIONS,
+            &ADDITION_PRIORITY,
+            usize::from(area.width).saturating_sub(inset),
+            (room / 2).max(1),
+        );
+        let visible = room.saturating_sub(hints.len()).max(1);
         let start = selected
             .saturating_sub(visible.saturating_sub(1))
             .min(choices.len().saturating_sub(visible));
@@ -706,10 +829,11 @@ impl ConfigEditor {
                 },
             ));
         }
-        lines.push(Line::styled(
-            theme.chrome("Up/Down/Tab choose  ·  Enter add  ·  Esc cancel"),
-            theme.dim(),
-        ));
+        lines.extend(
+            hints
+                .into_iter()
+                .map(|hint| Line::styled(hint, theme.dim())),
+        );
         let rect = if compact {
             area
         } else {
@@ -767,6 +891,18 @@ impl ConfigEditor {
             theme.chrome(&format!("Models for {target} profile")),
             theme.title(),
         )];
+        let inset = if compact { 0 } else { 2 };
+        let hints = |used: usize| {
+            let room = usize::from(area.height).saturating_sub(used + inset);
+            hint_rows(
+                theme,
+                &PICKER_ACTIONS,
+                &PICKER_PRIORITY,
+                usize::from(area.width).saturating_sub(inset),
+                (room / 2).max(1),
+            )
+        };
+        let mut footer = Vec::new();
         let discovery = self.discovery.as_ref();
         match discovery {
             Some(state) if state.inflight => lines.push(Line::styled(
@@ -798,8 +934,8 @@ impl ConfigEditor {
                     // Bounded window: the overlay height is capped by the
                     // terminal, so scroll the list to keep the selection
                     // visible instead of clipping it off the bottom.
-                    let inset = if compact { 0 } else { 2 };
-                    let reserved = lines.len() + 1 + inset;
+                    footer = hints(lines.len());
+                    let reserved = lines.len() + footer.len() + inset;
                     let visible = usize::from(area.height).saturating_sub(reserved).max(1);
                     let start = selected
                         .saturating_sub(visible.saturating_sub(1))
@@ -829,10 +965,14 @@ impl ConfigEditor {
                 theme.dim(),
             )),
         }
-        lines.push(Line::styled(
-            theme.chrome("Up/Down move  ·  Enter pick  ·  Esc cancel"),
-            theme.dim(),
-        ));
+        if footer.is_empty() {
+            footer = hints(lines.len());
+        }
+        lines.extend(
+            footer
+                .into_iter()
+                .map(|hint| Line::styled(hint, theme.dim())),
+        );
         // Compact terminals get the picker as a full-area bounded viewport
         // instead of a centred box; the candidate window above already
         // scrolls to keep the selection visible at any height.
@@ -873,18 +1013,15 @@ impl ConfigEditor {
     }
 
     /// Compact pager: title, a section pager row, a bounded field window
-    /// scrolled to the selected field, a status row, and an actions row.
+    /// scrolled to the selected field, a status row, and rows of whole
+    /// hints. An open detail page replaces the title and pager rows with its
+    /// name.
     /// Navigation (Shift+Left/Right sections, Up/Down fields) is unchanged;
     /// only the viewport is smaller. Long selected-field errors are wrapped
     /// grapheme-aware below their field row so the window scrolls them into
     /// view instead of truncating them away.
     fn draw_compact(&self, frame: &mut Frame, area: Rect, theme: &Theme, panel: &Panel<'_>) {
         let width = usize::from(area.width);
-        let title = format!("Config ({}): {}", panel.origin.label(), self.path);
-        frame.render_widget(
-            Paragraph::new(Line::styled(fit(theme, &title, width), theme.title())),
-            Rect::new(area.x, area.y, area.width, 1),
-        );
         let active = self.active_card();
         let position = panel
             .sections
@@ -895,28 +1032,57 @@ impl ConfigEditor {
             .section(&active)
             .map(|section| section.label.clone())
             .unwrap_or(active.clone());
-        let pager = match self.pager_detail {
-            Some(page) => format!(
-                "{} detail · F2 next · PgUp/PgDn scroll · Esc back",
-                page.label()
-            ),
-            None => format!(
-                "{position}/{} {label}  Shift+\u{2190}/\u{2192} sections  \u{2191}/\u{2193} fields  F2 detail",
-                panel.sections.len()
-            ),
-        };
-        frame.render_widget(
-            Paragraph::new(Line::styled(
-                fit(theme, &theme.chrome(&pager), width),
+        let mut actions = COMPACT_ACTIONS.to_vec();
+        let header = if let Some(page) = self.pager_detail {
+            vec![Line::styled(
+                fit(theme, &format!("{} detail", page.label()), width),
                 theme.selected(),
-            )),
-            Rect::new(area.x, area.y + 1, area.width, 1),
+            )]
+        } else {
+            let title = format!("Config ({}): {}", panel.origin.label(), self.path);
+            let mut pager = format!("{position}/{} {label}", panel.sections.len());
+            for hint in COMPACT_NAVIGATION {
+                if pager.width() + 2 + hint.width() <= width {
+                    pager.push_str("  ");
+                    pager.push_str(&theme.chrome(hint));
+                } else {
+                    actions.push(hint);
+                }
+            }
+            vec![
+                Line::styled(fit(theme, &title, width), theme.title()),
+                Line::styled(fit(theme, &pager, width), theme.selected()),
+            ]
+        };
+        let body_y = area.y + header.len() as u16;
+        frame.render_widget(
+            Paragraph::new(header),
+            Rect::new(area.x, area.y, area.width, body_y - area.y),
         );
-        let status_y = area.bottom().saturating_sub(2);
-        let body_height = usize::from(status_y.saturating_sub(area.y + 2));
+        let error_lines = if self.selected_section.is_none() && self.pager_detail.is_none() {
+            self.fields
+                .get(self.selected)
+                .and_then(|field| field.error.as_deref())
+                .map_or(0, |error| visual_text_lines(error, width).len())
+        } else {
+            0
+        };
+        let rows = usize::from(area.bottom() - body_y).saturating_sub(1);
+        let room = rows
+            .div_ceil(2)
+            .min(rows.saturating_sub(1 + error_lines))
+            .max(1);
+        let hints = if self.pager_detail.is_some() {
+            hint_rows(theme, &DETAIL_ACTIONS, &DETAIL_ACTIONS, width, room)
+        } else {
+            hint_rows(theme, &actions, &COMPACT_PRIORITY, width, room)
+        };
+        let hints_y = area.bottom() - hints.len() as u16;
+        let status_y = hints_y - 1;
+        let body_height = usize::from(status_y - body_y);
         if body_height > 0 {
             if let Some(detail) = self.pager_detail {
-                let lines = self.detail_lines(detail, panel, width);
+                let lines = self.detail_lines(detail, panel, theme, width);
                 let start = self.clamp_pager_scroll(lines.len());
                 let visible: Vec<Line<'static>> = lines
                     .iter()
@@ -926,7 +1092,7 @@ impl ConfigEditor {
                     .collect();
                 frame.render_widget(
                     Paragraph::new(visible),
-                    Rect::new(area.x, area.y + 2, area.width, body_height as u16),
+                    Rect::new(area.x, body_y, area.width, body_height as u16),
                 );
             } else if let Some(active_section) =
                 panel.section(&active).or_else(|| panel.sections.first())
@@ -939,15 +1105,6 @@ impl ConfigEditor {
                 // Reserve trailing slots for the selected field's wrapped
                 // error so its tail is reachable at 39x12; at 12x5 the
                 // F2 Diagnostics page is the full-error path.
-                let error_lines = if self.selected_section.is_none() {
-                    self.fields
-                        .get(self.selected)
-                        .and_then(|field| field.error.as_deref())
-                        .map(|error| super::super::visual_text_lines(error, width).len())
-                        .unwrap_or(0)
-                } else {
-                    0
-                };
                 let trailing = error_lines.min(body_height.saturating_sub(1));
                 let start = selected_row
                     .saturating_sub(body_height.saturating_sub(1).saturating_sub(trailing));
@@ -981,14 +1138,14 @@ impl ConfigEditor {
                     {
                         cursor = Some((
                             area.x.saturating_add(placement.column),
-                            area.y + 2 + offset as u16,
+                            body_y + offset as u16,
                         ));
                     }
                     visible.push(row.line);
                 }
                 frame.render_widget(
                     Paragraph::new(visible),
-                    Rect::new(area.x, area.y + 2, area.width, body_height as u16),
+                    Rect::new(area.x, body_y, area.width, body_height as u16),
                 );
                 if let Some((x, y)) = cursor {
                     frame.set_cursor_position((x, y));
@@ -1002,21 +1159,20 @@ impl ConfigEditor {
             theme.dim()
         };
         frame.render_widget(
-            Paragraph::new(Line::styled(fit(theme, &status, width), status_style)),
+            Paragraph::new(Line::styled(
+                fit_status(theme, &status, width),
+                status_style,
+            )),
             Rect::new(area.x, status_y, area.width, 1),
         );
         frame.render_widget(
-            Paragraph::new(Line::styled(
-                fit(
-                    theme,
-                    &theme.chrome(
-                        "Ctrl+S save | Ctrl+R reload | Ctrl+O models | F2 detail | Esc close",
-                    ),
-                    width,
-                ),
-                theme.accent(),
-            )),
-            Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1),
+            Paragraph::new(
+                hints
+                    .into_iter()
+                    .map(|hint| Line::styled(hint, theme.accent()))
+                    .collect::<Vec<_>>(),
+            ),
+            Rect::new(area.x, hints_y, area.width, area.bottom() - hints_y),
         );
         if self.adding.is_some() {
             self.draw_addition(frame, theme);
@@ -1049,8 +1205,11 @@ impl ConfigEditor {
             // Conflict recovery is more urgent than a stale selected-field
             // diagnostic; the inline field error remains visible separately.
             conflict_status(self)
-        } else if self.adding.is_some() {
-            self.status.clone()
+        } else if let Some((section, choices, index)) = &self.adding {
+            format!(
+                "Add {section}: {}",
+                choices.get(*index).map_or("", String::as_str)
+            )
         } else if self.selected_section.is_some() {
             let section = self.active_card();
             let section_error = self
@@ -1101,6 +1260,31 @@ impl ConfigEditor {
                     && other.input.text == "gemini"
             })
     }
+}
+
+fn cursor_window(value: &ControlValue, width: usize) -> (String, usize) {
+    let (before, after) = value.text.split_at(value.cursor);
+    let mut column = 0;
+    let start = before
+        .grapheme_indices(true)
+        .rev()
+        .take_while(|(_, grapheme)| {
+            column += grapheme.width();
+            column <= width
+        })
+        .last()
+        .map_or(before.len(), |(at, _)| at);
+    let mut shown = before[start..].to_owned();
+    let column = shown.width();
+    let mut used = column;
+    for grapheme in after.graphemes(true) {
+        used += grapheme.width();
+        if used > width {
+            break;
+        }
+        shown.push_str(grapheme);
+    }
+    (shown, column)
 }
 
 fn control_kind(field: &Field) -> ControlKind {
