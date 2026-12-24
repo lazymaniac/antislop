@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tasks::{FEATURE_SPECIALISTS, PredefinedAgent, work_kind_name};
 use serde_json::Value;
 
 /// A human name for a comment's target.
@@ -47,13 +48,25 @@ fn compound_target_name(rest: &str, label: &str, fallback: &str) -> String {
     }
 }
 
-pub(in crate::lean::tui) fn planning_specialist(
-    key: &str,
-) -> Option<&'static crate::lean::tasks::PredefinedAgent> {
-    let (kind, _) = key.strip_prefix("planning-")?.split_once(':')?;
-    crate::lean::tasks::FEATURE_SPECIALISTS
+fn family_specialist(family: &str) -> Option<&'static PredefinedAgent> {
+    let kind = family.strip_prefix("planning-")?;
+    FEATURE_SPECIALISTS
         .iter()
-        .find(|specialist| crate::lean::tasks::work_kind_name(specialist.kind) == kind)
+        .find(|specialist| work_kind_name(specialist.kind) == kind)
+}
+
+pub(in crate::lean::tui) fn planning_family(role: &str) -> Option<&str> {
+    let (family, reference) = role.split_once(':')?;
+    (!reference.is_empty() && family_specialist(family).is_some()).then_some(family)
+}
+
+pub(in crate::lean::tui) fn planning_specialist(key: &str) -> Option<&'static PredefinedAgent> {
+    family_specialist(planning_family(key).unwrap_or(key))
+}
+
+pub(in crate::lean::tui) fn role_belongs_to(role: &str, key: &str) -> bool {
+    role == key
+        || planning_family(role).is_some_and(|family| family == planning_family(key).unwrap_or(key))
 }
 
 /// A human name for an agent key.
@@ -221,5 +234,58 @@ pub fn draw_min_term_guard(frame: &mut ratatui::Frame, area: Rect) -> bool {
         true
     } else {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn planning_family_requires_a_known_kind_and_reference() {
+        let families = [
+            "planning-analysis",
+            "planning-architecture",
+            "planning-ui_design",
+        ];
+        for family in families {
+            let role = format!("{family}:one");
+            assert_eq!(planning_family(&role), Some(family));
+            assert_eq!(planning_family(family), None);
+            assert_eq!(agent_name(&role), agent_name(family));
+            assert_ne!(agent_name(family), family);
+            for key in families {
+                assert_eq!(role_belongs_to(&role, key), key == family);
+                assert_eq!(role_belongs_to(&role, &format!("{key}:two")), key == family);
+            }
+        }
+        let unrecognized = [
+            "planning-research:x",
+            "planning-research",
+            "planning-architecture:",
+            "planning-:x",
+            "planning-",
+            "worker:t1",
+            "reviewer:t1",
+            "worker:t2",
+            "planner",
+            "orchestrator",
+        ];
+        for role in unrecognized {
+            assert_eq!(planning_family(role), None, "{role}");
+            assert!(planning_specialist(role).is_none(), "{role}");
+            assert!(role_belongs_to(role, role));
+            for family in families {
+                assert!(!role_belongs_to(role, family), "{role} {family}");
+                assert!(!role_belongs_to(&format!("{family}:one"), role), "{role}");
+            }
+            for other in unrecognized {
+                assert_eq!(role_belongs_to(role, other), role == other);
+            }
+        }
+        assert!(!role_belongs_to(
+            "planning-research:x",
+            "planning-research:y"
+        ));
     }
 }

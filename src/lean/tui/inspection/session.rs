@@ -49,7 +49,7 @@ pub(in crate::lean::tui) fn load_prompts(
     let mut prompts = Vec::new();
     for run in task["turns"].as_array().into_iter().flatten() {
         let matches_role = run["role"].as_str().is_some_and(|role| {
-            role == key
+            view::role_belongs_to(role, key)
                 || task_role.is_some_and(|reviewer| {
                     crate::lean::task_role(role).is_some_and(|(_, stored)| reviewer == stored)
                 })
@@ -237,7 +237,11 @@ fn session_runs(client: &Client, conversation: &str, role: &str) -> Result<Vec<V
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|run| run["role"] == role)
+        .filter(|run| {
+            run["role"]
+                .as_str()
+                .is_some_and(|stored| view::role_belongs_to(stored, role))
+        })
         .cloned()
         .collect())
 }
@@ -271,16 +275,20 @@ fn selected_run_snapshot(
     let turn = run["turn_id"].as_str().unwrap_or_default();
     let mut builder = document::Builder::new(client.state_dir())?;
     append_run_status(&mut builder, run)?;
-    let documents =
-        if append_answers(client, conversation, turn, &mut builder)? || run["error"].is_string() {
-            let document = builder.finish()?;
-            std::collections::HashMap::from([
-                ("result".into(), document.clone()),
-                ("review".into(), document),
-            ])
-        } else {
-            Default::default()
-        };
+    let answered = append_answers(client, conversation, turn, &mut builder)?;
+    let stopped = matches!(
+        run["status"].as_str(),
+        Some("failed" | "cancelled" | "interrupted")
+    );
+    let documents = if answered || run["error"].is_string() || stopped {
+        let document = builder.finish()?;
+        std::collections::HashMap::from([
+            ("result".into(), document.clone()),
+            ("review".into(), document),
+        ])
+    } else {
+        Default::default()
+    };
     append_result_documents(client, conversation, &mut task)?;
     Ok(Snapshot { task, documents })
 }
@@ -372,9 +380,186 @@ fn append_run_status(builder: &mut document::Builder, run: &Value) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::daemon::socket;
+    use crate::transport::{read, write};
     use serde_json::json;
+    use std::io::BufReader;
     use std::os::unix::net::UnixListener;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread::{JoinHandle, sleep, spawn};
+    use std::time::{Duration, Instant};
+
+    const REQUESTS_PER_SELECTION: usize = 4;
+
+    fn document_text(document: &document::Document) -> String {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(page) = document.viewport(100, 100, 0, false).unwrap() {
+                return page
+                    .lines
+                    .into_iter()
+                    .map(|(_, line)| line)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+            assert!(Instant::now() < deadline);
+            sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn serve_runs(
+        listener: UnixListener,
+        request_count: usize,
+        runs: Value,
+        events_by_turn: Value,
+    ) -> JoinHandle<Vec<String>> {
+        spawn(move || {
+            let mut read_turns = Vec::new();
+            for _ in 0..request_count {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream);
+                let request = read::<Value>(&mut reader).unwrap().unwrap();
+                let data = match request["request"]["op"].as_str().unwrap() {
+                    "sessions" => runs.clone(),
+                    "session_events" => {
+                        let turn = request["request"]["turn"].as_str().unwrap();
+                        read_turns.push(turn.to_owned());
+                        let events = events_by_turn.get(turn).cloned().unwrap_or(json!([]));
+                        json!({"events":events,"has_more":false})
+                    }
+                    "result_documents" => json!([]),
+                    op => panic!("unexpected request {op}"),
+                };
+                write(reader.get_mut(), &json!({"data":data,"error":null})).unwrap();
+            }
+            read_turns
+        })
+    }
+
+    #[test]
+    fn a_family_key_lists_every_attempt_and_reads_only_the_selected_run() {
+        let state = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(socket(state.path())).unwrap();
+        let runs = json!([
+            {"turn_id":"first","role":"planning-analysis:a","status":"failed"},
+            {"turn_id":"foreign","role":"planning-architecture:b","status":"done"},
+            {"turn_id":"unknown","role":"planning-research:c","status":"done"},
+            {"turn_id":"second","role":"planning-analysis:d","status":"done"},
+            {"turn_id":"worker","role":"worker:e","status":"done"},
+            {"turn_id":"third","role":"planning-analysis:a","status":"done"},
+        ]);
+        let prompt = |text: &str| {
+            json!([{"seq":1,"created_ms":1,"kind":"agent",
+                "payload":{"type":"prompt","text":text}}])
+        };
+        let events = json!({
+            "first": prompt("First prompt"),
+            "second": prompt("Second prompt"),
+            "third": prompt("Third prompt"),
+        });
+        let selections = [
+            ("planning-analysis", Some(0), "first", "First prompt"),
+            ("planning-analysis", Some(1), "second", "Second prompt"),
+            ("planning-analysis", Some(2), "third", "Third prompt"),
+            ("planning-analysis", None, "third", "Third prompt"),
+            ("planning-analysis:d", Some(0), "first", "First prompt"),
+        ];
+        let server = serve_runs(
+            listener,
+            selections.len() * REQUESTS_PER_SELECTION,
+            runs,
+            events,
+        );
+        let client = Client::at(state.path());
+        let mut expected_reads = Vec::new();
+        for (key, selected, turn, text) in selections {
+            let mut task = run_snapshot(&client, "conversation", key, selected)
+                .unwrap()
+                .task;
+            assert_eq!(
+                task["_rounds"],
+                json!([
+                    {"round":0,"turn_id":"first"},
+                    {"round":1,"turn_id":"second"},
+                    {"round":2,"turn_id":"third"},
+                ])
+            );
+            assert_eq!(task["_run"], turn);
+            assert_eq!(task["_latest_run"], "third");
+            load_prompts(&client, "conversation", key, &mut task).unwrap();
+            let prompts = task["_conversation_prompts"].as_array().unwrap();
+            assert_eq!(prompts.len(), 1);
+            assert_eq!(prompts[0]["text"], text);
+            assert_eq!(prompts[0]["target"], key);
+            expected_reads.extend([turn, turn]);
+        }
+        assert_eq!(server.join().unwrap(), expected_reads);
+    }
+
+    #[test]
+    fn failed_planning_runs_show_only_recorded_content() {
+        let cases = [
+            (
+                json!({"status":"failed","error":"login required"}),
+                Some("Status: failed\nError: login required"),
+            ),
+            (json!({"status":"failed"}), Some("Status: failed")),
+            (
+                json!({"status":"cancelled","error":"agent turn cancelled"}),
+                Some("Status: cancelled\nError: agent turn cancelled"),
+            ),
+            (
+                json!({"status":"cancelled","error":null}),
+                Some("Status: cancelled"),
+            ),
+            (
+                json!({"status":"interrupted","error":null}),
+                Some("Status: interrupted"),
+            ),
+            (json!({"status":"running","error":null}), None),
+            (json!({}), None),
+        ];
+        let runs = cases
+            .iter()
+            .enumerate()
+            .map(|(index, (run, _))| {
+                let mut run = run.clone();
+                run["turn_id"] = json!(format!("run-{index}"));
+                run["role"] = json!(format!("planning-ui_design:{index}"));
+                run["session_id"] = Value::Null;
+                run
+            })
+            .collect::<Vec<_>>();
+        let state = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(socket(state.path())).unwrap();
+        let events = json!({"run-0":[{"seq":1,"created_ms":1,"kind":"agent",
+            "payload":{"type":"prompt","text":"Assess the café menu"}}]});
+        let server = serve_runs(
+            listener,
+            cases.len() * REQUESTS_PER_SELECTION,
+            json!(runs),
+            events,
+        );
+        let client = Client::at(state.path());
+        for (index, (run, expected)) in cases.iter().enumerate() {
+            let key = "planning-ui_design";
+            let mut snapshot =
+                run_snapshot(&client, "conversation", key, Some(index as u64)).unwrap();
+            for name in ["result", "review"] {
+                let shown = snapshot.documents.get(name).map(document_text);
+                assert_eq!(shown.as_deref().map(str::trim_end), *expected, "{run}");
+            }
+            load_prompts(&client, "conversation", key, &mut snapshot.task).unwrap();
+            let prompts = snapshot.task["_conversation_prompts"].as_array().unwrap();
+            if index == 0 {
+                assert_eq!(prompts.len(), 1);
+                assert_eq!(prompts[0]["text"], "Assess the café menu");
+            } else {
+                assert!(prompts.is_empty(), "{run}");
+            }
+        }
+        server.join().unwrap();
+    }
 
     #[test]
     fn conversation_loads_the_exact_prompt_and_orchestrator_exchange_for_selected_turn() {
@@ -454,7 +639,7 @@ mod tests {
                 assert_eq!(request["request"]["op"], op);
                 let data = match op {
                     "sessions" => json!([
-                        {"turn_id":"other","role":"planning-analysis:unrelated"},
+                        {"turn_id":"other","role":"planning-architecture:unrelated"},
                         {"turn_id":"selected","role":role,"status":"done","finished_ms":110},
                     ]),
                     "session_events" => {
@@ -552,20 +737,7 @@ mod tests {
             {"kind":"agent_final","payload":{"text":json!({"type":"review","report":"Independent check","verdict":{"approved":false,"findings":[{"severity":"high","issue":"Missing café check","where":"result"}]}}).to_string()}}
         ]})).unwrap();
         let document = builder.finish().unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let page = loop {
-            if let Some(page) = document.viewport(100, 100, 0, false).unwrap() {
-                break page;
-            }
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        };
-        let text = page
-            .lines
-            .into_iter()
-            .map(|(_, line)| line)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = document_text(&document);
         assert!(
             text.contains("login required") && text.contains("Missing café check"),
             "{text}"
@@ -587,20 +759,7 @@ mod tests {
         append_result_document_header(&mut builder, "notes.txt", "abcdef12345678").unwrap();
         builder.append("", |sink| sink("Second document")).unwrap();
         let document = builder.finish().unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let page = loop {
-            if let Some(page) = document.viewport(100, 100, 0, false).unwrap() {
-                break page;
-            }
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        };
-        let text = page
-            .lines
-            .into_iter()
-            .map(|(_, line)| line)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = document_text(&document);
         assert!(
             text.contains("brief.md · 12345678\nPlan for café"),
             "{text}"
