@@ -200,7 +200,7 @@ impl ConfigEditor {
             Ok(()) => {
                 self.presentation_stamp += 1;
                 self.pager_detail = None;
-                self.pager_scroll = 0;
+                self.pager_scroll.set(0);
                 self.selected = previous_len;
                 self.selected_section = None;
                 self.mark_unsaved();
@@ -371,7 +371,7 @@ impl ConfigEditor {
         let name = path[1].clone();
         self.presentation_stamp += 1;
         self.pager_detail = None;
-        self.pager_scroll = 0;
+        self.pager_scroll.set(0);
         self.fields
             .retain(|field| !field.belongs_to_entry(&section, &name));
         // Removing the profile or provider behind a discovery request
@@ -480,24 +480,24 @@ impl ConfigEditor {
                 None => DetailPage::Diagnostics,
                 Some(page) => page.next(),
             });
-            self.pager_scroll = 0;
+            self.pager_scroll.set(0);
             return true;
         }
         if self.pager_detail.is_some() {
             match key.code {
                 KeyCode::Esc => {
                     self.pager_detail = None;
-                    self.pager_scroll = 0;
+                    self.pager_scroll.set(0);
                 }
-                KeyCode::Up => self.pager_scroll = self.pager_scroll.saturating_sub(1),
-                KeyCode::Down => self.pager_scroll += 1,
-                KeyCode::PageUp => self.pager_scroll = self.pager_scroll.saturating_sub(4),
-                KeyCode::PageDown => self.pager_scroll += 4,
-                KeyCode::Home => self.pager_scroll = 0,
-                KeyCode::End => self.pager_scroll = usize::MAX / 2,
+                KeyCode::Up => self.scroll_pager(|line| line.saturating_sub(1)),
+                KeyCode::Down => self.scroll_pager(|line| line.saturating_add(1)),
+                KeyCode::PageUp => self.scroll_pager(|line| line.saturating_sub(4)),
+                KeyCode::PageDown => self.scroll_pager(|line| line.saturating_add(4)),
+                KeyCode::Home => self.pager_scroll.set(0),
+                KeyCode::End => self.pager_scroll.set(usize::MAX),
                 KeyCode::Tab => {
                     self.pager_detail = Some(self.pager_detail.unwrap().next());
-                    self.pager_scroll = 0;
+                    self.pager_scroll.set(0);
                 }
                 _ => {}
             }
@@ -505,10 +505,15 @@ impl ConfigEditor {
         }
         if matches!(key.code, KeyCode::PageDown | KeyCode::PageUp) {
             self.pager_detail = Some(DetailPage::Diagnostics);
-            self.pager_scroll = 0;
+            self.pager_scroll.set(0);
             return true;
         }
         false
+    }
+
+    fn scroll_pager(&mut self, step: impl FnOnce(usize) -> usize) {
+        let line = self.pager_scroll.get_mut();
+        *line = step(*line);
     }
 
     fn apply_stop(&mut self, stop: &PresentationStop) {
@@ -535,7 +540,7 @@ impl ConfigEditor {
 
     fn move_selection(&mut self, forward: bool) {
         self.pager_detail = None;
-        self.pager_scroll = 0;
+        self.pager_scroll.set(0);
         let order = self.presentation_stops();
         if order.is_empty() {
             return;
@@ -562,7 +567,7 @@ impl ConfigEditor {
 
     fn select_section(&mut self, forward: bool) {
         self.pager_detail = None;
-        self.pager_scroll = 0;
+        self.pager_scroll.set(0);
         let panel = self.panel_with_locations(None, None);
         let sections = panel
             .sections

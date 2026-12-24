@@ -199,7 +199,7 @@ impl ConfigEditor {
         let mut cursor = None;
         if let Some(detail) = self.pager_detail {
             let lines = self.detail_lines(detail, &panel, usize::from(right.width));
-            let start = self.pager_scroll.min(lines.len().saturating_sub(1));
+            let start = self.clamp_pager_scroll(lines.len());
             let visible: Vec<Line<'static>> = lines
                 .iter()
                 .skip(start)
@@ -515,6 +515,12 @@ impl ConfigEditor {
             field: Some(index),
             cursor,
         }
+    }
+
+    fn clamp_pager_scroll(&self, lines: usize) -> usize {
+        let start = self.pager_scroll.get().min(lines.saturating_sub(1));
+        self.pager_scroll.set(start);
+        start
     }
 
     /// Wrapped logical lines for a pager detail page. Only the selected
@@ -837,7 +843,7 @@ impl ConfigEditor {
         if body_height > 0 {
             if let Some(detail) = self.pager_detail {
                 let lines = self.detail_lines(detail, panel, width);
-                let start = self.pager_scroll.min(lines.len().saturating_sub(1));
+                let start = self.clamp_pager_scroll(lines.len());
                 let visible: Vec<Line<'static>> = lines
                     .iter()
                     .skip(start)

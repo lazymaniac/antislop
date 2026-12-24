@@ -2566,3 +2566,64 @@ fn cache_pruning_preserves_catalog_fallback_and_raw_failure() {
             .contains("listing exploded")
     );
 }
+
+#[test]
+fn detail_pager_stays_on_the_last_line_so_up_moves_immediately() {
+    let mut editor = ConfigEditor::new(
+        include_str!("../../../../examples/antislop.toml"),
+        "/project/antislop.toml".into(),
+    )
+    .unwrap();
+    let index = editor
+        .fields
+        .iter()
+        .position(|f| f.path == ["policy", "local_commits"])
+        .unwrap();
+    editor.selected = index;
+    let rows: String = (0..40).map(|row| format!("\nrow-{row:02}")).collect();
+    editor.fields[index].error = Some(format!("{}{rows}", "x".repeat(100)));
+    let before = editor.inputs();
+    editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+    editor.status.clear();
+
+    let press = |editor: &mut ConfigEditor, code: KeyCode, (width, height): (u16, u16)| {
+        editor.key(KeyEvent::new(code, KeyModifiers::NONE));
+        let (_, text) = render_config(editor, width, height);
+        text.match_indices("row-")
+            .map(|(at, _)| text[at + 4..at + 6].parse::<usize>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    for size in [(12, 5), (80, 24)] {
+        assert_eq!(press(&mut editor, KeyCode::End, size), [39], "{size:?}");
+        let up = press(&mut editor, KeyCode::Up, size);
+        assert_eq!(up.first(), Some(&38), "Up is dead after End at {size:?}");
+        let paged = press(&mut editor, KeyCode::PageUp, size);
+        assert_eq!(paged.first(), Some(&34), "PageUp at {size:?}");
+        for code in [KeyCode::Down, KeyCode::PageDown] {
+            for _ in 0..80 {
+                press(&mut editor, code, size);
+            }
+            let up = press(&mut editor, KeyCode::Up, size);
+            assert_eq!(up.first(), Some(&38), "Up after {code:?} at {size:?}");
+        }
+    }
+
+    press(&mut editor, KeyCode::End, (12, 5));
+    render_config(&editor, 80, 24);
+    let up = press(&mut editor, KeyCode::Up, (80, 24));
+    assert_eq!(up.first(), Some(&38), "Up after widening");
+    press(&mut editor, KeyCode::End, (80, 24));
+    let (_, resized) = render_config(&editor, 12, 5);
+    editor.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    assert_ne!(
+        render_config(&editor, 12, 5).1,
+        resized,
+        "Up after narrowing"
+    );
+    assert_eq!(
+        press(&mut editor, KeyCode::Home, (80, 24)).first(),
+        Some(&0)
+    );
+    assert_eq!(editor.selected, index);
+    assert_eq!(editor.inputs(), before);
+}

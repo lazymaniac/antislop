@@ -1,4 +1,5 @@
 use super::*;
+use std::cell::Cell;
 
 /// Maximum distinct raw diagnostics retained per draft. Rendering and
 /// reload/conflict failures keep the current reason actionable without
@@ -73,7 +74,7 @@ pub struct ConfigEditor {
     pub(in crate::lean::tui) owner_directory: PathBuf,
     pub(in crate::lean::tui) pager_detail: Option<DetailPage>,
     /// First wrapped detail line shown for the open page.
-    pub(in crate::lean::tui) pager_scroll: usize,
+    pub(in crate::lean::tui) pager_scroll: Cell<usize>,
     /// Cached shared presentation order, keyed by structural stamp + field count.
     pub(super) presentation_cache: Option<(usize, usize, Vec<PresentationStop>)>,
     pub(super) presentation_stamp: usize,
@@ -313,7 +314,7 @@ impl ConfigEditor {
             pending_discovery_retirement: false,
             owner_directory: PathBuf::new(),
             pager_detail: None,
-            pager_scroll: 0,
+            pager_scroll: Cell::new(0),
             presentation_cache: None,
             presentation_stamp: 0,
         };
@@ -503,7 +504,7 @@ impl ConfigEditor {
         self.issues.clear();
         self.section_errors.clear();
         self.pager_detail = None;
-        self.pager_scroll = 0;
+        self.pager_scroll.set(0);
     }
 
     /// Retain one distinct raw diagnostic in the bounded history. The
