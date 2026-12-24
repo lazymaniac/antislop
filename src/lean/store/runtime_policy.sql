@@ -142,6 +142,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS parked_turns_owner
  ON parked_turns(conversation_id,role) WHERE stage<>'settled';
 CREATE INDEX IF NOT EXISTS parked_turns_by_task
  ON parked_turns(task_id) WHERE stage<>'settled';
+-- A settled park whose result its caller has not applied yet, recorded with the
+-- receipt and removed once applied. `touched_ms` tells which daemon owns it.
+CREATE TABLE IF NOT EXISTS parked_continuations(
+ turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
+ touched_ms INTEGER NOT NULL);
 -- Attempt 0 is the original prompt; later attempts are continuations.
 CREATE TABLE IF NOT EXISTS turn_submissions(
  turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, attempt INTEGER NOT NULL,

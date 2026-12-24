@@ -79,6 +79,16 @@ impl Registry {
         store::now_ms() + self.park.skew_ms.load(Ordering::SeqCst)
     }
 
+    /// The Codex session whose rollout holds `turn`'s prompt, when exactly one.
+    pub(in crate::lean) fn codex_rollout(
+        &self,
+        cwd: &Path,
+        turn: &str,
+        since_ms: i64,
+    ) -> Option<String> {
+        discovery::codex_session(&self.codex_home()?, cwd, turn, since_ms, &self.claimed())
+    }
+
     /// Where Codex keeps the sessions its CLI writes.
     fn codex_home(&self) -> Option<PathBuf> {
         let set = self.park.codex_home.lock().ok()?.clone();

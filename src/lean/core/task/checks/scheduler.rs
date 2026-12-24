@@ -278,6 +278,9 @@ fn execute_task(
     lease: Option<crate::lean::core::worktree::cleanup::WorktreeLease<'_>>,
 ) {
     fail_task(core, conversation, &mut task, &cancel, lease);
+    for role in ["worker", "reviewer"] {
+        core.finish_recovered(conversation, &format!("{role}:{}", task.id));
+    }
     restart_agent(core, conversation, &task);
     core.queue_worktree_cleanup(&task.id);
 }

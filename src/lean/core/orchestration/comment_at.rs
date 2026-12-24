@@ -271,6 +271,7 @@ impl Core {
                 &format!("could not stop session cleanup: {error}"),
             );
         }
+        self.cancel_unwaited_parks(conversation);
         for (owner, flag) in self
             .activity
             .task_cancels
@@ -304,6 +305,7 @@ impl Core {
                 flag.store(true, Ordering::SeqCst);
             }
         }
+        self.cancel_released_results(conversation);
         if let Err(error) = crate::lean::daemon::activation::cancel_conversation(self, conversation)
         {
             self.notice(

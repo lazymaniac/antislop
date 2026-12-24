@@ -43,6 +43,15 @@ impl Store {
         Ok(())
     }
 
+    pub(in crate::lean) fn turn_by_id(&self, turn: &str) -> Result<Option<Turn>> {
+        let row = self.db().query_row(
+            "SELECT id,role,status,session_id,error,upto_message,plan_id FROM turns WHERE id=?1",
+            [turn],
+            read_turn_row,
+        ).optional()?;
+        row.map(decode_turn_row).transpose()
+    }
+
     pub(super) fn last_turn_for_roles(
         &self,
         conversation: &str,

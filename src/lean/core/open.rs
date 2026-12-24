@@ -209,6 +209,9 @@ fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Star
     if accepting && startup == Startup::Hold {
         hold_interrupted_work(core, &interrupted, &runnable)?;
     }
+    if accepting {
+        core.restore_parks()?;
+    }
     wake_planning(core)?;
     if accepting {
         resume_cut_off(core, &interrupted.cut_off)?;
@@ -251,6 +254,16 @@ fn hold_interrupted_work(
             .map(|(conversation, _)| conversation.clone()),
     );
     held.extend(core.store.pending_mail_conversations()?);
+    for turn in core.store.unsettled_parks(None, None, None)? {
+        if let Some(parked) = core.store.parked_turn(&turn)? {
+            held.insert(parked.context.conversation);
+        }
+    }
+    for turn in core.unapplied_parks()? {
+        if let Some(parked) = core.store.parked_turn(&turn)? {
+            held.insert(parked.context.conversation);
+        }
+    }
     for conversation in core.store.conversations()? {
         if core.delivered_answers_pending(&conversation.id)? {
             held.insert(conversation.id);

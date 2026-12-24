@@ -6,17 +6,14 @@
 //! Consumer protocol: `prepare_submission` and `record_launch` before a CLI
 //! starts, `record_submission` from the transport's durable hook, `park`,
 //! `claim_parked`, then `park` again or `finish_parked`.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "consumed by the parking runtime")
-)]
-
 use super::*;
 use crate::lean::agent::{PromptOrigin, SubmissionState};
 use crate::lean::agent_tools::turn_inputs::ParkedInput;
 use crate::lean::content::Reference;
 use crate::lean::native::transport::SubmissionRecord;
 use crate::lean::tasks::status;
+use crate::lean::turn_result::TurnResult;
+use crate::lean::{ORCHESTRATION_ROLES, ORCHESTRATOR, PLAN_LINT, PLAN_REVIEWER, PLANNER};
 use rusqlite::Transaction;
 use std::path::PathBuf;
 
@@ -726,19 +723,13 @@ impl Store {
             }
         }
         let claimed = owner.stage == ParkStage::Claimed;
-        if let Some(task) = &owner.task
-            && (!claimed || outcome == TurnStatus::Cancelled)
-        {
-            let ended = if outcome == TurnStatus::Cancelled {
-                status::CANCELLED
-            } else {
-                status::FAILED
-            };
+        if outcome == TurnStatus::Cancelled {
+            cancel_owned_work(&tx, turn, &owner, claimed)?;
+        } else if !claimed && let Some(task) = &owner.task {
             tx.execute(
-                "UPDATE tasks SET status=?2 WHERE id=?1
-                   AND (status='waiting' OR (?4 AND status IN ('queued','working','reviewing',?5)))
+                "UPDATE tasks SET status=?2 WHERE id=?1 AND status='waiting'
                    AND coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)=?3",
-                params![task, ended, owner.generation, claimed, owner.prior],
+                params![task, status::FAILED, owner.generation],
             )?;
         }
         tx.execute(
@@ -765,8 +756,276 @@ impl Store {
             "UPDATE parked_turns SET stage='settled',claim=NULL,receipt=?2,updated_ms=?3 WHERE turn_id=?1",
             params![turn, serde_json::to_string(&receipt)?, now_ms()],
         )?;
+        if outcome != TurnStatus::Cancelled {
+            tx.execute(
+                "INSERT INTO parked_continuations(turn_id,touched_ms) VALUES(?1,?2)",
+                params![turn, now_ms()],
+            )?;
+        }
         tx.commit()?;
         Ok(receipt)
+    }
+
+    /// Settled parks an earlier daemon left before their results were applied,
+    /// oldest first. Later ones belong to callers of this daemon.
+    pub(in crate::lean) fn pending_continuations(
+        &self,
+        conversation: Option<&str>,
+        opened_ms: i64,
+    ) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT c.turn_id FROM parked_continuations c
+             JOIN parked_turns p ON p.turn_id=c.turn_id
+             WHERE (?1 IS NULL OR p.conversation_id=?1) AND c.touched_ms<=?2
+             ORDER BY c.touched_ms,c.rowid",
+        )?;
+        let turns = statement
+            .query_map(params![conversation, opened_ms], |row| row.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(turns)
+    }
+
+    /// Takes over a continuation an earlier daemon left. False when there is
+    /// none, or when a caller of the daemon opened at `opened_ms` owns it.
+    pub(in crate::lean) fn take_over_continuation(
+        &self,
+        turn: &str,
+        opened_ms: i64,
+    ) -> Result<bool> {
+        Ok(self.db().execute(
+            "UPDATE parked_continuations SET touched_ms=max(?2,?3+1)
+             WHERE turn_id=?1 AND touched_ms<=?3",
+            params![turn, now_ms(), opened_ms],
+        )? == 1)
+    }
+
+    pub(in crate::lean) fn finish_continuation(&self, turn: &str) -> Result<()> {
+        self.db()
+            .execute("DELETE FROM parked_continuations WHERE turn_id=?1", [turn])?;
+        Ok(())
+    }
+
+    /// Ends every continuation of `role`: its caller stored their effects.
+    pub(in crate::lean) fn finish_role_continuations(
+        &self,
+        conversation: &str,
+        role: &str,
+    ) -> Result<()> {
+        self.db().execute(
+            "DELETE FROM parked_continuations WHERE turn_id IN
+               (SELECT turn_id FROM parked_turns WHERE conversation_id=?1 AND role=?2)",
+            params![conversation, role],
+        )?;
+        Ok(())
+    }
+
+    /// Leaves the continuations of `role` to the next start, or to a
+    /// cancellation, after their caller failed to store their effects.
+    pub(in crate::lean) fn release_role_continuations(
+        &self,
+        conversation: &str,
+        role: &str,
+        opened_ms: i64,
+    ) -> Result<()> {
+        self.db().execute(
+            "UPDATE parked_continuations SET touched_ms=min(touched_ms,?3) WHERE turn_id IN
+               (SELECT turn_id FROM parked_turns WHERE conversation_id=?1 AND role=?2)",
+            params![conversation, role, opened_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Cancels the work a settled park still owed. The turn keeps its receipt;
+    /// its result is never applied. False when nothing was owed any more.
+    pub(in crate::lean) fn cancel_continuation(&self, turn: &str) -> Result<bool> {
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let owed = tx.execute("DELETE FROM parked_continuations WHERE turn_id=?1", [turn])? == 1;
+        if owed && let Some(owner) = read_owner(&tx, turn)? {
+            cancel_owned_work(&tx, turn, &owner, true)?;
+            park_event(
+                &tx,
+                (turn, &owner.conversation, owner.plan.as_deref()),
+                "notice",
+                serde_json::json!({"text": format!(
+                    "The {} turn had finished when it was cancelled; its result was not applied.",
+                    owner.role
+                )}),
+            )?;
+        }
+        tx.commit()?;
+        Ok(owed)
+    }
+
+    /// Whether the conversation moved past this settled park, so applying its
+    /// result again would repeat work: a later turn took its place, its task
+    /// left the round, or the effect its caller stores last is there.
+    pub(in crate::lean) fn continuation_superseded(&self, turn: &str) -> Result<bool> {
+        let parked = self
+            .parked_turn(turn)?
+            .ok_or_else(|| Error::Invalid("turn was never parked".into()))?;
+        let conversation = parked.context.conversation.as_str();
+        let role = parked.context.role.as_str();
+        let reply = matches!(
+            parked.continuation,
+            Continuation::Orchestration | Continuation::Planning
+        );
+        let roles = serde_json::to_string(&if reply {
+            ORCHESTRATION_ROLES.to_vec()
+        } else {
+            vec![role]
+        })?;
+        let db = self.db();
+        let replaced: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE conversation_id=?1
+               AND role IN (SELECT value FROM json_each(?2))
+               AND rowid>(SELECT rowid FROM turns WHERE id=?3))",
+            params![conversation, roles, turn],
+            |row| row.get(0),
+        )?;
+        if replaced {
+            return Ok(true);
+        }
+        if let Some(task) = &parked.task {
+            let open: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND round=?2 AND status='queued'
+                   AND coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)=?3)",
+                params![task.id, task.round, task.generation],
+                |row| row.get(0),
+            )?;
+            return Ok(!open);
+        }
+        drop(db);
+        let message = |author| ("message", Some(author));
+        if parked.continuation == Continuation::Planning && self.plan_review_parked(turn)? {
+            return Ok(true);
+        }
+        let last_effects: &[(&str, Option<&str>)] = match &parked.continuation {
+            Continuation::Orchestration => &[message(ORCHESTRATOR)],
+            Continuation::Planning => &[
+                ("plan_proposed", None),
+                ("plan_invalid", None),
+                message(PLAN_REVIEWER),
+                message(PLAN_LINT),
+                message(PLANNER),
+            ],
+            Continuation::PlanReview { .. } => &[("plan_proposed", None), message(PLAN_REVIEWER)],
+            Continuation::Audit { .. } => &[("plan_report_published", None)],
+            _ => &[],
+        };
+        for (kind, author) in last_effects {
+            if self.recorded_since_settling(turn, kind, *author)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a draft first proposed after planner `turn` finished parked in
+    /// its independent review: that review's park carries the plan on.
+    fn plan_review_parked(&self, turn: &str) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM parked_turns p JOIN turns t ON t.id=?1
+               WHERE p.conversation_id=t.conversation_id AND p.role=?2
+                 AND json_array_length(p.context,'$.attribution.inbox')=0
+                 AND (SELECT min(created_ms) FROM tasks WHERE plan_id=p.plan_id)>=t.finished_ms)",
+            params![turn, PLAN_REVIEWER],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Whether an event of `kind`, or a message of `author`, followed the
+    /// settlement of `turn` in its conversation.
+    pub(in crate::lean) fn recorded_since_settling(
+        &self,
+        turn: &str,
+        kind: &str,
+        author: Option<&str>,
+    ) -> Result<bool> {
+        let Some(receipt) = self.park_receipt(turn)? else {
+            return Ok(false);
+        };
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events e JOIN turns t ON t.conversation_id=e.conversation_id
+               WHERE t.id=?1 AND e.seq>?2 AND e.kind=?3
+                 AND (?4 IS NULL OR json_extract(e.payload,'$.author')=?4))",
+            params![turn, receipt.event as i64, kind, author],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The newest message orchestration turns before `turn` answered or
+    /// delivered: what that turn was asked starts after it.
+    pub(in crate::lean) fn delivered_before_turn(
+        &self,
+        conversation: &str,
+        turn: &str,
+    ) -> Result<u64> {
+        let roles = serde_json::to_string(&ORCHESTRATION_ROLES)?;
+        Ok(self.db().query_row(
+            "WITH earlier AS (SELECT rowid AS position,* FROM turns WHERE conversation_id=?1
+               AND role IN (SELECT value FROM json_each(?3))
+               AND rowid<(SELECT rowid FROM turns WHERE id=?2))
+             SELECT coalesce(max(upto_message),0) FROM earlier e WHERE status='done'
+               OR session_id=(SELECT s.session_id FROM earlier s WHERE s.role=e.role
+                 AND s.session_id IS NOT NULL ORDER BY s.position DESC LIMIT 1)",
+            params![conversation, turn, roles],
+            |row| row.get::<_, i64>(0),
+        )? as u64)
+    }
+
+    /// Withdraws a draft proposed after `turn` finished that no reviewer
+    /// settled, before that turn's plan is proposed again.
+    pub(in crate::lean) fn withdraw_unreviewed_drafts(
+        &self,
+        conversation: &str,
+        turn: &str,
+    ) -> Result<()> {
+        self.db().execute(
+            "UPDATE tasks SET status='cancelled' WHERE conversation_id=?1 AND status='proposed'
+               AND created_ms>=(SELECT finished_ms FROM turns WHERE id=?2)",
+            params![conversation, turn],
+        )?;
+        Ok(())
+    }
+
+    /// The answer the CLI already handed over for `turn`, if any, in the form
+    /// a live turn returns it to its caller.
+    pub(in crate::lean) fn submitted_result(&self, turn: &str) -> Result<Option<String>> {
+        let saved: Option<String> = self
+            .db()
+            .query_row(
+                "SELECT result FROM agent_results WHERE turn_id=?1",
+                [turn],
+                |row| row.get(0),
+            )
+            .optional()?;
+        saved
+            .map(|saved| match serde_json::from_str::<TurnResult>(&saved) {
+                Ok(result) => result.encode(),
+                Err(_) => Ok(saved),
+            })
+            .transpose()
+    }
+
+    /// Mail a settled, successful park never marked delivered because the
+    /// daemon stopped between its receipt and that cleanup.
+    pub(in crate::lean) fn undelivered_parked_mail(&self) -> Result<Vec<(String, String, u64)>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT p.conversation_id,p.turn_id,m.id FROM parked_turns p
+             JOIN turns t ON t.id=p.turn_id AND t.status='done'
+             JOIN json_each(p.context,'$.attribution.inbox') j
+             JOIN mail m ON m.id=j.value AND m.conversation_id=p.conversation_id
+             WHERE p.stage='settled' AND m.delivered_turn IS NULL",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64))
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
     }
 
     pub(in crate::lean) fn park_receipt(&self, turn: &str) -> Result<Option<ParkReceipt>> {
@@ -878,6 +1137,32 @@ impl Store {
             launches: read_launches(db, turn)?,
         })
     }
+}
+
+/// Ends what a cancelled park still owned: its task, or the draft plan its
+/// review would have published. Work under a newer generation is left.
+fn cancel_owned_work(tx: &Transaction<'_>, turn: &str, owner: &Owner, claimed: bool) -> Result<()> {
+    if let Some(task) = &owner.task {
+        tx.execute(
+            "UPDATE tasks SET status=?2 WHERE id=?1
+               AND (status='waiting' OR (?4 AND status IN ('queued','working','reviewing',?5)))
+               AND coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)=?3",
+            params![
+                task,
+                status::CANCELLED,
+                owner.generation,
+                claimed,
+                owner.prior
+            ],
+        )?;
+    }
+    tx.execute(
+        "UPDATE tasks SET status=?2 WHERE status=?3 AND plan_id=(SELECT plan_id FROM parked_turns
+           WHERE turn_id=?1 AND json_extract(context,'$.continuation.kind')='plan_review'
+             AND json_array_length(context,'$.attribution.inbox')=0)",
+        params![turn, status::CANCELLED, status::PROPOSED],
+    )?;
+    Ok(())
 }
 
 /// Moves the turn's task to `waiting`, returning what a wake restores.

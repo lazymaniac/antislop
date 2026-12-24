@@ -42,6 +42,16 @@ impl ConfigState {
     }
 }
 
+pub(in crate::lean::core) struct RecoveredResult {
+    pub(in crate::lean::core) plan: Option<String>,
+    pub(in crate::lean::core) generation: Option<i64>,
+    pub(in crate::lean::core) answer: Option<String>,
+    /// Set when the work the answer is kept for was cancelled: whoever takes
+    /// it gets no answer, and starts no turn instead.
+    pub(in crate::lean::core) cancel: Arc<AtomicBool>,
+    pub(in crate::lean::core) turn: String,
+}
+
 /// Work running per conversation and the flags that cancel it.
 #[derive(Default)]
 pub(in crate::lean) struct Activity {
@@ -58,6 +68,8 @@ pub(in crate::lean) struct Activity {
     pub(in crate::lean::core) task_cancels: Mutex<HashMap<String, (String, Arc<AtomicBool>)>>,
     pub(in crate::lean::core) task_restarts: Mutex<HashMap<String, TaskRecoveryRequest>>,
     pub(in crate::lean) finishing: Mutex<HashSet<String>>,
+    pub(in crate::lean) recovered: Mutex<HashMap<String, (String, String)>>,
+    pub(in crate::lean::core) recovered_results: Mutex<HashMap<(String, String), RecoveredResult>>,
     /// The blocked report last handed to each conversation's orchestrator,
     /// so that an unchanged block is told once.
     pub(in crate::lean::core) blocked_seen: Mutex<HashMap<String, String>>,

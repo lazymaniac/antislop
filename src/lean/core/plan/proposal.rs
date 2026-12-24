@@ -237,6 +237,58 @@ impl Core {
         })
     }
 
+    pub(in crate::lean::core) fn resume_proposal_review(
+        self: &Arc<Self>,
+        conversation: &str,
+        plan: &str,
+        answer: Option<String>,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let tasks = self.store.plan(plan)?;
+        if tasks.is_empty() || tasks.iter().any(|task| task.status != status::PROPOSED) {
+            return Ok(());
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return self.cancel_proposed_plan(plan);
+        }
+        let review = self
+            .review_outcome(conversation, PLAN_REVIEWER, answer)?
+            .map(|outcome| outcome.verdict);
+        let text = self
+            .store
+            .messages_by(conversation, PLANNER_DRAFT, 0)?
+            .pop()
+            .ok_or_else(|| Error::Invalid("the reviewed plan document is missing".into()))?
+            .text;
+        let addressed = match self.store.last_turn(conversation, PLANNER)? {
+            Some(turn) => self
+                .store
+                .turn_final_answer(conversation, &turn.id)?
+                .and_then(|answer| {
+                    turn_result::TurnResult::decode(&answer)
+                        .addressed()
+                        .map(<[u64]>::to_vec)
+                }),
+            None => None,
+        };
+        let _graph = self.locks.graph();
+        if self.requeue_rejected_plan(conversation, plan, &review)? {
+            return Ok(());
+        }
+        let prepared = helpers::PreparedPlan {
+            id: plan.to_owned(),
+            tasks,
+            answered: self.store.last_orchestration_answered(conversation)?,
+        };
+        self.publish_plan(
+            conversation,
+            &text,
+            addressed.as_deref(),
+            &prepared,
+            &review,
+        )
+    }
+
     fn prepare_proposal(
         self: &Arc<Self>,
         conversation: &str,

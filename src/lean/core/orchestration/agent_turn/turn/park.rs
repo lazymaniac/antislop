@@ -11,9 +11,45 @@ use crate::lean::store::parked_turns::{
 };
 use std::time::{Duration, Instant};
 
-const TICK: Duration = Duration::from_millis(100);
+pub(super) const TICK: Duration = Duration::from_millis(100);
 const DISCOVERY_MIN: Duration = Duration::from_secs(1);
 const DISCOVERY_MAX: Duration = Duration::from_secs(60);
+
+pub(super) struct DiscoveryBackoff {
+    looked: Option<Instant>,
+    interval: Duration,
+    reported: bool,
+}
+
+impl DiscoveryBackoff {
+    pub(super) fn new(looked: Option<Instant>) -> Self {
+        Self {
+            looked,
+            interval: DISCOVERY_MIN,
+            reported: false,
+        }
+    }
+
+    pub(super) fn due(&self) -> bool {
+        self.looked.is_none_or(|at| at.elapsed() >= self.interval)
+    }
+
+    pub(super) fn looked(&mut self) {
+        self.looked = Some(Instant::now());
+    }
+
+    pub(super) fn missed(&mut self) {
+        self.interval = (self.interval * 2).min(DISCOVERY_MAX);
+    }
+
+    pub(super) fn first_report(&mut self) -> bool {
+        !std::mem::replace(&mut self.reported, true)
+    }
+
+    pub(super) fn reported(&self) -> bool {
+        self.reported
+    }
+}
 
 /// The next prompt to type, as the durable record names it.
 pub(super) struct Send {
@@ -95,22 +131,15 @@ impl ParkedRun<'_> {
         self.core.store.park(&request)?;
         *self.events.park_claim.borrow_mut() = Some(None);
         let registry = &self.core.native;
-        let timing = registry.park_timing();
-        let millis = |duration: Duration| duration.as_millis() as i64;
-        let due = block.reset_at_ms.map_or_else(
-            || registry.park_now_ms() + millis(timing.poll),
-            |reset| reset + millis(timing.grace),
-        );
-        let mut looked = Instant::now();
-        let mut discovery_interval = DISCOVERY_MIN;
-        let mut reported = false;
+        let due = wake_due(registry, block.reset_at_ms, registry.park_now_ms());
+        let mut backoff = DiscoveryBackoff::new(Some(Instant::now()));
         let wakeable = || {
             self.require_live()?;
-            if !identified && looked.elapsed() >= discovery_interval {
+            if !identified && backoff.due() {
                 identified = self.discover(prepared)?;
-                looked = Instant::now();
+                backoff.looked();
                 if !identified {
-                    discovery_interval = (discovery_interval * 2).min(DISCOVERY_MAX);
+                    backoff.missed();
                 }
             }
             if registry.park_now_ms() < due || self.paused()? {
@@ -119,13 +148,12 @@ impl ParkedRun<'_> {
             if !prepared.native.exited() {
                 return Ok(prepared.native.connected());
             }
-            if !identified && !reported {
+            if !identified && !backoff.reported() {
                 identified = self.discover(prepared)?;
-                looked = Instant::now();
+                backoff.looked();
             }
             let blocked = self.core.store.launch_authority(turn)? == LaunchAuthority::Blocked;
-            if blocked && !reported {
-                reported = true;
+            if blocked && backoff.first_report() {
                 self.report_lost_session(&block.raw_screen);
             }
             Ok(!blocked)
@@ -139,7 +167,7 @@ impl ParkedRun<'_> {
         self.wake(prepared)
     }
 
-    fn require_live(&self) -> Result<()> {
+    pub(super) fn require_live(&self) -> Result<()> {
         crate::require(
             !self.cancel.load(Ordering::SeqCst),
             crate::lean::mcp::CANCELLED,
@@ -147,7 +175,7 @@ impl ParkedRun<'_> {
         check_task_inputs(self.core, &self.state.role)
     }
 
-    fn paused(&self) -> Result<bool> {
+    pub(super) fn paused(&self) -> Result<bool> {
         self.core.store.paused(self.state.conversation)
     }
 
@@ -180,7 +208,7 @@ impl ParkedRun<'_> {
         Ok(true)
     }
 
-    fn report_lost_session(&self, screen: &str) {
+    pub(super) fn report_lost_session(&self, screen: &str) {
         self.core.notice(
             self.state.conversation,
             &format!(
@@ -237,6 +265,12 @@ impl ParkedRun<'_> {
     fn continuation(&self) -> Result<Continuation> {
         let role = self.state.role.as_str();
         let plan = || self.state.turn.plan_id.clone().unwrap_or_default();
+        let code_review = role
+            .strip_prefix(CODE_REVIEW)
+            .is_some_and(|task| task.starts_with(':'));
+        if code_review {
+            return Ok(Continuation::CodeReview { plan: plan() });
+        }
         if let Some((task, reviewer)) = task_role(role) {
             let round: Option<u32> = self.core.store.db().query_row(
                 "SELECT max(round) FROM turn_scopes WHERE turn_id=?1",
@@ -244,18 +278,16 @@ impl ParkedRun<'_> {
                 |row| row.get(0),
             )?;
             let (task, round) = (task.to_owned(), round.unwrap_or_default());
-            return Ok(if role.starts_with(crate::lean::CODE_REVIEW) {
-                Continuation::CodeReview { plan: plan() }
-            } else if reviewer {
+            return Ok(if reviewer {
                 Continuation::TaskReview { task, round }
             } else {
                 Continuation::TaskWorker { task, round }
             });
         }
         Ok(match role {
-            crate::lean::PLANNER => Continuation::Planning,
+            PLANNER => Continuation::Planning,
             PLAN_REVIEWER => Continuation::PlanReview { plan: plan() },
-            crate::lean::AUDITOR => Continuation::Audit { plan: plan() },
+            AUDITOR => Continuation::Audit { plan: plan() },
             role if role.starts_with("planning-") => Continuation::Consultation {
                 consultation: role.into(),
             },
@@ -286,14 +318,20 @@ impl ParkedRun<'_> {
             restart_native(self, prepared)?;
         }
         check_retained_inputs(self.core, self.state)?;
-        match claim.authority {
+        self.next_send(&claim.authority)
+    }
+
+    /// The prompt the submission record allows typing into a woken turn.
+    pub(super) fn next_send(&self, authority: &LaunchAuthority) -> Result<Send> {
+        let turn = self.state.turn.id.as_str();
+        match authority {
             LaunchAuthority::OriginalPrompt { .. } => Ok(Send::original(self.prompt)),
             // `Blocked` forbids only a launch: the live session that may
             // hold the prompt is asked to continue.
             LaunchAuthority::ResumeOnly { .. } | LaunchAuthority::Blocked => {
                 let text = prompts::PARKED_CONTINUATION.to_owned();
                 Ok(Send {
-                    attempt: store.prepare_continuation(turn, &text)?,
+                    attempt: self.core.store.prepare_continuation(turn, &text)?,
                     origin: PromptOrigin::Continuation,
                     text,
                 })
@@ -303,6 +341,17 @@ impl ParkedRun<'_> {
             )),
         }
     }
+}
+
+/// When a park may wake: its reset plus grace, or one poll after `since`
+/// where the provider gave no reset.
+pub(super) fn wake_due(registry: &native::Registry, reset_at_ms: Option<i64>, since: i64) -> i64 {
+    let timing = registry.park_timing();
+    let millis = |duration: Duration| duration.as_millis() as i64;
+    reset_at_ms.map_or_else(
+        || since + millis(timing.poll),
+        |reset| reset + millis(timing.grace),
+    )
 }
 
 #[cfg(test)]

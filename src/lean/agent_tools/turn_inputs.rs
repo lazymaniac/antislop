@@ -92,7 +92,6 @@ impl TurnInputs {
             .collect()
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by the parking task"))]
     pub(crate) fn restore(inputs: Vec<ParkedInput>) -> Self {
         let entries = inputs
             .into_iter()

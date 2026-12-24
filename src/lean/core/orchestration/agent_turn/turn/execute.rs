@@ -3,6 +3,8 @@ use crate::lean::agent_tools::turn_inputs::TurnInputs;
 
 #[path = "park.rs"]
 mod park;
+#[path = "recover.rs"]
+mod recover;
 
 struct PreparedAgent {
     signature: String,
@@ -367,17 +369,27 @@ fn record_rejected_tool(
 }
 
 fn run_cli(turn: &park::ParkedRun<'_>, prepared: &mut PreparedAgent) -> Result<agent::Outcome> {
+    turn.core
+        .store
+        .prepare_submission(&turn.state.turn.id, turn.prompt)?;
+    turn.attach(prepared)?;
+    drive(turn, prepared, park::Send::original(turn.prompt))
+}
+
+/// Types `send` into the attached session and sees the turn through to its
+/// result, parking and waking as often as the provider requires.
+fn drive(
+    turn: &park::ParkedRun<'_>,
+    prepared: &mut PreparedAgent,
+    mut send: park::Send,
+) -> Result<agent::Outcome> {
     let park::ParkedRun {
         core,
         state,
         cancel,
         events,
-        prompt,
         ..
     } = *turn;
-    core.store.prepare_submission(&state.turn.id, prompt)?;
-    turn.attach(prepared)?;
-    let mut send = park::Send::original(prompt);
     let mut attempts: u32 = 0;
     loop {
         prepared

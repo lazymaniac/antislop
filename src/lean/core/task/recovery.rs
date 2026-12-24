@@ -77,6 +77,14 @@ impl Core {
                 return Ok(response);
             }
         }
+        require(
+            matches!(req.action, RecoveryAction::CancelTask)
+                || self
+                    .store
+                    .unsettled_parks(Some(&req.conversation), None, Some(&req.task))?
+                    .is_empty(),
+            "this task's turn is parked on a provider limit; cancel the task first",
+        )?;
         let source = self.locks.source(&req.conversation);
         let _source = mail::lock_cancellable(&source, &operation.cancel)
             .ok_or_else(|| Error::Invalid("recovery cancelled".into()))?;

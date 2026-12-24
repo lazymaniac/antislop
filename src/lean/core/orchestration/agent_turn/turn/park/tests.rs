@@ -229,6 +229,9 @@ impl Running {
     }
 }
 
+#[path = "tests/recovery.rs"]
+mod recovery;
+
 fn new_conversation(core: &Core, directory: &Path) -> String {
     core.store
         .create_conversation(directory.to_str().unwrap())

@@ -71,6 +71,10 @@ impl Core {
         // and cancellation, using the same outer lock as plan completion.
         let _plans = self.activity.plans.lock().expect("plans mutex");
         publish_code_review(&self, &work, &review);
+        self.finish_recovered(
+            &work.conversation,
+            &format!("{CODE_REVIEW}:{}", work.task_id),
+        );
         if !work.cancel.load(Ordering::SeqCst) {
             self.wake(&work.conversation);
         }
