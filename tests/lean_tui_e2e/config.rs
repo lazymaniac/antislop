@@ -5,7 +5,7 @@
 //! anchored on rendered field text so a drift fails loudly.
 
 use crate::support::helpers::{
-    BACKSPACE, CTRL_O, CTRL_R, CTRL_S, DOWN, ENTER, ESC, F8, UP, settle,
+    BACKSPACE, CTRL_O, CTRL_R, CTRL_S, DOWN, ENTER, ESC, UP, leave_autofocused_composer, settle,
 };
 use crate::support::providers::{DiscoveryMode, install_discovery_provider};
 use crate::support::{Fixture, FixtureOptions, Keyboard, cases};
@@ -114,10 +114,11 @@ fn wait_for_file(fixture: &Fixture, needles: &[&str]) -> String {
 fn ui_cf_001() {
     let mut fixture = custom_fixture();
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
 
-    // Open the Config Editor (F8) and check the section list.
-    fg.key(F8);
+    // Open the Config Editor (`C`) and check the section list.
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
     fg.wait_text("> orchestrator (1)");
 
@@ -166,7 +167,7 @@ fn ui_cf_001() {
     fg.wait_for("editor hidden", |display| {
         display.find("Configuration (project)").is_none()
     });
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
     settle(&mut fg);
     assert!(
@@ -187,15 +188,16 @@ fn ui_cf_001() {
 fn ui_cf_002() {
     let mut fixture = Fixture::new(|_, _| {});
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
 
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
 
     // Adding a profile with Ctrl+N appends the entry immediately.
     fg.key(SHIFT_RIGHT);
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("> profiles (24)");
+    fg.wait_text("> profiles (6)");
     fg.key(CTRL_N_BYTE);
     fg.wait_text("new-profile-1");
     fg.key(CTRL_S);
@@ -211,18 +213,18 @@ fn ui_cf_002() {
     fg.wait_text("Saved and applied live.");
 
     // Navigate to the baseline routing.orchestration entry: from the routing
-    // section start (alphabetical), orchestration is the eighth table.
+    // section start (alphabetical), orchestration is the seventh table.
     fg.key(SHIFT_RIGHT);
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("> routing (30)");
-    for _ in 0..14 {
+    fg.wait_text("> routing (26)");
+    for _ in 0..12 {
         fg.key(DOWN);
     }
     fg.wait_text("routing.orchestration.executor");
 
     // Deleting the entry removes it from the field list...
     fg.key(CTRL_D_BYTE);
-    fg.wait_text("> routing (28)");
+    fg.wait_text("> routing (24)");
 
     // ...but saving is rejected by the baseline routing.orchestration guard,
     // and the file on disk keeps the entry.
@@ -334,9 +336,10 @@ fn ui_cf_003() {
     set_executable(&launcher);
 
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
 
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
 
     // Navigate to profiles.alpha.model (field 7) and run discovery (Ctrl+O).
@@ -452,9 +455,10 @@ fn ui_cf_004() {
     let mut fixture = custom_fixture();
     let config_path = fixture.project.join("antislop.toml");
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
 
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
 
     // Dirty an early field with an invalid boolean, then a routing field with

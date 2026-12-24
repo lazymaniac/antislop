@@ -18,6 +18,22 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 | **Execution Mode / Rigor** | **Standard Rigors** (`small-change`, `feature`, `refactoring`, `security-fix`, `code-review`, `no-quality-gates`, `research`, `document`) · **Direct Execution** (`/direct`) |
 | **Client Ownership** | **Active Controller** (exclusive write lease) · **Observer** (read-only until explicit `Take control`) |
 
+## Input Modes
+
+The TUI is always in one of two modes, shown as a badge in the bottom-right corner.
+
+| Mode | Badge | Printable keys | How to leave |
+|---|---|---|---|
+| **Navigation** | `NAV` | Run commands (`:` palette, `?` help, `i` composer, `w` Workbench, …) | `i`, or focus any text field |
+| **Text** | `TXT` | Are typed: composer, comment editor, picker query, config field, flow editor, interview own answer | `Esc`, which keeps the draft |
+| **Text (live CLI)** | `PTY` | Go to the native CLI, together with every other key | `Ctrl+]` |
+
+A conversation without history focuses the composer by itself. A prompt that arrives while the user is writing does not take letters or digits.
+
+Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workbench, `/` search here, `F` history search, `n` new session, `o` switch session, `O` projects, `p` plan, `h` plan history, `I` interview, `u` task actions, `Space` pause/continue, `R` resume, `X` cancel (confirmed), `x` reject plan, `C` configuration, `M` rigor, `y` copy, `q` quit. Surface keys are listed in Help and defined in `src/lean/tui/keymap.rs`.
+
+---
+
 ### Global Design Invariants (Must Hold Across All Tests)
 1. **Zero Draft Loss:** Network failures, daemon restarts, modal opens/closes, arriving approvals/questions, and conversation switches must never discard unsent user text (composer, comment editor, interview custom answer, config draft).
 2. **Unicode & Grapheme Integrity:** All cursor movement, deletion, wrapping, clipping, and text selection must operate on Unicode extended grapheme cluster boundaries (ZWJ emoji like `👩‍💻`, combining marks like `é`, CJK double-width characters). No split glyphs or UTF-8 corruption.
@@ -54,7 +70,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **User Actions:**
   1. Launch TUI before a session branch is created, then start work that creates a session branch.
   2. Run two parallel task agents simultaneously for 10 seconds, then leave the session idle for 10 seconds.
-  3. Switch to another session (`Ctrl+O`) and switch back, or restart the TUI and reopen the session.
+  3. Switch to another session (`o`) and switch back, or restart the TUI and reopen the session.
 - **Expected Design Results:**
   1. Left header displays `> antislop <project> <branch>` (falling back to cached project branch before session branch exists, or `—` / `-` in ASCII if unavailable).
   2. Long project and branch names clip cleanly on grapheme boundaries before colliding with the right-hand status/clock area.
@@ -136,11 +152,11 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** Real PTY execution (`antislop chat`).
 - **Preconditions:** TUI running in a real terminal with raw mode, mouse capture, bracketed paste, and keyboard enhancement enabled.
 - **User Actions:**
-  1. Press `q` when not editing and not in Plan View; verify exit.
+  1. Press `q` in navigation mode outside Plan View; verify exit.
   2. Relaunch, enter Composer editing mode, press `q` (must insert `q`, not exit), then press `Ctrl+C`.
   3. Relaunch, open Plan View, press `q` (must close Plan View, not exit the application).
 - **Expected Design Results:**
-  1. `q` exits only from top-level non-editing navigation; in Composer/Editor it types `q`; in modals/Plan View it closes that surface.
+  1. `q` exits only from top-level navigation mode (confirming first when unsent drafts exist); in Composer/Editor it types `q`; in modals/Plan View it closes that surface.
   2. `Ctrl+C` exits cleanly from non-PTY surfaces.
   3. On exit, the terminal is fully restored: raw mode disabled, alternate screen exited, mouse reporting disabled, bracketed paste disabled, keyboard enhancement popped, cursor visible.
 
@@ -151,7 +167,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Preconditions:** Active session.
 - **User Actions:**
   1. Observe keybar labels while switching between Canvas, Composer (with/without queued decision), Decision Focused, Workbench, and Live PTY.
-  2. Left-click a rendered keybar action (e.g., `space pause`, `ctrl p actions`, `F1 help`), including while focused in Live PTY.
+  2. Left-click a rendered keybar action (e.g., `space pause`, `: actions`, `? help`), including while focused in Live PTY.
 - **Expected Design Results:**
   1. Keybar displays only contextually valid shortcuts and reflects the active terminal's send chord (`ctrl enter send` vs `ctrl s send`).
   2. Clicking any rendered keybar label triggers its exact bound action; clicking a keybar label while in Live PTY cleanly exits native PTY focus first and executes the action.
@@ -186,7 +202,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   1. Navigate cards using `←`, `→`, `↑`, `↓`.
   2. Cycle stages within a multi-stage work unit using `Tab`.
   3. Fold and unfold the selected card using `z`.
-  4. Pan vertically (`PgUp`/`PgDn`, `Ctrl+U`/`Ctrl+D`, mouse wheel) and horizontally (`Shift+wheel` / horizontal scroll) until the selected card moves off-screen.
+  4. Pan vertically (`PgUp`/`PgDn`, mouse wheel) and horizontally (`Shift+wheel` / horizontal scroll) until the selected card moves off-screen.
 - **Expected Design Results:**
   1. Arrow keys move selection to the spatially nearest visible neighbor in that direction and auto-reveal the newly selected card.
   2. `Tab` cycles through stages within the current work unit without losing focus.
@@ -224,16 +240,16 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   4. Pressing `r` restores default relations (`DRM`) and clears all state/provider filters.
 
 ### `UI-CV-005`: Canvas Inspector — Wide Pane, Compact Replacement, Role Previews & Actions
-- **Component / Surface:** Canvas Inspector (`Ctrl+B`)
+- **Component / Surface:** Canvas Inspector (`b`)
 - **Priority:** P0
 - **Configurations:** `160×50` (wide side pane), `80×24` (compact replacement), `40×12`.
 - **Preconditions:** Active session with Orchestrator, Planner, Reviewer, Auditor, and Task Worker units (including one failed task and one with pending decision).
 - **User Actions:**
-  1. At `160×50`, select Orchestrator, Planner, Worker, Reviewer, and Failed Task in turn; toggle Inspector off/on with `Ctrl+B`.
+  1. At `160×50`, select Orchestrator, Planner, Worker, Reviewer, and Failed Task in turn; toggle Inspector off/on with `b`.
   2. Click inspector action links (`PTY · t`, `Changes · v`, `Recovery actions · u`).
-  3. Resize to `80×24` and press `Ctrl+B` to open compact Inspector, then press `Esc`.
+  3. Resize to `80×24` and press `b` to open compact Inspector, then press `Esc`.
 - **Expected Design Results:**
-  1. At `≥ 120` cols, Inspector renders as a right-side column separated from Canvas; at `< 90` cols, `Ctrl+B` opens it as a full-width replacement and `Esc` returns to Canvas.
+  1. At `≥ 120` cols, Inspector renders as a right-side column separated from Canvas; at `< 90` cols, `b` opens it as a full-width replacement and `Esc` returns to Canvas.
   2. Inspector displays exact role stages, critical-path downstream count, commit hash (when delivered), pending decision summary, failure reason, internal endpoints/mail counts, and role-appropriate previews (recent messages for orchestrator, latest plan for planner, latest review/audit for reviewer/auditor, goal + acceptance criteria for task).
   3. Clicking action links opens the corresponding Workbench PTY, Diff View, or Unblock/Recovery modal directly for the inspected stage.
 
@@ -245,7 +261,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **User Actions:**
   1. Scroll recent messages using `Shift+PgUp`/`Shift+PgDn`, `Shift+Home`/`Shift+End`, and mouse wheel over the message area.
   2. While scrolled partway down (not at top), receive a new orchestrator message.
-  3. Switch to another conversation (`Ctrl+O`) and switch back.
+  3. Switch to another conversation (`o`) and switch back.
 - **Expected Design Results:**
   1. Header shows accurate visible row range (`start-end/total`) and right-edge scrollbar.
   2. When a new message arrives while the user is reading scrolled content, the viewport stays anchored on the content being read (does not jump unexpectedly).
@@ -278,7 +294,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   2. Navigate to Task B (via arrows or mouse click) and press `Enter` or `l` (or click Task B).
   3. Press `l` on Task A again, then press `Esc` to cancel.
 - **Expected Design Results:**
-  1. Entering linking mode shows a prominent warning banner naming the source task and instructions (`Enter`/`l` toggle edge, `Esc` cancel).
+  1. Entering linking mode shows a prominent warning banner naming the source task and instructions (`Enter`/`l` toggle edge, `Esc` cancel); removing an existing edge asks for `y` confirmation first.
   2. Confirming on Task B toggles the dependency edge between A and B and updates the DAG layout.
   3. Pressing `Esc` cancels linking mode cleanly without modifying any edges.
 
@@ -305,13 +321,13 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Preconditions:** Tasks in various states: (a) running dedicated Options stage, (b) running Reviewer stage, (c) completed task, (d) explicitly selected Inspector stage.
 - **User Actions:**
   1. Press `Enter` on each task card from Canvas.
-  2. Press `Ctrl+T` (or `Ctrl+I`) to open the Session Workbench.
+  2. Press `w` to open the Session Workbench.
 - **Expected Design Results:**
   1. Pressing `Enter` on an active task opens its **currently active stage** (including dedicated Options or Reviewer).
   2. Pressing `Enter` on a completed task defaults to its **worker** stage.
   3. Pressing `Enter` when a specific stage was explicitly selected in the Inspector preserves that exact stage's role.
   4. New Workbench targets always open on `1 Summary`; `2 PTY` is always the second tab; `3 Diff` appears only when the target delivers file changes; `Conversation` follows.
-  5. `Ctrl+T` opens the Session Workbench (`conversation` target) with session history and completion actions.
+  5. `w` opens the Session Workbench (`conversation` target) with session history and completion actions.
 
 ### `UI-WB-002`: Workbench Task Sidebar — Wide, Narrow Overlay, Stepping & Role Cycling
 - **Component / Surface:** Workbench Task Sidebar
@@ -319,14 +335,14 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50` (wide), `100×30` (medium), `80×24` (narrow `< 90`).
 - **Preconditions:** Session with multiple work units (each having worker + reviewer stages).
 - **User Actions:**
-  1. At `160×50`, use `Shift+↑`/`Shift+↓` and mouse wheel over the sidebar to step across agents; use `Ctrl+W` to cycle stages within the current work unit (Worker ↔ Reviewer); click a stage in the sidebar.
-  2. Toggle sidebar visibility with `Ctrl+B`.
-  3. At `80×24`, press `Ctrl+B` to open sidebar overlay, select a stage (via `Enter` or click), and verify it auto-collapses; open again and press `Esc` to dismiss.
+  1. At `160×50`, use `Shift+↑`/`Shift+↓` and mouse wheel over the sidebar to step across agents; use `W` to cycle stages within the current work unit (Worker ↔ Reviewer); click a stage in the sidebar.
+  2. Toggle sidebar visibility with `b`.
+  3. At `80×24`, press `b` to open sidebar overlay, select a stage (via `Enter` or click), and verify it auto-collapses; open again and press `Esc` to dismiss.
 - **Expected Design Results:**
   1. Sidebar groups stages under their work units, marks the active stage (`→`), shows status glyphs, role labels, and `live PTY` indicator when attached.
-  2. At `≥ 120` cols, sidebar sits alongside content (30 cols + gap); at `< 90` cols, `Ctrl+B` displays it full-width and selecting a stage or pressing `Esc` returns cleanly to content.
+  2. At `≥ 120` cols, sidebar sits alongside content (30 cols + gap); at `< 90` cols, `b` displays it full-width and selecting a stage or pressing `Esc` returns cleanly to content.
   3. `Shift+↑`/`Shift+↓` works even while live PTY is focused, stepping cleanly between agents.
-  4. `Ctrl+W` cycles roles within the same work unit without jumping to unrelated tasks.
+  4. `W` cycles roles within the same work unit without jumping to unrelated tasks.
 
 ### `UI-WB-003`: Workbench Summary Tab — Worker vs. Reviewer & Dashboard Card Folding
 - **Component / Surface:** Workbench `1 Summary` Tab
@@ -336,7 +352,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **User Actions:**
   1. Inspect Worker `Summary` tab; verify goal, criteria/dependencies, open comments, and provider/metrics chips.
   2. Switch to Reviewer `Summary` tab before review starts, during live checks, and after final verdict arrives.
-  3. Navigate dashboard cards (`↑`/`↓`), cycle card fold states (`Enter`/`Space`: Preview → Full → Folded → Preview), and toggle expand-all (`e`).
+  3. Navigate dashboard cards (`↑`/`↓`), cycle card fold states (`Enter`: Preview → Full → Folded → Preview), and toggle expand-all (`e`).
 - **Expected Design Results:**
   1. Reviewer `Summary` combines checks and review results in one place: all obligations are visible before review starts, live checks update in real time during review, and the final verdict and findings appear above the completed checklist (ordered by severity: critical/high → medium → note; checks ordered: issue → blocked → checking → pending → settled).
   2. Header/tab strip displays provider/model/effort, checks gauge, and busy time cleanly.
@@ -349,15 +365,15 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Preconditions:** Worker or Reviewer running an interactive CLI process in Workbench.
 - **User Actions:**
   1. Press `t` from Workbench Summary.
-  2. Type normal characters, `Esc`, `Ctrl+C`, `F5`, `F6`, `Ctrl+P`, `Ctrl+X`, `t`, `i`, and paste text while PTY is focused.
+  2. Type normal characters, `Esc`, `Ctrl+C`, `Ctrl+R`, `Ctrl+T`, `:`, `?`, `X`, `t`, `i`, and paste text while PTY is focused.
   3. Press `Ctrl+]` to release native input.
-  4. Press `p` to pin the terminal owner, then switch to another task's `Summary` tab.
+  4. Press `P` to pin the terminal owner, then switch to another task's `Summary` tab.
   5. Press `z` to zoom/unzoom the active pane.
 - **Expected Design Results:**
   1. `t` switches to `2 PTY` and activates native input; hardware cursor renders inside the PTY bounds.
-  2. While native input is active, **every key (including `Esc`, `Ctrl+C`, `F5`, `F6`, `Ctrl+P`, `Ctrl+X`) and paste** is forwarded exclusively to the underlying CLI — never intercepted by TUI shortcuts.
+  2. While native input is active, **every key (including `Esc`, `Ctrl+C`, `Ctrl+R`, `Ctrl+T`, `:`, `?`, `X`) and paste** is forwarded exclusively to the underlying CLI — never intercepted by TUI shortcuts.
   3. **Only `Ctrl+]`** (plus clicking a chrome keybar/tab or `Shift+↑/↓` agent step) releases native input.
-  4. Pinning (`p`) keeps the pinned agent's terminal attached while browsing other tasks' summaries, and sidebar footer reflects the pinned owner.
+  4. Pinning (`P`) keeps the pinned agent's terminal attached while browsing other tasks' summaries, and sidebar footer reflects the pinned owner.
   5. Zooming (`z`) expands the active pane to full work area and remembers the previous split ratio on unzoom.
   6. Clicking another Workbench tab exits native input cleanly.
 
@@ -381,10 +397,10 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`, `40×12`.
 - **Preconditions:** Target with prompts, messages, scoped comments, outcome report, and multiple attached result documents.
 - **User Actions:**
-  1. Open `Conversation` tab; scroll with `↑`/`↓`, `Ctrl+U`/`Ctrl+D`, `PgUp`/`PgDn`, `gg` (top), `G`/`End` (bottom).
+  1. Open `Conversation` tab; scroll with `↑`/`↓`, `PgUp`/`PgDn`, `gg` (top), `G`/`End` (bottom).
   2. Press `/` and type a search query (including Unicode characters); press `Backspace` and `Enter`; press `/` then `Esc` to clear.
-  3. Select a comment and test resolve (`r`), reopen (`o`), and delete (`x`).
-  4. Cycle attached result documents with `Alt+←` / `Alt+→` (or `,`/`.`).
+  3. Select a comment and test resolve (`r`), reopen (`r` again), and delete (`d`, then `y`).
+  4. Cycle attached result documents with `Alt+←` / `Alt+→` (`,`/`.` change rounds instead).
 - **Expected Design Results:**
   1. Entries render chronologically as clear, width-responsive cards (timestamps adapt from full datetime → `HH:MM:SS` → `HH:MM`).
   2. Live search filters records case-insensitively with grapheme-safe backspace; non-matching query displays a clear `"No messages match the search"` state instead of a blank screen.
@@ -398,13 +414,13 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Preconditions:** Task with 3 rounds (Rounds 1 and 2 completed/rejected; Round 3 live).
 - **User Actions:**
   1. Press `,` to step back to Round 2, then Round 1.
-  2. Attempt to open composer (`Ctrl+K` / `a`) to send a message while viewing Round 1.
-  3. View `2 PTY` on Round 1, then press `o` to explicitly resume the historical round PTY (if retained).
+  2. Attempt to open composer (`i`) to send a message while viewing Round 1.
+  3. View `2 PTY` on Round 1, then press `L` to explicitly resume the historical round PTY (if retained).
   4. Press `.` until returning to the live round (Round 3).
 - **Expected Design Results:**
   1. Header clearly indicates the historical round (`Round 1 · history · return to current to send`); Round 0 is never shown once Round ≥ 1 exists.
   2. Sending messages is blocked on historical rounds with a clear notice (`Select the live round to send a message.`), never silently routed to the live agent.
-  3. Viewing `2 PTY` on a historical round never silently attaches the live round's PTY; it shows read-only status until explicitly resumed (`o`) or displays that no retained snapshot is available.
+  3. Viewing `2 PTY` on a historical round never silently attaches the live round's PTY; it shows read-only status until explicitly resumed (`L`) or displays that no retained snapshot is available.
   4. Returning to the live round restores full live PTY and messaging capability.
 
 ### `UI-WB-008`: Native PTY Failure & Input Recovery
@@ -417,7 +433,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Expected Design Results:**
   1. Native input mode exits automatically and surfaces the raw terminal error visibly.
   2. The typed/pasted text that failed to deliver is **recovered into the agent's composer draft** (and composer opens) so the user's input is not lost.
-  3. Pressing `r` allows manual retry of PTY attachment without automatic kill loops.
+  3. Pressing `T` allows manual retry of PTY attachment without automatic kill loops.
 
 ### `UI-WB-009`: Per-Target Tab, Scroll & Search Query Memory
 - **Component / Surface:** Workbench Navigation State
@@ -427,7 +443,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **User Actions:**
   1. On Session 1 / Task A, open `Conversation`, search `"error"`, and scroll down 20 lines.
   2. Switch to Task B, open `Diff`, scroll down 15 lines.
-  3. Switch to Session 2 (`Ctrl+O`), inspect a task, then switch back to Session 1.
+  3. Switch to Session 2 (`o`), inspect a task, then switch back to Session 1.
   4. Navigate back to Task A and Task B.
 - **Expected Design Results:**
   1. Returning to Session 1 restores the exact active target, tab, scroll offset, and search query for Task A and Task B independently.
@@ -443,10 +459,10 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50` (wide `≥ 90`), `80×24` (compact `< 90`), `40×12`, `12×5`.
 - **Preconditions:** Task that modified 5+ files (additions, deletions, renames).
 - **User Actions:**
-  1. Open Diff View at `160×50`; navigate files via `Tab` (focus file list) + `↑`/`↓`, via `]`/`n` and `[`/`p` from anywhere, and via mouse click/wheel on the file list.
+  1. Open Diff View at `160×50`; navigate files via `Tab` (focus file list) + `↑`/`↓`, via `]` and `[` from anywhere, and via mouse click/wheel on the file list.
   2. Press `f` to hide/show the file list.
   3. Resize to `80×24`; click the compact file-picker header button (or press `Tab`) to switch files.
-  4. Press `Esc` or `q` to close Diff View.
+  4. Press `Esc` to close Diff View.
 - **Expected Design Results:**
   1. At `≥ 90` cols, file list and diff lines render side-by-side; `f` toggles file list visibility cleanly and moves focus to diff lines when hidden.
   2. At `< 90` cols, full width is given to diff lines with a clickable file-picker header when multiple files exist; focusing files switches to full-width file list.
@@ -459,7 +475,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Preconditions:** (a) Loading diff, (b) Daemon error fetching diff, (c) Task with 0 file changes, (d) Diff containing long lines (>160 cols) with ZWJ emoji, combining marks, and CJK characters.
 - **User Actions:**
   1. Observe loading state, error state, empty state, and loaded long-line diff.
-  2. Scroll with `↑`/`↓`, `Ctrl+U`/`Ctrl+D`, `PgUp`/`PgDn`, `Home`/`End`.
+  2. Scroll with `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`.
 - **Expected Design Results:**
   1. Loading state displays `"Loading task diff from daemon…"` without freezing UI controls.
   2. Fetch error displays the raw daemon error clearly and allows retry (`r`).
@@ -475,11 +491,11 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   1. Move cursor to an added line and press `c`; type a comment and press `Esc` (save draft), reopen `c` and verify draft restored, then submit (`Enter`).
   2. Move cursor to a deleted line and press `c`; submit comment.
   3. Focus the file list (`Tab`), select a file, and press `c`; submit file-level comment.
-  4. Press `R` to trigger a code review, and `r` to refresh diff.
+  4. Press `V` to trigger a code review, and `r` to refresh diff.
 - **Expected Design Results:**
   1. Comments anchor accurately to new line (`path:new_line`), old line (`path:old_line`), or file (`path`) depending on selection.
   2. Dismissing the comment editor with `Esc` preserves the draft keyed to that exact diff anchor; reopening restores it.
-  3. `R` dispatches a code review request and surfaces confirmation or raw error.
+  3. `V` dispatches a code review request and surfaces confirmation or raw error.
 
 ### `UI-DF-004`: Historical Round Diff Guardrails
 - **Component / Surface:** Diff View on Historical Rounds
@@ -487,7 +503,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Task viewing a non-live historical round in Diff View.
 - **User Actions:**
-  1. Press `c` (comment), `r` (refresh), and `R` (trigger code review).
+  1. Press `c` (comment), `r` (refresh), and `V` (trigger code review).
 - **Expected Design Results:**
   1. All three mutating/live actions are blocked with a clear explanatory notice indicating the user is on a historical round; no comment or review request is sent to the daemon.
 
@@ -501,11 +517,11 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`, `40×12`, `12×5`; `NO_COLOR=1`, `ANTISLOP_ASCII=1`.
 - **Preconditions:** Active session on Canvas or Workbench.
 - **User Actions:**
-  1. Press `Ctrl+K` to focus the Direction Dock inline editor.
+  1. Press `i` to focus the Direction Dock inline editor.
   2. Type multi-line text containing ZWJ emoji (`👩‍💻`), combining diacritics (`e\u{301}`), and CJK wide characters (`日本語`), using `Alt+Enter` / `Ctrl+J` for newlines.
   3. Move cursor with `←`/`→`, `Alt+←`/`Alt+→` (word), `Home`/`End`, `Ctrl+A`/`Ctrl+E`, `↑`/`↓` (visual lines across wrapped rows).
   4. Test `Backspace`, `Delete`, `Ctrl+W`/`Alt+Backspace` (word back), `Ctrl+U` (to line start), `Ctrl+K` (to line end).
-  5. Press `Esc` to leave the composer, then `Ctrl+K` to return.
+  5. Press `Esc` to leave the composer, then `i` to return.
 - **Expected Design Results:**
   1. Direction editor occupies the bottom dock inline (not a centered popup) with its keybar directly below; the input box expands smoothly (up to max lines) and shows clickable `Send` / `Cancel` buttons at `≥ 45` cols.
   2. Every cursor step and deletion operates strictly on extended grapheme cluster boundaries — `Backspace` on `👩‍💻` or `é` deletes the entire glyph cleanly without leaving broken codepoints or corrupting UTF-8.
@@ -518,7 +534,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`; running worker(s) attached to live PTYs.
 - **Preconditions:** Active session with 2 running workers (`task-1`, `task-2`).
 - **User Actions:**
-  1. Focus composer (`Ctrl+K`), press `Ctrl+R` to open the Recipient Picker; select `all`, verify header shows `To: all`, and send a queued broadcast message.
+  1. Focus composer (`i`), press `Ctrl+R` to open the Recipient Picker; select `all`, verify header shows `To: all`, and send a queued broadcast message.
   2. Open Recipient Picker (`Ctrl+R`), select `worker:task-1`, press `Ctrl+T` to cycle delivery mode `Queue → Steer → Interrupt`, and send a message in `Steer` mode, then in `Interrupt` mode.
   3. Attempt to send an image attachment while delivery mode is `Steer` or `Interrupt`.
 - **Expected Design Results:**
@@ -527,12 +543,12 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   3. Sending images in `Steer` or `Interrupt` mode is blocked with an explanatory notice (`Images require Queue mode`), preserving both the draft text and image attachments.
 
 ### `UI-ED-003`: Command Palette & Rigor / Direct Execution Selection
-- **Component / Surface:** Command Palette (`Ctrl+P`) & Rigor Picker (`Ctrl+M`)
+- **Component / Surface:** Command Palette (`:`) & Rigor Picker (`M`)
 - **Priority:** P0
 - **Configurations:** All 8 rigors (`small-change`, `feature`, `refactoring`, `security-fix`, `code-review`, `no-quality-gates`, `research`, `document`) + `/direct`.
 - **Preconditions:** Active session.
 - **User Actions:**
-  1. Press `Ctrl+P` to open the command palette; filter with substring, select the workflow rigor entry (or press `Ctrl+M`), observe orchestrator recommendation banner (when present), and select each rigor level.
+  1. Press `:` to open the command palette; filter with substring, select the workflow rigor entry (or press `M`), observe orchestrator recommendation banner (when present), and select each rigor level.
   2. Type `/direct` and submit a request.
   3. Type `/nonexistent-command` and press `Enter`.
 - **Expected Design Results:**
@@ -580,14 +596,14 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Preconditions:** Two conversations (Session A, Session B).
 - **User Actions:**
   1. In Session A, send `"hello world"`; simulate a dropped network/socket reply after the daemon receives it; retry sending.
-  2. Send a second message in Session A while delaying the daemon's ACK; immediately switch to Session B (`Ctrl+O`), type an unsent draft in Session B, switch back to Session A, type a new unsent draft, and then release the delayed ACK.
+  2. Send a second message in Session A while delaying the daemon's ACK; immediately switch to Session B (`o`), type an unsent draft in Session B, switch back to Session A, type a new unsent draft, and then release the delayed ACK.
   3. Attempt to submit while a send is already in flight.
 - **Expected Design Results:**
   1. On dropped ACK, the raw error is surfaced and the draft is preserved; retrying reuses the same idempotent operation ID so `"hello world"` is **never duplicated** in the transcript.
   2. Duplicate submission while in flight is rejected cleanly (`Sending in progress; draft preserved.`).
   3. When the delayed ACK arrives after session switching, Session B's draft and Session A's new unsent draft are **both completely preserved** (never wiped by the late reply).
 
-### `UI-ED-007`: Viewport Text Selection & Clipboard Copy (`Ctrl+Y`)
+### `UI-ED-007`: Viewport Text Selection & Clipboard Copy (`y` / `Ctrl+Y`)
 - **Component / Surface:** Viewport Text Selection & Clipboard
 - **Priority:** P1
 - **Configurations:** `160×50`, `80×24`; Transcript / Conversation containing Unicode/ZWJ text; OSC-52 and OS clipboard fallback.
@@ -595,15 +611,15 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **User Actions:**
   1. Left-click and drag across multiple lines of text (including Unicode/ZWJ glyphs).
   2. Scroll the transcript while the selection is active.
-  3. Press `Ctrl+Y` to copy the selected text.
+  3. Press `y` in navigation mode (`Ctrl+Y` while writing) to copy the selected text.
   4. Double-click a word to select it cleanly.
-  5. Open a modal (e.g., Help `F1`) while a selection exists.
+  5. Open a modal (e.g., Help `?`) while a selection exists.
 - **Expected Design Results:**
   1. Drag selection highlights exact grapheme clusters (`REVERSED`), trims trailing row whitespace, and stays bounded strictly to viewport memory (`O(viewport_area)`).
   2. Scrolling with unchanged context keeps the selection pinned to the same document lines so the highlight and copyable text remain accurate.
-  3. `Ctrl+Y` copies sanitized text (enforcing the 64 KiB clipboard limit with a clear error if exceeded) via OSC 52 (or fallback) and reports status cleanly.
+  3. Copying takes sanitized text (enforcing the 64 KiB clipboard limit with a clear error if exceeded) via OSC 52 (or fallback) and reports status cleanly.
   4. Double-clicking within the double-click interval selects the exact word boundary.
-  5. Opening a modal blocks `Ctrl+Y` and prevents background selection from interfering with the modal.
+  5. Opening a modal blocks `y` and `Ctrl+Y` and prevents background selection from interfering with the modal.
 
 ---
 
@@ -619,7 +635,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   2. With the non-empty draft active, press `↑`, `↓`, `1`, `2`.
   3. Click once on a non-highlighted option in Decision 1; then click the now-highlighted option a second time.
   4. Simulate a daemon rejection/error on submitting Decision 1; then retry and succeed.
-  5. Switch to another conversation (`Ctrl+O`) and switch back while Decision 2 is at head.
+  5. Switch to another conversation (`o`) and switch back while Decision 2 is at head.
 - **Expected Design Results:**
   1. Decisions enter a single FIFO queue; only the head is rendered with position `1 of 2` and the confirmable option clearly marked; the dock expands upward without overlapping Canvas/Workbench chrome.
   2. With a non-empty draft, `↑`/`↓`/`1`/`2` operate on the composer draft and never accidentally answer the decision; keybar displays the active terminal's send chord (`ctrl enter send` vs `ctrl s send`).
@@ -634,7 +650,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24` (`identity.width ≥ 60` vs `< 60`).
 - **Preconditions:** Active session with a CLI approval dialog held by the orchestrator (in `Autonomous` mode) AND one user-facing question in the queue.
 - **User Actions:**
-  1. Open Command Palette (`Ctrl+P`) and switch between `Approvals Autonomous`, `Approvals Automatic` and `Approvals Supervised`.
+  1. Open Command Palette (`:`) and switch between `Approvals Autonomous`, `Approvals Automatic` and `Approvals Supervised`.
   2. Observe the top-right header waiting badge (`N decisions waiting`) alongside the dock's queue head (`1 of M`).
 - **Expected Design Results:**
   1. Switching approval mode updates the conversation's policy cleanly without restarting running agents.
@@ -648,14 +664,14 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Preconditions:** Orchestrator presents a scope confirmation with a long summary and multiple choices plus `"Other / own answer…"`.
 - **User Actions:**
   1. Before focusing the form (unfocused preview), scroll the scope summary using the mouse wheel.
-  2. Click the scope area (or press `F3`) to focus the answer controls; navigate options with `↑`/`↓`/`Tab`/`BackTab` and number keys `1`–`N`; scroll long scope text with `PgUp`/`PgDn`.
-  3. Select `"Other / own answer…"` (or start typing directly); attempt submitting empty text (`Enter`); then type a multi-line custom answer (`Alt+Enter` / `Ctrl+J`), press `Esc` to dismiss, verify direction draft is restored, reopen via `F3`, and submit.
-  4. While interview form is focused, press `Ctrl+O` and `Ctrl+P`.
+  2. Click the scope area (or press `I`) to focus the answer controls; navigate options with `↑`/`↓`/`Tab`/`BackTab` and number keys `1`–`N`; scroll long scope text with `PgUp`/`PgDn`.
+  3. Move to the `"Other / own answer…"` row (letters typed on an option row do not start an answer); attempt submitting empty text (`Enter`); then type a multi-line custom answer (`Alt+Enter` / `Ctrl+J`), press `Esc` to dismiss, verify direction draft is restored, reopen via `I`, and submit.
+  4. While interview form is focused, highlight an option and press `o` and `:`; then type both on the `"Other / own answer…"` row.
 - **Expected Design Results:**
   1. Unfocused scope preview renders the actual scope summary and scrolls via mouse wheel without moving the Canvas or stealing keyboard focus.
   2. Pressing `1`–`N` highlights the option without auto-submitting; submitting an empty custom answer displays `"Enter your answer first."` and stays open.
-  3. Custom answer maintains its own draft separate from the Direction Dock draft; pressing `Esc` hides the form and restores the Direction Dock draft; reopening via `F3` restores the custom answer draft.
-  4. `Ctrl+O` (Conversations) and `Ctrl+P` (Command Palette) remain accessible as passthrough shortcuts even while the interview form is focused.
+  3. Custom answer maintains its own draft separate from the Direction Dock draft; pressing `Esc` hides the form and restores the Direction Dock draft; reopening via `I` restores the custom answer draft.
+  4. `o` (Conversations) and `:` (Command Palette) pass through from an option row; on the own-answer row they are typed into the answer.
 
 ### `UI-DQ-004`: Session Completion Actions, Delivery Uncertainty & Two-Step Retry Arming
 - **Component / Surface:** Session Completion Queue Head & Workbench Session Summary
@@ -679,7 +695,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** A decision is waiting in the queue (`1 of N`).
 - **User Actions:**
-  1. Open Plan View (`Ctrl+L`), Comment Editor (`c`), and Flow Editor (`e`) in turn.
+  1. Open Plan View (`p`), Comment Editor (`c`), and Flow Editor (`e`) in turn.
   2. Press `Enter` inside each of those editors/views.
 - **Expected Design Results:**
   1. While Plan View, Comment Editor, or Flow Editor is open, each keeps its own `Enter` and keybindings (never stolen by the decision queue).
@@ -690,20 +706,20 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 ## 7. Plan View, Plan Comments, Revisions, Rejection & Plan History
 
 ### `UI-PL-001`: Plan View Dual-Pane Layout, Responsive Stacking & Bottom Action Bar
-- **Component / Surface:** Plan View (`Ctrl+L` / `p`)
+- **Component / Surface:** Plan View (`p`)
 - **Priority:** P0
 - **Configurations:** `160×50` (side-by-side), `80×24` (stacked vertically), `40×12` (focused pane only when height < 10), `12×5`; plan with tasks vs. plan with empty tasks.
 - **Preconditions:** A proposed plan with a prose document and a 6-task DAG.
 - **User Actions:**
-  1. Open Plan View (`Ctrl+L`); scroll Description pane (`↑`/`↓`/`j`/`k`, `Ctrl+U`/`Ctrl+D`, `PgUp`/`PgDn`, `Home`/`g`, `End`/`G`).
-  2. Press `v` (or click Tasks pane) to focus Tasks graph; navigate tasks (`↑`/`↓`), jump dependencies/dependents (`←`/`→`), pan graph (`Shift+Arrows`), scroll task detail drawer (`Ctrl+U`/`Ctrl+D`).
+  1. Open Plan View (`p`); scroll Description pane (`↑`/`↓`/`j`/`k`, `PgUp`/`PgDn`, `Home`/`gg`, `End`/`G`).
+  2. Press `b` (or click Tasks pane) to focus Tasks graph; navigate tasks (`↑`/`↓`), jump dependencies/dependents (`←`/`→`), pan graph (`Shift+Arrows`), scroll task detail drawer (`Shift+PgUp`/`Shift+PgDn`).
   3. Cycle bottom action buttons (`Tab`/`←`/`→` or `1`–`5`: Accept, Reject, Comment Whole Plan, Review, Regime); click the header regime badge.
   4. Resize across `100` cols and `15`/`10` rows.
 - **Expected Design Results:**
   1. Side-by-side layout renders at `width ≥ 100` (or `width ≥ 60 && height < 30`), stacks vertically otherwise, and displays only the focused pane when stacked height `< 10`.
   2. Bottom buttons degrade labels cleanly (full label → short label → hotkey) without wrapping or overlapping.
   3. Empty-task plans hide the Tasks pane and render full-width Description cleanly.
-  4. Clicking header regime badge or pressing `t`/`5` opens the Rigor/Regime picker.
+  4. Clicking header regime badge or pressing `M`/`5` opens the Rigor/Regime picker.
 
 ### `UI-PL-002`: Plan Line & Whole-Plan Commenting & Draft Acceptance Guard
 - **Component / Surface:** Plan View Commenting Workflow
@@ -711,46 +727,46 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Proposed plan open in Plan View.
 - **User Actions:**
-  1. Move cursor to a plan line and press `c`; verify line text is quoted (truncated cleanly on grapheme boundaries if > 200 graphemes); type comment and press `Esc` to save draft; switch sessions (`Ctrl+O`) and return.
+  1. Move cursor to a plan line and press `c`; verify line text is quoted (truncated cleanly on grapheme boundaries if > 200 graphemes); type comment and press `Esc` to save draft; switch sessions (`o`) and return.
   2. Attempt to press `a` (Accept Plan) while an open/draft plan comment exists.
-  3. Press `C` to add a whole-plan comment; submit comments; test toggling open/resolved (`r`), reopening (`o`), and deleting a comment (`Delete`/`D`).
+  3. Press `W` to add a whole-plan comment; submit comments; test toggling open/resolved (`r`), reopening (`r` again), and deleting a comment (`d` or `Delete`, then `y`).
 - **Expected Design Results:**
-  1. Plan comment drafts persist across `Esc` and across conversation switches (`Ctrl+O`).
+  1. Plan comment drafts persist across `Esc` and across conversation switches (`o`).
   2. Accepting the plan (`a`) is **blocked** while open/draft plan comments exist (preventing accidental approval of a plan the user is critiquing), with clear banner feedback showing open/draft counts.
   3. Resolving/deleting all open comments re-enables `Accept`.
 
 ### `UI-PL-003`: Submitting Plan Review for Revision & Accepting Revised Plan
-- **Component / Surface:** Plan Revision Cycle (`R` → `a`)
+- **Component / Surface:** Plan Revision Cycle (`V` → `a`)
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Proposed plan with at least 1 submitted draft comment.
 - **User Actions:**
-  1. Press `R` (or click `Review`) to submit the review and trigger plan revision.
+  1. Press `V` (or click `Review`) to submit the review and trigger plan revision.
   2. Wait for the revised plan to arrive; inspect updated tasks/prose; press `a` (or click `Accept`).
 - **Expected Design Results:**
-  1. `R` submits all draft comments, triggers a revision producing a new plan revision, and updates the banner status.
+  1. `V` submits all draft comments, triggers a revision producing a new plan revision, and updates the banner status.
   2. Once the revised plan arrives with no open comments, `a` accepts it and transitions cleanly into task execution.
 
 ### `UI-PL-004`: Plan Rejection With Optional Reason & Re-Planning
-- **Component / Surface:** Plan Rejection (`x` / `F7`)
+- **Component / Surface:** Plan Rejection (`x`)
 - **Priority:** P1
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Proposed plan awaiting user decision.
 - **User Actions:**
-  1. Press `x` in Plan View (or `F7` globally) to open the rejection reason editor.
+  1. Press `x` in Plan View (or `x` from the Canvas) to open the rejection reason editor.
   2. Type a rejection reason, press `Esc` to verify cancellation does NOT reject the plan, then reopen `x` and submit (`Enter`).
 - **Expected Design Results:**
   1. Cancelling the rejection editor leaves the proposed plan untouched.
   2. Submitting sends the rejection with the user's reason, transitions out of the rejected proposal, and triggers re-planning (or surfaces raw error on failure).
 
 ### `UI-PL-005`: Plan History Browser — Read-Only Paging, Inspection & Error Handling
-- **Component / Surface:** Plan History Browser (`F4` / `h`)
+- **Component / Surface:** Plan History Browser (`h`)
 - **Priority:** P1
 - **Configurations:** `160×50`, `80×24`, `40×12`, `12×5`; empty history, multi-plan history, and daemon fetch error.
 - **Preconditions:** Conversation with 3 historical plans (plus an unsent draft in the live composer).
 - **User Actions:**
-  1. Open Plan History (`F4` or `h`); page older (`[`) and newer (`]`) across all retained plans.
-  2. Press `v` to focus reconstructed task graph; select different tasks (`↑`/`↓`/`←`/`→`) and pan (`Shift+Arrows`).
+  1. Open Plan History (`h`); page older (`[`) and newer (`]`) across all retained plans.
+  2. Press `b` to focus reconstructed task graph; select different tasks (`↑`/`↓`/`←`/`→`) and pan (`Shift+Arrows`).
   3. Attempt editing/commenting keys (`c`, `a`, `x`, `e`, `D`) while inside Plan History.
   4. Test with 0 historical plans and with a simulated daemon fetch error.
   5. Close (`Esc` or `q`).
@@ -770,7 +786,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`, `40×12`.
 - **Preconditions:** Active plan with an editable (non-approved) task.
 - **User Actions:**
-  1. Select task on Canvas and press `e` (or open the Command Palette with `Ctrl+P` and pick the `edit selected task` entry).
+  1. Select task on Canvas and press `e` (or open the Command Palette with `:` and pick the `edit selected task` entry).
   2. Navigate all 9 fields (`Tab`/`↓`, `BackTab`/`↑`): Title, Goal, Kind (`←`/`→`/`Space` across all work kinds), Delivery (`None` / `Code` / `Artifact`), Dependencies, Output paths, Acceptance Criteria, Status (`Active` / `Paused-deferred`), Save mode (`Immediate` / `AI plan review`).
   3. Save with `Enter` / `Ctrl+S` in `Immediate` mode; repeat in `AI plan review` mode.
   4. Reopen and cancel with `Esc`.
@@ -779,15 +795,15 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   2. `AI plan review` mode routes the revision through plan review.
   3. Pressing `Esc` closes the editor cleanly without mutating the plan.
 
-### `UI-FL-002`: Add Dependent (`a`), Split (`S`), Hold & Retire (`D`)
+### `UI-FL-002`: Add Dependent (`A`), Split (`S`), Hold & Retire (`D`)
 - **Component / Surface:** Direct DAG Flow Editor & Quick Flow Actions
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Active plan with at least 2 tasks (Task A → Task B, neither approved).
 - **User Actions:**
-  1. Select Task A and press `a` (Add Dependent); verify auto-suggested unique Task ID and inherited criteria; fill Title and submit.
+  1. Select Task A and press `A` (Add Dependent); verify auto-suggested unique Task ID and inherited criteria; fill Title and submit.
   2. Select Task B and press `S` (Split); enter Step A and Step B titles/goals and submit.
-  3. Trigger `HoldTask` via the Command Palette (`Ctrl+P`, `hold`) on a task; verify `⏸ HELD` badge appears; toggle again to resume.
+  3. Trigger `HoldTask` via the Command Palette (`:`, `hold`) on a task; verify `⏸ HELD` badge appears; toggle again to resume.
   4. Select a middle task and press `D` (Retire); confirm retirement.
 - **Expected Design Results:**
   1. Add Dependent creates a new task depending on Task A and updates DAG edges.
@@ -814,7 +830,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 ## 9. Task Recovery, Unblock Actions & Integration Consent
 
 ### `UI-RC-001`: Task Actions / Unblock Modal — Context-Sensitive Choices
-- **Component / Surface:** Task Actions / Unblock Modal (`F5` / `u` / Command Palette `unblock`)
+- **Component / Surface:** Task Actions / Unblock Modal (`u` / Command Palette `unblock`)
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`, `40×12`.
 - **Preconditions:** Session containing targets in different roles and states:
@@ -824,7 +840,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   4. Stopped report-only task (`failed`)
   5. Stopped code-delivery task (`needs_user` / `failed`)
 - **User Actions:**
-  1. Open Unblock modal (`F5` or `u`) on each target.
+  1. Open Unblock modal (`u`) on each target.
   2. Navigate with `↑`/`↓`/`j`/`k`/`Tab`; test mouse click on a choice row and `Esc`/`q` to dismiss.
 - **Expected Design Results:**
   1. Orchestrator offers `RestartAgent` (no text prompt); Auditor offers `RestartAgent` (retry final audit keeping approved tasks); Active task offers `RestartAgent` (with optional context prompt).
@@ -889,27 +905,27 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 
 ## 10. Command Palette, Pickers, Multi-Session, Multi-Project & Observer Control
 
-### `UI-PK-001`: Command Palette (`Ctrl+P`) — Core vs. Extended Actions & Substring Filtering
-- **Component / Surface:** Command Palette (`Ctrl+P`)
+### `UI-PK-001`: Command Palette (`:`) — Core vs. Extended Actions & Substring Filtering
+- **Component / Surface:** Command Palette (`:`)
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`, `40×12`, `12×5`.
-- **Preconditions:** Active session (test opening from Canvas, Workbench, Interview, Decision Queue, and Config Editor).
+- **Preconditions:** Active session (test opening from Canvas, Workbench, an Interview option row, and Decision Queue; in text fields such as the Config Editor `:` is typed instead).
 - **User Actions:**
-  1. Press `Ctrl+P` with empty query; observe the concise core actions list.
+  1. Press `:` with empty query; observe the concise core actions list.
   2. Type a multi-word substring query (e.g., `"rigor feat"`, `"pause"`, `"split"`); use `Backspace` (grapheme-safe), `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`.
-  3. Press `F1` while Palette is open (opens Picker help over Palette), then `Esc` to close Help (returning to Palette), then `Enter` to execute an action or `Esc` to close Palette.
+  3. With the Palette open, type `?` (it is part of the query, not Help), remove it with `Backspace`, then `Enter` to execute an action or `Esc` to close Palette.
 - **Expected Design Results:**
   1. Empty query shows the focused set of core session/approval/navigation actions; typing a query expands search across all extended workflow, rigor, and flow-editor commands.
   2. Multi-word substring matching filters accurately and resets highlight to the top match.
   3. Closing Palette with `Esc` restores the exact prior focus and preserves any unsent composer draft.
 
-### `UI-PK-002`: Conversation Switcher (`Ctrl+O`) & New Conversation (`Ctrl+N`)
+### `UI-PK-002`: Conversation Switcher (`o`) & New Conversation (`n`)
 - **Component / Surface:** Conversation Picker & Per-Session State Isolation
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`; 3+ conversations with distinct goals, statuses, unsent drafts, search queries, and open decisions.
 - **User Actions:**
-  1. Create a new conversation via `Ctrl+N`.
-  2. Open Conversation Switcher (`Ctrl+O`); filter by goal/status; switch across sessions A → B → C → A.
+  1. Create a new conversation via `n`.
+  2. Open Conversation Switcher (`o`); filter by goal/status; switch across sessions A → B → C → A.
 - **Expected Design Results:**
   1. Switcher lists active and saved sessions with goal, status, and task counts.
   2. Each conversation independently retains its own: composer draft, agent drafts, comment drafts, navigation screen/target/tab, scroll offsets, search queries, and decision queue state.
@@ -920,7 +936,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** At least 2 conversations (Session A active, Session B inactive).
 - **User Actions:**
-  1. Open Conversation Switcher (`Ctrl+O`), highlight active Session A, and press `Delete`.
+  1. Open Conversation Switcher (`o`), highlight active Session A, and press `Delete`.
   2. Highlight inactive Session B, press `Delete` to enter delete confirmation; press `n` (or `Esc`) to cancel.
   3. Press `Delete` on Session B again, then press `y` to confirm deletion (also verify that if the list updates while confirmation is open, confirmation remains bound to Session B's exact identity).
 - **Expected Design Results:**
@@ -928,12 +944,12 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   2. Deleting an inactive session requires explicit `Delete` → `y` confirmation bound strictly to the session ID it was opened for (never accidentally deleting a different row if list order changes).
   3. Confirmed deletion removes Session B cleanly and updates the list.
 
-### `UI-PK-004`: Project Switcher (`Ctrl+G`) — Badges & Arbitrary Directory Opening
-- **Component / Surface:** Project Switcher (`Ctrl+G`)
+### `UI-PK-004`: Project Switcher (`O`) — Badges & Arbitrary Directory Opening
+- **Component / Surface:** Project Switcher (`O`)
 - **Priority:** P1
 - **Configurations:** Two live project daemons (one working, one awaiting user attention) + an unopened directory path.
 - **User Actions:**
-  1. Open Project Switcher (`Ctrl+G`); observe `working` and `attention` badges on connected projects.
+  1. Open Project Switcher (`O`); observe `working` and `attention` badges on connected projects.
   2. Switch between Project 1 and Project 2 and verify independent sessions, branches, and drafts.
   3. Type an arbitrary path starting with `/`, `~`, or `.` and press `Enter` on the `"Open <path>"` entry.
 - **Expected Design Results:**
@@ -941,17 +957,17 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   2. Switching projects isolates all conversation state, config drafts, and branch headers per project.
   3. Entering a valid local path opens that project cleanly; invalid paths surface the raw error cleanly without crashing.
 
-### `UI-PK-005`: History Search (`Ctrl+F`), Agent Finder (`/` on Canvas) & Recipient Picker (`Ctrl+R`)
+### `UI-PK-005`: History Search (`F`), Agent Finder (`/` on Canvas) & Recipient Picker (`Ctrl+R`)
 - **Component / Surface:** Specialized Pickers
 - **Priority:** P1
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Active session with multi-turn transcript and multiple work units/stages.
 - **User Actions:**
-  1. Press `Ctrl+F`, filter transcript history, and press `Enter` on a historical entry.
+  1. Press `F`, filter transcript history, and press `Enter` on a historical entry.
   2. On Canvas, press `/`, filter work unit stages, and press `Enter`.
   3. In Composer, press `Ctrl+R`, filter recipients (`orchestrator`, `all`, `worker:<id>`, `reviewer:<id>`, `plan-reviewer`, `auditor`), and press `Enter`.
 - **Expected Design Results:**
-  1. `Ctrl+F` jumps directly to the Session Workbench `Conversation` tab scrolled to and highlighting (`REVERSED`) the selected transcript entry.
+  1. `F` jumps directly to the Session Workbench `Conversation` tab scrolled to and highlighting (`REVERSED`) the selected transcript entry.
   2. `/` on Canvas closes overlays, focuses Canvas, and selects/reveals the chosen stage.
   3. `Ctrl+R` sets the composer recipient cleanly without clearing the existing draft text.
 
@@ -961,7 +977,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** Two concurrent TUI clients attached to the same project/conversation (Client 1 = Active Controller, Client 2 = Observer).
 - **User Actions:**
   1. Observe Client 2's read-only status while Client 1 holds control; attempt a write action from Client 2.
-  2. On Client 2, open Command Palette (`Ctrl+P`) and execute `Take control`.
+  2. On Client 2, open Command Palette (`:`) and execute `Take control`.
   3. Verify lease handoff once confirmed by the daemon.
 - **Expected Design Results:**
   1. Observer client clearly indicates read-only/observer status and cannot silently mutate state while another controller holds the lease.
@@ -971,15 +987,15 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 
 ## 11. Configuration Editor & Model Discovery
 
-### `UI-CF-001`: Configuration Editor (`F8`) — Navigation, Editing & Comment-Preserving Save
-- **Component / Surface:** Full-Screen Configuration Editor (`F8`)
+### `UI-CF-001`: Configuration Editor (`C`) — Navigation, Editing & Comment-Preserving Save
+- **Component / Surface:** Full-Screen Configuration Editor (`C`)
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`, `40×12`; TOML file containing user `# comments` and custom formatting.
 - **Preconditions:** Project with a valid `antislop.toml` containing comments, providers, profiles, policy, and routing.
 - **User Actions:**
-  1. Open Config Editor (`F8`); navigate sections (`Shift+←`/`Shift+→`) and fields (`↑`/`↓`/`Tab`/`BackTab`).
+  1. Open Config Editor (`C`); navigate sections (`Shift+←`/`Shift+→`) and fields (`↑`/`↓`/`Tab`/`BackTab`).
   2. Cycle choice fields (`Enter` on `provider`, `effort`, boolean `local_commits` / `single_agent`); observe advisory hint when editing `effort` on a Gemini profile.
-  3. Edit string and JSON array (`args`/`command`) fields; press `Esc` to hide editor, reopen `F8` to verify dirty draft was preserved.
+  3. Edit string and JSON array (`args`/`command`) fields; press `Esc` to hide editor, reopen with `C` to verify dirty draft was preserved.
   4. Press `Ctrl+S` to save.
 - **Expected Design Results:**
   1. All config sections and fields render clearly; hiding (`Esc`) preserves unsaved edits per workspace.
@@ -1038,13 +1054,13 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** Active session on Workbench with live PTY (or Canvas with unfocused scope preview) and an unsent composer draft.
 - **User Actions:**
-  1. Open Help (`F1`); while Help is open, click Workbench tabs, scroll wheel over background panes/scope preview, paste text, and press global shortcuts (`Space`, `t`, `Ctrl+X`).
-  2. Dismiss Help (`Esc` or `F1`); verify underlying role, focus, and draft are restored, then verify tab click / scope wheel works normally again.
-  3. Open Config Editor (`F8`) → open Command Palette (`Ctrl+P`) over Config → open Help (`F1`) over Palette; dismiss layer by layer with `Esc`.
+  1. Open Help (`?`); while Help is open, click Workbench tabs, scroll wheel over background panes/scope preview, paste text, and press global shortcuts (`Space`, `t`, `X`).
+  2. Dismiss Help (`Esc`); verify underlying role, focus, and draft are restored, then verify tab click / scope wheel works normally again.
+  3. Open Config Editor (`C`) and edit a field, typing `:` and `?` (they are text there); close it with `Esc`, open the Command Palette (`:`) and Help (`?`) in turn, then reopen the editor.
   4. Open Flow Editor, Filter Menu, Consent Modal, and Unblock Modal in turn and send paste + background clicks.
 - **Expected Design Results:**
   1. Topmost modal exclusively owns keyboard, paste, and mouse events; background tabs, Canvas, scope previews, and native PTY never receive leaked clicks, scrolls, pastes, or keys.
-  2. Stacked modals (e.g., Help over Picker over Config) unwind cleanly one layer per `Esc` without closing underlying modals or losing drafts.
+  2. Layers unwind cleanly one per `Esc` without closing underlying ones or losing drafts; the dirty config draft is still there on reopening.
 
 ### `UI-MO-002`: Live Events Arriving While Modals Are Open
 - **Component / Surface:** Concurrent Daemon Events + Active Modals
@@ -1059,15 +1075,15 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   2. Once the modal closes, the queued decisions are immediately visible and actionable at the Direction Dock head.
 
 ### `UI-MO-003`: Workflow Controls — Pause/Continue, Cancel & Resume Preserving Drafts
-- **Component / Surface:** Global Workflow Controls (`Space`/`F6`, `Ctrl+X`, `Ctrl+R`)
+- **Component / Surface:** Global Workflow Controls (`Space`, `X`, `R`)
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`; Unrestricted vs. `policy.single_agent`.
 - **Preconditions:** Active running session with a worker PTY running and an unsent composer draft.
 - **User Actions:**
-  1. Pause workflow via `Space` (or `F6` / Command Palette / clicking keybar); observe header status (`paused`) and verify draft & worker PTY handle remain intact.
-  2. Continue workflow via `Space` / `F6`; observe header returns to `running`.
-  3. Cancel workflow via `Ctrl+X`; observe clean cancellation without discarding unsent drafts.
-  4. Resume a resumable plan via `Ctrl+R`.
+  1. Pause workflow via `Space` (or Command Palette / clicking keybar); observe header status (`paused`) and verify draft & worker PTY handle remain intact.
+  2. Continue workflow via `Space`; observe header returns to `running`.
+  3. Cancel workflow via `X` and confirm with `y`; observe clean cancellation without discarding unsent drafts.
+  4. Resume a resumable plan via `R`.
 - **Expected Design Results:**
   1. Pause/Continue/Cancel/Resume update header status and work unit states promptly, respect manual control, and preserve unsent drafts and PTY state cleanly.
   2. Under `policy.single_agent`, queued roles clearly indicate waiting/coordination state without falsely showing failure.

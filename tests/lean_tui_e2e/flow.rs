@@ -6,7 +6,7 @@
 
 use crate::support::{
     Fixture, Foreground, Keyboard, cases,
-    helpers::{self, CTRL_P, CTRL_S, ENTER, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, TAB, UP},
+    helpers::{self, CTRL_S, ENTER, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, TAB, UP},
     providers,
 };
 use antislop::lean::store::Store;
@@ -322,7 +322,7 @@ else:
 }
 
 // ---------------------------------------------------------------------------
-// UI-FL-002: Add Dependent (`a`), Split (`S`), HoldTask (`⏸ HELD`), Retire (`D`)
+// UI-FL-002: Add Dependent (`A`), Split (`S`), HoldTask (`⏸ HELD`), Retire (`D`)
 // ---------------------------------------------------------------------------
 
 fn fl_002_add_split_hold_retire_dag() {
@@ -346,9 +346,9 @@ fn fl_002_add_split_hold_retire_dag() {
     tui.wait_text("Task Beta");
     tui.assert_active();
 
-    // 1. Add Dependent (`a`) on Task Alpha.
+    // 1. Add Dependent (`A`) on Task Alpha.
     select_task_card(&mut tui, "Task Alpha");
-    tui.key(b"a");
+    tui.key(b"A");
     tui.wait_text("add task after t1");
     // Verify auto-suggested unique Task ID (`t3`) and inherited criterion.
     tui.wait_text("t3");
@@ -401,7 +401,7 @@ fn fl_002_add_split_hold_retire_dag() {
 
     // 3. HoldTask via Command Palette on `Beta Part One` -> `⏸ HELD` badge, no modal!
     select_task_card(&mut tui, "Beta Part One");
-    tui.key(CTRL_P);
+    tui.key(b":");
     tui.wait_text("Actions");
     tui.key(b"hold");
     tui.key(ENTER);
@@ -416,7 +416,7 @@ fn fl_002_add_split_hold_retire_dag() {
     });
 
     // Toggle HoldTask again -> resumes (clears `⏸ HELD` badge and deferred=false).
-    tui.key(CTRL_P);
+    tui.key(b":");
     tui.wait_text("Actions");
     tui.key(b"hold");
     tui.key(ENTER);
@@ -551,10 +551,10 @@ fn fl_003_validation_guardrails_and_scroll() {
     helpers::escape(&mut tui);
     helpers::gone(&mut tui, "edit task t-edit");
 
-    // (b) Duplicate Task ID on Add (`a`) + PgUp/PgDn error scrolling at compact 40x12!
+    // (b) Duplicate Task ID on Add (`A`) + PgUp/PgDn error scrolling at compact 40x12!
     tui.resize(40, 12);
     helpers::settle(&mut tui);
-    tui.key(b"a");
+    tui.key(b"A");
     tui.wait_text("Flow Editor");
     // Field 1 (Title): type a marker to verify preservation.
     tui.key(b"Dup Title");
@@ -584,7 +584,7 @@ fn fl_003_validation_guardrails_and_scroll() {
     select_task_card(&mut tui, "Approved Anchor");
 
     // Hold on approved task -> rejected with notice.
-    tui.key(CTRL_P);
+    tui.key(b":");
     tui.wait_text("Actions");
     tui.key(b"hold");
     tui.key(ENTER);

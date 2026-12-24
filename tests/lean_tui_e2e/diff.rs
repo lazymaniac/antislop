@@ -34,8 +34,6 @@ cases! {
     );
 }
 
-const CTRL_D: &[u8] = b"\x04";
-const CTRL_U: &[u8] = b"\x15";
 const HOME: &[u8] = b"\x1b[H";
 const END: &[u8] = b"\x1b[F";
 
@@ -415,13 +413,11 @@ fn states_and_long_unicode_wrap() {
         "expected CJK text preserved:\n{screen}"
     );
 
-    // Scroll controls: Down, Up, Ctrl+D, Ctrl+U, PgDn, PgUp, End, Home.
+    // Scroll controls: Down, PgDn, PgUp, End, Home.
     tui.key(DOWN);
-    tui.key(CTRL_D);
     tui.key(PAGE_DOWN);
     tui.key(END);
     tui.wait_text("bottom_sentinel");
-    tui.key(CTRL_U);
     tui.key(PAGE_UP);
     tui.key(HOME);
     tui.wait_text("UNICODE-TAIL-MARKER");
@@ -566,10 +562,10 @@ fn comment_anchors_draft_and_review() {
     drop(stmt);
     drop(db);
 
-    // Refresh diff with `r` and trigger code review with `R`.
+    // Refresh diff with `r` and trigger code review with `V`.
     tui.key(b"r");
     settle(&mut tui);
-    tui.key(b"R");
+    tui.key(b"V");
     tui.wait_for(
         "code review confirmation or raw daemon response",
         |display| {
@@ -635,8 +631,8 @@ fn historical_round_diff_guardrails() {
     tui.key(b",");
     tui.wait_text("No historical diff is retained for this round.");
 
-    // `c`, `r`, and `R` must all be blocked with an explanatory notice and send nothing.
-    for key in [b"c".as_slice(), b"r".as_slice(), b"R".as_slice()] {
+    // `c`, `r`, and `V` must all be blocked with an explanatory notice and send nothing.
+    for key in [b"c".as_slice(), b"r".as_slice(), b"V".as_slice()] {
         tui.key(key);
         tui.wait_text("No historical diff is retained for the selected round.");
         assert!(

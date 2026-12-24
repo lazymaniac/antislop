@@ -131,7 +131,7 @@ impl PlanView {
             );
         } else {
             let separator = "  /  ";
-            let regime = format!("regime: {} [t]", view.rigor_label());
+            let regime = format!("regime: {} [M]", view.rigor_label());
             let prefix_w = unicode_width::UnicodeWidthStr::width(heading)
                 + unicode_width::UnicodeWidthStr::width(separator);
             let regime_w = unicode_width::UnicodeWidthStr::width(regime.as_str());

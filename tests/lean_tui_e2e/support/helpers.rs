@@ -16,26 +16,12 @@ pub const LEFT: &[u8] = b"\x1b[D";
 pub const PAGE_UP: &[u8] = b"\x1b[5~";
 pub const PAGE_DOWN: &[u8] = b"\x1b[6~";
 
-pub const F1: &[u8] = b"\x1b[1P";
-pub const F4: &[u8] = b"\x1b[1S";
-pub const F5: &[u8] = b"\x1b[15~";
-pub const F6: &[u8] = b"\x1b[17~";
-pub const F7: &[u8] = b"\x1b[18~";
-pub const F8: &[u8] = b"\x1b[19~";
-
 pub const CTRL_C: &[u8] = b"\x03";
-pub const CTRL_G: &[u8] = b"\x07";
-pub const CTRL_K: &[u8] = b"\x0b";
-pub const CTRL_L: &[u8] = b"\x0c";
-/// Kitty enhanced CSI-u sequence for Ctrl+M (raw 0x0d is parsed as Enter).
-pub const CTRL_M: &[u8] = b"\x1b[109;5u";
 pub const CTRL_O: &[u8] = b"\x0f";
-pub const CTRL_P: &[u8] = b"\x10";
 pub const CTRL_R: &[u8] = b"\x12";
 pub const CTRL_S: &[u8] = b"\x13";
 pub const CTRL_T: &[u8] = b"\x14";
 pub const CTRL_W: &[u8] = b"\x17";
-pub const CTRL_X: &[u8] = b"\x18";
 pub const CTRL_Y: &[u8] = b"\x19";
 pub const CTRL_ENTER: &[u8] = b"\x1b[13;5u";
 pub const ALT_ENTER: &[u8] = b"\x1b\r";
@@ -66,6 +52,14 @@ pub fn settle(tui: &mut Foreground) {
 pub fn escape(tui: &mut Foreground) {
     tui.key(ESC);
     settle(tui);
+}
+
+/// A conversation without history focuses the composer by itself; hand the
+/// keys back to navigation before pressing a command key.
+pub fn leave_autofocused_composer(tui: &mut Foreground) {
+    tui.wait_text("TXT");
+    escape(tui);
+    tui.wait_text("NAV");
 }
 
 /// Wait until `needle` disappears from the decoded terminal screen.

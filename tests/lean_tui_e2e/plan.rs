@@ -6,11 +6,10 @@
 //! terminal frames and durable SQLite state.
 
 use crate::faults::{Phase, Relay, Selector};
+use crate::support::helpers::leave_autofocused_composer;
 use crate::support::{
     Fixture, Keyboard, cases,
-    helpers::{
-        self, CTRL_K, CTRL_L, CTRL_O, CTRL_P, DOWN, ENTER, F4, F7, PAGE_DOWN, PAGE_UP, TAB, UP,
-    },
+    helpers::{self, DOWN, ENTER, PAGE_DOWN, PAGE_UP, TAB, UP},
     providers,
 };
 use antislop::lean::{
@@ -23,8 +22,6 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const SHIFT_RIGHT: &[u8] = b"\x1b[1;2C";
 const SHIFT_DOWN: &[u8] = b"\x1b[1;2B";
-const CTRL_D: &[u8] = b"\x04";
-const CTRL_U: &[u8] = b"\x15";
 const HOME: &[u8] = b"\x1b[H";
 
 cases! {
@@ -181,15 +178,15 @@ fn pl_001_responsive_layout_and_navigation() {
     tui.wait_text("Architecture Plan");
     tui.assert_active();
 
-    // Verify closing and reopening Plan View via Ctrl+L.
+    // Verify closing and reopening Plan View via `p`.
     helpers::escape(&mut tui);
     helpers::gone(&mut tui, "Architecture Plan");
-    tui.key(CTRL_L);
+    tui.key(b"p");
     tui.wait_text("Architecture Plan");
 
     // 1. At 160x50 (width >= 100): side-by-side layout.
-    let (desc_x, desc_y) = tui.wait_text("Description (v)");
-    let (tasks_x, tasks_y) = tui.wait_text("Tasks (v)");
+    let (desc_x, desc_y) = tui.wait_text("Description (b)");
+    let (tasks_x, tasks_y) = tui.wait_text("Tasks (b)");
     assert_eq!(
         desc_y, tasks_y,
         "at 160x50 Description and Tasks must be side-by-side on the same row"
@@ -199,22 +196,22 @@ fn pl_001_responsive_layout_and_navigation() {
         "Tasks pane ({tasks_x}) must render to the right of Description ({desc_x})"
     );
 
-    // Verify document navigation: G / End reaches bottom sentinel, g / Home returns to top.
+    // Verify document navigation: G / End reaches bottom sentinel, gg / Home returns to top.
     tui.key(b"G");
     tui.wait_text("FINAL-PROSE-SENTINEL");
-    tui.key(b"g");
+    tui.key(b"gg");
     tui.wait_text("Architecture Plan");
     tui.key(PAGE_DOWN);
     helpers::settle(&mut tui);
     tui.key(PAGE_UP);
     tui.wait_text("Architecture Plan");
-    tui.key(CTRL_D);
+    tui.key(PAGE_DOWN);
     helpers::settle(&mut tui);
-    tui.key(CTRL_U);
+    tui.key(PAGE_UP);
     helpers::settle(&mut tui);
 
-    // 2. Press `v` to focus Tasks graph, navigate tasks, jump dependencies/dependents, pan, scroll drawer.
-    tui.key(b"v");
+    // 2. Press `b` to focus Tasks graph, navigate tasks, jump dependencies/dependents, pan, scroll drawer.
+    tui.key(b"b");
     helpers::settle(&mut tui);
     tui.wait_text("t1: Foundation");
     // Jump right to dependent (t2 depends on t1).
@@ -231,15 +228,15 @@ fn pl_001_responsive_layout_and_navigation() {
     // Pan graph & scroll task detail drawer without panic.
     tui.key(SHIFT_RIGHT);
     tui.key(SHIFT_DOWN);
-    tui.key(CTRL_D);
-    tui.key(CTRL_U);
+    tui.key(PAGE_DOWN);
+    tui.key(PAGE_UP);
     helpers::settle(&mut tui);
 
     // Return focus to Description pane.
-    tui.key(b"v");
+    tui.key(b"b");
     helpers::settle(&mut tui);
 
-    // 3. Cycle bottom action buttons (Tab) and open Regime picker via header badge click & `t`.
+    // 3. Cycle bottom action buttons (Tab) and open Regime picker via header badge click & `M`.
     tui.key(TAB);
     helpers::settle(&mut tui);
     let (reg_x, reg_y) = tui.wait_text("regime:");
@@ -247,8 +244,8 @@ fn pl_001_responsive_layout_and_navigation() {
     tui.wait_text("code-review");
     helpers::escape(&mut tui);
     helpers::gone(&mut tui, "code-review");
-    // Also verify hotkey `t` opens Rigor picker.
-    tui.key(b"t");
+    // Also verify hotkey `M` opens Rigor picker.
+    tui.key(b"M");
     tui.wait_text("code-review");
     helpers::escape(&mut tui);
     helpers::gone(&mut tui, "code-review");
@@ -256,8 +253,8 @@ fn pl_001_responsive_layout_and_navigation() {
     // 4. Responsive breakpoints:
     // 80x24: width >= 60 && height < 30 => STILL side-by-side!
     tui.resize(80, 24);
-    let (desc_x, desc_y) = tui.wait_text("Description (v)");
-    let (tasks_x, tasks_y) = tui.wait_text("Tasks (v)");
+    let (desc_x, desc_y) = tui.wait_text("Description (b)");
+    let (tasks_x, tasks_y) = tui.wait_text("Tasks (b)");
     assert_eq!(
         desc_y, tasks_y,
         "at 80x24 (width>=60 && height<30) Plan View must stay side-by-side"
@@ -267,7 +264,7 @@ fn pl_001_responsive_layout_and_navigation() {
     // 80x44: width < 100 && chunks[1].height >= 30 => STACKED vertically!
     tui.resize(80, 44);
     tui.wait_for("stacked layout at 80x44", |display| {
-        match (display.find("Description (v)"), display.find("Tasks (v)")) {
+        match (display.find("Description (b)"), display.find("Tasks (b)")) {
             (Some((_, dy)), Some((_, ty))) => ty > dy,
             _ => false,
         }
@@ -276,19 +273,19 @@ fn pl_001_responsive_layout_and_navigation() {
     // 50x14: width < 60 and stacked content height < 10 => FOCUSED PANE ONLY!
     tui.resize(50, 14);
     tui.wait_for("focused-only Description pane at 50x14", |display| {
-        display.find("Description (v)").is_some() && display.find("Tasks (v)").is_none()
+        display.find("Description (b)").is_some() && display.find("Tasks (b)").is_none()
     });
-    // Press `v` to switch to Tasks pane only.
-    tui.key(b"v");
+    // Press `b` to switch to Tasks pane only.
+    tui.key(b"b");
     tui.wait_for("focused-only Tasks pane at 50x14", |display| {
-        display.find("Tasks (v)").is_some() && display.find("Description (v)").is_none()
+        display.find("Tasks (b)").is_some() && display.find("Description (b)").is_none()
     });
 
     // Minimum viewport 12x5: renders cleanly without crashing, then recovers.
     tui.resize(12, 5);
     helpers::settle(&mut tui);
     tui.resize(120, 30);
-    tui.wait_text("Description (v)");
+    tui.wait_text("Description (b)");
 
     helpers::quit(tui, &mut fixture);
 }
@@ -317,11 +314,11 @@ fn pl_001_empty_tasks_full_width() {
     tui.wait_text("empty-plan-ready");
     tui.assert_active();
 
-    tui.key(CTRL_L);
+    tui.key(b"p");
     tui.wait_text("Prose Only Plan");
     tui.wait_text("This plan intentionally has zero tasks.");
     assert!(
-        tui.display.find("Tasks (v)").is_none(),
+        tui.display.find("Tasks (b)").is_none(),
         "empty-task plan must hide Tasks pane"
     );
 
@@ -349,7 +346,7 @@ fn pl_002_comments_and_accept_guard() {
             .unwrap();
         let specs = vec![task_spec("t1", "Alpha Task", "Do alpha work", &[])];
         plan_id = seed_proposed_plan(store, conversation, &doc, &specs);
-        // Seed an already-open plan comment so we can test `r` (resolve) and `o` (reopen).
+        // Seed an already-open plan comment so we can test `r` (resolve) and `r` again (reopen).
         store
             .add_comment(
                 conversation,
@@ -365,7 +362,7 @@ fn pl_002_comments_and_accept_guard() {
                 |id| format!("Comment #{id}: Seeded open plan critique"),
             )
             .unwrap();
-        // Create a second conversation in the same project for Ctrl+O draft persistence verification.
+        // Create a second conversation in the same project for `o` draft persistence verification.
         let project = store.conversation(conversation).unwrap().project;
         let other = store.create_conversation(&project).unwrap();
         other_conv_goal = "Secondary conversation marker".to_owned();
@@ -400,9 +397,9 @@ fn pl_002_comments_and_accept_guard() {
     helpers::escape(&mut tui);
     helpers::gone(&mut tui, "Enter send");
 
-    // Close Plan View, switch to second conversation via Ctrl+O, then switch back!
+    // Close Plan View, switch to second conversation via `o`, then switch back!
     helpers::escape(&mut tui);
-    tui.key(CTRL_O);
+    tui.key(b"o");
     tui.wait_text(&other_conv_goal);
     tui.paste("Secondary conversation");
     tui.key(ENTER);
@@ -410,9 +407,10 @@ fn pl_002_comments_and_accept_guard() {
     tui.wait_text("Secondary conversation marker");
 
     // Switch back to the original conversation.
-    tui.key(CTRL_O);
-    tui.wait_text("Plan fixture scope");
-    tui.paste("Plan fixture scope");
+    tui.key(b"o");
+    // The switcher names a session after its branch.
+    tui.wait_text("plan fixture scope");
+    tui.paste("plan fixture scope");
     tui.key(ENTER);
     tui.wait_text("Commentable Plan");
 
@@ -467,8 +465,8 @@ fn pl_002_comments_and_accept_guard() {
         "plan must stay proposed while open/draft comments exist"
     );
 
-    // Add a whole-plan comment via `C`.
-    tui.key(b"C");
+    // Add a whole-plan comment via `W`.
+    tui.key(b"W");
     tui.wait_text("Enter send");
     tui.paste("Whole plan critique");
     tui.key(ENTER);
@@ -479,17 +477,21 @@ fn pl_002_comments_and_accept_guard() {
     tui.pump_for(Duration::from_millis(400));
     assert_eq!(plan_statuses(&fixture, &plan_id), vec!["proposed"]);
 
-    // Delete both draft comments via `D` first: the whole-plan draft (cursor 0), then the line draft (cursor 1).
+    // Delete both draft comments via `d` first: the whole-plan draft (cursor 0), then the line draft (cursor 1).
     tui.key(HOME);
     helpers::settle(&mut tui);
-    tui.key(b"D");
+    tui.key(b"d");
+    tui.wait_text("y confirm");
+    tui.key(b"y");
     tui.wait_text("1 draft comment(s)");
     tui.key(DOWN);
     helpers::settle(&mut tui);
-    tui.key(b"D");
+    tui.key(b"d");
+    tui.wait_text("y confirm");
+    tui.key(b"y");
     helpers::gone(&mut tui, "draft comment(s)");
 
-    // Test `r` (resolve) and `o` (reopen) on the remaining seeded open whole-plan comment at cursor 0.
+    // Test `r` (resolve) and `r` again (reopen) on the remaining seeded open whole-plan comment at cursor 0.
     tui.key(HOME);
     helpers::settle(&mut tui);
     tui.key(b"r");
@@ -499,7 +501,7 @@ fn pl_002_comments_and_accept_guard() {
             .iter()
             .any(|(_, _, text, status)| text == "Seeded open plan critique" && status == "resolved")
     });
-    tui.key(b"o");
+    tui.key(b"r");
     tui.wait_text("1 unresolved comment(s)");
     crate::common::wait_until("seeded open comment reopened", || {
         all_comments(&fixture)
@@ -527,7 +529,7 @@ fn pl_002_comments_and_accept_guard() {
 }
 
 // ---------------------------------------------------------------------------
-// UI-PL-003: Submitting Plan Review (`R`) -> Revised Plan -> Accept (`a`)
+// UI-PL-003: Submitting Plan Review (`V`) -> Revised Plan -> Accept (`a`)
 // ---------------------------------------------------------------------------
 
 fn pl_003_review_revision_and_accept() {
@@ -624,15 +626,15 @@ else:
     tui.wait_text("Initial Plan");
     tui.assert_active();
 
-    // Add a draft comment in Plan View and press `R` to submit review.
-    tui.key(b"C");
+    // Add a draft comment in Plan View and press `V` to submit review.
+    tui.key(b"W");
     tui.wait_text("Enter send");
     tui.paste("Please add indexing details");
     tui.key(ENTER);
     tui.wait_text("1 draft comment(s)");
 
-    // Submit review with `R`.
-    tui.key(b"R");
+    // Submit review with `V`.
+    tui.key(b"V");
 
     // Wait for the revised plan to arrive visibly and durably.
     tui.wait_text("Revised Storage Design");
@@ -655,7 +657,7 @@ else:
 }
 
 // ---------------------------------------------------------------------------
-// UI-PL-004: Plan Rejection (`x` / `F7`) Cancel vs Submit
+// UI-PL-004: Plan Rejection (`x`) Cancel vs Submit
 // ---------------------------------------------------------------------------
 
 fn pl_004_rejection_cancel_vs_submit() {
@@ -674,12 +676,12 @@ fn pl_004_rejection_cancel_vs_submit() {
     tui.wait_text("Rejectable Plan");
     tui.assert_active();
 
-    // Close the auto-opened Plan View so we can test F7 globally from Canvas.
+    // Close the auto-opened Plan View so we can test `x` globally from Canvas.
     helpers::escape(&mut tui);
     helpers::gone(&mut tui, "Rejectable Plan");
 
-    // 1. Press F7 globally -> opens rejection reason editor.
-    tui.key(F7);
+    // 1. Press `x` globally -> opens rejection reason editor.
+    tui.key(b"x");
     tui.wait_text("reject plan");
     tui.paste("Do not use this approach");
     tui.wait_text("Do not use this approach");
@@ -691,11 +693,11 @@ fn pl_004_rejection_cancel_vs_submit() {
     assert_eq!(
         plan_statuses(&fixture, &plan_id),
         vec!["proposed"],
-        "cancelling F7 rejection editor must leave proposed plan untouched"
+        "cancelling the rejection editor must leave proposed plan untouched"
     );
 
-    // 2. Open Plan View (`Ctrl+L`), press `x` -> opens rejection reason editor with preserved draft.
-    tui.key(CTRL_L);
+    // 2. Open Plan View (`p`), press `x` -> opens rejection reason editor with preserved draft.
+    tui.key(b"p");
     tui.wait_text("Rejectable Plan");
     tui.key(b"x");
     tui.wait_text("reject plan");
@@ -787,14 +789,14 @@ fn pl_005_readonly_paging_and_stale_discard() {
     helpers::gone(&mut tui, "Live Plan Doc");
 
     // Put an unsent draft in the live composer to verify complete isolation.
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text("ctrl r recipient");
     tui.paste("live draft 👩‍💻");
     tui.wait_text("live draft 👩‍💻");
     helpers::escape(&mut tui);
 
-    // 1. Open Plan History via F4.
-    tui.key(F4);
+    // 1. Open Plan History via `h`.
+    tui.key(b"h");
     tui.wait_text("Plan History");
     tui.wait_text("plan 1 of 3");
     tui.wait_text("Original plan document: not retained.");
@@ -822,11 +824,11 @@ fn pl_005_readonly_paging_and_stale_discard() {
     assert!(tui.display.find("Flow Editor").is_none());
     assert!(tui.display.find("Enter send").is_none());
 
-    // 2. Page older (`[`) to plan 2 of 3; focus graph (`v`), select mid-2, verify report updates.
+    // 2. Page older (`[`) to plan 2 of 3; focus graph (`b`), select mid-2, verify report updates.
     tui.key(b"[");
     tui.wait_text("plan 2 of 3");
     tui.wait_text("Middle First Task");
-    tui.key(b"v");
+    tui.key(b"b");
     helpers::settle(&mut tui);
     tui.key(DOWN);
     tui.wait_text("Retained report for mid-2 task.");
@@ -881,7 +883,7 @@ fn pl_005_readonly_paging_and_stale_discard() {
     // Close with `q`, verify opening via Command Palette (`Plans`), then close and verify live draft intact.
     tui.key(b"q");
     helpers::gone(&mut tui, "Plan History");
-    tui.key(CTRL_P);
+    tui.key(b":");
     tui.wait_text("Actions");
     tui.key(b"Plans");
     tui.key(ENTER);
@@ -891,7 +893,7 @@ fn pl_005_readonly_paging_and_stale_discard() {
     helpers::gone(&mut tui, "Plan History");
 
     // Reopen composer and verify live draft was completely untouched.
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text("live draft 👩‍💻");
     assert!(
         tui.display.find("must not leak").is_none(),
@@ -909,11 +911,12 @@ fn pl_005_empty_and_fetch_error() {
     let mut fixture = Fixture::new(|_, _| {});
     let mut relay = Relay::install(&fixture.state);
     let mut tui = fixture.foreground(100, 26, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("i type");
     tui.assert_active();
 
     // 1. Empty history state.
-    tui.key(F4);
+    tui.key(b"h");
     tui.wait_text("Plan History");
     tui.wait_text("No plan records are retained for this conversation.");
 
@@ -935,7 +938,7 @@ fn pl_005_empty_and_fetch_error() {
         },
         "synthetic plan history store outage",
     );
-    tui.key(F4);
+    tui.key(b"h");
     tui.wait_text("Plan history request failed");
     tui.wait_text("synthetic plan history store outage");
 

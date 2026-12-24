@@ -235,7 +235,7 @@ pub(super) fn notice_row(app: &App, frame: &mut Frame, area: Rect, theme: &Theme
     let (area, row) = super::direction::reserve_head_row(area, app.notice.is_some());
     if let Some(notice) = &app.notice {
         frame.render_widget(
-            Paragraph::new(theme.clean(notice)).style(theme.warning()),
+            Paragraph::new(theme.chrome(&theme.clean(notice))).style(theme.warning()),
             row,
         );
     }

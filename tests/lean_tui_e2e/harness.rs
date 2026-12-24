@@ -1,3 +1,4 @@
+use crate::support::helpers::leave_autofocused_composer;
 use crate::support::{
     Display, Fixture, FixtureOptions, Keyboard, MultiProjectFixture, cases, helpers, providers,
 };
@@ -47,6 +48,7 @@ mod foreground_contract {
     fn abandon_foreground() {
         let mut fixture = Fixture::new(|_, _| {});
         let mut tui = fixture.foreground(180, 45, Keyboard::Enhanced);
+        leave_autofocused_composer(&mut tui);
         tui.wait_text("antislop");
         let status = tui.abort_and_reap().expect("abort and reap owned frontend");
         assert!(
@@ -79,7 +81,7 @@ mod foreground_contract {
         tui.wait_for("decision relinquishes input on mouse click", |display| {
             display.find("enter confirm").is_none()
         });
-        let compose = tui.wait_text("ctrl k");
+        let compose = tui.wait_text("i type");
         tui.click(compose.0, compose.1);
         let (hint, send): (&str, &[u8]) = match keyboard {
             Keyboard::Enhanced => ("ctrl enter send", b"\x1b[13;5u"),
@@ -195,12 +197,12 @@ mod foreground_contract {
         assert_ne!(pid0, pid1, "pre-launched daemons must be distinct");
 
         let mut tui = mp.foreground(0, 120, 30, Keyboard::Enhanced);
-        tui.wait_text("ctrl k");
+        tui.wait_text("i type");
         tui.assert_active();
 
-        // Open the third unopened directory via Ctrl+G, which dynamically
+        // Open the third unopened directory via `O`, which dynamically
         // spawns a third daemon under the isolated ANTISLOP_STATE_ROOT.
-        tui.key(helpers::CTRL_G);
+        tui.key(b"O");
         tui.wait_text("p1");
         tui.paste(&mp.unopened_dir().display().to_string());
         tui.key(helpers::ENTER);

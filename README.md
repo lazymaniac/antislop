@@ -186,8 +186,8 @@ reviewer = "review"
 # ... one [routing.*] table per work kind; see the example file for the full set.
 ```
 
-You can also configure from inside the TUI: open the configuration editor from
-the actions menu, edit fields, validate and apply without leaving your session.
+You can also configure from inside the TUI: open the configuration editor with
+`C`, edit fields, validate and apply without leaving your session.
 The rigor level and execution mode (concurrent, or one agent at a time for local
 model backends) are edited there too.
 
@@ -212,10 +212,32 @@ antislop stop                     # stop the idle daemon
 antislop stop --force             # cancel running agents and stop the daemon
 ```
 
-Inside the TUI, `F1` explains what every key does in the current context, and
-the actions menu (`Ctrl+P`) keeps plan acceptance, task editing, recovery,
-rigor, approval mode and configuration one search away. No key list can cover
-every screen — the interface teaches itself.
+### Keys
+
+The TUI has two modes, shown in the bottom-right corner. In **navigation** mode
+(`NAV`) single keys run commands. In **text** mode (`TXT`, or `PTY` while a live
+CLI terminal has the keyboard) printable keys are typed. `i` opens the composer
+and `Esc` leaves text mode keeping the draft; `Ctrl+]` leaves a native terminal.
+A prompt arriving while you type does not take letters or digits.
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `:` | command palette | `p` | open plan |
+| `?` | help for this screen | `h` | plan history |
+| `i` | write a message | `I` | answer interview |
+| `w` | Workbench | `u` | task actions |
+| `/` | search here | `Space` | pause / continue |
+| `F` | search history | `R` | resume plan |
+| `n` | new session | `X` | cancel work (asks first) |
+| `o` | switch session | `x` | reject proposed plan |
+| `O` | open projects | `C` | configuration |
+| `y` | copy selection | `M` | workflow rigor |
+| `q` | quit; daemon work continues | | |
+
+While writing, `Ctrl+R` changes the recipient, `Ctrl+T` the delivery mode,
+`Ctrl+Y` copies the selection, and `Ctrl+C` quits the frontend. Each screen has
+further keys of its own: `?` lists them, and the palette keeps plan acceptance,
+task editing, recovery, rigor and approval mode one search away.
 
 Runtime files (databases, logs, checkpoints, session history) live outside your
 checkout, under `ANTISLOP_STATE_ROOT`, else `$XDG_STATE_HOME/antislop`, else

@@ -532,7 +532,7 @@ fn regime_picker_opens_from_keys_button_and_header_in_plan_review() {
         .unwrap();
     let header_row = &screen(&term)[1];
     assert!(
-        header_row.contains("regime: small-change [t]"),
+        header_row.contains("regime: small-change [M]"),
         "{header_row}"
     );
     assert!(plan.regime_rect.width > 0);
