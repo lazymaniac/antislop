@@ -1059,7 +1059,7 @@ fn discovery_runs_bare_provider_name_from_path_not_project_dir() {
 
 #[test]
 fn catalog_covers_every_provider_kind_latest_first() {
-    assert_eq!(super::catalog::CATALOG_VERSION, 1);
+    assert_eq!(super::catalog::CATALOG_VERSION, 2);
     // The pinned latest-first content probed during planning; the pin fails
     // if an entry rotates out, is blanked or is reordered.
     let expected: &[(ProviderKind, &[&str])] = &[
@@ -1069,9 +1069,9 @@ fn catalog_covers_every_provider_kind_latest_first() {
                 "fable",
                 "claude-fable-5-2",
                 "opus",
-                "claude-opus-5-5",
+                "claude-opus-5-6",
                 "sonnet",
-                "claude-sonnet-5-5",
+                "claude-sonnet-5-6",
                 "haiku",
                 "claude-haiku-5-5",
             ],
@@ -1080,13 +1080,14 @@ fn catalog_covers_every_provider_kind_latest_first() {
             ProviderKind::Codex,
             &[
                 "gpt-6.3-astra",
-                "gpt-6.2-sol",
                 "gpt-6.2-astra",
-                "gpt-6.1-sol",
+                "gpt-6.2-sol",
                 "gpt-6.1-terra",
+                "gpt-6.1-sol",
                 "gpt-6-astra",
                 "gpt-6-sol",
                 "gpt-6-luna",
+                "gpt-5.6-luna",
             ],
         ),
         (
@@ -1103,18 +1104,49 @@ fn catalog_covers_every_provider_kind_latest_first() {
             &[
                 "gemini-4-neon-xhigh",
                 "gemini-4-neon-high",
+                "gemini-4-neon-medium",
+                "gemini-4-neon-low",
                 "gemini-4-carbon-high",
+                "gemini-4-carbon-medium",
+                "gemini-4-carbon-low",
+                "gemini-helium-xhigh",
+                "gemini-helium-high",
+                "gemini-helium-medium",
+                "gemini-helium-low",
+                "gemini-4-hydrogen-xhigh",
                 "gemini-4-hydrogen-high",
+                "gemini-4-hydrogen-medium",
+                "gemini-4-hydrogen-low",
                 "gemini-pro-orchestrator-neon",
+                "gemini-pro-orchestrator",
                 "claude-opus-5-5-high",
+                "claude-opus-5-5-medium",
+                "claude-opus-5-5-low",
                 "claude-sonnet-5-5-high",
+                "claude-sonnet-5-5-medium",
+                "claude-sonnet-5-5-low",
             ],
         ),
         (
             ProviderKind::Opencode,
-            &["opencode/big-pickle", "colibri/glm-5.3"],
+            &[
+                "opencode/big-pickle",
+                "opencode/deepseek-v4.1-flash-free",
+                "opencode/flint-v1.1-free",
+                "opencode/hy4-flash-free",
+                "opencode/iceman-free",
+                "opencode/mimo-v2.6-flash-free",
+                "opencode/muse-ember-1.1-free",
+                "opencode/nemotron-3.5-lightning-free",
+                "opencode/nemotron-3.5-super-vl-free",
+                "opencode/subq-savant-1.4-free",
+                "colibri/glm-5.3",
+            ],
         ),
-        (ProviderKind::Pi, &["omlx/Qwen4-35B-A3B-oQ4h-mtp"]),
+        (
+            ProviderKind::Pi,
+            &["omlx/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp"],
+        ),
     ];
     assert_eq!(expected.len(), 6, "every provider kind must be pinned");
     for (kind, models) in expected {

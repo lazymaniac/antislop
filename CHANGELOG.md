@@ -5,6 +5,8 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- The model picker's built-in lists match the current CLIs, including Claude
+  Opus 5.6 and Sonnet 5.6.
 - Reviewer risk checks can be replaced or disabled per work kind in
   `[review_risks]` of `antislop.toml`. A task keeps the checks its review
   started with. The goal, acceptance criteria and H001-H004 always stay.
