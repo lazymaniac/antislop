@@ -1,4 +1,5 @@
 use super::super::*;
+use super::confirm::{ConfirmAction, linked};
 
 mod recovery;
 
@@ -84,10 +85,17 @@ impl App {
                 self.notice = Some("Dependency linking cancelled (same task selected).".into());
                 return;
             }
+            if !linked(&self.view, &source_id, &target.id) {
+                self.send_link_toggle(&source_id, &target.id);
+                return;
+            }
             match flow_editor::toggle_dependency_edge_revision(&self.view, &source_id, &target.id) {
-                Ok((revision, message)) => {
-                    self.notice = Some(format!("✓ {message}"));
-                    self.send_flow_revision(revision, false, target.id, target.title);
+                Ok(_) => {
+                    self.graph_link_source = Some(source_id.clone());
+                    self.ask_confirmation(ConfirmAction::UnlinkDependency {
+                        source: source_id,
+                        target: target.id,
+                    });
                 }
                 Err(error) => self.notice = Some(format!("✗ {error}")),
             }
@@ -98,6 +106,32 @@ impl App {
                 "Link from {}: select a target and press Enter/l (Esc cancels)",
                 target.id
             ));
+        }
+    }
+
+    pub(super) fn unlink_dependency(&mut self, source: &str, target: &str) {
+        self.graph_link_source = None;
+        if linked(&self.view, source, target) {
+            self.send_link_toggle(source, target);
+        } else {
+            self.notice = Some("✗ that dependency is already gone".into());
+        }
+    }
+
+    fn send_link_toggle(&mut self, source: &str, target: &str) {
+        match flow_editor::toggle_dependency_edge_revision(&self.view, source, target) {
+            Ok((revision, message)) => {
+                let title = self
+                    .view
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == target)
+                    .map(|task| task.title.clone())
+                    .unwrap_or_default();
+                self.notice = Some(format!("✓ {message}"));
+                self.send_flow_revision(revision, false, target.to_owned(), title);
+            }
+            Err(error) => self.notice = Some(format!("✗ {error}")),
         }
     }
 
@@ -350,6 +384,10 @@ impl App {
     }
 
     fn request_cancel(&mut self) {
+        self.ask_confirmation(ConfirmAction::CancelWork);
+    }
+
+    pub(super) fn send_cancel(&mut self) {
         self.send_command(Some("cancelled"), |conversation| {
             Request::Conversation(crate::lean::daemon::ConversationRequest::Cancel {
                 conversation,

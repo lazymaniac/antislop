@@ -220,7 +220,7 @@ impl App {
                     self.navigation.compact_secondary = false;
                 }
             }
-            KeyCode::Char('q') => return false,
+            KeyCode::Char('q') => return self.confirm_quit_if_unsent(),
             KeyCode::Char('?') => self.show_help(Help::Graph),
             KeyCode::Char('/') => self.picker = Some(Picker::new(Kind::Agents)),
             KeyCode::Char('p') => self.run_workflow(Command::Plan),

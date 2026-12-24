@@ -115,6 +115,10 @@ impl App {
     fn mouse_inner(&mut self, mouse: event::MouseEvent) -> bool {
         self.sync_interview();
         let owner = self.input_owner(InputKind::Mouse);
+        if owner == InputOwner::Confirm {
+            self.workbench_dragging = false;
+            return true;
+        }
         if matches!(owner, InputOwner::Interview | InputOwner::Decision) {
             self.workbench_dragging = false;
         }
@@ -575,7 +579,8 @@ impl App {
                     self.mouse_scroll(mouse.kind == MouseEventKind::ScrollDown);
                 }
             }
-            InputOwner::History
+            InputOwner::Confirm
+            | InputOwner::History
             | InputOwner::Picker
             | InputOwner::Config
             | InputOwner::Flow

@@ -19,6 +19,7 @@ pub(super) enum InputKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InputOwner {
+    Confirm,
     History,
     Help,
     Picker,
@@ -70,14 +71,16 @@ impl App {
                     && self.diff.is_none()
                     && (self.details.is_none() || self.graph_expanded.is_some())
             }
-            History | Help | Filters | Consent | Recovery | Decision | Plan => false,
+            Confirm | History | Help | Filters | Consent | Recovery | Decision | Plan => false,
         };
         if text { Mode::Text } else { Mode::Navigation }
     }
 
     pub(super) fn input_owner(&self, kind: InputKind) -> InputOwner {
         use InputOwner::*;
-        if self.help.is_some() {
+        if self.confirm.is_some() {
+            Confirm
+        } else if self.help.is_some() {
             Help
         } else if self.picker.is_some() {
             Picker

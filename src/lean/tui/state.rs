@@ -1,3 +1,4 @@
+use super::app::confirm::Confirm;
 use super::contracts::*;
 use super::decision_queue::session_actions::{SessionActionReceipt, SessionActionSubmission};
 use super::render::transcript_cache::TranscriptLayout;
@@ -78,6 +79,7 @@ pub struct App {
     pub picker: Option<Picker>,
     pub(super) rigor_recommendations_shown: std::collections::HashSet<String>,
     pub help: Option<Help>,
+    pub(super) confirm: Option<Confirm>,
     pub help_scroll: usize,
     pub terminal_area: Rect,
     pub history: Vec<String>,
@@ -274,6 +276,7 @@ macro_rules! initial_app {
             picker: None,
             rigor_recommendations_shown: Default::default(),
             help: None,
+            confirm: None,
             help_scroll: 0,
             terminal_area: Rect::new(0, 0, 80, 24),
             history: vec![],

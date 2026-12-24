@@ -207,6 +207,10 @@ impl App {
                 self.conversation_states.remove(&selected.id);
                 self.history_bounds.remove(&selected.id);
                 self.conversation_drafts.remove(&selected.id);
+                self.image_drafts.remove(&selected.id);
+                self.agent_drafts
+                    .borrow_mut()
+                    .retain(|(owner, _), _| owner != &selected.id);
                 self.interview_forms.remove(&selected.id);
                 self.conversation_projects.remove(&selected.id);
                 self.decision_submissions

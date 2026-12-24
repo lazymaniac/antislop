@@ -24,6 +24,7 @@ impl App {
         if frame.area().width >= view::MIN_TERM_WIDTH
             && frame.area().height >= view::MIN_TERM_HEIGHT
         {
+            self.draw_confirm(frame, theme);
             self.paint_mode_badge(frame, theme);
         }
     }

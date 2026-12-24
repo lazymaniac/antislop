@@ -1026,6 +1026,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
     // Cancel through the visible toolbar in the same recovery state. This
     // isolated fixture cannot address a user's active session.
     click_workflow_control(&mut app, "Cancel");
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     wait_for("recovery cancellation event", || {
         fixture
             .client
@@ -1403,6 +1404,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
 
     // Click the visible header cancel button while the fake worker is held.
     click_workflow_control(&mut app, "Cancel");
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     wait_for("cancel event in isolated daemon", || {
         let Ok(events) = fixture.client.call(&Request::History(
             antislop::lean::daemon::HistoryRequest::Events {

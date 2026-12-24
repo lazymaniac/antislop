@@ -7,6 +7,7 @@ mod buffer;
 mod app {
     mod commands;
     mod compose;
+    pub(super) mod confirm;
     mod conversation;
     mod diff;
     mod graph;

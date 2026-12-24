@@ -67,6 +67,7 @@ impl App {
         self.stop_poller.store(true, Ordering::SeqCst);
         self.generation += 1;
         self.conversation = conversation;
+        self.confirm = None;
         self.workbench_sessions.clear();
         self.view = View::default();
         self.prompt_focus = decision_queue::PromptFocus::Idle;
@@ -110,6 +111,7 @@ impl App {
         self.editor = None;
         self.flow_editor = None;
         self.graph_link_source = None;
+        self.confirm = None;
     }
 
     fn reset_conversation_navigation(&mut self) {

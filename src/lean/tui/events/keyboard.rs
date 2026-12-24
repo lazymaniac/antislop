@@ -9,6 +9,9 @@ mod tests;
 impl App {
     pub(in crate::lean::tui) fn key_inner(&mut self, key: KeyEvent) -> bool {
         self.sync_interview();
+        if self.input_owner(InputKind::Key) == InputOwner::Confirm {
+            return self.confirm_key(key);
+        }
         if let Some(result) = self.route_native_or_history(key) {
             return result;
         }
@@ -588,7 +591,7 @@ impl App {
         }
         let editing = self.is_editing();
         (key.code == KeyCode::Char('q') && !control && !alt && !editing && self.plan_view.is_none())
-            .then_some(false)
+            .then(|| self.confirm_quit_if_unsent())
     }
 
     fn is_editing(&self) -> bool {

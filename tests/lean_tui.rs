@@ -983,6 +983,7 @@ fn app_fake_request_capture_through_app() {
 
     // 4. Cancel
     app.run_workflow(Command::Cancel);
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(req["op"], "cancel");
     assert_eq!(req["conversation"], "test-conv");
@@ -2369,7 +2370,8 @@ fn test_esc_behavior_and_cleared_draft_counterexample() {
     assert_eq!(app.input.text, "draft in progress");
     // Esc on an empty draft stays in the app. Explicit quit keys detach.
     assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(!app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+    assert!(app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+    assert!(!app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)));
     assert!(!app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
 }
 
@@ -8436,6 +8438,7 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
     assert_eq!(app.graph_link_source.as_deref(), Some("t1"));
     app.selected = "worker:t2".into();
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     assert!(app.graph_link_source.is_none());
 
     let req2 = requests.recv_timeout(Duration::from_secs(2)).unwrap();
