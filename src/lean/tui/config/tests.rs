@@ -800,10 +800,7 @@ fn run_discovery(
     let Update::ModelCandidates {
         editor_path,
         profile_path,
-        provider,
-        binary,
-        args,
-        workspace,
+        target,
         generation,
         result,
         ..
@@ -813,12 +810,7 @@ fn run_discovery(
     };
     assert!(editor.deliver_model_candidates(
         profile_path,
-        super::model::DiscoveryTarget {
-            provider,
-            binary,
-            args,
-            workspace,
-        },
+        target,
         &editor_path,
         generation,
         result
@@ -845,10 +837,7 @@ fn inflight_reply(
     let Update::ModelCandidates {
         editor_path,
         profile_path,
-        provider,
-        binary,
-        args,
-        workspace,
+        target,
         generation,
         result,
         ..
@@ -856,18 +845,7 @@ fn inflight_reply(
     else {
         panic!("discovery delivered a different update");
     };
-    (
-        profile_path,
-        super::model::DiscoveryTarget {
-            provider,
-            binary,
-            args,
-            workspace,
-        },
-        editor_path,
-        generation,
-        result,
-    )
+    (profile_path, target, editor_path, generation, result)
 }
 
 fn set_field(editor: &mut ConfigEditor, path: [&str; 3], text: &str) {
@@ -2389,7 +2367,7 @@ fn invalid_navigation_requests_retirement_and_returning_refetches_same_target() 
     let fetch = editor
         .take_discovery_fetch()
         .expect("explicit fetch after retirement");
-    assert_eq!(fetch.binary, list_a);
+    assert_eq!(fetch.target.binary, list_a);
     assert_ne!(fetch.generation, generation);
     assert!(editor.take_discovery_fetch().is_none());
 }
@@ -2427,7 +2405,7 @@ fn alternating_valid_args_retire_queued_work_until_explicit_ctrl_o() {
     let fetch = editor
         .take_discovery_fetch()
         .expect("explicit fetch for the latest args");
-    assert!(fetch.args.is_empty());
+    assert!(fetch.target.args.is_empty());
     assert_ne!(fetch.generation, original_generation);
     assert!(editor.take_discovery_fetch().is_none());
 }

@@ -1,7 +1,10 @@
 use super::*;
+use crate::config::ProviderKind;
+use crate::lean::tui::config::DiscoveryTarget;
 use crossterm::event::KeyEvent;
 use serde_json::json;
 use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 use std::sync::mpsc;
 
 #[test]
@@ -519,7 +522,6 @@ fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_i
 
 #[test]
 fn apply_model_candidates_drops_stale_generation() {
-    use crate::config::ProviderKind;
     use crate::lean::tui::config::ConfigEditor;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let dir = tempfile::tempdir().unwrap();
@@ -566,10 +568,7 @@ fn apply_model_candidates_drops_stale_generation() {
             project: dir.path().to_string_lossy().into_owned(),
             editor_path: "antislop.toml".into(),
             profile_path: profile_path.clone(),
-            provider,
-            binary: std::path::PathBuf::from("agy"),
-            args: vec![],
-            workspace: std::path::PathBuf::new(),
+            target: agy_target(provider, vec![]),
             generation,
             result: crate::config::ModelListing {
                 models: models.into_iter().map(str::to_owned).collect(),
@@ -600,9 +599,17 @@ fn apply_model_candidates_drops_stale_generation() {
     );
 }
 
+fn agy_target(provider: ProviderKind, args: Vec<String>) -> DiscoveryTarget {
+    DiscoveryTarget {
+        provider,
+        binary: PathBuf::from("agy"),
+        args,
+        workspace: PathBuf::new(),
+    }
+}
+
 #[test]
 fn apply_model_candidates_routes_to_background_project_draft() {
-    use crate::config::ProviderKind;
     use crate::lean::tui::config::ConfigEditor;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let dir = tempfile::tempdir().unwrap();
@@ -643,10 +650,7 @@ fn apply_model_candidates_routes_to_background_project_draft() {
         project: background_key.clone(),
         editor_path: "antislop.toml".into(),
         profile_path: vec!["profiles".to_owned(), "agent".to_owned()],
-        provider: ProviderKind::Agy,
-        binary: std::path::PathBuf::from("agy"),
-        args,
-        workspace: std::path::PathBuf::new(),
+        target: agy_target(ProviderKind::Agy, args),
         generation,
         result: crate::config::ModelListing {
             models: models.into_iter().map(str::to_owned).collect(),
@@ -814,11 +818,11 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
     app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     let update_a = recv_candidates(&receiver);
     if let Update::ModelCandidates {
-        project, workspace, ..
+        project, target, ..
     } = &update_a
     {
         assert_eq!(project, &state_a.path().to_string_lossy().into_owned());
-        assert_eq!(workspace, &a);
+        assert_eq!(target.workspace, a);
     } else {
         panic!("expected ModelCandidates for A");
     }
@@ -835,11 +839,11 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
     app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     let update_b = recv_candidates(&receiver);
     if let Update::ModelCandidates {
-        project, workspace, ..
+        project, target, ..
     } = &update_b
     {
         assert_eq!(project, &state_b_key);
-        assert_eq!(workspace, &b);
+        assert_eq!(target.workspace, b);
     } else {
         panic!("expected ModelCandidates for B");
     }

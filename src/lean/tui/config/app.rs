@@ -62,12 +62,7 @@ impl App {
     /// Runs for other projects/editors stay live: their replies route to
     /// their own background drafts.
     fn start_discovery_fetch(&mut self, fetch: config::DiscoveryFetch) {
-        let target = config::DiscoveryTarget {
-            provider: fetch.provider,
-            binary: fetch.binary.clone(),
-            args: fetch.args.clone(),
-            workspace: fetch.workspace.clone(),
-        };
+        let target = fetch.target.clone();
         let identical = self
             .discovery_runs
             .iter()

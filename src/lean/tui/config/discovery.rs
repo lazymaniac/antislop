@@ -261,13 +261,9 @@ impl ConfigEditor {
     }
 
     fn discovery_queued_for(&self, profile_path: &[String], target: &DiscoveryTarget) -> bool {
-        self.discovery_queue.as_ref().is_some_and(|fetch| {
-            fetch.profile_path == profile_path
-                && fetch.provider == target.provider
-                && fetch.binary == target.binary
-                && fetch.args == target.args
-                && fetch.workspace == target.workspace
-        })
+        self.discovery_queue
+            .as_ref()
+            .is_some_and(|fetch| fetch.profile_path == profile_path && &fetch.target == target)
     }
 
     /// Retire the last requested discovery: drop it if still queued, have
@@ -334,10 +330,7 @@ impl ConfigEditor {
             project: String::new(),
             editor_path: self.path.clone(),
             profile_path,
-            provider: target.provider,
-            binary: target.binary,
-            args: target.args,
-            workspace: target.workspace,
+            target,
             generation,
         });
     }

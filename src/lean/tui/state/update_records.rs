@@ -56,10 +56,7 @@ impl App {
             project,
             editor_path,
             profile_path,
-            provider,
-            binary,
-            args,
-            workspace,
+            target,
             generation,
             result,
         } = update
@@ -75,18 +72,7 @@ impl App {
         let Some(editor) = editor else {
             return;
         };
-        editor.deliver_model_candidates(
-            profile_path,
-            config::DiscoveryTarget {
-                provider,
-                binary,
-                args,
-                workspace,
-            },
-            &editor_path,
-            generation,
-            result,
-        );
+        editor.deliver_model_candidates(profile_path, target, &editor_path, generation, result);
     }
 
     fn apply_config_save(

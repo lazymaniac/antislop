@@ -251,12 +251,13 @@ pub(in crate::lean::tui) fn spawn_discovery_fetch(
     updates: UpdateSender,
 ) -> crate::config::DiscoveryRun {
     let control = std::sync::Arc::new(crate::config::DiscoveryControl::new());
-    let directory = (!fetch.workspace.as_os_str().is_empty()).then(|| fetch.workspace.clone());
+    let workspace = &fetch.target.workspace;
+    let directory = (!workspace.as_os_str().is_empty()).then(|| workspace.clone());
     crate::config::DiscoveryRun::start(
         control,
-        fetch.provider,
-        fetch.binary.clone(),
-        fetch.args.clone(),
+        fetch.target.provider,
+        fetch.target.binary.clone(),
+        fetch.target.args.clone(),
         crate::config::DISCOVERY_TIMEOUT,
         directory,
         move |result| {
@@ -264,10 +265,7 @@ pub(in crate::lean::tui) fn spawn_discovery_fetch(
                 project: fetch.project,
                 editor_path: fetch.editor_path,
                 profile_path: fetch.profile_path,
-                provider: fetch.provider,
-                binary: fetch.binary,
-                args: fetch.args,
-                workspace: fetch.workspace,
+                target: fetch.target,
                 generation: fetch.generation,
                 result,
             });

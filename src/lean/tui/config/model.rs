@@ -131,7 +131,6 @@ pub struct DiscoveryTarget {
 pub(in crate::lean::tui) struct DiscoveryState {
     pub(in crate::lean::tui) generation: u64,
     pub(in crate::lean::tui) profile_path: Vec<String>,
-    /// Full resolved launch target shared by cache, reply and drift guards.
     pub(in crate::lean::tui) target: DiscoveryTarget,
     pub(in crate::lean::tui) candidates: Vec<String>,
     /// Where `candidates` came from: the provider CLI or the built-in
@@ -158,11 +157,7 @@ pub struct DiscoveryFetch {
     /// Config file path of the owning editor, captured at queue time.
     pub editor_path: String,
     pub profile_path: Vec<String>,
-    pub provider: ProviderKind,
-    pub binary: PathBuf,
-    pub args: Vec<String>,
-    /// Canonical owning project execution directory for the spawn.
-    pub workspace: PathBuf,
+    pub target: DiscoveryTarget,
     pub generation: u64,
 }
 

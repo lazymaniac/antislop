@@ -1,3 +1,4 @@
+use super::config::DiscoveryTarget;
 use super::*;
 
 pub enum Update {
@@ -81,10 +82,7 @@ pub enum Update {
         project: String,
         editor_path: String,
         profile_path: Vec<String>,
-        provider: crate::config::ProviderKind,
-        binary: std::path::PathBuf,
-        args: Vec<String>,
-        workspace: std::path::PathBuf,
+        target: DiscoveryTarget,
         generation: u64,
         result: crate::config::ModelListing,
     },
