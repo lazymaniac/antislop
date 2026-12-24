@@ -762,3 +762,174 @@ fn blocked_worker_history_remains_readable_without_becoming_a_completed_result()
         .is_err()
     );
 }
+
+/// Local models repeat what `source` already says and ask for reviews that do
+/// not exist yet. Both have one obvious meaning.
+#[test]
+fn harmless_source_arguments_are_accepted_and_a_missing_review_is_an_answer() {
+    let (_directory, core, conversation, tasks) = fixture();
+    let mut task = tasks[0].clone();
+    let read = |role: &str, turn: &store::Turn, args: Value| {
+        core.agent_tool(
+            &conversation,
+            role,
+            &turn.id,
+            "read_dependency_result",
+            &args,
+        )
+    };
+    task.round = 1;
+    core.store.update_task(&task).unwrap();
+    core.store.test_completion(&task, "worker report 1");
+    let (role, reviewer) = start(&core, &conversation, &task, true);
+    for args in [
+        json!({"source":"previous_review"}),
+        json!({"dependency":"self","source":"previous_review","view":"report"}),
+        json!({"dependency":"self","view":"review","round":1}),
+    ] {
+        let page = read(&role, &reviewer, args.clone()).unwrap();
+        assert_eq!(page["state"], "no_review", "{args}");
+        assert_eq!(page["complete"], true);
+        assert_eq!(page["reviewed_rounds"], json!([]));
+    }
+    let plain = read(&role, &reviewer, json!({"source":"current_worker_report"})).unwrap();
+    for dependency in ["self", "baseline", task.id.as_str()] {
+        let args =
+            json!({"dependency":dependency,"source":"current_worker_report","view":"report"});
+        assert_eq!(
+            read(&role, &reviewer, args).unwrap()["report"],
+            plain["report"]
+        );
+    }
+    for args in [
+        json!({"dependency":"sibling","source":"current_worker_report"}),
+        json!({"result_ref":"another","source":"current_worker_report"}),
+        json!({"view":"review","source":"current_worker_report"}),
+    ] {
+        let error = read(&role, &reviewer, args).unwrap_err().to_string();
+        assert!(error.contains("only your own task's report"), "{error}");
+    }
+}
+
+#[test]
+fn a_reviewer_gets_the_scenario_back_and_only_required_proof_is_checked() {
+    let (_directory, core, conversation) = core();
+    let mut task = core
+        .store
+        .add_plan(&conversation, &[
+            json!({"id":"fix","title":"Fix","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Fix it","change_kind":"code","kind":"implementation"}),
+        ])
+        .unwrap()
+        .remove(0);
+    let call = |role: &str, turn: &store::Turn, tool: &str, args: Value| {
+        core.agent_tool(&conversation, role, &turn.id, tool, &args)
+    };
+    let spec: tasks::TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
+    let checks = |status: &str| {
+        tasks::obligations(&spec)
+            .into_iter()
+            .chain(tasks::hygiene_obligations())
+            .map(|(id, _)| {
+                let status = if id == "C1" { status } else { "ok" };
+                (id, json!({"status":status,"note":"ran it"}))
+            })
+            .collect::<serde_json::Map<_, _>>()
+    };
+    task.round = 1;
+    core.store.update_task(&task).unwrap();
+    core.store.test_completion(&task, "first");
+    let (role, turn) = start(&core, &conversation, &task, true);
+    let failing = call(
+        &role,
+        &turn,
+        "record_evidence",
+        json!({"label":"fails","text":"exit 1"}),
+    )
+    .unwrap();
+    call(&role, &turn, "review", json!({"report":"broken","checks":checks("issue"),"findings":[
+        {"check":"C1","severity":"high","issue":"It fails","where":"a.rs:1","reproduction":{"scenario":"Run the tool\nwith Zażółć","evidence":failing["evidence"]["id"]}}
+    ]}))
+    .unwrap();
+    core.store
+        .finish_turn(&turn.id, TurnStatus::Done, None)
+        .unwrap();
+    let (_, verdict) = {
+        task.round = 2;
+        core.store.update_task(&task).unwrap();
+        core.store.test_completion(&task, "second");
+        let (_, next) = start(&core, &conversation, &task, true);
+        let found = core
+            .store
+            .previous_task_review(&conversation, &task, &next.id)
+            .unwrap()
+            .unwrap();
+        core.store
+            .finish_turn(&next.id, TurnStatus::Interrupted, None)
+            .unwrap();
+        found
+    };
+    let finding = verdict.findings[0]["id"].as_str().unwrap().to_owned();
+    let (role, turn) = start(&core, &conversation, &task, true);
+    let passing = call(
+        &role,
+        &turn,
+        "record_evidence",
+        json!({"label":"passes","text":"exit 0"}),
+    )
+    .unwrap();
+    let review = |scenario: &str, evidence: &Value| {
+        call(
+            &role,
+            &turn,
+            "review",
+            json!({"report":"fixed","checks":checks("ok"),"findings":[],
+            "resolved":[finding, "check:C1"],
+            "resolution_evidence":{
+                &finding:{"scenario":scenario,"evidence":evidence},
+                "check:C1":{"scenario":"not a reproduction","evidence":"none"}}}),
+        )
+    };
+    let error = review("Something else", &passing["evidence"]["id"])
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(r"Run the tool\nwith Zażółć"), "{error}");
+    let error = review("Run the tool with Zażółć", &failing["evidence"]["id"])
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("must cite new evidence"), "{error}");
+    review("run the tool with zażółć", &passing["evidence"]["id"]).unwrap();
+}
+
+#[test]
+fn automatic_evidence_never_blocks_a_completion() {
+    let (_directory, core, conversation, tasks) = fixture();
+    let mut task = tasks[0].clone();
+    let mut oldest = Value::Null;
+    for round in 1..=2 {
+        task.round = round;
+        core.store.update_task(&task).unwrap();
+        let (role, turn) = start(&core, &conversation, &task, false);
+        for number in 0..store::MAX_RESULT_EVIDENCE {
+            let record = core
+                .store
+                .record_evidence(&turn.id, &format!("run {number}"), "output")
+                .unwrap();
+            if oldest.is_null() {
+                oldest = json!(record.id);
+            }
+        }
+        core.agent_tool(
+            &conversation,
+            &role,
+            &turn.id,
+            "complete",
+            &json!({"summary":"done","report":"done","evidence":[oldest]}),
+        )
+        .unwrap();
+        core.store
+            .finish_turn(&turn.id, TurnStatus::Done, None)
+            .unwrap();
+        let kept = core.store.result_evidence(&turn.id).unwrap();
+        assert!(kept.iter().any(|record| json!(record.id) == oldest));
+    }
+}

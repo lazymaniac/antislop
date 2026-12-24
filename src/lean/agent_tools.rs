@@ -133,6 +133,7 @@ impl Core {
         let mut result = turn_result::task_tool_result(tool, args)?;
         if let TurnResult::Review { verdict, .. } = &mut result {
             self.carry_review_findings(conversation, role, turn, verdict, &args["carry_findings"])?;
+            self.keep_required_resolution_evidence(conversation, role, turn, verdict)?;
         }
         let evidence = self.completion_evidence(conversation, role, turn, args, &result)?;
         self.record_task_result_with_evidence(conversation, role, turn, result, &evidence)
