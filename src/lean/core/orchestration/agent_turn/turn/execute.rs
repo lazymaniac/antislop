@@ -223,6 +223,13 @@ fn check_retained_inputs(core: &Core, state: &TurnState<'_>) -> Result<()> {
         .ok_or_else(|| Error::Invalid("task no longer exists".into()))?;
     let contract: TaskContract = serde_json::from_value(task.spec)?;
     if reviewer {
+        // The turn must be an exactly-registered marked review turn
+        // whose generation pin is present and intact; a missing or
+        // corrupt pin errors before the native CLI connects, never
+        // falls back to defaults or live configuration.
+        // Errors on a missing/corrupt pin, a scope or generation
+        // mismatch, or a marked generation whose pin is gone.
+        let _binding = core.store.review_risk_binding_for_turn(&state.turn.id)?;
         core.check_planning_task_inputs(
             state.conversation,
             &state.role,

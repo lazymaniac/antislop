@@ -1049,6 +1049,7 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
             add_dirs: vec![],
 
             upto_message: 0,
+            review_generation: None,
         };
         assert!(
             core.turn(setup, &AtomicBool::new(false), |_, _| {
@@ -2104,6 +2105,7 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
                     cwd: dir.path().into(),
                     add_dirs: vec![],
                     upto_message: 0,
+                    review_generation: None,
                 };
                 let answer = core
                     .turn(setup, &AtomicBool::new(false), |_, inputs| {
@@ -2160,12 +2162,18 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
         assert_eq!(
             launches.len(),
             5,
-            "one failed startup plus one process per completed worker turn"
+            "one failed startup and one process per successful turn, retired after its result"
         );
-        assert_eq!(launches[1]["session_file"], histories[0]);
-        assert_eq!(launches[2]["session_file"], histories[0]);
-        assert_eq!(launches[3]["session_file"], histories[1]);
-        assert_eq!(launches[4]["session_file"], histories[1]);
+        assert!(
+            histories
+                .iter()
+                .all(|path| launches[0]["session_file"] != *path),
+            "the failed startup's session was bound"
+        );
+        for (launch, history) in launches[1..].chunks(2).zip(&histories) {
+            assert_eq!(launch[0]["session_file"], *history);
+            assert_eq!(launch[1]["session_file"], *history);
+        }
         let events = core.store.events_since(&conversation, 0, 1000).unwrap();
         assert_eq!(
             events

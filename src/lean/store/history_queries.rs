@@ -49,6 +49,48 @@ impl Store {
         Ok(payload)
     }
 
+    /// Reads one bounded piece of the ordered `[{id, text}]` risk selection a
+    /// code review completed with. Events that predate references carry the
+    /// list inline and are served from it unchanged.
+    fn review_selection_content(
+        &self,
+        conversation: &str,
+        event: u64,
+        offset: u64,
+    ) -> Result<crate::lean::content::Chunk> {
+        let encoded: String = self.db().query_row(
+            "SELECT payload FROM events WHERE conversation_id=?1 AND seq=?2 AND kind='code_review'",
+            params![conversation, event as i64],
+            |row| row.get(0),
+        )?;
+        let payload: Value = serde_json::from_str(&encoded)?;
+        let selection = &payload["selected_risks"];
+        if let Some(reference) = selection.get("session_content") {
+            return self
+                .content
+                .chunk(&serde_json::from_value(reference.clone())?, offset);
+        }
+        if !selection.is_array() {
+            return Err(Error::Invalid(
+                payload["selected_risks_error"]
+                    .as_str()
+                    .unwrap_or("code review event has no risk selection")
+                    .to_owned(),
+            ));
+        }
+        let text = selection.to_string();
+        let start = usize::try_from(offset)
+            .ok()
+            .filter(|start| text.is_char_boundary(*start))
+            .ok_or_else(|| Error::Invalid("content offset is out of range".into()))?;
+        let end = text.floor_char_boundary(start.saturating_add(crate::lean::content::CHUNK_BYTES));
+        Ok(crate::lean::content::Chunk {
+            text: text[start..end].to_owned(),
+            next_offset: end as u64,
+            done: end == text.len(),
+        })
+    }
+
     /// Reads only one bounded piece of an event's text after checking ownership.
     pub fn session_content(
         &self,
@@ -57,6 +99,9 @@ impl Store {
         field: &str,
         offset: u64,
     ) -> Result<crate::lean::content::Chunk> {
+        if field == "selected_risks" {
+            return self.review_selection_content(conversation, event, offset);
+        }
         crate::require(
             matches!(field, "text" | "delta"),
             "invalid session content field",
@@ -143,6 +188,7 @@ impl Store {
                 .transpose()?,
             freshness_token: None,
             checks: None,
+            obligations: None,
         })
     }
 

@@ -79,15 +79,16 @@ fn options_delivery_and_missing_choice_obligation_survive_reviewer_followups() {
             ("reviewer-fresh-round", true),
             ("reviewer-same-round-followup", false),
         ] {
-            let prompt = tasks::reviewer_turn_prompt(
-                "project",
-                &task,
-                "Worker claims A",
-                Some("git diff base result"),
+            let prompt = tasks::reviewer_turn_prompt(tasks::ReviewerTurnPrompt {
+                project: "project",
+                task: &task,
+                report: "Worker claims A",
+                changes: Some("git diff base result"),
                 fresh,
-                &upstream,
-                &[],
-            );
+                upstream: &upstream,
+                earlier: &[],
+                selected_risks: &antislop::lean::risks::default_for_task(&task),
+            });
             println!("PATH={path}\n{prompt}\nEND PATH={path}");
             assert_eq!(prompt.matches(report).count(), 1, "{path}");
             if fresh {
@@ -128,7 +129,16 @@ fn read_only_continuations_preserve_access_without_writer_binding() {
         Some("Apply the scoped user instruction."),
         "",
     );
-    let reviewer = tasks::reviewer_turn_prompt("project", &task, "report", None, false, "", &[]);
+    let reviewer = tasks::reviewer_turn_prompt(tasks::ReviewerTurnPrompt {
+        project: "project",
+        task: &task,
+        report: "report",
+        changes: None,
+        fresh: false,
+        upstream: "",
+        earlier: &[],
+        selected_risks: &antislop::lean::risks::default_for_task(&task),
+    });
     assert!(!worker.contains("options report is binding"));
     assert!(!reviewer.contains("Independently review requirements"));
 }
@@ -151,7 +161,13 @@ fn a_read_only_worker_gets_read_only_rules() {
 #[test]
 fn reviewers_never_block_on_path_or_revision_mismatches() {
     let task = task(false);
-    let prompt = tasks::reviewer_prompt("project", &task, "report", None);
+    let prompt = tasks::reviewer_prompt(
+        "project",
+        &task,
+        "report",
+        None,
+        &antislop::lean::risks::default_for_task(&task),
+    );
     assert!(
         prompt.contains("Report only concrete defects or evidence gaps"),
         "{prompt}"

@@ -27,6 +27,27 @@ impl Store {
         self.record_spooled_document(conversation, producer, path, source_commit, prepared)
     }
 
+    /// Publishes `text` and syncs its directory entry, so a caller may commit
+    /// its reference. The returned lease protects the file from cleanup and
+    /// must be held until that commit.
+    pub(in crate::lean) fn publish_durable_text(
+        &self,
+        text: &str,
+    ) -> Result<crate::lean::content::PublishedContent> {
+        let prepared = self
+            .content
+            .prepare_text(text.as_bytes())?
+            .ok_or_else(|| crate::Error::Invalid("content to retain is not text".into()))?;
+        let published = {
+            let _guard = self.content_write.lock().expect("content write mutex");
+            self.content.publish(prepared)?
+        };
+        match self.content.sync_published_entries() {
+            Ok(()) => Ok(published),
+            Err(error) => self.collect_orphan(published, error),
+        }
+    }
+
     pub(in crate::lean) fn spool_text_content(
         &self,
         reader: impl std::io::Read,
@@ -88,22 +109,22 @@ impl Store {
         Ok(())
     }
 
-    fn collect_orphan(
+    fn collect_orphan<T>(
         &self,
         published: crate::lean::content::PublishedContent,
         error: crate::Error,
-    ) -> Result<()> {
+    ) -> Result<T> {
         let _guard = self.content_write.lock().expect("content write mutex");
         let mut db = self.db();
         self.discard_after_error(published, &mut db, error)
     }
 
-    fn discard_after_error(
+    fn discard_after_error<T>(
         &self,
         published: crate::lean::content::PublishedContent,
         db: &mut rusqlite::Connection,
         error: crate::Error,
-    ) -> Result<()> {
+    ) -> Result<T> {
         drop(published);
         match self.content.remove_unreferenced(db) {
             Ok(_) => Err(error),

@@ -6,6 +6,18 @@ use crate::{Error, Result};
 use serde_json::{Value, json};
 use std::io::Read;
 
+/// Enforce the absolute MCP body ceiling with an actionable repair hint.
+/// `MAX_FRAME` chunking is a different transport layer and is deliberately
+/// not consulted here.
+pub(super) fn ensure_body(size: usize, artifact: &str) -> Result<()> {
+    crate::require(
+        size <= crate::transport::MCP_BODY,
+        &format!(
+            "{artifact} requires {size} bytes, exceeding the 64 MiB lean MCP gateway BODY; repair the selection/contract or create a fresh input generation with a smaller review selection before execution (4 MiB MAX_FRAME chunking does not remove this absolute limit)"
+        ),
+    )
+}
+
 /// The stdio side of the gateway, for CLIs that can only be given a stdio MCP
 /// server (Agy): the CLI starts `antislop mcp-bridge`, which forwards each
 /// JSON-RPC line to the gateway named by the environment it inherited.
@@ -108,17 +120,45 @@ pub(super) fn serve(shared: &Shared, mut request: tiny_http::Request) -> Result<
     if request.method() != &tiny_http::Method::Post {
         return respond(request, 405, None);
     }
-    let Some(message) = read_message(&mut request)? else {
-        return respond(
-            request,
-            400,
-            Some(error(Value::Null, -32700, "invalid JSON")),
-        );
+    let message = match read_message(&mut request) {
+        Ok(Some(message)) => message,
+        Ok(None) => {
+            return respond(
+                request,
+                400,
+                Some(error(Value::Null, -32700, "invalid JSON")),
+            );
+        }
+        Err(err) => {
+            let status = if matches!(&err, Error::Invalid(_)) {
+                413
+            } else {
+                400
+            };
+            return respond(
+                request,
+                status,
+                Some(error(Value::Null, -32600, &err.to_string())),
+            );
+        }
     };
     let Some(id) = message.get("id").cloned() else {
         return respond(request, 202, None);
     };
-    let reply = handle_message(shared, &message, id)?;
+    let reply = match handle_message(shared, &message, id.clone()) {
+        Ok(reply) => reply,
+        Err(err) => error(id.clone(), -32603, &err.to_string()),
+    };
+    // Responses are bounded too. In particular, a historical pin that can
+    // still be read must produce an actionable JSON-RPC error rather than an
+    // untransportable tools/list or result body.
+    let reply = match serde_json::to_vec(&reply) {
+        Ok(bytes) => match ensure_body(bytes.len(), "MCP response") {
+            Ok(()) => reply,
+            Err(err) => error(id.clone(), -32603, &err.to_string()),
+        },
+        Err(err) => error(id.clone(), -32603, &err.to_string()),
+    };
     respond(request, 200, Some(reply))
 }
 
@@ -132,9 +172,14 @@ fn read_message(request: &mut tiny_http::Request) -> Result<Option<Value>> {
     let mut text = String::new();
     request
         .as_reader()
-        .take(BODY)
+        .take(BODY + 1)
         .read_to_string(&mut text)
         .map_err(Error::Io)?;
+    if text.len() as u64 > BODY {
+        return Err(invalid(
+            "MCP request body exceeds the 64 MiB gateway BODY; reduce the request (4 MiB MAX_FRAME chunking is a separate daemon transport limit)",
+        ));
+    }
     Ok(serde_json::from_str(&text).ok())
 }
 

@@ -29,6 +29,7 @@ struct ReviewTurn<'a> {
     upstream: &'a str,
     findings: &'a [serde_json::Value],
     user_checks: String,
+    selected_risks: Vec<(String, String)>,
 }
 
 pub(super) struct VerdictSave<'a> {
@@ -40,26 +41,42 @@ pub(super) struct VerdictSave<'a> {
     pub changes: Option<&'a str>,
     pub summary_effect: Option<(String, bool)>,
     pub repairs: u64,
+    pub selected_risks: Vec<(String, String)>,
 }
 
-pub(super) fn run(mut input: ReviewRound<'_>) -> Result<Option<Verdict>> {
-    let answer = request_review(&mut input)?;
+pub(super) struct CompletedReview {
+    pub verdict: Verdict,
+    pub selected_risks: Vec<(String, String)>,
+}
+
+pub(super) fn run(mut input: ReviewRound<'_>) -> Result<Option<CompletedReview>> {
+    // Pin (or reuse) this generation's selection before the reviewer
+    // launches, from the active project Config on first registration.
+    let selected_risks = input.core.pin_review_risks(input.task, input.spec)?;
+    let answer = request_review(&mut input, &selected_risks)?;
     let Some(answer) = answer else {
         input
             .core
             .stop_task(input.conversation, input.task, input.reviewer, input.cancel)?;
         return Ok(None);
     };
-    parse_verdict(
+    let verdict = parse_verdict(
         input.core,
         input.conversation,
         input.task,
         answer,
         input.report,
-    )
+    )?;
+    Ok(verdict.map(|verdict| CompletedReview {
+        verdict,
+        selected_risks,
+    }))
 }
 
-fn request_review(input: &mut ReviewRound<'_>) -> Result<Option<String>> {
+fn request_review(
+    input: &mut ReviewRound<'_>,
+    selected_risks: &[(String, String)],
+) -> Result<Option<String>> {
     input
         .core
         .set_status(input.conversation, input.task, status::REVIEWING)?;
@@ -94,6 +111,7 @@ fn request_review(input: &mut ReviewRound<'_>) -> Result<Option<String>> {
         upstream: input.upstream,
         findings: input.findings,
         user_checks: checks,
+        selected_risks: selected_risks.to_vec(),
     })
 }
 
@@ -112,6 +130,7 @@ fn run_review_turn(input: ReviewTurn<'_>) -> Result<Option<String>> {
                 input.findings,
                 &input.user_checks,
                 inputs,
+                &input.selected_risks,
             )
         })
 }
@@ -138,25 +157,24 @@ fn parse_verdict(
     }
 }
 
+/// Stores the checks a complete verdict reports, in obligation order.
 pub(super) fn record_checks(
     core: &Core,
     conversation: &str,
     task: &Task,
     spec: &TaskContract,
     verdict: &Verdict,
+    selected_risks: &[(String, String)],
 ) -> Result<()> {
-    let obligations = tasks::task_review_obligations(spec, &format!("reviewer:{}", task.id))
-        .unwrap_or_else(|_| tasks::obligations(spec));
-    for (id, _) in &obligations {
-        record_one(core, conversation, task, verdict, id);
-    }
-    Ok(())
+    let updates: Vec<_> = tasks::review_obligations(spec, selected_risks)
+        .iter()
+        .filter_map(|(id, _)| check_update(verdict, id))
+        .collect();
+    core.store.set_verdict_checks(conversation, task, &updates)
 }
 
-fn record_one(core: &Core, conversation: &str, task: &Task, verdict: &Verdict, id: &str) {
-    let Some(entry) = verdict.coverage.get(id) else {
-        return;
-    };
+fn check_update(verdict: &Verdict, id: &str) -> Option<tasks::CheckUpdate> {
+    let entry = verdict.coverage.get(id)?;
     let status = entry["status"]
         .as_str()
         .map(str::to_ascii_lowercase)
@@ -165,29 +183,17 @@ fn record_one(core: &Core, conversation: &str, task: &Task, verdict: &Verdict, i
         entry["note"].as_str().unwrap_or_default(),
         tasks::DETAIL_LIMIT,
     );
-    core.record_check(
-        conversation,
-        task,
-        &tasks::CheckUpdate {
-            id: id.to_owned(),
-            status,
-            note,
-        },
-    );
+    Some(tasks::CheckUpdate {
+        id: id.to_owned(),
+        status,
+        note,
+    })
 }
 
 pub(super) fn save_verdict(mut input: VerdictSave<'_>) -> Result<()> {
     stamp_verdict(input.task, &mut input.verdict);
     input.task.verdict = Some(serde_json::to_value(&input.verdict)?);
-    set_feedback(
-        input.task,
-        input.spec,
-        &input.verdict,
-        input.report,
-        input.changes,
-        input.summary_effect,
-        input.repairs,
-    );
+    set_feedback(&mut input);
     if input.spec.kind == WorkKind::Options && input.verdict.approved {
         let result = input.core.store.completed_task_output(input.task)?;
         let selection: turn_result::Selection =
@@ -218,18 +224,21 @@ fn stamp_verdict(task: &Task, verdict: &mut Verdict) {
     *verdict = serde_json::from_value(value).expect("stamped verdict deserializes");
 }
 
-fn set_feedback(
-    task: &mut Task,
-    spec: &TaskContract,
-    verdict: &Verdict,
-    report: &str,
-    changes: Option<&str>,
-    summary_effect: Option<(String, bool)>,
-    repairs: u64,
-) {
-    let obligations = tasks::task_review_obligations(spec, &format!("reviewer:{}", task.id))
-        .unwrap_or_else(|_| tasks::obligations(spec));
+fn set_feedback(input: &mut VerdictSave<'_>) {
+    let VerdictSave {
+        task,
+        spec,
+        verdict,
+        report,
+        changes,
+        summary_effect,
+        repairs,
+        selected_risks,
+        ..
+    } = input;
+    let obligations = tasks::review_obligations(spec, selected_risks);
     let effect = summary_effect
+        .take()
         .or_else(|| changes.map(|change| (change.to_owned(), false)))
         .or_else(|| (!spec.change_kind.has_delivery()).then(|| tasks::report_effect(report)));
     let (effect, effect_cut) = tasks::effect_keys(&effect);
@@ -245,7 +254,7 @@ fn set_feedback(
     if let Some(source) = carried {
         task.feedback.as_mut().unwrap()["carried_from"] = source.into();
     }
-    if repairs > 0 {
-        task.feedback.as_mut().expect("round feedback")["integration_repairs"] = json!(repairs);
+    if *repairs > 0 {
+        task.feedback.as_mut().expect("round feedback")["integration_repairs"] = json!(*repairs);
     }
 }

@@ -498,6 +498,7 @@ fn worker_setup<'a>(input: &WorkerRound<'a>) -> TurnSetup<'a> {
         cwd: input.workdir.to_path_buf(),
         add_dirs: worker_dirs(input.spec, input.add_dirs),
         upto_message: 0,
+        review_generation: None,
     }
 }
 

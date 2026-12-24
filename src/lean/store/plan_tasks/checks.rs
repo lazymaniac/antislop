@@ -1,4 +1,32 @@
+use super::super::mail_and_events::INSERT_EVENT;
 use super::*;
+use crate::lean::scope::require_task_inputs;
+use crate::lean::tasks::CheckUpdate;
+
+const UPSERT_CHECK: &str = "INSERT INTO checks(task_id,round,check_id,state,status,note,updated_ms)
+     VALUES(?1,?2,?3,?4,?5,?6,?7)
+     ON CONFLICT(task_id,round,check_id) DO UPDATE SET
+       state=?4,status=?5,note=?6,updated_ms=?7
+     WHERE state IS NOT ?4 OR status IS NOT ?5 OR note IS NOT ?6";
+
+type CheckRow = (String, Option<String>, String);
+
+impl CheckUpdate {
+    /// `settled` once the reviewer gave a status, `checking` until then.
+    pub(in crate::lean) fn state(&self) -> &'static str {
+        if self.status.is_some() {
+            "settled"
+        } else {
+            "checking"
+        }
+    }
+
+    /// The payload of the `check` event that tells frontends about this update.
+    pub(in crate::lean) fn event_payload(&self, task: &Task) -> Value {
+        serde_json::json!({"id": task.spec["id"], "task": task.id, "round": task.round,
+            "check": self.id, "state": self.state(), "status": self.status})
+    }
+}
 
 impl Store {
     pub fn set_check(
@@ -15,14 +43,61 @@ impl Store {
             return Ok(false);
         };
         let changed = self.db().execute(
-            "INSERT INTO checks(task_id,round,check_id,state,status,note,updated_ms)
-             VALUES(?1,?2,?3,?4,?5,?6,?7)
-             ON CONFLICT(task_id,round,check_id) DO UPDATE SET
-               state=?4,status=?5,note=?6,updated_ms=?7
-             WHERE state IS NOT ?4 OR status IS NOT ?5 OR note IS NOT ?6",
+            UPSERT_CHECK,
             params![task, round, check, state, status, note, now_ms()],
         )?;
         Ok(changed > 0)
+    }
+
+    /// Stores the checks of a verdict in the given order, each with its `check`
+    /// event when it changed its row, merging as [`Store::set_check`] does.
+    /// Rows and events commit together, and only for the task's current inputs.
+    pub(in crate::lean) fn set_verdict_checks(
+        &self,
+        conversation: &str,
+        task: &Task,
+        updates: &[CheckUpdate],
+    ) -> Result<()> {
+        let mut db = self.db();
+        let transaction = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        require_task_inputs(&transaction, task)?;
+        let mut rows = round_checks(&transaction, &task.id, task.round)?;
+        {
+            let mut upsert = transaction.prepare(UPSERT_CHECK)?;
+            let mut event = transaction.prepare(INSERT_EVENT)?;
+            for update in updates {
+                let Some(row) = merge_check(
+                    rows.get(&update.id).cloned(),
+                    update.state(),
+                    update.status.as_deref(),
+                    &update.note,
+                ) else {
+                    continue;
+                };
+                let (state, status, note) = row;
+                let changed = upsert.execute(params![
+                    task.id,
+                    task.round,
+                    update.id,
+                    state,
+                    status,
+                    note,
+                    now_ms()
+                ])?;
+                if changed > 0 {
+                    event.execute(params![
+                        conversation,
+                        None::<&str>,
+                        task.plan_id,
+                        "check",
+                        update.event_payload(task).to_string()
+                    ])?;
+                }
+                rows.insert(update.id.clone(), (state.to_owned(), status, note));
+            }
+        }
+        transaction.commit()?;
+        Ok(())
     }
 
     pub fn update_task(&self, task: &Task) -> Result<()> {
@@ -34,12 +109,7 @@ impl Store {
     }
 }
 
-fn previous_check(
-    store: &Store,
-    task: &str,
-    round: u32,
-    check: &str,
-) -> Result<Option<(String, Option<String>, String)>> {
+fn previous_check(store: &Store, task: &str, round: u32, check: &str) -> Result<Option<CheckRow>> {
     Ok(store
         .db()
         .query_row(
@@ -50,8 +120,21 @@ fn previous_check(
         .optional()?)
 }
 
+fn round_checks(
+    db: &rusqlite::Connection,
+    task: &str,
+    round: u32,
+) -> Result<std::collections::HashMap<String, CheckRow>> {
+    let mut statement =
+        db.prepare("SELECT check_id,state,status,note FROM checks WHERE task_id=?1 AND round=?2")?;
+    let rows = statement.query_map(params![task, round], |row| {
+        Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?)))
+    })?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
 fn merge_check<'a>(
-    previous: Option<(String, Option<String>, String)>,
+    previous: Option<CheckRow>,
     state: &'a str,
     status: Option<&'a str>,
     note: &str,

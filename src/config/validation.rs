@@ -108,6 +108,11 @@ pub(crate) fn collect_with_counts(
     if !collector.stopped() {
         validate_routing(config, &mut collector);
     }
+    if !collector.stopped()
+        && let Err(error) = super::review_risks::validate(config)
+    {
+        collector.push(vec!["review_risks".into()], error.to_string());
+    }
     (collector.issues, collector.counts)
 }
 

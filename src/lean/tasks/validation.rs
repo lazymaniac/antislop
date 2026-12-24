@@ -1,5 +1,7 @@
 use super::*;
 use crate::lean::prompts;
+use std::borrow::Borrow;
+use std::collections::HashSet;
 
 /// The id of the obligation to meet the task's own goal.
 pub const GOAL_CHECK: &str = "goal";
@@ -63,6 +65,7 @@ pub fn task_review_applies(task: &TaskContract, role: &str) -> bool {
 pub fn task_review_obligations(
     task: &TaskContract,
     role: &str,
+    selected_risks: &[(String, String)],
 ) -> crate::Result<Vec<(String, String)>> {
     if let Some(criterion) = task
         .acceptance_criteria
@@ -74,20 +77,36 @@ pub fn task_review_obligations(
             task.id, criterion.id, criterion.id
         )));
     }
-    let mut result = obligations(task);
+    let mut result = obligations_for(task, selected_risks);
     if task_review_applies(task, role) {
         result.extend(hygiene_obligations());
     }
     Ok(result)
 }
 
+/// Obligations of the task's own reviewer; without the hygiene checks for a
+/// reserved-id collision, which plan validation rejects.
+pub fn review_obligations(
+    task: &TaskContract,
+    selected_risks: &[(String, String)],
+) -> Vec<(String, String)> {
+    task_review_obligations(task, &format!("reviewer:{}", task.id), selected_risks)
+        .unwrap_or_else(|_| obligations_for(task, selected_risks))
+}
+
 /// What a task's reviewer must account for in its verdict, with ids: the
 /// task's goal (`goal`), each acceptance criterion assigned to it (by its
 /// task-local id) and its kind's share of the risk catalog (`R001`…). Nothing
 /// else: no generated risks and no checks the runtime adds on its own.
-/// Authored compatibility list; use [`task_review_obligations`] for an
-/// independent code review.
-pub fn obligations(task: &TaskContract) -> Vec<(String, String)> {
+/// Compose the goal, authored criteria, and an explicitly selected risk list.
+/// Callers own selection: the pinned generation selection for task reviews,
+/// the effective project catalog for fresh previews and independent
+/// requests, and the named shipped defaults only for legacy interpretation.
+pub fn obligations_for<I>(task: &TaskContract, selected_risks: I) -> Vec<(String, String)>
+where
+    I: IntoIterator,
+    I::Item: std::borrow::Borrow<(String, String)>,
+{
     std::iter::once((
         GOAL_CHECK.to_owned(),
         format!(prompts::template!(OBLIGATIONS), task.goal),
@@ -97,7 +116,10 @@ pub fn obligations(task: &TaskContract) -> Vec<(String, String)> {
             .iter()
             .map(|criterion| (criterion.id.clone(), criterion.text.clone())),
     )
-    .chain(crate::lean::risks::for_task(task))
+    .chain(selected_risks.into_iter().map(|risk| {
+        let (id, text) = risk.borrow();
+        (id.clone(), text.clone())
+    }))
     .collect()
 }
 
@@ -137,14 +159,16 @@ pub fn unaccounted<'a>(
 
 /// A verdict counts only with every obligation accounted for; one marked
 /// `issue` or `blocked` (it could not be settled; missing data is not `ok`)
-/// rejects it, and its note reaches the worker as a finding. For a read-only
-/// task (`read_only`) an `issue` on a risk (`R…`) describes the state of the
-/// code the report analyses, which the worker cannot change; it stays in the
-/// verdict's coverage and does not reject the report.
-pub fn settle(verdict: &mut Verdict, obligations: &[(String, String)], read_only: bool) {
+/// rejects it, and its note reaches the worker as a finding.
+/// Returns the obligations the reviewer's verdict did not account for.
+pub fn settle<'a>(
+    verdict: &mut Verdict,
+    obligations: &'a [(String, String)],
+) -> Vec<&'a (String, String)> {
     let missing = unaccounted(verdict, obligations);
     append_missing_finding(verdict, &missing);
-    append_unsettled_findings(verdict, obligations, read_only);
+    append_unsettled_findings(verdict, obligations);
+    missing
 }
 
 fn append_missing_finding(verdict: &mut Verdict, missing: &[&(String, String)]) {
@@ -166,17 +190,19 @@ fn append_missing_finding(verdict: &mut Verdict, missing: &[&(String, String)]) 
     }));
 }
 
-fn append_unsettled_findings(
-    verdict: &mut Verdict,
-    obligations: &[(String, String)],
-    _read_only: bool,
-) {
+fn append_unsettled_findings(verdict: &mut Verdict, obligations: &[(String, String)]) {
+    let mut severe = severe_checks(&verdict.findings);
     for (id, text) in obligations {
-        append_unsettled_finding(verdict, id, text);
+        append_unsettled_finding(verdict, &mut severe, id, text);
     }
 }
 
-fn append_unsettled_finding(verdict: &mut Verdict, id: &str, text: &str) {
+fn append_unsettled_finding(
+    verdict: &mut Verdict,
+    severe: &mut HashSet<String>,
+    id: &str,
+    text: &str,
+) {
     let entry = verdict.coverage.get(id).cloned().unwrap_or_default();
     let unsettled = match entry["status"]
         .as_str()
@@ -188,7 +214,8 @@ fn append_unsettled_finding(verdict: &mut Verdict, id: &str, text: &str) {
         _ => return,
     };
     verdict.approved = false;
-    if has_severe_check_finding(verdict, id) {
+    // The finding added here is severe too, so a repeated id adds only one.
+    if !severe.insert(id.to_owned()) {
         return;
     }
     verdict.findings.push(serde_json::json!({
@@ -198,14 +225,13 @@ fn append_unsettled_finding(verdict: &mut Verdict, id: &str, text: &str) {
     }));
 }
 
-fn has_severe_check_finding(verdict: &Verdict, id: &str) -> bool {
-    verdict.findings.iter().any(|finding| {
-        finding["check"] == id
-            && matches!(
-                finding["severity"].as_str(),
-                Some("critical" | "high" | "medium")
-            )
-    })
+/// The checks that already have a blocking finding.
+fn severe_checks(findings: &[serde_json::Value]) -> HashSet<String> {
+    findings
+        .iter()
+        .filter(|finding| crate::lean::progress::blocks(finding))
+        .filter_map(|finding| finding["check"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// One progress line of a reviewer: it started on an obligation (`status`

@@ -204,8 +204,20 @@ fn absolute_noncanonical_paths_do_not_inherit_a_known_origin() {
 fn all_fields_round_trip_and_invalid_values_stay_in_draft() {
     let source = include_str!("../../../../examples/antislop.toml");
     let mut editor = ConfigEditor::new(source, "antislop.toml".into()).unwrap();
+    let saved = editor.source().unwrap();
+    // The example documents the catalog only in comments; a round trip
+    // must preserve those comments without materializing an active
+    // `review_risks` table (parsed as no overrides).
+    assert!(
+        saved.lines().all(|line| {
+            let trimmed = line.trim_start();
+            trimmed.starts_with('#') || !trimmed.contains("review_risks")
+        }),
+        "editor materialized an active review_risks entry"
+    );
+    assert!(Config::from_toml(&saved).unwrap().review_risks.is_empty());
     assert_eq!(
-        Config::from_toml(&editor.source().unwrap()).unwrap(),
+        Config::from_toml(&saved).unwrap(),
         Config::from_toml(source).unwrap()
     );
     let index = editor

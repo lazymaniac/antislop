@@ -8,6 +8,7 @@ struct ManualReview {
     base: String,
     stat: String,
     verdict: Verdict,
+    selected_risks: Vec<(String, String)>,
 }
 
 pub(super) fn apply(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
@@ -95,21 +96,16 @@ fn prepare_review(core: &Core, work: &mut RecoveryWork) -> Result<ManualReview> 
         super::ensure_current(core, work)?;
         core.set_status(&work.req.conversation, &mut work.task, status::REVIEWING)?;
     }
-    let verdict = run_reviewer(core, work, &snapshot, &changes)?;
-    let obligations =
-        tasks::task_review_obligations(&work.spec, &format!("reviewer:{}", work.task.id))
-            .unwrap_or_else(|_| tasks::obligations(&work.spec));
+    let (verdict, selected_risks) = run_reviewer(core, work, &snapshot, &changes)?;
+    let obligations = tasks::review_obligations(&work.spec, &selected_risks);
     let mut verdict = verdict;
-    tasks::settle(
-        &mut verdict,
-        &obligations,
-        !work.spec.change_kind.has_delivery(),
-    );
+    tasks::settle(&mut verdict, &obligations);
     Ok(ManualReview {
         snapshot,
         base,
         stat,
         verdict,
+        selected_risks,
     })
 }
 
@@ -118,7 +114,10 @@ fn run_reviewer(
     work: &mut RecoveryWork,
     snapshot: &str,
     changes: &str,
-) -> Result<Verdict> {
+) -> Result<(Verdict, Vec<(String, String)>)> {
+    // Pin (or reuse) this generation's selection before the reviewer
+    // launches, from the active project Config on first registration.
+    let selected_risks = core.pin_review_risks(&work.task, &work.spec)?;
     let (setup, project) = reviewer_setup(core, work, snapshot)?;
     let upstream = core.upstream(&work.task.plan_id, &work.spec)?;
     let context = format!(
@@ -146,10 +145,11 @@ fn run_reviewer(
             &upstream,
             &comments,
             inputs,
+            &selected_risks,
         )
     })?;
     require(!cancel.load(Ordering::SeqCst), "manual recovery cancelled")?;
-    decode_answer(core, work, &answer, &cancel)
+    Ok((decode_answer(core, work, &answer, &cancel)?, selected_risks))
 }
 
 fn reviewer_setup<'a>(
@@ -605,6 +605,7 @@ fn reviewer_prompt(
     upstream: &str,
     check_comments: &str,
     inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
+    selected_risks: &[(String, String)],
 ) -> String {
     tasks::reviewer_result_prompt(
         project,
@@ -616,6 +617,7 @@ fn reviewer_prompt(
         &[],
         check_comments,
         inputs,
+        selected_risks,
     )
 }
 
@@ -684,8 +686,7 @@ fn feedback(
     round: u32,
 ) -> serde_json::Value {
     let (effect, effect_cut) = tasks::effect(&review.stat, fixed);
-    let obligations = tasks::task_review_obligations(spec, &format!("reviewer:{}", spec.id))
-        .unwrap_or_else(|_| tasks::obligations(spec));
+    let obligations = tasks::review_obligations(spec, &review.selected_risks);
     json!({ "round": round, "effect": effect, "effect_cut": effect_cut,
         "coverage": tasks::coverage(&review.verdict, &obligations),
         "manual_snapshot": { "result": review.snapshot, "round": round } })

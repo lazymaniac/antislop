@@ -136,7 +136,7 @@ impl Store {
         Ok(turn)
     }
 
-    fn resolve_turn_plan(
+    pub(super) fn resolve_turn_plan(
         tx: &rusqlite::Transaction<'_>,
         role: &str,
         plan_id: Option<&str>,
@@ -160,7 +160,7 @@ impl Store {
         Ok(resolved)
     }
 
-    fn insert_turn(
+    pub(super) fn insert_turn(
         tx: &rusqlite::Transaction<'_>,
         conversation: &str,
         role: &str,

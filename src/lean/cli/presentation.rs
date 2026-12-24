@@ -243,8 +243,13 @@ pub fn review_lines(who: &str, review: &Value) -> Vec<String> {
     if review.is_null() {
         return vec![];
     }
+    let unretained = review["selected_risks_error"]
+        .as_str()
+        .map(|error| format!("⚠ {who}: {error}"));
     if let Some(error) = review["error"].as_str() {
-        return vec![format!("⚠ {who} failed: {error}")];
+        return std::iter::once(format!("⚠ {who} failed: {error}"))
+            .chain(unretained)
+            .collect();
     }
     let findings = review_findings(review);
     let mut lines = vec![if review["approved"] == true {
@@ -264,6 +269,7 @@ pub fn review_lines(who: &str, review: &Value) -> Vec<String> {
     }
     lines.extend(findings);
     lines.extend(coverage_lines(review));
+    lines.extend(unretained);
     lines
 }
 

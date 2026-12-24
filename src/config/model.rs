@@ -42,6 +42,24 @@ pub enum WorkKind {
     UiDesign, // Designs user-interface layouts, interaction flows and visual structure for the brief.
 }
 
+impl WorkKind {
+    pub const ALL: [WorkKind; 13] = [
+        WorkKind::Orchestration,
+        WorkKind::Options,
+        WorkKind::Planning,
+        WorkKind::Architecture,
+        WorkKind::Implementation,
+        WorkKind::CodeQuality,
+        WorkKind::Testing,
+        WorkKind::SecurityPerformance,
+        WorkKind::Research,
+        WorkKind::Writing,
+        WorkKind::Analysis,
+        WorkKind::Delivery,
+        WorkKind::UiDesign,
+    ];
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RoleKind {
@@ -144,6 +162,14 @@ pub struct Policy {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct RiskCheck {
+    pub id: String,
+    pub problem: String,
+    pub detect: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub schema_version: u32,
     pub providers: BTreeMap<ProviderKind, ProviderConfig>,
@@ -151,4 +177,8 @@ pub struct Config {
     pub orchestrator: OrchestratorConfig,
     pub routing: BTreeMap<WorkKind, RoleRouting>,
     pub policy: Policy,
+    /// Whole-list overrides keyed by work kind. An omitted key inherits the
+    /// shipped catalog; an explicitly empty vector disables that kind.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub review_risks: BTreeMap<WorkKind, Vec<RiskCheck>>,
 }

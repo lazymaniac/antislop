@@ -38,6 +38,11 @@ impl Core {
     fn prepare_code_review(&self, conversation: &str, plan: &str, id: &str) -> Result<CodeReview> {
         let task = self.task_unscoped(plan, id)?;
         let spec = serde_json::from_value(task.spec.clone())?;
+        // Capture the ordered selected risks now, so later project edits
+        // cannot change this request: the effective selection from the
+        // active project's Config snapshot, with WorkKind/light filtering.
+        let selected_risks =
+            crate::lean::risks::try_effective_for_task(&self.config_snapshot(), &spec)?;
         let (dir, base, result) = self.change(conversation, &task)?;
         let comments = review_comments(&self.store, conversation, plan, id)?;
         let cancel = self.reserve_review(conversation)?;
@@ -51,6 +56,7 @@ impl Core {
             base,
             result,
             comments,
+            selected_risks,
         })
     }
 
@@ -185,6 +191,9 @@ struct CodeReview {
     base: String,
     result: Option<String>,
     comments: Vec<Comment>,
+    /// Ordered risks captured at request preparation; immutable for the
+    /// life of this review and persisted with its completion.
+    selected_risks: Vec<(String, String)>,
 }
 
 fn review_comments(
@@ -230,6 +239,7 @@ fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
         add_dirs: vec![],
 
         upto_message: 0,
+        review_generation: None,
     }
 }
 
@@ -237,16 +247,20 @@ fn review_prompt(
     work: &CodeReview,
     inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
 ) -> String {
-    let spec = inputs.task_contract(
+    // Register the full contract for `read_turn_input` when it is large
+    // enough to offload, but build obligations from the original spec:
+    // the offloaded substitute drops the goal and authored criteria.
+    let _ = inputs.task_contract(
         &work.spec,
         crate::lean::agent_tools::turn_inputs::ReadFor::Review,
     );
     tasks::code_review_prompt(
         &work.dir.to_string_lossy(),
-        &spec,
+        &work.spec,
         &work.base,
         work.result.as_deref(),
         &work.comments,
+        &work.selected_risks,
     )
 }
 
@@ -268,6 +282,30 @@ fn publish_code_review(
     let mut payload = review_json(review);
     payload["id"] = json!(work.spec.id);
     payload["status"] = json!("done");
+    // Retain the exact ordered list captured at preparation by reference, so
+    // the completion evidence shows what this request actually reviewed
+    // against, regardless of later project edits.
+    let selection = json!(
+        work.selected_risks
+            .iter()
+            .map(|(id, text)| json!({"id": id, "text": text}))
+            .collect::<Vec<_>>()
+    );
+    let count = work.selected_risks.len();
+    // The lease keeps cleanup away until the event holds the reference.
+    let retained = core.store.publish_durable_text(&selection.to_string());
+    match &retained {
+        Ok(published) => {
+            payload["selected_risks"] =
+                json!({"session_content": published.reference, "count": count});
+        }
+        Err(error) => {
+            payload["selected_risks"] = json!({"count": count});
+            payload["selected_risks_error"] = json!(format!(
+                "the reviewed risk selection was not retained: {error}"
+            ));
+        }
+    }
     let _ = core.store.append_event(
         &work.conversation,
         None,
@@ -275,6 +313,7 @@ fn publish_code_review(
         "code_review",
         &payload,
     );
+    drop(retained);
     if let Ok(verdict) = review {
         publish_review_message(core, work, verdict);
     }
@@ -298,6 +337,250 @@ fn publish_review_message(core: &Core, work: &CodeReview, verdict: &Verdict) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::agent_tools::turn_inputs::TurnInputs;
+    use crate::lean::store::Event;
+    use serde_json::Value;
+    use std::sync::atomic::AtomicBool;
+
+    fn review_spec(goal: String) -> TaskContract {
+        serde_json::from_value(serde_json::json!({
+            "id": "send",
+            "title": "Send",
+            "goal": goal,
+            "kind": "implementation",
+            "change_kind": "code",
+            "acceptance_criteria": [{"id": "C4", "text": "Drafts remain recoverable"}],
+        }))
+        .unwrap()
+    }
+
+    fn review_work(spec: TaskContract, selected_risks: Vec<(String, String)>) -> CodeReview {
+        CodeReview {
+            cancel: Arc::new(AtomicBool::new(false)),
+            conversation: "conversation".into(),
+            plan: "plan".into(),
+            task_id: spec.id.clone(),
+            spec,
+            dir: PathBuf::from("/p"),
+            base: "base".into(),
+            result: Some("result".into()),
+            comments: vec![],
+            selected_risks,
+        }
+    }
+
+    #[test]
+    fn review_prompt_keeps_full_goal_and_criteria_when_the_contract_offloads() {
+        let goal = format!("UNIQUE_GOAL {}", "x".repeat(9_000));
+        let work = review_work(
+            review_spec(goal),
+            vec![(
+                "R900".into(),
+                "New problem How to check: New detection".into(),
+            )],
+        );
+        let mut inputs = TurnInputs::default();
+        let prompt = review_prompt(&work, &mut inputs);
+        // The contract was large enough to offload (a required read is
+        // pending), yet the prompt itself still carries the full goal
+        // and authored criteria, plus only the captured selection.
+        assert!(inputs.require_reads("review").is_err());
+        assert!(prompt.contains("UNIQUE_GOAL"), "{prompt:.200}");
+        assert!(prompt.contains(&"x".repeat(100)), "{prompt:.200}");
+        assert!(
+            prompt.contains("C4: Drafts remain recoverable"),
+            "{prompt:.200}"
+        );
+        assert!(prompt.contains("- R900: New problem How to check: New detection"));
+        assert!(!prompt.contains("- R022:"), "{prompt:.200}");
+    }
+
+    #[test]
+    fn empty_kind_request_has_goal_and_criteria_only() {
+        let spec = TaskContract {
+            kind: WorkKind::UiDesign,
+            ..review_spec("Design the empty view".into())
+        };
+        let work = review_work(spec, vec![]);
+        let mut inputs = TurnInputs::default();
+        let prompt = review_prompt(&work, &mut inputs);
+        assert!(prompt.contains("Design the empty view"), "{prompt:.200}");
+        assert!(
+            prompt.contains("C4: Drafts remain recoverable"),
+            "{prompt:.200}"
+        );
+        assert!(!prompt.contains("- R"), "{prompt:.200}");
+    }
+
+    const EXAMPLE: &str = include_str!("../../../../examples/antislop.toml");
+
+    fn open_core(state: &std::path::Path, toml: &str) -> Arc<Core> {
+        Core::open(state, Config::from_toml(toml).unwrap()).unwrap()
+    }
+
+    fn pairs(entries: &[(&str, &str)]) -> Vec<(String, String)> {
+        entries
+            .iter()
+            .map(|(id, text)| ((*id).to_owned(), (*text).to_owned()))
+            .collect()
+    }
+
+    fn publish(
+        core: &Core,
+        conversation: &str,
+        selection: Vec<(String, String)>,
+        review: std::result::Result<Verdict, String>,
+    ) -> Event {
+        let mut work = review_work(review_spec("Reject incompatible images".into()), selection);
+        work.conversation = conversation.to_owned();
+        publish_code_review(core, &work, &review);
+        core.store
+            .events_since(conversation, 0, 10_000)
+            .unwrap()
+            .into_iter()
+            .rfind(|event| event.kind == "code_review")
+            .unwrap()
+    }
+
+    fn read_selection(core: &Core, conversation: &str, event: u64) -> Value {
+        let mut text = String::new();
+        let mut offset = 0;
+        loop {
+            let chunk = core
+                .store
+                .session_content(conversation, event, "selected_risks", offset)
+                .unwrap();
+            assert!(chunk.text.len() <= crate::lean::content::CHUNK_BYTES);
+            text.push_str(&chunk.text);
+            if chunk.done {
+                return serde_json::from_str(&text).unwrap();
+            }
+            offset = chunk.next_offset;
+        }
+    }
+
+    fn expected(selection: &[(String, String)]) -> Value {
+        selection
+            .iter()
+            .map(|(id, text)| json!({"id": id, "text": text}))
+            .collect()
+    }
+
+    fn rejected() -> Verdict {
+        Verdict {
+            approved: false,
+            findings: vec![],
+            coverage: Default::default(),
+            resolved: vec![],
+            resolution_evidence: Default::default(),
+        }
+    }
+
+    #[test]
+    fn publish_code_review_persists_the_captured_selected_risks() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        let core = open_core(&state, EXAMPLE);
+        let conversation = core.store.create_conversation(".").unwrap().id;
+        // Same ids, changed text: each completion keeps its own capture.
+        let first = pairs(&[("R022", "First problem"), ("R900", "New problem")]);
+        let second = pairs(&[("R022", "Second problem"), ("R900", "New problem")]);
+        let succeeded = publish(&core, &conversation, first.clone(), Ok(rejected()));
+        // A review that fails before any prompt is persisted.
+        let failed = publish(&core, &conversation, second.clone(), Err("no CLI".into()));
+
+        assert_eq!(succeeded.payload["status"], "done");
+        assert_eq!(succeeded.payload["approved"], false);
+        assert_eq!(failed.payload["status"], "done");
+        assert_eq!(failed.payload["error"], "no CLI");
+        for event in [&succeeded, &failed] {
+            assert_eq!(event.payload["selected_risks"]["count"], 2);
+            assert!(event.payload.get("selected_risks_error").is_none());
+            assert!(!event.payload.to_string().contains("problem"));
+        }
+
+        drop(core);
+        let edited = format!(
+            "{EXAMPLE}\n[[review_risks.implementation]]\nid = \"R022\"\nproblem = \"Later\"\ndetect = \"Later\"\n"
+        );
+        let core = open_core(&state, &edited);
+        core.store
+            .content
+            .remove_unreferenced(&mut core.store.db())
+            .unwrap();
+        assert_eq!(
+            read_selection(&core, &conversation, succeeded.seq),
+            expected(&first)
+        );
+        assert_eq!(
+            read_selection(&core, &conversation, failed.seq),
+            expected(&second)
+        );
+        let other = core.store.create_conversation(".").unwrap().id;
+        assert!(
+            core.store
+                .session_content(&other, succeeded.seq, "selected_risks", 0)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn publish_code_review_bounds_large_selections_and_reads_inline_history() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = open_core(&directory.path().join("state"), EXAMPLE);
+        let conversation = core.store.create_conversation(".").unwrap().id;
+        let large: Vec<_> = (0..1_000)
+            .map(|index| (format!("R{index}"), "é".repeat(200)))
+            .collect();
+        let event = publish(&core, &conversation, large.clone(), Ok(rejected()));
+        assert!(event.payload.to_string().len() < 1_024);
+        assert_eq!(event.payload["selected_risks"]["count"], 1_000);
+        assert_eq!(
+            read_selection(&core, &conversation, event.seq),
+            expected(&large)
+        );
+
+        let inline = json!({"id": "send", "status": "done", "selected_risks": expected(&large)});
+        let seq = core
+            .store
+            .append_event(&conversation, None, None, "code_review", &inline)
+            .unwrap();
+        assert_eq!(read_selection(&core, &conversation, seq), expected(&large));
+        let stored = core.store.events_since(&conversation, seq - 1, 1).unwrap();
+        assert_eq!(stored[0].payload, inline);
+    }
+
+    #[test]
+    fn publish_code_review_reports_an_unretained_selection() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = open_core(&directory.path().join("state"), EXAMPLE);
+        let conversation = core.store.create_conversation(".").unwrap().id;
+        core.store
+            .content
+            .set_directory_sync_hook(|| Err(std::io::Error::other("injected sync failure")));
+        let event = publish(
+            &core,
+            &conversation,
+            pairs(&[("R022", "Problem")]),
+            Err("no CLI".into()),
+        );
+        assert_eq!(event.payload["status"], "done");
+        assert_eq!(event.payload["error"], "no CLI");
+        assert_eq!(event.payload["selected_risks"], json!({"count": 1}));
+        let error = event.payload["selected_risks_error"].as_str().unwrap();
+        assert!(error.contains("injected sync failure"), "{error}");
+        let lines = crate::lean::cli::review_lines("code review send", &event.payload);
+        assert!(
+            lines.iter().any(|line| line.contains("not retained")),
+            "{lines:?}"
+        );
+        let read = core
+            .store
+            .session_content(&conversation, event.seq, "selected_risks", 0)
+            .unwrap_err()
+            .to_string();
+        assert!(read.contains("injected sync failure"), "{read}");
+    }
 
     #[test]
     fn deletion_waits_for_review_registration_and_then_rejects_it() {
