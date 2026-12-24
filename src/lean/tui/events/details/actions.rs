@@ -110,28 +110,34 @@ impl App {
         self.route_completion_retry(&head.id, option, key)
     }
 
+    pub(in crate::lean::tui) fn close_workbench(&mut self) {
+        let tab = self.navigation.presentation().tab;
+        if let Some(details) = &mut self.details {
+            details.save_current_tab();
+            details.workbench_memory.insert(
+                (details.key.clone(), tab),
+                (details.scroll, details.query.clone()),
+            );
+            self.workbench_memory
+                .extend(details.workbench_memory.clone());
+            self.details_scroll_memory
+                .extend(details.scroll_memory.clone());
+            self.details_query_memory
+                .extend(details.query_memory.clone());
+        }
+        self.remember_workbench();
+        self.details = None;
+        self.navigation.screen = Screen::Graph;
+        self.set_focus(Focus::Graph);
+    }
+
     fn details_close_or_search(&mut self, key: KeyEvent) -> bool {
         let Some(details) = &mut self.details else {
             return false;
         };
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
-                let tab = self.navigation.presentation().tab;
-                details.save_current_tab();
-                details.workbench_memory.insert(
-                    (details.key.clone(), tab),
-                    (details.scroll, details.query.clone()),
-                );
-                self.workbench_memory
-                    .extend(details.workbench_memory.clone());
-                self.details_scroll_memory
-                    .extend(details.scroll_memory.clone());
-                self.details_query_memory
-                    .extend(details.query_memory.clone());
-                self.remember_workbench();
-                self.details = None;
-                self.navigation.screen = Screen::Graph;
-                self.set_focus(Focus::Graph);
+                self.close_workbench();
                 true
             }
             KeyCode::Char('/')
@@ -199,6 +205,7 @@ impl App {
             details.editing = true;
             let key = details.composer_key();
             details.drafts.borrow_mut().entry(key).or_default();
+            self.enter_composer();
         }
         true
     }

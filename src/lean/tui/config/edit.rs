@@ -1,6 +1,10 @@
 use super::model::kind_names;
 use super::*;
 impl ConfigEditor {
+    pub(in crate::lean::tui) fn accepts_text(&self) -> bool {
+        !self.pending && self.adding.is_none() && self.model_picker.is_none()
+    }
+
     pub fn paste(&mut self, text: &str) {
         if self.pending || self.adding.is_some() || self.model_picker.is_some() {
             return;

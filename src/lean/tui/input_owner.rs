@@ -36,7 +36,45 @@ pub(super) enum InputOwner {
     Navigation,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mode {
+    Navigation,
+    Text,
+    Pty,
+}
+
 impl App {
+    pub(super) fn mode(&self) -> Mode {
+        use InputOwner::*;
+        if self.native_focused() {
+            return Mode::Pty;
+        }
+        let text = match self.input_owner(InputKind::Key) {
+            Picker => self
+                .picker
+                .as_ref()
+                .is_some_and(|picker| !picker.confirm_delete),
+            Config => self
+                .config_editor
+                .as_ref()
+                .is_some_and(|editor| editor.accepts_text()),
+            Flow => self.flow_editor.as_ref().is_some_and(|editor| {
+                !matches!(editor.mode, flow_editor::FlowEditMode::Retire { .. })
+            }),
+            Editor | Composer | DetailsInput => true,
+            Interview => self
+                .live_question()
+                .is_some_and(|form| !form.sending && form.selected == form.question.options.len()),
+            Navigation => {
+                self.navigation.background_focus == Focus::Chat
+                    && self.diff.is_none()
+                    && (self.details.is_none() || self.graph_expanded.is_some())
+            }
+            History | Help | Filters | Consent | Recovery | Decision | Plan => false,
+        };
+        if text { Mode::Text } else { Mode::Navigation }
+    }
+
     pub(super) fn input_owner(&self, kind: InputKind) -> InputOwner {
         use InputOwner::*;
         if self.help.is_some() {

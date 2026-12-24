@@ -307,4 +307,102 @@ mod tests {
             SessionActionKind::CreatePr
         );
     }
+
+    fn replay(app: &mut App, events: Value) {
+        app.apply_update(Update::Events {
+            conversation: app.conversation.clone(),
+            generation: app.generation,
+            events: events.as_array().unwrap().clone(),
+            idle: true,
+            observer: false,
+        });
+    }
+
+    #[test]
+    fn an_empty_session_delivers_its_initial_load() {
+        use std::io::{BufRead, BufReader, Write};
+        let state = tempfile::tempdir().unwrap();
+        let listener =
+            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(state.path()))
+                .unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut request)
+                .unwrap();
+            serde_json::to_writer(&mut stream, &json!({"data":{"events":[]},"error":null}))
+                .unwrap();
+            stream.write_all(b"\n").unwrap();
+        });
+        let (sender, receiver) = crate::lean::tui::update_channel(4);
+        let poller = Poller {
+            client: Client::at(state.path()),
+            updates: sender,
+            conversation: "empty".into(),
+            generation: 1,
+            stop: Default::default(),
+            history_bound: Default::default(),
+        };
+        assert!(poller.poll_once(&mut HistoryCursor::default()));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(Update::Events { events, .. }) if events.is_empty()
+        ));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn only_an_untouched_empty_session_opens_in_the_composer() {
+        use crate::lean::tui::NavigationFocus;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = App::test_app();
+        app.open("empty".into());
+        assert_ne!(app.navigation.focus, NavigationFocus::Composer);
+        replay(&mut app, json!([]));
+        assert_eq!(app.navigation.focus, NavigationFocus::Composer);
+
+        app.open("history".into());
+        replay(
+            &mut app,
+            json!([{"seq":1,"kind":"message","payload":{"author":"user","text":"Earlier"}}]),
+        );
+        assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+        // Decided once: a later empty batch changes nothing.
+        replay(&mut app, json!([]));
+        assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+
+        app.open("navigated".into());
+        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::from(KeyCode::Esc));
+        replay(&mut app, json!([]));
+        assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+
+        app.open("prompted".into());
+        replay(
+            &mut app,
+            json!([{"seq":1,"kind":"approval_requested","payload":{
+                "request":"run","role":"worker:t1","provider":"codex","summary":"Run?",
+                "decider":"user","options":[{"id":"allow","label":"Allow","decision":"allow"}]}}]),
+        );
+        assert_ne!(app.navigation.focus, NavigationFocus::Composer);
+
+        // Coming back to a seen conversation restores it as it was left.
+        app.open("history".into());
+        replay(&mut app, json!([]));
+        assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+
+        app.apply_update(Update::ConversationCreated {
+            project: Default::default(),
+            state_dir: app.client.state_dir().to_path_buf(),
+            request_id: app.new_conversation_request_id,
+            generation: app.generation,
+            result: Ok("created".into()),
+        });
+        assert_eq!(app.navigation.focus, NavigationFocus::Composer);
+        replay(&mut app, json!([]));
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+        assert_eq!(app.navigation.screen, crate::lean::tui::Screen::Graph);
+    }
 }

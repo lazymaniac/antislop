@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::render::clear_of_mode_badge;
 use ratatui::{layout::Rect, text::Span};
 use unicode_width::UnicodeWidthStr;
 
@@ -295,7 +296,10 @@ impl ConfigEditor {
         if area.height > 2 {
             frame.render_widget(
                 Paragraph::new(Line::raw("Ctrl+S save | Ctrl+R refresh | Esc close")),
-                Rect::new(area.x, area.bottom() - 1, area.width, 1),
+                clear_of_mode_badge(
+                    Rect::new(area.x, area.bottom() - 1, area.width, 1),
+                    frame.area(),
+                ),
             );
         }
     }

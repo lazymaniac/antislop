@@ -117,6 +117,34 @@ impl App {
         }
         self.open_pending_plan(manual_plan);
         self.sync_rigor_recommendation();
+        self.autofocus_empty_session();
+    }
+
+    fn autofocus_empty_session(&mut self) {
+        let Some(opened) = self.composer_autofocus else {
+            return;
+        };
+        let has_history = self.view.plan.is_some()
+            || !self.view.tasks.is_empty()
+            || self.view.cards.iter().any(|card| {
+                matches!(
+                    card,
+                    TranscriptCard::Message(_)
+                        | TranscriptCard::Plan { .. }
+                        | TranscriptCard::Comment { .. }
+                        | TranscriptCard::Completion { .. }
+                )
+            });
+        if !has_history && self.history_replay_pending() {
+            return;
+        }
+        self.composer_autofocus = None;
+        let waiting = self.view.interview_question.is_some()
+            || self.view.approvals.iter().any(|a| a.awaits_user())
+            || !self.decision_queue().is_empty();
+        if !has_history && !waiting && opened == (self.generation, self.navigation_revision) {
+            self.enter_composer();
+        }
     }
 
     fn apply_view_events(&mut self, events: &[Value]) -> bool {

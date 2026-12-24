@@ -371,7 +371,7 @@ impl App {
             if let Some(details) = &mut self.details {
                 details.editing = true;
             }
-            self.navigation.focus = NavigationFocus::Composer;
+            self.enter_composer();
             return;
         }
         if self.navigation.focus == NavigationFocus::Composer {
@@ -389,8 +389,15 @@ impl App {
             });
             return;
         }
+        let origin = (self.navigation.screen == crate::lean::tui::Screen::Workbench
+            && self.details.is_some())
+        .then_some((self.navigation.focus, self.navigation.background_focus));
         self.close_picker_views();
-        self.set_focus(Focus::Chat);
+        self.set_focus(Focus::Graph);
+        self.enter_composer();
+        if let Some(origin) = origin {
+            self.navigation.composer_return = Some(origin);
+        }
         let formatted = format!("@{recipient} ");
         let text = self.input.text.trim_end();
         if text.is_empty() {

@@ -765,6 +765,7 @@ pub(super) fn keybar(
 /// dock's rows. Such a surface has no dock of its own to draw, so this row is
 /// the only sign a decision waits while it is open.
 pub(super) fn paint_head_line(frame: &mut Frame, area: Rect, head: &Head, theme: &Theme) {
+    let area = super::clear_of_mode_badge(area, frame.area());
     let line = head_line(head, usize::from(area.width), theme);
     let width = line.width().min(usize::from(area.width));
     frame.render_widget(
@@ -832,8 +833,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
                 .or(app.notice.as_deref()),
             theme,
         );
-        app.chrome_keys
-            .push((input_area, KeyCode::Char('k'), KeyModifiers::CONTROL));
+        app.composer_opener = Some(input_area);
         return;
     }
     let answering = app.interview_visible();
@@ -848,6 +848,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             .saturating_sub(u16::from(input_area.width >= 6) * 4),
         input_area.height.saturating_sub(meta),
     );
+    let inner = super::clear_of_mode_badge(inner, frame.area());
     if inner.is_empty() {
         return;
     }
@@ -1265,6 +1266,7 @@ fn draw_diagnostic(
     area: Rect,
     explanation: [Option<&'static str>; 2],
 ) -> u16 {
+    let area = super::clear_of_mode_badge(area, frame.area());
     if area.is_empty() {
         return 0;
     }
@@ -1301,9 +1303,11 @@ fn draw_diagnostic(
     } else {
         ["Alt+↑/↓", "Alt↑↓", "↑/↓"]
     };
-    let hint_width = cues[0].width() as u16;
-    let inline_hint =
-        area.height == 1 && area.width > hint_width + 1 && rows(area.width).nth(1).is_some();
+    let cue = cues
+        .into_iter()
+        .find(|cue| usize::from(area.width) >= cue.width() + 5);
+    let hint_width = cue.map_or(0, |cue| cue.width() as u16);
+    let inline_hint = area.height == 1 && cue.is_some() && rows(area.width).nth(1).is_some();
     let wrap_width = area.width - if inline_hint { hint_width + 1 } else { 0 };
     let (mut visible, more) = {
         let mut rows = rows(wrap_width).skip(offset);

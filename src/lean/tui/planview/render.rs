@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tui::render::clear_of_mode_badge;
 mod buttons;
 mod rows;
 
@@ -326,6 +327,13 @@ impl PlanView {
         navigation: &str,
         theme: &Theme,
     ) {
+        let rows = Rect::new(
+            area.x,
+            area.bottom().saturating_sub(2).max(area.y),
+            area.width,
+            area.height.min(2),
+        );
+        let hint_width = clear_of_mode_badge(rows, frame.area()).width;
         frame.render_widget(
             Paragraph::new(vec![
                 Line::styled(
@@ -341,18 +349,13 @@ impl PlanView {
                             "arrows navigate",
                             "Esc close",
                         ],
-                        usize::from(area.width),
+                        usize::from(hint_width),
                         true,
                     )),
                     theme.dim(),
                 ),
             ]),
-            Rect::new(
-                area.x,
-                area.bottom().saturating_sub(2).max(area.y),
-                area.width,
-                area.height.min(2),
-            ),
+            rows,
         );
     }
 }

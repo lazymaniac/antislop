@@ -68,8 +68,8 @@ impl App {
             return true;
         }
         if key.code == KeyCode::Esc {
-            self.navigation.focus = NavigationFocus::WorkbenchContent;
             details.editing = false;
+            self.leave_composer();
             return true;
         }
         if key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::ALT) {

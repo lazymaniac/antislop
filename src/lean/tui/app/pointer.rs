@@ -276,6 +276,18 @@ impl App {
         }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && (!self.selection_blocked() || self.native_focused())
+            && self
+                .composer_opener
+                .is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+        {
+            if self.native_focused() {
+                self.leave_native_input();
+            }
+            self.start_composer();
+            return true;
+        }
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && (!self.selection_blocked() || self.native_focused())
             && let Some((_, code, modifiers)) = self
                 .chrome_keys
                 .iter()
@@ -283,12 +295,7 @@ impl App {
                 .copied()
         {
             if self.native_focused() {
-                self.navigation
-                    .update_presentation(|presentation| presentation.native_input = false);
-                self.navigation.focus = NavigationFocus::WorkbenchContent;
-                if let Some(details) = &mut self.details {
-                    details.native_focus = false;
-                }
+                self.leave_native_input();
             }
             self.key(event::KeyEvent::new(code, modifiers));
             return true;
@@ -307,6 +314,15 @@ impl App {
         }
         self.handle_content_mouse(mouse);
         true
+    }
+
+    fn leave_native_input(&mut self) {
+        self.navigation
+            .update_presentation(|presentation| presentation.native_input = false);
+        self.navigation.focus = NavigationFocus::WorkbenchContent;
+        if let Some(details) = &mut self.details {
+            details.native_focus = false;
+        }
     }
 
     fn handle_workbench_mouse(&mut self, mouse: event::MouseEvent) -> bool {

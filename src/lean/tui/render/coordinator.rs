@@ -1,4 +1,18 @@
 use super::super::*;
+use crate::lean::tui::input_owner::Mode;
+
+const MODE_BADGE_WIDTH: u16 = 3;
+
+pub(in crate::lean::tui) fn clear_of_mode_badge(area: Rect, screen: Rect) -> Rect {
+    if area.bottom() < screen.bottom() {
+        return area;
+    }
+    let limit = screen.right().saturating_sub(MODE_BADGE_WIDTH);
+    Rect {
+        width: area.width.min(limit.saturating_sub(area.x)),
+        ..area
+    }
+}
 
 impl App {
     pub fn draw(&mut self, frame: &mut Frame) {
@@ -6,6 +20,40 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn draw_with_theme(&mut self, frame: &mut Frame, theme: &Theme) {
+        self.draw_surfaces(frame, theme);
+        if frame.area().width >= view::MIN_TERM_WIDTH
+            && frame.area().height >= view::MIN_TERM_HEIGHT
+        {
+            self.paint_mode_badge(frame, theme);
+        }
+    }
+
+    fn paint_mode_badge(&self, frame: &mut Frame, theme: &Theme) {
+        let screen = frame.area();
+        let label = match self.mode() {
+            Mode::Navigation => "NAV",
+            Mode::Text => "TXT",
+            Mode::Pty => "PTY",
+        };
+        let area = Rect::new(
+            screen.right() - MODE_BADGE_WIDTH,
+            screen.bottom() - 1,
+            MODE_BADGE_WIDTH,
+            1,
+        );
+        frame.render_widget(Clear, area);
+        frame.render_widget(
+            Paragraph::new(label).style(
+                theme
+                    .accent()
+                    .add_modifier(Modifier::BOLD | Modifier::REVERSED),
+            ),
+            area,
+        );
+    }
+
+    fn draw_surfaces(&mut self, frame: &mut Frame, theme: &Theme) {
+        self.composer_opener = None;
         self.now_click_targets.clear();
         self.inspector_hits.clear();
         self.inspector_area = Rect::default();
@@ -782,13 +830,7 @@ mod tests {
         assert_eq!(buffer[(2, 47)].bg, crate::lean::tui::theme::ayu::RAISED);
         assert_eq!(buffer[(4, 46)].symbol(), ":");
         assert_eq!(buffer[(2, 48)].symbol(), "i");
-        assert!(
-            app.chrome_keys
-                .iter()
-                .any(|(rect, key, mods)| rect.height == 3
-                    && *key == KeyCode::Char('k')
-                    && mods.contains(KeyModifiers::CONTROL))
-        );
+        assert!(app.composer_opener.is_some_and(|rect| rect.height == 3));
         app.view.tasks.push(view::TaskRow {
             id: "t1".into(),
             title: "Create PR".into(),

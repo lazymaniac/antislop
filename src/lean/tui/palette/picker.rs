@@ -1,6 +1,7 @@
 use super::catalog::COMMANDS;
 use super::picker_layout::PickerLayout;
 use super::*;
+use crate::lean::tui::render::clear_of_mode_badge;
 use crate::lean::tui::theme::Theme;
 
 const SMALL_CHANGE_OPTIONS_SUMMARY: &str =
@@ -528,7 +529,16 @@ impl Picker {
         else {
             return;
         };
-        let lines = self.draw_lines(&items, layout, theme);
+        let footer = clear_of_mode_badge(
+            Rect::new(
+                layout.box_area.x.saturating_add(1),
+                layout.box_area.bottom().saturating_sub(1),
+                layout.inner as u16,
+                1,
+            ),
+            frame.area(),
+        );
+        let lines = self.draw_lines(&items, layout, usize::from(footer.width), theme);
         let title = if self.kind == Kind::Conversations && self.confirm_delete {
             self.delete_target.as_ref().map_or_else(
                 || theme.chrome(" delete session? y confirm · n/Esc cancel "),
@@ -555,6 +565,7 @@ impl Picker {
         &self,
         items: &[(String, Action)],
         layout: PickerLayout,
+        footer_width: usize,
         theme: &Theme,
     ) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
@@ -601,7 +612,7 @@ impl Picker {
         lines.push(Line::styled(
             truncate(
                 &theme.chrome("↑/↓ move · Enter select · Esc close"),
-                layout.inner,
+                footer_width,
             ),
             theme.dim(),
         ));

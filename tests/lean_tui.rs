@@ -2603,6 +2603,17 @@ fn tui_conversation_switching_preserves_isolated_drafts() {
         app.input.text, "draft in conversation 2",
         "Draft in conv-2 was restored!"
     );
+
+    // Esc leaves the composer for where it was opened and keeps draft and
+    // cursor, also across a switch.
+    app.input.cursor = 5;
+    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.open("conv-1".into());
+    app.open("conv-2".into());
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+    assert_eq!(app.input.text, "draft in conversation 2");
+    assert_eq!(app.input.cursor, 5);
 }
 
 #[test]
@@ -3505,6 +3516,13 @@ fn tui_cards_structural_entries_and_actual_delivery_states() {
     assert!(text.contains("First user request"));
 }
 
+fn mode_badge(buffer: &Buffer) -> String {
+    let area = buffer.area;
+    (area.right() - 3..area.right())
+        .map(|x| buffer[(x, area.bottom() - 1)].symbol())
+        .collect()
+}
+
 #[test]
 fn tui_compact_minimal_terminals_from_12x5_to_84_and_split_at_85() {
     let mut app = App::test_app();
@@ -3525,8 +3543,10 @@ fn tui_compact_minimal_terminals_from_12x5_to_84_and_split_at_85() {
             continue;
         }
         assert!(app.graph_area.is_some());
+        assert_eq!(mode_badge(terminal.backend().buffer()), "NAV");
         app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
         terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert_eq!(mode_badge(terminal.backend().buffer()), "TXT");
         let cursor = terminal.get_cursor_position().unwrap();
         assert!(cursor.x < width && cursor.y < height);
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));

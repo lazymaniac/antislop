@@ -4719,12 +4719,7 @@ fn direction_bar_buttons_and_keybar_are_clickable_and_modal_safe() {
     app.input = InputBuffer::with_text("Retained 👩‍💻 é draft");
     let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    let direction = app
-        .chrome_keys
-        .iter()
-        .find(|(_, code, mods)| *code == KeyCode::Char('k') && mods.contains(KeyModifiers::CONTROL))
-        .unwrap()
-        .0;
+    let direction = app.composer_opener.unwrap();
     let click = |area: Rect| event::MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: area.x + 1,

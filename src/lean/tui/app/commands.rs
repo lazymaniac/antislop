@@ -64,8 +64,7 @@ impl App {
         let trimmed = self.input.text.trim().to_owned();
         if trimmed.is_empty() {
             self.input = InputBuffer::with_text("/direct ");
-            self.navigation.focus = NavigationFocus::Composer;
-            self.navigation.background_focus = Focus::Chat;
+            self.enter_composer();
             self.notice = Some("Enter a command after /direct and press Enter".into());
         } else if trimmed.starts_with("/direct") {
             self.submit();
@@ -211,12 +210,21 @@ impl App {
             self.selected_work_stage()
                 .unwrap_or_else(|| ORCHESTRATOR.into())
         };
+        let origin = if self.navigation.screen == Screen::Graph {
+            (NavigationFocus::Graph, Focus::Graph)
+        } else {
+            (self.navigation.focus, self.navigation.background_focus)
+        };
         self.graph_expanded = None;
         self.open_details(key);
         if let Some(details) = &mut self.details {
             details.editing = true;
             let composer_key = details.composer_key();
             details.drafts.borrow_mut().entry(composer_key).or_default();
+            self.enter_composer();
+            if origin.0 != NavigationFocus::Composer {
+                self.navigation.composer_return = Some(origin);
+            }
         }
     }
 

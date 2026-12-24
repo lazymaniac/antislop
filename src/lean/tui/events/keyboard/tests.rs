@@ -524,3 +524,94 @@ fn the_head_pages_its_own_body_and_leaves_the_transcript_alone() {
         "a decision behind the head paged a body the dock never showed"
     );
 }
+
+#[test]
+fn composer_returns_to_previous_surface() {
+    use crate::lean::tui::input_owner::Mode;
+    let ctrl_k = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL);
+    let mut app = App::test_app();
+    app.open("returning".into());
+    app.open_details("conversation".into());
+    app.navigation.screen = Screen::Workbench;
+    app.navigation.focus = NavigationFocus::WorkbenchList;
+
+    app.key(ctrl_k);
+    assert_eq!(app.navigation.focus, NavigationFocus::Composer);
+    assert_eq!(app.mode(), Mode::Text);
+    for character in "né 👩‍💻".chars() {
+        app.key(key_press(KeyCode::Char(character)));
+    }
+    app.key(key_press(KeyCode::Left));
+    let draft = app.input.clone();
+    app.key(key_press(KeyCode::Esc));
+    assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchList);
+    assert_eq!(app.mode(), Mode::Navigation);
+    assert_eq!(app.input, draft);
+
+    // The return target belongs to its conversation.
+    app.key(ctrl_k);
+    app.open("elsewhere".into());
+    app.open("returning".into());
+    assert_eq!(app.navigation.focus, NavigationFocus::Composer);
+    app.key(key_press(KeyCode::Esc));
+    assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchList);
+    assert_eq!(app.input, draft);
+
+    // The agent message composer returns the same way and keeps its draft.
+    app.open_details("worker:t1".into());
+    app.details.as_mut().unwrap().task_uuid = Some("uuid".into());
+    app.navigation.focus = NavigationFocus::WorkbenchList;
+    let background = app.navigation.background_focus;
+    app.key(key_press(KeyCode::Char('i')));
+    assert!(app.details.as_ref().unwrap().editing);
+    assert_eq!(app.mode(), Mode::Text);
+    app.key(key_press(KeyCode::Char('x')));
+    app.key(key_press(KeyCode::Esc));
+    assert!(!app.details.as_ref().unwrap().editing);
+    assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchList);
+    assert_eq!(app.navigation.background_focus, background);
+    let details = app.details.as_ref().unwrap();
+    assert_eq!(
+        details.drafts.borrow()[&details.composer_key()].input.text,
+        "x"
+    );
+
+    // A historical round opens no composer.
+    app.details.as_mut().unwrap().selected_round = Some(1);
+    app.key(key_press(KeyCode::Char('i')));
+    app.key(ctrl_k);
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("Select the live round to send a message.")
+    );
+    assert!(!app.details.as_ref().unwrap().editing);
+    assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchList);
+}
+
+#[test]
+fn composer_returns_to_the_surface_the_entry_point_left() {
+    let mut app = App::test_app();
+    app.open("origins".into());
+    app.set_focus(Focus::Graph);
+    app.navigation.screen = Screen::Graph;
+    app.navigation.focus = NavigationFocus::Graph;
+
+    // Steering from the graph opens a Workbench; Esc goes back to the graph.
+    app.open_live_steer();
+    assert_eq!(app.navigation.focus, NavigationFocus::Composer);
+    app.key(key_press(KeyCode::Esc));
+    assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+    assert_eq!(app.navigation.screen, Screen::Graph);
+    assert!(app.details.is_none());
+
+    // Addressing from an agent's Workbench closes it; Esc reopens it.
+    app.open_details("worker:t1".into());
+    app.navigation.focus = NavigationFocus::WorkbenchList;
+    app.picker = Some(Picker::new(Kind::Recipients));
+    app.key(key_press(KeyCode::Enter));
+    assert_eq!(app.navigation.focus, NavigationFocus::Composer);
+    app.key(key_press(KeyCode::Esc));
+    assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchList);
+    assert_eq!(app.navigation.screen, Screen::Workbench);
+    assert_eq!(app.details.as_ref().unwrap().key, "worker:t1");
+}

@@ -3,6 +3,78 @@ use super::*;
 mod paste;
 
 impl App {
+    pub(super) fn enter_composer(&mut self) {
+        if self.navigation.focus != NavigationFocus::Composer {
+            self.navigation.composer_return =
+                Some((self.navigation.focus, self.navigation.background_focus));
+        }
+        self.navigation.focus = NavigationFocus::Composer;
+        self.navigation.background_focus = Focus::Chat;
+    }
+
+    pub(super) fn leave_composer(&mut self) {
+        let fallback = if self.navigation.screen == Screen::Graph {
+            (NavigationFocus::Graph, Focus::Graph)
+        } else {
+            (
+                NavigationFocus::WorkbenchContent,
+                self.navigation.background_focus,
+            )
+        };
+        let (focus, background) = self.navigation.composer_return.take().unwrap_or(fallback);
+        match focus {
+            NavigationFocus::Graph
+                if self.diff.is_none() && self.navigation.screen != Screen::Graph =>
+            {
+                self.close_workbench()
+            }
+            NavigationFocus::WorkbenchList
+            | NavigationFocus::WorkbenchContent
+            | NavigationFocus::WorkbenchTerminal
+                if self.details.is_none() && self.navigation.screen == Screen::Graph =>
+            {
+                let key = match &self.navigation.target {
+                    WorkbenchTarget::Session => "conversation".to_owned(),
+                    WorkbenchTarget::Agent(key) => key.clone(),
+                };
+                self.open_details(key);
+            }
+            _ => {}
+        }
+        self.navigation.focus = focus;
+        self.navigation.background_focus = background;
+    }
+
+    pub(super) fn start_composer(&mut self) -> bool {
+        if self.plan_view.is_some()
+            || self.editor.is_some()
+            || self.flow_editor.is_some()
+            || self.graph_filters.is_some()
+            || self.interview_visible()
+            || self
+                .details
+                .as_ref()
+                .is_some_and(|details| details.editing || details.searching)
+        {
+            return false;
+        }
+        if matches!(self.navigation.target, WorkbenchTarget::Agent(_))
+            && self.navigation.screen == Screen::Workbench
+            && let Some(details) = &mut self.details
+        {
+            if details.selected_round.is_some() {
+                self.notice = Some("Select the live round to send a message.".into());
+                return true;
+            }
+            details.editing = true;
+        }
+        self.enter_composer();
+        if self.prompt_focus == decision_queue::PromptFocus::Dismissed {
+            self.prompt_focus = decision_queue::PromptFocus::Idle;
+        }
+        true
+    }
+
     pub fn comment_key(conversation: &str, plan: Option<&str>, target: &str) -> String {
         match plan {
             Some(p) => format!("{conversation}:{p}:{target}"),
@@ -260,12 +332,6 @@ impl App {
                 self.history_draft_cursor,
                 self.history_draft_preferred_col,
             );
-        } else if !self.input.is_empty() {
-            self.history_draft = self.input.text.clone();
-            self.history_draft_cursor = self.input.cursor;
-            self.history_draft_preferred_col = self.input.preferred_col;
-            self.input.clear();
-            self.input_shown = 0;
         }
     }
 

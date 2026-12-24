@@ -387,6 +387,100 @@ fn actual_draw_mode_child() {
     separator_owner_states(&theme);
     search_footer_preserves_query(&theme);
     native_cli_keeps_its_cells(&theme);
+    assert_mode_badges(&theme);
+}
+
+#[test]
+fn mode_badge_visible() {
+    for (color, ascii) in [(true, false), (false, false), (true, true), (false, true)] {
+        assert_mode_badges(&Theme::new(color, ascii));
+    }
+}
+
+fn assert_mode_badges(theme: &Theme) {
+    let badge = |app: &mut App, size: (u16, u16), expected: &str, state: &str| {
+        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        terminal
+            .draw(|frame| app.draw_with_theme(frame, theme))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let cells: Vec<_> = (size.0 - 3..size.0)
+            .map(|x| &buffer[(x, size.1 - 1)])
+            .collect();
+        let label: String = cells.iter().map(|cell| cell.symbol()).collect();
+        assert_eq!(label, expected, "{state} at {size:?}");
+        assert!(
+            cells
+                .iter()
+                .all(|cell| cell.modifier.contains(Modifier::BOLD | Modifier::REVERSED)),
+            "{state} at {size:?}"
+        );
+    };
+    for size in [(12, 5), (40, 12), (100, 30), (160, 50)] {
+        badge(&mut app(), size, "NAV", "graph");
+
+        let mut composer = app();
+        composer.enter_composer();
+        badge(&mut composer, size, "TXT", "composer");
+        composer.show_help(Help::Picker);
+        badge(&mut composer, size, "NAV", "help over composer");
+
+        let mut picker = app();
+        picker.picker = Some(Picker::new(Kind::Commands));
+        badge(&mut picker, size, "TXT", "picker query");
+        picker.picker.as_mut().unwrap().confirm_delete = true;
+        badge(&mut picker, size, "NAV", "delete confirmation");
+
+        let mut comment = app();
+        comment.editor = Some(Editor {
+            target: "worker:t1".into(),
+            input: InputBuffer::new(),
+            diff_anchor: None,
+        });
+        badge(&mut comment, size, "TXT", "comment editor");
+
+        let mut config = app();
+        config.config_editor = Some(
+            config::ConfigEditor::new(
+                include_str!("../../../examples/antislop.toml"),
+                "antislop.toml".into(),
+            )
+            .unwrap(),
+        );
+        badge(&mut config, size, "TXT", "configuration field");
+
+        let mut queued = app();
+        queued.enter_composer();
+        queued
+            .view
+            .apply(&json!({"seq":2,"kind":"approval_requested","payload":{
+            "request":"run","role":"worker:t1","provider":"codex","summary":"Run?",
+            "decider":"user","options":[{"id":"allow","label":"Allow","decision":"allow"}]}}));
+        badge(
+            &mut queued,
+            size,
+            "TXT",
+            "queued decision beside the composer",
+        );
+        queued.prompt_focus = decision_queue::PromptFocus::Focused;
+        badge(&mut queued, size, "NAV", "focused decision");
+    }
+
+    let mut chat = app();
+    chat.set_focus(Focus::Chat);
+    badge(&mut chat, (100, 30), "TXT", "chat fallthrough");
+
+    let mut terminal_app = app();
+    terminal_app.open_details("worker:t1".into());
+    terminal_app.key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Tab,
+    ));
+    let _commands = terminal_app.bind_native_input_for_test();
+    terminal_app.key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('t'),
+    ));
+    assert!(terminal_app.native_focused());
+    badge(&mut terminal_app, (100, 30), "PTY", "attached CLI");
 }
 
 fn search_footer_preserves_query(theme: &Theme) {

@@ -194,7 +194,15 @@ fn dock_rows(app: &mut App, terminal: &mut Terminal<TestBackend>, theme: &Theme)
         .chunks(usize::from(buffer.area.width))
         .skip(usize::from(app.direction_area.y))
         .take(usize::from(app.direction_area.height))
-        .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+        .enumerate()
+        .map(|(index, row)| {
+            // The frame's last row ends in the mode indicator, which is not
+            // part of the dock.
+            let last =
+                usize::from(app.direction_area.y) + index + 1 == usize::from(buffer.area.height);
+            let dock = if last { row.len() - 3 } else { row.len() };
+            row[..dock].iter().map(|cell| cell.symbol()).collect()
+        })
         .collect()
 }
 
@@ -882,10 +890,10 @@ fn compact_uncertain_completion_exposes_timeout_and_decode_diagnostics() {
         let heading = format!("{name} · delivery uncertain");
         let compact = |text: &str| text.split_whitespace().collect::<String>();
         for theme in [Theme::new(true, false), Theme::new(false, true)] {
-            let (compact_hint, short_hint) = if theme.ascii {
-                ("Alt+^/v", "Alt^v")
+            let (compact_hint, short_hint, tiny_hint) = if theme.ascii {
+                ("Alt+^/v", "Alt^v", "^/v")
             } else {
-                ("Alt+↑/↓", "Alt↑↓")
+                ("Alt+↑/↓", "Alt↑↓", "↑/↓")
             };
             for (width, height) in [
                 (12, 5),
@@ -926,12 +934,17 @@ fn compact_uncertain_completion_exposes_timeout_and_decode_diagnostics() {
                 let single_row = width <= 14 || matches!((width, height), (16, 8) | (40, 5));
                 if malformed && single_row {
                     assert_eq!(error_area.height, 1, "{width}x{height}: {first:?}");
-                    assert!(first[start].trim_end().ends_with(compact_hint), "{first:?}");
+                    let hinted = |row: &str| {
+                        [compact_hint, short_hint, tiny_hint]
+                            .iter()
+                            .any(|hint| row.trim_end().ends_with(hint))
+                    };
+                    assert!(hinted(&first[start]), "{first:?}");
                     assert!(app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT)));
                     let next = dock_rows(&mut app, &mut terminal, &theme);
                     assert_eq!(&next[..start], &first[..start]);
                     assert_ne!(next[start], first[start]);
-                    assert!(next[start].trim_end().ends_with(compact_hint));
+                    assert!(hinted(&next[start]), "{next:?}");
                     assert!(app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT)));
                     assert_eq!(dock_rows(&mut app, &mut terminal, &theme), first);
                 }
@@ -960,7 +973,8 @@ fn compact_uncertain_completion_exposes_timeout_and_decode_diagnostics() {
                         }
                         let with_hint = row
                             .strip_suffix(compact_hint)
-                            .or_else(|| row.strip_suffix(short_hint));
+                            .or_else(|| row.strip_suffix(short_hint))
+                            .or_else(|| row.strip_suffix(tiny_hint));
                         saw_conjunct_with_hint |=
                             with_hint.is_some_and(|text| text.contains(CONJUNCT));
                         Some(compact(with_hint.unwrap_or(row)))
@@ -983,7 +997,9 @@ fn compact_uncertain_completion_exposes_timeout_and_decode_diagnostics() {
                     current = next;
                 }
                 assert_eq!(read, expected, "{width}x{height} lost diagnostic text");
-                if malformed && width <= 14 {
+                // At 12 columns the mode indicator leaves no room for a
+                // shortcut beside the seven-column grapheme.
+                if malformed && (13..=14).contains(&width) {
                     assert!(saw_conjunct_with_hint, "{width}x{height} lost the shortcut");
                 }
                 if malformed && (width, height) == (40, 8) {
@@ -3742,14 +3758,10 @@ fn highlight_movement_leaves_the_draft_and_history_untouched() {
         "Alt+Enter confirmed the head instead of breaking the line"
     );
 
-    // Esc never answers a head nor takes one out of the queue: it keeps
-    // the draft stash it performs today.
+    // Esc never answers a head nor takes one out of the queue, and it keeps
+    // the draft where it was written.
     assert!(app.key(key(KeyCode::Esc)));
-    assert_eq!(
-        app.history_draft, "7\n",
-        "Esc stopped stashing the draft it stashes today"
-    );
-    assert!(app.input.is_empty(), "Esc left the draft on screen");
+    assert_eq!(app.input.text, "7\n", "Esc discarded the draft");
     assert_eq!(app.submission(&head), Submit::Idle, "Esc answered the head");
     assert_eq!(
         app.decision_queue().len(),

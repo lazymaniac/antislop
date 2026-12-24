@@ -208,9 +208,13 @@ pub(super) fn keybar(
     keys: &[(&str, KeyCode, KeyModifiers)],
     theme: &Theme,
 ) {
+    let area = super::clear_of_mode_badge(area, frame.area());
     let mut x = area.x;
     for (label, code, modifiers) in keys {
-        let label = theme.chrome(label);
+        let mut label = theme.chrome(label);
+        if x == area.x && label.width() > usize::from(area.width) {
+            label = theme.fit(&label, usize::from(area.width));
+        }
         let width = label.width() as u16;
         if x.saturating_add(width) > area.right() {
             break;

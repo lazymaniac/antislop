@@ -294,7 +294,7 @@ impl Details {
         };
         frame.render_widget(
             Paragraph::new(theme.clean(&hint)).style(theme.dim()),
-            footer,
+            super::clear_of_mode_badge(footer, frame.area()),
         );
     }
 

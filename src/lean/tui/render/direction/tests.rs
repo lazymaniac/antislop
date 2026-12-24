@@ -712,7 +712,8 @@ fn the_queue_is_still_indicated_while_the_flow_editor_owns_the_frame() {
         // The head line is painted on the frame's last row, which is the
         // one the keybar owns and the editor has to leave free.
         let last = row(&terminal, 4, 12);
-        let head = theme.chrome("? 1 of 1");
+        // The row stops at the mode indicator, so the head takes its short form.
+        let head = theme.chrome("? 1/1");
         assert!(
             last.contains(&head),
             "the queued head is on the last row at 12x5, not covered by the \
@@ -739,7 +740,7 @@ fn the_queue_is_still_indicated_while_the_plan_review_owns_the_frame() {
             let terminal = draw(&mut app, width, height, &theme);
             let last = row(&terminal, height - 1, width);
             let head = if width == 12 {
-                theme.chrome("? 1 of 1")
+                theme.chrome("? 1/1")
             } else {
                 theme.chrome("orchestrator question · 1 of 1 · Allow")
             };
