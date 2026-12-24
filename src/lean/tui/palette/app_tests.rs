@@ -920,7 +920,7 @@ fn mouse_wheel_moves_one_entry_inside_the_picker_only() {
 
     app.picker.as_mut().unwrap().query = "Session".into();
     app.show_help(Help::Picker);
-    drawn_app(&mut app, 80, 12);
+    drawn_app(&mut app, 80, 8);
     send_mouse(&mut app, MouseEventKind::ScrollDown, inside);
     send_mouse(&mut app, PRESS, inside);
     assert!(app.help_scroll > 0);
