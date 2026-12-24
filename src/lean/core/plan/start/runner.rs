@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::core::orchestration::unanswered::PendingOrchestration;
 
 #[path = "runner/reporting.rs"]
 mod reporting;
@@ -224,11 +225,11 @@ impl Core {
     pub(in crate::lean) fn orchestrate(self: &Arc<Self>, conversation: &str, cancel: &AtomicBool) {
         loop {
             self.apply_committed_replies(conversation, cancel);
-            let Some(upto) = self.next_orchestration_upto(conversation, cancel) else {
+            let Some(request) = self.next_orchestration_request(conversation, cancel) else {
                 return;
             };
             if self
-                .next_orchestration_turn(conversation, upto, cancel)
+                .next_orchestration_turn(conversation, request, cancel)
                 .is_err()
             {
                 // The store itself failed; retrying would spin. The next
@@ -239,21 +240,26 @@ impl Core {
         }
     }
 
-    /// The planner drafts and corrects plans; other turns belong to the orchestrator.
+    /// Pending interruption claims restore their original role and assignment;
+    /// fresh messages go to the planner or orchestrator by ownership.
     fn next_orchestration_turn(
         self: &Arc<Self>,
         conversation: &str,
-        upto: u64,
+        request: PendingOrchestration,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        if self.planner_owns_turn(conversation, upto)? {
-            self.planner_turn(conversation, upto, cancel)
+        if request.role == PLANNER {
+            self.planner_turn_request(conversation, request, cancel)
         } else {
-            self.orchestrator_turn(conversation, upto, cancel)
+            self.orchestrator_turn_request(conversation, request, cancel)
         }
     }
 
-    fn next_orchestration_upto(&self, conversation: &str, cancel: &AtomicBool) -> Option<u64> {
+    fn next_orchestration_request(
+        &self,
+        conversation: &str,
+        cancel: &AtomicBool,
+    ) -> Option<PendingOrchestration> {
         // Decide under the lock so a message either is seen here or starts a new loop.
         let mut running = self.activity.running.lock().expect("running mutex");
         if crate::lean::daemon::activation::draining(self) {
@@ -261,8 +267,8 @@ impl Core {
             return None;
         }
         cancel.store(false, Ordering::SeqCst);
-        match self.unanswered(conversation) {
-            Ok(Some(upto)) => Some(upto),
+        match self.pending_orchestration(conversation) {
+            Ok(Some(request)) => Some(request),
             Ok(None) => {
                 running.remove(conversation);
                 None

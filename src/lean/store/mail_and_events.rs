@@ -198,8 +198,10 @@ impl Store {
         self.events_since_budget(conversation, after, limit, usize::MAX)
     }
 
-    /// Every section hash a CLI session already received in any of its turns,
-    /// so a resumed turn can drop sections the session has seen verbatim.
+    /// Every section hash a CLI session received in its completed turns, so a
+    /// resumed turn can drop sections the session has seen verbatim. Sections
+    /// are recorded before the prompt is submitted, so a turn that did not
+    /// complete proves no delivery.
     pub(in crate::lean) fn prompt_section_hashes(
         &self,
         conversation: &str,
@@ -209,6 +211,7 @@ impl Store {
         let mut statement = db.prepare(
             "SELECT e.payload FROM events e JOIN turns t ON t.id=e.turn_id
              WHERE e.conversation_id=?1 AND t.session_id=?2 AND e.kind='prompt_sections'
+               AND t.status='done'
              ORDER BY e.seq",
         )?;
         let rows = statement.query_map(params![conversation, session], |row| {

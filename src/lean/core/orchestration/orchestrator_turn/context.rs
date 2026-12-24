@@ -1,6 +1,7 @@
 use super::prompt::{PromptContext, orchestrator_prompt_text};
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::core::orchestration::planning_context::planning_scope_context;
+use crate::lean::prompt_context::SessionContext;
 use crate::lean::*;
 
 #[path = "context/audit.rs"]
@@ -10,15 +11,20 @@ mod plan_view;
 pub(super) use audit::PlanReportContext;
 
 use super::super::comment_helpers::{CommentContext, comment_context};
+use super::super::unanswered::PendingOrchestration;
 
 pub(super) struct OrchestrationContext<'a> {
     conversation: &'a str,
+    role: String,
     upto: u64,
     answered: u64,
-    asked: Vec<store::Message>,
+    asked_full: Vec<store::Message>,
+    asked_resumed: Vec<store::Message>,
+    retained_history: Vec<store::Message>,
     config: Arc<Config>,
     project: PathBuf,
-    comments: CommentContext,
+    comments_full: CommentContext,
+    comments_resumed: CommentContext,
     workflow: store::Workflow,
     interviewing: bool,
     graph: Vec<Task>,
@@ -27,6 +33,8 @@ pub(super) struct OrchestrationContext<'a> {
     decision: Option<ExecutionDecision>,
     pending_questions: Vec<serde_json::Value>,
     plan_report: Option<PlanReportContext>,
+    recovery_origin: Option<String>,
+    assignment: Option<store::WorkflowAssignment>,
 }
 
 pub(super) enum ExecutionDecision {
@@ -39,18 +47,33 @@ pub(super) fn prepare<'a>(
     conversation: &'a str,
     upto: u64,
 ) -> Result<OrchestrationContext<'a>> {
-    let request = request_context(core, conversation, upto)?;
+    prepare_request(
+        core,
+        conversation,
+        PendingOrchestration {
+            role: ORCHESTRATOR.into(),
+            upto,
+            recovery_origin: None,
+            assignment: None,
+        },
+    )
+}
+
+pub(super) fn prepare_request<'a>(
+    core: &Core,
+    conversation: &'a str,
+    pending: PendingOrchestration,
+) -> Result<OrchestrationContext<'a>> {
+    let upto = pending.upto;
+    let request = request_context(core, conversation, &pending)?;
     let config = core.config_snapshot();
     let project = PathBuf::from(core.store.conversation(conversation)?.project);
     let view = plan_view::load(core, conversation)?;
     let interviewing = view.workflow.interviewing();
-    let comments = comment_context(
-        core,
-        conversation,
-        &request.asked,
-        view.graph.first().map(|task| task.plan_id.as_str()),
-        false,
-    )?;
+    let plan_id = view.graph.first().map(|task| task.plan_id.as_str());
+    let comments_full = comment_context(core, conversation, &request.asked_full, plan_id, false)?;
+    let comments_resumed =
+        comment_context(core, conversation, &request.asked_resumed, plan_id, false)?;
     let decision = if interviewing {
         None
     } else {
@@ -62,24 +85,16 @@ pub(super) fn prepare<'a>(
             .pending_plan_questions(conversation, &task.plan_id)?,
         _ => Vec::new(),
     };
-    let scope_context = planning_scope_context(
-        core,
-        conversation,
-        view.graph.first().map(|task| task.plan_id.as_str()),
-        &view.workflow.summary,
-    )?;
+    let scope_context =
+        planning_scope_context(core, conversation, plan_id, &view.workflow.summary)?;
     let mut plan_report = if interviewing {
         None
     } else {
-        core.pending_plan_report(
-            conversation,
-            upto,
-            view.graph.first().map(|task| task.plan_id.as_str()),
-        )?
+        core.pending_plan_report(conversation, upto, plan_id)?
     };
     if let Some(report) = &mut plan_report
         && !request
-            .asked
+            .asked_resumed
             .iter()
             .any(|message| message.seq == report.handoff.message)
     {
@@ -90,12 +105,16 @@ pub(super) fn prepare<'a>(
     }
     Ok(OrchestrationContext {
         conversation,
+        role: pending.role,
         upto,
         answered: request.answered,
-        asked: request.asked,
+        asked_full: request.asked_full,
+        asked_resumed: request.asked_resumed,
+        retained_history: request.retained_history,
         config,
         project,
-        comments,
+        comments_full,
+        comments_resumed,
         interviewing,
         workflow: view.workflow,
         graph: view.graph,
@@ -104,6 +123,8 @@ pub(super) fn prepare<'a>(
         decision,
         pending_questions,
         plan_report,
+        recovery_origin: pending.recovery_origin,
+        assignment: pending.assignment,
     })
 }
 
@@ -137,54 +158,72 @@ fn execution_decision(
 
 struct RequestContext {
     answered: u64,
-    asked: Vec<store::Message>,
+    asked_full: Vec<store::Message>,
+    asked_resumed: Vec<store::Message>,
+    retained_history: Vec<store::Message>,
 }
 
-fn request_context(core: &Core, conversation: &str, upto: u64) -> Result<RequestContext> {
+fn request_context(
+    core: &Core,
+    conversation: &str,
+    pending: &PendingOrchestration,
+) -> Result<RequestContext> {
     let answered = core.store.last_orchestration_answered(conversation)?;
-    // A resumed orchestration session already saw everything its line of
-    // turns delivered; pasting those messages again would duplicate history.
-    let asked = core.asked_since(
-        conversation,
-        answered.max(core.session_delivered_floor(conversation)?),
-        upto,
-    )?;
-    Ok(RequestContext { answered, asked })
+    let asked_full = core.asked_since(conversation, answered, pending.upto)?;
+    let asked_resumed = core.asked_of_resumed_session(conversation, answered, pending)?;
+    let retained_history = core.retained_history_before(conversation, answered)?;
+    Ok(RequestContext {
+        answered,
+        asked_full,
+        asked_resumed,
+        retained_history,
+    })
 }
 
-fn turn_setup<'a>(
-    conversation: &'a str,
-    upto: u64,
-    project: &Path,
-    config: &Config,
-) -> TurnSetup<'a> {
+fn turn_setup<'a>(context: &OrchestrationContext<'a>) -> TurnSetup<'a> {
     TurnSetup {
         session_policy: SessionPolicy::Role,
-        conversation,
-        plan_id: None,
-        role: ORCHESTRATOR.into(),
-        profile: config.resolve(WorkKind::Orchestration, RoleKind::Orchestrator),
-        cwd: project.to_path_buf(),
+        conversation: context.conversation,
+        plan_id: context.graph.first().map(|task| task.plan_id.clone()),
+        role: context.role.clone(),
+        profile: context
+            .config
+            .resolve(WorkKind::Orchestration, RoleKind::Orchestrator),
+        cwd: context.project.clone(),
         add_dirs: vec![],
 
-        upto_message: upto,
-        recovery_origin: None,
-        assignment: None,
+        upto_message: context.upto,
+        recovery_origin: context.recovery_origin.clone(),
+        assignment: context.assignment.clone(),
     }
 }
 
 fn render_prompt(
     context: &OrchestrationContext<'_>,
-    session: crate::lean::prompt_context::SessionContext,
+    session: SessionContext,
     inputs: &mut TurnInputs,
 ) -> String {
+    let (asked, comments, retained_history) = if session.fresh() {
+        (
+            context.asked_full.as_slice(),
+            &context.comments_full,
+            context.retained_history.as_slice(),
+        )
+    } else {
+        (
+            context.asked_resumed.as_slice(),
+            &context.comments_resumed,
+            &[][..],
+        )
+    };
     orchestrator_prompt_text(
         PromptContext {
             project: &context.project,
             session,
             answered: context.answered,
-            asked: &context.asked,
-            comment_context: &context.comments,
+            asked,
+            retained_history,
+            comment_context: comments,
             graph: &context.graph,
             graph_json: &context.graph_json,
             interviewing: context.interviewing,
@@ -203,13 +242,7 @@ pub(super) fn ask(
     context: &OrchestrationContext<'_>,
     cancel: &AtomicBool,
 ) -> Result<Option<String>> {
-    let mut setup = turn_setup(
-        context.conversation,
-        context.upto,
-        &context.project,
-        &context.config,
-    );
-    setup.plan_id = context.graph.first().map(|task| task.plan_id.clone());
+    let setup = turn_setup(context);
     core.turn(setup, cancel, |session, inputs| {
         render_prompt(context, session, inputs)
     })

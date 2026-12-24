@@ -1,5 +1,5 @@
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
-use crate::lean::core::orchestration::prompt_helpers::format_messages;
+use crate::lean::core::orchestration::prompt_helpers::{format_messages, format_retained_history};
 use crate::lean::prompts;
 use crate::lean::{Message, store::TeamGuidance, tasks};
 use std::path::Path;
@@ -9,6 +9,7 @@ pub(super) struct PlannerPrompt<'a> {
     pub(super) requirements: &'a str,
     pub(super) team_guidance: Option<&'a TeamGuidance>,
     pub(super) asked: &'a [Message],
+    pub(super) retained_history: &'a [Message],
     /// The task contracts of the plan to replace or correct.
     pub(super) replaced: Option<&'a str>,
     /// The approved tasks of the plan that ran, which a new plan may keep.
@@ -48,6 +49,11 @@ pub(super) fn planner_prompt_text(context: PlannerPrompt<'_>, inputs: &mut TurnI
                 inputs.block("Confirmed scope", context.requirements, ReadFor::Plan);
             prompt.push_str(&confirmed_scope);
         }
+    }
+    if !context.retained_history.is_empty() {
+        prompt.push('\n');
+        prompt.push_str(&format_retained_history(context.retained_history, inputs));
+        prompt.push('\n');
     }
     prompt.push_str(&format_messages(context.asked, inputs));
     // Specialist consultations run before the planner whenever the effective
@@ -130,6 +136,7 @@ mod tests {
                         requirements: "Preserve drafts",
                         team_guidance: Some(&guidance),
                         asked: &[],
+                        retained_history: &[],
                         replaced: None,
                         keepable: None,
                         scope_context: None,
@@ -163,6 +170,7 @@ mod tests {
                 requirements: "Preserve drafts",
                 team_guidance: None,
                 asked: &[],
+                retained_history: &[],
                 replaced: None,
                 keepable: None,
                 scope_context: None,
@@ -197,6 +205,7 @@ mod tests {
                         requirements,
                         team_guidance: Some(&guidance),
                         asked: &[],
+                        retained_history: &[],
                         replaced,
                         keepable: Some(
                             "Approved storage work and retained checkpoints remain available.",
@@ -270,6 +279,7 @@ mod tests {
                 requirements: "Fix a typo.",
                 team_guidance: Some(&guidance),
                 asked: &[],
+                retained_history: &[],
                 replaced: None,
                 keepable: None,
                 scope_context: None,
@@ -299,6 +309,7 @@ mod tests {
                 requirements: "Review the current uncommitted changes.",
                 team_guidance: Some(&guidance),
                 asked: &[],
+                retained_history: &[],
                 replaced: None,
                 keepable: None,
                 scope_context: None,
@@ -329,6 +340,7 @@ mod tests {
                 requirements: "Implement a parser and its tests.",
                 team_guidance: Some(&guidance),
                 asked: &[],
+                retained_history: &[],
                 replaced: None,
                 keepable: None,
                 scope_context: None,
@@ -367,6 +379,7 @@ mod tests {
                     requirements: "Redesign the settings surface",
                     team_guidance: guidance.as_ref(),
                     asked: &[],
+                    retained_history: &[],
                     replaced: None,
                     keepable: None,
                     scope_context: None,
@@ -390,6 +403,7 @@ mod tests {
                 requirements: "Redesign the settings surface",
                 team_guidance: Some(&small_change),
                 asked: &[],
+                retained_history: &[],
                 replaced: None,
                 keepable: None,
                 scope_context: None,
@@ -413,6 +427,7 @@ mod tests {
                 requirements: "Redesign the settings surface",
                 team_guidance: Some(&feature),
                 asked: &[],
+                retained_history: &[],
                 replaced: None,
                 keepable: None,
                 scope_context: None,
@@ -459,6 +474,7 @@ mod tests {
                     requirements: "Preserve drafts",
                     team_guidance: None,
                     asked: &[],
+                    retained_history: &[],
                     replaced: None,
                     keepable: None,
                     scope_context,

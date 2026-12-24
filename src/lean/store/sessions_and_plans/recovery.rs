@@ -116,22 +116,7 @@ pub(super) fn record_turn_interruptions(
             cancel_turn(tx, &turn)?;
             continue;
         }
-        let assignment: Option<WorkflowAssignment> = tx
-            .query_row(
-                "SELECT owner_kind,owner_id,payload,request_key,binding
-                 FROM turn_assignments WHERE turn_id=?1",
-                [&turn],
-                |row| {
-                    Ok(WorkflowAssignment {
-                        owner_kind: row.get(0)?,
-                        owner_id: row.get(1)?,
-                        payload: row.get(2)?,
-                        request_key: row.get(3)?,
-                        binding: row.get(4)?,
-                    })
-                },
-            )
-            .optional()?;
+        let assignment = assignment_of(tx, &turn)?;
         if let Some(assignment) = &assignment
             && Store::cancellation_exists_tx(tx, &assignment.owner_kind, &assignment.owner_id)?
         {
@@ -169,6 +154,25 @@ pub(super) fn record_turn_interruptions(
     Ok(())
 }
 
+fn assignment_of(db: &Connection, turn: &str) -> Result<Option<WorkflowAssignment>> {
+    Ok(db
+        .query_row(
+            "SELECT owner_kind,owner_id,payload,request_key,binding
+                 FROM turn_assignments WHERE turn_id=?1",
+            [turn],
+            |row| {
+                Ok(WorkflowAssignment {
+                    owner_kind: row.get(0)?,
+                    owner_id: row.get(1)?,
+                    payload: row.get(2)?,
+                    request_key: row.get(3)?,
+                    binding: row.get(4)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
 fn reconcile_receipts(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     let receipted: Vec<String> = tx
         .prepare(
@@ -203,6 +207,22 @@ fn cancel_turn(tx: &rusqlite::Transaction<'_>, turn: &str) -> Result<()> {
     tx.execute(
         "UPDATE turns SET status='cancelled',error='explicitly cancelled',finished_ms=?2 WHERE id=?1 AND status='running'",
         params![turn, now_ms()],
+    )?;
+    Ok(())
+}
+
+fn cancel_unfinished_orchestration_turns(
+    tx: &rusqlite::Transaction<'_>,
+    conversation: &str,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE turns SET status='cancelled',error='explicitly cancelled',finished_ms=?2
+         WHERE conversation_id=?1 AND status='interrupted'
+           AND role IN ('orchestrator','comment-orchestrator','planner')
+           AND EXISTS(SELECT 1 FROM interruption_claims c
+                      WHERE c.origin_turn_id=turns.id AND c.owner_kind='turn'
+                        AND c.disposition='pending')",
+        params![conversation, now_ms()],
     )?;
     Ok(())
 }
@@ -768,6 +788,7 @@ impl Store {
              WHERE conversation_id=?1 AND status='reviewing'",
             params![conversation, now],
         )?;
+        cancel_unfinished_orchestration_turns(&tx, conversation)?;
         settle_claims(
             &tx,
             "conversation_id=?2 AND disposition='pending'",
@@ -894,7 +915,9 @@ impl Store {
                 row.get(0)
             })
             .optional()?;
-        if status.as_deref() == Some("done") {
+        if matches!(status.as_deref(), Some("done" | "cancelled"))
+            || Self::cancellation_exists_tx(&tx, "turn", origin)?
+        {
             settle_claims(
                 &tx,
                 "origin_turn_id=?2 AND disposition<>'settled'",
@@ -904,6 +927,13 @@ impl Store {
         tx.commit()?;
         drop(db);
         self.interruption_claim_for_turn(origin)
+    }
+
+    pub(in crate::lean) fn turn_assignment(
+        &self,
+        turn: &str,
+    ) -> Result<Option<WorkflowAssignment>> {
+        assignment_of(&self.db(), turn)
     }
 
     pub(in crate::lean::store) fn record_revision_interruption_tx(

@@ -1,7 +1,9 @@
-use crate::lean::agent_tools::turn_inputs::ReadFor;
+use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::core::orchestration::planning_context::{plan_snapshot, planning_scope_context};
-use crate::lean::core::orchestration::prompt_helpers::format_messages;
+use crate::lean::core::orchestration::prompt_helpers::{format_messages, format_retained_history};
+use crate::lean::core::orchestration::unanswered::PendingOrchestration;
 use crate::lean::core::plan::answer::PlanAnswer;
+use crate::lean::prompt_context::SessionContext;
 use crate::lean::*;
 use prompt::{PlannerPrompt, planner_prompt_text};
 
@@ -14,7 +16,9 @@ struct PlannerTurnContext<'a> {
     upto: u64,
     config: Arc<Config>,
     project: PathBuf,
-    asked: Vec<store::Message>,
+    asked_full: Vec<store::Message>,
+    asked_resumed: Vec<store::Message>,
+    retained_history: Vec<store::Message>,
     requirements: String,
     team_guidance: Option<store::TeamGuidance>,
     scope_context: Option<String>,
@@ -23,17 +27,20 @@ struct PlannerTurnContext<'a> {
     plan_id: Option<String>,
     revision: Option<String>,
     reviewed_draft: bool,
-    comments: CommentContext,
+    comments_full: CommentContext,
+    comments_resumed: CommentContext,
+    recovery_origin: Option<String>,
+    assignment: Option<store::WorkflowAssignment>,
 }
 
 impl Core {
-    pub(in crate::lean) fn planner_turn(
+    pub(in crate::lean) fn planner_turn_request(
         self: &Arc<Self>,
         conversation: &str,
-        upto: u64,
+        request: PendingOrchestration,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let context = self.planner_turn_context(conversation, upto)?;
+        let context = self.planner_turn_context_for(conversation, request)?;
         let Some(answer) = self.run_planner_turn(&context, cancel)? else {
             return Ok(());
         };
@@ -56,14 +63,29 @@ impl Core {
         conversation: &'a str,
         upto: u64,
     ) -> Result<PlannerTurnContext<'a>> {
+        self.planner_turn_context_for(
+            conversation,
+            PendingOrchestration {
+                role: PLANNER.into(),
+                upto,
+                recovery_origin: None,
+                assignment: None,
+            },
+        )
+    }
+
+    fn planner_turn_context_for<'a>(
+        &self,
+        conversation: &'a str,
+        request: PendingOrchestration,
+    ) -> Result<PlannerTurnContext<'a>> {
+        let upto = request.upto;
         let config = self.config_snapshot();
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
         let answered = self.store.last_orchestration_answered(conversation)?;
-        let asked = self.asked_since(
-            conversation,
-            answered.max(self.session_delivered_floor(conversation)?),
-            upto,
-        )?;
+        let asked_full = self.asked_since(conversation, answered, upto)?;
+        let asked_resumed = self.asked_of_resumed_session(conversation, answered, &request)?;
+        let retained_history = self.retained_history_before(conversation, answered)?;
         let workflow = self.store.workflow(conversation)?;
         let requirements = workflow.summary.clone();
         let team_guidance = self.store.team_guidance(conversation)?;
@@ -107,16 +129,21 @@ impl Core {
         } else {
             (
                 self.keepable_tasks_note(conversation)?,
-                self.replaced_graph(conversation, &asked)?,
+                self.replaced_graph(conversation, &asked_full)?,
             )
         };
-        let comments = comment_context(self, conversation, &asked, plan_id.as_deref(), true)?;
+        let comments_full =
+            comment_context(self, conversation, &asked_full, plan_id.as_deref(), true)?;
+        let comments_resumed =
+            comment_context(self, conversation, &asked_resumed, plan_id.as_deref(), true)?;
         Ok(PlannerTurnContext {
             conversation,
             upto,
             config,
             project,
-            asked,
+            asked_full,
+            asked_resumed,
+            retained_history,
             requirements,
             team_guidance,
             scope_context,
@@ -125,7 +152,10 @@ impl Core {
             plan_id,
             revision,
             reviewed_draft,
-            comments,
+            comments_full,
+            comments_resumed,
+            recovery_origin: request.recovery_origin,
+            assignment: request.assignment,
         })
     }
 
@@ -189,8 +219,8 @@ impl Core {
         if context.revision.is_none() && !context.reviewed_draft {
             announce_planner_draft(&self.store, context.conversation)?;
         }
-        self.turn(setup, cancel, |_session, inputs| {
-            let mut prompt = planner_prompt(context, inputs);
+        self.turn(setup, cancel, |session, inputs| {
+            let mut prompt = planner_prompt(context, session, inputs);
             if !reports.is_empty() {
                 prompt.push_str(if context.replaced.is_some() {
                     crate::lean::prompts::PLANNER_REREAD_REPORTS
@@ -242,7 +272,11 @@ impl Core {
             other => {
                 self.store
                     .add_message(context.conversation, PLANNER, &other.text())?;
-                self.emit_comment_reply(context.conversation, &context.comments.comments, &other)?;
+                self.emit_comment_reply(
+                    context.conversation,
+                    &context.comments_full.comments,
+                    &other,
+                )?;
                 Ok(())
             }
         }
@@ -308,24 +342,42 @@ fn planner_setup<'a>(context: &PlannerTurnContext<'a>) -> TurnSetup<'a> {
         add_dirs: vec![],
 
         upto_message: context.upto,
-        recovery_origin: None,
-        assignment: None,
+        recovery_origin: context.recovery_origin.clone(),
+        assignment: context.assignment.clone(),
     }
 }
 
 fn planner_prompt(
     context: &PlannerTurnContext<'_>,
-    inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
+    session: SessionContext,
+    inputs: &mut TurnInputs,
 ) -> String {
-    let mut prompt = planner_assignment(context, inputs);
-    prompt.push_str(&context.comments.render(inputs));
+    let comments = if session.fresh() {
+        &context.comments_full
+    } else {
+        &context.comments_resumed
+    };
+    let mut prompt = planner_assignment(context, session, comments, inputs);
+    prompt.push_str(&comments.render(inputs));
     prompt
 }
 
 fn planner_assignment(
     context: &PlannerTurnContext<'_>,
-    inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
+    session: SessionContext,
+    comments: &CommentContext,
+    inputs: &mut TurnInputs,
 ) -> String {
+    let asked = if session.fresh() {
+        context.asked_full.as_slice()
+    } else {
+        context.asked_resumed.as_slice()
+    };
+    let retained_history = if session.fresh() {
+        context.retained_history.as_slice()
+    } else {
+        &[]
+    };
     if let Some(revision) = &context.revision {
         let scope = context
             .scope_context
@@ -333,9 +385,15 @@ fn planner_assignment(
             .unwrap_or(&context.requirements);
         let scope = inputs.block("Accepted scope and sources", scope, ReadFor::ScopeChange);
         let plan = inputs.block("Accepted plan snapshot", revision, ReadFor::Plan);
+        let mut messages = format_retained_history(retained_history, inputs);
+        let current = format_messages(&comments.other_messages(asked), inputs);
+        if !messages.is_empty() && !current.is_empty() {
+            messages.push_str("\n\n");
+        }
+        messages.push_str(&current);
         return format!(
             prompts::template!(PLANNER_REVISION_ASSIGNMENT),
-            messages = format_messages(&context.comments.other_messages(&context.asked), inputs),
+            messages = messages,
             rigor = context
                 .team_guidance
                 .as_ref()
@@ -350,7 +408,8 @@ fn planner_assignment(
             project: &context.project,
             requirements: &context.requirements,
             team_guidance: context.team_guidance.as_ref(),
-            asked: &context.comments.other_messages(&context.asked),
+            asked: &comments.other_messages(asked),
+            retained_history,
             replaced: context.replaced.as_deref(),
             keepable: context.keepable.as_deref(),
             scope_context: context.scope_context.as_deref(),
@@ -491,6 +550,7 @@ impl Core {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::lean::prompt_context::SessionStart;
 
     fn task() -> serde_json::Value {
         json!({"id":"t1","title":"T","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"g","change_kind": "none", "kind":"analysis","reviewer":{"summary": "f"}})
@@ -635,7 +695,14 @@ mod tests {
         );
         assert!(core.planner_owns_turn(&id, comment.seq).unwrap());
         let context = core.planner_turn_context(&id, upto).unwrap();
-        let prompt = planner_prompt(&context, &mut Default::default());
+        let prompt = planner_prompt(
+            &context,
+            SessionContext {
+                start: SessionStart::Initial,
+                restarted: false,
+            },
+            &mut Default::default(),
+        );
         assert!(prompt.contains("The correction needs a user decision"));
         assert!(prompt.contains("task index") && prompt.contains("read_task_contract"));
         assert!(context.replaced.as_ref().unwrap().contains("t1"));
@@ -1038,7 +1105,14 @@ mod tests {
                 .unwrap();
             upto = reply.seq;
             let next = core.planner_turn_context(&id, upto).unwrap();
-            let prompt = planner_prompt(&next, &mut Default::default());
+            let prompt = planner_prompt(
+                &next,
+                SessionContext {
+                    start: SessionStart::Initial,
+                    restarted: false,
+                },
+                &mut Default::default(),
+            );
             assert!(
                 prompt.contains("move the action bar to the top"),
                 "the revise answer must reach the planner"

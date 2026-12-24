@@ -1,15 +1,16 @@
+use super::unanswered::PendingOrchestration;
 use crate::lean::*;
 mod context;
 mod prompt;
 
 impl Core {
-    pub(in crate::lean) fn orchestrator_turn(
+    pub(in crate::lean) fn orchestrator_turn_request(
         self: &Arc<Self>,
         conversation: &str,
-        upto: u64,
+        request: PendingOrchestration,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let context = context::prepare(self, conversation, upto)?;
+        let context = context::prepare_request(self, conversation, request)?;
         let Some(answer) = context::ask(self, &context, cancel)? else {
             return Ok(());
         };

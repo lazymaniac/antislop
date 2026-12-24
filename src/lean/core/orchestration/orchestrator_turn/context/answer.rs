@@ -21,7 +21,7 @@ pub(super) fn finish(
         }
         let turn = core
             .store
-            .last_turn(conversation, ORCHESTRATOR)?
+            .last_turn(conversation, &context.role)?
             .ok_or_else(|| crate::invalid("the plan report reply has no orchestrator turn"))?;
         core.store.reply_to_plan_report(
             conversation,
@@ -30,11 +30,11 @@ pub(super) fn finish(
             &text,
             audit_response.as_ref(),
         )?;
-        core.emit_comment_reply(conversation, &context.comments.comments, &result)?;
+        core.emit_comment_reply(conversation, &context.comments_full.comments, &result)?;
         return Ok(());
     }
 
-    core.emit_comment_reply(conversation, &context.comments.comments, &result)?;
+    core.emit_comment_reply(conversation, &context.comments_full.comments, &result)?;
     match result {
         TurnResult::Question { question } if context.interviewing => {
             core.store.ask_interview_question(conversation, &question)?;

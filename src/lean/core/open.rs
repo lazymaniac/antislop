@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::daemon::activation;
+use std::collections::BTreeSet;
 
 /// Work the previous process left in flight.
 struct InterruptedWork {
@@ -49,7 +50,7 @@ impl Core {
         {
             self.maybe_continue_plan(conversation, &plan)?;
         }
-        if self.unanswered(conversation)?.is_some()
+        if self.pending_orchestration(conversation)?.is_some()
             || self.store.committed_reply(conversation)?.is_some()
         {
             self.wake(conversation);
@@ -244,8 +245,7 @@ fn hold_interrupted_work(
     interrupted: &InterruptedWork,
     runnable: &[(String, String)],
 ) -> Result<()> {
-    let mut held: std::collections::BTreeSet<String> =
-        interrupted.cut_off.iter().cloned().collect();
+    let mut held: BTreeSet<String> = interrupted.cut_off.iter().cloned().collect();
     held.extend(interrupted.running.iter().cloned());
     held.extend(
         runnable
@@ -291,9 +291,20 @@ fn wake_planning(core: &Arc<Core>) -> Result<()> {
 }
 
 fn resume_cut_off(core: &Arc<Core>, conversations: &[String]) -> Result<()> {
-    for conversation in conversations {
-        if !core.store.paused(conversation)? {
-            core.wake(conversation);
+    let mut wake: BTreeSet<String> = conversations.iter().cloned().collect();
+    for claim in core.store.pending_interruption_claims_all()? {
+        if claim.owner_kind == "turn"
+            && claim
+                .role
+                .as_deref()
+                .is_some_and(|role| ORCHESTRATION_ROLES.contains(&role))
+        {
+            wake.insert(claim.conversation_id);
+        }
+    }
+    for conversation in wake {
+        if !core.store.paused(&conversation)? {
+            core.wake(&conversation);
         }
     }
     Ok(())

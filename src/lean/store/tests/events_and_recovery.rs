@@ -494,6 +494,37 @@ fn committed_turn_result_is_reconciled_without_replay() {
 }
 
 #[test]
+fn only_completed_turns_prove_delivered_prompt_sections() {
+    let dir = test_tempdir();
+    let store = Store::open(&dir.path().join("core.db")).unwrap();
+    let conversation = store.create_conversation("/p").unwrap();
+    for (hash, status) in [
+        ("done", TurnStatus::Done),
+        ("interrupted", TurnStatus::Interrupted),
+    ] {
+        let turn = store
+            .start_turn(&conversation.id, "orchestrator", "fixture", 0, None)
+            .unwrap();
+        store.set_session(&turn.id, "S1").unwrap();
+        store
+            .append_event(
+                &conversation.id,
+                Some(&turn.id),
+                None,
+                "prompt_sections",
+                &serde_json::json!({"section_hashes":[hash]}),
+            )
+            .unwrap();
+        store.finish_turn(&turn.id, status, None).unwrap();
+    }
+    let seen = store
+        .prompt_section_hashes(&conversation.id, "S1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), ["done"]);
+}
+
+#[test]
 fn explicit_cancellation_is_not_forced_interruption() {
     let dir = test_tempdir();
     let store = Store::open(&dir.path().join("core.db")).unwrap();

@@ -80,6 +80,32 @@ fn initial_orchestrator_prompt(project: &Path) -> String {
     )
 }
 
+pub(in crate::lean) fn format_retained_history(
+    messages: &[Message],
+    inputs: &mut TurnInputs,
+) -> String {
+    if messages.is_empty() {
+        return String::new();
+    }
+    let history = messages
+        .iter()
+        .map(|message| {
+            format!(
+                "[#{} {}]\n{}",
+                message.seq,
+                message.author,
+                tasks::bound(&message.text, 2000)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    inputs.block(
+        "Retained conversation history",
+        &history,
+        ReadFor::Reference,
+    )
+}
+
 pub(in crate::lean) fn format_messages(messages: &[Message], inputs: &mut TurnInputs) -> String {
     messages
         .iter()
