@@ -981,10 +981,10 @@ fn open_conversation_workbench(tui: &mut Foreground) {
 /// Wait for text whose position has settled: a tab switch can render the same
 /// string at a different coordinate before the transcript layout lands.
 fn wait_stable_text(tui: &mut Foreground, text: &str) -> (u16, u16) {
-    let mut last = tui.wait_text(text);
+    let mut last = tui.wait_body_text(text);
     for _ in 0..30 {
         tui.pump_for(std::time::Duration::from_millis(100));
-        let now = tui.wait_text(text);
+        let now = tui.wait_body_text(text);
         if now == last {
             return now;
         }

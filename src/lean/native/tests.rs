@@ -2159,11 +2159,13 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
             .collect::<Vec<_>>();
         assert_eq!(
             launches.len(),
-            3,
-            "one failed startup and one successful process per round"
+            5,
+            "one failed startup plus one process per completed worker turn"
         );
         assert_eq!(launches[1]["session_file"], histories[0]);
-        assert_eq!(launches[2]["session_file"], histories[1]);
+        assert_eq!(launches[2]["session_file"], histories[0]);
+        assert_eq!(launches[3]["session_file"], histories[1]);
+        assert_eq!(launches[4]["session_file"], histories[1]);
         let events = core.store.events_since(&conversation, 0, 1000).unwrap();
         assert_eq!(
             events

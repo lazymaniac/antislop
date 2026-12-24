@@ -153,7 +153,11 @@ impl MultiProjectFixture {
     }
 
     pub fn unopened_state_dir(&self) -> PathBuf {
-        state_in_root(&self.state_root, &self.unopened_dir)
+        // A new project's state is named after its directory; the pre-launched
+        // ones keep the identity-hash layout of earlier versions.
+        self.state_root
+            .join("projects")
+            .join(self.unopened_dir.file_name().unwrap())
     }
 
     pub fn foreground(

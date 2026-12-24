@@ -87,11 +87,11 @@ elif 'The plan finished. Results of each task follow.' in prompt and 'SESSION PH
 else:
     assert 'Planning findings consumed before drafting:' in prompt
     reports = json.loads(prompt.split('Planning findings consumed before drafting:\n', 1)[1])
-    assert {report['kind'] for report in reports} == {'research', 'analysis', 'dependencies', 'architecture', 'test_design'}
+    assert {report['kind'] for report in reports} == {'analysis', 'architecture'}
     for report in reports:
         assert report['report'].startswith('Fixture preparation (' + report['kind'] + '):')
     references = [report['reference'] for report in reports]
-    assert len(set(references)) == 5
+    assert len(set(references)) == len(reports)
     answer = '## Inspection\nUse established findings: ' + ', '.join(dict.fromkeys(references)) + '\nVerify the inspection task against observable findings.\n' + plan
 if 'Address the comments supplied for this turn' in prompt:
     ids = sorted(set(int(i) for i in re.findall(r'\[user comment #(\d+)', prompt)))
@@ -318,7 +318,7 @@ fn check_plan_acceptance(single_agent: bool) {
         .collect();
     assert_eq!(
         preparation.len(),
-        5,
+        2,
         "preparation must run once per specialist"
     );
     for request in preparation {

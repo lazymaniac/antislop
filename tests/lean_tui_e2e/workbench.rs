@@ -1522,7 +1522,8 @@ fn per_target_and_conversation_state_isolation() {
 
     // Switch to Session 2 via Ctrl+O picker (type filter + Enter).
     tui.key(CTRL_O);
-    tui.wait_text("Second Session Scope");
+    // The picker titles a session by its branch, which slugs the scope.
+    tui.wait_text("second session scope");
     tui.key(b"Second Session");
     tui.key(ENTER);
     tui.wait_text(second_title);
@@ -1533,8 +1534,8 @@ fn per_target_and_conversation_state_isolation() {
 
     // Switch back to Session 1 via Ctrl+O picker.
     tui.key(CTRL_O);
-    tui.wait_text("Workbench E2E scope");
-    tui.key(b"Workbench E2E");
+    tui.wait_text("workbench e2e scope");
+    tui.key(b"workbench e2e");
     tui.key(ENTER);
     tui.wait_text("Task Beta One / worker");
 

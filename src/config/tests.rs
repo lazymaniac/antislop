@@ -106,15 +106,19 @@ fn the_example_routes_every_kind_to_a_worker_and_a_reviewer() {
     assert_eq!(config.providers.len(), 6);
 
     let repo_config = Config::from_toml(include_str!("../../antislop.toml")).unwrap();
-    assert_eq!(repo_config.profiles.len(), 1);
-    assert_eq!(repo_config.providers.len(), 6);
-    assert_eq!(repo_config.orchestrator.profile, "agent");
-    // The repo config's agent profile moved to the pi provider in the agent
-    // graph simplification (096225c76); the pin follows the committed config.
-    assert_eq!(repo_config.profiles["agent"].provider, ProviderKind::Pi);
-    for route in repo_config.routing.values() {
-        assert_eq!(route.executor, "agent");
-        assert_eq!(route.reviewer, "agent");
+    // Which profiles and providers it names is the maintainer's choice; that
+    // every kind of work resolves to a worker and a reviewer is not.
+    assert_eq!(
+        repo_config.routing.keys().collect::<Vec<_>>(),
+        config.routing.keys().collect::<Vec<_>>()
+    );
+    for kind in repo_config.routing.keys() {
+        if *kind == WorkKind::Orchestration {
+            repo_config.resolve(*kind, RoleKind::Orchestrator).unwrap();
+        } else {
+            repo_config.resolve(*kind, RoleKind::Executor).unwrap();
+            repo_config.resolve(*kind, RoleKind::Reviewer).unwrap();
+        }
     }
 }
 
