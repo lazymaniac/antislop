@@ -60,10 +60,6 @@ pub struct ConfigEditor {
     pub(super) model_cache: BTreeMap<DiscoveryTarget, crate::config::ModelListing>,
     /// The next fetch the frontend spawns outside the editor.
     pub(super) discovery_queue: Option<DiscoveryFetch>,
-    /// The last requested target became invalid, drifted, or was retired
-    /// while a run for it may still be live; the next navigation to a valid
-    /// target re-fetches even if it equals the state's target.
-    pub(super) discovery_stale: bool,
     /// The frontend must cancel live runs for this editor's project: set
     /// when the requested target is invalidated or the profile/provider
     /// behind it is removed, consumed by `App::config_key`.
@@ -314,7 +310,6 @@ impl ConfigEditor {
             model_picker: None,
             model_cache: BTreeMap::new(),
             discovery_queue: None,
-            discovery_stale: false,
             pending_discovery_retirement: false,
             owner_directory: PathBuf::new(),
             pager_detail: None,
@@ -350,11 +345,7 @@ impl ConfigEditor {
                 self.owner_directory = new_owner;
                 self.prune_model_cache();
                 if drifted {
-                    self.pending_discovery_retirement = true;
-                    self.discovery_stale = true;
-                    if let Some(state) = self.discovery.as_mut() {
-                        state.inflight = false;
-                    }
+                    self.invalidate_discovery();
                 }
             }
         }

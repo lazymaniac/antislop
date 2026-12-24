@@ -1076,6 +1076,32 @@ fn set_args_via_app(app: &mut App, text: &str) {
     editor.selected = index;
 }
 
+fn select_model_via_app(app: &mut App) {
+    let editor = app.config_editor.as_mut().unwrap();
+    editor.selected = editor
+        .fields
+        .iter()
+        .position(|field| {
+            field.path
+                == [
+                    "profiles".to_owned(),
+                    "agent".to_owned(),
+                    "model".to_owned(),
+                ]
+        })
+        .unwrap();
+}
+
+fn assert_typed_model(app: &App) {
+    let editor = app.config_editor.as_ref().unwrap();
+    let model = editor
+        .fields
+        .iter()
+        .find(|field| field.path.last().map(String::as_str) == Some("model"))
+        .unwrap();
+    assert_eq!(model.input.text, "typed-model");
+}
+
 fn discovery_app_for(
     project: &std::path::Path,
     state: &std::path::Path,
@@ -1163,7 +1189,7 @@ fn discovery_repeated_open_coalesces_one_slow_launch() {
 }
 
 #[test]
-fn discovery_superseded_args_retires_slow_child_and_descendant() {
+fn discovery_args_drift_retires_without_navigation_launch_and_ctrl_o_replaces() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
@@ -1175,8 +1201,18 @@ fn discovery_superseded_args_retires_slow_child_and_descendant() {
     app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     set_args_via_app(&mut app, r#"["--changed"]"#);
     app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    wait_for_counter(project.path(), 2);
+    assert!(
+        app.discovery_runs.is_empty(),
+        "args drift must retire the slow run without launching its replacement"
+    );
+    wait_until_dead(first_child, "superseded child");
+    wait_until_dead(first_desc, "superseded descendant");
+    assert_eq!(counter_count(project.path()), 1);
+
     // The wrapper counts before it records its pid: wait for the new one.
+    select_model_via_app(&mut app);
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    wait_for_counter(project.path(), 2);
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     let second_child = loop {
         let pid = std::fs::read_to_string(project.path().join("child.pid"))
@@ -1196,10 +1232,8 @@ fn discovery_superseded_args_retires_slow_child_and_descendant() {
     assert_eq!(
         app.discovery_runs.len(),
         1,
-        "superseded run must be replaced, not duplicated"
+        "explicit replacement must not duplicate the live run"
     );
-    wait_until_dead(first_child, "superseded child");
-    wait_until_dead(first_desc, "superseded descendant");
     assert!(
         unsafe { libc::kill(second_child, 0) } == 0,
         "replacement child must stay live"
@@ -1247,6 +1281,14 @@ fn discovery_invalid_edit_retires_slow_run_and_valid_return_refetches() {
     wait_until_dead(first_desc, "invalidated descendant");
     set_args_via_app(&mut app, "[]");
     app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert_eq!(
+        counter_count(project.path()),
+        1,
+        "returning to the old target must not launch on navigation"
+    );
+    assert!(app.discovery_runs.is_empty());
+    select_model_via_app(&mut app);
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     wait_for_counter(project.path(), 2);
     assert_eq!(app.discovery_runs.len(), 1);
     std::fs::write(project.path().join("release"), "").unwrap();
@@ -1262,6 +1304,7 @@ fn discovery_invalid_edit_retires_slow_run_and_valid_return_refetches() {
             .candidates,
         ["slow-model"]
     );
+    assert_typed_model(&app);
     app.shutdown_discovery();
 }
 
@@ -1381,12 +1424,20 @@ fn discovery_cache_hit_does_not_relaunch_at_app_level() {
     app.config_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     set_args_via_app(&mut app, r#"["--other"]"#);
     app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert_eq!(
+        counter_count(project.path()),
+        1,
+        "navigation must not launch changed args"
+    );
+    assert!(app.discovery_runs.is_empty());
+    select_model_via_app(&mut app);
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     let update = recv_candidates(&receiver);
     app.apply_update(update);
     assert_eq!(
         counter_count(project.path()),
         2,
-        "changed args must miss the cache"
+        "explicit Ctrl+O must miss the cache for changed args"
     );
     app.shutdown_discovery();
 }
@@ -1434,6 +1485,15 @@ fn discovery_binary_drift_retires_slow_child_at_app_level() {
         editor.selected = index;
     }
     app.config_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(
+        app.discovery_runs.is_empty(),
+        "binary drift must retire the slow run without launching its replacement"
+    );
+    wait_until_dead(first_child, "superseded binary child");
+    wait_until_dead(first_desc, "superseded binary descendant");
+    assert_eq!(counter_count(project.path()), 1);
+    select_model_via_app(&mut app);
+    app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     let update = recv_candidates(&receiver);
     app.apply_update(update);
     assert_eq!(
@@ -1446,8 +1506,7 @@ fn discovery_binary_drift_retires_slow_child_at_app_level() {
             .candidates,
         ["b-model"]
     );
-    wait_until_dead(first_child, "superseded binary child");
-    wait_until_dead(first_desc, "superseded binary descendant");
+    assert_typed_model(&app);
     app.shutdown_discovery();
 }
 

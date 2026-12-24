@@ -40,19 +40,15 @@ impl App {
             let fetch = editor.take_discovery_fetch();
             let retire = editor.take_discovery_retirement();
             let editor_path = editor.path.clone();
+            let project = self.client.state_dir().to_string_lossy().into_owned();
+            if retire {
+                self.cancel_discovery_for(&project, &editor_path);
+            }
             if let Some(mut fetch) = fetch {
                 // Tag the fetch with the owning project's identity so its
                 // reply routes back here even after a project switch.
-                fetch.project = self.client.state_dir().to_string_lossy().into_owned();
+                fetch.project = project;
                 self.start_discovery_fetch(fetch);
-            }
-            if retire {
-                // No new fetch was queued (queueing clears the flag), so
-                // the editor's target was invalidated or its profile or
-                // provider removed: retire this editor's live run now
-                // instead of letting it deliver into a moved draft.
-                let project = self.client.state_dir().to_string_lossy().into_owned();
-                self.cancel_discovery_for(&project, &editor_path);
             }
         }
         true

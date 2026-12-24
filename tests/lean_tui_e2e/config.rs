@@ -459,14 +459,6 @@ fn ui_cf_003() {
     fg.key(ESC);
     fg.wait_text("Model picker closed; the model field is unchanged.");
 
-    // A slow reply is discarded when a newer fetch supersedes it, and the
-    // provider switch invalidates the cached listing: with the slow listing
-    // installed, cycling the provider queues a slow fetch for the new
-    // target. Changing the profile args then targets a different command,
-    // so the superseding fetch (spawned after the script is swapped to a
-    // fast success) retires the slow run and the slow reply can only
-    // arrive stale. A Ctrl+O for the *same* target would coalesce with the
-    // in-flight run instead, so the args change is what supersedes it.
     install_discovery_provider(
         &root,
         DiscoveryMode::SlowSuccess(
@@ -482,10 +474,20 @@ fn ui_cf_003() {
     navigate_to(&mut fg, "alpha: Model override");
     fg.wait_text("model-alpha");
     fg.pump_for(Duration::from_millis(400));
-    assert!(
-        fixture.provider_pids().len() > calls_before_slow,
-        "the provider switch must queue a fetch for the new target"
+    assert_eq!(
+        fixture.provider_pids().len(),
+        calls_before_slow,
+        "editing and navigating must not launch a listing"
     );
+    fg.key(CTRL_O);
+    fg.wait_text("Discovering models...");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while fixture.provider_pids().len() == calls_before_slow {
+        assert!(Instant::now() < deadline, "Ctrl+O must start the listing");
+        fg.pump_for(Duration::from_millis(50));
+    }
+    escape(&mut fg);
+    fg.wait_text("Model picker closed; the model field is unchanged.");
     navigate_to_back(&mut fg, "alpha: Profile arguments");
     fg.key(END);
     fg.key(BACKSPACE);

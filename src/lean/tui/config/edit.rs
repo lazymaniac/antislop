@@ -270,7 +270,7 @@ impl ConfigEditor {
         let text_edit = matches!(key.code, KeyCode::Backspace | KeyCode::Delete)
             || matches!(key.code, KeyCode::Char(_)) && !control;
         self.edit_selected(key, control);
-        self.refetch_after_navigation(text_edit);
+        self.retire_after_navigation(text_edit);
     }
 
     /// Keys while the model picker overlay is open: navigation moves, Enter

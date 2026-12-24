@@ -794,6 +794,7 @@ fn run_discovery(
     receiver: &crate::lean::tui::UpdateReceiver,
 ) {
     let fetch = editor.take_discovery_fetch().expect("a queued fetch");
+    let _retirement = editor.take_discovery_retirement();
     let _run = spawn_discovery_fetch(fetch, updates.clone());
     let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
     let Update::ModelCandidates {
@@ -838,6 +839,7 @@ fn inflight_reply(
     crate::config::ModelListing,
 ) {
     let fetch = editor.take_discovery_fetch().expect("a queued fetch");
+    let _retirement = editor.take_discovery_retirement();
     let _run = spawn_discovery_fetch(fetch, updates.clone());
     let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
     let Update::ModelCandidates {
@@ -951,12 +953,15 @@ fn provider_change_replaces_model_candidates() {
         ["alpha-model", "beta-model"]
     );
     editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    // Cycle the provider away to opencode; each committed change re-fetches.
     editor.selected = provider;
     for expected in ["codex", "claude", "gemini", "opencode"] {
         editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(editor.fields[provider].input.text, expected);
+        assert!(editor.take_discovery_fetch().is_none());
+        let _retirement = editor.take_discovery_retirement();
     }
+    editor.selected = model;
+    editor.key(ctrl_o());
     run_discovery(&mut editor, &updates, &receiver);
     assert_eq!(
         editor.discovery.as_ref().unwrap().candidates,
@@ -964,10 +969,12 @@ fn provider_change_replaces_model_candidates() {
         "the switched provider replaced the candidates"
     );
     // Reopening serves the new provider's cached listing.
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     editor.selected = model;
     editor.key(ctrl_o());
     assert!(editor.model_picker.is_some());
     assert!(!editor.discovery.as_ref().unwrap().inflight);
+    assert!(editor.take_discovery_fetch().is_none());
     assert_eq!(
         editor.discovery.as_ref().unwrap().candidates,
         ["omega-model", "sigma-model"]
@@ -1138,59 +1145,33 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
     let (updates, receiver) = update_channel(8);
     run_discovery(&mut editor, &updates, &receiver);
     editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    // Away: agy -> codex re-fetches; a failed fetch never clears the text.
     editor.selected = provider;
     editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(editor.fields[provider].input.text, "codex");
-    // Back: cycle through to agy again; the second fetch fails as well.
+    assert!(editor.take_discovery_fetch().is_none());
+    let _retirement = editor.take_discovery_retirement();
     for expected in ["claude", "gemini", "opencode", "pi", "agy"] {
         editor.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(editor.fields[provider].input.text, expected);
+        assert!(editor.take_discovery_fetch().is_none());
+        let _retirement = editor.take_discovery_retirement();
     }
-    // opencode is now an unconfigured provider mid-cycle: the last committed
-    // target is agy again, so the queued fetch is agy's failing listing.
-    let fetch = editor.take_discovery_fetch().expect("refetched for agy");
-    assert_eq!(fetch.provider, crate::config::ProviderKind::Agy);
-    let _run = spawn_discovery_fetch(fetch, updates.clone());
-    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
-    let Update::ModelCandidates {
-        editor_path,
-        profile_path,
-        provider,
-        binary,
-        args,
-        workspace,
-        generation,
-        result,
-        ..
-    } = update
-    else {
-        panic!("discovery delivered a different update");
-    };
-    assert_eq!(result.source, crate::config::ListingSource::Catalog);
+    editor.selected = model;
+    editor.key(ctrl_o());
+    assert!(editor.take_discovery_fetch().is_none());
+    let discovery = editor.discovery.as_ref().unwrap();
+    assert_eq!(discovery.source, crate::config::ListingSource::Catalog);
     assert_eq!(
-        result.models,
+        discovery.candidates,
         crate::config::catalog_models(&crate::config::ProviderKind::Agy)
     );
     assert!(
-        result
-            .failure
+        discovery
+            .status
             .as_deref()
             .is_some_and(|failure| failure.contains("listing exploded")),
         "{:?}",
-        result.failure
-    );
-    editor.deliver_model_candidates(
-        profile_path,
-        super::model::DiscoveryTarget {
-            provider,
-            binary,
-            args,
-            workspace,
-        },
-        &editor_path,
-        generation,
-        result,
+        discovery.status
     );
     assert_eq!(editor.fields[model].input.text, "typed-model");
     let config = Config::from_toml(&editor.source().unwrap()).unwrap();
@@ -1373,8 +1354,9 @@ fn open_inflight_picker(
 }
 
 /// A reply fetched for the old target must be dropped once the draft
-/// resolves to a different one; the next navigation re-fetches and the
-/// fresh listing lands without touching the typed model.
+/// resolves to a different one. Navigation retires that request without
+/// launching anything; the next explicit Ctrl+O fetches and lands without
+/// touching the typed model.
 fn assert_stale_reply_then_refetch(
     mut editor: ConfigEditor,
     updates: &crate::lean::tui::UpdateSender,
@@ -1385,17 +1367,25 @@ fn assert_stale_reply_then_refetch(
 ) -> ConfigEditor {
     let (profile_path, target, editor_path, generation, result) =
         inflight_reply(&mut editor, updates, receiver);
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     mutate(&mut editor, list_b);
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(
+        editor.take_discovery_fetch().is_none(),
+        "navigation must not queue a replacement"
+    );
+    assert!(editor.take_discovery_retirement());
     assert!(
         !editor.deliver_model_candidates(profile_path, target, &editor_path, generation, result),
-        "stale reply must be dropped"
+        "retired reply must be dropped"
     );
     assert!(editor.discovery.as_ref().unwrap().candidates.is_empty());
     assert_eq!(
         editor.fields[model_index(&editor)].input.text,
         "typed-model"
     );
-    editor.refetch_after_navigation(false);
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
     run_discovery(&mut editor, updates, receiver);
     assert_eq!(editor.discovery.as_ref().unwrap().candidates, expected);
     assert_eq!(
@@ -1440,6 +1430,34 @@ fn discovery_reply_from_before_reload_is_dropped() {
     assert!(editor.discovery.as_ref().unwrap().inflight);
     run_discovery(&mut editor, &updates, &receiver);
     assert!(!editor.discovery.as_ref().unwrap().inflight);
+}
+
+#[test]
+fn reply_rejected_for_a_reverted_edit_does_not_block_the_next_ctrl_o() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut editor, updates, receiver, _, _) = open_inflight_picker(&dir);
+    let (profile_path, target, editor_path, generation, result) =
+        inflight_reply(&mut editor, &updates, &receiver);
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    let args = field_index(&editor, ["profiles", "agent", "args"]);
+    let original = editor.fields[args].input.text.clone();
+    set_field(&mut editor, ["profiles", "agent", "args"], "[\"--moved\"]");
+    assert!(!editor.deliver_model_candidates(
+        profile_path,
+        target,
+        &editor_path,
+        generation,
+        result
+    ));
+    set_field(&mut editor, ["profiles", "agent", "args"], &original);
+    editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    run_discovery(&mut editor, &updates, &receiver);
+    assert_eq!(
+        editor.discovery.as_ref().unwrap().candidates,
+        ["alpha-model", "beta-model"]
+    );
 }
 
 #[test]
@@ -2213,13 +2231,17 @@ fn invalid_target_after_valid_change_queues_nothing_on_navigation_or_dismissal()
         editor.take_discovery_fetch().is_none(),
         "closing the picker queues nothing"
     );
-    // A valid launch target change re-fetches on navigation.
     set_field(
         &mut editor,
         ["profiles", "agent", "binary"],
         &wrapper_b.display().to_string(),
     );
     editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(editor.take_discovery_fetch().is_none());
+    let _retirement = editor.take_discovery_retirement();
+    assert_eq!(log_count(&log_b), 0);
+    editor.selected = model;
+    editor.key(ctrl_o());
     run_discovery(&mut editor, &updates, &receiver);
     assert_eq!(log_count(&log_b), 1);
     assert_eq!(editor.discovery.as_ref().unwrap().candidates, ["b-model"]);
@@ -2233,14 +2255,72 @@ fn invalid_target_after_valid_change_queues_nothing_on_navigation_or_dismissal()
         editor.take_discovery_fetch().is_none(),
         "navigation with an invalid target must queue nothing"
     );
+    let _retirement = editor.take_discovery_retirement();
     editor.selected = model;
     editor.key(ctrl_o());
     assert!(editor.take_discovery_fetch().is_none());
+    let _retirement = editor.take_discovery_retirement();
     editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(editor.take_discovery_fetch().is_none());
+    let _retirement = editor.take_discovery_retirement();
     assert_eq!(log_count(&log_a), 1);
     assert_eq!(log_count(&log_b), 1);
     assert_eq!(editor.fields[model].input.text, "typed-model");
+}
+
+#[test]
+fn navigation_does_not_launch_an_unsaved_discovery_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let log_a = dir.path().join("a.log");
+    let log_b = dir.path().join("b.log");
+    let wrapper_a = logging_wrapper(dir.path(), "wrapper-a", &log_a, "a-model");
+    let wrapper_b = logging_wrapper(dir.path(), "wrapper-b", &log_b, "b-model");
+    let wrapper_a = wrapper_a.display().to_string();
+    let wrapper_b = wrapper_b.display().to_string();
+    let source = include_str!("../../../../examples/antislop.toml")
+        .replace("binary = \"agy\"", &format!("binary = \"{wrapper_a}\""))
+        .replace(
+            "binary = \"opencode\"",
+            &format!("binary = \"{wrapper_b}\""),
+        );
+    let command = format!(r#"["{wrapper_b}"]"#);
+    let cases = [
+        ("provider", "opencode", &log_b, 0),
+        ("binary", wrapper_b.as_str(), &log_b, 0),
+        ("command", command.as_str(), &log_b, 0),
+        ("args", r#"["--changed"]"#, &log_a, 1),
+    ];
+    for (field, text, log, earlier) in cases {
+        for key in [KeyCode::Up, KeyCode::Down, KeyCode::Tab, KeyCode::Esc] {
+            let _ = std::fs::remove_file(&log_a);
+            let _ = std::fs::remove_file(&log_b);
+            let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
+            editor.selected = model_index(&editor);
+            editor.key(ctrl_o());
+            let (updates, receiver) = update_channel(8);
+            run_discovery(&mut editor, &updates, &receiver);
+            assert_eq!(log_count(&log_a), 1);
+            editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+            set_field(&mut editor, ["profiles", "agent", field], text);
+            editor.key(KeyEvent::new(key, KeyModifiers::NONE));
+            let queued = editor.take_discovery_fetch();
+            let launched = queued.is_some();
+            if let Some(fetch) = queued {
+                let _run = spawn_discovery_fetch(fetch, updates.clone());
+                let _ = receiver.recv_timeout(Duration::from_secs(10));
+            }
+            assert_eq!(log_count(log), earlier, "{field} then {key:?}");
+            assert!(!launched, "{field} then {key:?} queued a fetch");
+            let _retirement = editor.take_discovery_retirement();
+
+            editor.visible = true;
+            editor.selected = model_index(&editor);
+            editor.key(ctrl_o());
+            run_discovery(&mut editor, &updates, &receiver);
+            assert_eq!(log_count(log), earlier + 1, "{field} then {key:?}");
+        }
+    }
 }
 
 #[test]
@@ -2297,28 +2377,31 @@ fn invalid_navigation_requests_retirement_and_returning_refetches_same_target() 
     assert!(editor.take_discovery_retirement());
     assert!(!editor.take_discovery_retirement());
     assert!(!editor.discovery.as_ref().unwrap().inflight);
-    // Returning to the exact previous target re-fetches, even though it
-    // equals the last requested target, because the run was retired.
     set_field(
         &mut editor,
         ["profiles", "agent", "binary"],
         &list_a.display().to_string(),
     );
     editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(editor.take_discovery_fetch().is_none());
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
     let fetch = editor
         .take_discovery_fetch()
-        .expect("re-fetch after retirement");
+        .expect("explicit fetch after retirement");
     assert_eq!(fetch.binary, list_a);
     assert_ne!(fetch.generation, generation);
+    assert!(editor.take_discovery_fetch().is_none());
 }
 
 #[test]
-fn alternating_valid_args_while_inflight_keeps_only_latest_queued_target() {
+fn alternating_valid_args_retire_queued_work_until_explicit_ctrl_o() {
     let dir = tempfile::tempdir().unwrap();
     let (source, _list_a, _list_b) = picker_source(dir.path());
     let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
     editor.selected = model_index(&editor);
     editor.key(ctrl_o());
+    let original_generation = editor.discovery.as_ref().unwrap().generation;
     assert!(editor.take_discovery_fetch().is_some());
     editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     set_field(
@@ -2327,16 +2410,25 @@ fn alternating_valid_args_while_inflight_keeps_only_latest_queued_target() {
         r#"["--changed"]"#,
     );
     editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    let fetch = editor
-        .take_discovery_fetch()
-        .expect("refetch for changed args");
-    assert_eq!(fetch.args, ["--changed"]);
+    assert!(editor.take_discovery_fetch().is_none());
+    assert!(editor.take_discovery_retirement());
+
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
+    assert!(editor.discovery.as_ref().unwrap().inflight);
+    editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     set_field(&mut editor, ["profiles", "agent", "args"], "[]");
     editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(editor.take_discovery_fetch().is_none());
+    assert!(editor.take_discovery_retirement());
+
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
     let fetch = editor
         .take_discovery_fetch()
-        .expect("refetch back to original args");
+        .expect("explicit fetch for the latest args");
     assert!(fetch.args.is_empty());
+    assert_ne!(fetch.generation, original_generation);
     assert!(editor.take_discovery_fetch().is_none());
 }
 
@@ -2363,6 +2455,13 @@ fn cache_pruning_bounds_growth_across_distinct_args_and_hits_only_current_target
             &format!(r#"["--v{variant}"]"#),
         );
         editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert!(
+            editor.take_discovery_fetch().is_none(),
+            "navigation must not launch variant {variant}"
+        );
+        let _retirement = editor.take_discovery_retirement();
+        editor.selected = model_index(&editor);
+        editor.key(ctrl_o());
         run_discovery(&mut editor, &updates, &receiver);
         assert_eq!(
             editor.discovery_cache_len(),
@@ -2389,6 +2488,7 @@ fn cache_pruning_bounds_growth_across_distinct_args_and_hits_only_current_target
     editor.key(ctrl_o());
     assert!(editor.discovery.as_ref().unwrap().inflight);
     assert!(editor.take_discovery_fetch().is_some());
+    let _retirement = editor.take_discovery_retirement();
     // Owner change: entries keyed by the old workspace are pruned.
     let other = tempfile::tempdir().unwrap();
     editor.set_owner_directory(other.path());
@@ -2439,6 +2539,10 @@ fn cache_pruning_preserves_catalog_fallback_and_raw_failure() {
     editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     set_field(&mut editor, ["profiles", "agent", "args"], r#"["--v1"]"#);
     editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(editor.take_discovery_fetch().is_none());
+    let _retirement = editor.take_discovery_retirement();
+    editor.selected = model_index(&editor);
+    editor.key(ctrl_o());
     run_discovery(&mut editor, &updates, &receiver);
     assert_eq!(editor.discovery_cache_len(), 1);
     assert_eq!(

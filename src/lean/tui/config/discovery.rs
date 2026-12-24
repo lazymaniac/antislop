@@ -162,6 +162,13 @@ impl ConfigEditor {
                 "Cannot discover models: complete the profile and provider fields first.".into();
             return;
         };
+        if !self
+            .discovery
+            .as_ref()
+            .is_some_and(|state| state.profile_path == profile_path && state.target == target)
+        {
+            self.invalidate_discovery();
+        }
         // Coalesce with an identical request already in flight (or queued
         // but not yet spawned): reopen the picker over the existing state
         // and generation instead of launching a second listing.
@@ -192,8 +199,6 @@ impl ConfigEditor {
                     status: cached.failure.clone(),
                     inflight: false,
                 });
-                self.discovery_stale = false;
-                self.pending_discovery_retirement = false;
                 self.model_picker = Some(ModelPicker {
                     profile_path,
                     selected: 0,
@@ -215,13 +220,14 @@ impl ConfigEditor {
         self.discovery_queue.take()
     }
 
-    /// Re-fetch when the resolved target for the discovered profile moved
-    /// away from the last fetched one — provider, binary, command or args,
-    /// whether edited on the profile or its provider entry. Only after the
-    /// picker ran once, and never on plain text insertion, so typing never
-    /// spawns a listing per keystroke; the first navigation key after an
-    /// edit picks up the change. An invalid target queues nothing.
-    pub(in crate::lean::tui) fn refetch_after_navigation(&mut self, text_edit: bool) {
+    /// Retire a listing when the resolved target for the discovered profile
+    /// moved away from the last fetched one — provider, binary, command or
+    /// args, whether edited on the profile or its provider entry. Navigation
+    /// and Escape never queue a fetch: only explicit Ctrl+O does that. Plain
+    /// text insertion is ignored here so typing never launches a listing;
+    /// the first navigation key after an edit reconciles the target. An
+    /// invalid target retires the old request and queues nothing.
+    pub(in crate::lean::tui) fn retire_after_navigation(&mut self, text_edit: bool) {
         if text_edit || self.discovery.is_none() {
             return;
         }
@@ -231,12 +237,11 @@ impl ConfigEditor {
             .and_then(|state| state.profile_path.get(1))
             .cloned()
         else {
+            self.invalidate_discovery();
             return;
         };
         let Some(target) = self.profile_target(&name) else {
-            // Invalidated while in flight: retire the run and remember the
-            // staleness so returning to a valid target re-fetches even if
-            // it equals the last requested target.
+            // Invalidated while in flight: retire the run.
             self.invalidate_discovery();
             return;
         };
@@ -244,8 +249,8 @@ impl ConfigEditor {
             .discovery
             .as_ref()
             .is_some_and(|state| state.target != target);
-        if self.discovery_stale || target_changed {
-            self.queue_discovery(target, vec!["profiles".into(), name]);
+        if target_changed {
+            self.invalidate_discovery();
         }
     }
 
@@ -265,17 +270,15 @@ impl ConfigEditor {
         })
     }
 
-    /// Mark the last requested discovery as retired: the frontend cancels
-    /// its live run, `inflight` stops claiming a listing is coming, and the
-    /// stale flag forces a re-fetch when a valid target returns.
+    /// Retire the last requested discovery: drop it if still queued, have
+    /// the frontend cancel its live run, and stop `inflight` claiming that a
+    /// listing is coming, which also rejects a late reply. It never launches
+    /// anything.
     pub(super) fn invalidate_discovery(&mut self) {
-        if self.discovery.is_none() {
-            return;
-        }
-        self.pending_discovery_retirement = true;
-        self.discovery_stale = true;
+        self.discovery_queue = None;
         if let Some(state) = self.discovery.as_mut() {
             state.inflight = false;
+            self.pending_discovery_retirement = true;
         }
     }
 
@@ -315,17 +318,7 @@ impl ConfigEditor {
     }
 
     fn queue_discovery(&mut self, target: DiscoveryTarget, profile_path: Vec<String>) {
-        // Identical request already queued or in flight: keep its
-        // generation so its reply still lands; spawning again would only
-        // cancel and duplicate it.
-        if self.discovery_queued_for(&profile_path, &target)
-            || self.discovery_inflight_for(&profile_path, &target)
-        {
-            return;
-        }
         let generation = next_discovery_generation();
-        self.discovery_stale = false;
-        self.pending_discovery_retirement = false;
         self.discovery = Some(DiscoveryState {
             generation,
             profile_path: profile_path.clone(),
@@ -374,6 +367,9 @@ impl ConfigEditor {
         if discovery.generation != generation || discovery.profile_path != profile_path {
             return false;
         }
+        if !discovery.inflight {
+            return false;
+        }
         if discovery.target != target {
             return false;
         }
@@ -381,6 +377,7 @@ impl ConfigEditor {
             return false;
         };
         if self.profile_target(&name).as_ref() != Some(&target) {
+            self.discovery.as_mut().expect("checked above").inflight = false;
             return false;
         }
         // Destructure once: the cache keeps a single clone of the models
@@ -399,7 +396,6 @@ impl ConfigEditor {
                 failure: failure.clone(),
             },
         );
-        self.discovery_stale = false;
         let discovery = self.discovery.as_mut().expect("checked above");
         discovery.inflight = false;
         discovery.candidates = models;
