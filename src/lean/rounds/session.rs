@@ -20,12 +20,6 @@ impl Core {
         let Some((turn, Some(session))) = recorded else {
             return Ok(None);
         };
-        if self
-            .store
-            .session_rejected(conversation, provider, &session)?
-        {
-            return Ok(None);
-        }
         self.session_for_context(
             conversation,
             provider,
@@ -35,6 +29,18 @@ impl Core {
             cwd,
             add_dirs,
         )
+    }
+
+    /// Whether `role` already took a turn in this round of the task.
+    pub(in crate::lean) fn has_round_turn(
+        &self,
+        conversation: &str,
+        role: &str,
+        task: &Task,
+    ) -> Result<bool> {
+        Ok(self
+            .scoped_turn(conversation, role, &task.id, task.round)?
+            .is_some())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -87,8 +93,9 @@ impl Core {
     /// The role's last turn on this task when the round it belongs to ended
     /// normally: a review sent the work back or a question was answered. The
     /// next round then continues that conversation instead of learning the
-    /// task again. Changed inputs, a turn that failed or was stopped since, and
-    /// a retry or restart somebody asked for all begin a fresh one.
+    /// task again. Changed inputs, a turn that failed or was stopped since, a
+    /// retry or restart somebody asked for, and work reopened after its
+    /// approval all begin a fresh one.
     fn previous_round_turn(
         &self,
         conversation: &str,
@@ -113,6 +120,9 @@ impl Core {
                  AND json_extract(e.payload,'$.task')=?3
                  AND e.seq>(SELECT max(o.seq) FROM events o
                      WHERE o.turn_id=t.id AND o.kind='turn_started'))
+             AND NOT EXISTS(SELECT 1 FROM agent_results r JOIN turns n ON n.id=r.turn_id
+                 WHERE n.role='reviewer:'||?3 AND n.rowid>=t.rowid
+                 AND json_extract(r.result,'$.verdict.approved')=1)
              ORDER BY t.rowid DESC LIMIT 1",
                 params![conversation, role, task, round],
                 |row| Ok((row.get(0)?, row.get(1)?)),

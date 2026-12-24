@@ -16,48 +16,97 @@ pub(super) fn execute(
     core: &Core,
     state: TurnState<'_>,
     cancel: &AtomicBool,
-    prompt: impl FnOnce(SessionContext, &mut TurnInputs) -> String,
+    prompt: impl FnMut(SessionContext, &mut TurnInputs) -> String,
     events: &TurnEvents<'_>,
     caller: TurnCaller,
 ) -> Result<agent::Outcome> {
     let profile = state.profile.as_ref().map_err(clone_error)?.clone();
-    execute_profile(core, &state, profile, cancel, prompt, events, caller)
+    execute_profile(core, state, profile, cancel, prompt, events, caller)
 }
 
 fn execute_profile(
     core: &Core,
-    state: &TurnState<'_>,
+    mut state: TurnState<'_>,
     profile: ResolvedProfile,
     cancel: &AtomicBool,
-    prompt: impl FnOnce(SessionContext, &mut TurnInputs) -> String,
+    mut prompt: impl FnMut(SessionContext, &mut TurnInputs) -> String,
     events: &TurnEvents<'_>,
     caller: TurnCaller,
 ) -> Result<agent::Outcome> {
-    let _execution = enter_execution(core, state, cancel)?;
+    let _execution = enter_execution(core, &state, cancel)?;
     check_task_inputs(core, &state.role)?;
-    check_retained_inputs(core, state)?;
-    let mut prepared = prepare_agent(core, state, profile)?;
-    announce_execution_started(state, events)?;
-    let mut inputs = TurnInputs::default();
-    let text = prompt::prepare_prompt(core, state, &prepared.spec, prompt, &mut inputs)?;
-    events.prompt_bytes.set(Some(text.len()));
-    check_task_inputs(core, &state.role)?;
-    events.announce("agent", json!({"type":"prompt", "text": text}));
-    let inputs = Arc::new(std::sync::Mutex::new(inputs));
-    let handler = tool_handler(core, state, inputs.clone());
-    let turn = park::ParkedRun {
+    check_retained_inputs(core, &state)?;
+    let mut prepared = prepare_agent(core, &state, profile)?;
+    announce_execution_started(&state, events)?;
+    loop {
+        let mut inputs = TurnInputs::default();
+        let text = prompt::prepare_prompt(core, &state, &prepared.spec, &mut prompt, &mut inputs)?;
+        events.prompt_bytes.set(Some(text.len()));
+        check_task_inputs(core, &state.role)?;
+        events.announce("agent", json!({"type":"prompt", "text": text}));
+        let inputs = Arc::new(std::sync::Mutex::new(inputs));
+        let handler = tool_handler(core, &state, inputs.clone());
+        let turn = park::ParkedRun {
+            core,
+            state: &state,
+            inputs: &inputs,
+            handler: &handler,
+            cancel,
+            events,
+            prompt: &text,
+            caller,
+        };
+        let outcome = run_cli(&turn, &mut prepared);
+        *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
+        match outcome {
+            Err(error) if refused_resume(&state, &prepared, &error, events, cancel) => {
+                start_fresh(core, &mut state, &mut prepared, events, &error)?;
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
+/// The CLI refused to continue the session of a worker or reviewer before it
+/// took the prompt, so the turn can run again without that session.
+fn refused_resume(
+    state: &TurnState<'_>,
+    prepared: &PreparedAgent,
+    error: &Error,
+    events: &TurnEvents<'_>,
+    cancel: &AtomicBool,
+) -> bool {
+    task_role(&state.role).is_some()
+        && is_rejected_session(error, state.resume.as_deref())
+        && prepared.native.failed_before_start()
+        && events.park_claim.borrow().is_none()
+        && !cancel.load(Ordering::SeqCst)
+}
+
+fn start_fresh(
+    core: &Core,
+    state: &mut TurnState<'_>,
+    prepared: &mut PreparedAgent,
+    events: &TurnEvents<'_>,
+    refusal: &Error,
+) -> Result<()> {
+    let reason = agent::persisted_error(&refusal.to_string());
+    core.store.retire_session(&state.turn.id, &reason)?;
+    events.announce(
+        "notice",
+        json!({"text":format!("The agent CLI could not continue the earlier session of {}; starting a new one with the full task: {reason}", state.role)}),
+    );
+    core.native.retire_role(state.conversation, &state.role)?;
+    state.resume = None;
+    prepared.spec.resume = None;
+    prepared.native = core.native.prepare_scoped(
         core,
-        state,
-        inputs: &inputs,
-        handler: &handler,
-        cancel,
-        events,
-        prompt: &text,
-        caller,
-    };
-    let outcome = run_cli(&turn, &mut prepared);
-    *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
-    outcome
+        state.conversation,
+        &state.role,
+        &prepared.spec,
+        &prepared.scope,
+    )?;
+    Ok(())
 }
 
 fn enter_execution(
@@ -442,6 +491,11 @@ fn drive(
                 core.store.set_session(&state.turn.id, &identity)?;
             }
         }
+        if let Err(error) = &result
+            && refused_resume(state, prepared, error, events, cancel)
+        {
+            return result;
+        }
         // A failed handoff stays pending; it is retried only on request.
         if state.handoff || !should_retry(&prepared.native, &result, cancel) {
             // The result is recorded, so the CLI would only keep generating
@@ -478,6 +532,7 @@ fn is_rejected_session(error: &Error, resumed: Option<&str>) -> bool {
             "session has expired",
             "cannot resume session",
             "unable to resume thread",
+            "no conversation found",
         ]
         .iter()
         .any(|marker| diagnostic.contains(marker))

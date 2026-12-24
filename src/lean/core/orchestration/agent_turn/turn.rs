@@ -75,7 +75,7 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(SessionContext, &mut TurnInputs) -> String,
+        prompt: impl FnMut(SessionContext, &mut TurnInputs) -> String,
     ) -> Result<Option<String>> {
         self.turn_as(TurnCaller::Role, setup, cancel, prompt)
     }
@@ -85,7 +85,7 @@ impl Core {
         caller: TurnCaller,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(SessionContext, &mut TurnInputs) -> String,
+        prompt: impl FnMut(SessionContext, &mut TurnInputs) -> String,
     ) -> Result<Option<String>> {
         if let Some(answer) = self.take_recovered_result(&setup)? {
             return Ok(answer);

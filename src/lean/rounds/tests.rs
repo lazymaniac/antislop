@@ -310,6 +310,7 @@ echo '{"type":"turn.completed"}'
                     Some("complete report")
                 );
             }
+            set_reviews_approved(&core, false);
             let sessions = core.store.sessions(&conversation).unwrap();
             let turns: Vec<_> = sessions.iter().filter(|s| s.role == role).collect();
             assert_eq!(
@@ -825,6 +826,18 @@ fn restart_before_report_or_verdict_keeps_handoff_and_next_round_sessions_fresh(
         }
     }
 }
+/// The fixture reviewer approves; most next rounds follow a rejection.
+fn set_reviews_approved(core: &Core, approved: bool) {
+    core.store
+        .db()
+        .execute(
+            "UPDATE agent_results SET result=json_set(result,'$.verdict.approved',json(?1))
+             WHERE json_extract(result,'$.verdict') IS NOT NULL",
+            [approved.to_string()],
+        )
+        .unwrap();
+}
+
 #[test]
 fn only_a_round_that_ended_normally_hands_its_session_to_the_next() {
     let (dir, core, conversation, mut task) = fixture();
@@ -854,6 +867,8 @@ fn only_a_round_that_ended_normally_hands_its_session_to_the_next() {
         )
         .unwrap()
     };
+    assert_eq!((lookup(false), lookup(true)), (None, None), "approved");
+    set_reviews_approved(&core, false);
     let (worker, reviewer) = (lookup(false), lookup(true));
     assert!(worker.is_some() && reviewer.is_some());
     assert_ne!(worker, reviewer, "roles never share a conversation");
@@ -927,6 +942,46 @@ fn only_a_round_that_ended_normally_hands_its_session_to_the_next() {
             .unwrap();
         assert_eq!(next, None, "{role}");
     }
+}
+
+/// A CLI may have dropped a session since the last round. The task must go on
+/// in a new one instead of failing.
+#[test]
+fn a_refused_session_gives_way_to_a_fresh_one_in_the_same_turn() {
+    let (dir, core, conversation, mut task) = fixture();
+    let binary = fake_cli(dir.path());
+    let profile = fake_profile(&core, &binary);
+    let role = format!("worker:{}", task.id);
+    let last = || core.store.last_turn(&conversation, &role).unwrap().unwrap();
+    task.round = 1;
+    core.store.update_task(&task).unwrap();
+    execute(&core, &conversation, &task, profile.clone(), false).unwrap();
+    let old = last().session_id.unwrap();
+
+    std::fs::write(format!("{}.require_used_resume", binary.display()), "").unwrap();
+    task.round = 2;
+    core.store.update_task(&task).unwrap();
+    let report = execute(&core, &conversation, &task, profile, false);
+    assert_eq!(report.as_deref(), Some("complete report"));
+    let turn = last();
+    assert_eq!(turn.status, TurnStatus::Done);
+    assert_ne!(turn.session_id.as_deref(), Some(old.as_str()));
+    let prompt = turn_prompt(dir.path(), &turn.id);
+    assert!(prompt.contains("Working directory:"), "{prompt}");
+    let events = core.store.events_since(&conversation, 0, 1000).unwrap();
+    let of = |kind: &str| {
+        events
+            .iter()
+            .filter(|event| event.kind == kind && event.turn_id.as_ref() == Some(&turn.id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of("provider_session_lost").len(), 1);
+    assert!(of("notice").iter().any(|event| {
+        event.payload["text"]
+            .as_str()
+            .unwrap()
+            .contains("No conversation found")
+    }));
 }
 
 /// Two CLIs on one provider session would write the same history.
