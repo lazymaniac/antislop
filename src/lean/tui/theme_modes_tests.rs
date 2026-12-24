@@ -463,6 +463,13 @@ fn assert_mode_badges(theme: &Theme) {
             "queued decision beside the composer",
         );
         queued.prompt_focus = decision_queue::PromptFocus::Focused;
+        badge(
+            &mut queued,
+            size,
+            "TXT",
+            "arrived prompt behind the composer",
+        );
+        queued.leave_composer();
         badge(&mut queued, size, "NAV", "focused decision");
     }
 

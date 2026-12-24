@@ -295,7 +295,6 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
             "palette-agents",
             "palette-recipients",
             "palette-history",
-            "palette-slash",
             "rigor-small-change",
             "rigor-feature",
             "rigor-refactoring",
@@ -762,11 +761,6 @@ const FIXTURES: &[Fixture] = &[
         state: "ordinary",
     },
     Fixture {
-        id: "palette-slash",
-        view: "picker-slash-commands",
-        state: "ordinary",
-    },
-    Fixture {
         id: "rigor-small-change",
         view: "rigor-picker",
         state: "ordinary",
@@ -1183,14 +1177,13 @@ fn apply_fixture(app: &mut App, id: &str) {
         }
         "new-session" => app.picker = Some(Picker::new(Kind::Conversations)),
         "palette-projects" | "palette-sessions" | "palette-agents" | "palette-recipients"
-        | "palette-history" | "palette-slash" => {
+        | "palette-history" => {
             let kind = match id {
                 "palette-projects" => Kind::Projects,
                 "palette-sessions" => Kind::Conversations,
                 "palette-agents" => Kind::Agents,
                 "palette-recipients" => Kind::Recipients,
-                "palette-history" => Kind::History,
-                _ => Kind::SlashCommands,
+                _ => Kind::History,
             };
             let mut picker = Picker::new(kind);
             picker.projects.push(palette::ProjectItem {
@@ -2135,7 +2128,6 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         | "palette-agents"
         | "palette-recipients"
         | "palette-history"
-        | "palette-slash"
         | "rigor-small-change"
         | "rigor-feature"
         | "rigor-refactoring"
@@ -2257,7 +2249,6 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "palette-agents" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Agents),
         "palette-recipients" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Recipients),
         "palette-history" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::History),
-        "palette-slash" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::SlashCommands),
         "rigor-small-change" => app.view.team == Some(crate::lean::tasks::Team::SmallChange) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "rigor-feature" => app.view.team == Some(crate::lean::tasks::Team::Feature) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "rigor-refactoring" => app.view.team == Some(crate::lean::tasks::Team::Refactoring) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
@@ -2905,7 +2896,6 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         | "picker-agents"
         | "picker-recipients"
         | "picker-history"
-        | "picker-slash-commands"
         | "rigor-picker"
         | "delete-confirmation" => theme.selected(),
         "unblock" => theme.error(),
@@ -3115,7 +3105,6 @@ fn catalog_owns_fixture(catalog: usize, fixture: Fixture) -> bool {
             "picker-agents",
             "picker-recipients",
             "picker-history",
-            "picker-slash-commands",
             "rigor-picker",
         ],
         &["filters"],

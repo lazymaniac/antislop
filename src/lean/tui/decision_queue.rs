@@ -440,7 +440,7 @@ impl super::App {
                     .filter(|form| form.event == event)
                 {
                     form.selected = option;
-                    form.visible = true;
+                    form.summon();
                 }
             }
         }
@@ -483,15 +483,17 @@ impl super::App {
     /// Ctrl+Enter and the editing keys. An uncertain completion claims Enter
     /// under the same draft rules and offers no options.
     pub(in crate::lean::tui) fn head_keys(&self, delivery_uncertain: bool) -> HeadKeys {
-        if self.input_owner(super::input_owner::InputKind::Key)
-            == super::input_owner::InputOwner::Decision
-        {
+        use super::input_owner::{InputKind, InputOwner};
+        let owner = self.input_owner(InputKind::Key);
+        if owner == InputOwner::Decision {
             return HeadKeys {
                 confirm: true,
                 selection: !delivery_uncertain,
             };
         }
-        let held = self.prompt_focus != PromptFocus::Dismissed && self.chat_surface_holds_keys();
+        let held = self.prompt_focus != PromptFocus::Dismissed
+            && owner != InputOwner::DetailsInput
+            && self.chat_surface_holds_keys();
         let drafted = !self.input.is_empty();
         HeadKeys {
             confirm: held && (!drafted || self.enhanced_keyboard),
@@ -535,7 +537,8 @@ impl super::App {
     /// first requires Alt+R, including on terminals that report Ctrl+Enter.
     /// Ctrl+Enter goes to chat. Alt+Enter is delegated so that it keeps
     /// inserting a newline and can never gain a confirm or a scroll meaning.
-    /// Up/Down and Tab/BackTab move the highlight and a digit names one,
+    /// Up/Down and Tab/BackTab move the highlight and, outside the composer, a
+    /// digit names one;
     /// PgUp/PgDn page the body the dock paints under this head — all only while
     /// nothing is written to send, so a draft keeps today's history recall,
     /// focus cycle and transcript scroll. A head the dock shows as its rows
@@ -556,9 +559,12 @@ impl super::App {
         {
             return Some(true);
         }
+        use super::input_owner::{InputKind, InputOwner};
+        let owner = self.input_owner(InputKind::Key);
+        let docked = owner == InputOwner::Decision;
         if key.code == KeyCode::Enter && !alt && head.keys.confirm {
             if control {
-                if self.prompt_focus != PromptFocus::Focused {
+                if !docked {
                     self.submit();
                 }
             } else if key.kind == KeyEventKind::Press
@@ -579,7 +585,9 @@ impl super::App {
                 self.raise_head_option(&head.id, option);
                 Some(true)
             }
-            KeyCode::Char(digit @ '1'..='9') if !control && !alt => {
+            KeyCode::Char(digit @ '1'..='9')
+                if owner != InputOwner::Composer && !control && !alt =>
+            {
                 let option = head.named(digit)?;
                 self.raise_head_option(&head.id, option);
                 Some(true)
@@ -736,19 +744,6 @@ impl super::App {
             },
         };
         self.decision_submissions.insert(key, settled);
-    }
-
-    /// Whether a `1`-`9` digit still names an action of the session completion
-    /// rather than an option of whatever decision heads the queue. Either no
-    /// decision waits, which is the chat surface with nothing queued, or the
-    /// completion itself heads it. A completion queued behind another decision
-    /// keeps its digits as the chat text they have always been, because only
-    /// the head answers a digit and a digit that raised an action the user
-    /// never confirmed is a request the daemon has to undo.
-    pub(in crate::lean::tui) fn completion_heads_the_queue(&self) -> bool {
-        self.decision_queue()
-            .first()
-            .is_none_or(|head| matches!(head.id, QueueId::Completion(_)))
     }
 }
 

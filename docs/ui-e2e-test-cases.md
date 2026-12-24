@@ -518,7 +518,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`; running worker(s) attached to live PTYs.
 - **Preconditions:** Active session with 2 running workers (`task-1`, `task-2`).
 - **User Actions:**
-  1. Focus composer (`Ctrl+K`), type `@` on empty input (or press `Ctrl+R`) to open the Recipient Picker; select `all`, verify header shows `To: all`, and send a queued broadcast message.
+  1. Focus composer (`Ctrl+K`), press `Ctrl+R` to open the Recipient Picker; select `all`, verify header shows `To: all`, and send a queued broadcast message.
   2. Open Recipient Picker (`Ctrl+R`), select `worker:task-1`, press `Ctrl+T` to cycle delivery mode `Queue → Steer → Interrupt`, and send a message in `Steer` mode, then in `Interrupt` mode.
   3. Attempt to send an image attachment while delivery mode is `Steer` or `Interrupt`.
 - **Expected Design Results:**
@@ -526,20 +526,20 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   2. `@all` broadcasts to all active workers; `Steer` delivers to the running turn; `Interrupt` interrupts the running turn (e.g., sending interrupt signal/ESC) and steers it.
   3. Sending images in `Steer` or `Interrupt` mode is blocked with an explanatory notice (`Images require Queue mode`), preserving both the draft text and image attachments.
 
-### `UI-ED-003`: Slash Commands & Rigor / Direct Execution Selection
-- **Component / Surface:** Composer `/` Picker & Rigor Picker (`Ctrl+M`)
+### `UI-ED-003`: Command Palette & Rigor / Direct Execution Selection
+- **Component / Surface:** Command Palette (`Ctrl+P`) & Rigor Picker (`Ctrl+M`)
 - **Priority:** P0
 - **Configurations:** All 8 rigors (`small-change`, `feature`, `refactoring`, `security-fix`, `code-review`, `no-quality-gates`, `research`, `document`) + `/direct`.
 - **Preconditions:** Active session.
 - **User Actions:**
-  1. On empty composer, type `/` to open Slash Commands picker; filter with substring, select `/rigor` (or press `Ctrl+M`), observe orchestrator recommendation banner (when present), and select each rigor level.
+  1. Press `Ctrl+P` to open the command palette; filter with substring, select the workflow rigor entry (or press `Ctrl+M`), observe orchestrator recommendation banner (when present), and select each rigor level.
   2. Type `/direct` and submit a request.
   3. Type `/nonexistent-command` and press `Enter`.
 - **Expected Design Results:**
   1. Composer header displays the active rigor label (or `Direct execution · <rigor>` when `/direct` is active).
   2. Selecting a rigor applies its workflow semantics (options tasks, quality gates, plan audit) consistently across planning and UI replay.
   3. `/direct` bypasses committee/gates while retaining task reviewer verification.
-  4. Pressing `Enter` on an unmatched `/` query inserts the literal `/{query}` text into the composer without crashing or swallowing input.
+  4. Typing `/` or `@` in the composer, including an empty one, inserts the character literally and opens no picker.
 
 ### `UI-ED-004`: Large Paste, Sanitization & Image Attachments (Drop & Clipboard)
 - **Component / Surface:** Paste Handler & Image Attachment Controls
@@ -770,7 +770,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`, `40×12`.
 - **Preconditions:** Active plan with an editable (non-approved) task.
 - **User Actions:**
-  1. Select task on Canvas and press `e` (or invoke via Command Palette / `/edit`).
+  1. Select task on Canvas and press `e` (or open the Command Palette with `Ctrl+P` and pick the `edit selected task` entry).
   2. Navigate all 9 fields (`Tab`/`↓`, `BackTab`/`↑`): Title, Goal, Kind (`←`/`→`/`Space` across all work kinds), Delivery (`None` / `Code` / `Artifact`), Dependencies, Output paths, Acceptance Criteria, Status (`Active` / `Paused-deferred`), Save mode (`Immediate` / `AI plan review`).
   3. Save with `Enter` / `Ctrl+S` in `Immediate` mode; repeat in `AI plan review` mode.
   4. Reopen and cancel with `Esc`.
@@ -787,7 +787,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **User Actions:**
   1. Select Task A and press `a` (Add Dependent); verify auto-suggested unique Task ID and inherited criteria; fill Title and submit.
   2. Select Task B and press `S` (Split); enter Step A and Step B titles/goals and submit.
-  3. Trigger `HoldTask` via Command Palette / `/hold` on a task; verify `⏸ HELD` badge appears; toggle again to resume.
+  3. Trigger `HoldTask` via the Command Palette (`Ctrl+P`, `hold`) on a task; verify `⏸ HELD` badge appears; toggle again to resume.
   4. Select a middle task and press `D` (Retire); confirm retirement.
 - **Expected Design Results:**
   1. Add Dependent creates a new task depending on Task A and updates DAG edges.
@@ -814,7 +814,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 ## 9. Task Recovery, Unblock Actions & Integration Consent
 
 ### `UI-RC-001`: Task Actions / Unblock Modal — Context-Sensitive Choices
-- **Component / Surface:** Task Actions / Unblock Modal (`F5` / `u` / `/unblock`)
+- **Component / Surface:** Task Actions / Unblock Modal (`F5` / `u` / Command Palette `unblock`)
 - **Priority:** P0
 - **Configurations:** `160×50`, `80×24`, `40×12`.
 - **Preconditions:** Session containing targets in different roles and states:
@@ -915,17 +915,17 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
   2. Each conversation independently retains its own: composer draft, agent drafts, comment drafts, navigation screen/target/tab, scroll offsets, search queries, and decision queue state.
 
 ### `UI-PK-003`: Session Deletion Confirmation & Active Session Protection
-- **Component / Surface:** Conversation Switcher — Delete Flow (`x`)
+- **Component / Surface:** Conversation Switcher — Delete Flow (`Delete`)
 - **Priority:** P1
 - **Configurations:** `160×50`, `80×24`.
 - **Preconditions:** At least 2 conversations (Session A active, Session B inactive).
 - **User Actions:**
-  1. Open Conversation Switcher (`Ctrl+O`), highlight active Session A, and press `x`.
-  2. Highlight inactive Session B, press `x` to enter delete confirmation; press `n` (or `Esc`) to cancel.
-  3. Press `x` on Session B again, then press `y` to confirm deletion (also verify that if the list updates while confirmation is open, confirmation remains bound to Session B's exact identity).
+  1. Open Conversation Switcher (`Ctrl+O`), highlight active Session A, and press `Delete`.
+  2. Highlight inactive Session B, press `Delete` to enter delete confirmation; press `n` (or `Esc`) to cancel.
+  3. Press `Delete` on Session B again, then press `y` to confirm deletion (also verify that if the list updates while confirmation is open, confirmation remains bound to Session B's exact identity).
 - **Expected Design Results:**
   1. Deleting the currently active session is blocked with a clear notice.
-  2. Deleting an inactive session requires explicit `x` → `y` confirmation bound strictly to the session ID it was opened for (never accidentally deleting a different row if list order changes).
+  2. Deleting an inactive session requires explicit `Delete` → `y` confirmation bound strictly to the session ID it was opened for (never accidentally deleting a different row if list order changes).
   3. Confirmed deletion removes Session B cleanly and updates the list.
 
 ### `UI-PK-004`: Project Switcher (`Ctrl+G`) — Badges & Arbitrary Directory Opening
@@ -1111,7 +1111,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 | Canvas, Filters, Linking & Inspector | `UI-CV` | 9 | Grouped work units, options folding, navigation/pan/fold, grouping/relations, filter menu, inspector, message inspector, expanded card, linking, large DAG bounds |
 | Workbench, Sidebar, Tabs & PTY | `UI-WB` | 9 | Entry rules, sidebar wide/narrow, summary/reviewer/dashboard folding, live PTY isolation/pin/zoom, split resize, conversation/search/docs, historical rounds, PTY recovery, per-target memory |
 | Diff View & Code Review | `UI-DF` | 4 | Wide/compact layout, grapheme wrapping & empty/error states, line/file comments & review trigger, historical guardrails |
-| Direction Dock, Editor & Selection | `UI-ED` | 7 | Inline dock & Unicode editing, addressing/broadcast/delivery modes, `/` & rigors/`/direct`, paste/sanitization/images, history recall, send idempotency & late replies, selection & clipboard |
+| Direction Dock, Editor & Selection | `UI-ED` | 7 | Inline dock & Unicode editing, addressing/broadcast/delivery modes, rigors & `/direct`, paste/sanitization/images, history recall, send idempotency & late replies, selection & clipboard |
 | Decision Queue, Approvals & Completion | `UI-DQ` | 5 | FIFO approval queue & draft safety, supervised/autonomous policy & counts, interview & scope confirmation, completion actions & retry arming, overlay indicator |
 | Plan View & Plan History | `UI-PL` | 5 | Dual-pane responsive layout, plan comments & accept guard, review revision & accept, rejection reason, read-only plan history browser |
 | Direct DAG Flow Editor | `UI-FL` | 3 | Edit task & save modes, add/split/hold/retire, validation guardrails |

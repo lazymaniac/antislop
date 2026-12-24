@@ -300,12 +300,18 @@ impl App {
 
     fn open_interview_answer(&mut self) {
         self.sync_interview();
+        let showable = self
+            .live_question()
+            .is_some_and(|form| self.question_at_head(form.event));
         if let Some(form) = self
             .interview_forms
             .get_mut(&self.conversation)
             .filter(|form| !form.sent)
         {
             form.visible = true;
+            if showable {
+                form.summon();
+            }
             self.plan_view = None;
             self.diff = None;
             self.details = None;

@@ -74,7 +74,7 @@ impl App {
         }
         match key.code {
             KeyCode::Esc => self.picker = None,
-            KeyCode::Char('x') if picker.kind == Kind::Conversations => {
+            KeyCode::Delete if picker.kind == Kind::Conversations => {
                 picker.delete_target =
                     picker
                         .items(&self.view)
@@ -257,11 +257,6 @@ impl App {
     }
 
     fn pick_selected(&mut self) -> bool {
-        let is_slash = self
-            .picker
-            .as_ref()
-            .is_some_and(|p| p.kind == Kind::SlashCommands);
-        let fallback_query = self.picker.as_ref().map(|p| p.query.clone());
         let action = self.picker.as_ref().and_then(|picker| {
             picker
                 .items(&self.view)
@@ -270,13 +265,6 @@ impl App {
                 .map(|(_, action)| action)
         });
         self.picker = None;
-        if action.is_none()
-            && is_slash
-            && let Some(query) = fallback_query
-        {
-            self.input.insert_str(&format!("/{query}"));
-            return true;
-        }
         self.picker_action(action)
     }
 
@@ -379,6 +367,7 @@ impl App {
             return;
         }
         if self.navigation.focus == NavigationFocus::Composer {
+            self.release_question();
             let text = self
                 .input
                 .text
@@ -436,19 +425,10 @@ impl App {
             Command::ConversationDetails => self.open_details("conversation".into()),
             Command::AddressMessage => self.picker = Some(Picker::new(Kind::Recipients)),
             Command::Diff => self.open_diff(&selected),
-            Command::Comment => self.open_comment(selected),
+            Command::Comment => self.open_comment_editor(selected),
             Command::Filter => self.open_graph_filters(),
             Command::Help => self.show_help(self.help_here()),
             command => self.run_workflow(command),
         }
-    }
-
-    fn open_comment(&mut self, target: String) {
-        let input = self.get_comment_draft(&target);
-        self.editor = Some(super::super::Editor {
-            target,
-            input,
-            diff_anchor: None,
-        });
     }
 }

@@ -317,3 +317,38 @@ fn palette_command_switches_the_graph_between_classic_and_office() {
     assert!(!app.office_view);
     assert_eq!(app.notice.as_deref(), Some("Graph style: classic"));
 }
+
+#[test]
+fn delete_asks_before_deleting_and_dismissing_changes_nothing() {
+    use super::super::App;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let press = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    for dismiss in [KeyCode::Char('n'), KeyCode::Esc] {
+        let mut app = App::test_app();
+        let mut picker = Picker::new(Kind::Conversations);
+        picker.conversations.push(ConversationItem {
+            id: "other".into(),
+            project: app.project.clone(),
+            title: "Other work".into(),
+        });
+        app.picker = Some(picker);
+
+        press(&mut app, KeyCode::Char('x'));
+        let picker = app.picker.as_ref().unwrap();
+        assert_eq!(picker.query, "x");
+        assert!(!picker.confirm_delete);
+        press(&mut app, KeyCode::Backspace);
+
+        press(&mut app, KeyCode::Delete);
+        assert!(app.picker.as_ref().unwrap().confirm_delete);
+        press(&mut app, dismiss);
+
+        let picker = app.picker.as_ref().unwrap();
+        assert!(!picker.confirm_delete);
+        assert!(picker.delete_target.is_none());
+        assert_eq!(picker.conversations.len(), 1);
+        assert!(app.conversation_deletions.is_empty());
+        assert!(app.notice.is_none());
+    }
+}

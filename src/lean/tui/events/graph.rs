@@ -285,12 +285,7 @@ impl App {
         let target = self
             .selected_work_stage()
             .unwrap_or_else(|| self.selected.clone());
-        let input = self.get_comment_draft(&target);
-        self.editor = Some(Editor {
-            target,
-            input,
-            diff_anchor: None,
-        });
+        self.open_comment_editor(target);
     }
 
     fn open_graph_diff(&mut self) {

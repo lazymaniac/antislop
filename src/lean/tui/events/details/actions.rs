@@ -150,6 +150,7 @@ impl App {
                 details.follow = false;
                 details.query.clear();
                 details.scroll = 0;
+                self.release_question();
                 true
             }
             _ => false,
@@ -261,12 +262,7 @@ impl App {
                 (Some(check), Some(task)) => format!("check:{task}:{check}"),
                 _ => details.key.clone(),
             };
-            let input = self.get_comment_draft(&target);
-            self.editor = Some(Editor {
-                target,
-                input,
-                diff_anchor: None,
-            });
+            self.open_comment_editor(target);
         }
     }
 

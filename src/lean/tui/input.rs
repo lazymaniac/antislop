@@ -4,12 +4,27 @@ mod paste;
 
 impl App {
     pub(super) fn enter_composer(&mut self) {
+        self.release_question();
         if self.navigation.focus != NavigationFocus::Composer {
             self.navigation.composer_return =
                 Some((self.navigation.focus, self.navigation.background_focus));
         }
         self.navigation.focus = NavigationFocus::Composer;
         self.navigation.background_focus = Focus::Chat;
+    }
+
+    pub(super) fn open_editor(&mut self, editor: Editor) {
+        self.release_question();
+        self.editor = Some(editor);
+    }
+
+    pub(super) fn open_comment_editor(&mut self, target: String) {
+        let input = self.get_comment_draft(&target);
+        self.open_editor(Editor {
+            target,
+            input,
+            diff_anchor: None,
+        });
     }
 
     pub(super) fn leave_composer(&mut self) {
@@ -243,19 +258,6 @@ impl App {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let super_key = key.modifiers.contains(KeyModifiers::SUPER);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
-        if self.input.is_empty()
-            && !control
-            && !alt
-            && let KeyCode::Char(action @ '1'..='3') = key.code
-            // Only the decision at the head of the queue answers a digit, so a
-            // completion queued behind another decision keeps these digits as
-            // the text they have always been: raising an action the user never
-            // confirmed is a request the daemon has to undo.
-            && self.completion_heads_the_queue()
-            && self.session_action_shortcut((action as usize) - ('1' as usize))
-        {
-            return true;
-        }
         match key.code {
             KeyCode::Char('v') if control || super_key => self.paste_clipboard_image(),
             KeyCode::Backspace if alt => self.remove_last_image_attachment(),
@@ -279,12 +281,6 @@ impl App {
             KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
             KeyCode::Up => self.chat_up(),
             KeyCode::Down => self.chat_down(),
-            KeyCode::Char('@') if !control && self.input.is_empty() => {
-                self.picker = Some(Picker::new(Kind::Recipients));
-            }
-            KeyCode::Char('/') if !control && self.input.is_empty() => {
-                self.picker = Some(Picker::new(Kind::SlashCommands));
-            }
             _ => self.input.edit_key(key),
         }
         true

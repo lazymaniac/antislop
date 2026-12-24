@@ -130,7 +130,7 @@ impl App {
                 if let Some(target) = diff.target() {
                     let visible_anchor = diff.comment_anchor.clone();
                     let (input, draft_anchor) = self.restore_comment_draft(&target);
-                    self.editor = Some(Editor {
+                    self.open_editor(Editor {
                         target,
                         input,
                         diff_anchor: draft_anchor.or(visible_anchor),

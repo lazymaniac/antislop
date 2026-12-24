@@ -78,14 +78,6 @@ fn small_change_picker_labels_share_the_options_summary() {
             label == &format!("small-change · light ceremony · {expected}")
         })
     );
-
-    let slash_commands = Picker::new(Kind::SlashCommands);
-    assert!(
-        slash_commands
-            .items(&view)
-            .iter()
-            .any(|(label, _)| { label == &format!("/small-change · light rigor ({expected})") })
-    );
 }
 
 #[test]
@@ -104,12 +96,6 @@ fn code_review_is_visible_and_selected_in_every_rigor_surface() {
     assert!(commands.items(&view).iter().any(|(label, item)| {
         label == "Rigor: code-review · code review without generated quality gates"
             && *item == action
-    }));
-
-    let mut slash = Picker::new(Kind::SlashCommands);
-    slash.query = "code-review".into();
-    assert!(slash.items(&view).iter().any(|(label, item)| {
-        label == "/code-review · code review without generated quality gates" && *item == action
     }));
 
     view.apply(
@@ -140,11 +126,6 @@ fn no_quality_gates_is_visible_and_selected_in_every_rigor_surface() {
         label == "Rigor: no-quality-gates · requested work + final integration only"
             && *item == action
     }));
-    let mut slash = Picker::new(Kind::SlashCommands);
-    slash.query = "no-quality-gates".into();
-    assert!(slash.items(&view).iter().any(|(label, item)| {
-        label == "/no-quality-gates · requested work + final integration only" && *item == action
-    }));
     view.apply(
         &serde_json::json!({"seq": 1, "kind": "team_selected", "payload": {
             "team":"no-quality-gates", "reason":"No gates", "origin":"user"
@@ -154,7 +135,7 @@ fn no_quality_gates_is_visible_and_selected_in_every_rigor_surface() {
 }
 
 #[test]
-fn direct_and_all_eight_rigors_are_selectable_from_composer_and_palette() {
+fn direct_rigors_and_former_slash_commands_are_selectable_from_the_palette() {
     use crate::lean::tasks::Team;
 
     let view = View::default();
@@ -170,28 +151,18 @@ fn direct_and_all_eight_rigors_are_selectable_from_composer_and_palette() {
     ];
     for (name, team) in rigors {
         let action = Action::Run(Command::SelectTeam(team));
-        for kind in [Kind::SlashCommands, Kind::Commands] {
-            let mut picker = Picker::new(kind);
-            picker.query = name.into();
-            assert!(
-                picker
-                    .items(&view)
-                    .iter()
-                    .any(|(_, candidate)| *candidate == action),
-                "{name} is available from {kind:?}"
-            );
-        }
+        let mut picker = Picker::new(Kind::Commands);
+        picker.query = name.into();
+        assert!(
+            picker
+                .items(&view)
+                .iter()
+                .any(|(_, candidate)| *candidate == action),
+            "{name} is available from the palette"
+        );
     }
 
     let direct = Action::Run(Command::DirectExecute);
-    let mut slash = Picker::new(Kind::SlashCommands);
-    slash.query = "direct".into();
-    assert!(
-        slash
-            .items(&view)
-            .iter()
-            .any(|(_, action)| *action == direct)
-    );
     let mut palette = Picker::new(Kind::Commands);
     palette.query = "direct".into();
     assert!(
@@ -200,6 +171,32 @@ fn direct_and_all_eight_rigors_are_selectable_from_composer_and_palette() {
             .iter()
             .any(|(_, action)| *action == direct)
     );
+
+    for (query, command) in [
+        ("rigor", Command::OpenRigorPicker),
+        ("edit", Command::EditTask),
+        ("add dependent", Command::AddDependentTask),
+        ("split", Command::SplitTask),
+        ("hold", Command::HoldTask),
+        ("retire", Command::RetireTask),
+        ("link", Command::LinkTask),
+        ("steer", Command::SteerAgent),
+        ("plan document", Command::Plan),
+        ("plan history", Command::Plans),
+        ("accept", Command::AcceptPlan),
+        ("reject", Command::Reject),
+        ("unblock", Command::TaskActions),
+        ("pause", Command::PauseOrContinue),
+    ] {
+        palette.query = query.into();
+        assert!(
+            palette
+                .items(&view)
+                .iter()
+                .any(|(_, action)| *action == Action::Run(command)),
+            "{command:?} is not reachable by typing {query}"
+        );
+    }
 }
 
 #[test]

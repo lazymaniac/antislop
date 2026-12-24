@@ -3241,7 +3241,7 @@ fn arriving_prompts_take_input_from_graph_composer_and_workbench_terminal() {
             assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);
             None
         };
-        let navigation = app.navigation.clone();
+        let mut navigation = app.navigation.clone();
         let wheel = MouseEvent {
             kind: MouseEventKind::ScrollDown,
             column: 8,
@@ -3258,6 +3258,11 @@ fn arriving_prompts_take_input_from_graph_composer_and_workbench_terminal() {
             &mut app,
             vec![event(3, "approval_escalated", json!({"request": "cli"}))],
         );
+        if screen == Screen::Graph {
+            assert_eq!(app.input_owner(InputKind::Key), InputOwner::Composer);
+            app.key(key(KeyCode::Esc));
+            navigation = app.navigation.clone();
+        }
         assert_eq!(app.input_owner(InputKind::Key), InputOwner::Decision);
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert!(terminal_text(&terminal).contains("enter confirm"));

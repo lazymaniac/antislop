@@ -48,6 +48,7 @@ pub struct Form {
     pub selected: usize,
     pub input: InputBuffer,
     pub visible: bool,
+    pub(in crate::lean::tui) summoned: bool,
     pub sending: bool,
     pub sent: bool,
     pub error: Option<String>,
@@ -73,6 +74,7 @@ impl Form {
             selected: 0,
             input: InputBuffer::new(),
             visible: true,
+            summoned: false,
             sending: false,
             sent: false,
             error: None,
@@ -106,6 +108,11 @@ impl Form {
             self.scroll = 0;
             self.manual_scroll = summary.is_some();
         }
+    }
+
+    pub(in crate::lean::tui) fn summon(&mut self) {
+        self.visible = true;
+        self.summoned = true;
     }
 
     pub(super) fn sync_scope_summary(&mut self, summary: Option<&str>, source_revision: u64) {

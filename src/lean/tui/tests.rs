@@ -2271,7 +2271,7 @@ fn conversation_delete_requires_confirmation_and_explains_current_session_lock()
             title: "Current work".into(),
         });
     app.picker = Some(picker);
-    assert!(app.key(key_press(KeyCode::Char('x'))));
+    assert!(app.key(key_press(KeyCode::Delete)));
     assert!(app.picker.as_ref().unwrap().confirm_delete);
     assert!(app.key(key_press(KeyCode::Char('y'))));
     assert!(!app.picker.as_ref().unwrap().confirm_delete);
@@ -2297,7 +2297,7 @@ fn delete_confirmation_keeps_the_session_identity_it_was_opened_for() {
     app.conversation = "locked-session".into();
     app.picker = Some(picker);
 
-    app.key(key_press(KeyCode::Char('x')));
+    app.key(key_press(KeyCode::Delete));
     app.picker.as_mut().unwrap().selected = 1;
     app.key(key_press(KeyCode::Char('y')));
 
@@ -5562,9 +5562,15 @@ fn modal_input_preserves_event_specific_form_and_composer_exceptions() {
         input: InputBuffer::with_text("comment"),
     });
     app.key(key_press(KeyCode::Char('x')));
+    assert_eq!(app.editor.as_ref().unwrap().input.text, "commentx");
+    app.interview_forms
+        .get_mut(&app.conversation)
+        .unwrap()
+        .summon();
+    app.key(key_press(KeyCode::Char('x')));
     app.paste(" paste");
     assert_eq!(app.interview_forms[&app.conversation].input.text, "x");
-    assert_eq!(app.editor.as_ref().unwrap().input.text, "comment paste");
+    assert_eq!(app.editor.as_ref().unwrap().input.text, "commentx paste");
 
     let mut app = test_app();
     app.open_details("conversation".into());

@@ -5,6 +5,7 @@
 //! answering the same keystroke.
 
 use super::*;
+use crate::lean::tui::input_owner::{InputKind, InputOwner, Mode};
 use crate::lean::tui::tests::{
     chat_app_with_a_queued_approval, chat_app_with_a_queued_completion,
     chat_app_with_a_queued_question, interview_question_event, key_press, raised, test_app,
@@ -614,4 +615,330 @@ fn composer_returns_to_the_surface_the_entry_point_left() {
     assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchList);
     assert_eq!(app.navigation.screen, Screen::Workbench);
     assert_eq!(app.details.as_ref().unwrap().key, "worker:t1");
+}
+
+const PRINTABLE: &str = "12q?:/@ sphzxy 👩\u{200d}💻";
+
+#[test]
+fn text_owners_insert_every_printable() {
+    type Setup = fn(&mut App);
+    type Read = fn(&App) -> String;
+    let owners: [(&str, Setup, Read); 7] = [
+        (
+            "composer",
+            |app| enter(app, Field::Composer),
+            |app| written(app, Field::Composer),
+        ),
+        (
+            "comment editor",
+            |app| {
+                app.editor = Some(Editor {
+                    diff_anchor: None,
+                    target: "worker:t1".into(),
+                    input: InputBuffer::new(),
+                });
+            },
+            |app| app.editor.as_ref().unwrap().input.text.clone(),
+        ),
+        (
+            "agent message",
+            |app| enter(app, Field::AgentMessage),
+            |app| written(app, Field::AgentMessage),
+        ),
+        (
+            "search",
+            |app| enter(app, Field::Search),
+            |app| written(app, Field::Search),
+        ),
+        (
+            "picker query",
+            |app| app.picker = Some(Picker::new(Kind::History)),
+            |app| app.picker.as_ref().unwrap().query.clone(),
+        ),
+        (
+            "configuration field",
+            |app| {
+                let mut editor = config::ConfigEditor::new(
+                    include_str!("../../../../../examples/antislop.toml"),
+                    "antislop.toml".into(),
+                )
+                .unwrap();
+                editor.selected = editor
+                    .fields
+                    .iter()
+                    .position(|field| field.path.last().is_some_and(|key| key == "binary"))
+                    .unwrap();
+                editor.fields[editor.selected].input = InputBuffer::new();
+                app.config_editor = Some(editor);
+            },
+            |app| {
+                let editor = app.config_editor.as_ref().unwrap();
+                editor.fields[editor.selected].input.text.clone()
+            },
+        ),
+        (
+            "flow editor",
+            |app| {
+                let task = view::TaskRow {
+                    id: "t1".into(),
+                    ..Default::default()
+                };
+                let mut editor = FlowEditor::edit_task(&app.view, &task);
+                editor.title_input = InputBuffer::new();
+                app.flow_editor = Some(editor);
+            },
+            |app| app.flow_editor.as_ref().unwrap().title_input.text.clone(),
+        ),
+    ];
+    let head = decision_queue::QueueId::Approval("capture".into());
+    for (name, setup, read) in owners {
+        let mut app = chat_app_with_a_queued_approval();
+        setup(&mut app);
+        app.prompt_focus = decision_queue::PromptFocus::Focused;
+        assert_eq!(app.mode(), Mode::Text, "{name}");
+        let navigation = app.navigation.clone();
+        let picker = app.picker.is_some();
+        for ch in PRINTABLE.chars() {
+            assert!(app.key(key_press(KeyCode::Char(ch))), "{name} quit at {ch}");
+        }
+        assert_eq!(read(&app), PRINTABLE, "{name}");
+        assert_eq!(app.navigation, navigation, "{name} moved focus");
+        assert!(app.help.is_none(), "{name} opened help");
+        assert_eq!(app.picker.is_some(), picker, "{name} opened a picker");
+        assert_eq!(app.submission(&head), decision_queue::Submit::Idle);
+        assert!(app.raised_options.is_empty(), "{name} raised an option");
+        assert!(app.pending_send.is_none(), "{name} sent chat");
+    }
+
+    let mut app = chat_app_with_a_queued_question();
+    app.prompt_focus = decision_queue::PromptFocus::Focused;
+    let conversation = app.conversation.clone();
+    app.key(key_press(KeyCode::Char('2')));
+    assert_eq!(app.interview_forms[&conversation].selected, 1);
+    let form = app.interview_forms.get_mut(&conversation).unwrap();
+    form.selected = form.question.options.len();
+    assert_eq!(app.mode(), Mode::Text);
+    for ch in PRINTABLE.chars() {
+        assert!(app.key(key_press(KeyCode::Char(ch))));
+    }
+    let form = &app.interview_forms[&conversation];
+    assert_eq!(form.input.text, PRINTABLE);
+    assert!(!form.sending);
+    assert!(app.help.is_none() && app.picker.is_none());
+}
+
+fn arrive(app: &mut App, event: serde_json::Value) {
+    app.apply_update(Update::Events {
+        conversation: app.conversation.clone(),
+        generation: app.generation,
+        events: vec![event],
+        idle: false,
+        observer: false,
+    });
+}
+
+fn approval_event() -> serde_json::Value {
+    serde_json::json!({"seq": 3, "kind": "approval_requested", "payload": {
+    "request": "capture", "role": "worker:t1", "provider": "codex",
+    "summary": "Run the capture check", "decider": "user",
+    "options": [
+        {"id": "allow", "label": "Allow", "decision": "allow_once"},
+        {"id": "deny", "label": "Deny", "decision": "deny"}
+    ]}})
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Field {
+    Composer,
+    AgentMessage,
+    Search,
+}
+
+fn typing_in(field: Field) -> App {
+    let mut app = test_app();
+    app.set_focus(Focus::Chat);
+    enter(&mut app, field);
+    app
+}
+
+fn enter(app: &mut App, field: Field) {
+    match field {
+        Field::Composer => app.enter_composer(),
+        Field::AgentMessage => {
+            app.open_details("worker:t1".into());
+            app.details.as_mut().unwrap().editing = true;
+            app.enter_composer();
+        }
+        Field::Search => {
+            app.open_details("worker:t1".into());
+            app.details.as_mut().unwrap().searching = true;
+        }
+    }
+}
+
+fn written(app: &App, field: Field) -> String {
+    match field {
+        Field::Composer => app.input.text.clone(),
+        Field::AgentMessage => {
+            let details = app.details.as_ref().unwrap();
+            let drafts = details.drafts.borrow();
+            drafts[&details.composer_key()].input.text.clone()
+        }
+        Field::Search => app.details.as_ref().unwrap().query.clone(),
+    }
+}
+
+fn answered(app: &App, question: bool) -> bool {
+    if question {
+        app.interview_forms[&app.conversation].sending
+    } else {
+        app.submission(&decision_queue::QueueId::Approval("capture".into()))
+            != decision_queue::Submit::Idle
+    }
+}
+
+#[test]
+fn prompt_arriving_mid_typing_keeps_the_draft() {
+    for question in [false, true] {
+        let prompt = || {
+            if question {
+                interview_question_event(5)
+            } else {
+                approval_event()
+            }
+        };
+        for field in [Field::Composer, Field::AgentMessage, Field::Search] {
+            let mut app = typing_in(field);
+            app.key(key_press(KeyCode::Char('a')));
+            arrive(&mut app, prompt());
+            for ch in "1b2".chars() {
+                app.key(key_press(KeyCode::Char(ch)));
+            }
+            assert_eq!(written(&app, field), "a1b2", "{field:?} {question}");
+            assert!(!app.interview_visible(), "{field:?}");
+            assert!(!answered(&app, question), "{field:?}");
+            assert!(app.pending_send.is_none(), "{field:?}");
+
+            app.key(key_press(KeyCode::Esc));
+            if field != Field::Search {
+                assert_eq!(written(&app, field), "a1b2", "{field:?}");
+            }
+            app.key(key_press(KeyCode::Char('2')));
+            app.key(key_press(KeyCode::Up));
+            app.key(key_press(KeyCode::Down));
+            app.key(key_press(KeyCode::Enter));
+            assert!(answered(&app, question), "{field:?} {question}");
+            assert!(app.pending_send.is_none(), "{field:?}");
+        }
+
+        let mut app = typing_in(Field::Composer);
+        arrive(&mut app, prompt());
+        app.key(key_press(KeyCode::Down));
+        app.key(key_press(KeyCode::Enter));
+        assert!(answered(&app, question));
+
+        for enhanced in [false, true] {
+            let mut app = typing_in(Field::Composer);
+            app.enhanced_keyboard = enhanced;
+            app.key(key_press(KeyCode::Char('a')));
+            app.key(key_press(KeyCode::Char('b')));
+            arrive(&mut app, prompt());
+            app.key(key_press(KeyCode::Left));
+            app.key(key_press(KeyCode::Char('x')));
+            assert_eq!(app.input.text, "axb");
+            app.key(key_press(KeyCode::Enter));
+            assert_eq!(answered(&app, question), enhanced);
+            if enhanced {
+                assert!(app.pending_send.is_none());
+                app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+            }
+            assert_eq!(app.pending_send.as_deref(), Some("axb"), "{enhanced}");
+        }
+    }
+}
+
+#[test]
+fn a_question_summoned_behind_an_approval_leaves_the_composer_its_keys() {
+    let mut app = test_app();
+    app.set_focus(Focus::Chat);
+    arrive(&mut app, approval_event());
+    arrive(&mut app, interview_question_event(5));
+    app.view.user_decision = true;
+    app.key(key_press(KeyCode::Esc));
+    app.key(key_press(KeyCode::F(3)));
+    app.enter_composer();
+    app.key(key_press(KeyCode::Char('a')));
+    arrive(
+        &mut app,
+        serde_json::json!({"seq": 6, "kind": "approval_resolved",
+            "payload": {"request": "capture", "decider": "orchestrator"}}),
+    );
+    for ch in "b2c".chars() {
+        app.key(key_press(KeyCode::Char(ch)));
+    }
+    assert_eq!(app.input.text, "ab2c");
+    assert!(!app.interview_visible());
+    let form = &app.interview_forms[&app.conversation];
+    assert!(form.input.text.is_empty());
+    assert_eq!(form.selected, 0);
+}
+
+#[test]
+fn entering_a_text_field_releases_a_summoned_question() {
+    for command in [
+        Command::SteerAgent,
+        Command::Comment,
+        Command::AddressMessage,
+    ] {
+        let mut app = test_app();
+        app.set_focus(Focus::Chat);
+        if command == Command::AddressMessage {
+            app.enter_composer();
+        }
+        arrive(&mut app, interview_question_event(5));
+        app.view.user_decision = true;
+        app.run_workflow(Command::InterviewQuestion);
+        assert_eq!(app.input_owner(InputKind::Key), InputOwner::Interview);
+
+        app.run(command);
+        if command == Command::AddressMessage {
+            app.key(key_press(KeyCode::Enter));
+        }
+        for ch in "b2c".chars() {
+            app.key(key_press(KeyCode::Char(ch)));
+        }
+
+        let typed = match command {
+            Command::SteerAgent => written(&app, Field::AgentMessage),
+            Command::Comment => app.editor.as_ref().unwrap().input.text.clone(),
+            _ => app.input.text.clone(),
+        };
+        assert_eq!(typed, "b2c", "{command:?}");
+        assert!(!app.interview_visible(), "{command:?}");
+        let form = &app.interview_forms[&app.conversation];
+        assert!(form.input.text.is_empty(), "{command:?}");
+        assert_eq!(form.selected, 0, "{command:?}");
+    }
+}
+
+#[test]
+fn a_focused_dock_consumes_unlisted_letters() {
+    for screen in [Screen::Graph, Screen::Workbench] {
+        let mut app = test_app();
+        if screen == Screen::Workbench {
+            app.open_details("worker:t1".into());
+        }
+        arrive(&mut app, approval_event());
+        assert_eq!(app.input_owner(InputKind::Key), InputOwner::Decision);
+        let navigation = app.navigation.clone();
+        for ch in "abcdefghijklmnopqrstuvwxyz?/@: ".chars() {
+            assert!(app.key(key_press(KeyCode::Char(ch))), "quit at {ch}");
+        }
+        assert_eq!(app.navigation, navigation, "{screen:?}");
+        assert!(app.picker.is_none() && app.help.is_none());
+        assert!(app.editor.is_none() && app.graph_filters.is_none());
+        assert!(app.plan_view.is_none() && app.unblock.is_none());
+        assert!(!answered(&app, false));
+        assert!(app.pending_send.is_none() && app.input.is_empty());
+    }
 }

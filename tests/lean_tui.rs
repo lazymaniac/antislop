@@ -794,6 +794,26 @@ fn question_marks_remain_text_in_chat_comments_and_search() {
     app.key(question_mark);
     assert_eq!(app.picker.as_ref().unwrap().query, "?");
     assert!(app.help.is_none());
+
+    let printable = "q7:/@ 👩\u{200d}💻";
+    let type_all = |app: &mut App| {
+        for ch in printable.chars() {
+            assert!(app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)));
+        }
+    };
+    type_all(&mut app);
+    assert_eq!(app.picker.as_ref().unwrap().query, format!("?{printable}"));
+    app.picker = None;
+    type_all(&mut app);
+    assert_eq!(
+        app.editor.as_ref().unwrap().input.text,
+        format!("?{printable}")
+    );
+    app.editor = None;
+    type_all(&mut app);
+    assert_eq!(app.input.text, format!("?{printable}"));
+    assert!(app.help.is_none());
+    assert!(app.picker.is_none());
 }
 
 #[test]
@@ -4364,9 +4384,12 @@ fn test_recipient_selection_and_broadcast() {
     let _ = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.input.text, "@all ");
 
-    // Typing @ on empty draft opens recipient picker
     app.input.clear();
+    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
     app.key(KeyEvent::new(KeyCode::Char('@'), KeyModifiers::NONE));
+    assert!(app.picker.is_none());
+    assert_eq!(app.input.text, "@");
+    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
     assert!(app.picker.is_some());
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Recipients);
 }
@@ -6233,7 +6256,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
 
     let conversation = "existing-session-42";
     let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.set_focus(Focus::Chat);
     app.conversation = conversation.into();
     // The order the completion card offers, and the key that runs each action.
     let kinds = [

@@ -167,7 +167,7 @@ impl App {
                     theme.title(),
                 )],
                 right: String::new(),
-                body: "Type a message in the composer below, use /direct <task> for zero-ceremony execution, / for rigor & commands (Ctrl+M), or Ctrl+P to open the palette.",
+                body: "Type a message in the composer below, use /direct <task> for zero-ceremony execution, Ctrl+M to pick rigor, or Ctrl+P to open the palette and its commands.",
                 max_body: usize::MAX,
                 width,
             },

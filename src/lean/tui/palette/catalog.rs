@@ -114,7 +114,6 @@ pub enum Kind {
     Conversations,
     Recipients,
     Projects,
-    SlashCommands,
     Rigor,
 }
 

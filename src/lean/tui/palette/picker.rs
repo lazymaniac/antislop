@@ -103,6 +103,18 @@ fn extended_command_items(view: &View) -> Vec<(String, Action)> {
             "Plans: browse plan history · F4 / h".into(),
             Action::Run(Command::Plans),
         ),
+        (
+            "Plan: open current plan document · Ctrl+L".into(),
+            Action::Run(Command::Plan),
+        ),
+        (
+            "Plan: reject proposed plan · F7".into(),
+            Action::Run(Command::Reject),
+        ),
+        (
+            "Unblock or recover stopped task · F5".into(),
+            Action::Run(Command::TaskActions),
+        ),
     ]);
     items
 }
@@ -186,105 +198,6 @@ fn rigor_items(view: &View) -> Vec<(String, Action)> {
             (label, Action::Run(Command::SelectTeam(team)))
         })
         .collect()
-}
-
-fn slash_command_items(view: &View) -> Vec<(String, Action)> {
-    use crate::lean::tasks::Team;
-    let current = view.rigor_label();
-    vec![
-        (
-            "/direct · zero-ceremony 1-task execution (bypass orchestrator)".into(),
-            Action::Run(Command::DirectExecute),
-        ),
-        (
-            format!("/rigor · switch workflow rigor / ceremony (current: {current})"),
-            Action::Run(Command::OpenRigorPicker),
-        ),
-        (
-            format!("/small-change · light rigor ({SMALL_CHANGE_OPTIONS_SUMMARY})"),
-            Action::Run(Command::SelectTeam(Team::SmallChange)),
-        ),
-        (
-            "/feature · specialists + full quality pipeline".into(),
-            Action::Run(Command::SelectTeam(Team::Feature)),
-        ),
-        (
-            "/refactoring · refactoring rigor (plan review + audit)".into(),
-            Action::Run(Command::SelectTeam(Team::Refactoring)),
-        ),
-        (
-            "/security-fix · security rigor (security gate + audit)".into(),
-            Action::Run(Command::SelectTeam(Team::SecurityFix)),
-        ),
-        (
-            "/code-review · code review without generated quality gates".into(),
-            Action::Run(Command::SelectTeam(Team::CodeReview)),
-        ),
-        (
-            "/no-quality-gates · requested work + final integration only".into(),
-            Action::Run(Command::SelectTeam(Team::NoQualityGates)),
-        ),
-        (
-            "/research · research rigor (evidence + audit)".into(),
-            Action::Run(Command::SelectTeam(Team::Research)),
-        ),
-        (
-            "/document · documentation rigor".into(),
-            Action::Run(Command::SelectTeam(Team::Document)),
-        ),
-        (
-            "/edit · edit selected task contract in-place (e)".into(),
-            Action::Run(Command::EditTask),
-        ),
-        (
-            "/add-task · add dependent task after selected (a)".into(),
-            Action::Run(Command::AddDependentTask),
-        ),
-        (
-            "/split-task · split selected task into two steps (S)".into(),
-            Action::Run(Command::SplitTask),
-        ),
-        (
-            "/hold · hold or release selected task".into(),
-            Action::Run(Command::HoldTask),
-        ),
-        (
-            "/retire · retire/remove selected task from flow (D)".into(),
-            Action::Run(Command::RetireTask),
-        ),
-        (
-            "/link · link or unlink dependency edge on graph (l)".into(),
-            Action::Run(Command::LinkTask),
-        ),
-        (
-            "/steer · live-steer selected task's agent (s)".into(),
-            Action::Run(Command::SteerAgent),
-        ),
-        (
-            "/plan · open current plan document (Ctrl+L)".into(),
-            Action::Run(Command::Plan),
-        ),
-        (
-            "/plans · browse plan history (F4 / h)".into(),
-            Action::Run(Command::Plans),
-        ),
-        (
-            "/accept · accept proposed plan and start execution".into(),
-            Action::Run(Command::AcceptPlan),
-        ),
-        (
-            "/reject · reject proposed plan (F7)".into(),
-            Action::Run(Command::Reject),
-        ),
-        (
-            "/unblock · unblock or recover stopped task (F5)".into(),
-            Action::Run(Command::TaskActions),
-        ),
-        (
-            "/pause · pause or continue execution (F6)".into(),
-            Action::Run(Command::PauseOrContinue),
-        ),
-    ]
 }
 
 fn agent_items(view: &View, dot: &str) -> Vec<(String, Action)> {
@@ -461,7 +374,6 @@ impl Picker {
             Kind::Conversations => conversation_items(&self.conversations),
             Kind::Projects => project_items(&self.projects),
             Kind::Recipients => recipient_items(view, dot),
-            Kind::SlashCommands => slash_command_items(view),
             Kind::Rigor => rigor_items(view),
         }
     }
@@ -638,10 +550,7 @@ impl Picker {
         layout: PickerLayout,
         theme: &Theme,
     ) {
-        let chrome = matches!(
-            self.kind,
-            Kind::Commands | Kind::Rigor | Kind::SlashCommands
-        );
+        let chrome = matches!(self.kind, Kind::Commands | Kind::Rigor);
         for (index, (label, action)) in items
             .iter()
             .enumerate()
@@ -684,7 +593,6 @@ fn empty_message(kind: Kind, query_empty: bool) -> &'static str {
         Kind::Conversations => "No other conversations in this project.",
         Kind::Recipients => "No recipients matching query.",
         Kind::Projects => "No other projects yet: type a directory path (/…, ~/…).",
-        Kind::SlashCommands => "No slash commands matching query.",
         Kind::Rigor => "No rigor levels matching query.",
     }
 }
@@ -699,7 +607,7 @@ fn picker_title(kind: Kind, width: u16) -> &'static str {
         Kind::History if width >= 20 => " search · Esc ",
         Kind::History => " search ",
         Kind::Conversations if width >= 45 => {
-            " switch conversation · Enter open · x delete · Esc close "
+            " switch conversation · Enter open · Del delete · Esc close "
         }
         Kind::Conversations if width >= 20 => " conversations · Esc ",
         Kind::Conversations => " conversations ",
@@ -709,9 +617,6 @@ fn picker_title(kind: Kind, width: u16) -> &'static str {
         Kind::Projects if width >= 50 => " projects · Enter open · type a path · Esc close ",
         Kind::Projects if width >= 20 => " projects · Esc ",
         Kind::Projects => " projects ",
-        Kind::SlashCommands if width >= 45 => " slash commands (/) · Enter run · Esc close ",
-        Kind::SlashCommands if width >= 20 => " slash commands · Esc ",
-        Kind::SlashCommands => " commands ",
         Kind::Rigor if width >= 45 => " workflow rigor · Enter select · Esc close ",
         Kind::Rigor if width >= 20 => " rigor · Esc ",
         Kind::Rigor => " rigor ",

@@ -1363,7 +1363,7 @@ fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
 mod tests {
     use super::*;
     use crate::lean::tasks::Team;
-    use crate::lean::tui::{App, Command, Focus, Kind};
+    use crate::lean::tui::{App, Command, Focus};
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
 
@@ -1419,19 +1419,14 @@ mod tests {
     }
 
     #[test]
-    fn slash_in_empty_chat_opens_slash_commands_and_preserves_non_matching_slash_input() {
+    fn slash_and_at_in_empty_chat_are_inserted_literally() {
         let mut app = App::test_app();
         app.set_focus(Focus::Chat);
-        app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
-        assert_eq!(app.picker.as_ref().unwrap().kind, Kind::SlashCommands);
-
-        // Typing a non-command path and pressing Enter inserts it into chat input
-        for ch in "tmp/path".chars() {
+        for ch in "/tmp/path @".chars() {
             app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }
-        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(app.picker.is_none());
-        assert_eq!(app.input.text, "/tmp/path");
+        assert_eq!(app.input.text, "/tmp/path @");
     }
 
     #[test]

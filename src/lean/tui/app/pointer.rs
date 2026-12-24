@@ -199,7 +199,7 @@ impl App {
                 render::direction::Action::Answer(index) => self.click_head_option(index),
                 render::direction::Action::Review => {
                     if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
-                        form.visible = true;
+                        form.summon();
                     }
                 }
                 render::direction::Action::Plan => self.run_workflow(Command::Plan),

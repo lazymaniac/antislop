@@ -590,8 +590,11 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     assert_eq!(app.input.text, "draft in the active session");
     app.input.clear();
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('@'), KeyModifiers::NONE));
-    assert!(app.picker.is_some(), "@ opens the real recipient picker");
+    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    assert!(
+        app.picker.is_some(),
+        "Ctrl+R opens the real recipient picker"
+    );
     app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.input.text, "@all ");

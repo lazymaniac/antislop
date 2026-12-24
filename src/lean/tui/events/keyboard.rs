@@ -589,8 +589,11 @@ impl App {
         if key.code == KeyCode::Char('c') && control {
             return Some(false);
         }
-        let editing = self.is_editing();
-        (key.code == KeyCode::Char('q') && !control && !alt && !editing && self.plan_view.is_none())
+        let typing = matches!(
+            self.input_owner(InputKind::Key),
+            InputOwner::Composer | InputOwner::DetailsInput
+        ) || self.is_editing();
+        (key.code == KeyCode::Char('q') && !control && !alt && !typing && self.plan_view.is_none())
             .then(|| self.confirm_quit_if_unsent())
     }
 
@@ -727,6 +730,10 @@ impl App {
                 return Some(true);
             }
             InputOwner::Interview => return self.route_interview(key),
+            InputOwner::DetailsInput => {
+                self.details_key(key);
+                return Some(true);
+            }
             InputOwner::Plan => return self.route_plan_view(key),
             _ => {}
         }
