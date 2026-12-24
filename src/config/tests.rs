@@ -5,6 +5,9 @@ use crate::lean::process_tree::{MARKER, listing_contains, marker};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use std::{env, fs, iter, thread};
 
 #[test]
@@ -609,7 +612,7 @@ fn retired_policy_fields_and_routing_kinds_are_rejected_with_migration_instructi
 fn load_and_resolve_preserve_file_error_context_and_role_selection() {
     let fixture = crate::test_resources::tempdir();
     let path = fixture.path().join("antislop.toml");
-    std::fs::write(&path, include_str!("../../examples/antislop.toml")).unwrap();
+    fs::write(&path, include_str!("../../examples/antislop.toml")).unwrap();
     let loaded = Config::load(&path).unwrap();
     let executor = loaded
         .resolve(WorkKind::Implementation, RoleKind::Executor)
@@ -623,7 +626,7 @@ fn load_and_resolve_preserve_file_error_context_and_role_selection() {
     assert_eq!(reviewer.role, RoleKind::Reviewer);
 
     let invalid = fixture.path().join("invalid.toml");
-    std::fs::write(&invalid, "schema_version = [").unwrap();
+    fs::write(&invalid, "schema_version = [").unwrap();
     let error = Config::load(&invalid).unwrap_err().to_string();
     assert!(error.contains(invalid.to_str().unwrap()), "{error}");
     assert!(error.contains("line 1, column"), "{error}");
@@ -700,7 +703,7 @@ fn pi_commands_round_trip_without_reinterpreting_wrapper_tokens() {
         let config = Config::from_toml(&source).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("pi.toml");
-        std::fs::write(&path, &source).unwrap();
+        fs::write(&path, &source).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
         let saved = serde_json::to_value(&config).unwrap();
         let loaded: Config = serde_json::from_value(saved).unwrap();
@@ -767,17 +770,17 @@ fn single_agent_is_optional_and_rejects_non_boolean_values() {
 
 fn discovery_script(directory: &Path, name: &str, body: &str) -> PathBuf {
     let path = directory.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+    fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
     path
 }
 
-fn discovery_timeout() -> std::time::Duration {
-    std::time::Duration::from_secs(10)
+fn discovery_timeout() -> Duration {
+    Duration::from_secs(10)
 }
 
 #[test]
@@ -788,17 +791,16 @@ fn discovery_parses_cli_output() {
         "agy-models",
         "printf 'alpha-one\\tAlpha One\\nbeta-two\\tBeta Two\\n\\n'",
     );
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Agy, &agy, &[], discovery_timeout(), None);
+    let listing = discover_models(&ProviderKind::Agy, &agy, &[], discovery_timeout(), None);
     assert_eq!(listing.models, ["alpha-one", "beta-two"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
     let plain = discovery_script(
         dir.path(),
         "plain-models",
         "printf 'opencode/one\\nopencode/two\\n'",
     );
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Opencode,
         &plain,
         &[],
@@ -806,14 +808,14 @@ fn discovery_parses_cli_output() {
         None,
     );
     assert_eq!(listing.models, ["opencode/one", "opencode/two"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
     let gemini = discovery_script(
         dir.path(),
         "gemini-models",
         "printf 'Available Models:\\n\\nauto (Auto)\\n  Description: picks a model\\ngemini-2.5-pro (gemini-2.5-pro)\\n'",
     );
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Gemini,
         &gemini,
         &[],
@@ -821,17 +823,16 @@ fn discovery_parses_cli_output() {
         None,
     );
     assert_eq!(listing.models, ["auto", "gemini-2.5-pro"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
     let pi = discovery_script(
         dir.path(),
         "pi-models",
         "printf 'provider  model  context\\nomlx      mlx-community--Qwen4  1.0M\\n'",
     );
-    let listing =
-        super::discovery::discover_models(&ProviderKind::Pi, &pi, &[], discovery_timeout(), None);
+    let listing = discover_models(&ProviderKind::Pi, &pi, &[], discovery_timeout(), None);
     assert_eq!(listing.models, ["omlx/mlx-community--Qwen4"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
 }
 
@@ -843,14 +844,8 @@ fn discovery_reports_raw_cli_error() {
         "broken-models",
         "echo listing exploded >&2; exit 1",
     );
-    let listing = super::discovery::discover_models(
-        &ProviderKind::Agy,
-        &script,
-        &[],
-        discovery_timeout(),
-        None,
-    );
-    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    let listing = discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout(), None);
+    assert_eq!(listing.source, ListingSource::Catalog);
     assert_eq!(
         listing.failure.as_deref(),
         Some("listing exploded"),
@@ -861,13 +856,7 @@ fn discovery_reports_raw_cli_error() {
         super::catalog::catalog_models(&ProviderKind::Agy)
     );
     let missing = dir.path().join("definitely-missing-binary");
-    let listing = super::discovery::discover_models(
-        &ProviderKind::Agy,
-        &missing,
-        &[],
-        discovery_timeout(),
-        None,
-    );
+    let listing = discover_models(&ProviderKind::Agy, &missing, &[], discovery_timeout(), None);
     assert!(
         listing
             .failure
@@ -876,7 +865,7 @@ fn discovery_reports_raw_cli_error() {
         "{:?}",
         listing.failure
     );
-    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert_eq!(listing.source, ListingSource::Catalog);
     assert!(!listing.models.is_empty());
 }
 
@@ -884,19 +873,13 @@ fn discovery_reports_raw_cli_error() {
 fn discovery_empty_listing_falls_back_to_catalog_with_reason() {
     let dir = tempfile::tempdir().unwrap();
     let script = discovery_script(dir.path(), "empty-models", "printf ''");
-    let listing = super::discovery::discover_models(
-        &ProviderKind::Agy,
-        &script,
-        &[],
-        discovery_timeout(),
-        None,
-    );
+    let listing = discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout(), None);
     assert_eq!(
         listing.failure.as_deref(),
         Some("No models reported by the provider CLI."),
         "the empty-listing note keeps its exact wording"
     );
-    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert_eq!(listing.source, ListingSource::Catalog);
     assert_eq!(
         listing.models,
         super::catalog::catalog_models(&ProviderKind::Agy)
@@ -1157,14 +1140,14 @@ fn discover_models_returns_catalog_for_codex_and_claude_without_spawning() {
             super::catalog::catalog_models(&ProviderKind::Claude),
         ),
     ] {
-        let listing = super::discovery::discover_models(
+        let listing = discover_models(
             &kind,
             Path::new("/nonexistent"),
             &[],
             discovery_timeout(),
             None,
         );
-        assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+        assert_eq!(listing.source, ListingSource::Catalog);
         assert_eq!(listing.failure, None, "{kind:?} must not report a failure");
         assert_eq!(listing.models, expected, "{kind:?} must list the catalog");
         assert!(!listing.models.is_empty());
@@ -1173,7 +1156,6 @@ fn discover_models_returns_catalog_for_codex_and_claude_without_spawning() {
 
 #[test]
 fn discovery_kills_on_timeout() {
-    use std::time::{Duration, Instant};
     let dir = tempfile::tempdir().unwrap();
     let tag = dir.path().join("tagged");
     // A unique sleep duration keeps the reap poll below from matching any
@@ -1184,7 +1166,7 @@ fn discovery_kills_on_timeout() {
         "slow-models",
         &format!(
             "echo \"${{{}:-untagged}}\" > {}\nsleep {SLEEP}\n",
-            crate::lean::process_tree::MARKER,
+            MARKER,
             tag.display()
         ),
     );
@@ -1205,7 +1187,7 @@ fn discovery_kills_on_timeout() {
     );
     assert!(start.elapsed() < Duration::from_secs(20));
     // The child ran tagged with the process_tree marker its descendants inherit.
-    let tag = std::fs::read_to_string(&tag).unwrap();
+    let tag = fs::read_to_string(&tag).unwrap();
     assert!(
         !tag.contains("untagged"),
         "child ran without {MARKER:?}: {tag}"
@@ -1218,16 +1200,15 @@ fn discovery_kills_on_timeout() {
     // process listing; the unique duration cannot collide with another
     // suite's plain `sleep 30` children.
     let fragment = format!("sleep {SLEEP}");
-    let deadline = Instant::now() + std::time::Duration::from_secs(5);
-    while crate::lean::process_tree::listing_contains(&fragment) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while listing_contains(&fragment) {
         assert!(Instant::now() < deadline, "discovery child was not reaped");
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(50));
     }
 }
 
 #[test]
 fn discovery_drains_both_pipes_above_capacity_and_dedups() {
-    use std::time::Instant;
     let dir = tempfile::tempdir().unwrap();
     // >64 KiB on both streams: a wait-before-drain would deadlock, and
     // duplicate lines must collapse in first-seen order.
@@ -1237,15 +1218,15 @@ fn discovery_drains_both_pipes_above_capacity_and_dedups() {
         "python3 -c \"import sys; [print('dup-model') for _ in range(3000)]; print('real-one'); print('real-two', file=sys.stderr) if False else None; [print('stderr noise ' * 8, file=sys.stderr) for _ in range(2000)]\"",
     );
     let start = Instant::now();
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Agy,
         &script,
         &[],
-        std::time::Duration::from_secs(10),
+        Duration::from_secs(10),
         None,
     );
-    assert!(start.elapsed() < std::time::Duration::from_secs(10));
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert!(start.elapsed() < Duration::from_secs(10));
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.models, ["dup-model", "real-one"]);
     assert_eq!(listing.failure, None);
 }
@@ -1258,14 +1239,8 @@ fn discovery_pi_high_output_parses_and_large_line_is_bounded() {
         "pi-loud",
         "python3 -c \"print('x' * 40000); [print('omlx model-a 1.0M') for _ in range(2000)]; print('provider model context'); print('omlx model-b 2.0M')\"",
     );
-    let listing = super::discovery::discover_models(
-        &ProviderKind::Pi,
-        &script,
-        &[],
-        discovery_timeout(),
-        None,
-    );
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    let listing = discover_models(&ProviderKind::Pi, &script, &[], discovery_timeout(), None);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.models, ["omlx/model-a", "omlx/model-b"]);
 }
 
@@ -1277,14 +1252,8 @@ fn discovery_failure_keeps_bounded_stderr_tail_with_truncation_note() {
         "loud-broken",
         "python3 -c \"import sys; [print('noise line ' + 'x'*100, file=sys.stderr) for _ in range(500)]; print('final actionable error', file=sys.stderr); sys.exit(1)\"",
     );
-    let listing = super::discovery::discover_models(
-        &ProviderKind::Agy,
-        &script,
-        &[],
-        discovery_timeout(),
-        None,
-    );
-    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    let listing = discover_models(&ProviderKind::Agy, &script, &[], discovery_timeout(), None);
+    assert_eq!(listing.source, ListingSource::Catalog);
     let failure = listing.failure.unwrap_or_default();
     assert!(failure.contains("[stderr truncated"), "{failure}");
     assert!(failure.contains("final actionable error"), "{failure}");
@@ -1297,7 +1266,6 @@ fn discovery_failure_keeps_bounded_stderr_tail_with_truncation_note() {
 
 #[test]
 fn discovery_child_exit_with_descendant_holding_pipe_returns_and_reaps() {
-    use std::time::Instant;
     let dir = tempfile::tempdir().unwrap();
     const SLEEP: &str = "30.987";
     // The background sleep inherits the stdout pipe; the child exits at
@@ -1308,60 +1276,57 @@ fn discovery_child_exit_with_descendant_holding_pipe_returns_and_reaps() {
         &format!("sleep {SLEEP} &\nprintf 'held-model\\n'"),
     );
     let start = Instant::now();
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Agy,
         &script,
         &[],
-        std::time::Duration::from_secs(10),
+        Duration::from_secs(10),
         None,
     );
     assert!(
-        start.elapsed() < std::time::Duration::from_secs(5),
+        start.elapsed() < Duration::from_secs(5),
         "blocked on descendant pipe"
     );
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.models, ["held-model"]);
-    let deadline = Instant::now() + std::time::Duration::from_secs(5);
-    while crate::lean::process_tree::listing_contains(&format!("sleep {SLEEP}")) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while listing_contains(&format!("sleep {SLEEP}")) {
         assert!(
             Instant::now() < deadline,
             "descendant holding the pipe survived"
         );
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(50));
     }
 }
 
 #[test]
 fn discovery_cancellation_kills_child_and_delivers_nothing() {
-    use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
     let dir = tempfile::tempdir().unwrap();
     let script = discovery_script(dir.path(), "cancel-me", "sleep 30.555");
     let delivered = Arc::new(AtomicBool::new(false));
     let delivered2 = delivered.clone();
-    let control = Arc::new(crate::config::DiscoveryControl::new());
-    let mut run = crate::config::DiscoveryRun::start(
+    let control = Arc::new(DiscoveryControl::new());
+    let mut run = DiscoveryRun::start(
         control.clone(),
         ProviderKind::Agy,
         script,
         vec![],
-        std::time::Duration::from_secs(30),
+        Duration::from_secs(30),
         None,
         move |_listing| {
-            delivered2.store(true, std::sync::atomic::Ordering::SeqCst);
+            delivered2.store(true, Ordering::SeqCst);
         },
     );
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    let start = std::time::Instant::now();
-    assert!(run.shutdown(std::time::Duration::from_secs(5)));
-    assert!(start.elapsed() < std::time::Duration::from_secs(5));
-    assert!(!delivered.load(std::sync::atomic::Ordering::SeqCst));
-    assert!(!crate::lean::process_tree::listing_contains("sleep 30.555"));
+    thread::sleep(Duration::from_millis(300));
+    let start = Instant::now();
+    assert!(run.shutdown(Duration::from_secs(5)));
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!delivered.load(Ordering::SeqCst));
+    assert!(!listing_contains("sleep 30.555"));
 }
 
 #[test]
 fn discovery_cancel_after_the_child_is_reaped_does_not_signal_its_pid() {
-    use std::time::Duration;
     let dir = tempfile::tempdir().unwrap();
     let marker = marker(dir.path());
     let mut bystander = Command::new("sleep").arg("30").spawn().unwrap();
@@ -1381,8 +1346,6 @@ fn discovery_cancel_after_the_child_is_reaped_does_not_signal_its_pid() {
 
 #[test]
 fn discovery_completed_run_reaps_stragglers_and_forgets_the_child_pid() {
-    use std::sync::Arc;
-    use std::time::{Duration, Instant};
     let dir = tempfile::tempdir().unwrap();
     const SLEEP: &str = "30.246";
     let script = discovery_script(
@@ -1421,23 +1384,23 @@ fn discovery_marker_is_scoped_to_the_owning_project() {
         "tagged-models",
         &format!(
             "echo \"${{{}:-untagged}}\" > {}\nprintf 'm\\n'",
-            crate::lean::process_tree::MARKER,
+            MARKER,
             tag.display()
         ),
     );
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Agy,
         &script,
         &[],
         discovery_timeout(),
         Some(dir.path()),
     );
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     let expected = crate::lean::paths::project_state(dir.path())
         .unwrap()
         .display()
         .to_string();
-    let tag = std::fs::read_to_string(&tag).unwrap();
+    let tag = fs::read_to_string(&tag).unwrap();
     assert!(
         tag.starts_with(&expected),
         "marker not project-scoped: {tag} vs {expected}"
@@ -1447,10 +1410,6 @@ fn discovery_marker_is_scoped_to_the_owning_project() {
 #[cfg(unix)]
 #[test]
 fn discovery_bounds_readers_when_detached_descendant_holds_or_writes_pipes() {
-    use std::fs;
-    use std::thread;
-    use std::time::{Duration, Instant};
-
     struct PidGuard(Vec<i32>);
     impl Drop for PidGuard {
         fn drop(&mut self) {

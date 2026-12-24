@@ -85,11 +85,7 @@ fn action_rows(actions: &[&str], width: usize) -> Vec<String> {
 /// formatted, so offscreen fields cost nothing per frame.
 enum PlannedRow {
     Text(String, TextTone),
-    Field {
-        index: usize,
-        label: String,
-        description: String,
-    },
+    Field { index: usize, label: String },
     Desc(String),
 }
 
@@ -387,7 +383,6 @@ impl ConfigEditor {
             plan.push(PlannedRow::Field {
                 index,
                 label: descriptor.label.clone(),
-                description: descriptor.description.clone(),
             });
             plan.push(PlannedRow::Desc(descriptor.description.clone()));
         }
@@ -417,15 +412,11 @@ impl ConfigEditor {
                 fit(theme, &format!("  {text}"), width),
                 theme.dim(),
             )),
-            PlannedRow::Field {
-                index,
-                label,
-                description,
-            } => {
+            PlannedRow::Field { index, label } => {
                 if compact {
                     self.compact_field_row(*index, label, theme, width)
                 } else {
-                    self.field_row(*index, label, description, theme, width, stack)
+                    self.field_row(*index, label, theme, width, stack)
                 }
             }
         }
@@ -494,7 +485,6 @@ impl ConfigEditor {
         &self,
         index: usize,
         label: &str,
-        description: &str,
         theme: &Theme,
         width: usize,
         stack: bool,
@@ -592,7 +582,6 @@ impl ConfigEditor {
                 column: column.min(width.saturating_sub(1)) as u16,
             }
         });
-        let _ = description;
         RenderRow {
             label_above: (crowded && stack)
                 .then(|| Line::styled(fit_label(theme, &label, width), style)),

@@ -1938,8 +1938,7 @@ fn compact_add_choices_are_distinct_and_selection_moves() {
     }
     editor.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     let (_, text) = render_config(&editor, 39, 12);
-    let (section, choices, selected) = editor.adding.as_ref().unwrap();
-    let _ = section;
+    let (_, choices, selected) = editor.adding.as_ref().unwrap();
     assert!(*selected < choices.len());
     assert!(
         text.contains(&choices[*selected]),
@@ -2687,13 +2686,7 @@ fn normal_view_footer_shows_every_action_whole() {
         let size = (width, height);
         let (mut terminal, _) = render_config(&editor, width, height);
         let cursor = terminal.get_cursor_position().unwrap();
-        let rows: Vec<String> = terminal
-            .backend()
-            .buffer()
-            .content
-            .chunks(usize::from(width))
-            .map(|row| row.iter().map(|cell| cell.symbol()).collect())
-            .collect();
+        let rows = screen_rows(&terminal, width);
         let status = rows
             .iter()
             .position(|row| row.contains("status-marker"))
@@ -2712,7 +2705,7 @@ fn normal_view_footer_shows_every_action_whole() {
         assert!(
             rows[..first]
                 .iter()
-                .any(|row| row.starts_with('>') || row.trim_start().starts_with('>')),
+                .any(|row| row.trim_start().starts_with('>')),
             "active section hidden at {size:?}: {rows:#?}"
         );
     }

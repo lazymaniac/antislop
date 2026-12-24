@@ -5,7 +5,7 @@ use crate::lean::tui::config::DiscoveryTarget;
 use crossterm::event::KeyEvent;
 use serde_json::json;
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Instant;
 use std::{fs, thread};
@@ -788,11 +788,11 @@ fn discovery_editor_for_test(source: &str, path: &str) -> crate::lean::tui::conf
     editor
 }
 
-fn write_relative_wrapper(project: &std::path::Path, model: &str) {
+fn write_relative_wrapper(project: &Path, model: &str) {
     use std::os::unix::fs::PermissionsExt;
     let wrapper = project.join("wrapper");
-    std::fs::write(&wrapper, format!("#!/bin/sh\nprintf '{model}\\n'")).unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&wrapper, format!("#!/bin/sh\nprintf '{model}\\n'")).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]
@@ -904,14 +904,13 @@ fn discovery_switching_projects_uses_each_owner_directory_with_real_spawns() {
 #[test]
 fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    use std::time::{Duration, Instant};
     let project = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     let pid_file = project.path().join("child.pid");
     let desc_file = project.path().join("desc.pid");
     const SLEEP: &str = "30.123";
     let wrapper = project.path().join("wrapper");
-    std::fs::write(
+    fs::write(
         &wrapper,
         format!(
             "#!/bin/sh\necho \"$$\" > {}\nsleep {SLEEP} &\necho \"$!\" > {}\nsleep {SLEEP}\n",
@@ -921,7 +920,7 @@ fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
     )
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
     let source = include_str!("../../../../../examples/antislop.toml")
         .replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, _receiver) = App::test_app_with_client(Client::at(state.path()));
@@ -933,22 +932,8 @@ fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
     app.config_editor = Some(discovery_editor_for_test(&source, "/global/antislop.toml"));
     app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     assert_eq!(app.discovery_runs.len(), 1, "fetch must be frontend-owned");
-    // Wait for both the child and its descendant to report their pids.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !(pid_file.exists() && desc_file.exists()) {
-        assert!(Instant::now() < deadline, "discovery child did not start");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let child_pid: i32 = std::fs::read_to_string(&pid_file)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let desc_pid: i32 = std::fs::read_to_string(&desc_file)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let child_pid = wait_for_pid_file(&pid_file, "child");
+    let desc_pid = wait_for_pid_file(&desc_file, "descendant");
     let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
     assert!(
         alive(child_pid) && alive(desc_pid),
@@ -964,7 +949,7 @@ fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
     assert!(app.discovery_runs.is_empty());
     let deadline = Instant::now() + Duration::from_secs(5);
     while (alive(child_pid) || alive(desc_pid)) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(20));
     }
     assert!(!alive(child_pid), "discovery child survived shutdown");
     assert!(!alive(desc_pid), "discovery descendant survived shutdown");
@@ -973,14 +958,14 @@ fn discovery_shutdown_retires_slow_child_and_descendant_before_timeout() {
     )));
 }
 
-fn write_release_gated_wrapper(project: &std::path::Path, model: &str) {
+fn write_release_gated_wrapper(project: &Path, model: &str) {
     use std::os::unix::fs::PermissionsExt;
     let counter = project.join("counter.log");
     let child = project.join("child.pid");
     let desc = project.join("desc.pid");
     let release = project.join("release");
     let wrapper = project.join("wrapper");
-    std::fs::write(
+    fs::write(
         &wrapper,
         format!(
             "#!/bin/sh\nprintf 'invoked\\n' >> {}\necho \"$$\" > {}\nsleep 30.777 &\necho \"$!\" > {}\nwhile [ ! -f {} ]; do sleep 0.05; done\nprintf '{model}\\n'\n",
@@ -991,17 +976,17 @@ fn write_release_gated_wrapper(project: &std::path::Path, model: &str) {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn write_args_gated_wrapper(project: &std::path::Path) {
+fn write_args_gated_wrapper(project: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let counter = project.join("counter.log");
     let child = project.join("child.pid");
     let desc = project.join("desc.pid");
     let release = project.join("release");
     let wrapper = project.join("wrapper");
-    std::fs::write(
+    fs::write(
         &wrapper,
         format!(
             "#!/bin/sh\nprintf 'invoked\\n' >> {}\necho \"$$\" > {}\nsleep 30.777 &\necho \"$!\" > {}\nwhile [ ! -f {} ]; do sleep 0.05; done\nif [ \"$1\" = \"--changed\" ]; then printf 'changed-model\\n'; else printf 'original-model\\n'; fi\n",
@@ -1012,7 +997,7 @@ fn write_args_gated_wrapper(project: &std::path::Path) {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 fn recv_candidates(receiver: &UpdateReceiver) -> Update {
@@ -1026,7 +1011,7 @@ fn recv_candidates(receiver: &UpdateReceiver) -> Update {
     }
 }
 
-fn wait_for_pid_file(path: &std::path::Path, label: &str) -> i32 {
+fn wait_for_pid_file(path: &Path, label: &str) -> i32 {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if let Ok(text) = fs::read_to_string(path)
@@ -1039,32 +1024,32 @@ fn wait_for_pid_file(path: &std::path::Path, label: &str) -> i32 {
             Instant::now() < deadline,
             "{label} pid file never appeared with a positive pid"
         );
-        std::thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
 fn wait_until_dead(pid: i32, label: &str) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while unsafe { libc::kill(pid, 0) } == 0 && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
     }
     assert!(unsafe { libc::kill(pid, 0) } != 0, "{label} survived");
 }
 
-fn counter_count(project: &std::path::Path) -> usize {
-    std::fs::read_to_string(project.join("counter.log"))
+fn counter_count(project: &Path) -> usize {
+    fs::read_to_string(project.join("counter.log"))
         .map(|text| text.lines().count())
         .unwrap_or(0)
 }
 
-fn wait_for_counter(project: &std::path::Path, expected: usize) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+fn wait_for_counter(project: &Path, expected: usize) {
+    let deadline = Instant::now() + Duration::from_secs(5);
     while counter_count(project) < expected {
         assert!(
-            std::time::Instant::now() < deadline,
+            Instant::now() < deadline,
             "wrapper invocation {expected} never happened"
         );
-        std::thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -1107,10 +1092,7 @@ fn assert_typed_model(app: &App) {
     assert_eq!(model.input.text, "typed-model");
 }
 
-fn discovery_app_for(
-    project: &std::path::Path,
-    state: &std::path::Path,
-) -> (App, crate::lean::tui::UpdateReceiver) {
+fn discovery_app_for(project: &Path, state: &Path) -> (App, UpdateReceiver) {
     let source = include_str!("../../../../../examples/antislop.toml")
         .replace("binary = \"agy\"", "binary = \"./wrapper\"");
     let (mut app, receiver) = App::test_app_with_client(Client::at(state));
@@ -1170,7 +1152,7 @@ fn discovery_repeated_open_coalesces_one_slow_launch() {
             .unwrap()
             .inflight
     );
-    std::fs::write(project.path().join("release"), "").unwrap();
+    fs::write(project.path().join("release"), "").unwrap();
     let update = recv_candidates(&receiver);
     app.apply_update(update);
     let editor = app.config_editor.as_ref().unwrap();
@@ -1239,7 +1221,7 @@ fn discovery_args_drift_retires_without_navigation_launch_and_ctrl_o_replaces() 
         unsafe { libc::kill(second_child, 0) } == 0,
         "replacement child must stay live"
     );
-    std::fs::write(project.path().join("release"), "").unwrap();
+    fs::write(project.path().join("release"), "").unwrap();
     let update = recv_candidates(&receiver);
     app.apply_update(update);
     let editor = app.config_editor.as_ref().unwrap();
@@ -1292,7 +1274,7 @@ fn discovery_invalid_edit_retires_slow_run_and_valid_return_refetches() {
     app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     wait_for_counter(project.path(), 2);
     assert_eq!(app.discovery_runs.len(), 1);
-    std::fs::write(project.path().join("release"), "").unwrap();
+    fs::write(project.path().join("release"), "").unwrap();
     let update = recv_candidates(&receiver);
     app.apply_update(update);
     assert_eq!(
@@ -1354,8 +1336,8 @@ fn discovery_project_switch_preserves_slow_run_for_other_owner() {
     assert_eq!(counter_count(project_b.path()), 1);
     assert!(unsafe { libc::kill(a_child, 0) } == 0);
     assert!(unsafe { libc::kill(b_child, 0) } == 0);
-    std::fs::write(project_a.path().join("release"), "").unwrap();
-    std::fs::write(project_b.path().join("release"), "").unwrap();
+    fs::write(project_a.path().join("release"), "").unwrap();
+    fs::write(project_b.path().join("release"), "").unwrap();
     for _ in 0..2 {
         let update = recv_candidates(&receiver);
         app.apply_update(update);
@@ -1392,7 +1374,7 @@ fn discovery_cache_hit_does_not_relaunch_at_app_level() {
     let state = tempfile::tempdir().unwrap();
     let counter = project.path().join("counter.log");
     let wrapper = project.path().join("wrapper");
-    std::fs::write(
+    fs::write(
         &wrapper,
         format!(
             "#!/bin/sh\nprintf 'invoked\\n' >> {}\nprintf 'fast-model\\n'\n",
@@ -1400,7 +1382,7 @@ fn discovery_cache_hit_does_not_relaunch_at_app_level() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
     let (mut app, receiver) = discovery_app_for(project.path(), state.path());
     app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     let update = recv_candidates(&receiver);
@@ -1451,8 +1433,8 @@ fn discovery_binary_drift_retires_slow_child_at_app_level() {
     let state = tempfile::tempdir().unwrap();
     write_release_gated_wrapper(project.path(), "a-model");
     let fast = project.path().join("fast-wrapper");
-    std::fs::write(&fast, "#!/bin/sh\nprintf 'b-model\\n'\n").unwrap();
-    std::fs::set_permissions(&fast, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&fast, "#!/bin/sh\nprintf 'b-model\\n'\n").unwrap();
+    fs::set_permissions(&fast, fs::Permissions::from_mode(0o755)).unwrap();
     let source = include_str!("../../../../../examples/antislop.toml").replace(
         "binary = \"agy\"",
         &format!("binary = \"{}\"", project.path().join("wrapper").display()),
