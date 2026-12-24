@@ -2036,8 +2036,12 @@ fn compact_empty_card_and_unicode_value_stay_intact() {
 
 #[test]
 fn presentation_order_scales_linearly_and_stays_correct_after_edits() {
-    use std::time::Instant;
     let base = include_str!("../../../../examples/antislop.toml");
+    let count_visits = |editor: &mut ConfigEditor| {
+        view::FIELD_VISITS.set(0);
+        let stops = editor.presentation_stops();
+        (stops, view::FIELD_VISITS.get())
+    };
     let build = |count: usize| -> ConfigEditor {
         let mut source = base.to_owned();
         for i in 0..count {
@@ -2048,26 +2052,21 @@ fn presentation_order_scales_linearly_and_stays_correct_after_edits() {
         ConfigEditor::new(&source, "antislop.toml".into()).unwrap()
     };
     let mut mid = build(1000);
-    let start = Instant::now();
-    let mid_stops = mid.presentation_stops();
-    let mid_elapsed = start.elapsed();
+    let (mid_stops, mid_visits) = count_visits(&mut mid);
     let mut large = build(10000);
-    let start = Instant::now();
-    let large_stops = large.presentation_stops();
-    let large_elapsed = start.elapsed();
+    let (large_stops, large_visits) = count_visits(&mut large);
     assert_eq!(mid_stops.len(), mid.fields.len());
     assert_eq!(large_stops.len(), large.fields.len());
-    // Linear construction: 100x the fields should cost far less than 100x
-    // the time (quadratic construction would approach 10000x).
+    assert!(mid_visits >= mid.fields.len(), "field visits not counted");
     assert!(
-        large_elapsed
-            < mid_elapsed
-                .mul_f64(25.0)
-                .max(std::time::Duration::from_millis(50)),
-        "presentation order looks super-linear: 1000 profiles {mid_elapsed:?}, 10000 profiles {large_elapsed:?}"
+        large_visits.div_ceil(large.fields.len()) <= mid_visits.div_ceil(mid.fields.len()),
+        "presentation order looks super-linear: {mid_visits} visits for {} fields, {large_visits} for {}",
+        mid.fields.len(),
+        large.fields.len()
     );
-    // Second build is served from the cache.
-    let _ = large.presentation_stops();
+    let (cached_stops, cached_visits) = count_visits(&mut large);
+    assert_eq!(cached_stops.len(), large_stops.len());
+    assert_eq!(cached_visits, 0, "second lookup rebuilt the order");
     // Rendering the last field of a huge draft stays bounded and finds its cursor.
     large.selected = large.fields.len() - 1;
     let (mut terminal, _) = render_config(&large, 12, 5);

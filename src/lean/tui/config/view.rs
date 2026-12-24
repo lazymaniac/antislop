@@ -5,8 +5,21 @@
 //! renderer can change without introducing a second draft model.
 
 use super::{ConfigEditor, Field};
+#[cfg(test)]
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static FIELD_VISITS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn visited<I: Iterator>(items: I) -> impl Iterator<Item = I::Item> {
+    #[cfg(test)]
+    let items = items.inspect(|_| FIELD_VISITS.set(FIELD_VISITS.get() + 1));
+    items
+}
 
 /// Canonical configuration path used as a stable identity for a field.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -155,7 +168,7 @@ impl<'a> Section<'a> {
         let mut entry_order: Vec<Option<&'a str>> = Vec::new();
         let mut entry_index: HashMap<Option<&'a str>, usize> = HashMap::new();
         let mut buckets: Vec<Bucket<'s, 'a>> = Vec::new();
-        for field in self.fields.iter() {
+        for field in visited(self.fields.iter()) {
             let slot = *entry_index.entry(field.entry).or_insert_with(|| {
                 entry_order.push(field.entry);
                 buckets.push((Vec::new(), Vec::new()));
@@ -260,7 +273,7 @@ impl ConfigEditor {
         // Unknown future sections are still projected rather than silently
         // dropping a leaf.  The schema currently rejects them, but keeping the
         // projection total makes the seam safe for subsequent schema work.
-        for field in &self.fields {
+        for field in visited(self.fields.iter()) {
             if field.path == ["schema_version"] {
                 continue;
             }
@@ -275,9 +288,7 @@ impl ConfigEditor {
         let sections = section_names
             .into_iter()
             .map(|name| {
-                let fields = self
-                    .fields
-                    .iter()
+                let fields = visited(self.fields.iter())
                     .enumerate()
                     .filter(|(_, field)| {
                         field.path.first().is_some_and(|section| section == &name)
