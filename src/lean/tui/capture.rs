@@ -1343,14 +1343,20 @@ fn apply_fixture(app: &mut App, id: &str) {
         | "config-waiting"
         | "config-model-picker"
         | "config-discovery-error" => {
+            app.project = "/capture/project".into();
             let mut editor = config::ConfigEditor::new(
                 include_str!("../../../examples/antislop.toml"),
-                "fixture.toml".into(),
+                "/capture/project/antislop.toml".into(),
             )
             .expect("config fixture parses");
             if id == "config-error" {
-                let field = editor.fields.first_mut().expect("config has fields");
-                field.error = Some("Fixture validation error".into());
+                let index = editor
+                    .fields
+                    .iter()
+                    .position(|field| field.path == ["policy", "local_commits"])
+                    .expect("policy fixture field");
+                editor.selected = index;
+                editor.fields[index].error = Some("Fixture validation error".into());
             }
             if id == "config-empty" {
                 // An unsaved draft with no provider/profile entries still has scalar settings.
@@ -1856,7 +1862,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "conversation-compact" => "workbench-tab-conversation",
         "checks-compact" => "workbench-tab-checks",
         "diff-compact" => "workbench-tab-diff",
-        "config-compact" => return Some("Config:"),
+        "config-compact" => return Some("Config"),
         _ => id,
     };
     Some(match id {
@@ -1896,10 +1902,12 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "diff-error" => "Error loading changes",
         "diff-no-history" => "No historical diff is retained",
         "summary-waiting" => "Implement the requested change",
-        "config-ordinary" => "Configuration",
-        "config-empty" => "Configuration",
+        "config-ordinary" => "Orchestrator",
+        "config-empty" => "No provider",
+        "config-error" => "Policy",
         "config-waiting" => "Applying...",
-        "config-model-picker" => "Models",
+        "config-model-picker" => "Models for",
+        "config-discovery-error" => "discovery failed",
         "decision-queue-no-options" => "nothing to confirm",
         // The queue position the head line keeps when it cuts the label: in
         // words wherever the row has room for them, in the short form the
@@ -1937,9 +1945,10 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
         "flow-editor" | "graph-filters" | "delete-confirmation" if width < 40 => {
             Some("Modal viewport is below the 40-column minimum for its full surface")
         }
-        "config-model-picker" if width < 40 || height < 9 => Some(
-            "The model picker overlay renders only in the full Configuration renderer; the compact renderer below 40 columns or 9 rows keeps only the status surface.",
-        ),
+        // The model picker is a bounded full-area viewport below 40 columns
+        // or 9 rows as well as a centred box above them, so it is asserted
+        // at every geometry including the 12x5 minimum.
+        "config-model-picker" => None,
         // The head line writes the option a confirm would send. With none to
         // name it says so in words, and a row this narrow cuts them off; the
         // state is required wherever the row has room for the sentence.
@@ -2328,7 +2337,9 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
             "history_loading":app.plan_history.as_ref().map(|browser|browser.loading),
             "history_total":app.plan_history.as_ref().map(|browser|browser.total),
             "config_pending":app.config_editor.as_ref().map(|editor|editor.pending),
-            "config_entry_fields":app.config_editor.as_ref().map(|editor|editor.fields.iter().filter(|field|matches!(field.path[0].as_str(),"providers"|"profiles")).count())},
+            "config_entry_fields":app.config_editor.as_ref().map(|editor|editor.fields.iter().filter(|field|matches!(field.path[0].as_str(),"providers"|"profiles")).count()),
+            "config_editable_leaves":app.config_editor.as_ref().map(|editor|editor.fields.len()),
+            "config_sections":app.config_editor.as_ref().map(|editor|editor.panel().sections.len())},
         "identity":{"screen":format!("{:?}",app.navigation.screen),"target":format!("{:?}",app.navigation.target),
             "details_key":app.details.as_ref().map(|details| details.key.as_str()),
             "details_tab":app.details.as_ref().map(|details| details.tab),

@@ -1581,12 +1581,12 @@ fn configuration_keeps_ctrl_p_palette_access_and_contextual_help() {
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Commands);
     app.picker = None;
     assert!(app.key_inner(key_press(KeyCode::F(1))));
-    assert_eq!(app.help, Some(Help::Picker));
+    assert_eq!(app.help, Some(Help::Config));
     assert!(
-        Help::Picker
+        Help::Config
             .lines_for_width(80)
             .iter()
-            .any(|line| line.contains("Shift+Left/Right"))
+            .any(|line| line.contains("Shift+←/→"))
     );
 }
 

@@ -1,18 +1,44 @@
 use super::model::kind_names;
+use super::model::{DetailPage, PresentationStop};
 use super::*;
+
 impl ConfigEditor {
+    /// Mark an ordinary edit without hiding a latched preflight conflict.
+    /// Refresh-created conflicts intentionally retain the historical
+    /// "Unsaved changes" status until `source` restores their guidance.
+    fn mark_unsaved(&mut self) {
+        self.status = if self.conflict && self.status.starts_with(CONFLICT_PREFIX) {
+            conflict_status(self)
+        } else {
+            "Unsaved changes".into()
+        };
+    }
+
     pub fn paste(&mut self, text: &str) {
         if self.pending || self.adding.is_some() || self.model_picker.is_some() {
             return;
         }
-        self.fields[self.selected]
-            .input
-            .insert_str(&sanitize_single_line_paste(text));
-        self.fields[self.selected].error = None;
-        self.status = "Unsaved changes".into();
+        if self.selected_section.is_some() {
+            self.status = "Select a configuration field before pasting.".into();
+            return;
+        }
+        let Some(field) = self.fields.get_mut(self.selected) else {
+            self.status = "Select a configuration field before pasting.".into();
+            return;
+        };
+        field.input.insert_str(&sanitize_single_line_paste(text));
+        field.error = None;
+        self.selected_section = None;
+        self.mark_unsaved();
     }
 
     fn show_addition(&mut self, section: String, choices: Vec<String>, index: usize) {
+        if choices.is_empty() {
+            self.adding = None;
+            self.status = format!("Cannot add to {section}: no kinds are available.");
+            return;
+        }
+        let index = index.min(choices.len() - 1);
         self.status = format!(
             "Add {}: {}  Tab/Up/Down: choose  Enter: add  Esc: cancel",
             section, choices[index]
@@ -24,9 +50,13 @@ impl ConfigEditor {
         let Some((section, choices, mut index)) = self.adding.take() else {
             return false;
         };
+        if choices.is_empty() {
+            self.status = format!("Cannot add to {section}: no kinds are available.");
+            return true;
+        }
         match key.code {
             KeyCode::Esc => self.status = "Addition cancelled".into(),
-            KeyCode::Enter => self.add_kind(section, &choices[index]),
+            KeyCode::Enter => self.add_kind(section, &choices[index.min(choices.len() - 1)]),
             _ => {
                 match key.code {
                     KeyCode::Up | KeyCode::BackTab => {
@@ -44,61 +74,82 @@ impl ConfigEditor {
     fn first_entry_name(&self, section: &str) -> Option<String> {
         self.fields
             .iter()
-            .find(|field| field.path[0] == section)
-            .map(|field| field.path[1].clone())
+            .find(|field| field.path.first().map(String::as_str) == Some(section))
+            .and_then(|field| field.path.get(1).cloned())
     }
 
     fn add_kind(&mut self, section: String, name: &str) {
-        let value = if section == "providers" {
-            serde_json::json!({"binary": name, "args": [], "command": null})
-        } else {
-            let Some(profile) = self.first_entry_name("profiles") else {
-                self.status = "Cannot add a route: no profile is configured.".into();
+        let value = match section.as_str() {
+            "providers" => serde_json::json!({"binary": name, "args": [], "command": null}),
+            "profiles" => {
+                self.add_profile();
                 return;
-            };
-            let executor = if name == "orchestration" {
-                self.fields
-                    .iter()
-                    .find(|f| f.path == ["orchestrator", "profile"])
-                    .map(|f| f.input.text.clone())
-                    .unwrap_or_else(|| profile.clone())
-            } else {
-                profile.clone()
-            };
-            serde_json::json!({"executor": executor, "reviewer": profile})
+            }
+            "routing" => {
+                let Some(profile) = self.first_entry_name("profiles") else {
+                    self.status = "Cannot add a route: no profile is configured.".into();
+                    return;
+                };
+                let executor = if name == "orchestration" {
+                    self.fields
+                        .iter()
+                        .find(|field| field.path == ["orchestrator", "profile"])
+                        .map(|field| field.input.text.clone())
+                        .unwrap_or_else(|| profile.clone())
+                } else {
+                    profile.clone()
+                };
+                serde_json::json!({"executor": executor, "reviewer": profile})
+            }
+            _ => {
+                self.status = format!("Add actions are not available for the {section} card.");
+                return;
+            }
         };
         self.append_entry(vec![section, name.into()], &value);
     }
 
     fn begin_addition(&mut self) {
         let section = self.addition_section();
-        let candidates = match section.as_str() {
-            "providers" => kind_names::<ProviderKind>(),
-            "routing" => kind_names::<WorkKind>(),
-            _ => Ok(vec![]),
-        };
-        let candidates = match candidates {
-            Ok(candidates) => candidates,
-            Err(error) => {
-                self.status = error;
-                return;
+        match section.as_str() {
+            "providers" | "routing" => {
+                if section == "routing" && self.first_entry_name("profiles").is_none() {
+                    self.status = "Cannot add a route: no profile is configured.".into();
+                    return;
+                }
+                let candidates = if section == "providers" {
+                    kind_names::<ProviderKind>()
+                } else {
+                    kind_names::<WorkKind>()
+                };
+                let candidates = match candidates {
+                    Ok(candidates) => candidates,
+                    Err(error) => {
+                        self.status = error;
+                        return;
+                    }
+                };
+                self.offer_addition(section, candidates);
             }
-        };
-        if candidates.is_empty() {
-            self.add_profile();
-        } else {
-            self.offer_addition(section, candidates);
+            "profiles" => self.add_profile(),
+            // Keep the old global profile action for non-structural cards. The
+            // three structural cards above always use their own explicit action.
+            _ => self.add_profile(),
         }
     }
 
     fn addition_section(&self) -> String {
-        let mut section = self.fields[self.selected].path[0].clone();
-        // Empty sections have no selectable field. Keep structural recovery
-        // reachable after deleting their last entry.
-        if !self.fields.iter().any(|f| f.path[0] == "providers") {
-            section = "providers".into();
-        } else if !self.fields.iter().any(|f| f.path[0] == "routing") && section != "providers" {
-            section = "routing".into();
+        let section = self.active_card();
+        // Compatibility for the original recovery shortcut: when Providers
+        // has disappeared and no structural card was explicitly selected,
+        // Ctrl+N offers provider recovery. An explicitly selected Profiles or
+        // Routing card never gets redirected, so its prerequisite guidance is
+        // preserved.
+        if self.selected_section.is_none()
+            && !matches!(section.as_str(), "providers" | "profiles" | "routing")
+            && self.first_entry_name("providers").is_none()
+        {
+            return "providers".into();
         }
         section
     }
@@ -122,11 +173,12 @@ impl ConfigEditor {
 
     fn add_profile(&mut self) {
         let mut index = 1;
-        while self
-            .fields
-            .iter()
-            .any(|f| f.path.get(1) == Some(&format!("new-profile-{index}")))
-        {
+        while self.fields.iter().any(|field| {
+            field
+                .path
+                .get(1)
+                .is_some_and(|name| name == &format!("new-profile-{index}"))
+        }) {
             index += 1;
         }
         let name = format!("new-profile-{index}");
@@ -134,39 +186,91 @@ impl ConfigEditor {
             self.status = "Cannot add a profile: no provider is configured.".into();
             return;
         };
-        self.append_entry(vec!["profiles".into(), name], &serde_json::json!({"provider":provider,"model":null,"effort":"high","binary":null,"args":[],"command":null}));
+        self.append_entry(
+            vec!["profiles".into(), name],
+            &serde_json::json!({"provider":provider,"model":null,"effort":"high","binary":null,"args":[],"command":null}),
+        );
     }
 
     fn append_entry(&mut self, path: Vec<String>, value: &Value) {
         let previous_len = self.fields.len();
+        let previous_selected = self.selected;
+        let previous_section = self.selected_section.clone();
         match self.flatten(path, value) {
             Ok(()) => {
+                self.presentation_stamp += 1;
+                self.pager_detail = None;
+                self.pager_scroll.set(0);
                 self.selected = previous_len;
-                self.status = "Unsaved changes".into();
+                self.selected_section = None;
+                self.mark_unsaved();
             }
             Err(error) => {
                 self.fields.truncate(previous_len);
+                self.selected = previous_selected;
+                self.selected_section = previous_section;
                 self.status = error;
             }
         }
     }
 
     pub fn key(&mut self, key: KeyEvent) {
-        if self.pending || self.addition_key(key) || self.model_picker_key(key) {
+        if self.pending {
+            if key.code == KeyCode::Esc {
+                // Every Escape during a request protects the draft, including
+                // one which only dismisses an overlay or help on top of it.
+                self.preserve_on_reply = true;
+                if self.adding.is_some() {
+                    self.addition_key(key);
+                } else if self.model_picker.is_some() {
+                    self.model_picker_key(key);
+                } else {
+                    // Closing the panel is not cancellation of the request and
+                    // never throws away the fields. The reply handler honors
+                    // preserve_on_reply, including an explicit reload reply.
+                    self.visible = false;
+                }
+                self.status = "Request pending; unsaved draft preserved.".into();
+            }
             return;
         }
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
-        if control && self.structural_key(key.code) {
+        // These shortcuts are allowed to stack the two overlays. Adding is
+        // the top overlay when both are present; Escape closes one at a time.
+        if control && key.code == KeyCode::Char('n') {
+            self.begin_addition();
             return;
         }
-        if control && key.code == KeyCode::Char('o') && self.selected_model_field() {
+        if control
+            && key.code == KeyCode::Char('o')
+            && self.model_picker.is_none()
+            && self.selected_model_field()
+        {
             self.open_model_picker();
+            return;
+        }
+        if self.adding.is_some() {
+            self.addition_key(key);
+            return;
+        }
+        if self.model_picker.is_some() {
+            self.model_picker_key(key);
+            return;
+        }
+        if self.fields.is_empty() && self.selected_section.is_none() {
+            let section = self.active_card();
+            self.focus_empty_card(section);
+        }
+        if self.pager_key(key) {
+            return;
+        }
+        if control && self.structural_key(key.code) {
             return;
         }
         let text_edit = matches!(key.code, KeyCode::Backspace | KeyCode::Delete)
             || matches!(key.code, KeyCode::Char(_)) && !control;
         self.edit_selected(key, control);
-        self.refetch_after_navigation(text_edit);
+        self.retire_after_navigation(text_edit);
     }
 
     /// Keys while the model picker overlay is open: navigation moves, Enter
@@ -192,10 +296,28 @@ impl ConfigEditor {
                     .expect("picker candidates")
                     .candidates[self.model_picker.as_ref().expect("open picker").selected]
                     .clone();
+                let profile_path = self
+                    .model_picker
+                    .as_ref()
+                    .expect("open picker")
+                    .profile_path
+                    .clone();
+                let Some(index) = self.fields.iter().position(|field| {
+                    field.path.len() == 3
+                        && field.path[0] == "profiles"
+                        && field.path[1] == profile_path.get(1).cloned().unwrap_or_default()
+                        && field.path[2] == "model"
+                }) else {
+                    self.model_picker = None;
+                    self.status = "The model field is no longer present; draft preserved.".into();
+                    return true;
+                };
                 self.model_picker = None;
-                self.fields[self.selected].input = InputBuffer::with_text(&candidate);
-                self.fields[self.selected].error = None;
-                self.status = "Unsaved changes".into();
+                self.selected = index;
+                self.selected_section = None;
+                self.fields[index].input = InputBuffer::with_text(&candidate);
+                self.fields[index].error = None;
+                self.mark_unsaved();
             }
             KeyCode::Up | KeyCode::BackTab if count > 0 => {
                 let picker = self.model_picker.as_mut().expect("open picker");
@@ -211,9 +333,12 @@ impl ConfigEditor {
     }
 
     fn selected_model_field(&self) -> bool {
-        self.fields.get(self.selected).is_some_and(|field| {
-            field.path[0] == "profiles" && field.path.len() == 3 && field.path[2] == "model"
-        })
+        self.selected_section.is_none()
+            && self.fields.get(self.selected).is_some_and(|field| {
+                field.path.first().map(String::as_str) == Some("profiles")
+                    && field.path.len() == 3
+                    && field.path[2] == "model"
+            })
     }
 
     fn structural_key(&mut self, code: KeyCode) -> bool {
@@ -226,50 +351,233 @@ impl ConfigEditor {
     }
 
     fn delete_selected_entry(&mut self) {
-        let path = self.fields[self.selected].path.clone();
-        if matches!(path[0].as_str(), "profiles" | "providers" | "routing") {
-            self.fields
-                .retain(|field| !field.belongs_to_entry(&path[0], &path[1]));
-            self.selected = self.selected.min(self.fields.len() - 1);
-            self.status = "Unsaved changes".into();
+        if self.selected_section.is_some() {
+            self.status = "No entry is selected in this card.".into();
+            return;
         }
+        let Some(field) = self.fields.get(self.selected) else {
+            self.status = "No entry is selected in this card.".into();
+            return;
+        };
+        let path = field.path.clone();
+        if !matches!(
+            path.first().map(String::as_str),
+            Some("profiles" | "providers" | "routing")
+        ) || path.len() < 2
+        {
+            return;
+        }
+        let section = path[0].clone();
+        let name = path[1].clone();
+        self.presentation_stamp += 1;
+        self.pager_detail = None;
+        self.pager_scroll.set(0);
+        self.fields
+            .retain(|field| !field.belongs_to_entry(&section, &name));
+        // Removing the profile or provider behind a discovery request
+        // retires its live run and prunes cache entries for targets that
+        // no longer resolve from any remaining profile.
+        if let Some(discovery_name) = self
+            .discovery
+            .as_ref()
+            .and_then(|state| state.profile_path.get(1))
+            .cloned()
+            && self.profile_target(&discovery_name).is_none()
+        {
+            self.invalidate_discovery();
+        }
+        self.prune_model_cache();
+        if self.fields.is_empty()
+            || !self
+                .fields
+                .iter()
+                .any(|field| field.path.first().map(String::as_str) == Some(section.as_str()))
+        {
+            self.focus_empty_card(section);
+        } else {
+            // Removing an entry shifts every later field's numeric index.
+            // Select a remaining leaf in the same card instead of allowing
+            // the old index to land in a later section.
+            self.selected = self
+                .fields
+                .iter()
+                .position(|field| field.path.first().map(String::as_str) == Some(section.as_str()))
+                .expect("a remaining field in the deleted entry's section");
+            self.selected_section = None;
+        }
+        self.mark_unsaved();
     }
 
     fn edit_selected(&mut self, key: KeyEvent, control: bool) {
-        if matches!(
-            key.code,
-            KeyCode::Backspace | KeyCode::Delete | KeyCode::Enter
-        ) || matches!(key.code, KeyCode::Char(_)) && !control
+        if self.fields.is_empty() || self.selected_section.is_some() {
+            match key.code {
+                KeyCode::Esc => self.visible = false,
+                KeyCode::Left if key.modifiers == KeyModifiers::SHIFT => self.select_section(false),
+                KeyCode::Right if key.modifiers == KeyModifiers::SHIFT => self.select_section(true),
+                KeyCode::Up | KeyCode::BackTab => self.move_selection(false),
+                KeyCode::Down | KeyCode::Tab => self.move_selection(true),
+                _ => {}
+            }
+            return;
+        }
+        if matches!(key.code, KeyCode::Backspace | KeyCode::Delete)
+            || matches!(key.code, KeyCode::Char(_)) && !control
         {
-            self.fields[self.selected].error = None;
-            self.status = "Unsaved changes".into();
+            if let Some(field) = self.fields.get_mut(self.selected) {
+                field.error = None;
+            }
+            self.mark_unsaved();
         }
         match key.code {
             KeyCode::Esc => self.visible = false,
             KeyCode::Left if key.modifiers == KeyModifiers::SHIFT => self.select_section(false),
             KeyCode::Right if key.modifiers == KeyModifiers::SHIFT => self.select_section(true),
-            KeyCode::Up | KeyCode::BackTab => self.selected = self.selected.saturating_sub(1),
-            KeyCode::Down | KeyCode::Tab => {
-                self.selected = (self.selected + 1).min(self.fields.len() - 1)
-            }
+            KeyCode::Up | KeyCode::BackTab => self.move_selection(false),
+            KeyCode::Down | KeyCode::Tab => self.move_selection(true),
             code => self.edit_field(code, control),
         }
     }
 
-    fn select_section(&mut self, forward: bool) {
-        let mut sections = Vec::new();
-        for field in &self.fields {
-            if !sections
-                .iter()
-                .any(|section: &String| section == &field.path[0])
-            {
-                sections.push(field.path[0].clone());
+    /// Shared indexed presentation order, cached per structural state.
+    /// Navigation and rendering read the same order; structural edits bump
+    /// `presentation_stamp` so the next lookup rebuilds exactly once.
+    pub(super) fn presentation_stops(&mut self) -> Vec<PresentationStop> {
+        if let Some((stamp, len, stops)) = &self.presentation_cache
+            && *stamp == self.presentation_stamp
+            && *len == self.fields.len()
+        {
+            return stops.clone();
+        }
+        let panel = self.panel_with_locations(None, None);
+        let mut stops = Vec::new();
+        for section in panel.sections {
+            if section.fields.is_empty() {
+                stops.push(PresentationStop::Card(section.key));
+                continue;
+            }
+            let section_stops: Vec<PresentationStop> = section
+                .grouped_fields()
+                .into_iter()
+                .map(|(_, _, _, index)| PresentationStop::Field(index))
+                .collect();
+            if section_stops.is_empty() {
+                stops.push(PresentationStop::Card(section.key));
+            } else {
+                stops.extend(section_stops);
             }
         }
+        self.presentation_cache = Some((self.presentation_stamp, self.fields.len(), stops.clone()));
+        stops
+    }
+
+    /// Pager keys: F2 cycles Diagnostics/Source/Actions detail pages;
+    /// while a page is open Up/Down and PgUp/PgDn scroll it, Tab cycles,
+    /// Esc closes without touching the draft or selection. PgDn/PgUp with
+    /// no page open opens Diagnostics. Returns true when consumed.
+    fn pager_key(&mut self, key: KeyEvent) -> bool {
+        if key.code == KeyCode::F(2) {
+            self.pager_detail = Some(match self.pager_detail {
+                None => DetailPage::Diagnostics,
+                Some(page) => page.next(),
+            });
+            self.pager_scroll.set(0);
+            return true;
+        }
+        if self.pager_detail.is_some() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.pager_detail = None;
+                    self.pager_scroll.set(0);
+                }
+                KeyCode::Up => self.scroll_pager(|line| line.saturating_sub(1)),
+                KeyCode::Down => self.scroll_pager(|line| line.saturating_add(1)),
+                KeyCode::PageUp => self.scroll_pager(|line| line.saturating_sub(4)),
+                KeyCode::PageDown => self.scroll_pager(|line| line.saturating_add(4)),
+                KeyCode::Home => self.pager_scroll.set(0),
+                KeyCode::End => self.pager_scroll.set(usize::MAX),
+                KeyCode::Tab => {
+                    self.pager_detail = Some(self.pager_detail.unwrap().next());
+                    self.pager_scroll.set(0);
+                }
+                _ => {}
+            }
+            return true;
+        }
+        if matches!(key.code, KeyCode::PageDown | KeyCode::PageUp) {
+            self.pager_detail = Some(DetailPage::Diagnostics);
+            self.pager_scroll.set(0);
+            return true;
+        }
+        false
+    }
+
+    fn scroll_pager(&mut self, step: impl FnOnce(usize) -> usize) {
+        let line = self.pager_scroll.get_mut();
+        *line = step(*line);
+    }
+
+    fn apply_stop(&mut self, stop: &PresentationStop) {
+        match stop {
+            PresentationStop::Field(index) => {
+                self.selected = *index;
+                self.selected_section = None;
+            }
+            PresentationStop::Card(section) => self.focus_empty_card(section.clone()),
+        }
+    }
+
+    fn stop_section(&self, stop: &PresentationStop) -> String {
+        match stop {
+            PresentationStop::Field(index) => self
+                .fields
+                .get(*index)
+                .and_then(|field| field.path.first())
+                .cloned()
+                .unwrap_or_default(),
+            PresentationStop::Card(section) => section.clone(),
+        }
+    }
+
+    fn move_selection(&mut self, forward: bool) {
+        self.pager_detail = None;
+        self.pager_scroll.set(0);
+        let order = self.presentation_stops();
+        if order.is_empty() {
+            return;
+        }
+        let current = order
+            .iter()
+            .position(|stop| match stop {
+                PresentationStop::Field(index) => {
+                    self.selected_section.is_none() && *index == self.selected
+                }
+                PresentationStop::Card(section) => {
+                    self.selected_section.as_deref() == Some(section.as_str())
+                }
+            })
+            .unwrap_or(0);
+        let next = if forward {
+            (current + 1).min(order.len() - 1)
+        } else {
+            current.saturating_sub(1)
+        };
+        let stop = order[next].clone();
+        self.apply_stop(&stop);
+    }
+
+    fn select_section(&mut self, forward: bool) {
+        self.pager_detail = None;
+        self.pager_scroll.set(0);
+        let panel = self.panel_with_locations(None, None);
+        let sections = panel
+            .sections
+            .iter()
+            .map(|section| section.key.clone())
+            .collect::<Vec<_>>();
         if sections.len() < 2 {
             return;
         }
-        let current = self.fields[self.selected].path[0].clone();
+        let current = self.active_card();
         let position = sections
             .iter()
             .position(|section| *section == current)
@@ -280,24 +588,34 @@ impl ConfigEditor {
             (position + sections.len() - 1) % sections.len()
         };
         let target = &sections[next];
-        if let Some(index) = self
-            .fields
+        let stops = self.presentation_stops();
+        if let Some(stop) = stops
             .iter()
-            .position(|field| field.path[0] == *target)
+            .find(|stop| self.stop_section(stop) == *target)
+            .cloned()
         {
-            self.selected = index;
+            self.apply_stop(&stop);
         }
     }
 
     fn edit_field(&mut self, code: KeyCode, control: bool) {
-        let field = &mut self.fields[self.selected];
-        if code == KeyCode::Enter && !field.choices.is_empty() {
-            let next = field
-                .choices
-                .iter()
-                .position(|v| *v == field.input.text)
-                .map_or(0, |i| (i + 1) % field.choices.len());
-            field.input = InputBuffer::with_text(&field.choices[next]);
+        let Some(field) = self.fields.get(self.selected) else {
+            return;
+        };
+        let choices = self.choices_for(field);
+        let field = self.fields.get_mut(self.selected).expect("selected field");
+        if code == KeyCode::Enter && !choices.is_empty() {
+            let current = choices.iter().position(|value| *value == field.input.text);
+            // A nonempty custom value is draft text, not a choice to silently
+            // replace. Keep it so validation can explain the problem; an empty
+            // field may still choose its first option, and valid choices cycle.
+            if !field.input.text.is_empty() && current.is_none() {
+                return;
+            }
+            let next = current.map_or(0, |index| (index + 1) % choices.len());
+            field.input = InputBuffer::with_text(&choices[next]);
+            field.error = None;
+            self.mark_unsaved();
             return;
         }
         match code {

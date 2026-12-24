@@ -3,6 +3,10 @@ use super::*;
 impl ConfigEditor {
     pub fn source(&mut self) -> Option<String> {
         if self.conflict {
+            // The state boundary combines newer reload errors into `status`
+            // and then calls `source`; preserve that raw status while adding
+            // the explicit reload guidance.
+            self.status = conflict_status(self);
             return None;
         }
         let value = self.parse_draft()?;
@@ -11,7 +15,12 @@ impl ConfigEditor {
         }
         match self.emit_draft() {
             Ok(source) => Some(source),
-            Err(error) => {
+            Err((path, error)) => {
+                if let Some(index) = self.fields.iter().position(|field| field.path == path) {
+                    self.fields[index].error = Some(error.clone());
+                    self.selected = index;
+                    self.selected_section = None;
+                }
                 self.status = error;
                 None
             }
@@ -19,11 +28,11 @@ impl ConfigEditor {
     }
 
     /// Patch the loaded document so unrelated TOML comments and formatting survive.
-    fn emit_draft(&self) -> Result<String, String> {
+    fn emit_draft(&self) -> Result<String, (Vec<String>, String)> {
         let mut doc = self
             .base_source
             .parse::<toml_edit::DocumentMut>()
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| (vec![], error.to_string()))?;
         self.remove_missing_entries(&mut doc);
         for field in &self.fields {
             self.patch_field(&mut doc, field)?;
@@ -54,13 +63,18 @@ impl ConfigEditor {
         }
     }
 
-    fn patch_field(&self, doc: &mut toml_edit::DocumentMut, field: &Field) -> Result<(), String> {
+    fn patch_field(
+        &self,
+        doc: &mut toml_edit::DocumentMut,
+        field: &Field,
+    ) -> Result<(), (Vec<String>, String)> {
         if self.baseline.get(&field.path) == Some(&field.input.text) {
             return Ok(());
         }
-        let value = field.value()?;
+        let value = field.value().map_err(|error| (field.path.clone(), error))?;
         let cursor = locate_field(doc.as_item_mut(), &field.path);
-        write_field(cursor, field.path.last().unwrap(), value)?;
+        write_field(cursor, field.path.last().unwrap(), value)
+            .map_err(|error| (field.path.clone(), error))?;
         Ok(())
     }
 }
@@ -69,7 +83,7 @@ fn locate_field<'a>(
     mut cursor: &'a mut toml_edit::Item,
     path: &[String],
 ) -> &'a mut toml_edit::Item {
-    for component in &path[..path.len() - 1] {
+    for component in &path[..path.len().saturating_sub(1)] {
         if cursor.get(component).is_none() {
             cursor[component] = toml_edit::Item::Table(toml_edit::Table::new());
         }

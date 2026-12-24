@@ -46,22 +46,33 @@ impl App {
         }
     }
 
-    /// A discovery reply for the active editor; stale generations and
-    /// switched providers are dropped inside the editor itself.
+    /// A discovery reply routed by project identity: the active editor, or
+    /// the background draft stored for a project switched away from, so a
+    /// fetch started before a project switch still lands in its own editor.
+    /// Stale generations and provider/binary/command/args drift are dropped
+    /// inside the editor itself.
     pub(in crate::lean::tui) fn apply_model_candidates(&mut self, update: Update) {
         let Update::ModelCandidates {
+            project,
+            editor_path,
             profile_path,
-            provider,
+            target,
             generation,
             result,
         } = update
         else {
             unreachable!("update routed to wrong handler");
         };
-        let Some(editor) = self.config_editor.as_mut() else {
+        let active = project == self.client.state_dir().to_string_lossy();
+        let editor = if active {
+            self.config_editor.as_mut()
+        } else {
+            self.config_drafts.get_mut(&project)
+        };
+        let Some(editor) = editor else {
             return;
         };
-        editor.deliver_model_candidates(profile_path, provider, generation, result);
+        editor.deliver_model_candidates(profile_path, target, &editor_path, generation, result);
     }
 
     fn apply_config_save(
@@ -75,10 +86,58 @@ impl App {
         } else {
             self.config_drafts.get_mut(project)
         };
+        let had_editor = editor.is_some();
         if let Some(editor) = editor {
+            let preserve = editor.preserve_on_reply;
+            let external_conflict = reply
+                .as_ref()
+                .err()
+                .is_some_and(|error| is_external_config_error(error));
             editor.pending = false;
-            editor.status = save_config(editor, reply);
+            let submitted = editor.pending_source.take();
+            let status = save_config(editor, submitted, reply.clone());
+            if preserve {
+                // The request is finished even when Escape hid the panel. Do
+                // not let a later ordinary refresh mistake this for a new
+                // reload request; the fields themselves were never replaced.
+                editor.preserve_on_reply = false;
+                editor.reload_requested = false;
+            }
+            if external_conflict {
+                // A preflight/revision conflict is a latched save guard, not
+                // merely a transient status. Keep the raw reason in the
+                // latched status so later edits cannot erase recovery instructions.
+                latch_conflict(editor, status.clone());
+            } else {
+                editor.status = status.clone();
+            }
+            if status != "Saved and applied live."
+                && !status.starts_with("Applied live with warnings:")
+            {
+                // A failure belongs to the owning draft. Only the active
+                // project surfaces it globally, bare; a background failure
+                // stays on its own editor (or, with no editor, is labelled
+                // with its owner) so it never reads as the active project's.
+                if active {
+                    self.notice = Some(status);
+                }
+                // Inactive failures stay on the owning draft; the active
+                // project's notice is left untouched.
+            }
+        } else if !active
+            && !had_editor
+            && let Err(error) = reply
+        {
+            self.notice = Some(format!("{}: {error}", self.config_owner_label(project)));
         }
+    }
+
+    fn config_owner_label(&self, project: &str) -> String {
+        self.projects
+            .iter()
+            .find(|owner| owner.client.state_dir() == std::path::Path::new(project))
+            .map(|owner| owner.name.clone())
+            .unwrap_or_else(|| project.to_owned())
     }
 
     fn refresh_config(
@@ -101,17 +160,26 @@ impl App {
     ) {
         if active {
             if let Some(editor) = &mut self.config_editor {
-                editor.refresh(fresh);
+                // A replaced editor discarded its discovery state (and
+                // cache); its live runs must not deliver into the fresh
+                // draft or outlive the reload.
+                if editor.refresh(fresh) {
+                    self.cancel_discovery_for_project(project);
+                }
             } else {
                 self.config_editor = Some(fresh);
+                self.cancel_discovery_for_project(project);
             }
             return;
         }
         fresh.visible = false;
         if let Some(editor) = self.config_drafts.get_mut(project) {
-            editor.refresh(fresh);
+            if editor.refresh(fresh) {
+                self.cancel_discovery_for_project(project);
+            }
         } else {
             self.config_drafts.insert(project.to_owned(), fresh);
+            self.cancel_discovery_for_project(project);
         }
     }
 
@@ -121,12 +189,20 @@ impl App {
         } else {
             self.config_drafts.get_mut(project)
         };
+        let had_editor = editor.is_some();
         if let Some(editor) = editor {
             editor.pending = false;
             editor.reload_requested = false;
-            editor.status = error.clone();
+            editor.preserve_on_reply = false;
+            record_config_request_error(editor, error.clone());
         }
-        self.notice = Some(error);
+        if active {
+            self.notice = Some(error);
+        } else if !had_editor {
+            self.notice = Some(format!("{}: {error}", self.config_owner_label(project)));
+        }
+        // An inactive failure with an owning draft stays on that draft;
+        // the active project's notice is left untouched.
     }
 
     pub(super) fn apply_conversation(&mut self, update: Update) {
@@ -244,11 +320,47 @@ impl App {
     }
 }
 
+const CONFLICT_PREFIX: &str = "Conflict: ";
+
+fn latch_conflict(editor: &mut config::ConfigEditor, error: String) {
+    editor.conflict = true;
+    // Retain the raw reason in the bounded history and recompose `status`
+    // from it, so repeated distinct conflict/reload errors cannot grow the
+    // status string without bound. The latched conflict flag (not the
+    // string) is what preserves recovery guidance after later edits.
+    editor.push_diagnostic_history(&error);
+    let history = editor.diagnostic_history_text();
+    editor.status = if history.is_empty() {
+        format!("{CONFLICT_PREFIX}{error}")
+    } else {
+        format!("{CONFLICT_PREFIX}{history}")
+    };
+    // `source` takes its conflict branch and composes the same recovery
+    // surface used by the renderer without changing any draft field.
+    let _ = editor.source();
+}
+
+fn record_config_request_error(editor: &mut config::ConfigEditor, error: String) {
+    if editor.conflict {
+        latch_conflict(editor, error);
+    } else {
+        editor.status = error;
+    }
+}
+
+fn is_external_config_error(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    error.contains("configuration changed externally")
+        || error.contains("configuration changed: reload before saving")
+        || error.contains("expected revision")
+}
+
 fn save_config(
     editor: &mut config::ConfigEditor,
+    submitted: Option<String>,
     reply: std::result::Result<Value, String>,
 ) -> String {
-    match reply.and_then(|value| apply_saved_config(editor, value.clone())) {
+    match reply.and_then(|value| apply_saved_config(editor, submitted, value.clone())) {
         Ok(value)
             if value["warnings"]
                 .as_array()
@@ -263,12 +375,33 @@ fn save_config(
 
 fn apply_saved_config(
     editor: &mut config::ConfigEditor,
+    submitted: Option<String>,
     value: Value,
 ) -> std::result::Result<Value, String> {
-    let saved = config::ConfigEditor::from_reply(value.clone())?;
+    // Parse the reply before looking at the current draft so a malformed
+    // daemon payload always retains its own precise diagnostic. The shared
+    // validator applies SetConfig's required envelope and consistency rules.
+    let saved = config::ConfigEditor::from_save_reply(value.clone())?;
     if saved.path != editor.path {
         return Err("Configuration reply refers to a different file".into());
     }
-    editor.applied(&saved.base_source);
+    // Verify the echo against the exact TOML stored when the save was
+    // issued; re-emitting would re-run draft validation and mutate field
+    // diagnostics. Direct update delivery in tests and embedders has no
+    // stored payload, so fall back to emitting the current draft there.
+    let requested = match submitted {
+        Some(toml) => toml,
+        None => editor.source().ok_or_else(|| {
+            "Invalid configuration reply: cannot verify SetConfig TOML without the requested draft"
+                .to_owned()
+        })?,
+    };
+    if saved.base_source != requested {
+        return Err(
+            "Invalid configuration reply: SetConfig TOML mismatch; reply differs from the requested draft"
+                .into(),
+        );
+    }
+    editor.applied(&requested);
     Ok(value)
 }
