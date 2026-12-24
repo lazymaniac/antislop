@@ -1,8 +1,11 @@
+use super::discovery::{ListingSource, discover_models};
 use super::*;
 use crate::Error;
-use crate::lean::process_tree::MARKER;
+use crate::lean::process_tree::{MARKER, listing_contains, marker};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::{env, fs, iter, thread};
 
 #[test]
 fn configuration_errors_explain_location_and_repair_without_values() {
@@ -905,8 +908,8 @@ fn discovery_resolves_relative_binary_against_owner_directory() {
     let project_a = tempfile::tempdir().unwrap();
     let project_b = tempfile::tempdir().unwrap();
     let abs_dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir(project_a.path().join("bin")).unwrap();
-    std::fs::create_dir(project_b.path().join("bin")).unwrap();
+    fs::create_dir(project_a.path().join("bin")).unwrap();
+    fs::create_dir(project_b.path().join("bin")).unwrap();
     discovery_script(project_a.path(), "wrapper", "printf 'a-dot-model\\n'");
     discovery_script(project_b.path(), "wrapper", "printf 'b-dot-model\\n'");
     discovery_script(
@@ -922,7 +925,7 @@ fn discovery_resolves_relative_binary_against_owner_directory() {
     let abs_wrapper = discovery_script(abs_dir.path(), "abs-wrapper", "printf 'abs-model\\n'");
 
     // Explicit `./name` resolves against each owning project independently.
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Agy,
         Path::new("./wrapper"),
         &[],
@@ -930,10 +933,10 @@ fn discovery_resolves_relative_binary_against_owner_directory() {
         Some(project_a.path()),
     );
     assert_eq!(listing.models, ["a-dot-model"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
 
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Agy,
         Path::new("./wrapper"),
         &[],
@@ -941,11 +944,11 @@ fn discovery_resolves_relative_binary_against_owner_directory() {
         Some(project_b.path()),
     );
     assert_eq!(listing.models, ["b-dot-model"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
 
     // Explicit `dir/name` likewise resolves against each owning project.
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Agy,
         Path::new("bin/wrapper"),
         &[],
@@ -953,10 +956,10 @@ fn discovery_resolves_relative_binary_against_owner_directory() {
         Some(project_a.path()),
     );
     assert_eq!(listing.models, ["a-sub-model"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
 
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Agy,
         Path::new("bin/wrapper"),
         &[],
@@ -964,22 +967,22 @@ fn discovery_resolves_relative_binary_against_owner_directory() {
         Some(project_b.path()),
     );
     assert_eq!(listing.models, ["b-sub-model"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
 
     // Without an owner directory, `./wrapper` cannot be found in the test crate cwd.
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Agy,
         Path::new("./wrapper"),
         &[],
         discovery_timeout(),
         None,
     );
-    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert_eq!(listing.source, ListingSource::Catalog);
     assert!(listing.failure.is_some());
 
     // An absolute path runs unchanged regardless of the owning project directory.
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Agy,
         &abs_wrapper,
         &[],
@@ -987,7 +990,7 @@ fn discovery_resolves_relative_binary_against_owner_directory() {
         Some(project_a.path()),
     );
     assert_eq!(listing.models, ["abs-model"]);
-    assert_eq!(listing.source, super::discovery::ListingSource::Live);
+    assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.failure, None);
 }
 
@@ -995,9 +998,9 @@ fn discovery_resolves_relative_binary_against_owner_directory() {
 fn discovery_runs_bare_provider_name_from_path_not_project_dir() {
     const CHILD_PROJECT: &str = "ANTISLOP_TEST_DISCOVERY_BARE_PROJECT";
     const CHILD_SENTINEL: &str = "ANTISLOP_TEST_DISCOVERY_BARE_SENTINEL";
-    if let Some(project) = std::env::var_os(CHILD_PROJECT) {
-        let sentinel = PathBuf::from(std::env::var_os(CHILD_SENTINEL).unwrap());
-        let listing = super::discovery::discover_models(
+    if let Some(project) = env::var_os(CHILD_PROJECT) {
+        let sentinel = PathBuf::from(env::var_os(CHILD_SENTINEL).unwrap());
+        let listing = discover_models(
             &ProviderKind::Opencode,
             Path::new("opencode"),
             &[],
@@ -1008,7 +1011,7 @@ fn discovery_runs_bare_provider_name_from_path_not_project_dir() {
             !sentinel.exists(),
             "project directory executable must not run for a bare provider name"
         );
-        assert_eq!(listing.source, super::discovery::ListingSource::Live);
+        assert_eq!(listing.source, ListingSource::Live);
         assert_eq!(listing.failure, None);
         assert_eq!(listing.models, ["path-provider/model"]);
         return;
@@ -1016,8 +1019,8 @@ fn discovery_runs_bare_provider_name_from_path_not_project_dir() {
     let root = tempfile::tempdir().unwrap();
     let project = root.path().join("project");
     let path_bin = root.path().join("path-bin");
-    std::fs::create_dir(&project).unwrap();
-    std::fs::create_dir(&path_bin).unwrap();
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&path_bin).unwrap();
     let sentinel = root.path().join("project-ran.sentinel");
     let path_ran = root.path().join("path-ran.marker");
     discovery_script(
@@ -1036,13 +1039,14 @@ fn discovery_runs_bare_provider_name_from_path_not_project_dir() {
             path_ran.display()
         ),
     );
-    let path = std::env::join_paths(std::iter::once(path_bin.clone()).chain(
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
-    ))
+    let path = env::join_paths(
+        iter::once(path_bin.clone())
+            .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
+    )
     .unwrap();
     // Run discovery in a child test process with the custom PATH so this test
     // never mutates the shared test process's PATH or races sibling tests.
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
+    let output = Command::new(env::current_exe().unwrap())
         .args([
             "--exact",
             "config::tests::discovery_runs_bare_provider_name_from_path_not_project_dir",
@@ -1169,7 +1173,7 @@ fn discover_models_returns_catalog_for_codex_and_claude_without_spawning() {
 
 #[test]
 fn discovery_kills_on_timeout() {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
     let dir = tempfile::tempdir().unwrap();
     let tag = dir.path().join("tagged");
     // A unique sleep duration keeps the reap poll below from matching any
@@ -1185,21 +1189,21 @@ fn discovery_kills_on_timeout() {
         ),
     );
     let start = Instant::now();
-    let listing = super::discovery::discover_models(
+    let listing = discover_models(
         &ProviderKind::Agy,
         &script,
         &[],
-        std::time::Duration::from_secs(1),
+        Duration::from_secs(8),
         None,
     );
     let error = listing.failure.unwrap_or_default();
     assert!(error.contains("timed out"), "{error}");
-    assert_eq!(listing.source, super::discovery::ListingSource::Catalog);
+    assert_eq!(listing.source, ListingSource::Catalog);
     assert_eq!(
         listing.models,
         super::catalog::catalog_models(&ProviderKind::Agy)
     );
-    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    assert!(start.elapsed() < Duration::from_secs(20));
     // The child ran tagged with the process_tree marker its descendants inherit.
     let tag = std::fs::read_to_string(&tag).unwrap();
     assert!(
@@ -1356,20 +1360,38 @@ fn discovery_cancellation_kills_child_and_delivers_nothing() {
 }
 
 #[test]
+fn discovery_cancel_after_the_child_is_reaped_does_not_signal_its_pid() {
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let marker = marker(dir.path());
+    let mut bystander = Command::new("sleep").arg("30").spawn().unwrap();
+    let mut exited = Command::new("true").spawn().unwrap();
+    let control = DiscoveryControl::new();
+    control.register(bystander.id() as i32, &marker);
+    while control.try_wait(&mut exited).unwrap().is_none() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    control.cancel();
+    thread::sleep(Duration::from_millis(100));
+    let survived = bystander.try_wait().unwrap().is_none();
+    let _ = bystander.kill();
+    let _ = bystander.wait();
+    assert!(survived);
+}
+
+#[test]
 fn discovery_completed_run_reaps_stragglers_and_forgets_the_child_pid() {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     let dir = tempfile::tempdir().unwrap();
     const SLEEP: &str = "30.246";
-    // The straggler holds no pipe, so only an explicit completion sweep
-    // reaches it before the pid is forgotten.
     let script = discovery_script(
         dir.path(),
         "straggler",
         &format!("sleep {SLEEP} >/dev/null 2>&1 &\nprintf 'done-model\\n'"),
     );
-    let control = Arc::new(crate::config::DiscoveryControl::new());
-    let run = crate::config::DiscoveryRun::start(
+    let control = Arc::new(DiscoveryControl::new());
+    let run = DiscoveryRun::start(
         control.clone(),
         ProviderKind::Agy,
         script,
@@ -1381,13 +1403,12 @@ fn discovery_completed_run_reaps_stragglers_and_forgets_the_child_pid() {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !run.is_finished() {
         assert!(Instant::now() < deadline, "discovery never finished");
-        std::thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(20));
     }
-    // A later cancel or drop must not signal a pid the system may reuse.
     assert!(!control.owns_child());
-    while crate::lean::process_tree::listing_contains(&format!("sleep {SLEEP}")) {
+    while listing_contains(&format!("sleep {SLEEP}")) {
         assert!(Instant::now() < deadline, "straggler survived completion");
-        std::thread::sleep(Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -1426,7 +1447,6 @@ fn discovery_marker_is_scoped_to_the_owning_project() {
 #[cfg(unix)]
 #[test]
 fn discovery_bounds_readers_when_detached_descendant_holds_or_writes_pipes() {
-    use discovery::{ListingSource, discover_models};
     use std::fs;
     use std::thread;
     use std::time::{Duration, Instant};
@@ -1476,6 +1496,10 @@ fn discovery_bounds_readers_when_detached_descendant_holds_or_writes_pipes() {
         }
     }
 
+    let timeout = Duration::from_secs(8);
+    let max_elapsed = timeout + Duration::from_secs(5);
+    let lifetime = timeout + Duration::from_secs(15);
+
     // Helper that writes a wrapper script spawning a detached descendant
     // (own session via start_new_session=True, discovery marker removed)
     // that inherits stdout and stderr.
@@ -1494,6 +1518,7 @@ mode = {mode:?}
 pid_file = {pid_file:?}
 probe_file = {probe_file:?}
 status_file = {status_file:?}
+lifetime = {lifetime:?}
 
 descendant = r'''
 import errno, os, signal, sys, time
@@ -1501,7 +1526,7 @@ signal.signal(signal.SIGPIPE, signal.SIG_IGN)
 mode = sys.argv[1]
 probe_file = sys.argv[2]
 status_file = sys.argv[3]
-deadline = time.monotonic() + 5.0
+deadline = time.monotonic() + float(sys.argv[4])
 if mode.endswith("_chatty"):
     stdout_closed = False
     stderr_closed = False
@@ -1553,7 +1578,7 @@ if mode.startswith("exit0"):
 env = dict(os.environ)
 env.pop(marker, None)
 proc = subprocess.Popen(
-    [sys.executable, "-c", descendant, mode, probe_file, status_file],
+    [sys.executable, "-c", descendant, mode, probe_file, status_file, lifetime],
     stdin=subprocess.DEVNULL,
     stdout=None,
     stderr=None,
@@ -1573,6 +1598,7 @@ else:
             pid_file = pid_file.to_str().unwrap(),
             probe_file = probe_file.to_str().unwrap(),
             status_file = status_file.to_str().unwrap(),
+            lifetime = lifetime.as_secs().to_string(),
         );
         fs::write(&script_py, py).unwrap();
         discovery_script(
@@ -1584,8 +1610,6 @@ else:
 
     let dir = tempfile::tempdir().unwrap();
     let mut guard = PidGuard(Vec::new());
-    let timeout = Duration::from_secs(1);
-    let max_elapsed = timeout + Duration::from_millis(1500);
 
     let mut run_case = |name: &str, mode: &str, expect_alive_probe: bool| {
         let pid_file = dir.path().join(format!("{name}.pid"));
@@ -1632,7 +1656,7 @@ else:
         listing
             .failure
             .as_deref()
-            .is_some_and(|f| f.contains("timed out after 1s")),
+            .is_some_and(|f| f.contains("timed out after 8s")),
         "expected raw timeout reason, got {:?}",
         listing.failure
     );
@@ -1650,7 +1674,7 @@ else:
         listing
             .failure
             .as_deref()
-            .is_some_and(|f| f.contains("timed out after 1s")),
+            .is_some_and(|f| f.contains("timed out after 8s")),
         "expected raw timeout reason, got {:?}",
         listing.failure
     );

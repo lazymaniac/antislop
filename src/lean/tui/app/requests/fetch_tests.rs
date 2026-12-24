@@ -1,11 +1,14 @@
 use super::*;
 use crate::config::ProviderKind;
+use crate::lean::tui::UpdateReceiver;
 use crate::lean::tui::config::DiscoveryTarget;
 use crossterm::event::KeyEvent;
 use serde_json::json;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::mpsc;
+use std::time::Instant;
+use std::{fs, thread};
 
 #[test]
 fn reopening_details_restores_independent_workbench_tab_state() {
@@ -1012,12 +1015,10 @@ fn write_args_gated_wrapper(project: &std::path::Path) {
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// The next discovery reply. Pollers started by a project switch share the
-/// channel, so the first queued update need not be the listing.
-fn recv_candidates(receiver: &crate::lean::tui::update_queue::UpdateReceiver) -> Update {
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+fn recv_candidates(receiver: &UpdateReceiver) -> Update {
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let left = deadline.saturating_duration_since(Instant::now());
         let update = receiver.recv_timeout(left).expect("discovery reply");
         if matches!(update, Update::ModelCandidates { .. }) {
             return update;
@@ -1026,16 +1027,16 @@ fn recv_candidates(receiver: &crate::lean::tui::update_queue::UpdateReceiver) ->
 }
 
 fn wait_for_pid_file(path: &std::path::Path, label: &str) -> i32 {
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        if let Ok(text) = std::fs::read_to_string(path)
+        if let Ok(text) = fs::read_to_string(path)
             && let Ok(pid) = text.trim().parse::<i32>()
             && pid > 0
         {
             return pid;
         }
         assert!(
-            std::time::Instant::now() < deadline,
+            Instant::now() < deadline,
             "{label} pid file never appeared with a positive pid"
         );
         std::thread::sleep(Duration::from_millis(20));
@@ -1213,13 +1214,12 @@ fn discovery_args_drift_retires_without_navigation_launch_and_ctrl_o_replaces() 
     wait_until_dead(first_desc, "superseded descendant");
     assert_eq!(counter_count(project.path()), 1);
 
-    // The wrapper counts before it records its pid: wait for the new one.
     select_model_via_app(&mut app);
     app.config_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     wait_for_counter(project.path(), 2);
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(20);
     let second_child = loop {
-        let pid = std::fs::read_to_string(project.path().join("child.pid"))
+        let pid = fs::read_to_string(project.path().join("child.pid"))
             .unwrap()
             .trim()
             .parse::<i32>();
@@ -1227,11 +1227,8 @@ fn discovery_args_drift_retires_without_navigation_launch_and_ctrl_o_replaces() 
             Ok(pid) if pid != first_child => break pid,
             _ => {}
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "second child pid never appeared"
-        );
-        std::thread::sleep(Duration::from_millis(20));
+        assert!(Instant::now() < deadline, "second child pid never appeared");
+        thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(
         app.discovery_runs.len(),

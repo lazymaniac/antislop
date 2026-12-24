@@ -1,6 +1,8 @@
 use super::model::kind_names;
 
 use super::*;
+use crate::config::ListingSource;
+use std::fs;
 #[test]
 fn kind_names_rejects_an_empty_variant_without_panicking() {
     #[derive(serde::Deserialize)]
@@ -1138,7 +1140,7 @@ fn provider_cycle_away_and_back_with_failed_fetch_preserves_model_text() {
     editor.key(ctrl_o());
     assert!(editor.take_discovery_fetch().is_none());
     let discovery = editor.discovery.as_ref().unwrap();
-    assert_eq!(discovery.source, crate::config::ListingSource::Catalog);
+    assert_eq!(discovery.source, ListingSource::Catalog);
     assert_eq!(
         discovery.candidates,
         crate::config::catalog_models(&crate::config::ProviderKind::Agy)
@@ -2270,8 +2272,8 @@ fn navigation_does_not_launch_an_unsaved_discovery_target() {
     ];
     for (field, text, log, earlier) in cases {
         for key in [KeyCode::Up, KeyCode::Down, KeyCode::Tab, KeyCode::Esc] {
-            let _ = std::fs::remove_file(&log_a);
-            let _ = std::fs::remove_file(&log_b);
+            let _ = fs::remove_file(&log_a);
+            let _ = fs::remove_file(&log_b);
             let mut editor = ConfigEditor::new(&source, "picker.toml".into()).unwrap();
             editor.selected = model_index(&editor);
             editor.key(ctrl_o());

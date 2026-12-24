@@ -18,7 +18,7 @@ use super::ProviderKind;
 use super::catalog::catalog_models;
 use crate::lean::process_tree;
 use std::collections::HashSet;
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -79,7 +79,14 @@ const MAX_STDERR_BYTES: usize = 16 * 1024;
 #[derive(Debug, Default)]
 pub(crate) struct DiscoveryControl {
     cancelled: AtomicBool,
-    child: Mutex<Option<(i32, String)>>,
+    child: Mutex<Option<OwnedChild>>,
+}
+
+#[derive(Debug)]
+struct OwnedChild {
+    pid: i32,
+    marker: String,
+    reaped: bool,
 }
 
 impl DiscoveryControl {
@@ -96,16 +103,40 @@ impl DiscoveryControl {
         self.cancelled.load(Ordering::SeqCst)
     }
 
-    fn register(&self, pid: i32, marker: &str) {
-        *self.child.lock().unwrap_or_else(|e| e.into_inner()) = Some((pid, marker.to_owned()));
+    pub(super) fn register(&self, pid: i32, marker: &str) {
+        *self.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(OwnedChild {
+            pid,
+            marker: marker.to_owned(),
+            reaped: false,
+        });
     }
 
-    /// End ownership once the child is reaped: sweep any straggler now and
-    /// forget the pid, so a later cancel or drop cannot signal an unrelated
-    /// process that the system gave the same number.
+    pub(super) fn try_wait(&self, child: &mut Child) -> io::Result<Option<ExitStatus>> {
+        let mut owned = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let status = child.try_wait()?;
+        if status.is_some()
+            && let Some(owned) = owned.as_mut()
+        {
+            owned.reaped = true;
+        }
+        Ok(status)
+    }
+
+    fn retire(&self) {
+        if let Some(owned) = self
+            .child
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            owned.reaped = true;
+        }
+    }
+
     fn release(&self) {
-        self.kill_owned();
-        *self.child.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Some(owned) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            process_tree::kill_reaped(owned.pid, &owned.marker);
+        }
     }
 
     #[cfg(test)]
@@ -117,8 +148,17 @@ impl DiscoveryControl {
     }
 
     fn kill_owned(&self) {
-        if let Some((pid, marker)) = self.child.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            process_tree::kill_tree(pid, &marker);
+        if let Some(owned) = self
+            .child
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            if owned.reaped {
+                process_tree::kill_reaped(owned.pid, &owned.marker);
+            } else {
+                process_tree::kill_tree(owned.pid, &owned.marker);
+            }
         }
     }
 }
@@ -316,6 +356,7 @@ fn discover_models_with_control(
     // instead of leaving it to run to the deadline.
     if control.is_cancelled() {
         process_tree::kill_tree(pid, &marker);
+        control.retire();
         let _ = child.kill();
         let _ = child.wait();
         control.release();
@@ -325,6 +366,7 @@ fn discover_models_with_control(
     // deadlock once a stream fills the OS pipe buffer.
     let (Some(stdout_pipe), Some(stderr_pipe)) = (child.stdout.take(), child.stderr.take()) else {
         process_tree::kill_tree(pid, &marker);
+        control.retire();
         let _ = child.kill();
         let _ = child.wait();
         control.release();
@@ -402,17 +444,19 @@ fn wait_with_timeout(
 ) -> std::result::Result<Wait, String> {
     let deadline = Instant::now() + timeout;
     loop {
-        match child.try_wait() {
+        match control.try_wait(child) {
             Ok(Some(status)) => return Ok(Wait::Exited(status)),
             Ok(None) => {}
             Err(error) => {
                 process_tree::kill_tree(pid, marker);
+                control.retire();
                 let _ = child.wait();
                 return Err(error.to_string());
             }
         }
         if control.is_cancelled() {
             process_tree::kill_tree(pid, marker);
+            control.retire();
             let _ = child.kill();
             let _ = child.wait();
             return Ok(Wait::Cancelled);
@@ -422,10 +466,11 @@ fn wait_with_timeout(
             // process group plus the marker reach descendants the parent
             // links have lost, and `child.kill` reaps the root.
             process_tree::kill_tree(pid, marker);
+            control.retire();
             let _ = child.kill();
             let _ = child.wait();
             // Second sweep: a grandchild may have re-parented mid-kill.
-            process_tree::kill_tree(pid, marker);
+            process_tree::kill_reaped(pid, marker);
             return Ok(Wait::TimedOut);
         }
         std::thread::sleep(POLL);
@@ -456,10 +501,10 @@ fn reap_readers(
     if stdout.is_finished() && stderr.is_finished() {
         return;
     }
-    process_tree::kill_tree(pid, marker);
+    process_tree::kill_reaped(pid, marker);
     let _ = child.kill();
     let _ = child.wait();
-    process_tree::kill_tree(pid, marker);
+    process_tree::kill_reaped(pid, marker);
     wait_for_readers(stdout, stderr, READER_GRACE);
     if !(stdout.is_finished() && stderr.is_finished()) {
         stop_readers.store(true, Ordering::Release);
