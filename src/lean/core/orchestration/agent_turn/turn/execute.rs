@@ -445,9 +445,8 @@ fn drive(
         // A failed handoff stays pending; it is retried only on request.
         if state.handoff || !should_retry(&prepared.native, &result, cancel) {
             // The result is recorded, so the CLI would only keep generating
-            // a closing message. Workers and reviewers start each round on a
-            // fresh conversation, so end the process now; the provider
-            // session stays recorded for a same-round resume.
+            // a closing message. End the process now; the provider session
+            // stays recorded, and the role's next turn resumes it.
             if result.is_ok() && !crate::lean::ORCHESTRATION_ROLES.contains(&state.role.as_str()) {
                 core.native.retire_role(state.conversation, &state.role)?;
             }

@@ -13,9 +13,19 @@ impl Core {
         cwd: &Path,
         add_dirs: &[PathBuf],
     ) -> Result<Option<String>> {
-        let Some((turn, Some(session))) = self.scoped_turn(conversation, role, task, round)? else {
+        let recorded = match self.scoped_turn(conversation, role, task, round)? {
+            Some(recorded) => Some(recorded),
+            None => self.previous_round_turn(conversation, role, task, round)?,
+        };
+        let Some((turn, Some(session))) = recorded else {
             return Ok(None);
         };
+        if self
+            .store
+            .session_rejected(conversation, provider, &session)?
+        {
+            return Ok(None);
+        }
         self.session_for_context(
             conversation,
             provider,
@@ -68,6 +78,42 @@ impl Core {
              WHERE t.conversation_id=?1 AND t.role=?2
              AND s.task_id=?3 AND s.round=?4
              ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",
+                params![conversation, role, task, round],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// The role's last turn on this task when the round it belongs to ended
+    /// normally: a review sent the work back or a question was answered. The
+    /// next round then continues that conversation instead of learning the
+    /// task again. Changed inputs, a turn that failed or was stopped since, and
+    /// a retry or restart somebody asked for all begin a fresh one.
+    fn previous_round_turn(
+        &self,
+        conversation: &str,
+        role: &str,
+        task: &str,
+        round: u32,
+    ) -> Result<Option<(String, Option<String>)>> {
+        Ok(self
+            .store
+            .db()
+            .query_row(
+                "SELECT t.id,t.session_id FROM turns t
+             JOIN turn_scopes s ON s.turn_id=t.id
+             JOIN turn_inputs i ON i.turn_id=t.id
+             WHERE t.conversation_id=?1 AND t.role=?2 AND s.task_id=?3 AND s.round<?4
+             AND t.status='done' AND i.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=?3),0)
+             AND NOT EXISTS(SELECT 1 FROM turns n JOIN turn_scopes ns ON ns.turn_id=n.id
+                 WHERE ns.task_id=?3 AND n.rowid>t.rowid
+                 AND (n.role=t.role OR n.status IN ('failed','interrupted','cancelled')))
+             AND NOT EXISTS(SELECT 1 FROM events e
+                 WHERE e.conversation_id=?1 AND e.kind='task_recovery'
+                 AND json_extract(e.payload,'$.task')=?3
+                 AND e.seq>(SELECT max(o.seq) FROM events o
+                     WHERE o.turn_id=t.id AND o.kind='turn_started'))
+             ORDER BY t.rowid DESC LIMIT 1",
                 params![conversation, role, task, round],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )

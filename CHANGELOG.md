@@ -5,6 +5,10 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- When a review sends work back or a question is answered, the worker and the
+  reviewer continue their own previous session in the next round. A changed
+  profile or task input, a failed or stopped turn, and a retry or restart still
+  start a fresh one, as does a session its CLI refuses to resume.
 - `antislop stop` also stops a daemon that is still starting. Before, it said
   "daemon is not running" and the daemon stayed.
 - One list shows what needs you in every session of the open projects: decisions,

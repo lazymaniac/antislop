@@ -2389,7 +2389,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
 }
 
 #[test]
-fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
+fn pi_core_rounds_continue_and_startup_retry_binds_only_the_ready_session() {
     use crate::config::{RoleKind, WorkKind};
     use crate::lean::{SessionPolicy, TurnSetup};
     for wrapped in [false, true] {
@@ -2484,7 +2484,7 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
             }
             histories.push(previous.unwrap().unwrap());
         }
-        assert_ne!(histories[0], histories[1]);
+        assert_eq!(histories[0], histories[1], "the next round continues");
         for path in &histories {
             assert!(
                 std::fs::read_to_string(path)

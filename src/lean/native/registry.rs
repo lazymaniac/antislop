@@ -55,6 +55,14 @@ impl Registry {
             "the provider has not reported this session's identifier yet",
         )?;
         review_execution(core, &turn_id, role, round, &signature)?;
+        // Rounds may share one provider session. A second CLI on it would
+        // write the same history, so show the one that is running.
+        if let Some(live) = self.get(conversation, role)?
+            && live.identity() == spec.resume
+            && live.check_alive().is_ok()
+        {
+            return Ok(live);
+        }
         let scope = turn_scope(core, &turn_id)?
             .map(|(task, round)| {
                 format!(
@@ -206,7 +214,21 @@ impl Registry {
             sessions.retain(|other, session| other == &key || session.protected());
         }
         let (existing, generation) = {
-            let sessions = self.sessions.lock().map_err(invalid)?;
+            let mut sessions = self.sessions.lock().map_err(invalid)?;
+            // An earlier round opened for reading may hold the session this
+            // launch continues.
+            if spec.resume.is_some() {
+                let history = format!("{role}#r");
+                sessions.retain(|(owner, name), session| {
+                    let superseded = owner == conversation
+                        && name.starts_with(&history)
+                        && session.identity() == spec.resume;
+                    if superseded {
+                        session.stop.store(true, Ordering::SeqCst);
+                    }
+                    !superseded
+                });
+            }
             (
                 sessions.get(&key).cloned(),
                 self.generation.load(Ordering::SeqCst),
