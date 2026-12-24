@@ -99,7 +99,7 @@ impl Report {
 }
 
 /// What the worker should know about the checks before it starts.
-pub(in crate::lean) fn notice(commands: &[String]) -> String {
+pub(in crate::lean) fn announced_checks(commands: &[String]) -> String {
     if commands.is_empty() {
         return String::new();
     }

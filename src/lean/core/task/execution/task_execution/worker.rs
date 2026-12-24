@@ -482,7 +482,7 @@ fn run_worker_turn(
     continuation: Option<String>,
     upstream: &str,
 ) -> Result<Option<String>> {
-    let notice = notice(core, spec);
+    let notice = announced_checks(core, spec);
     core.turn(setup, cancel, |_, inputs| {
         let spec = inputs.task_contract(spec, crate::lean::agent_tools::turn_inputs::ReadFor::Work);
         let mut prompt =
@@ -496,11 +496,11 @@ fn run_worker_turn(
 }
 
 /// Only committed code results are verified.
-fn notice(core: &Core, spec: &TaskContract) -> String {
+fn announced_checks(core: &Core, spec: &TaskContract) -> String {
     if !spec.changes_code() {
         return String::new();
     }
-    verification::notice(&core.config_snapshot().verification.commands)
+    verification::announced_checks(&core.config_snapshot().verification.commands)
 }
 
 fn worker_setup<'a>(input: &WorkerRound<'a>) -> TurnSetup<'a> {
