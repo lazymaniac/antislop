@@ -290,8 +290,8 @@ impl Room<'_> {
             Mood::Working => {
                 let doing = view.doing.get(key).map(|doing| doing_label(*doing));
                 let detail = self.detail(unit, key, health);
-                let reviews = key == PLAN_REVIEWER
-                    || crate::lean::task_role(key).is_some_and(|(_, reviewer)| reviewer);
+                let reviews =
+                    key == PLAN_REVIEWER || task_role(key).is_some_and(|(_, reviewer)| reviewer);
                 if reviews {
                     // Checking somebody's work is not doing it. The activity
                     // takes the place of the longer detail to stay whole.

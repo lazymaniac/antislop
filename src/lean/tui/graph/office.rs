@@ -6,11 +6,11 @@
 //! speak, shine or cover anything.
 
 use super::*;
-use crate::lean::native::Doing;
 use crate::lean::tasks::status;
 use crate::lean::tui::theme::rendering_variable;
 use crate::lean::tui::view::{TaskRow, status_label};
 use crate::lean::tui::work_units::WorkUnit;
+use crate::lean::{native::Doing, task_role};
 
 mod colors;
 mod desk;
@@ -87,7 +87,7 @@ fn seed(key: &str) -> u64 {
 
 /// The office position of a stage: its role, and for a task the work's kind.
 fn job(view: &View, stage: &str) -> Job {
-    if let Some((id, reviewer)) = crate::lean::task_role(stage) {
+    if let Some((id, reviewer)) = task_role(stage) {
         if reviewer {
             return Job::QualityInspector;
         }
@@ -149,7 +149,7 @@ fn held(view: &View, unit: &WorkUnit) -> bool {
 
 /// The task row behind a worker's or reviewer's stage.
 fn task_of<'a>(view: &'a View, stage: &str) -> Option<&'a TaskRow> {
-    let (id, _) = crate::lean::task_role(stage)?;
+    let (id, _) = task_role(stage)?;
     view.tasks.iter().find(|task| task.id == id)
 }
 

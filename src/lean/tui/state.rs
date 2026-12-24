@@ -77,14 +77,16 @@ impl ResizeAnchors {
         to: (u16, u16),
     ) -> Option<(u16, u16)> {
         self.views.retain(|(viewport, _)| *viewport != from);
+        let destination_offset = self
+            .views
+            .iter()
+            .find(|(viewport, _)| *viewport == to)
+            .map(|(_, offset)| *offset);
         if self.views.len() == Self::LIMIT {
             self.views.remove(0);
         }
         self.views.push((from, offset));
-        self.views
-            .iter()
-            .find(|(viewport, _)| *viewport == to)
-            .map(|(_, offset)| *offset)
+        destination_offset
     }
 }
 pub struct App {
@@ -470,5 +472,30 @@ impl App {
 
     pub fn test_app_with_client_and_updates(client: Client, updates: UpdateSender) -> App {
         Self::bootstrap(client, updates)
+    }
+}
+
+#[cfg(test)]
+mod resize_anchor_tests {
+    use super::ResizeAnchors;
+
+    #[test]
+    fn returning_to_the_oldest_view_at_capacity_keeps_its_offset() {
+        let mut anchors = ResizeAnchors::default();
+        let viewport = |number: u16| (number, number);
+        let offset = |number: u16| (number, number * 10);
+
+        let current = ResizeAnchors::LIMIT as u16;
+        for from in 0..current {
+            assert_eq!(
+                anchors.change_views((viewport(from), offset(from)), viewport(from + 1)),
+                None
+            );
+        }
+
+        assert_eq!(
+            anchors.change_views((viewport(current), offset(current)), viewport(0)),
+            Some(offset(0))
+        );
     }
 }

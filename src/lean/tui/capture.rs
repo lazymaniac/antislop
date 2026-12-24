@@ -6,6 +6,7 @@
 //! TestBackend cell, and manifest.json maps the captured families to section 2.
 
 use super::*;
+use crate::lean::native::Doing;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 use std::{
@@ -1121,7 +1122,7 @@ fn apply_office_team(app: &mut App) {
     );
     app.view
         .doing
-        .insert("worker:office".into(), crate::lean::native::Doing::Editing);
+        .insert("worker:office".into(), Doing::Editing);
 }
 
 fn apply_office_single(app: &mut App) {
@@ -1137,9 +1138,7 @@ fn apply_office_single(app: &mut App) {
     office_status(app, "solo", "working", 1);
     office_agent(app, ORCHESTRATOR, true, "starting turn", "claude");
     office_agent(app, "worker:solo", true, "starting turn", "claude");
-    app.view
-        .doing
-        .insert("worker:solo".into(), crate::lean::native::Doing::Editing);
+    app.view.doing.insert("worker:solo".into(), Doing::Editing);
     app.select_node("worker:solo".into());
 }
 
@@ -1176,9 +1175,7 @@ fn apply_office_fixture(app: &mut App, id: &str) {
             office_status(app, "beta", "queued", 0);
             office_agent(app, ORCHESTRATOR, false, "plan accepted", "claude");
             office_agent(app, "worker:alpha", true, "starting turn", "claude");
-            app.view
-                .doing
-                .insert("worker:alpha".into(), crate::lean::native::Doing::Reading);
+            app.view.doing.insert("worker:alpha".into(), Doing::Reading);
             app.select_node("worker:alpha".into());
         }
         "office-team"
@@ -1202,10 +1199,9 @@ fn apply_office_fixture(app: &mut App, id: &str) {
             office_agent(app, ORCHESTRATOR, false, "plan accepted", "claude");
             office_agent(app, "worker:build", false, "round handed over", "claude");
             office_agent(app, "reviewer:build", true, "starting turn", "claude");
-            app.view.doing.insert(
-                "reviewer:build".into(),
-                crate::lean::native::Doing::Searching,
-            );
+            app.view
+                .doing
+                .insert("reviewer:build".into(), Doing::Searching);
             app.select_node("reviewer:build".into());
         }
         "office-waiting" => {
@@ -1332,12 +1328,8 @@ fn apply_office_fixture(app: &mut App, id: &str) {
             office_agent(app, crate::lean::PLANNER, false, "plan accepted", "claude");
             office_agent(app, "worker:b", true, "starting turn", "claude");
             office_agent(app, "worker:c", true, "starting turn", "claude");
-            app.view
-                .doing
-                .insert("worker:b".into(), crate::lean::native::Doing::Editing);
-            app.view
-                .doing
-                .insert("worker:c".into(), crate::lean::native::Doing::Reading);
+            app.view.doing.insert("worker:b".into(), Doing::Editing);
+            app.view.doing.insert("worker:c".into(), Doing::Reading);
             app.select_node("worker:d".into());
         }
         "office-crowded" => {
@@ -3268,7 +3260,7 @@ fn office_reached_state(app: &App, id: &str) -> bool {
                 && office_task_status(app, "checks") == Some("failed")
                 && office_task_status(app, "docs") == Some("queued")
                 && running("worker:office")
-                && app.view.doing.get("worker:office") == Some(&crate::lean::native::Doing::Editing)
+                && app.view.doing.get("worker:office") == Some(&Doing::Editing)
         }
         "office-review" => {
             office_task_status(app, "build") == Some("reviewing")
