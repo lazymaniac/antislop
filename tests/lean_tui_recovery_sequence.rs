@@ -811,6 +811,8 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
             )
         })
     });
+    // The finished session asks what to do next; Esc releases the keys first.
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     app.selected = "conversation".into();
     app.set_focus(antislop::lean::tui::Focus::Graph);
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -1290,6 +1292,8 @@ fn real_tui_manual_snapshot_consent_runs_dependent_dag_to_completion() {
             )
         })
     });
+    // The finished session asks what to do next; Esc releases the keys first.
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     app.selected = "conversation".into();
     app.set_focus(antislop::lean::tui::Focus::Graph);
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));

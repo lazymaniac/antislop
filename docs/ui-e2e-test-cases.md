@@ -663,7 +663,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 - **Configurations:** `160×50`, `80×24`, `40×12`; normal success, action failure, and dropped/uncertain delivery reply.
 - **Preconditions:** Session has finished all tasks with a final branch, presenting completion actions (`Create PR`, `Merge with main`, `Continue work`).
 - **User Actions:**
-  1. Inspect completion summary on Session Workbench (`Final branch`, `git diff`, `git switch` commands, numbered actions) and in the inline Decision Queue dock.
+  1. Inspect completion summary on Session Workbench (`Final branch`, delivered result, latest action result) and make the choice in the inline Decision Queue dock, which takes the keys like any other decision.
   2. Trigger `Create PR` and simulate a daemon error failure.
   3. Observe the failed retry state: press `Enter` directly (must NOT immediately retry); press `Alt+R` to arm retry, then press `Enter` to confirm (also verify mouse click on highlighted retry row).
   4. Scroll a long diagnostic error using `Alt+↑`/`Alt+↓` and mouse wheel.

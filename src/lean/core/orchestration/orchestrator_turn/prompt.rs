@@ -18,6 +18,8 @@ pub(super) struct PromptContext<'a> {
     pub(super) graph: &'a [Task],
     pub(super) graph_json: &'a str,
     pub(super) interviewing: bool,
+    /// Earlier work of this session is complete on its preserved branch.
+    pub(super) finished_session: bool,
     pub(super) workflow: &'a Workflow,
     pub(super) scope_context: Option<&'a str>,
     pub(super) decision: Option<&'a ExecutionDecision>,
@@ -37,6 +39,9 @@ pub(super) fn orchestrator_prompt_text(
     );
     prompt.push_str(&context.comment_context.render(inputs));
     if context.interviewing {
+        if context.finished_session {
+            prompt.insert_str(0, prompts::FINISHED_SESSION_REQUESTS);
+        }
         prompt.insert_str(0, INTERVIEW_INSTRUCTIONS);
     } else {
         let coordinating = context.workflow.phase == "implementation"
@@ -356,6 +361,7 @@ mod tests {
                     graph: &graph,
                     graph_json: "CURRENT CONTRACTS",
                     interviewing: false,
+                    finished_session: false,
                     workflow: &workflow,
                     scope_context: None,
                     decision: Some(&decision),
@@ -480,6 +486,7 @@ mod tests {
                 graph: &[],
                 graph_json: "",
                 interviewing: false,
+                finished_session: false,
                 workflow: &workflow,
                 scope_context: None,
                 decision: None,
@@ -530,6 +537,7 @@ mod tests {
                             graph: &[],
                             graph_json: "",
                             interviewing: workflow.interviewing(),
+                            finished_session: false,
                             workflow: &workflow,
                             scope_context: None,
                             decision,
@@ -563,6 +571,43 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_a_finished_session_is_told_to_merge_without_a_plan() {
+        let workflow = Workflow {
+            phase: "interview".into(),
+            summary: String::new(),
+            upto_message: 0,
+        };
+        for finished_session in [false, true] {
+            let prompt = orchestrator_prompt_text(
+                PromptContext {
+                    project: Path::new("project"),
+                    session: SessionContext {
+                        start: crate::lean::prompt_context::SessionStart::Initial,
+                        restarted: false,
+                    },
+                    answered: 1,
+                    asked: &[],
+                    comment_context: &CommentContext::default(),
+                    graph: &[],
+                    graph_json: "",
+                    interviewing: true,
+                    finished_session,
+                    workflow: &workflow,
+                    scope_context: None,
+                    decision: None,
+                    pending_questions: &[],
+                    plan_report: None,
+                },
+                &mut TurnInputs::default(),
+            );
+            assert_eq!(
+                prompt.contains(prompts::FINISHED_SESSION_REQUESTS),
+                finished_session
+            );
         }
     }
 

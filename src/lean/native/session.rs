@@ -666,10 +666,5 @@ fn configure_tool_phase(core: &Core, conversation: &str, gateway: &mcp::Gateway)
     gateway.set_tool_phase(interviewing, planner_revision, plan_running)?;
     gateway
         .set_planner_planning_reports(core.store.team(conversation)?.planning_consultations())?;
-    let session_actions: bool = core.store.db().query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
-        rusqlite::params![conversation],
-        |row| row.get(0),
-    )?;
-    gateway.set_session_actions(session_actions)
+    gateway.set_session_actions(core.store.has_finished_goal(conversation)?)
 }

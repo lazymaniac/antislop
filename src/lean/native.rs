@@ -83,23 +83,20 @@ pub struct Session {
 /// exactly the tools their phase accepts.
 pub(in crate::lean) fn role_phase_scope(core: &Core, conversation: &str, role: &str) -> String {
     if matches!(role, ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
+        let completed = core.store.has_finished_goal(conversation).unwrap_or(false);
         if core
             .store
             .find_workflow(conversation)
             .is_ok_and(|workflow| workflow.is_some_and(|workflow| workflow.interviewing()))
         {
-            return "phase:interview".into();
+            // The interview of a finished session also merges its branch.
+            return if completed {
+                "phase:interview-finished".into()
+            } else {
+                "phase:interview".into()
+            };
         }
-        let session_actions = core
-            .store
-            .db()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='session_completed')",
-                rusqlite::params![conversation],
-                |row| row.get::<_, bool>(0),
-            )
-            .unwrap_or(false);
-        if session_actions {
+        if completed {
             return "phase:session-actions".into();
         }
     }

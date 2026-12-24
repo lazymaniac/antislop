@@ -113,8 +113,15 @@ impl Display {
 
     /// Find a literal spanning whole grapheme cells and return its leading cell.
     pub fn find(&self, needle: &str) -> Option<(u16, u16)> {
+        self.find_from(0, needle)
+    }
+
+    /// Like `find`, starting at row `first`: the header repeats the session's
+    /// subject, so text of the first message has to be looked up below it.
+    pub fn find_from(&self, first: usize, needle: &str) -> Option<(u16, u16)> {
         assert!(!needle.is_empty());
-        let cells = self.cells();
+        let mut cells = self.cells();
+        cells.retain(|cell| cell.y >= first);
         for row in cells.chunk_by(|left, right| left.y == right.y) {
             let mut line = String::new();
             let mut starts = Vec::new();

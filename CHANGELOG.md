@@ -5,6 +5,17 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- The orchestrator merges a finished session into `main` itself, on request or
+  from "Merge with main", without a new scope interview, plan or tasks.
+  Uncommitted changes in the checkout of `main` no longer block it: they stay
+  uncommitted, changes to the same files are combined, and the version from
+  before is kept under `refs/antislop/local-changes/`. The orchestrator resolves
+  conflicts in a separate checkout; `main` moves only once they are settled.
+- "Create PR", "Merge with main" and "Continue work" are offered in the same
+  panel as approvals and questions: it takes the keys when the session finishes,
+  a digit or arrow picks an option, Enter confirms it and Esc leaves it waiting.
+  The separate list on the session's Summary tab, and its 1–3 keys that ran an
+  action at once, are gone. Options of approvals are numbered too.
 - Opening a project for the first time no longer fails with "must be a directory
   owned by the current user with mode 0700"; state directories left open by that
   bug are made private on the next start.

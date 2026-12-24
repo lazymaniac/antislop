@@ -63,7 +63,7 @@ impl App {
             }
             return true;
         }
-        if self.details_completion_key(key, plain) {
+        if self.details_completion_key(key) {
             return true;
         }
         if plain
@@ -87,16 +87,13 @@ impl App {
         false
     }
 
-    fn details_completion_key(&mut self, key: KeyEvent, plain: bool) -> bool {
+    fn details_completion_key(&mut self, key: KeyEvent) -> bool {
         if !self
             .details
             .as_ref()
             .is_some_and(|details| details.key == "conversation")
         {
             return false;
-        }
-        if plain && let KeyCode::Char(action @ '1'..='3') = key.code {
-            return self.session_action_shortcut((action as usize) - ('1' as usize));
         }
         if !self.workbench_completion_holds_retry_keys()
             || !matches!(key.code, KeyCode::Enter | KeyCode::Char('r'))

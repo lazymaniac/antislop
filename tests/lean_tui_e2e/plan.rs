@@ -411,8 +411,9 @@ fn pl_002_comments_and_accept_guard() {
 
     // Switch back to the original conversation.
     tui.key(CTRL_O);
-    tui.wait_text("Plan fixture scope");
-    tui.paste("Plan fixture scope");
+    // The picker titles a session by its branch, which slugs the scope.
+    tui.wait_text("plan fixture scope");
+    tui.paste("plan fixture scope");
     tui.key(ENTER);
     tui.wait_text("Commentable Plan");
 

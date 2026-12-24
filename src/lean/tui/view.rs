@@ -234,6 +234,20 @@ impl TranscriptCard {
             Self::Completion { sent_at, .. } => *sent_at,
         }
     }
+
+    /// The event that finished the session, while the user still owes it a
+    /// choice: nothing was chosen yet, or what was chosen did not work out.
+    /// An action under way or done asks for nothing new.
+    pub(super) fn completion_awaiting_choice(&self) -> Option<u64> {
+        use crate::lean::daemon::SessionActionResult::{Queued, Succeeded};
+        let Self::Completion { seq, actions, .. } = self else {
+            return None;
+        };
+        actions
+            .iter()
+            .all(|action| !matches!(action.result, Some(Queued { .. } | Succeeded { .. })))
+            .then_some(*seq)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

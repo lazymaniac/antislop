@@ -35,6 +35,8 @@ const HEAD_ROWS: u16 = 3;
 /// Rows an expanded question form needs before its own padding is worth it;
 /// below this it paints compact, because padding would erase the only option.
 const FORM_ROWS: u16 = 5;
+/// The narrowest terminal whose option rows still carry their number.
+const NUMBERED_COLUMNS: u16 = 20;
 /// Stands in for an option label no decision offers, so the head line never
 /// reads as a dangling separator.
 const NO_OPTION: &str = "nothing to confirm";
@@ -403,11 +405,20 @@ impl Head {
                 || vec![Text::chrome(NO_OPTION)],
                 |(option, _)| option.clone(),
             );
+        // Options are numbered like the ones of an open question, and the digit
+        // raises the option it names. A minimum terminal keeps the columns.
+        let numbered = app.terminal_area.width >= NUMBERED_COLUMNS;
         let mut rows: Vec<_> = options
             .into_iter()
             .enumerate()
             .map(|(index, (_, label))| Row {
-                label,
+                label: if numbered {
+                    std::iter::once(Text::chrome(format!("{}. ", index + 1)))
+                        .chain(label)
+                        .collect()
+                } else {
+                    label
+                },
                 mark: if index == raised {
                     Mark::Raised
                 } else {

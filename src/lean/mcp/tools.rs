@@ -151,8 +151,6 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
                         | "retry_task"
                         | "resume_task"
                         | "request_replan"
-                        | "create_session_pr"
-                        | "merge_session_with_main"
                         | "read_dependency_result"
                         | "read_planning_result"
                         | "read_plan_context"
@@ -164,10 +162,13 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
         } else {
             names.retain(|name| *name != SUBMIT_REQUIREMENTS);
         }
-        // The session action tools accept one state only: after a session
-        // completed with its branch preserved.
+        // Both need finished work. Only the merge is also possible right after
+        // delivery, before the session is finalized.
         if !state.session_actions {
-            names.retain(|name| *name != "create_session_pr" && *name != "merge_session_with_main");
+            names.retain(|name| {
+                *name != "create_session_pr"
+                    && (!state.interviewing || *name != "merge_session_with_main")
+            });
         }
     }
     if role == "planner" {

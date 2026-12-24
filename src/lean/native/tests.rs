@@ -2159,11 +2159,13 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
             .collect::<Vec<_>>();
         assert_eq!(
             launches.len(),
-            3,
-            "one failed startup and one successful process per round"
+            5,
+            "one failed startup plus one process per completed worker turn"
         );
         assert_eq!(launches[1]["session_file"], histories[0]);
-        assert_eq!(launches[2]["session_file"], histories[1]);
+        assert_eq!(launches[2]["session_file"], histories[0]);
+        assert_eq!(launches[3]["session_file"], histories[1]);
+        assert_eq!(launches[4]["session_file"], histories[1]);
         let events = core.store.events_since(&conversation, 0, 1000).unwrap();
         assert_eq!(
             events
@@ -2475,6 +2477,50 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
         orch_tools.contains(&"merge_session_with_main"),
         "{orch_tools:?}"
     );
+
+    // Asking to merge or publish the finished result keeps that phase; a new
+    // goal reopens the interview, which can still merge the finished branch.
+    let task = core
+        .store
+        .add_plan(
+            &conversation.id,
+            &[serde_json::json!({"id":"t1","title":"Done","goal":"g","kind":"analysis","change_kind":"none"})],
+        )
+        .unwrap()
+        .remove(0);
+    let db = core.store.db();
+    db.execute("UPDATE tasks SET status='approved' WHERE id=?1", [&task.id])
+        .unwrap();
+    db.execute(
+        "UPDATE session_workflow SET phase='implementation' WHERE conversation_id=?1",
+        [&conversation.id],
+    )
+    .unwrap();
+    drop(db);
+    for action in [
+        crate::lean::daemon::SessionActionKind::MergeWithMain,
+        crate::lean::daemon::SessionActionKind::CreatePr,
+    ] {
+        core.store
+            .add_message(&conversation.id, "user", action.request_text())
+            .unwrap();
+        assert_eq!(
+            role_phase_scope(&core, &conversation.id, ORCHESTRATOR),
+            "phase:session-actions"
+        );
+    }
+    core.store
+        .add_message(&conversation.id, "user", "Add a dark mode")
+        .unwrap();
+    let scope = role_phase_scope(&core, &conversation.id, ORCHESTRATOR);
+    assert_eq!(scope, "phase:interview-finished");
+    let reopened = core
+        .native
+        .prepare_scoped(&core, &conversation.id, ORCHESTRATOR, &spec, &scope)
+        .unwrap();
+    let tools = reopened.gateway.tool_names();
+    assert!(tools.contains(&"submit_requirements"), "{tools:?}");
+    assert!(tools.contains(&"merge_session_with_main"), "{tools:?}");
 }
 
 #[test]
