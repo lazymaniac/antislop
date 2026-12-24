@@ -1480,6 +1480,49 @@ pub fn test_app() -> App {
     App::test_app()
 }
 
+pub(super) fn drawn_app(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal
+}
+
+pub(super) fn send_mouse(app: &mut App, kind: event::MouseEventKind, (column, row): (u16, u16)) {
+    assert!(app.mouse(event::MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    }));
+}
+
+/// Where `label` is first painted inside `area`.
+pub(super) fn painted_at(terminal: &Terminal<TestBackend>, area: Rect, label: &str) -> (u16, u16) {
+    let buffer = terminal.backend().buffer();
+    for row in area.y..area.bottom() {
+        for column in area.x..area.right() {
+            let text: String = (column..area.right())
+                .map(|x| buffer[(x, row)].symbol())
+                .collect();
+            if text.starts_with(label) {
+                return (column, row);
+            }
+        }
+    }
+    panic!("{label:?} is not painted");
+}
+
+/// Draws the app, then presses and returns where `title` is painted.
+fn click_picker_item(app: &mut App, title: &str) -> (u16, u16) {
+    let terminal = drawn_app(app, 80, 24);
+    let position = painted_at(&terminal, terminal.backend().buffer().area, title);
+    send_mouse(
+        app,
+        event::MouseEventKind::Down(event::MouseButton::Left),
+        position,
+    );
+    position
+}
+
 pub fn key_press(code: KeyCode) -> event::KeyEvent {
     event::KeyEvent::new(code, KeyModifiers::NONE)
 }
@@ -2273,6 +2316,19 @@ fn conversation_delete_requires_confirmation_and_explains_current_session_lock()
     app.picker = Some(picker);
     assert!(app.key(key_press(KeyCode::Char('x'))));
     assert!(app.picker.as_ref().unwrap().confirm_delete);
+    let item = click_picker_item(&mut app, "delete Current work");
+    let item = (item.0, item.1 + 2);
+    send_mouse(
+        &mut app,
+        event::MouseEventKind::Down(event::MouseButton::Left),
+        item,
+    );
+    send_mouse(&mut app, event::MouseEventKind::ScrollDown, item);
+    let picker = app.picker.as_ref().expect("click swallowed");
+    assert!(picker.confirm_delete);
+    assert_eq!(picker.selected, 0);
+    assert!(app.conversation_deletions.is_empty());
+    assert!(app.notice.is_none());
     assert!(app.key(key_press(KeyCode::Char('y'))));
     assert!(!app.picker.as_ref().unwrap().confirm_delete);
     assert!(app.notice.as_deref().unwrap().contains("Stop this session"));
@@ -2298,6 +2354,18 @@ fn delete_confirmation_keeps_the_session_identity_it_was_opened_for() {
     app.picker = Some(picker);
 
     app.key(key_press(KeyCode::Char('x')));
+    let title = click_picker_item(&mut app, "delete Locked session");
+    let item = (title.0, title.1 + 2);
+    for row in [item.1, item.1 + 1] {
+        send_mouse(
+            &mut app,
+            event::MouseEventKind::Down(event::MouseButton::Left),
+            (item.0, row),
+        );
+        send_mouse(&mut app, event::MouseEventKind::ScrollDown, (item.0, row));
+    }
+    assert_eq!(app.picker.as_ref().unwrap().selected, 0);
+    assert_eq!(app.conversation, "locked-session");
     app.picker.as_mut().unwrap().selected = 1;
     app.key(key_press(KeyCode::Char('y')));
 
@@ -2366,28 +2434,34 @@ fn delayed_session_creation_does_not_switch_linked_project_context() {
 
 #[test]
 fn conversation_picker_routes_to_the_selected_projects_client() {
-    let mut app = test_app();
-    let path_a = std::path::PathBuf::from("/tmp/project-a");
-    let path_b = std::path::PathBuf::from("/tmp/project-b");
-    app.projects = vec![
-        crate::lean::tui::workspace::ProjectConn::new(path_a.clone(), app.client.clone()),
-        crate::lean::tui::workspace::ProjectConn::new(path_b.clone(), app.client.clone()),
-    ];
-    let mut picker = Picker::new(Kind::Conversations);
-    picker
-        .conversations
-        .push(crate::lean::tui::palette::ConversationItem {
-            id: "session-b".into(),
-            project: path_b.to_string_lossy().into_owned(),
-            title: "Project B session".into(),
-        });
-    app.picker = Some(picker);
+    for by_mouse in [false, true] {
+        let mut app = test_app();
+        let path_a = std::path::PathBuf::from("/tmp/project-a");
+        let path_b = std::path::PathBuf::from("/tmp/project-b");
+        app.projects = vec![
+            crate::lean::tui::workspace::ProjectConn::new(path_a.clone(), app.client.clone()),
+            crate::lean::tui::workspace::ProjectConn::new(path_b.clone(), app.client.clone()),
+        ];
+        let mut picker = Picker::new(Kind::Conversations);
+        picker
+            .conversations
+            .push(crate::lean::tui::palette::ConversationItem {
+                id: "session-b".into(),
+                project: path_b.to_string_lossy().into_owned(),
+                title: "Project B session".into(),
+            });
+        app.picker = Some(picker);
 
-    app.key(key_press(KeyCode::Enter));
+        if by_mouse {
+            click_picker_item(&mut app, "Project B session");
+        } else {
+            app.key(key_press(KeyCode::Enter));
+        }
 
-    assert_eq!(app.active_project, 1);
-    assert_eq!(app.conversation, "session-b");
-    assert_eq!(app.conversation_projects.get("session-b"), Some(&path_b));
+        assert_eq!(app.active_project, 1);
+        assert_eq!(app.conversation, "session-b");
+        assert_eq!(app.conversation_projects.get("session-b"), Some(&path_b));
+    }
 }
 
 #[test]

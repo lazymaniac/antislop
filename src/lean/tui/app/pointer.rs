@@ -112,7 +112,34 @@ impl App {
         result
     }
 
+    /// The press that picked a picker item owns the left button until its
+    /// release: neither a drag nor a repeated press may reach whatever the
+    /// picker uncovered.
+    fn consume_picker_gesture(&mut self, kind: MouseEventKind) -> bool {
+        if !self.picker_release_pending {
+            return false;
+        }
+        match kind {
+            MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left) => {
+                true
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                self.picker_release_pending = false;
+                true
+            }
+            // Motion without a button means the release was never reported.
+            MouseEventKind::Moved => {
+                self.picker_release_pending = false;
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn mouse_inner(&mut self, mouse: event::MouseEvent) -> bool {
+        if self.consume_picker_gesture(mouse.kind) {
+            return true;
+        }
         self.sync_interview();
         let owner = self.input_owner(InputKind::Mouse);
         if matches!(owner, InputOwner::Interview | InputOwner::Decision) {
@@ -559,8 +586,8 @@ impl App {
                     self.mouse_scroll(mouse.kind == MouseEventKind::ScrollDown);
                 }
             }
+            InputOwner::Picker => self.picker_mouse(mouse),
             InputOwner::History
-            | InputOwner::Picker
             | InputOwner::Config
             | InputOwner::Flow
             | InputOwner::Consent

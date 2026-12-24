@@ -72,6 +72,8 @@ pub struct App {
     pub plan_view: Option<PlanView>,
     pub editor: Option<Editor>,
     pub picker: Option<Picker>,
+    /// A picker item was picked by mouse and its release is still to come.
+    pub(super) picker_release_pending: bool,
     pub(super) rigor_recommendations_shown: std::collections::HashSet<String>,
     pub help: Option<Help>,
     pub help_scroll: usize,
@@ -266,6 +268,7 @@ macro_rules! initial_app {
             plan_view: None,
             editor: None,
             picker: None,
+            picker_release_pending: false,
             rigor_recommendations_shown: Default::default(),
             help: None,
             help_scroll: 0,

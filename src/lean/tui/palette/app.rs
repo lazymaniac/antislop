@@ -1,7 +1,7 @@
 use super::super::{App, Focus};
 use super::{Action, Command, Help, Kind, Picker};
 use crate::lean::tui::{InputBuffer, NavigationFocus};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use unicode_segmentation::UnicodeSegmentation;
 
 impl App {
@@ -89,21 +89,51 @@ impl App {
                         });
                 picker.confirm_delete = picker.delete_target.is_some();
             }
-            KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
-            KeyCode::Down => picker.selected += 1,
-            KeyCode::PageUp => picker.selected = picker.selected.saturating_sub(8),
-            KeyCode::PageDown => picker.selected = picker.selected.saturating_add(8),
-            KeyCode::Home => picker.selected = 0,
-            KeyCode::End => picker.selected = picker.items(&self.view).len().saturating_sub(1),
+            KeyCode::Up => picker.move_selection(&self.view, false, 1),
+            KeyCode::Down => picker.move_selection(&self.view, true, 1),
+            KeyCode::PageUp => picker.move_selection(&self.view, false, 8),
+            KeyCode::PageDown => picker.move_selection(&self.view, true, 8),
+            KeyCode::Home => picker.move_to_endpoint(&self.view, false),
+            KeyCode::End => picker.move_to_endpoint(&self.view, true),
             KeyCode::Backspace => Self::erase_picker_query(picker),
             KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 picker.query.push(ch);
                 picker.selected = 0;
+                picker.invalidate_drawn();
             }
             KeyCode::Enter => return self.pick_selected(),
             _ => {}
         }
         true
+    }
+
+    /// The wheel moves the selection and a left press on a painted item picks
+    /// it, both against the last drawn frame. Everything else is consumed.
+    pub(in crate::lean::tui) fn picker_mouse(&mut self, mouse: MouseEvent) {
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        if picker.kind == Kind::Conversations && picker.confirm_delete {
+            return;
+        }
+        let position = (mouse.column, mouse.row).into();
+        match mouse.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if picker.drawn_box_contains(position) =>
+            {
+                let down = mouse.kind == MouseEventKind::ScrollDown;
+                picker.move_selection(&self.view, down, 1);
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(index) = picker.drawn_hit(&self.view, position) {
+                    picker.selected = index;
+                    self.picker_release_pending = true;
+                    // No picker list offers Quit, so the loop always goes on.
+                    self.pick_selected();
+                }
+            }
+            _ => {}
+        }
     }
 
     fn delete_selected_conversation(&mut self) -> bool {
@@ -147,6 +177,7 @@ impl App {
         }
         if let Some(picker) = &mut self.picker {
             picker.status = Some("Deleting session...".into());
+            picker.invalidate_drawn();
             picker.confirm_delete = false;
             picker.delete_target = Some(selected.clone());
         }
@@ -190,6 +221,7 @@ impl App {
             picker.confirm_delete = false;
             picker.delete_target = None;
             picker.status = result.as_ref().err().cloned();
+            picker.invalidate_drawn();
         }
         match result {
             Ok(_) => {
@@ -250,6 +282,7 @@ impl App {
             .map_or(0, |(index, _)| index);
         picker.query.truncate(end);
         picker.selected = 0;
+        picker.invalidate_drawn();
     }
 
     fn pick_selected(&mut self) -> bool {
@@ -258,12 +291,15 @@ impl App {
             .as_ref()
             .is_some_and(|p| p.kind == Kind::SlashCommands);
         let fallback_query = self.picker.as_ref().map(|p| p.query.clone());
+        // Guard against a stale out-of-range index (e.g. after a refresh
+        // shrank the filtered list): only an in-bounds selection dispatches.
+        // A missing action keeps the SlashCommands fallback below, which
+        // fires for an empty match as before.
         let action = self.picker.as_ref().and_then(|picker| {
             picker
                 .items(&self.view)
-                .into_iter()
-                .nth(picker.selected)
-                .map(|(_, action)| action)
+                .get(picker.selected)
+                .map(|(_, action)| action.clone())
         });
         self.picker = None;
         if action.is_none()
