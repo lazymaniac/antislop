@@ -8,3 +8,4 @@ pub(in crate::lean) mod recovery;
 pub(in crate::lean) mod runtime;
 pub(in crate::lean) mod state;
 pub(in crate::lean) mod unblock_dependents;
+pub(in crate::lean) mod verification;

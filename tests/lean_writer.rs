@@ -1646,6 +1646,102 @@ fn a_committed_change_names_its_commit_on_the_card() {
     assert_eq!(git(&project, &["status", "--porcelain"]), "");
 }
 
+/// The worker's first result fails the project check; `retry` is what it does
+/// when the failure comes back.
+fn run_with_project_check(
+    retry: &str,
+) -> (
+    tempfile::TempDir,
+    antislop::lean::store::Task,
+    usize,
+    Vec<String>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(dir.path());
+    let (codex, agy) = fake_clis(dir.path());
+    let prompts = dir.path().join("prompts.jsonl");
+    let script = std::fs::read_to_string(&agy)
+        .unwrap()
+        .replace(
+            "    with open(\"hello.txt\", \"w\") as f:\n        f.write(\"from worker\\n\")\n",
+            &format!(
+                "    if \"project checks on your committed result\" in prompt:\n        {retry}\n    else:\n        open(\"hello.txt\", \"w\").write(\"broken\\n\")\n"
+            ),
+        )
+        .replace(
+            "answer = cover(answer)",
+            &format!(
+                "open({prompts:?}, \"a\").write(json.dumps([session, prompt]) + \"\\n\")\nanswer = cover(answer)"
+            ),
+        );
+    std::fs::write(&agy, script).unwrap();
+    let runs = dir.path().join("check-runs");
+    let command = format!("echo run >> {}; ! grep -q broken hello.txt", runs.display());
+    let core = Core::open(
+        &project.join(".antislop"),
+        config_with(&codex, &agy, |text| {
+            format!("{text}\n[verification]\ncommands = [{command:?}]\n")
+        }),
+    )
+    .unwrap();
+    let conversation = run_plan(&core, &project);
+    let task = original_tasks(&core, &conversation).remove(0);
+    let prompts = std::fs::read_to_string(&prompts)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .filter(|(_, prompt)| prompt.contains("Create hello.txt") && prompt.contains("t1"))
+        .map(|(session, prompt)| format!("{session}\n{prompt}"))
+        .filter(|prompt| !prompt.starts_with("gate-worker"))
+        .collect();
+    let runs = std::fs::read_to_string(runs).unwrap().lines().count();
+    drop(core);
+    (dir, task, runs, prompts)
+}
+
+#[test]
+fn a_failed_project_check_returns_to_the_worker_in_the_same_round_before_review() {
+    let (_dir, task, runs, prompts) =
+        run_with_project_check("open(\"hello.txt\", \"w\").write(\"from worker\\n\")");
+    assert_eq!(task.status, "approved", "{:?}", task.report);
+    assert_eq!(task.round, 1, "a failed check is not a review round");
+    let workers: Vec<_> = prompts
+        .iter()
+        .filter(|p| p.starts_with("worker\n"))
+        .collect();
+    assert_eq!(workers.len(), 2, "{prompts:#?}");
+    assert!(workers[0].contains("the runtime commits your result and runs these project checks"));
+    assert!(workers[1].contains("No reviewer has seen it yet."));
+    let reviews: Vec<_> = prompts
+        .iter()
+        .filter(|p| p.contains("independent Task Reviewer"))
+        .collect();
+    assert!(!reviews.is_empty());
+    assert!(
+        reviews.iter().all(
+            |p| p.contains("Runtime verification of the reviewed tree") && p.contains("exit 0")
+        ),
+        "{reviews:#?}"
+    );
+    // Broken result, its baseline and the repaired result; unchanged gate
+    // results reuse the last one.
+    assert_eq!(runs, 3);
+}
+
+#[test]
+fn a_worker_that_disputes_a_failed_check_leaves_the_decision_to_the_reviewer() {
+    let (_dir, task, _runs, prompts) = run_with_project_check("pass");
+    assert_eq!(task.round, 1);
+    let workers = prompts.iter().filter(|p| p.starts_with("worker\n")).count();
+    assert_eq!(workers, 2, "an unchanged tree never loops: {prompts:#?}");
+    assert!(
+        prompts
+            .iter()
+            .any(|p| p.contains("independent Task Reviewer") && p.contains("exit 1. Log:")),
+        "{prompts:#?}"
+    );
+}
+
 #[test]
 fn a_writer_that_changes_nothing_reports_no_changes() {
     let dir = tempfile::tempdir().unwrap();

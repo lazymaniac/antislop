@@ -142,6 +142,21 @@ pub struct Policy {
     pub single_agent: bool,
 }
 
+/// Checks the runtime runs on every committed code result before its review.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Verification {
+    /// Shell commands, run in order from the root of the task's checkout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
+}
+
+impl Verification {
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -151,4 +166,6 @@ pub struct Config {
     pub orchestrator: OrchestratorConfig,
     pub routing: BTreeMap<WorkKind, RoleRouting>,
     pub policy: Policy,
+    #[serde(default, skip_serializing_if = "Verification::is_empty")]
+    pub verification: Verification,
 }

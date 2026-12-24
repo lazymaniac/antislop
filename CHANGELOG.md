@@ -5,6 +5,14 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- antislop can run a project's own checks on every committed code result:
+  `[verification] commands = [...]` in `antislop.toml`. Failures go back to the
+  worker in the same round, before any review; the reviewer gets the results for
+  the exact tree under review. A command that already fails on the task's base is
+  left to the reviewer. Nothing runs unless commands are configured.
+- Review tools accept harmless extra arguments, say which rounds have a review
+  instead of failing, and repeat the reproduced scenario when it does not match.
+- `tests/run_parallel.py` runs the test binaries several at a time.
 - Opening a project for the first time no longer fails with "must be a directory
   owned by the current user with mode 0700"; state directories left open by that
   bug are made private on the next start.

@@ -14,6 +14,12 @@ local_commits = true
 # Run separate agent roles sequentially for local LLM backends.
 single_agent = false
 
+# Project checks the runtime runs itself on every committed code result, in
+# order, from the root of the task's checkout. Failures return to the worker
+# before review; a command that already fails on the task's base does not.
+# [verification]
+# commands = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings", "cargo test"]
+
 [providers.agy]
 binary = "agy"
 

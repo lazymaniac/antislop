@@ -1,5 +1,6 @@
 use super::{Execution, RoundState};
 use super::{review, worker};
+use crate::lean::core::task::verification::Report;
 use crate::lean::*;
 
 struct FinishedWorker {
@@ -14,21 +15,96 @@ impl Execution<'_> {
         self.task.verdict = None;
         let started = std::time::SystemTime::now();
         let recheck = self.prepare_round(state)?;
-        let Some(report) = self.worker_or_stop(round, state, recheck)? else {
+        let Some((finished, verified)) = self.verified_report(round, state, recheck)? else {
             return Ok(false);
         };
-        let Some(finished) = self.finish_worker_report(round, report)? else {
-            return Ok(false);
+        let changes = match (&finished.changes, verified) {
+            (Some(changes), Some(report)) => Some(format!("{changes}\n{}", report.for_reviewer())),
+            (changes, _) => changes.clone(),
         };
-        if crate::lean::daemon::activation::gate_approval(self.core, self.task)? {
-            return Ok(false);
-        }
         let Some(verdict) =
-            self.review_round(round, state, &finished.report, finished.changes.as_deref())?
+            self.review_round(round, state, &finished.report, changes.as_deref())?
         else {
             return Ok(false);
         };
         self.settle_round(state, verdict, finished, started)
+    }
+
+    /// The worker's committed result once the project checks accept it. The
+    /// worker fixes failures in the same round, so it keeps its session. When
+    /// it returns the tree unchanged it disputes the failure, and the reviewer
+    /// decides with the results at hand.
+    fn verified_report(
+        &mut self,
+        round: u32,
+        state: &RoundState,
+        recheck: bool,
+    ) -> Result<Option<(FinishedWorker, Option<Report>)>> {
+        let mut failed: Option<Report> = None;
+        loop {
+            let failure = failed.as_ref().map(Report::for_worker);
+            let Some(report) = self.worker_or_stop(round, state, recheck, failure.as_deref())?
+            else {
+                return Ok(None);
+            };
+            let Some(finished) = self.finish_worker_report(round, report)? else {
+                return Ok(None);
+            };
+            if crate::lean::daemon::activation::gate_approval(self.core, self.task)? {
+                return Ok(None);
+            }
+            let commands = self.core.config_snapshot().verification.commands.clone();
+            let (Some(worktree), Some(base), Some(result)) =
+                (&self.worktree, &self.task.base, &self.task.result)
+            else {
+                return Ok(Some((finished, None)));
+            };
+            if commands.is_empty() || !self.spec.changes_code() {
+                return Ok(Some((finished, None)));
+            }
+            // A pause holds new work, and the checks are new work.
+            while !self.cancel.load(Ordering::SeqCst)
+                && self.core.store.paused(self.conversation)?
+            {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            let Some(verified) = self.core.verify_result(
+                &commands,
+                &self.project,
+                worktree,
+                base,
+                result,
+                self.cancel,
+            )?
+            else {
+                self.core.stop(
+                    self.conversation,
+                    self.task,
+                    status::QUEUED,
+                    Some("project checks were cancelled"),
+                )?;
+                return Ok(None);
+            };
+            let disputed = failed
+                .as_ref()
+                .is_some_and(|earlier| earlier.tree == verified.tree);
+            let failures = verified
+                .failures()
+                .map(|check| format!("`{}`", check.command))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if failures.is_empty() || recheck || disputed {
+                return Ok(Some((finished, Some(verified))));
+            }
+            self.core.notice(
+                self.conversation,
+                &format!(
+                    "Project checks failed for task {} and went back to its worker before review: {failures}",
+                    self.spec.id
+                ),
+            );
+            failed = Some(verified);
+        }
     }
 
     fn finish_worker_report(&mut self, round: u32, raw: String) -> Result<Option<FinishedWorker>> {
@@ -71,8 +147,9 @@ impl Execution<'_> {
         round: u32,
         state: &RoundState,
         recheck: bool,
+        failure: Option<&str>,
     ) -> Result<Option<String>> {
-        let report = self.worker_report(round, state, recheck)?;
+        let report = self.worker_report(round, state, recheck, failure)?;
         if report.is_none() {
             self.core
                 .stop_task(self.conversation, self.task, &self.worker, self.cancel)?;
@@ -122,6 +199,7 @@ impl Execution<'_> {
         round: u32,
         state: &RoundState,
         recheck: bool,
+        failure: Option<&str>,
     ) -> Result<Option<String>> {
         worker::run(worker::WorkerRound {
             core: self.core,
@@ -137,6 +215,7 @@ impl Execution<'_> {
             round,
             state,
             recheck,
+            failure,
         })
     }
 

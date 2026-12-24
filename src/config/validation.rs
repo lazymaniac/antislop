@@ -16,6 +16,14 @@ pub(super) fn validate(config: &Config) -> Result<()> {
         !config.profiles.is_empty(),
         "profiles is empty; add a [profiles.<name>] table with provider and effort",
     )?;
+    require(
+        config
+            .verification
+            .commands
+            .iter()
+            .all(|command| nonempty_text(command)),
+        "verification.commands: each command must be nonempty without control characters",
+    )?;
     validate_providers(config)?;
     validate_profiles(config)?;
     validate_routing(config)

@@ -9,6 +9,9 @@ CREATE TABLE IF NOT EXISTS task_result_sources(
 CREATE TABLE IF NOT EXISTS task_source_revisions(
     task_id TEXT NOT NULL REFERENCES tasks(id), generation INTEGER NOT NULL,
     revision TEXT NOT NULL, PRIMARY KEY(task_id,generation));
+CREATE TABLE IF NOT EXISTS verification_checks(
+    tree TEXT NOT NULL, command TEXT NOT NULL, exit INTEGER, log TEXT NOT NULL,
+    finished_ms INTEGER NOT NULL, PRIMARY KEY(tree,command));
 CREATE TABLE IF NOT EXISTS replan_blockers(
     conversation_id TEXT NOT NULL REFERENCES conversations(id),
     basis TEXT NOT NULL, resume_condition TEXT NOT NULL,

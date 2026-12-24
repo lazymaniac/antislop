@@ -1,0 +1,263 @@
+//! Project checks the runtime runs itself on a worker's committed result.
+//! A failure goes back to the worker before any review; a passing result is
+//! kept by Git tree and command, so the same tree is never checked twice.
+use crate::lean::process_tree::{self, MARKER};
+use crate::lean::*;
+use rusqlite::OptionalExtension;
+use std::os::unix::process::CommandExt;
+use std::time::Duration;
+
+const TAIL: usize = 4000;
+
+/// One command on one tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::lean) struct Check {
+    pub command: String,
+    /// `None` when a signal ended the command.
+    pub exit: Option<i32>,
+    pub log: PathBuf,
+    /// Log of the same failure on the task's base, which the task did not cause.
+    pub base_failure: Option<PathBuf>,
+}
+
+impl Check {
+    fn passed(&self) -> bool {
+        self.exit == Some(0)
+    }
+
+    fn status(&self) -> String {
+        self.exit
+            .map_or_else(|| "signal".into(), |exit| format!("exit {exit}"))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::lean) struct Report {
+    pub tree: String,
+    pub checks: Vec<Check>,
+}
+
+impl Report {
+    /// Failures the worker's own change caused.
+    pub(in crate::lean) fn failures(&self) -> impl Iterator<Item = &Check> {
+        self.checks
+            .iter()
+            .filter(|check| !check.passed() && check.base_failure.is_none())
+    }
+
+    pub(in crate::lean) fn for_worker(&self) -> String {
+        let failures = self
+            .failures()
+            .map(|check| {
+                let tail = tail(&check.log).unwrap_or_else(|error| error.to_string());
+                format!(
+                    prompts::template!(VERIFICATION_FAILURE),
+                    command = check.command,
+                    status = check.status(),
+                    log = check.log.display(),
+                    tail = crate::lean::prompt_context::untrusted(
+                        prompts::VERIFICATION_OUTPUT_LABEL,
+                        &tail
+                    )
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            prompts::template!(VERIFICATION_FOLLOWUP),
+            failures = failures
+        )
+    }
+
+    pub(in crate::lean) fn for_reviewer(&self) -> String {
+        let checks = self
+            .checks
+            .iter()
+            .map(|check| {
+                format!(
+                    prompts::template!(VERIFICATION_RESULT),
+                    command = check.command,
+                    status = check.status(),
+                    base = check
+                        .base_failure
+                        .as_ref()
+                        .map(|log| format!(
+                            prompts::template!(VERIFICATION_FAILS_AT_BASE),
+                            log = log.display()
+                        ))
+                        .unwrap_or_default(),
+                    log = check.log.display()
+                )
+            })
+            .collect::<String>();
+        format!(
+            prompts::template!(VERIFICATION_REVIEW),
+            tree = self.tree,
+            checks = checks
+        )
+    }
+}
+
+/// What the worker should know about the checks before it starts.
+pub(in crate::lean) fn notice(commands: &[String]) -> String {
+    if commands.is_empty() {
+        return String::new();
+    }
+    let list = commands
+        .iter()
+        .map(|command| format!("- `{command}`\n"))
+        .collect::<String>();
+    format!(prompts::template!(VERIFICATION_NOTICE), commands = list)
+}
+
+impl Core {
+    /// Runs the configured checks on the committed `result` checked out in
+    /// `worktree`. `None` means the task was cancelled meanwhile.
+    pub(in crate::lean) fn verify_result(
+        &self,
+        commands: &[String],
+        project: &Path,
+        worktree: &Path,
+        base: &str,
+        result: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Report>> {
+        // Checks load the whole machine; two at once only slow each other and
+        // disturb timing-sensitive tests.
+        let Some(_running) = mail::lock_cancellable(&self.locks.verifying, cancel) else {
+            return Ok(None);
+        };
+        let tree = git::tree_identity(worktree, result)?;
+        let base_tree = git::tree_identity(worktree, base)?;
+        let mut checks = Vec::new();
+        for command in commands {
+            let mut check = match self.recorded_check(&tree, command)? {
+                Some(check) if check.passed() => check,
+                _ => match self.run_check(&tree, command, worktree, cancel)? {
+                    Some(check) => check,
+                    None => return Ok(None),
+                },
+            };
+            if !check.passed() {
+                let at_base = match self.recorded_check(&base_tree, command)? {
+                    Some(check) => check,
+                    None => {
+                        let checkout = self.baseline_checkout(project, base)?;
+                        match self.run_check(&base_tree, command, &checkout, cancel)? {
+                            Some(check) => check,
+                            None => return Ok(None),
+                        }
+                    }
+                };
+                check.base_failure = (!at_base.passed()).then_some(at_base.log);
+            }
+            checks.push(check);
+        }
+        Ok(Some(Report { tree, checks }))
+    }
+
+    /// One checkout serves every baseline, so its build output is reused.
+    fn baseline_checkout(&self, project: &Path, base: &str) -> Result<PathBuf> {
+        let path = self.state.join("verification").join("baseline");
+        let target = path.to_string_lossy();
+        if path.exists() {
+            git::ok(&path, &["checkout", "--quiet", "--force", "--detach", base])?;
+            // Ignored files, such as build output, stay.
+            git::ok(&path, &["clean", "--quiet", "--force", "-d"])?;
+        } else {
+            std::fs::create_dir_all(self.state.join("verification"))?;
+            git::ok(project, &["worktree", "prune"])?;
+            git::ok(
+                project,
+                &["worktree", "add", "--quiet", "--detach", &target, base],
+            )?;
+        }
+        Ok(path)
+    }
+
+    fn recorded_check(&self, tree: &str, command: &str) -> Result<Option<Check>> {
+        Ok(self
+            .store
+            .db()
+            .query_row(
+                "SELECT exit,log FROM verification_checks WHERE tree=?1 AND command=?2",
+                [tree, command],
+                |row| {
+                    Ok(Check {
+                        command: command.into(),
+                        exit: row.get(0)?,
+                        log: PathBuf::from(row.get::<_, String>(1)?),
+                        base_failure: None,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    fn run_check(
+        &self,
+        tree: &str,
+        command: &str,
+        cwd: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Check>> {
+        let logs = self.state.join("verification").join("logs").join(tree);
+        std::fs::create_dir_all(&logs)?;
+        let log = logs.join(format!("{}.log", &crate::hash(command.as_bytes())[..16]));
+        let output = std::fs::File::create(&log)?;
+        let marker = process_tree::marker(&self.state);
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", command])
+            .current_dir(cwd)
+            .env(MARKER, &marker)
+            .stdin(std::process::Stdio::null())
+            .stdout(output.try_clone()?)
+            .stderr(output)
+            .process_group(0)
+            .spawn()?;
+        let pid = child.id() as i32;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) if cancel.load(Ordering::SeqCst) => {
+                    process_tree::kill_descendants(Some(pid), &marker);
+                    // SAFETY: the unreaped child owns the group made at spawn.
+                    unsafe { libc::kill(-pid, libc::SIGKILL) };
+                    break child.wait();
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                Err(error) => break Err(error),
+            }
+        }?;
+        // A finished command must not leave background work in the checkout.
+        process_tree::kill_descendants(None, &marker);
+        if cancel.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let check = Check {
+            command: command.into(),
+            exit: status.code(),
+            log,
+            base_failure: None,
+        };
+        self.store.db().execute(
+            "INSERT OR REPLACE INTO verification_checks(tree,command,exit,log,finished_ms) VALUES(?1,?2,?3,?4,?5)",
+            rusqlite::params![tree, command, check.exit, check.log.to_string_lossy(), store::now_ms()],
+        )?;
+        Ok(Some(check))
+    }
+}
+
+fn tail(path: &Path) -> Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(4 * TAIL as u64)))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(agent::clip_tail(&String::from_utf8_lossy(&bytes), TAIL))
+}
+
+#[cfg(test)]
+#[path = "verification/tests.rs"]
+mod tests;

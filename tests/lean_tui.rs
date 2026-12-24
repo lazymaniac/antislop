@@ -6440,6 +6440,7 @@ mod config_editor_acceptance {
     fn serialized_config_field_paths(source: &str) -> BTreeSet<Vec<String>> {
         use antislop::config::{
             CommandLine, OrchestratorConfig, Policy, Profile, ProviderConfig, RoleRouting,
+            Verification,
         };
         let config = Config::from_toml(source).unwrap();
         let fixture = Config {
@@ -6447,6 +6448,9 @@ mod config_editor_acceptance {
             policy: Policy {
                 local_commits: config.policy.local_commits,
                 single_agent: config.policy.single_agent,
+            },
+            verification: Verification {
+                commands: vec!["schema-probe".into()],
             },
             providers: config
                 .providers
@@ -6561,6 +6565,7 @@ mod config_editor_acceptance {
                     "effort" => (json!(if old == "low" { "medium" } else { "low" }), true),
                     "binary" => (json!("/tmp/config-editor-test-binary"), false),
                     "args" => (json!(["--edited", "two words"]), false),
+                    "commands" => (json!(["cargo test", "cargo fmt --check"]), false),
                     "command" => (
                         json!(["/tmp/config-editor-test-command", "--launch"]),
                         false,
@@ -6602,7 +6607,7 @@ mod config_editor_acceptance {
             for index in 0..editor.fields.len() {
                 let field = &editor.fields[index];
                 let key = field.path.last().unwrap().as_str();
-                if matches!(key, "args" | "command")
+                if matches!(key, "args" | "command" | "commands")
                     || field.path[0] == "profiles" && matches!(key, "binary" | "model")
                 {
                     edit(editor, index, "", false);
@@ -6621,6 +6626,7 @@ mod config_editor_acceptance {
                     .values()
                     .all(|p| p.args.is_empty() && p.command.is_none())
             );
+            assert!(cleared.verification.is_empty());
             assert!(cleared.profiles.values().all(|p| p.args.is_empty()
                 && p.command.is_none()
                 && p.binary.is_none()
