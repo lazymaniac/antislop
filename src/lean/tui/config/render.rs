@@ -26,6 +26,7 @@ struct ControlValue {
 }
 
 const MIN_TEXT_VALUE_WIDTH: usize = 12;
+const ERROR_HEAD: &str = " ERROR: JSON array";
 
 struct RenderRow {
     label_above: Option<Line<'static>>,
@@ -508,11 +509,13 @@ impl ConfigEditor {
             label.to_owned()
         };
         let value = control_value(field, kind);
+        let error_room = field.error.as_ref().map_or(0, |_| ERROR_HEAD.width());
         let needed_value_width = if kind == ControlKind::Text {
             MIN_TEXT_VALUE_WIDTH
         } else {
             value.text.width()
-        } + usize::from(field.error.is_some());
+        } + usize::from(field.error.is_some())
+            + error_room;
         let mut prefix = format!("{label}  ");
         let room_beside_label = width.saturating_sub(prefix.width());
         let crowded = room_beside_label < needed_value_width
@@ -531,8 +534,10 @@ impl ConfigEditor {
         let cursor_or_ellipsis_cell = field.error.is_some()
             || kind == ControlKind::Text
             || selected && value.text.width() > width.saturating_sub(prefix_width);
-        let value_width = width
-            .saturating_sub(prefix_width + usize::from(cursor_or_ellipsis_cell))
+        let value_room = width.saturating_sub(prefix_width + usize::from(cursor_or_ellipsis_cell));
+        let value_width = value_room
+            .saturating_sub(error_room)
+            .max(value_room.min(MIN_TEXT_VALUE_WIDTH))
             .max(1);
         let mut displayed_input = InputBuffer::with_text(value.text.clone());
         displayed_input.cursor = value.cursor;
@@ -561,10 +566,12 @@ impl ConfigEditor {
             lines
                 .get(row)
                 .or_else(|| lines.last())
-                .map(String::as_str)
+                .cloned()
                 .unwrap_or_default()
+        } else if field.error.is_some() {
+            fit(theme, &value.text, value_width)
         } else {
-            value.text.as_str()
+            value.text.clone()
         };
         let error = field
             .error

@@ -261,6 +261,54 @@ fn optional_overrides_commands_and_field_errors_round_trip() {
 }
 
 #[test]
+fn malformed_args_and_command_state_the_expected_json_array() {
+    const TYPED: &str = "--model example --verbose --sandbox read-only --search";
+    let detail = serde_json::from_str::<Vec<String>>(TYPED)
+        .unwrap_err()
+        .to_string();
+    for leaf in ["args", "command"] {
+        let mut editor = ConfigEditor::new(
+            include_str!("../../../../examples/antislop.toml"),
+            "/project/antislop.toml".into(),
+        )
+        .unwrap();
+        let index = field_index(&editor, ["providers", "codex", leaf]);
+        editor.fields[index].input = InputBuffer::with_text(TYPED);
+        assert!(editor.source().is_none(), "{leaf} save must be refused");
+        let error = editor.fields[index].error.clone().unwrap();
+        assert!(
+            error.starts_with("JSON array of strings expected"),
+            "{error}"
+        );
+        assert!(error.contains(&detail), "{error}");
+        assert_eq!(editor.status, error);
+        assert_eq!(editor.selected, index);
+        assert_eq!(editor.fields[index].input.text, TYPED);
+
+        let (_, text) = render_config(&editor, 80, 24);
+        assert!(
+            text.contains(" ERROR: JSON array"),
+            "{leaf} inline error: {text}"
+        );
+        editor.key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        let (terminal, _) = render_config(&editor, 80, 24);
+        let shown = screen_rows(&terminal, 80).join("\n");
+        let squashed = |text: &str| text.split_whitespace().collect::<String>();
+        let pane: String = shown
+            .lines()
+            .map(|line| line.chars().skip(22).collect::<String>())
+            .map(|line| line.trim_matches([' ', '│']).to_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            squashed(&pane).contains(&squashed(&format!("Error: {error}"))),
+            "{leaf}: full error unreachable:\n{shown}"
+        );
+        assert_eq!(editor.fields[index].input.text, TYPED);
+    }
+}
+
+#[test]
 fn same_field_semantic_issues_keep_every_raw_diagnostic() {
     let mut editor = ConfigEditor::new(
         include_str!("../../../../examples/antislop.toml"),

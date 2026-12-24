@@ -198,7 +198,7 @@ fn value_from_text(path: &[String], text: &str) -> Result<Value, String> {
     let value = match key {
         "args" | "command" if !text.is_empty() => serde_json::from_str::<Vec<String>>(text)
             .map(|v| serde_json::json!(v))
-            .map_err(|e| e.to_string())?,
+            .map_err(|e| format!(r#"JSON array of strings expected, e.g. ["a"]: {e}"#))?,
         "args" => serde_json::json!([]),
         "local_commits" | "single_agent" => text
             .parse::<bool>()
