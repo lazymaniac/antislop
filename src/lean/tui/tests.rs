@@ -4176,9 +4176,30 @@ fn workbench_completion_key_marks_the_selected_action_as_pending_for_this_sessio
     app.navigation.screen = Screen::Workbench;
     app.navigation.target = WorkbenchTarget::Session;
     app.details = Some(Details::new("conversation".into()));
-    app.view.apply(&serde_json::json!({"seq":1,"kind":"session_completed","payload":{"branch":"feature/final","summary":"Finished"}}));
+    app.apply_update(Update::Events {
+        conversation: app.conversation.clone(),
+        generation: app.generation,
+        events: vec![
+            serde_json::json!({"seq":1,"kind":"session_completed","payload":{"branch":"feature/final","summary":"Finished"}}),
+        ],
+        idle: true,
+        observer: false,
+    });
+    assert_eq!(
+        app.input_owner(input_owner::InputKind::Key),
+        input_owner::InputOwner::Decision,
+        "a finished session asks like every other decision"
+    );
 
     app.key(key_press(KeyCode::Char('2')));
+    let TranscriptCard::Completion { actions, .. } = app.view.cards.last().unwrap() else {
+        panic!("completion card remains the source of action state");
+    };
+    assert!(
+        actions.iter().all(|action| action.result.is_none()),
+        "a digit raises the option and Enter confirms it"
+    );
+    app.key(key_press(KeyCode::Enter));
 
     let TranscriptCard::Completion {
         actions, selected, ..
@@ -4209,7 +4230,7 @@ fn completion_actions_expire_when_work_continues_and_return_for_the_next_complet
     // is applied to the expectation too, so this holds in ascii mode.
     let chrome = Theme::from_env();
     let question = chrome.chrome("orchestrator question \u{b7} 1 of 1");
-    let highlighted = chrome.chrome("> Continue work");
+    let highlighted = chrome.chrome("> 1. Continue work");
     let head_shown = |terminal: &Terminal<TestBackend>| {
         let screen = terminal_text(terminal);
         screen.contains(&question) && screen.contains(&highlighted)

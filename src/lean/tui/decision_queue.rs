@@ -224,12 +224,17 @@ impl super::App {
                 .is_some_and(|form| form.event == *seq && form.sent);
             (!sent).then_some(*seq)
         });
+        let completion = self
+            .view
+            .active_completion()
+            .and_then(view::TranscriptCard::completion_awaiting_choice);
         self.view
             .approvals
             .iter()
             .filter(|approval| approval.awaits_user())
             .map(|approval| approval.seq)
             .chain(question)
+            .chain(completion)
             .max()
     }
 
@@ -736,19 +741,6 @@ impl super::App {
             },
         };
         self.decision_submissions.insert(key, settled);
-    }
-
-    /// Whether a `1`-`9` digit still names an action of the session completion
-    /// rather than an option of whatever decision heads the queue. Either no
-    /// decision waits, which is the chat surface with nothing queued, or the
-    /// completion itself heads it. A completion queued behind another decision
-    /// keeps its digits as the chat text they have always been, because only
-    /// the head answers a digit and a digit that raised an action the user
-    /// never confirmed is a request the daemon has to undo.
-    pub(in crate::lean::tui) fn completion_heads_the_queue(&self) -> bool {
-        self.decision_queue()
-            .first()
-            .is_none_or(|head| matches!(head.id, QueueId::Completion(_)))
     }
 }
 

@@ -623,7 +623,11 @@ fn workbench_completion_refusal_requires_the_dock_retry_gesture() {
         app.open_details("conversation".into());
         frame_text(&mut app);
 
+        // The digit raises the option, like in every other decision; Enter
+        // confirms it.
         assert!(app.key(key(KeyCode::Char('1'))));
+        assert!(completion_rpc(&listener, Duration::from_millis(150)).is_none());
+        assert!(app.key(key(KeyCode::Enter)));
         let (mut stream, request) = completion_rpc(&listener, Duration::from_secs(3)).unwrap();
         assert_eq!(request["action"], "continue_work");
         let raw_error = "fixture daemon refused the completion action";

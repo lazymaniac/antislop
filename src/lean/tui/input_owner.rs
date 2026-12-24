@@ -1,8 +1,8 @@
 //! Input ownership is derived, never stored alongside navigation or drafts.
 //! The order preserves keyboard priority. Event adapters explicitly delegate
 //! supported actions; an unsupported event belongs to the same layer and stops.
-//! An arriving question or approval focuses the decision dock until the user
-//! dismisses it or answers the waiting prompts. F1, application
+//! An arriving question, approval or session completion focuses the decision
+//! dock until the user dismisses it or answers the waiting prompts. F1, application
 //! exit, the config palette shortcut and the interview's conversation/palette
 //! shortcuts keep their existing positions in the keyboard adapter. Native key
 //! releases are still admitted only by shell's native_focused gate; other

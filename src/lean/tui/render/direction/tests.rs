@@ -477,7 +477,7 @@ fn a_result_that_arrives_reaches_the_row_the_dock_shows() {
         .collect::<Vec<_>>();
     assert_eq!(
         rows[1 + head.raised],
-        theme.chrome("Merge with main · succeeded: main caught up"),
+        theme.chrome("3. Merge with main · succeeded: main caught up"),
         "the raised row is the action the daemon just reported on, not the\
          detail row above it: {rows:?}"
     );
@@ -585,7 +585,7 @@ fn a_long_question_grows_the_dock_until_it_reads_in_full() {
         "the wrapped question reads in full, not just its first row: {screen:?}"
     );
     assert!(
-        screen.contains("> Confirm"),
+        screen.contains("> 1. Confirm"),
         "the raised option survives the growth: {screen:?}"
     );
     let dock = compact.direction_area;
@@ -856,4 +856,50 @@ fn row(terminal: &Terminal<TestBackend>, row: u16, width: u16) -> String {
     (0..width)
         .map(|column| buffer[(column, row)].symbol())
         .collect()
+}
+
+/// A finished session asks through the same panel as an approval: it takes the
+/// keys on arrival, numbers its options and names the same shortcuts.
+#[test]
+fn a_finished_session_uses_the_panel_of_every_other_decision() {
+    use crate::lean::tui::input_owner::{InputKind, InputOwner};
+    let theme = Theme::new(true, false);
+    let mut panels = Vec::new();
+    for event in [approval(1, "r", "Run the tests"), completed(1)] {
+        let mut app = App::test_app();
+        app.apply_update(Update::Events {
+            conversation: app.conversation.clone(),
+            generation: app.generation,
+            events: vec![event],
+            idle: true,
+            observer: false,
+        });
+        let terminal = draw(&mut app, 110, 30, &theme);
+        assert_eq!(app.input_owner(InputKind::Key), InputOwner::Decision);
+        let keybar = row(&terminal, 28, 110) + &row(&terminal, 29, 110);
+        assert!(keybar.contains("enter confirm"), "{keybar:?}");
+        assert!(painted(&terminal).contains("> 1. "));
+        panels.push(keybar);
+    }
+    assert_eq!(panels[0], panels[1]);
+}
+
+#[test]
+fn an_action_under_way_or_done_does_not_ask_again_and_a_failed_one_does() {
+    for (result, asks) in [
+        (json!({"status": "succeeded", "summary": "merged"}), false),
+        (json!({"status": "failed", "details": "raw"}), true),
+        (
+            json!({"status": "missing_inputs", "inputs": ["remote"]}),
+            true,
+        ),
+    ] {
+        let app = app_with(&[
+            completed(5),
+            json!({"seq": 6, "kind": "session_action_result", "payload": {
+                "action": "merge_with_main", "result": result}}),
+        ]);
+        assert_eq!(app.newest_prompt_arrival().is_some(), asks);
+        assert_eq!(app.decision_queue().len(), 1, "the choice stays available");
+    }
 }

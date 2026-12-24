@@ -303,7 +303,7 @@ fn help_details() -> &'static [&'static str] {
         "p                pin / unpin terminal owner",
         "Alt+Left/Right   previous / next result document",
         "Workbench       , / . select round; . on newest follows live work",
-        "F5 / u          task recovery actions; 1–3 session completion actions",
+        "F5 / u          task recovery actions",
         "Space / Ctrl+X  pause/continue or cancel the current session",
         "Ctrl+P          command palette",
         "t / Ctrl+K       native CLI input / selected stage composer",

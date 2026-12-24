@@ -81,17 +81,6 @@ impl App {
         })
     }
 
-    pub(in crate::lean::tui) fn session_action_shortcut(&mut self, index: usize) -> bool {
-        if let Some(view::TranscriptCard::Completion { seq, .. }) = self.view.active_completion() {
-            let id = QueueId::Completion(*seq);
-            if self.completion_retry(&id, index).is_some() {
-                self.raise_head_option(&id, index);
-                return true;
-            }
-        }
-        self.select_session_action(index)
-    }
-
     pub(in crate::lean::tui) fn completion_delivery_failures(
         &self,
         id: &QueueId,

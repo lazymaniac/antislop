@@ -65,6 +65,8 @@ pub(super) fn draw(
     true
 }
 
+/// What the session delivered. The choice of what happens next is made in the
+/// decision dock, like every other answer the user owes.
 fn completion_lines(completion: &Completion, width: usize, theme: &Theme) -> Vec<Line<'static>> {
     let branch = completion
         .branch
@@ -74,28 +76,6 @@ fn completion_lines(completion: &Completion, width: usize, theme: &Theme) -> Vec
         });
     let mut lines = Vec::new();
     append_wrapped(&mut lines, &branch, width, "", Some(theme.title()));
-    lines.push(Line::raw(""));
-    for (index, action) in completion.actions.iter().enumerate() {
-        let label = view::session_action_name(action.kind);
-        // One naming for an action and its result wherever it is listed; the
-        // daemon's own summary and details reach the user untouched.
-        let state = action
-            .result
-            .as_ref()
-            .map_or_else(|| "available".to_owned(), view::session_action_words);
-        let marker = if index == completion.selected {
-            theme.glyphs().pointer
-        } else {
-            " "
-        };
-        append_wrapped(
-            &mut lines,
-            &format!("{}. {label} {} {state}", index + 1, theme.glyphs().dot),
-            width,
-            marker,
-            None,
-        );
-    }
     lines.push(Line::raw(""));
     lines.push(Line::raw("Completion result:"));
     lines.extend(
@@ -113,9 +93,6 @@ fn completion_lines(completion: &Completion, width: usize, theme: &Theme) -> Vec
             None,
         );
     }
-    lines.push(Line::raw(
-        theme.chrome("Keys 1–3 run the matching action for this session."),
-    ));
     lines
 }
 

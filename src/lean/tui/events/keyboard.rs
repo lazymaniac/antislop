@@ -70,9 +70,7 @@ impl App {
         if matches!(
             self.input_owner(InputKind::Key),
             InputOwner::Navigation | InputOwner::Composer
-        ) && key.modifiers == KeyModifiers::ALT
-            && matches!(key.code, KeyCode::Up | KeyCode::Down)
-            && self.completion_error_scroll.step(key.code == KeyCode::Down)
+        ) && self.scroll_completion_error(key)
         {
             return true;
         }
@@ -764,7 +762,18 @@ impl App {
         self.diff.is_some() && self.graph_expanded.is_some()
     }
 
+    /// Alt+Up/Down scrolls the raw error the dock shows under a refused or
+    /// uncertain action, before either arrow can move the raised option.
+    fn scroll_completion_error(&mut self, key: KeyEvent) -> bool {
+        key.modifiers == KeyModifiers::ALT
+            && matches!(key.code, KeyCode::Up | KeyCode::Down)
+            && self.completion_error_scroll.step(key.code == KeyCode::Down)
+    }
+
     fn route_focused_decision(&mut self, key: KeyEvent) -> bool {
+        if self.scroll_completion_error(key) {
+            return true;
+        }
         if key.code == KeyCode::Esc {
             self.prompt_focus = decision_queue::PromptFocus::Dismissed;
         } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('o') {
