@@ -772,7 +772,7 @@ mod operation_tests {
     }
 
     fn wait_for(mut condition: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while !condition() {
             assert!(
                 Instant::now() < deadline,

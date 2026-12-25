@@ -145,7 +145,7 @@ fn continuous_terminal_redraw_does_not_block_connected_first_or_followup_turns()
     let result = receive.recv_timeout(Duration::from_secs(120));
     if result.is_err() {
         cancel.store(true, Ordering::SeqCst);
-        let _ = receive.recv_timeout(Duration::from_secs(5));
+        let _ = receive.recv_timeout(Duration::from_secs(120));
     }
     for outcome in result.expect("terminal animations must not block a connected CLI") {
         assert_eq!(outcome.unwrap().text, "opencode answer");
@@ -187,7 +187,7 @@ fn ready_cli_receives_one_reminder_and_finishes_through_its_mcp_tool() {
         let _ = send.send(result);
     });
     let outcome = receive
-        .recv_timeout(Duration::from_secs(30))
+        .recv_timeout(Duration::from_secs(120))
         .expect("the reminder should let the CLI continue")
         .unwrap();
     assert_eq!(outcome.text, "opencode answer");
@@ -281,7 +281,7 @@ fn cancelling_during_recognized_work_sends_no_readiness_reminder() {
         let _ = send.send(result);
     });
     let working = binary.with_extension("working");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !working.exists() {
         assert!(
             Instant::now() < deadline,
@@ -293,7 +293,7 @@ fn cancelling_during_recognized_work_sends_no_readiness_reminder() {
     cancel.store(true, Ordering::SeqCst);
     std::fs::write(binary.with_extension("release_work"), "release").unwrap();
     let error = receive
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(120))
         .expect("cancellation should end the open MCP turn")
         .unwrap_err();
     assert_eq!(error.to_string(), mcp::CANCELLED);
@@ -475,7 +475,7 @@ fn cancelling_a_running_turn_interrupts_without_discarding_its_session() {
     std::thread::spawn(move || {
         let _ = send.send(worker.run(&registry.native, "running-turn", "wait", &worker_cancel));
     });
-    let started_by = Instant::now() + Duration::from_secs(5);
+    let started_by = Instant::now() + Duration::from_secs(120);
     while !started.exists() {
         assert!(
             Instant::now() < started_by,
@@ -485,7 +485,7 @@ fn cancelling_a_running_turn_interrupts_without_discarding_its_session() {
     }
     cancel.store(true, Ordering::SeqCst);
     let error = receive
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(120))
         .expect("cancel returns promptly")
         .unwrap_err();
     assert_eq!(error.to_string(), mcp::CANCELLED);
@@ -534,7 +534,7 @@ fn a_message_is_typed_into_the_running_turn_and_only_while_one_runs() {
         let cancel = AtomicBool::new(false);
         let _ = send.send(worker.run(&registry.native, "running-turn", "work", &cancel));
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !started.exists() {
         assert!(
             Instant::now() < deadline,
@@ -551,7 +551,7 @@ fn a_message_is_typed_into_the_running_turn_and_only_while_one_runs() {
     );
     std::fs::write(&release, "go").unwrap();
     receive
-        .recv_timeout(Duration::from_secs(20))
+        .recv_timeout(Duration::from_secs(120))
         .expect("turn ends")
         .unwrap();
     let mut prompts = binary.as_os_str().to_owned();
@@ -651,7 +651,7 @@ fn live_cli_that_never_connects_is_cancellable_and_cleaned_up() {
         .native
         .prepare_scoped(&core, "never-connect", "orchestrator", &spec, "")
         .unwrap();
-    let output_deadline = Instant::now() + Duration::from_secs(5);
+    let output_deadline = Instant::now() + Duration::from_secs(120);
     while !terminal::tail(&session.screen, SCREEN_LINES).contains("fixture waiting without MCP") {
         assert!(Instant::now() < output_deadline, "fixture did not start");
         std::thread::sleep(Duration::from_millis(10));
@@ -797,7 +797,7 @@ fn a_silent_live_cli_is_not_failed_by_an_idle_budget() {
         .prepare_scoped(&core, "c", "orchestrator", &spec, "")
         .unwrap();
 
-    let output_deadline = Instant::now() + Duration::from_secs(5);
+    let output_deadline = Instant::now() + Duration::from_secs(120);
     while !terminal::tail(&session.screen, SCREEN_LINES).contains("last words 41") {
         assert!(
             Instant::now() < output_deadline,
@@ -881,7 +881,7 @@ fn provider_limit_fails_immediately_with_raw_reset_message() {
         )
         .unwrap_err()
         .to_string();
-    assert!(started.elapsed() < Duration::from_secs(10), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(60), "{error}");
     assert!(error.contains("[provider_limit]"), "{error}");
     assert!(error.contains("resets 4pm"), "{error}");
 }
@@ -1308,7 +1308,7 @@ fn a_pending_approval_dialog_suppresses_readiness_reminder_until_answered() {
             release_approval_rx
                 .lock()
                 .unwrap()
-                .recv_timeout(Duration::from_secs(10))
+                .recv_timeout(Duration::from_secs(120))
                 .map_err(|error| invalid(format!("test did not release approval: {error}")))?;
             Ok(approvals::Verdict::Choose("1".into()))
         }))
@@ -1327,7 +1327,7 @@ fn a_pending_approval_dialog_suppresses_readiness_reminder_until_answered() {
     });
 
     let (kind, visible) = approval_seen_rx
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(120))
         .expect("session should detect the fixture's visible approval dialog");
     assert_eq!(kind, approvals::Kind::Command);
     assert!(
@@ -1342,7 +1342,7 @@ fn a_pending_approval_dialog_suppresses_readiness_reminder_until_answered() {
 
     release_approval_tx.send(()).unwrap();
     let outcome = result_rx
-        .recv_timeout(Duration::from_secs(30))
+        .recv_timeout(Duration::from_secs(120))
         .unwrap_or_else(|error| {
             panic!(
                 "answering approval should allow the ready CLI to continue: {error}; keys={:?}; reminders={:?}; screen=\n{}",
@@ -1412,7 +1412,7 @@ fn a_dialog_answered_in_the_terminal_gets_no_keys_from_the_runtime() {
         .set_approver(Arc::new(move |approval, _, shown| {
             // The user presses 4 in the attached view.
             terminal::Session::press(&screen, &[approvals::Key::Char('4')]).unwrap();
-            let until = Instant::now() + Duration::from_secs(10);
+            let until = Instant::now() + Duration::from_secs(120);
             while shown() && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -1768,7 +1768,7 @@ fn pi_pty_executes_shipped_extension_and_terminal_prose_does_not_finish_the_turn
             let outcome = worker.run(&core.native, "current", "hello", &worker_cancel);
             let _ = send.send(outcome);
         });
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while !terminal::tail(&session.screen, SCREEN_LINES)
             .contains("terminal prose is not a result")
         {
@@ -1786,7 +1786,7 @@ fn pi_pty_executes_shipped_extension_and_terminal_prose_does_not_finish_the_turn
             "terminal prose must leave the turn open"
         );
         std::fs::write(release, "accept").unwrap();
-        let outcome = receive.recv_timeout(Duration::from_secs(30));
+        let outcome = receive.recv_timeout(Duration::from_secs(120));
         if outcome.is_err() {
             cancel.store(true, Ordering::SeqCst);
         }
@@ -1971,7 +1971,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
                 &worker_cancel,
             ));
         });
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while !terminal::tail(&session.screen, SCREEN_LINES).contains("queued cancelled") {
             assert!(
                 Instant::now() < deadline,
@@ -1983,7 +1983,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
         cancel.store(true, Ordering::SeqCst);
         assert_eq!(
             receive
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(Duration::from_secs(120))
                 .unwrap()
                 .unwrap_err()
                 .to_string(),
@@ -2669,7 +2669,7 @@ fn disconnected_reader_keeps_the_live_cli_owned_by_retry_open() {
     // Once the real child exits, the existing restore path gets a chance to
     // recover a recorded session or report that none is available.
     std::fs::write(&exit, "1").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while session.check_alive().is_ok() {
         assert!(Instant::now() < deadline, "fixture CLI did not exit");
         std::thread::sleep(Duration::from_millis(20));

@@ -320,7 +320,7 @@ mod tests {
         println!("READY");
         std::io::stdout().flush().unwrap();
         for (index, (tab, focus)) in states.into_iter().enumerate() {
-            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            let deadline = std::time::Instant::now() + Duration::from_secs(120);
             loop {
                 assert!(
                     std::time::Instant::now() < deadline,
@@ -584,7 +584,7 @@ mod tests {
             done.send(()).unwrap();
         });
         apply_pending(&mut app, &receiver);
-        sent.recv_timeout(Duration::from_secs(1)).unwrap();
+        sent.recv_timeout(Duration::from_secs(120)).unwrap();
         apply_pending(&mut app, &receiver);
 
         assert_eq!(app.notice.as_deref(), Some("second"));

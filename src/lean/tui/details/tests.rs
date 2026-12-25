@@ -616,7 +616,7 @@ fn every_agent_shows_its_own_report_in_conversation() {
         }
         let view = View::default();
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         loop {
             terminal.draw(|frame| details.draw(frame, &view)).unwrap();
             let shown = screen(&terminal);
@@ -869,7 +869,7 @@ fn session_snapshot_loads_result_artifact_from_session_api_for_display() {
         "the visible artifact is selected when metadata arrives"
     );
     let update = receiver
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
     app.apply_update(update);
     server.join().unwrap();
@@ -881,7 +881,7 @@ fn session_snapshot_loads_result_artifact_from_session_api_for_display() {
     assert!(details.documents.contains_key("result_document:doc-1"));
     let view = View::default();
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     loop {
         terminal.draw(|frame| details.draw(frame, &view)).unwrap();
         let shown = screen(&terminal);

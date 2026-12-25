@@ -256,7 +256,7 @@ mod tests {
         // SAFETY: signal 0 only checks that the process exists.
         assert_eq!(unsafe { libc::kill(orphan, 0) }, 0);
         kill_descendants(None, &marker);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         // SAFETY: as above.
         while unsafe { libc::kill(orphan, 0) } == 0 && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(50));

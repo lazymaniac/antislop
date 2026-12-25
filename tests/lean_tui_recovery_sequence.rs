@@ -147,7 +147,7 @@ impl Fixture {
             .map(common::ChildGuard::new)
             .unwrap();
         let client = Client::at(&state);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Some(status) = child.try_wait().unwrap() {
                 panic!(

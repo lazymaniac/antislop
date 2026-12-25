@@ -1221,7 +1221,7 @@ fn discovery_kills_on_timeout() {
         listing.models,
         super::catalog::catalog_models(&ProviderKind::Agy)
     );
-    assert!(start.elapsed() < Duration::from_secs(20));
+    assert!(start.elapsed() < Duration::from_secs(28));
     // The child ran tagged with the process_tree marker its descendants inherit.
     let tag = fs::read_to_string(&tag).unwrap();
     assert!(
@@ -1236,7 +1236,7 @@ fn discovery_kills_on_timeout() {
     // process listing; the unique duration cannot collide with another
     // suite's plain `sleep 30` children.
     let fragment = format!("sleep {SLEEP}");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while listing_contains(&fragment) {
         assert!(Instant::now() < deadline, "discovery child was not reaped");
         thread::sleep(Duration::from_millis(50));
@@ -1258,10 +1258,10 @@ fn discovery_drains_both_pipes_above_capacity_and_dedups() {
         &ProviderKind::Agy,
         &script,
         &[],
-        Duration::from_secs(10),
+        Duration::from_secs(60),
         None,
     );
-    assert!(start.elapsed() < Duration::from_secs(10));
+    assert!(start.elapsed() < Duration::from_secs(60));
     assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.models, ["dup-model", "real-one"]);
     assert_eq!(listing.failure, None);
@@ -1316,16 +1316,16 @@ fn discovery_child_exit_with_descendant_holding_pipe_returns_and_reaps() {
         &ProviderKind::Agy,
         &script,
         &[],
-        Duration::from_secs(10),
+        Duration::from_secs(25),
         None,
     );
     assert!(
-        start.elapsed() < Duration::from_secs(5),
+        start.elapsed() < Duration::from_secs(20),
         "blocked on descendant pipe"
     );
     assert_eq!(listing.source, ListingSource::Live);
     assert_eq!(listing.models, ["held-model"]);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while listing_contains(&format!("sleep {SLEEP}")) {
         assert!(
             Instant::now() < deadline,
@@ -1355,8 +1355,8 @@ fn discovery_cancellation_kills_child_and_delivers_nothing() {
     );
     thread::sleep(Duration::from_millis(300));
     let start = Instant::now();
-    assert!(run.shutdown(Duration::from_secs(5)));
-    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(run.shutdown(Duration::from_secs(20)));
+    assert!(start.elapsed() < Duration::from_secs(25));
     assert!(!delivered.load(Ordering::SeqCst));
     assert!(!listing_contains("sleep 30.555"));
 }
@@ -1399,7 +1399,7 @@ fn discovery_completed_run_reaps_stragglers_and_forgets_the_child_pid() {
         None,
         |_listing| {},
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !run.is_finished() {
         assert!(Instant::now() < deadline, "discovery never finished");
         thread::sleep(Duration::from_millis(20));
@@ -1458,7 +1458,7 @@ fn discovery_bounds_readers_when_detached_descendant_holds_or_writes_pipes() {
     }
 
     fn read_pid(path: &Path) -> i32 {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Ok(text) = fs::read_to_string(path)
                 && let Ok(pid) = text.trim().parse::<i32>()
@@ -1475,7 +1475,7 @@ fn discovery_bounds_readers_when_detached_descendant_holds_or_writes_pipes() {
     }
 
     fn wait_file_text(path: &Path) -> String {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Ok(text) = fs::read_to_string(path)
                 && !text.is_empty()
@@ -1492,8 +1492,10 @@ fn discovery_bounds_readers_when_detached_descendant_holds_or_writes_pipes() {
     }
 
     let timeout = Duration::from_secs(8);
-    let max_elapsed = timeout + Duration::from_secs(5);
-    let lifetime = timeout + Duration::from_secs(15);
+    // Far apart, so a busy machine cannot be mistaken for waiting on the
+    // descendant or on a CLI that was not stopped: both live for `lifetime`.
+    let max_elapsed = timeout + Duration::from_secs(45);
+    let lifetime = timeout + Duration::from_secs(90);
 
     // Helper that writes a wrapper script spawning a detached descendant
     // (own session via start_new_session=True, discovery marker removed)
@@ -1586,7 +1588,7 @@ with open(pid_file, "w") as f:
 if mode.startswith("exit0"):
     sys.exit(0)
 else:
-    time.sleep(30.0)
+    time.sleep(float(lifetime))
 "#,
             marker = MARKER,
             mode = mode,

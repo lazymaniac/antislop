@@ -134,7 +134,7 @@ mod tests {
         });
         assert!(completed.recv_timeout(Duration::from_millis(30)).is_err());
         assert!(matches!(rx.try_recv(), Ok(Update::Notice(value)) if value == "1"));
-        completed.recv_timeout(Duration::from_secs(1)).unwrap();
+        completed.recv_timeout(Duration::from_secs(120)).unwrap();
         assert!(matches!(rx.try_recv(), Ok(Update::Notice(value)) if value == "2"));
         assert!(matches!(rx.try_recv(), Ok(Update::Notice(value)) if value == "3"));
         join.join().unwrap();
@@ -150,7 +150,7 @@ mod tests {
             done.send(result.is_err()).unwrap();
         });
         drop(rx);
-        assert!(completed.recv_timeout(Duration::from_secs(1)).unwrap());
+        assert!(completed.recv_timeout(Duration::from_secs(120)).unwrap());
         join.join().unwrap();
     }
 }

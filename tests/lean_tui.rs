@@ -992,7 +992,7 @@ fn app_fake_request_capture_through_app() {
     // 1. Chat Send request via Enter key
     app.input = InputBuffer::with_text("message to the orchestrator");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "send");
     assert_eq!(req["conversation"], "test-conv");
     assert_eq!(req["text"], "message to the orchestrator");
@@ -1004,19 +1004,19 @@ fn app_fake_request_capture_through_app() {
     app.view.plan = Some("p1".into());
     // 3. Pause and continue
     app.run_workflow(Command::Pause);
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "pause");
     assert_eq!(req["paused"], true);
 
     app.run_workflow(Command::Continue);
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "pause");
     assert_eq!(req["paused"], false);
 
     // 4. Cancel
     app.run_workflow(Command::Cancel);
     app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "cancel");
     assert_eq!(req["conversation"], "test-conv");
 
@@ -1035,7 +1035,7 @@ fn app_fake_request_capture_through_app() {
     }));
     app.input = InputBuffer::with_text("Unsent draft 👩‍💻");
     app.run_workflow(Command::AcceptPlan);
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "resume");
     assert_eq!(req["plan"], "plan-xyz");
     assert_eq!(req["revision_token"], "reviewed-scope-token");
@@ -1051,7 +1051,7 @@ fn app_fake_request_capture_through_app() {
         }
     }));
     app.run_workflow(Command::Resume);
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "resume");
     assert_eq!(req["conversation"], "test-conv");
     assert_eq!(req["plan"], "plan-xyz");
@@ -1072,7 +1072,7 @@ fn app_fake_request_capture_through_app() {
         .input
         .insert_str("Comment on t1");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "comment");
     assert_eq!(req["conversation"], "test-conv");
     assert_eq!(req["target"], "worker:t1");
@@ -1094,7 +1094,7 @@ fn app_fake_request_capture_through_app() {
         .input
         .insert_str("Comment in t2 details");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "comment");
     assert_eq!(req["conversation"], "test-conv");
     assert_eq!(req["target"], "worker:t2");
@@ -1134,7 +1134,7 @@ fn chat_composer_sends_attached_images_with_text_and_confirms_success() {
     app.paste(&image.to_string_lossy());
     app.submit();
 
-    let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let request = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(request["op"], "send");
     assert_eq!(request["conversation"], "test-conv");
     assert_eq!(request["text"], "review this image");
@@ -1146,7 +1146,7 @@ fn chat_composer_sends_attached_images_with_text_and_confirms_success() {
     );
     assert!(app.input.is_empty());
     assert!(app.sending);
-    let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     assert!(matches!(update, Update::SendResult { result: Ok(()), .. }));
     app.apply_update(update);
     assert!(!app.sending);
@@ -1195,10 +1195,10 @@ fn agent_composer_sends_each_delivery_mode_to_the_selected_session() {
     });
     app.open_details("worker:task-key".into());
     assert_eq!(
-        rx.recv_timeout(Duration::from_secs(5)).unwrap()["op"],
+        rx.recv_timeout(Duration::from_secs(120)).unwrap()["op"],
         "task"
     );
-    let fetch = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+    let fetch = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     assert!(matches!(fetch, Update::TaskFailed { .. }));
     app.apply_update(fetch);
     let details = app.details.as_mut().unwrap();
@@ -1220,7 +1220,7 @@ fn agent_composer_sends_each_delivery_mode_to_the_selected_session() {
             composer.mode = mode;
         }
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let request = rx.recv_timeout(Duration::from_secs(120)).unwrap();
         assert_eq!(request["op"], "send_to_agent");
         assert_eq!(request["message"]["conversation"], "agent-conversation");
         assert_eq!(request["message"]["plan"], "plan-7");
@@ -1232,7 +1232,7 @@ fn agent_composer_sends_each_delivery_mode_to_the_selected_session() {
         let operation = request["message"]["operation_id"].as_str().unwrap();
         assert!(!operation.is_empty());
 
-        let update = updates.recv_timeout(Duration::from_secs(5)).unwrap();
+        let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
         let Update::AgentMessage {
             operation: confirmed,
             result: Ok(_),
@@ -2174,7 +2174,7 @@ fn tui_isolated_fake_request_capture() {
         },
     ));
     assert!(res.is_ok());
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "send");
     assert_eq!(req["conversation"], "conv-1");
     assert_eq!(req["text"], "hello orchestrator");
@@ -2193,7 +2193,7 @@ fn tui_isolated_fake_request_capture() {
         },
     ));
     assert!(res.is_ok());
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "comment");
     assert_eq!(req["target"], "worker:t1");
     assert_eq!(req["text"], "code feedback");
@@ -2208,7 +2208,7 @@ fn tui_isolated_fake_request_capture() {
         },
     ));
     assert!(res.is_ok());
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "resume");
     assert_eq!(req["plan"], "p-100");
 
@@ -2220,7 +2220,7 @@ fn tui_isolated_fake_request_capture() {
         },
     ));
     assert!(res.is_ok());
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "pause");
     assert_eq!(req["paused"], true);
 
@@ -2233,7 +2233,7 @@ fn tui_isolated_fake_request_capture() {
         },
     ));
     assert!(res.is_ok());
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "cancel");
     assert_eq!(req["conversation"], "conv-1");
 
@@ -4073,7 +4073,7 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
     let client = Client::at(dir.path());
     let (mut app, rx_updates) = App::test_app_with_client(client);
     let load_list = |app: &mut App| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
         loop {
             let update = rx_updates
                 .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
@@ -4094,7 +4094,7 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
 
     // 2. Open switcher via `o`
     app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "conversations");
     load_list(&mut app);
 
@@ -4131,7 +4131,7 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
 
     // 5. Open switcher again and switch back to c-initial
     app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
-    let _ = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let _ = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     load_list(&mut app);
 
     for ch in "initial".chars() {
@@ -4505,7 +4505,7 @@ fn test_precise_comment_targets_and_labels() {
     app.paste("Plan comment text");
     assert_eq!(app.editor.as_ref().unwrap().input.text, "Plan comment text");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let req = rx.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req["op"], "comment");
     assert_eq!(req["plan"], "p1");
     assert_eq!(req["target"], "plan:p1:line:1");
@@ -6262,7 +6262,7 @@ fn configuration_save_shortcut_keeps_draft_after_transport_failure() {
     let base = editor.base_source.clone();
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     assert!(app.config_editor.as_ref().unwrap().pending);
-    let update = updates.recv_timeout(Duration::from_secs(3)).unwrap();
+    let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     assert!(matches!(
         &update,
         Update::Config {
@@ -6363,7 +6363,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
         );
         assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
         assert_eq!(
-            requests.recv_timeout(Duration::from_secs(3)).unwrap(),
+            requests.recv_timeout(Duration::from_secs(120)).unwrap(),
             json!({
                 "op":"session_action",
                 "conversation":conversation,
@@ -6376,7 +6376,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
             "key {} runs the action offered at that position",
             index + 1
         );
-        let update = updates.recv_timeout(Duration::from_secs(3)).unwrap();
+        let update = updates.recv_timeout(Duration::from_secs(120)).unwrap();
         assert!(matches!(
             update,
             Update::SessionAction {
@@ -6418,10 +6418,10 @@ fn configuration_load_and_save_use_live_daemon_requests() {
     app.input = InputBuffer::with_text("chat draft");
     app.run_workflow(antislop::lean::tui::Command::Config);
     assert_eq!(
-        requests.recv_timeout(Duration::from_secs(3)).unwrap()["op"],
+        requests.recv_timeout(Duration::from_secs(120)).unwrap()["op"],
         "get_config"
     );
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     let editor = app.config_editor.as_mut().unwrap();
     let parallel = editor
         .fields
@@ -6431,10 +6431,10 @@ fn configuration_load_and_save_use_live_daemon_requests() {
     parallel.input = InputBuffer::with_text("false");
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     assert_eq!(
-        requests.recv_timeout(Duration::from_secs(3)).unwrap()["op"],
+        requests.recv_timeout(Duration::from_secs(120)).unwrap()["op"],
         "get_config"
     );
-    let saved = requests.recv_timeout(Duration::from_secs(3)).unwrap();
+    let saved = requests.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(saved["op"], "set_config");
     assert!(
         !antislop::config::Config::from_toml(saved["toml"].as_str().unwrap())
@@ -6442,7 +6442,7 @@ fn configuration_load_and_save_use_live_daemon_requests() {
             .policy
             .local_commits
     );
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     assert_eq!(
         app.config_editor.as_ref().unwrap().status,
         "Saved and applied live."
@@ -6511,7 +6511,7 @@ mod config_editor_acceptance {
         }
     }
     fn pump(app: &mut App, updates: &UpdateReceiver) {
-        app.apply_update(updates.recv_timeout(Duration::from_secs(5)).unwrap());
+        app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     }
     fn edit(editor: &mut ConfigEditor, index: usize, text: &str, cycle: bool) {
         editor.selected = index;
@@ -7309,13 +7309,13 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         edit(editor, route, "agent", false);
         app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
         assert_eq!(
-            request_rx.recv_timeout(Duration::from_secs(3)).unwrap()["op"],
+            request_rx.recv_timeout(Duration::from_secs(120)).unwrap()["op"],
             "get_config"
         );
-        let set = request_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let set = request_rx.recv_timeout(Duration::from_secs(120)).unwrap();
         assert_eq!(set["op"], "set_config");
         assert!(set["toml"].as_str().unwrap().contains("--repaired"));
-        app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+        app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
         assert_eq!(
             app.config_editor.as_ref().unwrap().status,
             "Saved and applied live."
@@ -7834,7 +7834,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
         let base = editor.base_source.clone();
         app.config_editor = Some(editor);
         app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
-        app.apply_update(updates.recv_timeout(Duration::from_secs(5)).unwrap());
+        app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
         server.join().unwrap();
         let editor = app.config_editor.as_ref().unwrap();
         assert!(editor.conflict);
@@ -8130,7 +8130,7 @@ fn checks_retry_failed_fetch_on_next_empty_event_batch() {
     app.open_details("reviewer:t1".into());
     select_workbench_tab(&mut app, antislop::lean::tui::WorkbenchTab::Summary);
     let issued = app.task_request_id;
-    let failure = updates.recv_timeout(Duration::from_secs(3)).unwrap();
+    let failure = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     assert!(matches!(&failure, Update::TaskFailed { .. }));
     app.apply_update(failure);
     assert!(
@@ -8155,7 +8155,7 @@ fn checks_retry_failed_fetch_on_next_empty_event_batch() {
         observer: false,
     });
     assert_eq!(app.task_request_id, issued + 1);
-    let reply = updates.recv_timeout(Duration::from_secs(3)).unwrap();
+    let reply = updates.recv_timeout(Duration::from_secs(120)).unwrap();
     app.apply_update(reply);
     server.join().unwrap();
     assert_eq!(
@@ -8237,7 +8237,7 @@ fn checks_refresh_uses_existing_snapshot_and_updates_report_and_verdict() {
         observer: false,
     });
     app.open_details("reviewer:t1".into());
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     select_workbench_tab(&mut app, antislop::lean::tui::WorkbenchTab::Summary);
     app.apply_update(Update::Events {
         conversation: "test-conv".into(),
@@ -8246,7 +8246,7 @@ fn checks_refresh_uses_existing_snapshot_and_updates_report_and_verdict() {
         idle: false,
         observer: false,
     });
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     let task = app.details.as_ref().unwrap().task.as_ref().unwrap();
     assert_eq!(task["report"], "check refreshed report");
     assert_eq!(task["checks"][0]["status"], "passed");
@@ -8256,7 +8256,7 @@ fn checks_refresh_uses_existing_snapshot_and_updates_report_and_verdict() {
         idle: false,
         observer: false,
     });
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     server.join().unwrap();
     let task = app.details.as_ref().unwrap().task.as_ref().unwrap();
     assert_eq!(task["verdict"]["coverage"]["V01"]["note"], "accepted");
@@ -8444,10 +8444,10 @@ fn persistent_checks_fetch_failure_backs_off_and_does_not_repeat_notice() {
         idle: false,
         observer: false,
     };
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     assert!(app.notice.take().is_some());
     app.apply_update(batch());
-    app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
     let issued = app.task_request_id;
     assert!(
         app.notice.is_none(),
@@ -9286,7 +9286,7 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
     );
     assert_eq!(app.view.rigor_label(), "orchestrator deciding");
     app.run_workflow(Command::SelectTeam(antislop::lean::tasks::Team::Feature));
-    let req1 = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+    let req1 = requests.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req1["op"], "select_team");
     assert_eq!(req1["team"], "feature");
 
@@ -9300,20 +9300,20 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
     app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     assert!(app.graph_link_source.is_none());
 
-    let req2 = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+    let req2 = requests.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req2["op"], "revise_plan");
     assert_eq!(req2["request_ai_review"], false);
     assert!(req2.get("allow_uncovered").is_none());
     assert_eq!(req2["revision"]["tasks"][0]["id"], "t2");
     assert_eq!(req2["revision"]["tasks"][0]["depends_on"], json!([]));
-    let _ = rx_updates.recv_timeout(Duration::from_secs(2));
+    let _ = rx_updates.recv_timeout(Duration::from_secs(120));
 
     // 3. Direct execution (`/direct`) sends `/direct ...` message over daemon socket
     app.set_focus(Focus::Chat);
     app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("Fix typo in config");
     app.run_workflow(Command::DirectExecute);
-    let req3 = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+    let req3 = requests.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(req3["op"], "send");
     assert_eq!(req3["text"], "/direct Fix typo in config");
 

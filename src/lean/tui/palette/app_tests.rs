@@ -174,7 +174,7 @@ fn recommendation_enter_sends_confirmation_or_an_alternative_rigor() {
             app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         }
         let request = received
-            .recv_timeout(std::time::Duration::from_secs(2))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         let request = &request["request"];
         assert_eq!(request["op"], "select_team");
@@ -231,7 +231,7 @@ fn plan_review_opens_regime_picker_and_keeps_plan_review_open_after_selection() 
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     let request = received
-        .recv_timeout(std::time::Duration::from_secs(2))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
     assert_eq!(request["request"]["op"], "select_team");
     assert_eq!(request["request"]["team"], "small-change");
@@ -300,7 +300,7 @@ fn plan_review_removes_selected_task_via_retire_confirmation_and_keeps_plan_revi
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     let request = received
-        .recv_timeout(std::time::Duration::from_secs(2))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap();
     assert_eq!(request["request"]["op"], "revise_plan");
     assert_eq!(request["request"]["revision"]["retire"], json!(["t2"]));

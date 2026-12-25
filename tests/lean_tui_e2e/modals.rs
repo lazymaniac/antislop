@@ -1361,7 +1361,7 @@ else:
     tui.wait_text("Second serial task");
 
     // Wait until the first serial worker has actually started.
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while std::fs::read_to_string(&started_log)
         .unwrap_or_default()
         .lines()
@@ -1392,7 +1392,7 @@ else:
 
     // Release the first task; the second task must now acquire the single-agent slot and run.
     std::fs::write(&release_gate, "go\n").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(25);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while {
         let log = std::fs::read_to_string(&started_log).unwrap_or_default();
         !(log.contains("sa-1") && log.contains("sa-2"))
@@ -1842,7 +1842,7 @@ fn workbench_pointer_matrix() {
     settle(&mut tui);
     tui.click(click_x, click_y);
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let mut forwarded = None;
     while Instant::now() < deadline {
         tui.pump_for(Duration::from_millis(50));

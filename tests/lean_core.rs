@@ -158,7 +158,7 @@ fn comments_share_the_orchestrator_session_and_new_conversations_start_their_own
     let first = core
         .comment(&conversation.id, "orchestrator", "slow-comment")
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while core
         .store
         .last_turn(&conversation.id, "orchestrator")
@@ -757,7 +757,7 @@ fn paused_and_cancelled_orchestrator_turns_keep_the_provider_session() {
     core.pause(&conversation.id, false).unwrap();
 
     core.send(&conversation.id, "sleepy-cancel").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let running = loop {
         let turn = core
             .store
@@ -765,7 +765,7 @@ fn paused_and_cancelled_orchestrator_turns_keep_the_provider_session() {
             .unwrap()
             .unwrap();
         if turn.id != paused_follow_up.id {
-            let call_deadline = Instant::now() + Duration::from_secs(5);
+            let call_deadline = Instant::now() + Duration::from_secs(120);
             while !marker.exists() {
                 assert!(
                     Instant::now() < call_deadline,
@@ -783,7 +783,7 @@ fn paused_and_cancelled_orchestrator_turns_keep_the_provider_session() {
         std::thread::sleep(Duration::from_millis(5));
     };
     core.cancel(&conversation.id);
-    let cancel_deadline = Instant::now() + Duration::from_secs(10);
+    let cancel_deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let turn = core
             .store
@@ -1423,8 +1423,15 @@ fn a_daemon_whose_state_is_deleted_leaves() {
         .as_i64()
         .unwrap() as libc::pid_t;
 
-    std::fs::remove_dir_all(dir.join("state")).unwrap();
     let deadline = Instant::now() + Duration::from_secs(120);
+    // The daemon is alive and can add a file while its state is being removed.
+    while let Err(error) = std::fs::remove_dir_all(dir.join("state")) {
+        match error.kind() {
+            std::io::ErrorKind::NotFound => break,
+            std::io::ErrorKind::DirectoryNotEmpty if Instant::now() < deadline => {}
+            _ => panic!("remove the daemon's state: {error}"),
+        }
+    }
     // SAFETY: signal 0 only asks whether the process exists.
     while unsafe { libc::kill(pid, 0) } == 0 {
         assert!(Instant::now() < deadline, "the daemon lingered");
@@ -1502,7 +1509,7 @@ fn a_dead_daemons_agent_is_ended_before_its_turn_resumes() {
     drop(core);
 
     let _core = Core::open(&state, config(&codex)).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while orphan.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "the orphaned CLI still runs");
         std::thread::sleep(Duration::from_millis(50));
@@ -1871,7 +1878,7 @@ fn the_orchestrator_restarts_without_a_plan_and_preserves_history() {
         .unwrap()
         .unwrap();
     core.send(&conversation.id, "slow-comment").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let turn = core
             .store

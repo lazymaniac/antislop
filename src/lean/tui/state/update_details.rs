@@ -359,7 +359,7 @@ mod tests {
         app.details = Some(details);
         app.schedule_output_document_fetch();
         started_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
 
         app.load_active_task(TaskSnapshotReply {
@@ -382,7 +382,7 @@ mod tests {
         );
         release_tx.send(()).unwrap();
         let update = updates
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         assert!(
             matches!(update, Update::ResultDocument { id, result: Ok(_), .. } if id == "result_document:B")

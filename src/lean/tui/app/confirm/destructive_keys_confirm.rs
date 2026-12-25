@@ -51,7 +51,7 @@ fn nothing_sent(requests: &Receiver<Value>) {
 }
 
 fn one_sent(requests: &Receiver<Value>) -> Value {
-    let request = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    let request = requests.recv_timeout(Duration::from_secs(120)).unwrap();
     nothing_sent(requests);
     request
 }

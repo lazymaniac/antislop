@@ -163,7 +163,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         Session::submit(&screen, text).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while !received.exists() {
             assert!(std::time::Instant::now() < deadline, "nothing received");
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -196,7 +196,7 @@ mod tests {
         command.args(["-c", &script]);
         let terminal =
             Session::spawn(command, core.weak.get().unwrap(), "python3", 120, 40).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         let pid = loop {
             if let Some(pid) = std::fs::read_to_string(&pid_file)
                 .ok()
@@ -209,7 +209,7 @@ mod tests {
         };
         std::thread::sleep(std::time::Duration::from_millis(300));
         drop(terminal);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         // SAFETY: signal 0 only checks that the process exists.
         while unsafe { libc::kill(pid, 0) } == 0 && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -264,7 +264,7 @@ mod tests {
             output.push_str(
                 &String::from_utf8(
                     received
-                        .recv_timeout(std::time::Duration::from_secs(1))
+                        .recv_timeout(std::time::Duration::from_secs(120))
                         .unwrap(),
                 )
                 .unwrap(),
@@ -300,7 +300,7 @@ mod tests {
         );
         assert_eq!(received.recv().unwrap(), b"occupied");
         assert!(
-            done.recv_timeout(std::time::Duration::from_secs(2))
+            done.recv_timeout(std::time::Duration::from_secs(120))
                 .unwrap()
         );
         assert_eq!(

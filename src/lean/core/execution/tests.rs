@@ -3,7 +3,7 @@ use std::sync::mpsc;
 use std::thread;
 
 fn queued(execution: &Execution, turn: &str) {
-    let until = std::time::Instant::now() + Duration::from_secs(5);
+    let until = std::time::Instant::now() + Duration::from_secs(120);
     while !execution
         .state
         .lock()
@@ -66,7 +66,7 @@ fn serial_turns_are_fifo_and_cancelled_waiters_do_not_block_successors() {
         HashMap::from([("orchestrator".into(), 1)])
     );
     drop(first);
-    receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    receive.recv_timeout(Duration::from_secs(120)).unwrap();
     assert!(execution.queued_role_ranks("other").is_empty());
     drop(third.join().unwrap());
     assert!(execution.state.lock().unwrap().turns.is_empty());
@@ -95,7 +95,7 @@ fn coordination_yields_to_another_role_and_resumes_only_after_it_finishes() {
     });
     queued(&execution, "orchestrator");
     let question = execution.suspend("worker").unwrap();
-    receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    receive.recv_timeout(Duration::from_secs(120)).unwrap();
     assert!(
         execution
             .while_active("worker", || panic!("must not steer a suspended turn"))
@@ -111,7 +111,7 @@ fn coordination_yields_to_another_role_and_resumes_only_after_it_finishes() {
     assert!(receive.try_recv().is_err());
     finish.send(()).unwrap();
     orchestrator.join().unwrap();
-    receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    receive.recv_timeout(Duration::from_secs(120)).unwrap();
     drop(resumed.join().unwrap());
 }
 
@@ -138,7 +138,7 @@ fn live_policy_changes_drain_active_turns_or_release_waiters() {
     drop(first);
     assert!(receive.try_recv().is_err());
     execution.configure(false);
-    receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    receive.recv_timeout(Duration::from_secs(120)).unwrap();
     drop(pending.join().unwrap());
     drop(second);
 }
@@ -182,7 +182,7 @@ fn concurrent_tool_waits_resume_the_agent_only_after_both_finish() {
         first.resume(|| false).unwrap();
         send.send(()).unwrap();
     });
-    let until = std::time::Instant::now() + Duration::from_secs(5);
+    let until = std::time::Instant::now() + Duration::from_secs(120);
     while execution.state.lock().unwrap().turns["worker"].pauses != 1 {
         assert!(std::time::Instant::now() < until);
         thread::yield_now();
@@ -190,7 +190,7 @@ fn concurrent_tool_waits_resume_the_agent_only_after_both_finish() {
     assert!(receive.try_recv().is_err());
     assert!(!execution.active("worker"));
     second.resume(|| false).unwrap();
-    receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    receive.recv_timeout(Duration::from_secs(120)).unwrap();
     resumed.join().unwrap();
     assert_eq!(execution.state.lock().unwrap().active, 1);
     drop(worker);

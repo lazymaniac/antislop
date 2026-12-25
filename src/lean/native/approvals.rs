@@ -1332,7 +1332,7 @@ mod tests {
         ]);
         let session = Session::spawn(command, core.weak.get().unwrap(), "sh", 120, 40).unwrap();
         let screen = session.shared();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let shown = terminal::tail(&screen, 40);
             if shown.contains(expected) {

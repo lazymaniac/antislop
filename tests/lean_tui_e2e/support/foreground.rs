@@ -3,15 +3,21 @@ use crate::common::{cleanup_failure, retain_resources};
 use portable_pty::{
     Child, CommandBuilder, ExitStatus, MasterPty, NativePtySystem, PtySize, PtySystem,
 };
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const DEADLINE: Duration = Duration::from_secs(120);
 const QUERY: &[u8] = b"\x1b[?u";
 const DA_QUERY: &[u8] = b"\x1b[c";
+/// Every frame ends by showing or hiding the cursor.
+const FRAME_END: &[u8] = b"\x1b[?25";
 
 #[derive(Clone, Copy, Debug)]
 pub enum Keyboard {
@@ -28,19 +34,109 @@ impl Keyboard {
     }
 }
 
+/// The frontend's output. A test that waits for a file or a database row does
+/// not read the screen, and a full terminal buffer would then block the
+/// frontend before it handles the key the test waits for. So a thread reads
+/// whenever the test does not, and the test takes that output first.
+struct Output {
+    fd: RawFd,
+    reader: Box<dyn Read + Send>,
+    pending: VecDeque<Vec<u8>>,
+}
+
+impl Output {
+    fn take(&mut self, ms: i32) -> io::Result<Vec<u8>> {
+        match self.pending.pop_front() {
+            Some(chunk) => Ok(chunk),
+            None => self.read(ms),
+        }
+    }
+
+    /// Reads one chunk; empty when nothing arrives within `ms`.
+    fn read(&mut self, ms: i32) -> io::Result<Vec<u8>> {
+        let mut fd = libc::pollfd {
+            fd: self.fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            // SAFETY: fd is an initialized pollfd and the master remains alive.
+            let ready = unsafe { libc::poll(&mut fd, 1, ms) };
+            if ready == 0 {
+                return Ok(Vec::new());
+            }
+            if ready > 0 {
+                let mut buffer = vec![0; 4096];
+                let count = self.reader.read(&mut buffer)?;
+                buffer.truncate(count);
+                return Ok(buffer);
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+}
+
+/// Reads the output while the test is busy elsewhere, until dropped.
+struct Drain {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drain {
+    fn start(output: Arc<Mutex<Output>>) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let thread = std::thread::spawn(move || {
+            while !stopped.load(Ordering::SeqCst) {
+                // The test holds the lock while it reads by itself. It also
+                // meets and reports any read error.
+                if let Ok(mut output) = output.try_lock() {
+                    while let Ok(chunk) = output.read(0)
+                        && !chunk.is_empty()
+                    {
+                        output.pending.push_back(chunk);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Drain {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 type TermiosRestored = Box<dyn Fn(&dyn MasterPty) -> bool>;
 
 /// One controlling terminal and one frontend. All input is written to this
 /// master. The passive display cannot send unsolicited answers to the child.
 pub struct Foreground {
     child: Box<dyn Child + Send + Sync>,
+    /// Dropped before the terminal whose descriptor it reads.
+    _drain: Drain,
+    output: Arc<Mutex<Output>>,
     pty: portable_pty::PtyPair,
-    reader: Box<dyn Read + Send>,
     writer: Box<dyn Write + Send>,
     pub display: Display,
     keyboard: Keyboard,
     response_sent: bool,
     input: Vec<u8>,
+    /// Frames drawn so far, and how many there are once all input is drawn.
+    frames: usize,
+    frames_due: usize,
     read_sizes: Vec<usize>,
     log: PathBuf,
     restored: TermiosRestored,
@@ -62,7 +158,11 @@ impl Foreground {
             .master
             .get_termios()
             .expect("master termios before spawn");
-        let reader = pty.master.try_clone_reader().unwrap();
+        let output = Arc::new(Mutex::new(Output {
+            fd: pty.master.as_raw_fd().unwrap(),
+            reader: pty.master.try_clone_reader().unwrap(),
+            pending: VecDeque::new(),
+        }));
         let writer = pty.master.take_writer().unwrap();
         let child = pty.slave.spawn_command(command).unwrap();
         // Keep the slave alive for the post-exit termios probe. After the
@@ -74,13 +174,16 @@ impl Foreground {
         });
         Self {
             child,
+            _drain: Drain::start(output.clone()),
+            output,
             pty,
-            reader,
             writer,
             display: Display::new(cols, rows),
             keyboard,
             response_sent: false,
             input: Vec::new(),
+            frames: 0,
+            frames_due: 0,
             read_sizes: Vec::new(),
             log,
             restored,
@@ -153,8 +256,9 @@ impl Foreground {
         }
     }
 
-    /// Waits until the frontend has read everything sent to it and its frame
-    /// then stops changing for a quiet window. The window stays shorter than
+    /// Waits until the frontend has drawn everything sent to it and its frame
+    /// then stops changing for a quiet window. It reads many events at once
+    /// but draws one frame for each, so input that was read can still wait. The window stays shorter than
     /// the frontend's one-second clock tick, so a settled frame is observed
     /// between ticks.
     pub fn settle(&mut self) {
@@ -162,6 +266,18 @@ impl Foreground {
         self.wait_input_read();
         let mut last_change = Instant::now();
         let mut last_text = String::new();
+        let deadline = Instant::now() + DEADLINE;
+        while self.frames < self.frames_due && self.child.try_wait().unwrap().is_none() {
+            self.receive(20);
+            last_change = Instant::now();
+            assert!(
+                Instant::now() < deadline,
+                "drew {} of {} frames; {}",
+                self.frames,
+                self.frames_due,
+                self.diagnostics()
+            );
+        }
         self.wait_for("frame settles", |display| {
             let now = Instant::now();
             let text = display.text();
@@ -181,6 +297,15 @@ impl Foreground {
     }
 
     pub fn key(&mut self, bytes: &[u8]) {
+        // Output from before this input must not count as its frames.
+        while self.response_sent && self.receive(0) {}
+        let events = if bytes.starts_with(b"\x1b") {
+            1
+        } else {
+            String::from_utf8_lossy(bytes).chars().count()
+        };
+        // One frame can be underway and one can still show the old state.
+        self.frames_due = self.frames_due.max(self.frames + 2) + events;
         self.input.extend_from_slice(bytes);
         self.writer.write_all(bytes).unwrap();
         self.writer.flush().unwrap();
@@ -307,13 +432,18 @@ impl Foreground {
     }
 
     fn receive(&mut self, ms: i32) -> bool {
-        let mut buffer = [0; 4096];
-        let count = self.read_pty(ms, &mut buffer).expect("foreground PTY read");
-        if count == 0 {
+        let chunk = self.read_pty(ms).expect("foreground PTY read");
+        if chunk.is_empty() {
             return false;
         }
-        self.read_sizes.push(count);
-        self.display.feed(&buffer[..count]);
+        self.read_sizes.push(chunk.len());
+        let seen = self.display.raw.len();
+        self.display.feed(&chunk);
+        // A marker can be split between two chunks.
+        self.frames += self.display.raw[seen.saturating_sub(FRAME_END.len() - 1)..]
+            .windows(FRAME_END.len())
+            .filter(|bytes| *bytes == FRAME_END)
+            .count();
         if !self.response_sent
             && contains_bytes(&self.display.raw, QUERY)
             && contains_bytes(&self.display.raw, DA_QUERY)
@@ -324,26 +454,8 @@ impl Foreground {
         true
     }
 
-    fn read_pty(&mut self, ms: i32, buffer: &mut [u8]) -> io::Result<usize> {
-        let mut fd = libc::pollfd {
-            fd: self.pty.master.as_raw_fd().unwrap(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        loop {
-            // SAFETY: fd is an initialized pollfd and the master remains alive.
-            let ready = unsafe { libc::poll(&mut fd, 1, ms) };
-            if ready == 0 {
-                return Ok(0);
-            }
-            if ready > 0 {
-                return self.reader.read(buffer);
-            }
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
-        }
+    fn read_pty(&mut self, ms: i32) -> io::Result<Vec<u8>> {
+        self.output.lock().expect("frontend output").take(ms)
     }
 
     /// Abort a live frontend and confirm its wait status, preserving queued output.
@@ -384,13 +496,12 @@ impl Foreground {
     }
 
     fn capture_raw(&mut self, ms: i32) -> io::Result<bool> {
-        let mut buffer = [0; 4096];
-        let count = self.read_pty(ms, &mut buffer)?;
-        if count == 0 {
+        let chunk = self.read_pty(ms)?;
+        if chunk.is_empty() {
             return Ok(false);
         }
-        self.read_sizes.push(count);
-        self.display.raw.extend_from_slice(&buffer[..count]);
+        self.read_sizes.push(chunk.len());
+        self.display.raw.extend_from_slice(&chunk);
         Ok(true)
     }
 

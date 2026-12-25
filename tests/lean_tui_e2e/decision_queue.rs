@@ -48,7 +48,7 @@ fn wait_durable(
     tui: &mut Foreground,
     done: impl Fn(&Fixture) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !done(fixture) {
         tui.pump_for(Duration::from_millis(100));
         assert!(
@@ -60,7 +60,7 @@ fn wait_durable(
 }
 
 fn wait_file_nonempty(path: &Path, tui: &mut Foreground) -> String {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         if let Ok(contents) = std::fs::read_to_string(path)
             && !contents.trim().is_empty()

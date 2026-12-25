@@ -525,7 +525,17 @@ print(json.dumps({'type':'turn.completed'}))
 }
 
 fn guided(dir: &std::path::Path, source: &str) -> std::sync::Arc<Core> {
-    Core::open(&dir.join("state"), Config::from_toml(source).unwrap()).unwrap()
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        match Core::open(&dir.join("state"), Config::from_toml(source).unwrap()) {
+            // A worker of the previous core can still hold its state lock.
+            Err(error) if error.to_string().contains("another antislop process") => {
+                assert!(Instant::now() < deadline, "{error}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            opened => return opened.unwrap(),
+        }
+    }
 }
 
 /// JSON lines the CLI shim left next to the orchestrator fixture.

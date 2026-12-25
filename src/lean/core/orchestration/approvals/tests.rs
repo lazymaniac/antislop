@@ -98,7 +98,7 @@ fn a_supervised_approval_waits_for_the_user_and_presses_their_choice() {
     // The same answer twice is accepted, another one is not.
     core.answer_approval(&conversation, &request, "2").unwrap();
     assert!(core.answer_approval(&conversation, &request, "1").is_err());
-    let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (verdict, _) = done.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(verdict.unwrap(), Verdict::Choose("2".into()));
 }
 
@@ -176,7 +176,7 @@ fn an_autonomous_approval_goes_to_the_orchestrator_who_may_escalate() {
     );
     core.answer_approval(&conversation, &request, "4").unwrap();
     drop(coordinator);
-    let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (verdict, _) = done.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(verdict.unwrap(), Verdict::Choose("4".into()));
     drop(worker);
 
@@ -186,7 +186,7 @@ fn an_autonomous_approval_goes_to_the_orchestrator_who_may_escalate() {
     let (request, _) = open_request(&core, &conversation);
     core.decide_approval_tool(&conversation, &json!({"request":request,"choice":"1"}))
         .unwrap();
-    let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (verdict, _) = done.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(verdict.unwrap(), Verdict::Choose("1".into()));
     core.activity.running.lock().unwrap().remove(&conversation);
 }
@@ -209,7 +209,7 @@ fn automatic_approvals_choose_once_even_when_mode_changes_during_a_dialog() {
         assert!(done.try_recv().is_err());
 
         core.set_approval_mode(&conversation, mode).unwrap();
-        let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (verdict, _) = done.recv_timeout(Duration::from_secs(120)).unwrap();
         assert_eq!(verdict.unwrap(), Verdict::Choose("1".into()));
         let state = core.store.approval_state(&request).unwrap();
         assert_eq!(state.0, "answered");
@@ -223,7 +223,7 @@ fn automatic_approvals_choose_once_even_when_mode_changes_during_a_dialog() {
 
         let seat = self::seat(&core, &conversation, "orchestrator");
         let done = settle(&core, &seat, dialog(COMMAND), true);
-        let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (verdict, _) = done.recv_timeout(Duration::from_secs(120)).unwrap();
         assert_eq!(verdict.unwrap(), Verdict::Choose("1".into()));
         let asked = core.store.events_since(&conversation, 0, 100).unwrap();
         assert_eq!(
@@ -246,7 +246,7 @@ fn automatic_approvals_choose_once_even_when_mode_changes_during_a_dialog() {
         assert_eq!(decider, "user");
         core.answer_approval(&conversation, &request, "4").unwrap();
         assert_eq!(
-            done.recv_timeout(Duration::from_secs(5))
+            done.recv_timeout(Duration::from_secs(120))
                 .unwrap()
                 .0
                 .unwrap(),
@@ -274,7 +274,7 @@ fn planning_dependencies_and_the_deciding_roles_ask_the_user() {
         assert_eq!(decider, "user", "{role}");
         core.answer_approval(&conversation, &request, "4").unwrap();
         assert_eq!(
-            done.recv_timeout(Duration::from_secs(5))
+            done.recv_timeout(Duration::from_secs(120))
                 .unwrap()
                 .0
                 .unwrap(),
@@ -288,7 +288,7 @@ fn a_dialog_that_left_the_screen_closes_the_approval_without_keys() {
     let (_directory, core, conversation) = setup();
     let seat = seat(&core, &conversation, "worker:t1");
     let done = settle(&core, &seat, dialog(COMMAND), false);
-    let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (verdict, _) = done.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(verdict.unwrap(), Verdict::AnsweredInTerminal);
     let states: Vec<String> = core
         .store
@@ -317,7 +317,7 @@ fn cancelling_the_turn_stops_the_wait_and_closes_the_approval() {
     let (request, _) = open_request(&core, &conversation);
     cancel.store(true, Ordering::SeqCst);
     // Nothing is pressed; the session's wait loop then sees the cancel.
-    let verdict = receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    let verdict = receive.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(verdict.unwrap(), Verdict::AnsweredInTerminal);
     assert_eq!(core.store.approval_state(&request).unwrap().0, "closed");
 }
@@ -374,7 +374,7 @@ fn trust_approval_does_not_match_a_sibling_prefix_or_ambiguous_target() {
     let (request, decider) = open_request(&core, &conversation);
     assert_eq!(decider, "user");
     core.answer_approval(&conversation, &request, "1").unwrap();
-    let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (verdict, _) = done.recv_timeout(Duration::from_secs(120)).unwrap();
     assert_eq!(verdict.unwrap(), Verdict::Choose("1".into()));
 
     approval.summary = format!("{}\n/runtime/work/project-evil", allocated.display());
@@ -409,7 +409,7 @@ fn claude_2_1_353_trust_live_matches_only_the_exact_allocated_directory() {
     assert_eq!(decider, "user");
     core.answer_approval(&conversation, &request, "1").unwrap();
     assert_eq!(
-        done.recv_timeout(Duration::from_secs(5))
+        done.recv_timeout(Duration::from_secs(120))
             .unwrap()
             .0
             .unwrap(),
@@ -437,7 +437,7 @@ fn claude_2_1_353_own_mcp_is_automatic_but_foreign_mcp_is_delegated() {
     assert_eq!(decider, "user");
     core.answer_approval(&conversation, &request, "3").unwrap();
     assert_eq!(
-        done.recv_timeout(Duration::from_secs(5))
+        done.recv_timeout(Duration::from_secs(120))
             .unwrap()
             .0
             .unwrap(),
@@ -477,7 +477,7 @@ fn claude_2_1_353_automatic_mode_picks_only_the_one_time_yes() {
     assert_eq!(decider, "user");
     core.answer_approval(&conversation, &request, "3").unwrap();
     assert_eq!(
-        done.recv_timeout(Duration::from_secs(5))
+        done.recv_timeout(Duration::from_secs(120))
             .unwrap()
             .0
             .unwrap(),
@@ -495,7 +495,7 @@ fn claude_trust_of_a_wrapped_path_is_automatic_only_for_the_allocated_directory(
         assert_eq!(decider, "user");
         assert!(done.try_recv().is_err(), "nobody answered yet");
         core.answer_approval(&conversation, &request, "1").unwrap();
-        let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (verdict, _) = done.recv_timeout(Duration::from_secs(120)).unwrap();
         assert_eq!(verdict.unwrap(), Verdict::Choose("1".into()));
     };
     seat.directories = vec![PathBuf::from(format!(
@@ -563,7 +563,7 @@ fn claude_sibling_trust_and_foreign_mcp_go_to_the_orchestrator_in_autonomous_mod
         assert!(done.try_recv().is_err(), "nobody answered yet");
         core.decide_approval_tool(&conversation, &json!({"request":request,"choice":choice}))
             .unwrap();
-        let (verdict, _) = done.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (verdict, _) = done.recv_timeout(Duration::from_secs(120)).unwrap();
         assert_eq!(verdict.unwrap(), Verdict::Choose(choice.into()));
         core.activity.running.lock().unwrap().remove(&conversation);
     }

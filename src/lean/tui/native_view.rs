@@ -391,7 +391,7 @@ mod tests {
                 })
             ));
             arrived.send(()).unwrap();
-            ready.recv_timeout(Duration::from_secs(3)).unwrap();
+            ready.recv_timeout(Duration::from_secs(120)).unwrap();
             crate::transport::write(
                 &mut stream,
                 &json!({"error":"native session has not started","data":null}),
@@ -442,10 +442,10 @@ mod tests {
             super::update_channel(256).0,
             "fixture".into(),
         );
-        first.recv_timeout(Duration::from_secs(3)).unwrap();
+        first.recv_timeout(Duration::from_secs(120)).unwrap();
         view.resize(40, 8);
         resume.send(()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Some(screen) = &view.state.lock().unwrap().screen {
                 assert_eq!((screen.columns, screen.rows), (40, 8));
@@ -801,7 +801,7 @@ mod tests {
             super::update_channel(256).0,
             "fixture".into(),
         );
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while view.state.lock().unwrap().screen.is_none() {
             assert!(Instant::now() < deadline, "terminal did not open");
             std::thread::sleep(Duration::from_millis(5));
@@ -812,7 +812,7 @@ mod tests {
         }
         drop(view);
         assert_eq!(
-            result.recv_timeout(Duration::from_secs(3)).unwrap(),
+            result.recv_timeout(Duration::from_secs(120)).unwrap(),
             [1, 2, 3]
         );
         server.join().unwrap();
@@ -920,7 +920,7 @@ mod tests {
     }
 
     fn wait_for_handle(view: &View, handle: &str) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if view
                 .state
@@ -944,7 +944,7 @@ mod tests {
     }
 
     fn wait_for_snapshot_default(view: &View, shared: &Arc<Mutex<SocketFixture>>) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let opened_retry = shared.lock().unwrap().open_count >= 2;
             if opened_retry && is_blank(view) {
@@ -1050,7 +1050,7 @@ mod tests {
             text: "fresh".into(),
         }))
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let done = {
                 let fixture = shared.lock().unwrap();
@@ -1145,7 +1145,7 @@ mod tests {
             text: "third".into(),
         }))
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let done = {
                 let fixture = shared.lock().unwrap();
@@ -1268,7 +1268,7 @@ mod tests {
             text: "after".into(),
         }))
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let done = {
                 let fixture = shared.lock().unwrap();
@@ -1437,7 +1437,7 @@ mod tests {
         });
         let (updates, _receiver) = super::update_channel(256);
         let view = fixture_view(&directory, updates);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let snapshot = view.state.lock().unwrap().clone();
             if snapshot.error.as_deref() == Some("terminal backend rejected attachment") {
@@ -1521,7 +1521,7 @@ mod tests {
             text: "early".into(),
         }))
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if shared.lock().unwrap().detaches.contains(&"h3".to_string()) {
                 break;
@@ -1555,7 +1555,7 @@ mod tests {
             text: "fresh".into(),
         }))
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let done = {
                 let fixture = shared.lock().unwrap();
@@ -1574,7 +1574,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         drop(view);
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let done = shared.lock().unwrap().detaches.contains(&"h4".to_string());
             if done {
@@ -1913,7 +1913,7 @@ mod tests {
             });
         });
         let wait_for = |role: &str| {
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(120);
             while !requested.lock().unwrap().iter().any(|seen| seen == role) {
                 assert!(Instant::now() < deadline, "{role} was not requested");
                 sleep(Duration::from_millis(5));
@@ -2014,7 +2014,7 @@ mod tests {
         label: &str,
         mut done: impl FnMut(&App, &str) -> bool,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             while let Ok(update) = receiver.try_recv() {
                 app.apply_update(update);

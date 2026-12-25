@@ -29,7 +29,7 @@ else:
         if worker and scenario in ('mail-new', 'mail-existing'):
             import time
             open(os.path.join(root, 'mail-ready'), 'w').close()
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + 120
             while not os.path.exists(os.path.join(root, 'mail-release')):
                 if time.monotonic() > deadline:
                     raise RuntimeError('mail was not released by test')

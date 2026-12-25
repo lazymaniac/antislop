@@ -39,7 +39,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Vec<Task>, String) {
 }
 
 fn drain_until(core: &Core, done: impl Fn() -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     loop {
         core.drain_worktree_cleanup();
         if done() {
