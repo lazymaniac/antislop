@@ -1027,7 +1027,7 @@ fn compact_actions_phase() {
             break;
         }
         fg.key(DOWN);
-        fg.pump_for(Duration::from_millis(30));
+        settle(&mut fg);
     }
     assert!(missing.is_empty(), "unreachable in help: {missing:?}");
     escape(&mut fg);
@@ -1106,7 +1106,7 @@ fn compact_tiny_phase() {
             break;
         }
         fg.key(DOWN);
-        fg.pump_for(Duration::from_millis(30));
+        settle(&mut fg);
     }
     assert!(
         saw_compact_help,
@@ -1131,7 +1131,7 @@ fn compact_tiny_phase() {
             break;
         }
         fg.key(DOWN);
-        fg.pump_for(Duration::from_millis(40));
+        settle(&mut fg);
     }
     assert!(
         saw_source_path,
@@ -1147,7 +1147,7 @@ fn compact_tiny_phase() {
             break;
         }
         fg.key(DOWN);
-        fg.pump_for(Duration::from_millis(40));
+        settle(&mut fg);
     }
     assert!(
         saw_reload_action,
@@ -1356,7 +1356,7 @@ fn compact_error_phase() {
             break;
         }
         fg.key(DOWN);
-        fg.pump_for(Duration::from_millis(30));
+        settle(&mut fg);
     }
     assert!(
         saw_error_tail,

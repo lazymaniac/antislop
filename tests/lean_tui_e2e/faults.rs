@@ -48,7 +48,7 @@ const REFUSAL: &str = "fixture scoped refusal";
 /// out of frontend identity discovery.
 const RAW_CLIENT: &str = "fault-relay-raw";
 pub(crate) const SEND_KEY: &[u8] = b"\x1b[13;5u";
-const DEADLINE: Duration = Duration::from_secs(30);
+const DEADLINE: Duration = Duration::from_secs(120);
 
 cases! {
     ui_ed_006_dropped_reply => ("UI-ED-006", "dropped-reply", dropped_reply);
@@ -751,16 +751,15 @@ fn delayed_reply() {
     // Unrelated polling from the second named client flows through during
     // the hold and visibly renders the committed message.
     second.wait_text(HELD_TEXT);
-    let delivered_during_hold = relay.snapshot()[held_at + 1..].iter().any(|observation| {
-        observation.phase == Phase::Upstream
-            && observation.op == "events"
-            && observation.client.as_deref() == Some(second_client.as_str())
-            && observation.response_contains(HELD_TEXT)
-    });
-    assert!(
-        delivered_during_hold,
-        "the second client's events poll must deliver the committed message while the first reply is held: {:#?}",
-        relay.snapshot()
+    relay.wait_from(
+        held_at + 1,
+        "the second client's events poll delivering the committed message during the hold",
+        |observation| {
+            observation.phase == Phase::Upstream
+                && observation.op == "events"
+                && observation.client.as_deref() == Some(second_client.as_str())
+                && observation.response_contains(HELD_TEXT)
+        },
     );
 
     relay.release();

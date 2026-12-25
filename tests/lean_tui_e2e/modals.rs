@@ -87,18 +87,7 @@ const HEAD_MARKER: &str = "orchestrator question";
 /// tick, so a settled frame is observed between ticks even while the app
 /// emits small cosmetic protocol bytes.
 fn settle(tui: &mut Foreground) {
-    let quiet = std::time::Duration::from_millis(400);
-    let mut last_change = std::time::Instant::now();
-    let mut last_text = String::new();
-    tui.wait_for("frame settles", |display| {
-        let now = std::time::Instant::now();
-        let text = display.text();
-        if text != last_text {
-            last_text = text;
-            last_change = now;
-        }
-        now.duration_since(last_change) >= quiet
-    });
+    tui.settle();
 }
 
 /// Press Escape and wait for the frame to settle, never batching it with the
@@ -676,6 +665,8 @@ fn arriving_interview_behind_comment_editor() {
     // option and posts the answer.
     tui.wait_text("Arrive behind the comment editor?");
     tui.wait_text("1 of 2");
+    tui.wait_text("enter answer");
+    settle(&mut tui);
     tui.key(ENTER);
     tui.wait_for("the question was answered", |display| {
         display.find("1 of 1").is_some()
@@ -1209,6 +1200,7 @@ fn workflow_controls() {
     tui.wait_text("1 Summary");
     tui.key(b"2");
     tui.wait_text("3 Conversation");
+    helpers::wait_for_submits(&mut tui, &fixture.state, 1);
     pty_handle_alive(&mut tui, "mo3-before-pause");
     let pids_before_pause = fixture.provider_pids();
     assert!(
@@ -1267,6 +1259,9 @@ fn workflow_controls() {
     tui.key(ENTER);
     tui.wait_text("1 Summary");
     tui.key(b"2");
+    helpers::wait_for_submits(&mut tui, &fixture.state, 2);
+    // The view may still show the CLI of the cancelled round.
+    gone(&mut tui, "mo3-after-pause");
     pty_handle_alive(&mut tui, "mo3-after-resume");
     quit(tui, &mut fixture);
 }
@@ -1776,7 +1771,10 @@ fn workbench_pointer_matrix() {
     tui.wait_text("1 Summary");
     tui.key(b"s");
     tui.wait_text("⋯");
-    tui.wait_text("PTY-READY");
+    // The long prompt can scroll the PTY-READY banner out of the pane; the
+    // line that follows the prompt stays.
+    helpers::wait_for_submits(&mut tui, &fixture.state, 1);
+    tui.wait_text("SUBMIT");
 
     // 1. Sidebar click: click `Workbench secondary task` in the left sidebar.
     let (sb_x, sb_y) = tui.wait_text("Workbench secondary task");
@@ -1833,10 +1831,10 @@ fn workbench_pointer_matrix() {
     // 5. PTY-relative SGR mouse forwarding: click inside the PTY panel to focus,
     // then click at a known offset and verify the interactive PTY provider echoed
     // PTY-relative 1-based SGR coordinates.
-    let (pty_x, pty_y) = tui.wait_text("PTY-READY");
-    // Click 4 columns right, 1 row down from PTY-READY to focus + forward.
+    let (pty_x, pty_y) = tui.wait_text("SUBMIT");
+    // Click 4 columns right on that line to focus + forward.
     let click_x = pty_x + 4;
-    let click_y = pty_y + 1;
+    let click_y = pty_y;
     tui.click(click_x, click_y);
     settle(&mut tui);
     tui.click(click_x, click_y);

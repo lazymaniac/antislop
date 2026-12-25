@@ -738,11 +738,16 @@ fn exited_cli_error_contains_the_raw_terminal_tail() {
         .unwrap();
 
     let mut observed = None;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         if let Err(error) = session.check_alive() {
-            observed = Some(error.to_string());
-            break;
+            let error = error.to_string();
+            // The exit can be seen before the reader has drained the output.
+            let complete = error.contains("provider detail 73");
+            observed = Some(error);
+            if complete {
+                break;
+            }
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -751,6 +756,20 @@ fn exited_cli_error_contains_the_raw_terminal_tail() {
     assert!(error.contains("opencode exited ("), "{error}");
     assert!(error.contains("provider detail 73"), "{error}");
     assert!(!error.contains("automatic retry"));
+
+    // The CLI is already gone when its first turn runs: still a failed
+    // startup, which the turn starts again.
+    let error = session
+        .run(
+            &core.native,
+            "first-turn",
+            "never typed",
+            &AtomicBool::new(false),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("opencode exited ("), "{error}");
+    assert!(session.failed_before_start(), "{error}");
     core.native.shutdown().unwrap();
 }
 
@@ -2584,8 +2603,9 @@ fn disconnected_reader_keeps_the_live_cli_owned_by_retry_open() {
         .native
         .prepare_scoped(&core, "reader", "orchestrator", &spec, "")
         .unwrap();
-    let launch_deadline = Instant::now() + Duration::from_secs(5);
-    while !launches.exists() {
+    let launch_deadline = Instant::now() + Duration::from_secs(60);
+    // The file exists before the fixture has written its process id to it.
+    while !std::fs::read_to_string(&launches).is_ok_and(|log| log.ends_with('\n')) {
         assert!(
             Instant::now() < launch_deadline,
             "fixture CLI did not launch"

@@ -3,7 +3,7 @@
 use crate::support::{
     Fixture, FixtureOptions, Foreground, Keyboard, cases,
     helpers::{
-        DOWN, ENTER, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone, open_writable, quit, settle,
+        self, DOWN, ENTER, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone, open_writable, quit, settle,
     },
 };
 use antislop::lean::{content::Content, store::Store, tui::diffview::DiffView, tui::view::View};
@@ -632,8 +632,12 @@ fn historical_round_diff_guardrails() {
     tui.wait_text("round_two");
 
     // Step back to historical Round 1 using `,`.
-    tui.key(b",");
-    tui.wait_text("No historical diff is retained for this round.");
+    helpers::press_until(
+        &mut tui,
+        b",",
+        "No historical diff is retained for this round.",
+        "there is no other round to show",
+    );
 
     // `c`, `r`, and `R` must all be blocked with an explanatory notice and send nothing.
     for key in [b"c".as_slice(), b"r".as_slice(), b"R".as_slice()] {

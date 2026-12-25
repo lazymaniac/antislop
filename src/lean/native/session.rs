@@ -306,8 +306,9 @@ impl Session {
         prompt: &str,
         cancel: &AtomicBool,
     ) -> Result<agent::Outcome> {
-        // For Pi, classify exits before the first prompt in the startup path.
-        if self.pi.is_none() || self.primed.load(Ordering::SeqCst) {
+        // An exit before the first prompt is a failed startup, which is started
+        // again; `submit_turn` finds and classifies it.
+        if self.primed.load(Ordering::SeqCst) {
             self.check_alive()?;
         }
         require(

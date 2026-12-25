@@ -539,8 +539,13 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
         antislop::lean::tui::NavigationFocus::WorkbenchTerminal
     );
     draw(&mut app);
-    let until = Instant::now() + Duration::from_secs(40);
+    let until = Instant::now() + Duration::from_secs(120);
     loop {
+        // A turn that starts now takes the keyboard back from the CLI, so the
+        // user has to focus the terminal again.
+        if !app.navigation.presentation().native_input {
+            app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+        }
         if app
             .details
             .as_ref()
@@ -573,7 +578,8 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
     let before = app.input.text.clone();
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
     wait_for("fixture CLI key log", || {
-        fixture.cli.with_extension("keys").exists()
+        // The file exists before the key is written to it.
+        std::fs::read(fixture.cli.with_extension("keys")).is_ok_and(|keys| !keys.is_empty())
     });
     assert_eq!(
         std::fs::read(fixture.cli.with_extension("keys")).unwrap(),

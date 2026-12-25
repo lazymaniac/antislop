@@ -428,6 +428,8 @@ fn switch_conversation(tui: &mut Foreground, query: &str) {
     for byte in query.bytes() {
         tui.key(&[byte]);
     }
+    // Enter opens whatever is selected, so the search has to have run.
+    tui.settle();
     tui.key(b"\r");
     tui.wait_for("the conversation picker closed", |display| {
         display.find("switch conversation").is_none()

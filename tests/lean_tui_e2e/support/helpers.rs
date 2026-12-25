@@ -47,18 +47,7 @@ pub const QUIT: &[u8] = CTRL_C;
 /// tick, so a settled frame is observed between ticks even while the app
 /// emits small cosmetic protocol bytes.
 pub fn settle(tui: &mut Foreground) {
-    let quiet = Duration::from_millis(400);
-    let mut last_change = Instant::now();
-    let mut last_text = String::new();
-    tui.wait_for("frame settles", |display| {
-        let now = Instant::now();
-        let text = display.text();
-        if text != last_text {
-            last_text = text;
-            last_change = now;
-        }
-        now.duration_since(last_change) >= quiet
-    });
+    tui.settle();
 }
 
 /// Press Escape and wait for the frame to settle, never batching it with the
@@ -66,6 +55,34 @@ pub fn settle(tui: &mut Foreground) {
 pub fn escape(tui: &mut Foreground) {
     tui.key(ESC);
     settle(tui);
+}
+
+/// Press `key` until `expected` appears, again each time the frontend answers
+/// `refused` because the session's data has not arrived yet.
+pub fn press_until(tui: &mut Foreground, key: &[u8], expected: &str, refused: &str) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        tui.key(key);
+        tui.wait_for(&format!("{expected} or {refused}"), |display| {
+            display.find(expected).is_some() || display.find(refused).is_some()
+        });
+        settle(tui);
+        if tui.display.find(expected).is_some() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "still refused: {refused}");
+    }
+}
+
+/// Wait until the interactive provider has read `count` submitted prompts.
+/// Input typed before that can reach the CLI ahead of raw mode, or share one
+/// read with the prompt, and is then not echoed.
+pub fn wait_for_submits(tui: &mut Foreground, state: &Path, count: usize) {
+    let log = state.parent().unwrap().join("pty-events.log");
+    tui.wait_for(&format!("{count} prompts read by the provider"), |_| {
+        std::fs::read_to_string(&log)
+            .is_ok_and(|log| log.lines().filter(|line| *line == "SUBMIT").count() >= count)
+    });
 }
 
 /// Wait until `needle` disappears from the decoded terminal screen.

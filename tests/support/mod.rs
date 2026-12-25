@@ -84,8 +84,23 @@ pub fn session_worktree(
     conversation: &str,
 ) -> std::path::PathBuf {
     let branch = session_branch(core, conversation);
-    session_worktree_if_present(project, &branch)
-        .unwrap_or_else(|| panic!("no linked worktree for session branch {branch}"))
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        if let Some(path) = session_worktree_if_present(project, &branch) {
+            return path;
+        }
+        if std::time::Instant::now() >= deadline {
+            let listed = std::process::Command::new("git")
+                .args(["-C", project.to_str().unwrap(), "worktree", "list"])
+                .output()
+                .unwrap();
+            panic!(
+                "no linked worktree for session branch {branch}; worktrees:\n{}",
+                String::from_utf8_lossy(&listed.stdout)
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 #[allow(dead_code)]

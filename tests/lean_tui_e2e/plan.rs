@@ -317,8 +317,12 @@ fn pl_001_empty_tasks_full_width() {
     tui.wait_text("empty-plan-ready");
     tui.assert_active();
 
-    tui.key(CTRL_L);
-    tui.wait_text("Prose Only Plan");
+    helpers::press_until(
+        &mut tui,
+        CTRL_L,
+        "Prose Only Plan",
+        "there is no plan to view",
+    );
     tui.wait_text("This plan intentionally has zero tasks.");
     assert!(
         tui.display.find("Tasks (v)").is_none(),
@@ -710,17 +714,19 @@ fn pl_004_rejection_cancel_vs_submit() {
     crate::common::wait_until("plan rejected in sqlite", || {
         plan_statuses(&fixture, &plan_id) == vec!["cancelled"]
     });
-    let db = fixture.db();
-    let reason_recorded: bool = db
-        .query_row(
-            "SELECT COUNT(*) > 0 FROM events WHERE conversation_id = ?1 AND kind = 'plan_rejected' AND payload LIKE '%Do not use this approach%'",
-            [&fixture.conversation],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert!(
-        reason_recorded,
-        "plan_rejected event must record the user's rejection reason"
+    // The daemon records the reason right after the status.
+    crate::common::wait_until(
+        "plan_rejected event must record the user's rejection reason",
+        || {
+            fixture
+                .db()
+                .query_row(
+                    "SELECT COUNT(*) > 0 FROM events WHERE conversation_id = ?1 AND kind = 'plan_rejected' AND payload LIKE '%Do not use this approach%'",
+                    [&fixture.conversation],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        },
     );
 
     helpers::quit(tui, &mut fixture);
