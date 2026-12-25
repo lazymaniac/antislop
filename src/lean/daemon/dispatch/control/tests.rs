@@ -12,6 +12,7 @@ use tempfile::TempDir;
 
 mod recovery_gaps;
 mod review_resume;
+mod stop_errors;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ending {

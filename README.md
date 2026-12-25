@@ -212,6 +212,9 @@ antislop stop                     # stop the idle daemon
 antislop stop --force             # cancel running agents and stop the daemon
 ```
 
+Work interrupted by `antislop stop --force` is held at the next start; press
+`Space` to continue it.
+
 Inside the TUI, `F1` explains what every key does in the current context, and
 the actions menu (`Ctrl+P`) keeps plan acceptance, task editing, recovery,
 rigor, approval mode and configuration one search away. No key list can cover

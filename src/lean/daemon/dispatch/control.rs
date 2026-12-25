@@ -103,44 +103,53 @@ fn shutdown(context: &Context<'_>, request: Request) -> Result<Route> {
 }
 
 fn force_shutdown(context: &Context<'_>, request: Request) -> Result<Route> {
-    let core = context.core;
     Ok(match request {
         Request::Control(crate::lean::daemon::ControlRequest::ForceShutdown) => Route::Handled({
-            let lifecycle = core
-                .locks
-                .session_lifecycle
-                .lock()
-                .expect("session lifecycle mutex");
-            std::fs::write(core.state.join("stopped"), [])?;
-            let processes = core.store.recorded_processes();
-            let turns = core.store.interrupt_running_turns();
-            let tasks = core.store.interrupt_unfinished_tasks();
-            let revisions = core.store.interrupt_revision_jobs();
-            drop(lifecycle);
-            for (pid, started_ms, provider) in processes.iter().flatten() {
-                agent::reap(*pid, *started_ms, provider);
-            }
-            core.cancel_operations();
-            super::super::activation::cancel_all(core)?;
-            let deadline = Instant::now() + Duration::from_secs(5);
-            loop {
-                for conversation in core.conversations()? {
-                    core.cancel_for_shutdown(&conversation.id);
-                }
-                if !core.busy() || Instant::now() >= deadline {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            core.native.shutdown()?;
-            processes?;
-            turns?;
-            tasks?;
-            revisions?;
+            stop_all(context.core)?;
             Value::Null
         }),
         request => Route::Unmatched(request),
     })
+}
+
+fn stop_all(core: &Core) -> Result<()> {
+    let lifecycle = core
+        .locks
+        .session_lifecycle
+        .lock()
+        .expect("session lifecycle mutex");
+    std::fs::write(core.state.join("stopped"), [])?;
+    let processes = core.store.recorded_processes();
+    let turns = core.store.interrupt_running_turns();
+    let tasks = core.store.interrupt_unfinished_tasks();
+    let revisions = core.store.interrupt_revision_jobs();
+    drop(lifecycle);
+    let recorded = processes.as_deref().unwrap_or_default();
+    let (_, cancelled) = agent::reap_all(recorded, || cancel_running(core));
+    let native = core.native.shutdown();
+    cancelled?;
+    native?;
+    processes?;
+    turns?;
+    tasks?;
+    revisions?;
+    Ok(())
+}
+
+fn cancel_running(core: &Core) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    core.cancel_operations();
+    let activations = super::super::activation::cancel_all(core);
+    loop {
+        for conversation in core.conversations()? {
+            core.cancel_for_shutdown(&conversation.id);
+        }
+        if !core.busy() || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    activations
 }
 
 fn conversations_and_start(context: &Context<'_>, request: Request) -> Result<Route> {

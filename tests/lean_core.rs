@@ -6,6 +6,7 @@ use antislop::{
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -2444,14 +2445,81 @@ fn single_agent_serializes_conversations_before_starting_another_cli_turn() {
     );
 }
 
+fn record_fake_cli(dir: &Path, name: &str, body: &str) -> Child {
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+
+    let script = dir.join(name);
+    std::fs::write(&script, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(&script, PermissionsExt::from_mode(0o755)).unwrap();
+    let child = Command::new(&script)
+        .current_dir(dir)
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    Connection::open(dir.join("state/core.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO native_processes(pid,started_ms,provider)
+             VALUES(?1,CAST(unixepoch('subsec')*1000 AS INTEGER),'codex')",
+            [child.id()],
+        )
+        .unwrap();
+    child
+}
+
+fn force_stop_cli(dir: &Path) {
+    let forced = Command::new(env!("CARGO_BIN_EXE_antislop"))
+        .current_dir(dir)
+        .args(["stop", "--state", "state", "--force"])
+        .output()
+        .unwrap();
+    assert!(forced.status.success(), "{forced:?}");
+}
+
+struct ProcessGroups(Vec<Child>);
+
+impl Drop for ProcessGroups {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            let _ = child.wait();
+        }
+    }
+}
+
+#[test]
+fn force_stop_ends_stubborn_clis_within_the_client_limit() {
+    let dir = common::tempdir();
+    let dir = dir.path();
+    let _daemon = common::DaemonStateGuard(dir.join("state"));
+    let project = dir.join("project");
+    init_project(&project);
+    let config = common::fixture_config_toml(&fake_codex(dir), None);
+    std::fs::write(dir.join("antislop.toml"), config).unwrap();
+    assert!(chat(dir, &project, "first").contains("answer: first"));
+    let mut clis = ProcessGroups(Vec::new());
+    for n in 0..5 {
+        let body = format!("trap '' TERM\nsleep 600 &\ntouch ready-{n}\nwait\n");
+        let cli = record_fake_cli(dir, &format!("codex-stubborn-{n}"), &body);
+        clis.0.push(cli);
+        common::wait_until("the CLI did not start", || {
+            dir.join(format!("ready-{n}")).exists()
+        });
+    }
+    force_stop_cli(dir);
+    for cli in &mut clis.0 {
+        common::wait_until("a CLI or its child outlived the forced stop", || {
+            cli.try_wait().unwrap().is_some() && unsafe { libc::kill(-(cli.id() as i32), 0) } != 0
+        });
+    }
+}
+
 #[test]
 fn force_stop_preserves_terminal_and_paused_work() {
     use antislop::lean::{
         daemon::{Client, ControlRequest, ConversationRequest, Request},
         store::Store,
     };
-    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
-    use std::process::Command;
 
     let dir = common::tempdir();
     let dir = dir.path();
@@ -2489,19 +2557,7 @@ fn force_stop_preserves_terminal_and_paused_work() {
         .finish_turn(&cancelled.id, TurnStatus::Cancelled, Some("explicit"))
         .unwrap();
 
-    let script = dir.join("codex-idle");
-    std::fs::write(&script, "#!/bin/sh\nsleep 60\n").unwrap();
-    std::fs::set_permissions(&script, PermissionsExt::from_mode(0o755)).unwrap();
-    let mut idle = Command::new(&script).process_group(0).spawn().unwrap();
-    let database = Connection::open(dir.join("state/core.db")).unwrap();
-    database
-        .execute(
-            "INSERT INTO native_processes(pid,started_ms,provider)
-             VALUES(?1,CAST(unixepoch('subsec')*1000 AS INTEGER),'codex')",
-            [idle.id()],
-        )
-        .unwrap();
-    drop(database);
+    let mut idle = record_fake_cli(dir, "codex-idle", "sleep 60\n");
 
     client
         .call(&Request::Conversation(ConversationRequest::Send {
@@ -2519,12 +2575,7 @@ fn force_stop_preserves_terminal_and_paused_work() {
             .iter()
             .any(|turn| turn.status == "running" && turn.pid.is_some())
     });
-    let forced = Command::new(env!("CARGO_BIN_EXE_antislop"))
-        .current_dir(dir)
-        .args(["stop", "--state", "state", "--force"])
-        .output()
-        .unwrap();
-    assert!(forced.status.success(), "{forced:?}");
+    force_stop_cli(dir);
     common::wait_until("the idle CLI outlived the forced stop", || {
         idle.try_wait().unwrap().is_some()
     });
