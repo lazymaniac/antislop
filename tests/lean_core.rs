@@ -925,6 +925,76 @@ fn a_rejected_provider_session_is_reported_and_retired_before_recovery() {
     );
 }
 
+fn write_late_rejecting_codex(wrapper: &Path, codex: &Path, attempts: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(
+        wrapper,
+        format!(
+            r#"#!/bin/sh
+for last; do :; done
+case "$last" in *reject-after-tool*)
+  echo attempt >> '{attempts}'
+  case "$*" in *resume*)
+    python3 -c 'import json, os, urllib.request
+body = {{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {{"name": "ask_user",
+    "arguments": {{"turn": os.environ["FIXTURE_TURN"]}}}}}}
+reply = urllib.request.urlopen(urllib.request.Request(os.environ["ANTISLOP_MCP_URL"], json.dumps(body).encode(),
+    {{"Authorization": "Bearer " + os.environ["ANTISLOP_MCP_TOKEN"], "Content-Type": "application/json"}}), timeout=30).read()
+assert b"unavailable" not in reply, reply' && echo accepted >> '{attempts}'
+    echo 'Session T1 was not found' >&2
+    exit 1 ;;
+  esac ;;
+esac
+exec '{codex}' "$@"
+"#,
+            attempts = attempts.display(),
+            codex = codex.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(wrapper, PermissionsExt::from_mode(0o755)).unwrap();
+    common::interactive(wrapper);
+}
+
+#[test]
+fn a_session_rejected_after_a_tool_call_is_not_rerun() {
+    let dir = common::tempdir();
+    let project = dir.path().join("project");
+    init_project(&project);
+    let codex = fake_codex(dir.path());
+    let wrapper = dir.path().join("late-rejecting-codex");
+    let attempts = dir.path().canonicalize().unwrap().join("attempts");
+    write_late_rejecting_codex(&wrapper, &codex, &attempts);
+    let core = Core::open(&dir.path().join("state"), config(&wrapper)).unwrap();
+    let conversation = core.start(&project).unwrap();
+    core.send(&conversation.id, "first request").unwrap();
+    wait_idle(&core, &conversation.id);
+    core.send(&conversation.id, "reject-after-tool follow-up")
+        .unwrap();
+    wait_idle(&core, &conversation.id);
+
+    let turn = core
+        .store
+        .last_turn(&conversation.id, "orchestrator")
+        .unwrap()
+        .unwrap();
+    assert_eq!(turn.status, TurnStatus::Failed, "{:?}", turn.error);
+    assert!(turn.error.unwrap().contains("Session T1 was not found"));
+    assert_eq!(
+        std::fs::read_to_string(&attempts).unwrap(),
+        "attempt\naccepted\n",
+        "a turn that already used a tool must not run a second time"
+    );
+    let lost = core
+        .store
+        .events_since(&conversation.id, 0, 500)
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "provider_session_lost")
+        .count();
+    assert_eq!(lost, 1, "the refused session is still retired");
+}
+
 #[test]
 fn a_cli_that_dies_while_starting_is_started_again_and_the_turn_completes() {
     let dir = common::tempdir();

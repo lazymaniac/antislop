@@ -52,7 +52,9 @@ fn execute_profile(
         let handler = tool_handler(core, state, inputs.clone());
         let outcome = run_cli(core, state, &mut prepared, &text, &handler, cancel, events);
         *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
-        let Some(reason) = rejected_resume(state, &prepared, &outcome, cancel) else {
+        let resumed = state.resume.as_deref();
+        let used_tools = prepared.native.used_tools();
+        let Some(reason) = rejected_resume(resumed, used_tools, &outcome, cancel) else {
             return outcome;
         };
         recover_fresh(core, state, &mut prepared, reason, events)?;
@@ -62,16 +64,14 @@ fn execute_profile(
 /// The diagnostic of a resume the provider refused before the agent used any
 /// tool, so the turn can run again without the session.
 fn rejected_resume(
-    state: &TurnState<'_>,
-    prepared: &PreparedAgent,
+    resumed: Option<&str>,
+    used_tools: bool,
     outcome: &Result<agent::Outcome>,
     cancel: &AtomicBool,
 ) -> Option<String> {
     let error = outcome.as_ref().err()?;
-    (is_rejected_session(error, state.resume.as_deref())
-        && !prepared.native.used_tools()
-        && !cancel.load(Ordering::SeqCst))
-    .then(|| agent::persisted_error(&error.to_string()))
+    (is_rejected_session(error, resumed) && !used_tools && !cancel.load(Ordering::SeqCst))
+        .then(|| agent::persisted_error(&error.to_string()))
 }
 
 fn recover_fresh(
@@ -588,6 +588,43 @@ fn restart_native(
 mod tests {
     use super::*;
     use crate::config::Config;
+
+    #[test]
+    fn only_a_refused_resume_replaces_the_session() {
+        let rejected =
+            |text: &str, resumed| is_rejected_session(&Error::Invalid(text.into()), resumed);
+        for refusal in [
+            "Session T1 was not found",
+            "No conversation found with session ID: T1",
+            "No saved session found with ID T1",
+            "Invalid session identifier \"T1\"",
+        ] {
+            assert!(rejected(refusal, Some("T1")), "{refusal}");
+            assert!(!rejected(refusal, None), "{refusal}");
+        }
+        for marker in [
+            "[login_required]",
+            "[provider_limit]",
+            "[unexpected_dialog]",
+            "[cancelled]",
+        ] {
+            let text = format!("{marker} session not found");
+            assert!(!rejected(&text, Some("T1")), "{text}");
+        }
+        assert!(!rejected("the CLI exited with status 1", Some("T1")));
+    }
+
+    #[test]
+    fn a_refused_resume_is_not_rerun_after_tool_use_or_cancellation() {
+        let refused = Err(Error::Invalid("Session T1 was not found".into()));
+        let rerun = |used_tools, cancelled| {
+            let cancel = AtomicBool::new(cancelled);
+            rejected_resume(Some("T1"), used_tools, &refused, &cancel).is_some()
+        };
+        assert!(rerun(false, false));
+        assert!(!rerun(false, true));
+        assert!(!rerun(true, false));
+    }
 
     #[test]
     fn rejected_dependency_tool_redacts_persisted_diagnostic_after_reopen() {

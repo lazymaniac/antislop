@@ -7,6 +7,8 @@ use crate::lean::{
 };
 use rusqlite::params;
 
+mod failures;
+
 fn restart(fixture: Fixture) -> Fixture {
     let Fixture {
         directory,
