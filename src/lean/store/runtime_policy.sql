@@ -157,3 +157,9 @@ CREATE TABLE IF NOT EXISTS turn_launches(
  turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
  evidence TEXT NOT NULL CHECK(json_valid(evidence)), recorded_ms INTEGER NOT NULL,
  UNIQUE(turn_id,evidence));
+
+-- Marks a pause that a daemon restart set; a pause without a marker is the
+-- user's. The cascade also removes the marker when an older binary, which does
+-- not know this table, deletes the pause.
+CREATE TABLE IF NOT EXISTS restart_holds(
+ conversation_id TEXT PRIMARY KEY REFERENCES pauses(conversation_id) ON DELETE CASCADE);

@@ -276,43 +276,6 @@ impl Store {
         }
     }
 
-    /// Pauses or continues the conversation's plan work, with its event.
-    pub fn set_paused(&self, conversation: &str, paused: bool) -> Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let changed = if paused {
-            tx.execute(
-                "INSERT OR IGNORE INTO pauses(conversation_id) VALUES(?1)",
-                [conversation],
-            )?
-        } else {
-            tx.execute(
-                "DELETE FROM pauses WHERE conversation_id=?1",
-                [conversation],
-            )?
-        };
-        if changed > 0 {
-            tx.execute(
-                "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,NULL,NULL,'paused',?2,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-                params![conversation, serde_json::json!({"paused": paused}).to_string()],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    pub fn paused(&self, conversation: &str) -> Result<bool> {
-        Ok(self
-            .db()
-            .query_row(
-                "SELECT 1 FROM pauses WHERE conversation_id=?1",
-                [conversation],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some())
-    }
-
     /// The conversation's comments with that status, oldest first.
     pub fn comments(&self, conversation: &str, status: &str) -> Result<Vec<Comment>> {
         self.comment_rows(

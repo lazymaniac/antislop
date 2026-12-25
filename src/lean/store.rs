@@ -292,6 +292,8 @@ mod approvals;
 mod operations;
 #[path = "store/parked_turns.rs"]
 pub(in crate::lean) mod parked_turns;
+#[path = "store/pauses.rs"]
+mod pauses;
 pub(in crate::lean) use approvals::{
     AUTOMATIC, AUTONOMOUS, ApprovalRequest, TeamGuidance, TeamOrigin,
 };

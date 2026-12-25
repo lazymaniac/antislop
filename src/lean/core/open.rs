@@ -266,11 +266,9 @@ fn hold_interrupted_work(
         }
     }
     for conversation in held {
-        if core.store.paused(&conversation)? {
-            continue;
+        if core.store.hold_for_restart(&conversation)? {
+            core.notice(&conversation, RESTART_HOLD_NOTICE);
         }
-        core.store.set_paused(&conversation, true)?;
-        core.notice(&conversation, RESTART_HOLD_NOTICE);
     }
     Ok(())
 }
