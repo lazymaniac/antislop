@@ -1,4 +1,5 @@
 //! Durable, scoped question/answer exchange and submitted turn results.
+use super::provider_blocks::refuse_switched_turn_tx;
 use super::*;
 
 impl Store {
@@ -128,14 +129,8 @@ impl Store {
         let encoded = serde_json::to_string(result)?;
         let mut db = self.db();
         let tx = db.transaction()?;
-        let previous: Option<String> = tx
-            .query_row(
-                "SELECT result FROM agent_results WHERE turn_id=?1",
-                [turn],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(previous) = previous {
+        refuse_switched_turn_tx(&tx, turn)?;
+        if let Some(previous) = turn_result_tx(&tx, turn)? {
             crate::require(previous == encoded, "turn already has a different result")?;
         } else {
             // Its history event and handoff must commit with the result.
@@ -214,6 +209,24 @@ impl Store {
             .map(|encoded| serde_json::from_str(&encoded))
             .transpose()?)
     }
+}
+
+pub(super) fn invalidate_open_questions_tx(db: &Connection, turn: &str) -> Result<usize> {
+    Ok(db.execute(
+        "UPDATE agent_questions SET state='invalidated'
+         WHERE turn_id=?1 AND state IN ('pending','awaiting_user')",
+        [turn],
+    )?)
+}
+
+pub(super) fn turn_result_tx(db: &Connection, turn: &str) -> Result<Option<String>> {
+    Ok(db
+        .query_row(
+            "SELECT result FROM agent_results WHERE turn_id=?1",
+            [turn],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 fn previous_question(
@@ -388,11 +401,7 @@ impl Store {
     /// the turn that would take the answer is gone, so neither the
     /// orchestrator nor the user is asked any longer.
     pub(in crate::lean) fn invalidate_open_questions(&self, turn: &str) -> Result<usize> {
-        Ok(self.db().execute(
-            "UPDATE agent_questions SET state='invalidated'
-             WHERE turn_id=?1 AND state IN ('pending','awaiting_user')",
-            [turn],
-        )?)
+        invalidate_open_questions_tx(&self.db(), turn)
     }
 
     pub(in crate::lean) fn defer_question_to_user(

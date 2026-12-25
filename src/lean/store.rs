@@ -43,6 +43,8 @@ pub(in crate::lean) use evidence::{EvidenceReference, MAX_RESULT_EVIDENCE};
 mod answer_waits;
 #[path = "store/plan_reviews.rs"]
 mod plan_reviews;
+#[path = "store/provider_blocks.rs"]
+pub(in crate::lean) mod provider_blocks;
 #[path = "store/review_dispositions.rs"]
 pub(super) mod review_dispositions;
 #[path = "store/revision_jobs.rs"]

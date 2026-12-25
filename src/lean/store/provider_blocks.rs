@@ -1,0 +1,219 @@
+use super::agent_exchange::{invalidate_open_questions_tx, turn_result_tx};
+use super::mail_and_events::log_turn_event;
+use super::review_risks::ReviewPin;
+use super::sessions_and_plans::recovery::close_open_approvals;
+use super::*;
+use crate::lean::agent::persisted_error;
+use crate::lean::native::blocks::ProviderBlock;
+use crate::lean::task_role;
+use crate::require;
+use rusqlite::{Transaction, TransactionBehavior};
+use serde_json::json;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::lean) enum SwitchOutcome {
+    /// The blocked turn is failed and this successor is running.
+    Switched(Turn),
+    /// The blocked turn already recorded this encoded result; nothing changed.
+    ResultRecorded(String),
+}
+
+pub(in crate::lean) struct SwitchRequest<'a> {
+    pub(in crate::lean) blocked_turn: &'a str,
+    pub(in crate::lean) role: &'a str,
+    pub(in crate::lean) from_profile: &'a str,
+    pub(in crate::lean) from_provider: &'a str,
+    pub(in crate::lean) to_profile: &'a str,
+    pub(in crate::lean) to_provider: &'a str,
+    pub(in crate::lean) block: &'a ProviderBlock,
+    /// Whether the blocked CLI was started before it was found blocked.
+    pub(in crate::lean) launched: bool,
+    pub(in crate::lean) prompt_bytes: Option<usize>,
+    pub(in crate::lean) upto_message: u64,
+    pub(in crate::lean) plan_id: Option<&'a str>,
+    /// Task inputs a reviewer successor must still review; the blocked turn's
+    /// own when not given.
+    pub(in crate::lean) review_generation: Option<i64>,
+}
+
+struct BlockedTurn {
+    conversation: String,
+    role: String,
+    status: String,
+    upto_message: u64,
+    plan_id: Option<String>,
+}
+
+pub(in crate::lean) fn steered_requeued(role: &str, ids: &[u64]) -> Value {
+    json!({
+        "recipient": role,
+        "ids": ids,
+        "reason": "typed into a turn that ended without a result; it goes again with the next turn",
+        "state": "queued",
+    })
+}
+
+pub(super) fn refuse_switched_turn_tx(db: &Connection, turn: &str) -> Result<()> {
+    require(
+        !has_switch_tx(db, turn, "turn_id=?1")?,
+        "this turn was switched to another agent; its successor records the result",
+    )
+}
+
+fn has_switch_tx(db: &Connection, turn: &str, linked_by: &str) -> Result<bool> {
+    Ok(db.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=(SELECT conversation_id FROM turns WHERE id=?1)
+               AND kind='agent_switched' AND {linked_by})"
+        ),
+        [turn],
+        |row| row.get(0),
+    )?)
+}
+
+#[cfg_attr(not(test), expect(dead_code))] // Task switch-loop removes this.
+impl Store {
+    pub(in crate::lean) fn switch_turn(&self, request: SwitchRequest<'_>) -> Result<SwitchOutcome> {
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(result) = turn_result_tx(&tx, request.blocked_turn)? {
+            return Ok(SwitchOutcome::ResultRecorded(result));
+        }
+        let blocked = blocked_turn_tx(&tx, &request)?;
+        let now = now_ms();
+        let reason = persisted_error(&request.block.reason);
+        Self::finish_turn_tx(
+            &tx,
+            request.blocked_turn,
+            TurnStatus::Failed,
+            Some(&reason),
+            now,
+        )?;
+        let steered = Self::requeue_steered_tx(&tx, request.blocked_turn)?;
+        invalidate_open_questions_tx(&tx, request.blocked_turn)?;
+        close_open_approvals(&tx, Some(request.blocked_turn), "agent_switched")?;
+        let successor = Self::successor_turn_tx(&tx, &blocked, &request)?;
+
+        let event = |kind: &str, payload: Value| {
+            log_turn_event(
+                &tx,
+                &blocked.conversation,
+                request.blocked_turn,
+                blocked.plan_id.as_deref(),
+                kind,
+                &payload,
+                now,
+            )
+        };
+        if !steered.is_empty() {
+            event(
+                "mail_delivery_failed",
+                steered_requeued(&blocked.role, &steered),
+            )?;
+        }
+        event(
+            "turn_finished",
+            json!({
+                "role": blocked.role,
+                "status": TurnStatus::Failed,
+                "error": reason,
+                "prompt_bytes": request.prompt_bytes,
+                "switched_to": successor.id,
+            }),
+        )?;
+        event(
+            "agent_switched",
+            json!({
+                "role": blocked.role,
+                "from_profile": request.from_profile,
+                "from_provider": request.from_provider,
+                "to_profile": request.to_profile,
+                "to_provider": request.to_provider,
+                "cause": request.block.cause.name(),
+                "reason": reason,
+                "resets_at_ms": request.block.resets_at_ms,
+                "from_turn": request.blocked_turn,
+                "to_turn": successor.id,
+                "launched": request.launched,
+            }),
+        )?;
+        tx.commit()?;
+        Ok(SwitchOutcome::Switched(successor))
+    }
+
+    pub(in crate::lean) fn is_switch_successor(&self, turn: &str) -> Result<bool> {
+        has_switch_tx(&self.db(), turn, "json_extract(payload,'$.to_turn')=?1")
+    }
+
+    fn successor_turn_tx(
+        tx: &Transaction<'_>,
+        blocked: &BlockedTurn,
+        request: &SwitchRequest<'_>,
+    ) -> Result<Turn> {
+        let Some((task, true)) = task_role(&blocked.role) else {
+            return Self::insert_turn(
+                tx,
+                &blocked.conversation,
+                &blocked.role,
+                request.to_provider,
+                blocked.upto_message,
+                blocked.plan_id.clone(),
+            );
+        };
+        let expected_generation = match request.review_generation {
+            Some(generation) => generation,
+            None => tx.query_row(
+                "SELECT generation FROM turn_inputs WHERE turn_id=?1",
+                [request.blocked_turn],
+                |row| row.get(0),
+            )?,
+        };
+        Self::register_review_turn_tx(
+            tx,
+            ReviewTurnRequest {
+                conversation: &blocked.conversation,
+                task,
+                provider: request.to_provider,
+                upto_message: blocked.upto_message,
+                plan_id: blocked.plan_id.as_deref(),
+                expected_generation,
+            },
+            ReviewPin::RequirePinned,
+        )
+    }
+}
+
+fn blocked_turn_tx(tx: &Transaction<'_>, request: &SwitchRequest<'_>) -> Result<BlockedTurn> {
+    let blocked = tx
+        .query_row(
+            "SELECT conversation_id,role,status,upto_message,plan_id FROM turns WHERE id=?1",
+            [request.blocked_turn],
+            |row| {
+                Ok(BlockedTurn {
+                    conversation: row.get(0)?,
+                    role: row.get(1)?,
+                    status: row.get(2)?,
+                    upto_message: row.get::<_, i64>(3)? as u64,
+                    plan_id: row.get(4)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or_else(|| Error::Invalid(format!("no turn {}", request.blocked_turn)))?;
+    require(
+        blocked.status == TurnStatus::Running.as_str(),
+        &format!(
+            "cannot switch turn {}: it is {}, not running",
+            request.blocked_turn, blocked.status
+        ),
+    )?;
+    require(
+        blocked.role == request.role
+            && blocked.upto_message == request.upto_message
+            && request
+                .plan_id
+                .is_none_or(|plan| blocked.plan_id.as_deref() == Some(plan)),
+        "switch request does not match the blocked turn's role, message and plan",
+    )?;
+    Ok(blocked)
+}

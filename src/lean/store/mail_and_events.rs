@@ -5,6 +5,22 @@ mod event_encoding;
 
 pub(super) const INSERT_EVENT: &str = "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4,?5,CAST(unixepoch('subsec')*1000 AS INTEGER))";
 
+pub(super) fn log_turn_event(
+    db: &Connection,
+    conversation: &str,
+    turn: &str,
+    plan: Option<&str>,
+    kind: &str,
+    payload: &Value,
+    created_ms: i64,
+) -> Result<()> {
+    db.execute(
+        "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![conversation, turn, plan, kind, payload.to_string(), created_ms],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Plans with durable task mail that still needs a successful recipient turn.
     pub fn pending_mail_plans(&self) -> Result<Vec<(String, String)>> {

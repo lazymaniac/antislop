@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::store::provider_blocks::steered_requeued;
 
 pub(super) fn finish(
     core: &Core,
@@ -70,12 +71,7 @@ fn finish_failure(
     if !steered.is_empty() {
         events.announce(
             "mail_delivery_failed",
-            json!({
-                "recipient": events.turn.role,
-                "ids": steered,
-                "reason": "typed into a turn that ended without a result; it goes again with the next turn",
-                "state": "queued",
-            }),
+            steered_requeued(&events.turn.role, &steered),
         );
     }
     events.announce(

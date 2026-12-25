@@ -207,11 +207,22 @@ impl Store {
     pub fn finish_turn(&self, turn: &str, status: TurnStatus, error: Option<&str>) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        tx.execute(
-            "UPDATE turns SET status=?2,error=?3,finished_ms=?4 WHERE id=?1",
-            params![turn, status.as_str(), error, now_ms()],
-        )?;
+        Self::finish_turn_tx(&tx, turn, status, error, now_ms())?;
         tx.commit()?;
+        Ok(())
+    }
+
+    pub(super) fn finish_turn_tx(
+        db: &Connection,
+        turn: &str,
+        status: TurnStatus,
+        error: Option<&str>,
+        finished_ms: i64,
+    ) -> Result<()> {
+        db.execute(
+            "UPDATE turns SET status=?2,error=?3,finished_ms=?4 WHERE id=?1",
+            params![turn, status.as_str(), error, finished_ms],
+        )?;
         Ok(())
     }
 

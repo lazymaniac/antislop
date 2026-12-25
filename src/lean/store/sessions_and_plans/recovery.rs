@@ -1,4 +1,6 @@
+use super::super::mail_and_events::log_turn_event;
 use super::*;
+use serde_json::json;
 
 type RunningTurn = (String, String, Option<String>, String);
 
@@ -40,11 +42,15 @@ fn record_turn_interruption(
     plan: Option<&str>,
     role: &str,
 ) -> Result<()> {
-    tx.execute(
-        "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,'turn_finished',?4,?5)",
-        params![conversation, turn, plan, serde_json::json!({"role": role, "status": "interrupted", "error": "the daemon stopped while this turn ran"}).to_string(), now_ms()],
-    )?;
-    Ok(())
+    log_turn_event(
+        tx,
+        conversation,
+        turn,
+        plan,
+        "turn_finished",
+        &json!({"role": role, "status": "interrupted", "error": "the daemon stopped while this turn ran"}),
+        now_ms(),
+    )
 }
 
 pub(super) fn unfinished_plans(tx: &rusqlite::Transaction<'_>) -> Result<Vec<(String, String)>> {
@@ -194,13 +200,19 @@ fn proposed_task(plan_id: &str, spec: &Value) -> Task {
     }
 }
 
-/// After a restart no agent waits for an approval any more.
-pub(super) fn close_open_approvals(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+/// Closes the open approvals no agent waits for any more: those of `turn`, or
+/// all of them after a restart.
+pub(in crate::lean::store) fn close_open_approvals(
+    tx: &rusqlite::Transaction<'_>,
+    turn: Option<&str>,
+    reason: &str,
+) -> Result<()> {
     let open = {
-        let mut query =
-            tx.prepare("SELECT id,conversation_id FROM approvals WHERE state='open'")?;
+        let mut query = tx.prepare(
+            "SELECT id,conversation_id FROM approvals WHERE state='open' AND (?1 IS NULL OR turn_id=?1)",
+        )?;
         query
-            .query_map([], |row| {
+            .query_map([turn], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?
@@ -211,7 +223,7 @@ pub(super) fn close_open_approvals(tx: &rusqlite::Transaction<'_>) -> Result<()>
             "INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'approval_resolved',?2,?3)",
             rusqlite::params![
                 conversation,
-                serde_json::json!({"request":id,"state":"closed","reason":"restart"}).to_string(),
+                json!({"request":id,"state":"closed","reason":reason}).to_string(),
                 super::super::now_ms()
             ],
         )?;

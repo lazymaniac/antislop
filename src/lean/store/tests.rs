@@ -19,6 +19,8 @@ mod schema_and_comments;
 mod plan_history;
 #[path = "tests/plan_revision.rs"]
 mod plan_revision;
+#[path = "tests/provider_blocks.rs"]
+mod provider_blocks;
 #[path = "tests/review_risks.rs"]
 mod review_risks;
 

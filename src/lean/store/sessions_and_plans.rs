@@ -3,7 +3,7 @@ use super::*;
 #[path = "sessions_and_plans/carry.rs"]
 pub(in crate::lean::store) mod carry;
 #[path = "sessions_and_plans/recovery.rs"]
-mod recovery;
+pub(super) mod recovery;
 #[path = "sessions_and_plans/retained.rs"]
 mod retained;
 
@@ -139,7 +139,7 @@ impl Store {
         let tx = db.transaction()?;
         let conversations = recovery::running_orchestrators(&tx)?;
         recovery::record_turn_interruptions(&tx)?;
-        recovery::close_open_approvals(&tx)?;
+        recovery::close_open_approvals(&tx, None, "restart")?;
         tx.commit()?;
         Ok(conversations)
     }
