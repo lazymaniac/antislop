@@ -73,7 +73,8 @@ impl Store {
 fn review_row(db: &Connection, conversation: &str) -> Result<Option<CodeReview>> {
     Ok(db
         .query_row(
-            "SELECT id,conversation_id,scope,snapshot,base,state,reason,inventory,limits,revision,created_ms,updated_ms
+            "SELECT id,conversation_id,scope,snapshot,base,state,reason,inventory,limits,revision,created_ms,updated_ms,
+             EXISTS(SELECT 1 FROM pauses p WHERE p.conversation_id=code_reviews.conversation_id)
              FROM code_reviews WHERE conversation_id=?1",
             [conversation],
             decode_review,
@@ -95,6 +96,7 @@ fn decode_review(row: &Row<'_>) -> rusqlite::Result<CodeReview> {
         revision: row.get::<_, i64>(9)? as u64,
         created_ms: row.get(10)?,
         updated_ms: row.get(11)?,
+        paused: row.get(12)?,
         parts: Vec::new(),
         results: Vec::new(),
     })

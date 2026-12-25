@@ -8,8 +8,11 @@ use crate::lean::store::{CodeReview, PartChange, PartDone, PartKind, PartState};
 use crate::lean::store::{ReviewPart, ReviewState};
 use crate::lean::*;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 const STOPPED: &str = "stopped by you";
+/// How often a job that a pause holds looks for its end.
+const PAUSED: Duration = Duration::from_millis(200);
 
 /// Runs one command, gate or judged part. `Ok` finishes the part for good;
 /// `Err` says why it could not run and leaves it to be continued.
@@ -84,11 +87,21 @@ impl Job {
 
     fn track<'a>(&self, parts: impl Iterator<Item = &'a ReviewPart>) {
         for part in parts {
+            let resumed = self.wait_while_paused();
             if self.stopped() {
                 return;
             }
-            self.keep_failure(self.part(part));
+            self.keep_failure(resumed.and_then(|()| self.part(part)));
         }
+    }
+
+    /// No part starts while the session is paused; stopping ends the wait.
+    fn wait_while_paused(&self) -> Result<()> {
+        let store = &self.slot.core.store;
+        while !self.stopped() && store.paused(&self.slot.conversation)? {
+            std::thread::sleep(PAUSED);
+        }
+        Ok(())
     }
 
     fn keep_failure(&self, saved: Result<()>) {

@@ -48,6 +48,14 @@ impl Core {
         })
     }
 
+    /// Whether the job of this review runs and was not told to stop.
+    pub(super) fn has_live_code_review_job(&self, review: &str) -> bool {
+        let jobs = self.activity.code_reviews.lock();
+        let jobs = jobs.expect("code reviews mutex");
+        jobs.get(review)
+            .is_some_and(|stop| !stop.load(Ordering::SeqCst))
+    }
+
     fn require_no_other_work(
         &self,
         conversation: &str,

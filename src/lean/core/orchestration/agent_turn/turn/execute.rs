@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
+use crate::lean::core::held::is_held_by_pause;
 
 struct PreparedAgent {
     spec: agent::Spec,
@@ -59,10 +60,7 @@ fn enter_execution(
         let lease =
             core.execution
                 .enter(&state.turn.id, state.conversation, &state.role, cancel)?;
-        if ORCHESTRATION_ROLES.contains(&state.role.as_str())
-            || state.role == PLAN_REVIEWER
-            || !core.store.paused(state.conversation)?
-        {
+        if !is_held_by_pause(&state.role) || !core.store.paused(state.conversation)? {
             return Ok(lease);
         }
         // The conversation was paused while this turn queued. Do not reserve

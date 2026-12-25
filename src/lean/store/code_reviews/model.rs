@@ -70,6 +70,8 @@ pub struct CodeReview {
     pub base: Option<String>,
     pub state: ReviewState,
     pub reason: Option<String>,
+    /// The session is paused: a running review starts no further part.
+    pub paused: bool,
     pub inventory: Vec<Check>,
     pub limits: Limits,
     pub revision: u64,

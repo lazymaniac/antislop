@@ -7,6 +7,9 @@ use crate::{Result, require};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+const REFS: &str = "refs/antislop/code-review";
+const DIRECTORY: &str = "code-reviews";
+
 /// The ref and checkouts of one review.
 pub struct Pin<'a> {
     pub project: &'a Path,
@@ -77,7 +80,7 @@ impl Pin<'_> {
         let Ok(state) = self.state.canonicalize() else {
             return Ok(());
         };
-        let directory = state.join("code-reviews").join(checked(self.review)?);
+        let directory = state.join(DIRECTORY).join(checked(self.review)?);
         let list = ["worktree", "list", "--porcelain", "-z"];
         let listed = git::ok(self.project, &list)?;
         let checkouts = listed
@@ -93,12 +96,43 @@ impl Pin<'_> {
 
     fn reference(&self) -> Result<String> {
         let review = checked(self.review)?;
-        Ok(format!("refs/antislop/code-review/{review}"))
+        Ok(format!("{REFS}/{review}"))
     }
 
     fn directory(&self) -> Result<PathBuf> {
-        Ok(self.state.join("code-reviews").join(checked(self.review)?))
+        Ok(self.state.join(DIRECTORY).join(checked(self.review)?))
     }
+
+    /// The reviews that hold a ref in `project`, whether or not they still
+    /// exist.
+    pub fn reviews_holding_refs(project: &Path) -> Result<Vec<String>> {
+        let listed = git::ok(project, &["for-each-ref", "--format=%(refname)", REFS])?;
+        let names = listed.lines().filter_map(|name| name.strip_prefix(REFS));
+        let names = names.filter_map(|name| name.strip_prefix('/'));
+        Ok(review_names(names.map(str::to_owned)))
+    }
+
+    /// The reviews that have a checkout directory below `state`, whether or
+    /// not they still exist.
+    pub fn reviews_on_disk(state: &Path) -> Result<Vec<String>> {
+        let directory = state.join(DIRECTORY);
+        if !directory.exists() {
+            return Ok(Vec::new());
+        }
+        let mut names = Vec::new();
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                names.extend(entry.file_name().into_string().ok());
+            }
+        }
+        Ok(review_names(names.into_iter()))
+    }
+}
+
+/// The names that a review can have; nothing else is ours to remove.
+fn review_names(names: impl Iterator<Item = String>) -> Vec<String> {
+    names.filter(|name| valid_checkout_name(name)).collect()
 }
 
 /// Git keeps a new worktree locked until its files are all written.

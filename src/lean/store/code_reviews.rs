@@ -17,6 +17,8 @@ mod model;
 mod parts;
 #[path = "code_reviews/read.rs"]
 mod read;
+#[path = "code_reviews/restart.rs"]
+mod restart;
 #[cfg(test)]
 #[path = "code_reviews/tests.rs"]
 mod tests;

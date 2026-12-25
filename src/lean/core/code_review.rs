@@ -4,6 +4,9 @@
 mod command;
 mod job;
 mod layout;
+mod restart;
+#[cfg(test)]
+mod restart_tests;
 mod size;
 mod slot;
 #[cfg(test)]
@@ -38,7 +41,9 @@ impl Core {
         Ok(())
     }
 
-    /// Runs what a review is missing; finished parts are not run again.
+    /// Runs what a review is missing; finished parts are not run again. In a
+    /// paused session it lifts the pause, unless that would start more than
+    /// this review.
     pub fn continue_code_review(self: &Arc<Self>, review: &str) -> Result<()> {
         self.continue_code_review_with(review, runners())
     }
@@ -52,10 +57,7 @@ impl Core {
     ) -> Result<String> {
         let review = layout::new_review(&self.config_snapshot(), scope, resolved)?;
         let slot = self.reserve_code_review(conversation, &review.id)?;
-        require(
-            self.store.code_review(conversation)?.is_none(),
-            "this session already holds a code review",
-        )?;
+        self.require_room_for_a_review(conversation)?;
         let project = self.code_review_project(conversation)?;
         let pin = Pin {
             project: &project,
@@ -73,19 +75,50 @@ impl Core {
 
     fn continue_code_review_with(self: &Arc<Self>, review: &str, dispatch: Dispatch) -> Result<()> {
         let conversation = self.store.review_head(review)?.conversation;
+        let paused = self.store.paused(&conversation)?;
+        if paused {
+            self.require_only_review_held(&conversation)?;
+            // A job that waits for the pause goes on by itself once it is lifted.
+            if self.has_live_code_review_job(review) {
+                return self.store.set_paused(&conversation, false);
+            }
+        }
         let slot = self.reserve_code_review(&conversation, review)?;
         let found = self.stored_code_review(&conversation)?;
         let missing = missing_work(&found);
-        require(!missing.is_empty(), "nothing is missing")?;
-        let project = self.code_review_project(&conversation)?;
+        // With no part left, a review that was cut off before its end was
+        // saved still has to be concluded.
+        let unfinished = !missing.is_empty() || found.state != ReviewState::Complete;
+        require(unfinished, "nothing is missing")?;
+        let project = self.pin_reviewed_commit(&conversation, &found)?;
+        if paused {
+            self.store.set_paused(&conversation, false)?;
+        }
+        self.reopen_code_review(review, &missing)?;
+        self.launch_code_review(slot, project, dispatch)
+    }
+
+    /// Returns the project, in which the reviewed commit is now held.
+    fn pin_reviewed_commit(&self, conversation: &str, review: &CodeReview) -> Result<PathBuf> {
+        let project = self.code_review_project(conversation)?;
         let pin = Pin {
             project: &project,
             state: &self.state,
-            review,
+            review: &review.id,
         };
-        hold_commit(&pin, &found.snapshot)?;
-        self.reopen_code_review(review, &missing)?;
-        self.launch_code_review(slot, project, dispatch)
+        hold_commit(&pin, &review.snapshot)?;
+        Ok(project)
+    }
+
+    fn require_room_for_a_review(&self, conversation: &str) -> Result<()> {
+        require(
+            !self.store.paused(conversation)?,
+            "the session is paused; continue it before starting a code review",
+        )?;
+        require(
+            self.store.code_review(conversation)?.is_none(),
+            "this session already holds a code review",
+        )
     }
 
     /// Makes the missing parts pending again in a running review.

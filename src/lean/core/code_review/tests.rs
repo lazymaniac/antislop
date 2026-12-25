@@ -13,16 +13,16 @@ use std::time::{Duration, Instant};
 
 const EXAMPLE: &str = include_str!("../../../../examples/antislop.toml");
 
-struct Fixture {
-    _directory: tempfile::TempDir,
-    project: PathBuf,
-    core: Arc<Core>,
-    conversation: String,
+pub(super) struct Fixture {
+    pub(super) _directory: tempfile::TempDir,
+    pub(super) project: PathBuf,
+    pub(super) core: Arc<Core>,
+    pub(super) conversation: String,
 }
 
 impl Fixture {
     /// A committed line with trailing spaces, and one command to check.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("project");
         std::fs::create_dir(&project).unwrap();
@@ -39,39 +39,43 @@ impl Fixture {
         }
     }
 
-    fn start(&self, dispatch: Dispatch) -> Result<String> {
+    pub(super) fn start(&self, dispatch: Dispatch) -> Result<String> {
         let resolved = resolve(&self.project, &Scope::Project)?;
         self.core
             .start_code_review_with(&self.conversation, &Scope::Project, &resolved, dispatch)
     }
 
-    fn read(&self) -> CodeReview {
+    pub(super) fn read(&self) -> CodeReview {
         let review = self.core.store.code_review(&self.conversation);
         review.unwrap().unwrap()
     }
 
-    fn findings(&self, review: &str) -> Vec<ReviewFinding> {
+    pub(super) fn findings(&self, review: &str) -> Vec<ReviewFinding> {
         let page = self.core.store.code_review_findings(review, (0, 0), 100);
         page.unwrap()
     }
 
     /// Waits for the job to leave the review slot and returns what it left.
-    fn finished(&self) -> CodeReview {
+    pub(super) fn finished(&self) -> CodeReview {
         wait_until(|| !self.core.activity.review_running(&self.conversation));
         self.read()
     }
 }
 
 fn commit(project: &Path) {
-    let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
-    let commit = ["commit", "-qm", "first"];
     std::fs::write(project.join("lib.rs"), "fn a() {} \n").unwrap();
     git::ok(project, &["init", "--quiet", "-b", "main"]).unwrap();
+    commit_everything(project, "first");
+}
+
+pub(super) fn commit_everything(project: &Path, message: &str) {
+    let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    let commit = ["commit", "-qm", message];
     git::ok(project, &["add", "-A"]).unwrap();
     git::ok(project, &[&identity[..], &commit].concat()).unwrap();
 }
 
-fn wait_until(mut done: impl FnMut() -> bool) {
+pub(super) fn wait_until(mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(120);
     while !done() {
         assert!(Instant::now() < deadline, "the review did not get there");
@@ -79,7 +83,7 @@ fn wait_until(mut done: impl FnMut() -> bool) {
     }
 }
 
-fn passed(part: &ReviewPart) -> PartDone {
+pub(super) fn passed(part: &ReviewPart) -> PartDone {
     let result = |check: &String| CheckResult {
         check: check.clone(),
         status: CheckStatus::Passed,
@@ -108,7 +112,7 @@ fn holding() -> (Dispatch, mpsc::Receiver<PathBuf>) {
 
 /// Notes the parts that run, each of which finds the checkout; those of the
 /// `broken` kind fail.
-fn recording(broken: Option<PartKind>) -> (Dispatch, Arc<Mutex<Vec<u32>>>) {
+pub(super) fn recording(broken: Option<PartKind>) -> (Dispatch, Arc<Mutex<Vec<u32>>>) {
     let ran = Arc::new(Mutex::new(Vec::new()));
     let seen = ran.clone();
     let dispatch = move |job: &Job, part: &ReviewPart| {
@@ -122,12 +126,12 @@ fn recording(broken: Option<PartKind>) -> (Dispatch, Arc<Mutex<Vec<u32>>>) {
     (Arc::new(dispatch), ran)
 }
 
-fn positions(review: &CodeReview, wanted: impl Fn(&ReviewPart) -> bool) -> Vec<u32> {
+pub(super) fn positions(review: &CodeReview, wanted: impl Fn(&ReviewPart) -> bool) -> Vec<u32> {
     let parts = review.parts.iter().filter(|part| wanted(part));
     parts.map(|part| part.position).collect()
 }
 
-fn sorted(ran: &Mutex<Vec<u32>>) -> Vec<u32> {
+pub(super) fn sorted(ran: &Mutex<Vec<u32>>) -> Vec<u32> {
     let mut ran = ran.lock().unwrap().clone();
     ran.sort_unstable();
     ran
@@ -145,7 +149,7 @@ fn results(review: &CodeReview, kind: PartKind) -> Vec<&CheckResult> {
 
 /// Starts a review and holds its first judged part once every command and
 /// gate part is done.
-fn held_review(fixture: &Fixture) -> (String, PathBuf) {
+pub(super) fn held_review(fixture: &Fixture) -> (String, PathBuf) {
     let (dispatch, held) = holding();
     let review = fixture.start(dispatch).unwrap();
     let checkout = held.recv_timeout(Duration::from_secs(120)).unwrap();
