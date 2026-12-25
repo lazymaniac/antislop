@@ -150,6 +150,8 @@ pub struct Picker {
     pub projects: Vec<ProjectItem>,
     pub confirm_delete: bool,
     pub delete_target: Option<ConversationItem>,
+    /// The confirmation also gives up work that is saved nowhere else.
+    pub discard_work: bool,
     pub recommendation: Option<(crate::lean::tasks::Team, String)>,
     pub(super) drawn: Option<DrawnItems>,
 }

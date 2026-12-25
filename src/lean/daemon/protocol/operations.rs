@@ -460,6 +460,9 @@ operations! {
     },
     regular Session(SessionRequest) DeleteSession {
         conversation: String,
+        /// Delete even when work of the session exists nowhere else.
+        #[serde(default)]
+        discard: bool,
     },
     regular History(HistoryRequest) History {
         conversation: String,

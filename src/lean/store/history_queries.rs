@@ -152,6 +152,45 @@ impl Store {
     }
 
     /// Finds a task by its globally unique UUID across all plans.
+    /// Every task of a conversation, or of all of them.
+    pub(in crate::lean) fn tasks_of_conversation(
+        &self,
+        conversation: Option<&str>,
+    ) -> Result<Vec<Task>> {
+        self.identifiers(
+            "SELECT id FROM tasks WHERE ?1 IS NULL OR conversation_id=?1",
+            conversation,
+        )?
+        .iter()
+        .map(|id| {
+            self.task_by_id(id)?
+                .ok_or_else(|| crate::Error::Invalid("session task disappeared".into()))
+        })
+        .collect()
+    }
+
+    pub(in crate::lean) fn plans_of_conversation(&self, conversation: &str) -> Result<Vec<String>> {
+        self.identifiers(
+            "SELECT id FROM plans WHERE conversation_id=?1",
+            Some(conversation),
+        )
+    }
+
+    /// The CLI sessions a conversation's turns ran in.
+    pub(in crate::lean) fn provider_sessions(&self, conversation: &str) -> Result<Vec<String>> {
+        self.identifiers(
+            "SELECT DISTINCT session_id FROM turns WHERE conversation_id=?1 AND session_id IS NOT NULL",
+            Some(conversation),
+        )
+    }
+
+    fn identifiers(&self, query: &str, conversation: Option<&str>) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut statement = db.prepare(query)?;
+        let rows = statement.query_map([conversation], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     pub fn task_by_id(&self, task_id: &str) -> Result<Option<Task>> {
         let db = self.db();
         let mut statement = db.prepare(

@@ -500,7 +500,7 @@ mod send_deletion_tests {
         assert!(core.locks.graph_updates.try_lock().is_ok());
         assert!(core.locks.integrating.try_lock().is_ok());
         assert!(core.activity.plans.try_lock().is_ok());
-        assert!(core.delete_session(&conversation).is_err());
+        assert!(core.delete_session(&conversation, false).is_err());
         drop(core.operation("another-conversation").unwrap());
         core.cancel(&conversation);
         release_tx.send(()).unwrap();

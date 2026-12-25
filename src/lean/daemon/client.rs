@@ -179,7 +179,9 @@ impl Client {
             // Accepting/resuming can prepare and revalidate retained Git inputs.
             // A local read timeout cannot cancel that operation: it only loses
             // its result and invites another acceptance while it is still running.
-            Request::Conversation(crate::lean::daemon::ConversationRequest::Resume { .. }) => None,
+            // Deleting a session removes its checkouts, which can be large.
+            Request::Conversation(crate::lean::daemon::ConversationRequest::Resume { .. })
+            | Request::Session(crate::lean::daemon::SessionRequest::DeleteSession { .. }) => None,
             Request::History(crate::lean::daemon::HistoryRequest::Events { wait_ms, .. })
             | Request::History(crate::lean::daemon::HistoryRequest::EventsPaged {
                 wait_ms, ..
@@ -334,6 +336,7 @@ fn reuse_existing(
     if same_daemon_context(&identity, project, config, same_build)
         && identity["launch_error"].is_null()
     {
+        client.notice = identity["leftovers"].as_str().map(str::to_owned);
         return Ok(true);
     }
     if reuse_busy_daemon(client, &identity, project, config, same_build) {

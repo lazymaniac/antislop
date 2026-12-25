@@ -63,9 +63,15 @@ pub fn press_until(tui: &mut Foreground, key: &[u8], expected: &str, refused: &s
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         tui.key(key);
-        tui.wait_for(&format!("{expected} or {refused}"), |display| {
-            display.find(expected).is_some() || display.find(refused).is_some()
-        });
+        // The refusal is a notice that can go before it is seen, and a refresh
+        // can undo the step: without either answer the key is pressed again.
+        let answer = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < answer
+            && tui.display.find(expected).is_none()
+            && tui.display.find(refused).is_none()
+        {
+            tui.pump_for(Duration::from_millis(50));
+        }
         settle(tui);
         if tui.display.find(expected).is_some() {
             return;

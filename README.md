@@ -420,6 +420,9 @@ every screen — the interface teaches itself.
 Runtime files (databases, logs, checkpoints, session history) live outside your
 checkout, under `ANTISLOP_STATE_ROOT`, else `$XDG_STATE_HOME/antislop`, else
 `~/.local/state/antislop`, keyed per project so linked worktrees share state.
+Deleting a session (`x` in the session list, `Ctrl+O`) removes its files,
+checkouts and task branches too. It asks again when work would be lost, and
+keeps the session's branch when `main` does not contain it.
 
 ## Development
 

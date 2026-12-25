@@ -1,0 +1,61 @@
+//! Deleting a session with everything the runtime allocated for it. Its rows
+//! go last, so an interrupted deletion can be repeated.
+use super::finish::FinishLease;
+use super::*;
+
+mod files;
+mod resources;
+use crate::lean::core::worktree::cleanup::allocations::entry_names;
+use resources::Resources;
+
+impl Core {
+    /// Delete an idle session. Without `discard`, work that exists nowhere
+    /// else refuses the deletion and is named. Returns the session's branch
+    /// when it is kept because `main` does not contain it.
+    pub fn delete_session(&self, conversation: &str, discard: bool) -> Result<Option<String>> {
+        let _lease = self.reserve_deletion(conversation)?;
+        let resources = Resources::load(self, conversation)?;
+        if !discard {
+            let unsaved = resources.unsaved()?;
+            require(
+                unsaved.is_empty(),
+                &format!("{}: {}", daemon::UNSAVED_WORK, unsaved.join("; ")),
+            )?;
+        }
+        require(
+            self.native.retire_conversation(conversation)?,
+            "an agent of this session is still closing; delete the session again in a moment",
+        )?;
+        let kept = resources.release_git(self)?;
+        resources.remove_files(self)?;
+        self.store.delete_session(conversation)?;
+        Ok(kept)
+    }
+
+    /// No work starts in a session while its resources are removed.
+    fn reserve_deletion<'a>(&'a self, conversation: &'a str) -> Result<FinishLease<'a>> {
+        // Keep the established plan-to-running lock order used by idle checks.
+        let plans = self.activity.plans.lock().expect("plans mutex");
+        let _lifecycle = self
+            .locks
+            .session_lifecycle
+            .lock()
+            .expect("session lifecycle mutex");
+        require(
+            self.is_idle_with_plans(conversation, &plans),
+            "stop this session's work before deleting it",
+        )?;
+        self.activity
+            .finishing
+            .lock()
+            .expect("session finish mutex")
+            .insert(conversation.to_owned());
+        Ok(FinishLease {
+            core: self,
+            conversation,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

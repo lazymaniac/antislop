@@ -5,6 +5,12 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- Deleting a session removes everything it owned: its agents, checkouts, task
+  branches, working files and history references. Before, only its records went.
+  Work that exists nowhere else is named and needs a second confirmation. The
+  session's branch stays when `main` does not contain it.
+- Directories left by sessions deleted earlier are reported when a project is
+  opened; they are never removed on their own.
 - An agent CLI that dies before its first prompt is always started again; on a
   busy machine the turn could fail instead.
 - Opening a project waits up to a minute for a daemon that is still starting.

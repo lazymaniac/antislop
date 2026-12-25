@@ -196,6 +196,9 @@ fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Star
     {
         eprintln!("antislop: settled task checkouts were not removed: {error}");
     }
+    if let Err(error) = core.report_leftovers() {
+        eprintln!("antislop: could not look for leftovers of deleted sessions: {error}");
+    }
     finish_interviews(core)?;
     // Confirm a runtime handoff before registering any plan runner. Otherwise
     // a runner can exit on the pending marker just as confirmation resumes it.
