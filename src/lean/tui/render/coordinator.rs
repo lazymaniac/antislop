@@ -1,3 +1,4 @@
+use super::super::input_owner::InputOwner;
 use super::super::*;
 
 impl App {
@@ -49,8 +50,10 @@ impl App {
         // formats a decision's text a second time.
         let head = super::direction::Head::docked(self);
         let head = head.as_ref();
-        if let Some(editor) = self.config_editor.as_ref().filter(|e| e.visible) {
+        let held = self.is_held(InputOwner::Config);
+        if let Some(editor) = self.config_editor.as_mut().filter(|e| e.visible) {
             self.text_selection = Default::default();
+            editor.held = held;
             editor.draw_themed(frame, theme);
             // The editor covers every row it needs, so a queued decision shows
             // on the frame's last row, the one sign it waits while editing.

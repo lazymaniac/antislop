@@ -1,4 +1,5 @@
 use super::super::decision_queue::HeadKeys;
+use super::super::input_owner::InputOwner;
 use super::super::*;
 use ratatui::layout::Alignment;
 
@@ -31,7 +32,9 @@ fn draw_plan(
         super::chrome::branded_area(app, frame, theme),
         head.is_some(),
     );
+    let held = app.is_held(InputOwner::Plan);
     let plan = app.plan_view.as_mut().unwrap();
+    plan.held = held;
     // PlanView::draw and its presentation helpers remain pending ownership transfer
     // to tui-specialized-screens; this coordinator only dispatches and syncs viewport state.
     plan.draw(frame, area, &app.view, theme);

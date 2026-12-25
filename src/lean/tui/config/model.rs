@@ -19,6 +19,7 @@ pub struct ConfigEditor {
     pub reload_requested: bool,
     pub base_source: String,
     pub(super) baseline: BTreeMap<Vec<String>, String>,
+    pub(in crate::lean::tui) held: bool,
     pub(super) adding: Option<(String, Vec<String>, usize)>,
     /// Latest model-discovery fetch for one profile entry. Deliberately
     /// independent of the `pending` latch: fields stay editable while a
@@ -173,6 +174,7 @@ impl ConfigEditor {
             reload_requested: false,
             base_source: source.into(),
             baseline: BTreeMap::new(),
+            held: false,
             adding: None,
             discovery: None,
             model_picker: None,

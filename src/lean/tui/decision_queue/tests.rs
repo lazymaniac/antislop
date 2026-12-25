@@ -148,11 +148,11 @@ fn dispatch_reply(updates: &UpdateReceiver, timeout: Duration) -> Option<Update>
     }
 }
 
-fn dispatched(updates: &UpdateReceiver) -> Update {
+pub(in crate::lean::tui) fn dispatched(updates: &UpdateReceiver) -> Update {
     dispatch_reply(updates, Duration::from_secs(3)).expect("confirmation did not dispatch")
 }
 
-fn assert_no_dispatch(updates: &UpdateReceiver) {
+pub(in crate::lean::tui) fn assert_no_dispatch(updates: &UpdateReceiver) {
     assert!(
         dispatch_reply(updates, Duration::from_millis(150)).is_none(),
         "a guarded confirmation dispatched an RPC"

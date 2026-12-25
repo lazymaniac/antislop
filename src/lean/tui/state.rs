@@ -195,6 +195,7 @@ pub struct App {
     /// Settings were asked for and the reply that creates them is not in yet.
     pub(super) config_opening: bool,
     pub(super) jump_guard: Option<app::jump_guard::JumpGuard>,
+    pub(super) returned: app::jump_guard::Returned,
     /// Session action attempts and their RPC results, keyed by conversation
     /// and completion sequence, until history supplies the action outcome.
     pub(super) session_action_submissions:
@@ -363,6 +364,7 @@ macro_rules! initial_app {
             landing_cover: None,
             config_opening: false,
             jump_guard: None,
+            returned: Default::default(),
             session_action_submissions: Default::default(),
             session_action_acknowledgements: Default::default(),
             graph_filters: None,

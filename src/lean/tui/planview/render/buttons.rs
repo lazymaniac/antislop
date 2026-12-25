@@ -32,21 +32,26 @@ impl PlanView {
         };
         self.draw_button_group(frame, btn_cols, view, theme, state);
         if bar_area.height > 1 {
-            let hints = fit_hint(
-                &[
-                    "v pane",
-                    "↑/↓ select",
-                    "c comment line",
-                    "d remove task",
-                    "t regime",
-                    "Tab action",
-                    "Esc back",
-                ],
-                usize::from(bar_area.width),
-                true,
-            );
+            let width = usize::from(bar_area.width);
+            let hints = if self.held {
+                move_hint(theme, width, true)
+            } else {
+                theme.chrome(&fit_hint(
+                    &[
+                        "v pane",
+                        "↑/↓ select",
+                        "c comment line",
+                        "d remove task",
+                        "t regime",
+                        "Tab action",
+                        "Esc back",
+                    ],
+                    width,
+                    true,
+                ))
+            };
             frame.render_widget(
-                Paragraph::new(theme.chrome(&hints)).style(theme.dim()),
+                Paragraph::new(hints).style(theme.dim()),
                 Rect::new(bar_area.x, bar_area.bottom() - 1, bar_area.width, 1),
             );
         }
@@ -92,14 +97,19 @@ impl PlanView {
         theme: &Theme,
         state: ButtonState,
     ) {
-        let (label, short, tone) = self.button_label_tone(button, view, state);
+        let (mut label, mut short, tone) = self.button_label_tone(button, view, state);
+        if self.held {
+            let key_prefix = "1 ".len();
+            label = label.split_off(key_prefix);
+            short = &short[key_prefix..];
+        }
         let active = self.button == button;
         let style = self.button_style(theme, tone, active);
         frame.render_widget(Block::default().style(style), rect);
         let room = usize::from(rect.width.saturating_sub(2));
         let label = if unicode_width::UnicodeWidthStr::width(label.as_str()) <= room {
             label.as_str()
-        } else if unicode_width::UnicodeWidthStr::width(short) <= room {
+        } else if self.held || unicode_width::UnicodeWidthStr::width(short) <= room {
             short
         } else {
             match button {

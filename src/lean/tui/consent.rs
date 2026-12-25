@@ -1,3 +1,4 @@
+use super::app::jump_guard::move_hint;
 use super::*;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Alignment, Rect};
@@ -111,12 +112,12 @@ impl RecoveryConsent {
 
     pub fn draw(&self, frame: &mut Frame) {
         let area = frame.area();
-        self.draw_within(frame, area);
+        self.draw_within(frame, area, false);
     }
 
     /// Draws the consent box inside `area`, which callers with a queued
     /// decision shrink above the dock so the queue's head line stays visible.
-    pub(in crate::lean::tui) fn draw_within(&self, frame: &mut Frame, area: Rect) {
+    pub(in crate::lean::tui) fn draw_within(&self, frame: &mut Frame, area: Rect, held: bool) {
         let theme = Theme::from_env();
         let separator = theme.chrome("·");
         let area = centered(area);
@@ -156,6 +157,8 @@ impl RecoveryConsent {
             )),
             Line::from(if self.confirming {
                 "Files that will be authorized:"
+            } else if held {
+                "Select files:"
             } else {
                 "Select files (Space toggle, a all, Enter review confirmation):"
             }),
@@ -233,7 +236,9 @@ impl RecoveryConsent {
             ),
             content,
         );
-        let hint = if inner.width < 40 {
+        let hint = if held {
+            move_hint(&theme, width, true)
+        } else if inner.width < 40 {
             "Enter/Esc".to_owned()
         } else if self.confirming {
             theme.chrome("Enter integrates these files · ↑/↓ scroll · Esc returns to selection")

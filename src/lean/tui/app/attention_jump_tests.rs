@@ -1,8 +1,11 @@
 use super::*;
 use crate::lean::daemon::{self, Client};
 use crate::lean::store::Task;
+use crate::lean::tui::UpdateReceiver;
 use crate::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
+use crate::lean::tui::decision_queue::tests::{assert_no_dispatch, dispatched};
 use crate::lean::tui::decision_queue::{PromptFocus, QueueId};
+use crate::lean::tui::planview::BottomButton;
 use crate::lean::tui::tests::terminal_text;
 use crate::lean::tui::workspace::ProjectConn;
 use crate::lean::{COMMENT_ORCHESTRATOR, Config, Core, PLANNER};
@@ -1215,16 +1218,32 @@ struct Landings {
 
 impl Landings {
     fn new() -> (Self, App) {
+        Self::seed(App::test_app())
+    }
+
+    /// As `new`, keeping the replies to what the app sends.
+    fn sending() -> (Self, App, UpdateReceiver) {
+        let (app, updates) = App::test_app_with_client(Client::at(Path::new("/dev/null")));
+        let (fixture, app) = Self::seed(app);
+        (fixture, app, updates)
+    }
+
+    fn seed(mut app: App) -> (Self, App) {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().canonicalize().unwrap();
-        let mut app = App::test_app();
         let scope = app.attention.register(app.client.state_dir(), &project);
         app.projects = vec![ProjectConn::new(project.clone(), app.client.clone())];
         app.active_project = 0;
         app.conversation = "conv-a".into();
+        let items = Self::seeded_items(&project);
+        poll_attention(&mut app, &scope, &items, 4);
+        (Self { _dir: dir, project }, app)
+    }
+
+    fn seeded_items(project: &Path) -> Vec<Value> {
         let mut items = vec![session_stop_item(
             "conv-a",
-            &project,
+            project,
             "orchestrator",
             Some("p1"),
             3,
@@ -1232,10 +1251,10 @@ impl Landings {
             "orchestrator 503",
         )];
         for conversation in ["conv-a", "conv-b"] {
-            items.push(approval_item(conversation, &project, "req", 4));
+            items.push(approval_item(conversation, project, "req", 4));
             items.push(task_stop_item(
                 conversation,
-                &project,
+                project,
                 "p1",
                 "t2",
                 2,
@@ -1243,8 +1262,7 @@ impl Landings {
                 "raw crash",
             ));
         }
-        poll_attention(&mut app, &scope, &items, 4);
-        (Self { _dir: dir, project }, app)
+        items
     }
 
     fn key(app: &App, conversation: &str, occurrence: Occurrence) -> AttentionKey {
@@ -2054,5 +2072,813 @@ fn attention_jump_keeps_a_diff_reply_that_arrives_while_covered() {
             Some("diff:t1:src/first.rs:1"),
             "{card}"
         );
+    }
+}
+
+/// As `replay`, with a plan that still waits for the user to accept it.
+fn replay_proposed(app: &mut App) {
+    let mut events = plan_and_stopped_task_events("p1", "t2", "queued", "");
+    events.truncate(1);
+    events[0]["payload"]["tasks"][0]["status"] = "queued".into();
+    events[0]["payload"]["document"] = "# Plan\n\nFirst step\nSecond step\nThird step".into();
+    events.push(json!({
+        "seq": 3,
+        "kind": "turn_finished",
+        "turn_id": "turn-3",
+        "plan_id": "p1",
+        "payload": {"role": "orchestrator", "status": "failed", "error": "orchestrator 503"}
+    }));
+    deliver_events(app, events, Some(3));
+    assert!(app.view.plan_proposed());
+}
+
+fn drain(updates: &UpdateReceiver) {
+    while updates.recv_timeout(Duration::from_millis(200)).is_ok() {}
+}
+
+/// No request of any kind has left the app: each would reply.
+fn assert_quiet(updates: &UpdateReceiver) {
+    assert!(
+        updates.recv_timeout(Duration::from_millis(150)).is_err(),
+        "held input sent a request"
+    );
+}
+
+fn assert_sent_once(updates: &UpdateReceiver) {
+    updates
+        .recv_timeout(Duration::from_secs(3))
+        .expect("nothing was sent");
+    assert_quiet(updates);
+}
+
+fn resolve(app: &mut App, seq: u64, request: &str) {
+    let resolved =
+        json!({"seq": seq, "kind": "approval_resolved", "payload": {"request": request}});
+    deliver_events(app, vec![resolved], Some(seq));
+}
+
+/// Jumps to an approval that arrives over what is open, then has it resolved
+/// elsewhere, so what the jump covered comes back without a key.
+fn cover_and_return(app: &mut App) {
+    deliver_events(
+        app,
+        vec![approval_event(4, "req", "Run the tests?")],
+        Some(4),
+    );
+    let target = Landings::approval(app, "conv-a");
+    app.jump_to_attention(&target).unwrap();
+    assert!(app.open_overlays().is_empty(), "the landing covers");
+    resolve(app, 5, "req");
+}
+
+/// The plan review, covered and returned.
+fn held_review() -> (Landings, App, UpdateReceiver) {
+    let (fixture, mut app, updates) = Landings::sending();
+    replay_proposed(&mut app);
+    open_plan(&mut app);
+    cover_and_return(&mut app);
+    drain(&updates);
+    assert!(app.plan_view.is_some());
+    (fixture, app, updates)
+}
+
+#[test]
+fn attention_jump_returned_review_waits_for_the_second_approval() {
+    let (_fixture, mut app, updates) = Landings::sending();
+    replay(&mut app, false);
+    let plan = open_plan(&mut app);
+    let arrived = vec![
+        approval_event(4, "req", "Run the tests?"),
+        approval_event(5, "req2", "Push it?"),
+    ];
+    deliver_events(&mut app, arrived, Some(5));
+    let target = Landings::approval(&app, "conv-a");
+    jump_by_f9(&mut app, &target);
+    drain(&updates);
+    resolve(&mut app, 6, "req");
+    assert!(app.plan_view.is_none(), "the second approval waits");
+
+    press(&mut app, KeyCode::Char('1'));
+    press(&mut app, KeyCode::Enter);
+    let Update::ApprovalResult { request, .. } = dispatched(&updates) else {
+        panic!("expected the second approval to be answered");
+    };
+    assert_eq!(request, "req2");
+    assert_no_dispatch(&updates);
+    assert_quiet(&updates);
+    assert!(app.plan_view.is_none());
+    resolve(&mut app, 7, "req2");
+    assert_eq!(app.plan_view, plan);
+}
+
+/// Focuses the composer below the open review's place and lands over it.
+fn land_from_composer(by_ctrl_k: bool) -> (Landings, App, UpdateReceiver, Option<PlanView>) {
+    let (fixture, mut app, updates) = Landings::sending();
+    replay(&mut app, false);
+    let plan = open_plan(&mut app);
+    app.plan_view = None;
+    if by_ctrl_k {
+        control(&mut app, 'k');
+    } else {
+        app.set_focus(Focus::Chat);
+    }
+    app.plan_view = plan.clone();
+    deliver_events(&mut app, vec![approval_event(4, "req", "Run?")], Some(4));
+    let target = Landings::approval(&app, "conv-a");
+    jump_by_f9(&mut app, &target);
+    drain(&updates);
+    (fixture, app, updates, plan)
+}
+
+#[test]
+fn attention_jump_returned_review_leaves_the_composer_its_letters() {
+    for (by_ctrl_k, leave) in [(true, KeyCode::Esc), (false, KeyCode::Tab)] {
+        let (_fixture, mut app, updates, plan) = land_from_composer(by_ctrl_k);
+        resolve(&mut app, 5, "req");
+        assert!(app.plan_view.is_none(), "the composer has the keys");
+        for letter in "hjklgGva".chars() {
+            press(&mut app, KeyCode::Char(letter));
+        }
+        assert_eq!(app.input.text, "hjklgGva", "ctrl_k: {by_ctrl_k}");
+        assert!(app.plan_view.is_none());
+        assert_quiet(&updates);
+        press(&mut app, leave);
+        assert_eq!(app.plan_view, plan, "ctrl_k: {by_ctrl_k}");
+    }
+}
+
+#[test]
+fn attention_jump_returned_review_waits_for_panels_and_questions() {
+    let openers: [fn(&mut App); 4] = [
+        |app| press(app, KeyCode::F(1)),
+        |app| control(app, 'p'),
+        |app| press(app, KeyCode::F(9)),
+        |app| {
+            let question = json!({"id": "q1", "context": "Context", "question": "Which?",
+                "options": [{"label": "One"}, {"label": "Two"}]});
+            let events = vec![
+                json!({"seq": 5, "kind": "workflow", "payload": {"phase": "interview"}}),
+                json!({"seq": 6, "kind": "interview_question", "payload": question}),
+            ];
+            deliver_events(app, events, Some(6));
+        },
+    ];
+    for (index, open) in openers.into_iter().enumerate() {
+        let (_fixture, mut app) = Landings::new();
+        replay(&mut app, false);
+        let plan = open_plan(&mut app);
+        deliver_events(&mut app, vec![approval_event(4, "req", "Run?")], Some(4));
+        let target = Landings::approval(&app, "conv-a");
+        jump_by_f9(&mut app, &target);
+        open(&mut app);
+        resolve(&mut app, 7, "req");
+        assert!(app.plan_view.is_none(), "opener {index}");
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.plan_view, plan, "opener {index}");
+    }
+}
+
+#[test]
+fn attention_jump_newer_review_closed_while_waiting_drops_the_older_one() {
+    let (_fixture, mut app, _updates, _plan) = land_from_composer(false);
+    resolve(&mut app, 5, "req");
+    control(&mut app, 'l');
+    assert!(app.plan_view.is_some(), "notice: {:?}", app.notice);
+    press(&mut app, KeyCode::Esc);
+    assert!(app.plan_view.is_none());
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.navigation.background_focus, Focus::Graph);
+    assert!(app.plan_view.is_none(), "the older review is dropped");
+}
+
+/// Every key that acts in the review, and the letters that walk it.
+fn review_keys() -> Vec<KeyEvent> {
+    let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    let mut keys = vec![plain(KeyCode::Char('1')), plain(KeyCode::Enter)];
+    keys.extend(
+        "ax2dDR4C3crot5hjklgGv"
+            .chars()
+            .map(|c| plain(KeyCode::Char(c))),
+    );
+    keys.push(plain(KeyCode::Backspace));
+    keys.push(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    keys.push(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    keys
+}
+
+fn assert_review_holds(app: &mut App, updates: &UpdateReceiver) {
+    let returned = app.plan_view.clone().expect("returned review");
+    for key in review_keys() {
+        app.key(key);
+        app.key(key);
+        assert_eq!(app.plan_view.as_ref(), Some(&returned), "{key:?}");
+        assert!(app.editor.is_none() && app.flow_editor.is_none(), "{key:?}");
+        assert!(app.picker.is_none() && !app.native_focused(), "{key:?}");
+    }
+    assert_quiet(updates);
+}
+
+fn select_accept(app: &mut App) {
+    for _ in 0..4 {
+        let button = app.plan_view.as_ref().map(|plan| plan.button);
+        if button == Some(BottomButton::Accept) {
+            return;
+        }
+        press(app, KeyCode::BackTab);
+    }
+    panic!("Accept is not reachable");
+}
+
+#[test]
+fn attention_jump_review_holds_after_the_stopped_panel_restarts() {
+    for accept_selected in [false, true] {
+        let (_fixture, mut app, updates) = Landings::sending();
+        replay_proposed(&mut app);
+        open_plan(&mut app);
+        if accept_selected {
+            select_accept(&mut app);
+        }
+        let target = Landings::orchestrator(&app);
+        jump_by_f9(&mut app, &target);
+        drain(&updates);
+        press(&mut app, KeyCode::Char('1'));
+        assert_sent_once(&updates);
+        assert_review_holds(&mut app, &updates);
+
+        press(&mut app, KeyCode::Down);
+        let accept = if accept_selected {
+            KeyCode::Enter
+        } else {
+            KeyCode::Char('1')
+        };
+        press(&mut app, accept);
+        assert!(app.plan_view.is_none(), "selected: {accept_selected}");
+        assert_sent_once(&updates);
+    }
+}
+
+#[test]
+fn attention_jump_a_repeated_arrow_does_not_end_the_hold() {
+    let (_fixture, mut app, updates) = Landings::sending();
+    replay_proposed(&mut app);
+    let plan = open_plan(&mut app);
+    deliver_events(&mut app, vec![approval_event(4, "req", "Run?")], Some(4));
+    let target = Landings::approval(&app, "conv-a");
+    jump_by_f9(&mut app, &target);
+    press(&mut app, KeyCode::Down);
+    drain(&updates);
+    resolve(&mut app, 5, "req");
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Down);
+    }
+    assert_eq!(app.plan_view, plan, "repeats are consumed");
+    press(&mut app, KeyCode::Char('1'));
+    assert_eq!(app.plan_view, plan, "still held");
+    assert_quiet(&updates);
+    press(&mut app, KeyCode::Down);
+    assert_ne!(app.plan_view, plan, "a different move acts");
+    press(&mut app, KeyCode::Char('1'));
+    assert_sent_once(&updates);
+}
+
+#[test]
+fn attention_jump_esc_closes_the_returned_review_also_as_a_repeat() {
+    let (_fixture, mut app, updates) = Landings::sending();
+    replay(&mut app, false);
+    open_plan(&mut app);
+    deliver_events(&mut app, vec![approval_event(4, "req", "Run?")], Some(4));
+    let target = Landings::approval(&app, "conv-a");
+    jump_by_f9(&mut app, &target);
+    drain(&updates);
+    press(&mut app, KeyCode::Esc);
+    assert!(app.plan_view.is_some(), "dismissing ends the landing");
+    press(&mut app, KeyCode::Esc);
+    assert!(app.plan_view.is_none());
+    assert_quiet(&updates);
+}
+
+fn draft(text: &str) -> Editor {
+    Editor {
+        diff_anchor: None,
+        target: "worker:t1".into(),
+        input: InputBuffer::with_text(text),
+    }
+}
+
+/// Covers what `open` opens, returns it and keeps what was sent apart.
+fn returned(open: impl FnOnce(&mut App)) -> (Landings, App, UpdateReceiver) {
+    let (fixture, mut app, updates) = Landings::sending();
+    replay_proposed(&mut app);
+    app.plan_view = None;
+    open(&mut app);
+    cover_and_return(&mut app);
+    drain(&updates);
+    assert!(!app.open_overlays().is_empty(), "it comes back");
+    (fixture, app, updates)
+}
+
+/// Repeats every key of `keys`; none may send anything.
+fn press_twice(app: &mut App, updates: &UpdateReceiver, keys: &[KeyEvent]) {
+    for key in keys {
+        app.key(*key);
+        app.key(*key);
+    }
+    assert_quiet(updates);
+}
+
+fn confirming_keys() -> Vec<KeyEvent> {
+    let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    let mut keys = vec![plain(KeyCode::Enter)];
+    keys.extend("y1 ".chars().map(|c| plain(KeyCode::Char(c))));
+    keys.push(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    keys.push(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+    keys
+}
+
+#[test]
+fn attention_jump_returned_comment_editor_keeps_text_and_holds_sending() {
+    let (_fixture, mut app, updates) = returned(|app| app.editor = Some(draft("text")));
+    let commands = [
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+    ];
+    press_twice(&mut app, &updates, &commands);
+    press(&mut app, KeyCode::Char('y'));
+    app.paste(" pasted");
+    assert_eq!(app.editor.as_ref().unwrap().input.text, "texty pasted");
+    press_twice(&mut app, &updates, &commands);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    assert!(app.editor.is_none(), "notice: {:?}", app.notice);
+    assert_sent_once(&updates);
+}
+
+#[test]
+fn attention_jump_returned_retirement_is_not_sent_or_discarded_before_a_move() {
+    let (_fixture, mut app, updates) = returned(|app| app.open_flow_retire_task("t2"));
+    let mut keys = confirming_keys();
+    keys.push(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    press_twice(&mut app, &updates, &keys);
+    let form = app.flow_editor.as_ref().expect("Esc is held");
+    assert!(!form.sending && !form.request_ai_review);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    assert!(app.flow_editor.as_ref().unwrap().sending);
+    assert_sent_once(&updates);
+}
+
+fn flow_text(app: &App) -> String {
+    let form = app.flow_editor.as_ref().expect("flow editor");
+    [&form.id_input, &form.title_input, &form.goal_input]
+        .map(|input| input.text.as_str())
+        .join("|")
+}
+
+#[test]
+fn attention_jump_returned_flow_editor_keeps_typed_and_pasted_text() {
+    let (_fixture, mut app, updates) = returned(|app| {
+        app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t2"));
+    });
+    let before = flow_text(&app);
+    press(&mut app, KeyCode::Char('y'));
+    app.paste("pasted");
+    let typed = flow_text(&app);
+    assert!(typed.contains("ypasted"), "{before} -> {typed}");
+    let commands = [
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+    ];
+    press_twice(&mut app, &updates, &commands);
+    let form = app.flow_editor.as_ref().expect("Esc is held");
+    assert!(!form.sending && form.error.is_none());
+    assert_eq!(flow_text(&app), typed);
+    press(&mut app, KeyCode::Tab);
+    app.paste("after the move");
+    assert!(flow_text(&app).contains("after the move"), "still kept");
+    press(&mut app, KeyCode::Enter);
+    let form = app.flow_editor.as_ref().unwrap();
+    assert!(form.sending || form.error.is_some(), "Enter acts again");
+}
+
+#[test]
+fn attention_jump_returned_recovery_panel_runs_nothing_before_a_move() {
+    let (_fixture, mut app, updates) = returned(|app| app.open_unblock(Some(ORCHESTRATOR.into())));
+    press_twice(&mut app, &updates, &confirming_keys());
+    assert!(app.unblock.is_some() && app.editor.is_none());
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Enter);
+    assert!(app.unblock.is_none());
+    assert_sent_once(&updates);
+}
+
+#[test]
+fn attention_jump_returned_graph_filters_change_nothing_before_a_move() {
+    let (_fixture, mut app, updates) = returned(|app| app.graph_filters = Some(Default::default()));
+    let before = (app.relations, app.graph_scope.clone());
+    let mut keys = confirming_keys();
+    keys.push(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+    press_twice(&mut app, &updates, &keys);
+    assert_eq!((app.relations, app.graph_scope.clone()), before);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Char(' '));
+    assert_ne!((app.relations, app.graph_scope.clone()), before);
+}
+
+fn consent_to_confirm() -> consent::RecoveryConsent {
+    consent::RecoveryConsent {
+        plan: "p1".into(),
+        task: "t2".into(),
+        status: "needs_user".into(),
+        target: "project working tree".into(),
+        base: "base123456".into(),
+        result: "result123456".into(),
+        token: "token".into(),
+        require_all: false,
+        files: vec![("src/a.rs".into(), true)],
+        selected: 0,
+        scroll: 0,
+        confirming: true,
+        error: None,
+    }
+}
+
+#[test]
+fn attention_jump_returned_consent_integrates_nothing_before_a_move() {
+    let (_fixture, mut app, updates) =
+        returned(|app| app.recovery_consent = Some(consent_to_confirm()));
+    control(&mut app, 'y');
+    assert_eq!(app.recovery_consent, Some(consent_to_confirm()));
+    assert_quiet(&updates);
+    press_twice(&mut app, &updates, &confirming_keys());
+    assert_eq!(app.recovery_consent, Some(consent_to_confirm()));
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Char('y'));
+    assert_sent_once(&updates);
+}
+
+#[test]
+fn attention_jump_returned_settings_hold_commands_and_keep_text() {
+    let (_fixture, mut app, updates) = returned(|app| app.config_editor = Some(edited_settings()));
+    let before = settings(&app);
+    let mut commands = vec![KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)];
+    commands.extend(
+        "sndro"
+            .chars()
+            .map(|c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)),
+    );
+    press_twice(&mut app, &updates, &commands);
+    assert_eq!(settings(&app), before);
+    press(&mut app, KeyCode::Char('8'));
+    app.paste("9");
+    assert_ne!(settings(&app).3, before.3, "text is kept");
+    press_twice(&mut app, &updates, &commands);
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(settings(&app).3, before.3);
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Down);
+    control(&mut app, 's');
+    assert!(app.config_editor.as_ref().unwrap().pending);
+    assert_sent_once(&updates);
+}
+
+#[test]
+fn attention_jump_settings_over_a_review_each_need_their_own_move() {
+    let (_fixture, mut app, updates) = returned(|app| {
+        open_plan(app);
+        app.config_editor = Some(edited_settings());
+    });
+    let plan = app.plan_view.clone();
+    let selected = app.config_editor.as_ref().unwrap().selected;
+    press(&mut app, KeyCode::Up);
+    assert_ne!(app.config_editor.as_ref().unwrap().selected, selected);
+    press(&mut app, KeyCode::Esc);
+    assert!(!settings_visible(&app));
+    press(&mut app, KeyCode::Char('1'));
+    assert_eq!(app.plan_view, plan);
+    assert_quiet(&updates);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Char('1'));
+    assert_sent_once(&updates);
+}
+
+/// The cell where `needle` was last drawn.
+fn cell_of(app: &mut App, needle: &str) -> (u16, u16) {
+    let text = frame_text(app);
+    let cells = text.chars().collect::<Vec<_>>();
+    let rows = cells.chunks(120).map(|row| row.iter().collect::<String>());
+    rows.enumerate()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .find_map(|(row, line)| {
+            let column = line[..line.rfind(needle)?].chars().count();
+            Some((column as u16, row as u16))
+        })
+        .unwrap_or_else(|| panic!("{needle} is not drawn:\n{text}"))
+}
+
+fn mouse(app: &mut App, kind: MouseEventKind, (column, row): (u16, u16)) {
+    app.mouse(event::MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+    frame_text(app);
+}
+
+fn click(app: &mut App, at: (u16, u16)) {
+    mouse(app, MouseEventKind::Down(MouseButton::Left), at);
+}
+
+/// Covers what `open` opens, clicks where `needle` was drawn over the landing
+/// and lets the overlay return under that cell.
+fn returned_under_pointer(
+    open: fn(&mut App),
+    needle: &str,
+) -> (Landings, App, UpdateReceiver, (u16, u16)) {
+    let (fixture, mut app, updates) = Landings::sending();
+    replay_proposed(&mut app);
+    app.plan_view = None;
+    open(&mut app);
+    let at = cell_of(&mut app, needle);
+    deliver_events(&mut app, vec![approval_event(4, "req", "Run?")], Some(4));
+    let target = Landings::approval(&app, "conv-a");
+    app.jump_to_attention(&target).unwrap();
+    frame_text(&mut app);
+    click(&mut app, at);
+    resolve(&mut app, 5, "req");
+    drain(&updates);
+    frame_text(&mut app);
+    (fixture, app, updates, at)
+}
+
+fn open_review(app: &mut App) {
+    open_plan(app);
+}
+
+#[test]
+fn attention_jump_repeated_clicks_under_a_returned_review_do_nothing() {
+    let (_fixture, mut app, updates, accept) = returned_under_pointer(open_review, "accept");
+    let plan = app.plan_view.clone().expect("returned review");
+    for _ in 0..3 {
+        click(&mut app, accept);
+    }
+    assert!(app.plan_view.is_some() && app.editor.is_none());
+    assert_eq!(app.plan_view.as_ref().unwrap().cursor, plan.cursor);
+    assert_quiet(&updates);
+    let reject = cell_of(&mut app, "reject");
+    click(&mut app, reject);
+    assert!(app.editor.is_none(), "the first click only selects");
+    click(&mut app, accept);
+    assert!(app.plan_view.is_none());
+    assert_sent_once(&updates);
+}
+
+#[test]
+fn attention_jump_first_click_on_accept_only_selects() {
+    let (_fixture, mut app, updates) = held_review();
+    let accept = cell_of(&mut app, "accept");
+    click(&mut app, accept);
+    assert!(app.plan_view.is_some());
+    assert_quiet(&updates);
+    click(&mut app, accept);
+    assert!(app.plan_view.is_none());
+    assert_sent_once(&updates);
+}
+
+#[test]
+fn attention_jump_scrolling_movement_and_releases_keep_the_hold() {
+    let (_fixture, mut app, updates) = held_review();
+    let hint = cell_of(&mut app, "Esc close");
+    click(&mut app, hint);
+    for kind in [
+        MouseEventKind::ScrollDown,
+        MouseEventKind::ScrollUp,
+        MouseEventKind::Moved,
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        mouse(&mut app, kind, (10, 10));
+    }
+    app.key(KeyEvent::new_with_kind(
+        KeyCode::Down,
+        KeyModifiers::NONE,
+        event::KeyEventKind::Release,
+    ));
+    press(&mut app, KeyCode::Char('1'));
+    assert!(app.plan_view.is_some(), "still held");
+    assert_quiet(&updates);
+}
+
+#[test]
+fn attention_jump_first_click_on_a_returned_filter_row_only_selects() {
+    let open = |app: &mut App| app.graph_filters = Some(Default::default());
+    let (_fixture, mut app, updates, row) = returned_under_pointer(open, "[");
+    let before = (app.relations, app.graph_scope.clone());
+    for _ in 0..3 {
+        click(&mut app, row);
+    }
+    assert_eq!((app.relations, app.graph_scope.clone()), before);
+    let other = (row.0, row.1 - 1);
+    click(&mut app, other);
+    assert_eq!((app.relations, app.graph_scope.clone()), before);
+    click(&mut app, other);
+    assert_ne!((app.relations, app.graph_scope.clone()), before);
+    assert_quiet(&updates);
+}
+
+#[test]
+fn attention_jump_first_click_on_a_returned_recovery_choice_only_selects() {
+    let open = |app: &mut App| app.open_unblock(Some(ORCHESTRATOR.into()));
+    let (_fixture, mut app, updates, choice) = returned_under_pointer(open, "Restart");
+    for _ in 0..3 {
+        click(&mut app, choice);
+    }
+    assert!(app.unblock.is_some());
+    assert_quiet(&updates);
+    click(&mut app, (0, 0));
+    click(&mut app, choice);
+    assert!(app.unblock.is_some());
+    assert_quiet(&updates);
+    click(&mut app, choice);
+    assert!(app.unblock.is_none());
+    assert_sent_once(&updates);
+}
+
+#[test]
+fn attention_jump_click_that_closes_filters_is_spent_for_the_review_below() {
+    let mut accept = (0, 0);
+    let (_fixture, mut app, updates) = returned(|app| {
+        open_plan(app);
+        accept = cell_of(app, "accept");
+        app.graph_filters = Some(Default::default());
+    });
+    press(&mut app, KeyCode::Up);
+    frame_text(&mut app);
+    for _ in 0..3 {
+        click(&mut app, accept);
+    }
+    assert!(app.graph_filters.is_none(), "the first click closes them");
+    assert!(app.plan_view.is_some() && app.editor.is_none());
+    assert_quiet(&updates);
+}
+
+#[test]
+fn attention_jump_reopened_review_accepts_with_its_first_key() {
+    let (_fixture, mut app, updates) = held_review();
+    press(&mut app, KeyCode::Esc);
+    control(&mut app, 'l');
+    drain(&updates);
+    press(&mut app, KeyCode::Char('1'));
+    assert!(app.plan_view.is_none(), "notice: {:?}", app.notice);
+    assert_sent_once(&updates);
+}
+
+#[test]
+fn attention_jump_review_shown_after_a_session_switch_is_not_held() {
+    let (_fixture, mut app, updates) = held_review();
+    app.open("conv-c".into());
+    app.open("conv-a".into());
+    replay_proposed(&mut app);
+    drain(&updates);
+    assert!(app.plan_view.is_some());
+    press(&mut app, KeyCode::Char('1'));
+    assert!(app.plan_view.is_none(), "notice: {:?}", app.notice);
+    assert_sent_once(&updates);
+}
+
+#[test]
+fn attention_jump_leaves_a_decision_arriving_normally_one_enter_away() {
+    let (_fixture, mut app, updates) = held_review();
+    press(&mut app, KeyCode::Esc);
+    deliver_events(&mut app, vec![approval_event(6, "new", "Again?")], Some(6));
+    drain(&updates);
+    press(&mut app, KeyCode::Enter);
+    let Update::ApprovalResult { request, .. } = dispatched(&updates) else {
+        panic!("expected the new approval to be answered");
+    };
+    assert_eq!(request, "new");
+}
+
+/// An overlay, what its usual texts offer and what none may say while held.
+struct Shown {
+    name: &'static str,
+    open: fn(&mut App),
+    usual: &'static str,
+    offers: &'static [&'static str],
+}
+
+const SHOWN_OVERLAYS: [Shown; 8] = [
+    Shown {
+        name: "plan review",
+        open: open_review,
+        usual: "Tab action",
+        offers: &["a accept", "x reject", "Tab action", "[t]", "(v)", "Enter"],
+    },
+    Shown {
+        name: "comment editor",
+        open: |app| app.editor = Some(draft("text")),
+        usual: "Enter send",
+        offers: &["Enter send", "Ctrl+S"],
+    },
+    Shown {
+        name: "retirement",
+        open: |app| app.open_flow_retire_task("t2"),
+        usual: "Enter confirm",
+        offers: &[
+            "Enter confirm",
+            "Ctrl+S",
+            "Space immediate",
+            "(Space)",
+            "Esc cancel",
+        ],
+    },
+    Shown {
+        name: "flow editor",
+        open: |app| app.flow_editor = Some(flow_editor::FlowEditor::add_dependent(&app.view, "t2")),
+        usual: "Ctrl+S save",
+        offers: &["Enter/Ctrl+S", "Ctrl+S save", "(Space)", "Esc close"],
+    },
+    Shown {
+        name: "graph filters",
+        open: |app| app.graph_filters = Some(Default::default()),
+        usual: "space toggle",
+        offers: &["space toggle", "1-4 relations", "r reset"],
+    },
+    Shown {
+        name: "recovery consent",
+        open: |app| app.recovery_consent = Some(consent_to_confirm()),
+        usual: "Enter integrates",
+        offers: &["Enter integrates", "Enter review"],
+    },
+    Shown {
+        name: "recovery panel",
+        open: |app| app.open_unblock(Some(ORCHESTRATOR.into())),
+        usual: "Enter",
+        offers: &["Enter or", "1-9", "1. "],
+    },
+    Shown {
+        name: "settings",
+        open: |app| app.config_editor = Some(edited_settings()),
+        usual: "Ctrl+S save",
+        offers: &["Enter", "Ctrl+S", "Ctrl+R", "Ctrl+O"],
+    },
+];
+
+fn text_at(app: &mut App, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal_text(&terminal)
+}
+
+fn assert_names_the_move(shown: &Shown) {
+    let theme = Theme::from_env();
+    let (_fixture, mut app, _updates) = returned(shown.open);
+    let name = shown.name;
+    for (width, height, movement) in [(120, 40, "↑/↓ first"), (12, 5, "↑/↓")] {
+        let text = text_at(&mut app, width, height);
+        let movement = theme.chrome(movement);
+        assert!(text.contains(&movement), "{name} {width}x{height}:\n{text}");
+        for offer in shown.offers {
+            let offer = theme.chrome(offer);
+            assert!(
+                !text.contains(&offer),
+                "{name} {width}x{height}: {offer}\n{text}"
+            );
+        }
+    }
+    press(&mut app, KeyCode::Up);
+    let text = text_at(&mut app, 120, 40);
+    assert!(text.contains(shown.usual), "{name}:\n{text}");
+    assert!(
+        !text.contains(&theme.chrome("↑/↓ first")),
+        "{name}:\n{text}"
+    );
+}
+
+/// The character set comes from the environment, so each one runs in a process
+/// of its own.
+#[test]
+fn attention_jump_held_overlays_name_the_move_instead_of_keys() {
+    const CHILD: &str = "ANTISLOP_TEST_HELD_HINTS";
+    if std::env::var_os(CHILD).is_some() {
+        SHOWN_OVERLAYS.iter().for_each(assert_names_the_move);
+        return;
+    }
+    let name = thread::current().name().unwrap().to_owned();
+    for ascii in ["", "1"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env(CHILD, "1")
+            .env("LC_ALL", "en_US.UTF-8")
+            .env("ANTISLOP_ASCII", ascii)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "ascii={ascii}\n{report}");
+        assert!(report.contains("1 passed"), "{report}");
     }
 }

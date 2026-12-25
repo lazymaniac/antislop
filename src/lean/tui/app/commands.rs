@@ -6,6 +6,7 @@ impl App {
     /// Runs a workflow action routed from the keyboard or command palette.
     /// Typed text is always chat.
     pub fn run_workflow(&mut self, command: Command) {
+        self.release_opened(command);
         match command {
             Command::InterviewQuestion => self.open_interview_answer(),
             Command::Plans => self.open_plan_history(),

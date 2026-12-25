@@ -1,3 +1,4 @@
+use super::super::input_owner::InputOwner;
 use super::super::*;
 use crate::lean::{AttentionItem, AttentionKind, task_role};
 
@@ -38,6 +39,8 @@ pub(in crate::lean::tui) struct LandingCover {
     pub(in crate::lean::tui) settings: bool,
     /// Where the closed editor saves its text, whatever the plan is later.
     draft: Option<String>,
+    /// The landing is over and the overlays wait for the keys to be free.
+    ended: bool,
 }
 
 impl App {
@@ -265,6 +268,7 @@ impl App {
         if let Some(editor) = self.editor.take().filter(|editor| !editor.input.is_empty()) {
             self.save_comment_editor(editor);
         }
+        self.release_returned();
         self.help = None;
         self.picker = None;
         self.plan_history = None;
@@ -283,18 +287,35 @@ impl App {
             overlays,
             settings,
             draft,
+            ended: false,
         });
     }
 
-    /// Brings back what the landing closed once the user is done with it.
+    /// Once the user is done with what the landing showed, brings back what it
+    /// closed as soon as nothing else takes the keys.
     pub(in crate::lean::tui) fn settle_attention_landing(&mut self) {
-        let Some(cover) = &self.landing_cover else {
-            return;
-        };
+        self.end_closed_holds();
         if self.native_focused() {
             return;
         }
-        let finished = match &cover.end {
+        let Some(cover) = &self.landing_cover else {
+            return;
+        };
+        if !cover.ended && !self.landing_finished(&cover.end) {
+            return;
+        }
+        self.end_landing_cover();
+        if self.keys_are_free() && !self.covered_settings_loading() {
+            let before = self.open_overlays();
+            self.restore_covered();
+            let mut returned = self.open_overlays();
+            returned.retain(|owner| !before.contains(owner));
+            self.hold_returned(returned);
+        }
+    }
+
+    fn landing_finished(&self, end: &LandingEnd) -> bool {
+        match end {
             LandingEnd::Decision(id) => {
                 self.prompt_focus == decision_queue::PromptFocus::Dismissed
                     || !self
@@ -311,15 +332,69 @@ impl App {
                         .is_some_and(|editor| editor.target.starts_with("unblock:"))
             }
             LandingEnd::Workbench => self.navigation.screen != Screen::Workbench,
-        };
-        if finished {
-            self.uncover_landing();
         }
+    }
+
+    /// Keeps an ended landing ended: its Diff shows again, and what a newer
+    /// overlay of the same kind replaces is dropped.
+    fn end_landing_cover(&mut self) {
+        let open = self.open_overlays();
+        let Some(mut cover) = self.landing_cover.take() else {
+            return;
+        };
+        cover.ended = true;
+        if let Some(diff) = cover.overlays.diff.take() {
+            let mut shown = ConversationState::capture(self);
+            let owner = cover.overlays.diff_owner();
+            if owner.is_some() && owner == shown.diff_owner() {
+                self.diff = shown.diff.take().or(Some(diff));
+            }
+        }
+        for owner in open {
+            match owner {
+                InputOwner::Config => cover.settings = false,
+                InputOwner::Flow => cover.overlays.flow_editor = None,
+                InputOwner::Filters => cover.overlays.graph_filters = None,
+                InputOwner::Consent => cover.overlays.recovery_consent = None,
+                InputOwner::Recovery => cover.overlays.unblock = None,
+                InputOwner::Editor => cover.overlays.editor = None,
+                InputOwner::Plan => cover.overlays.plan_view = None,
+                _ => {}
+            }
+        }
+        self.landing_cover = Some(cover);
+    }
+
+    /// Whether nothing else would take what is typed next: no overlay, form or
+    /// native terminal, not the composer and no waiting decision.
+    fn keys_are_free(&self) -> bool {
+        let composer = self.navigation.background_focus == Focus::Chat
+            && self.diff.is_none()
+            && (self.details.is_none() || self.graph_expanded.is_some());
+        let decision = self.selected_decision().is_some()
+            && self.head_keys(false) != decision_queue::HeadKeys::NONE;
+        !self.native_input_blocked() && !composer && !decision
+    }
+
+    fn covered_settings_loading(&self) -> bool {
+        self.config_opening
+            && self.config_editor.is_none()
+            && self
+                .landing_cover
+                .as_ref()
+                .is_some_and(|cover| cover.settings)
+    }
+
+    /// Puts everything back before the conversation is left. It is saved and
+    /// shown again like any other, so nothing is held.
+    pub(in crate::lean::tui) fn uncover_landing(&mut self) {
+        self.restore_covered();
+        self.release_returned();
     }
 
     /// Puts what the landing closed back, unless something newer took its
     /// place. Only overlays return; everything else stays as the user left it.
-    pub(in crate::lean::tui) fn uncover_landing(&mut self) {
+    fn restore_covered(&mut self) {
         let Some(cover) = self.landing_cover.take() else {
             return;
         };

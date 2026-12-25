@@ -1,5 +1,7 @@
 use super::*;
 
+mod pointer;
+
 #[derive(Clone, Copy)]
 struct KeyState {
     max_cursor: usize,
@@ -210,82 +212,6 @@ impl PlanView {
             BottomButton::Reject => PlanAction::None,
             BottomButton::CommentWholePlan => PlanAction::CommentWholePlan,
             BottomButton::Regime => PlanAction::OpenRegimePicker,
-        }
-    }
-
-    /// Handle mouse wheel scroll at `(col, row)`, targeting only the hovered pane.
-    pub fn mouse_scroll(&mut self, col: u16, row: u16, down: bool, view: &View) {
-        let pos = ratatui::layout::Position::new(col, row);
-        let code = if down { KeyCode::Down } else { KeyCode::Up };
-        if self.task_area.contains(pos) && !view.tasks.is_empty() {
-            self.graph_focused = true;
-            let _ = self.graph_key(KeyEvent::new(code, KeyModifiers::NONE), view);
-            return;
-        }
-        if self.doc_area.contains(pos) {
-            self.graph_focused = false;
-            let max_cursor = self.description_lines(view).len().saturating_sub(1);
-            self.cursor = if down {
-                (self.cursor + 1).min(max_cursor)
-            } else {
-                self.cursor.saturating_sub(1)
-            };
-            return;
-        }
-        self.key(KeyEvent::new(code, KeyModifiers::NONE), view);
-    }
-
-    /// Handle mouse click at `(col, row)`.
-    pub fn mouse_click(&mut self, col: u16, row: u16, view: &View) -> PlanAction {
-        let state = self.action_state(view);
-        if let Some(action) = self.click_button(col, row, state) {
-            return action;
-        }
-        let pos = ratatui::layout::Position::new(col, row);
-        if self.regime_rect.contains(pos) {
-            self.button = BottomButton::Regime;
-            return PlanAction::OpenRegimePicker;
-        }
-        if self.task_area.contains(pos) {
-            self.graph_focused = true;
-            if let Some((_, index)) = self.task_rects.iter().find(|(rect, _)| rect.contains(pos)) {
-                self.graph_selected = *index;
-                self.task_scroll = 0;
-                self.graph_reveal = true;
-            }
-            return PlanAction::None;
-        }
-        self.click_document(col, row, view);
-        PlanAction::None
-    }
-
-    fn click_button(&mut self, col: u16, row: u16, state: KeyState) -> Option<PlanAction> {
-        let pos = ratatui::layout::Position::new(col, row);
-        let buttons = [
-            BottomButton::Accept,
-            BottomButton::Reject,
-            BottomButton::CommentWholePlan,
-            BottomButton::Review,
-            BottomButton::Regime,
-        ];
-        for (rect, button) in self.button_rects.into_iter().zip(buttons) {
-            if rect.contains(pos) {
-                self.button = button;
-                return Some(self.activate(button, state));
-            }
-        }
-        None
-    }
-
-    fn click_document(&mut self, col: u16, row: u16, view: &View) {
-        let pos = ratatui::layout::Position::new(col, row);
-        if !self.doc_area.contains(pos) {
-            return;
-        }
-        self.graph_focused = false;
-        let rel_y = usize::from(row.saturating_sub(self.doc_area.y));
-        if let Some(Some(idx)) = self.row_docs.get(self.scroll + rel_y) {
-            self.cursor = (*idx).min(self.description_lines(view).len().saturating_sub(1));
         }
     }
 }

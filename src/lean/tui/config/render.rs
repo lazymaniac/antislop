@@ -1,3 +1,4 @@
+use super::super::app::jump_guard::move_hint;
 use super::*;
 use ratatui::{layout::Rect, text::Span};
 use unicode_width::UnicodeWidthStr;
@@ -123,18 +124,20 @@ impl ConfigEditor {
         );
         frame.render_widget(Paragraph::new(lines), right);
 
-        let status = self.status_line();
-        let actions = if self.pending {
-            "Applying..."
+        let status = self.status_line(theme);
+        let actions = if self.held {
+            move_hint(theme, usize::from(panel.width), true)
+        } else if self.pending {
+            "Applying...".into()
         } else {
-            "Ctrl+S save/apply | Ctrl+R refresh | Ctrl+O models | Esc close"
+            "Ctrl+S save/apply | Ctrl+R refresh | Ctrl+O models | Esc close".into()
         };
         // Actions and status keep their own rows: a long action strip must
         // never cut the status note or the Gemini effort hint.
         frame.render_widget(
             Paragraph::new(vec![
                 Line::from(vec![Span::styled(
-                    super::super::sanitize_line(actions),
+                    super::super::sanitize_line(&actions),
                     theme.accent(),
                 )]),
                 Line::from(vec![Span::styled(
@@ -229,10 +232,12 @@ impl ConfigEditor {
             }
             None => lines.push(Line::raw("Discovery state is unavailable.")),
         }
-        lines.push(Line::styled(
-            "Up/Down move  ·  Enter pick  ·  Esc cancel",
-            theme.dim(),
-        ));
+        let hint = if self.held {
+            move_hint(theme, usize::from(area.width.saturating_sub(2)), true)
+        } else {
+            "Up/Down move  ·  Enter pick  ·  Esc cancel".into()
+        };
+        lines.push(Line::styled(hint, theme.dim()));
         let width = lines
             .iter()
             .map(|line| line.width())
@@ -282,7 +287,7 @@ impl ConfigEditor {
             frame.set_cursor_position((area.x + column.min(area.width - 1), area.y + 1));
         }
         if area.height > 3 {
-            let status = self.status_line();
+            let status = self.status_line(theme);
             let error = field.error.as_deref().unwrap_or(&status);
             frame.render_widget(
                 Paragraph::new(Line::styled(
@@ -294,7 +299,11 @@ impl ConfigEditor {
         }
         if area.height > 2 {
             frame.render_widget(
-                Paragraph::new(Line::raw("Ctrl+S save | Ctrl+R refresh | Esc close")),
+                Paragraph::new(Line::raw(if self.held {
+                    move_hint(theme, usize::from(area.width), true)
+                } else {
+                    "Ctrl+S save | Ctrl+R refresh | Esc close".into()
+                })),
                 Rect::new(area.x, area.bottom() - 1, area.width, 1),
             );
         }
@@ -351,15 +360,23 @@ impl ConfigEditor {
         (row < usize::from(area.height)).then_some(area.y + row as u16 + 1)
     }
 
-    fn status_line(&self) -> String {
-        let mut line = if self.adding.is_some() {
-            self.status.clone()
-        } else {
-            self.fields[self.selected]
-                .error
-                .clone()
-                .unwrap_or_else(|| self.status.clone())
-        };
+    fn status_line(&self, theme: &Theme) -> String {
+        let mut line =
+            if let Some((section, choices, index)) = self.adding.as_ref().filter(|_| self.held) {
+                let hint = move_hint(theme, usize::MAX, true);
+                format!("Add {section}: {}  {hint}", choices[*index])
+            } else if self.adding.is_some() {
+                self.status.clone()
+            } else {
+                self.fields[self.selected]
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| self.status.clone())
+            };
+        let offers_reload = line.contains("Ctrl+R");
+        if self.held && offers_reload {
+            line = "Changed externally; draft preserved.".into();
+        }
         // A Gemini entry has no native effort control; the hint is advisory
         // only and never couples the value to saving.
         if self.gemini_effort_selected() {

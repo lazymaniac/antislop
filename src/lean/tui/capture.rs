@@ -213,6 +213,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         "07 Plan and plan history",
         &[
             "plan-view",
+            "plan-view-held",
             "plan-history-ordinary",
             "plan-history-loading",
             "plan-history-empty",
@@ -717,6 +718,11 @@ const FIXTURES: &[Fixture] = &[
         state: "ordinary",
     },
     Fixture {
+        id: "plan-view-held",
+        view: "plan",
+        state: "waiting",
+    },
+    Fixture {
         id: "new-session-composer",
         view: "new-session",
         state: "ordinary",
@@ -1202,6 +1208,10 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
             app.plan_view = Some(PlanView::new("p-fixture".into()));
         }
         "graph-filters" => app.graph_filters = Some(graph_filters::FilterMenu::default()),
+        "plan-view-held" => {
+            apply_fixture(app, "plan-view");
+            app.hold_returned(vec![super::input_owner::InputOwner::Plan]);
+        }
         "delete-confirmation" => {
             let mut picker = Picker::new(Kind::Conversations);
             picker.conversations.push(palette::ConversationItem {
@@ -2198,6 +2208,7 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "attention-stopped-workbench" if geometry.width < 24 => "raw",
         "attention-stopped-workbench" if geometry.width < 60 => "raw socket",
         "attention-stopped-workbench" => "raw socket EOF from provider",
+        "plan-view-held" => "first",
         _ => return None,
     })
 }
@@ -2436,7 +2447,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         | "rigor-no-quality-gates"
         | "rigor-research"
         | "rigor-document" => app.picker.is_some(),
-        "plan-view" => app.plan_view.is_some(),
+        "plan-view" | "plan-view-held" => app.plan_view.is_some(),
         "plan-history-loading" | "plan-history-empty" | "plan-history-error" => {
             app.plan_history.is_some()
         }
@@ -2573,6 +2584,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "rigor-research" => app.view.team == Some(crate::lean::tasks::Team::Research) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "rigor-document" => app.view.team == Some(crate::lean::tasks::Team::Document) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "plan-view" => app.plan_view.is_some() && !app.view.plan_doc.is_empty(),
+        "plan-view-held" => app.is_held(super::input_owner::InputOwner::Plan),
         "workbench-summary" => {
             !app.view.tasks.is_empty()
                 && app.navigation.presentation().tab == WorkbenchTab::Summary

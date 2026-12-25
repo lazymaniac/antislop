@@ -418,6 +418,7 @@ impl App {
     }
 
     fn run_command(&mut self, command: Command) {
+        self.release_opened(command);
         let selected = self.selected.clone();
         match command {
             Command::Find => self.picker = Some(Picker::new(Kind::Agents)),

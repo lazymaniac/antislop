@@ -1,3 +1,4 @@
+use super::super::input_owner::InputOwner;
 use super::super::*;
 
 mod editor;
@@ -13,7 +14,9 @@ pub(super) fn draw_remaining(
     if editor::draw_editor(app, frame, theme, head) {
         return;
     }
-    if let Some(flow_editor) = &app.flow_editor {
+    let held = app.is_held(InputOwner::Flow);
+    if let Some(flow_editor) = &mut app.flow_editor {
+        flow_editor.held = held;
         flow_editor.draw(frame, theme, head.is_some());
         draw_foreground(app, frame, theme);
         return;

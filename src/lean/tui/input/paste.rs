@@ -4,6 +4,7 @@ use super::*;
 impl App {
     pub fn paste(&mut self, text: &str) {
         self.jump_guard = None;
+        self.take_paste();
         self.sync_interview();
         if self.paste_native_or_overlay(text) {
             return;
@@ -89,11 +90,16 @@ impl App {
             InputOwner::History
             | InputOwner::Help
             | InputOwner::Attention
-            | InputOwner::Flow
             | InputOwner::Filters
             | InputOwner::Consent
             | InputOwner::Recovery
             | InputOwner::Decision => true,
+            InputOwner::Flow => {
+                if let Some(editor) = self.flow_editor.as_mut() {
+                    editor.paste(text);
+                }
+                true
+            }
             InputOwner::Config => {
                 if let Some(editor) = self.config_editor.as_mut() {
                     editor.paste(text);

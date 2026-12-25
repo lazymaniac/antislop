@@ -824,4 +824,4 @@ impl super::App {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::lean::tui) mod tests;

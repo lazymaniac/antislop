@@ -1,6 +1,7 @@
 //! The way out for a step that stopped: what happened, and what the user can
 //! do about it. The choices are the recovery actions the daemon offers.
 
+use super::app::jump_guard::move_hint;
 use super::theme::Theme;
 use super::view::{TaskRow, clean, fit_hint, truncate, wrap};
 use crate::lean::{COMMENT_ORCHESTRATOR, ORCHESTRATOR, PLANNER, RecoveryAction};
@@ -109,6 +110,7 @@ pub struct Unblock {
     reason_scroll: usize,
     reason_page: usize,
     pub(super) enter_held: bool,
+    pub(super) held: bool,
 }
 
 impl Unblock {
@@ -133,6 +135,7 @@ impl Unblock {
             reason_scroll: 0,
             reason_page: 1,
             enter_held: false,
+            held: false,
         }
     }
 
@@ -185,6 +188,7 @@ impl Unblock {
             reason_scroll: 0,
             reason_page: 1,
             enter_held: false,
+            held: false,
         }
     }
 
@@ -286,7 +290,7 @@ impl Unblock {
         lines.extend(choice_lines(
             &self.choices,
             self.selected,
-            inner,
+            !self.held,
             text_width,
         ));
         let shown = (reason.len() > self.reason_page).then(|| {
@@ -296,7 +300,12 @@ impl Unblock {
                 reason.len()
             )
         });
-        let (hint, footer_width) = if self.enter_held {
+        let (hint, footer_width) = if self.held {
+            let rows_above_move = inner.height.saturating_sub(1);
+            lines.truncate(usize::from(rows_above_move));
+            let width = usize::from(inner.width);
+            (move_hint(&Theme::from_env(), width, true), width)
+        } else if self.enter_held {
             let width = usize::from(inner.width);
             (held_hint(shown.as_deref(), width), width)
         } else if let Some(shown) = &shown {
@@ -385,7 +394,7 @@ fn choice_rects(inner: Rect, top: u16, count: usize) -> Vec<Rect> {
 fn choice_lines(
     choices: &[Choice],
     selected: usize,
-    inner: Rect,
+    numbered: bool,
     width: usize,
 ) -> Vec<Line<'static>> {
     choices
@@ -399,12 +408,13 @@ fn choice_lines(
             } else {
                 Style::default()
             };
-            let _ = inner;
+            let number = if numbered {
+                format!("{}. ", index + 1)
+            } else {
+                String::new()
+            };
             Line::from(Span::styled(
-                truncate(
-                    &format!("{marker} {}. {}", index + 1, choice.label),
-                    width + 1,
-                ),
+                truncate(&format!("{marker} {number}{}", choice.label), width + 1),
                 style,
             ))
         })

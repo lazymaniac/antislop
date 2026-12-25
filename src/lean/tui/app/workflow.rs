@@ -86,11 +86,17 @@ impl App {
         }
         if key.kind != event::KeyEventKind::Release {
             self.jump_guard = None;
+            if self.repeats_spent_key(&key) {
+                return true;
+            }
         }
         self.dispatch_key(key)
     }
 
     pub(in crate::lean::tui) fn dispatch_key(&mut self, key: event::KeyEvent) -> bool {
+        if self.held_overlay_consumes(&key) {
+            return true;
+        }
         let before = (self.navigation.clone(), self.open_layers());
         let revision = self.navigation_revision;
         let keep_running = self.key_inner(key);

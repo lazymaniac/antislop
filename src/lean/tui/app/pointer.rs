@@ -107,7 +107,10 @@ impl App {
             MouseEventKind::Down(_) => self.guard_press((mouse.column, mouse.row).into()),
             _ => Press::Normal,
         };
-        if press == Press::Repeat {
+        if press == Press::Repeat
+            || matches!(mouse.kind, MouseEventKind::Down(_))
+                && self.repeats_spent_click((mouse.column, mouse.row).into())
+        {
             return true;
         }
         let snapshot = |app: &Self| {
@@ -609,6 +612,9 @@ impl App {
     }
 
     fn click_graph_filters(&mut self, mouse: event::MouseEvent) {
+        if self.select_held_filter(mouse) {
+            return;
+        }
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
             return;
         }
@@ -632,6 +638,19 @@ impl App {
         }
     }
 
+    fn select_held_filter(&mut self, mouse: event::MouseEvent) -> bool {
+        if !self.is_held(InputOwner::Filters) {
+            return false;
+        }
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && let Some(menu) = self.graph_filters.as_mut()
+            && menu.select_at(mouse.column, mouse.row)
+        {
+            self.release_hold(InputOwner::Filters);
+        }
+        true
+    }
+
     fn click_unblock(&mut self, mouse: event::MouseEvent, highlight_only: bool) {
         if let MouseEventKind::ScrollUp | MouseEventKind::ScrollDown = mouse.kind
             && let Some(modal) = self.unblock.as_mut()
@@ -646,8 +665,13 @@ impl App {
             .unblock
             .as_mut()
             .map(|modal| modal.click(mouse.column, mouse.row));
+        let held = self.is_held(InputOwner::Recovery);
+        if matches!(outcome, Some(unblock::Outcome::Choose(_))) {
+            self.release_hold(InputOwner::Recovery);
+        }
         if let Some(unblock::Outcome::Choose(choice)) = outcome
             && !highlight_only
+            && !held
             && let Some(state) = self.unblock.take()
         {
             self.unblock_choice(state, choice);

@@ -4,6 +4,7 @@
 //! Supports both Fast-Path (instant deterministic DAG save) and optional AI
 //! Plan Review, with task-local acceptance criteria.
 
+use super::app::jump_guard::move_hint;
 use super::editor::InputBuffer;
 use super::theme::Theme;
 use super::view::{TaskMeta, TaskRow, View, clean, truncate};
@@ -73,6 +74,47 @@ pub fn change_kind_label(kind: ChangeKind) -> &'static str {
     }
 }
 
+/// What a form field holds.
+#[derive(Clone, Copy)]
+enum Slot {
+    Id,
+    Title,
+    Goal,
+    Kind,
+    Change,
+    Depends,
+    Outputs,
+    Criteria,
+    Deferred,
+    Review,
+    TitleA,
+    GoalA,
+    TitleB,
+    GoalB,
+}
+
+/// The fields of a task form in order; editing a task skips the id.
+const TASK_SLOTS: [Slot; 10] = [
+    Slot::Id,
+    Slot::Title,
+    Slot::Goal,
+    Slot::Kind,
+    Slot::Change,
+    Slot::Depends,
+    Slot::Outputs,
+    Slot::Criteria,
+    Slot::Deferred,
+    Slot::Review,
+];
+
+const SPLIT_SLOTS: [Slot; 5] = [
+    Slot::TitleA,
+    Slot::GoalA,
+    Slot::TitleB,
+    Slot::GoalB,
+    Slot::Review,
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlowEditMode {
     Edit { original_id: String },
@@ -112,6 +154,12 @@ pub struct FlowEditor {
     pub sending: bool,
     pub error: Option<String>,
     status_scroll: std::cell::Cell<usize>,
+    /// Set before drawing: the form came back by itself and offers no keys.
+    pub(in crate::lean::tui) held: bool,
+    /// A form that came back by itself keeps what is pasted, since a paste
+    /// may have been meant for the surface it now covers. One the user opened
+    /// ignores pastes.
+    pub(in crate::lean::tui) takes_paste: bool,
 }
 
 impl FlowEditor {
@@ -150,6 +198,8 @@ impl FlowEditor {
             sending: false,
             error: None,
             status_scroll: std::cell::Cell::new(0),
+            held: false,
+            takes_paste: false,
         }
     }
 
@@ -193,6 +243,8 @@ impl FlowEditor {
             sending: false,
             error: None,
             status_scroll: std::cell::Cell::new(0),
+            held: false,
+            takes_paste: false,
         }
     }
 
@@ -238,7 +290,59 @@ impl FlowEditor {
             sending: false,
             error: None,
             status_scroll: std::cell::Cell::new(0),
+            held: false,
+            takes_paste: false,
         }
+    }
+
+    fn slot(&self) -> Option<Slot> {
+        match self.mode {
+            FlowEditMode::Edit { .. } => TASK_SLOTS.get(self.field + 1).copied(),
+            FlowEditMode::AddDependent { .. } => TASK_SLOTS.get(self.field).copied(),
+            FlowEditMode::Split { .. } => SPLIT_SLOTS.get(self.field).copied(),
+            FlowEditMode::Retire { .. } => Some(Slot::Review),
+        }
+    }
+
+    /// The selected field's text and whether it takes more than one line.
+    fn text_input(&mut self) -> Option<(&mut InputBuffer, bool)> {
+        Some(match self.slot()? {
+            Slot::Id => (&mut self.id_input, false),
+            Slot::Title => (&mut self.title_input, false),
+            Slot::Goal => (&mut self.goal_input, true),
+            Slot::Depends => (&mut self.depends_input, false),
+            Slot::Outputs => (&mut self.outputs_input, false),
+            Slot::Criteria => (&mut self.criteria_input, true),
+            Slot::TitleA => (&mut self.split_title_a, false),
+            Slot::GoalA => (&mut self.split_goal_a, true),
+            Slot::TitleB => (&mut self.split_title_b, false),
+            Slot::GoalB => (&mut self.split_goal_b, true),
+            Slot::Kind | Slot::Change | Slot::Deferred | Slot::Review => return None,
+        })
+    }
+
+    pub(in crate::lean::tui) fn on_text_field(&self) -> bool {
+        let toggle = matches!(
+            self.slot(),
+            None | Some(Slot::Kind | Slot::Change | Slot::Deferred | Slot::Review)
+        );
+        !self.sending && !toggle
+    }
+
+    pub(in crate::lean::tui) fn paste(&mut self, text: &str) {
+        if !self.takes_paste || !self.on_text_field() {
+            return;
+        }
+        let Some((input, multiline)) = self.text_input() else {
+            return;
+        };
+        input.insert_str(&if multiline {
+            super::sanitize_paste(text)
+        } else {
+            super::sanitize_single_line_paste(text)
+        });
+        self.error = None;
+        self.status_scroll.set(0);
     }
 
     fn field_count(&self) -> usize {
@@ -289,87 +393,30 @@ impl FlowEditor {
 
         self.error = None;
         self.status_scroll.set(0);
-        match &self.mode {
-            FlowEditMode::Edit { .. } => self.edit_field_key(key, false),
-            FlowEditMode::AddDependent { .. } => self.edit_field_key(key, true),
-            FlowEditMode::Split { .. } => self.split_field_key(key),
-            FlowEditMode::Retire { .. } => {
-                if matches!(
-                    key.code,
-                    KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right
-                ) {
-                    self.request_ai_review = !self.request_ai_review;
-                }
-            }
-        }
+        self.field_key(key);
         FlowEditorOutcome::None
     }
 
-    fn edit_field_key(&mut self, key: KeyEvent, has_id_field: bool) {
-        let index = if has_id_field {
-            self.field
-        } else {
-            self.field + 1
-        };
-        match index {
-            0 => self.id_input.edit_key(key),
-            1 => self.title_input.edit_key(key),
-            2 => self.goal_input.edit_key(key),
-            3 => match key.code {
-                KeyCode::Right | KeyCode::Char(' ') => {
-                    self.kind_index = (self.kind_index + 1) % WORK_KINDS.len();
-                }
-                KeyCode::Left => {
-                    self.kind_index = (self.kind_index + WORK_KINDS.len() - 1) % WORK_KINDS.len();
-                }
-                _ => {}
-            },
-            4 => match key.code {
-                KeyCode::Right | KeyCode::Char(' ') => {
-                    self.change_kind = next_change_kind(self.change_kind, true);
-                }
-                KeyCode::Left => {
-                    self.change_kind = next_change_kind(self.change_kind, false);
-                }
-                _ => {}
-            },
-            5 => self.depends_input.edit_key(key),
-            6 => self.outputs_input.edit_key(key),
-            7 => self.criteria_input.edit_key(key),
-            8 => {
-                if matches!(
-                    key.code,
-                    KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right
-                ) {
-                    self.deferred = !self.deferred;
-                }
-            }
-            9 => {
-                if matches!(
-                    key.code,
-                    KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right
-                ) {
-                    self.request_ai_review = !self.request_ai_review;
-                }
-            }
-            _ => {}
+    fn field_key(&mut self, key: KeyEvent) {
+        if let Some((input, _)) = self.text_input() {
+            input.edit_key(key);
+            return;
         }
-    }
-
-    fn split_field_key(&mut self, key: KeyEvent) {
-        match self.field {
-            0 => self.split_title_a.edit_key(key),
-            1 => self.split_goal_a.edit_key(key),
-            2 => self.split_title_b.edit_key(key),
-            3 => self.split_goal_b.edit_key(key),
-            4 => {
-                if matches!(
-                    key.code,
-                    KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right
-                ) {
-                    self.request_ai_review = !self.request_ai_review;
-                }
+        let forward = match key.code {
+            KeyCode::Right | KeyCode::Char(' ') => true,
+            KeyCode::Left => false,
+            _ => return,
+        };
+        match self.slot() {
+            Some(Slot::Kind) => {
+                let step = if forward { 1 } else { WORK_KINDS.len() - 1 };
+                self.kind_index = (self.kind_index + step) % WORK_KINDS.len();
             }
+            Some(Slot::Change) => {
+                self.change_kind = next_change_kind(self.change_kind, forward);
+            }
+            Some(Slot::Deferred) => self.deferred = !self.deferred,
+            Some(Slot::Review) => self.request_ai_review = !self.request_ai_review,
             _ => {}
         }
     }
@@ -666,6 +713,11 @@ impl FlowEditor {
         } else {
             "Apply graph changes immediately"
         };
+        let mode_prefix = if self.held {
+            "Save mode: "
+        } else {
+            "Save mode (Space): "
+        };
         let mut lines = vec![
             Line::from(Span::styled(
                 truncate(
@@ -683,7 +735,7 @@ impl FlowEditor {
             )),
             Line::raw(""),
             Line::from(vec![
-                Span::styled("Save mode (Space): ", theme.dim()),
+                Span::styled(mode_prefix, theme.dim()),
                 Span::styled(
                     truncate(mode_label, text_w.saturating_sub(21)),
                     theme.accent().add_modifier(Modifier::BOLD),
@@ -698,14 +750,32 @@ impl FlowEditor {
         } else {
             lines.push(Line::raw(""));
         }
-        lines.push(Line::from(Span::styled(
-            truncate(
-                &theme.chrome("Enter confirm · Space immediate/AI review · Esc cancel"),
-                text_w,
-            ),
-            theme.dim(),
-        )));
+        self.append_footer(
+            &mut lines,
+            "Enter confirm · Space immediate/AI review · Esc cancel",
+            inner,
+            theme,
+        );
         frame.render_widget(Paragraph::new(lines), inner);
+    }
+
+    /// Ends a form with its key hints. A held form names the move instead, on
+    /// its last row where the form does not fit.
+    fn append_footer(
+        &self,
+        lines: &mut Vec<Line<'static>>,
+        keys: &str,
+        inner: Rect,
+        theme: &Theme,
+    ) {
+        let width = usize::from(inner.width.saturating_sub(2)).max(1);
+        let hint = if self.held {
+            lines.truncate(usize::from(inner.height.saturating_sub(1)));
+            move_hint(theme, usize::from(inner.width), false)
+        } else {
+            truncate(&theme.chrome(keys), width)
+        };
+        lines.push(Line::from(Span::styled(hint, theme.dim())));
     }
 
     fn draw_split_form(&self, frame: &mut Frame, area: Rect, original_id: &str, theme: &Theme) {
@@ -761,13 +831,12 @@ impl FlowEditor {
         } else {
             lines.push(Line::raw(""));
         }
-        lines.push(Line::from(Span::styled(
-            truncate(
-                &theme.chrome("Tab/↑/↓ field · Enter/Ctrl+S save · Esc close"),
-                text_w,
-            ),
-            theme.dim(),
-        )));
+        self.append_footer(
+            &mut lines,
+            "Tab/↑/↓ field · Enter/Ctrl+S save · Esc close",
+            inner,
+            theme,
+        );
         frame.render_widget(Paragraph::new(lines), inner);
     }
 
@@ -820,7 +889,12 @@ impl FlowEditor {
         rows.push(("Dependencies    ", self.depends_input.text.clone()));
         rows.push(("Output paths    ", self.outputs_input.text.clone()));
         rows.push(("Criteria (C1: text) ", self.criteria_input.text.clone()));
-        rows.push(("Status (Space)  ", hold_str.to_owned()));
+        let status = if self.held {
+            "Status  "
+        } else {
+            "Status (Space)  "
+        };
+        rows.push((status, hold_str.to_owned()));
         rows.push(("Save mode       ", mode_str.to_owned()));
 
         let compact = inner.height < rows.len() as u16 + 3 || inner.width < 40;
@@ -881,7 +955,12 @@ impl FlowEditor {
                 .get()
                 .min(wrapped.len().saturating_sub(visible));
             self.status_scroll.set(offset);
-            let mut lines = vec![Line::styled("Err PgUp/Dn", theme.error())];
+            let heading = if self.held {
+                move_hint(theme, usize::from(inner.width), false)
+            } else {
+                "Err PgUp/Dn".to_owned()
+            };
+            let mut lines = vec![Line::styled(heading, theme.error())];
             lines.extend(
                 wrapped
                     .into_iter()
@@ -907,10 +986,14 @@ impl FlowEditor {
                         theme.accent(),
                     ),
                     Line::styled(
-                        truncate(
-                            &theme.chrome("Tab field · Enter/Ctrl+S save · Esc close"),
-                            usize::from(inner.width),
-                        ),
+                        if self.held {
+                            move_hint(theme, usize::from(inner.width), false)
+                        } else {
+                            truncate(
+                                &theme.chrome("Tab field · Enter/Ctrl+S save · Esc close"),
+                                usize::from(inner.width),
+                            )
+                        },
                         theme.dim(),
                     ),
                 ]),
