@@ -547,8 +547,11 @@ def refuses():
         left = int(counter.read())
     if left <= 0:
         return False
-    with open(path, "w") as counter:
+    # Replaced whole: a CLI killed mid-write must not leave the count empty.
+    scratch = "%s.%d" % (path, os.getpid())
+    with open(scratch, "w") as counter:
         counter.write(str(left - 1))
+    os.replace(scratch, path)
     return show(".refusal")
 
 

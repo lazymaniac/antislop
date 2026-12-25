@@ -176,8 +176,10 @@ impl ParkedRun<'_> {
         check_task_inputs(self.core, &self.state.role)
     }
 
+    /// Only the user's pause keeps a parked turn asleep; a restart hold does
+    /// not, as the turn keeps its launch settings.
     pub(super) fn paused(&self) -> Result<bool> {
-        self.core.store.paused(self.state.conversation)
+        self.core.store.paused_by_user(self.state.conversation)
     }
 
     /// Binds the turn to its provider session once that is verified.

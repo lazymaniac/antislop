@@ -370,10 +370,7 @@ fn parked_recovery_cancel_settles_once_after_reopen_and_hold() {
         let turn = harness.running(&record, Some(&task.plan_id));
         harness.park_record(&record, &turn, None);
         harness.reopen(startup);
-        assert_eq!(
-            harness.core.store.paused(&harness.conversation).unwrap(),
-            startup == Startup::Hold
-        );
+        assert!(!harness.core.store.paused(&harness.conversation).unwrap());
         harness.core.cancel(&harness.conversation);
         harness.core.cancel(&harness.conversation);
         assert_eq!(harness.settled(&turn), store::TurnStatus::Cancelled);
@@ -1572,3 +1569,6 @@ fn parked_recovery_cancel_reaches_a_reply_that_could_not_be_stored() {
     assert!(harness.said(ORCHESTRATOR).is_empty());
     assert!(harness.prompts().is_empty());
 }
+
+#[path = "recovery/restart.rs"]
+mod restart;

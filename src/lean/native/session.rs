@@ -814,14 +814,14 @@ impl Session {
         if self.hold_on_pause.load(Ordering::SeqCst)
             && let Some(core) = core.as_ref()
         {
-            if core.store.paused(&self.conversation)? {
+            if core.store.paused_by_user(&self.conversation)? {
                 // Protected until the slot is back: an agent queued ahead
                 // must neither end this session nor fail on it. A cancelled
                 // hold stays protected until `run` stops executing it.
                 self.set_dormant(true);
                 core.execution.hold_until(
                     turn,
-                    || Ok(!core.store.paused(&self.conversation)?),
+                    || Ok(!core.store.paused_by_user(&self.conversation)?),
                     || cancel.load(Ordering::SeqCst),
                     Duration::from_millis(100),
                 )?;
@@ -1002,7 +1002,7 @@ impl Session {
         if !core.execution.active(turn) {
             return Ok(());
         }
-        let paused = core.store.paused(&self.conversation)?;
+        let paused = core.store.paused_by_user(&self.conversation)?;
         let mut tracker = readiness.lock().map_err(invalid)?;
         let ready = if let Some(pi) = &self.pi {
             pi.submitted_turn_idle()?

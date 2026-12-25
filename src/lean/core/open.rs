@@ -1,5 +1,7 @@
 use super::*;
 
+mod hold;
+
 /// Work the previous process left in flight.
 struct InterruptedWork {
     /// Conversations whose orchestrator turn was cut off.
@@ -10,10 +12,6 @@ struct InterruptedWork {
     running: Vec<String>,
 }
 
-const RESTART_HOLD_NOTICE: &str = "the daemon restarted while this session had work in progress; \
-     the session is paused so you can change the configuration first. \
-     Continue the session to resume the interrupted work";
-
 /// What a start does with work that the previous process left in flight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Startup {
@@ -21,7 +19,10 @@ pub enum Startup {
     Resume,
     /// Pause each conversation with interrupted work, so the user can change
     /// the configuration before any agent starts; continuing it resumes the
-    /// work with the configuration current at that moment.
+    /// work with the configuration current at that moment. A turn parked on a
+    /// provider limit keeps its launch settings, so it holds nothing and wakes
+    /// by itself. In a held conversation a reply it ends with is stored at
+    /// once; any other result is applied when the user continues.
     Hold,
 }
 
@@ -131,11 +132,7 @@ fn try_lock(lock: &std::fs::File) -> bool {
 fn recover_agents_and_turns(store: &Store, state: &Path) -> Result<InterruptedWork> {
     native::recover(store, state)?;
     reap_orphaned_agents(store)?;
-    let running = store
-        .db()
-        .prepare("SELECT DISTINCT conversation_id FROM turns WHERE status='running'")?
-        .query_map([], |row| row.get(0))?
-        .collect::<std::result::Result<_, _>>()?;
+    let running = store.conversations_with_unparked_turns()?;
     let cut_off = store.interrupt_running_turns()?;
     let plans = store.interrupt_unfinished_tasks()?;
     Ok(InterruptedWork {
@@ -207,7 +204,7 @@ fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Star
         Vec::new()
     };
     if accepting && startup == Startup::Hold {
-        hold_interrupted_work(core, &interrupted, &runnable)?;
+        hold::hold_interrupted_work(core, &interrupted, &runnable)?;
     }
     if accepting {
         core.restore_parks()?;
@@ -236,41 +233,6 @@ fn finish_interviews(core: &Arc<Core>) -> Result<()> {
 
 fn awaits_planning(core: &Arc<Core>, conversation: &str) -> Result<bool> {
     Ok(core.store.workflow(conversation)?.planning() && core.unanswered(conversation)?.is_some())
-}
-
-/// Pauses every conversation whose work this start would otherwise resume,
-/// and tells the user why it waits.
-fn hold_interrupted_work(
-    core: &Arc<Core>,
-    interrupted: &InterruptedWork,
-    runnable: &[(String, String)],
-) -> Result<()> {
-    let mut held: std::collections::BTreeSet<String> =
-        interrupted.cut_off.iter().cloned().collect();
-    held.extend(interrupted.running.iter().cloned());
-    held.extend(
-        runnable
-            .iter()
-            .map(|(conversation, _)| conversation.clone()),
-    );
-    held.extend(core.store.pending_mail_conversations()?);
-    let unsettled = core.store.unsettled_parks(None, None, None)?;
-    for turn in unsettled.into_iter().chain(core.unapplied_parks()?) {
-        if let Some(parked) = core.store.parked_turn(&turn)? {
-            held.insert(parked.context.conversation);
-        }
-    }
-    for conversation in core.store.conversations()? {
-        if core.delivered_answers_pending(&conversation.id)? {
-            held.insert(conversation.id);
-        }
-    }
-    for conversation in held {
-        if core.store.hold_for_restart(&conversation)? {
-            core.notice(&conversation, RESTART_HOLD_NOTICE);
-        }
-    }
-    Ok(())
 }
 
 fn wake_planning(core: &Arc<Core>) -> Result<()> {

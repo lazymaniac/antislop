@@ -64,6 +64,49 @@ impl Store {
         )
     }
 
+    /// Conversations with a running turn that no unsettled park owns. A woken
+    /// park is restored as parked, so its turn is not interrupted work.
+    pub(in crate::lean) fn conversations_with_unparked_turns(&self) -> Result<Vec<String>> {
+        self.conversations_matching(
+            "SELECT DISTINCT conversation_id FROM turns WHERE status='running'
+             AND NOT EXISTS(SELECT 1 FROM parked_turns p
+                            WHERE p.turn_id=turns.id AND p.stage<>'settled')",
+        )
+    }
+
+    /// Conversations with queued mail outside the inbox of every unsettled
+    /// park; a parked turn keeps its own mail queued until it finishes.
+    pub(in crate::lean) fn conversations_with_unparked_mail(&self) -> Result<Vec<String>> {
+        self.conversations_matching(
+            "SELECT DISTINCT conversation_id FROM mail
+             WHERE delivered_turn IS NULL AND kind!='copy'
+             AND id NOT IN (SELECT j.value FROM parked_turns p,
+                              json_each(p.context,'$.attribution.inbox') j
+                            WHERE p.stage<>'settled')",
+        )
+    }
+
+    /// Whether the user sent a message at or after `since_ms`.
+    pub(in crate::lean) fn user_wrote_since(
+        &self,
+        conversation: &str,
+        since_ms: i64,
+    ) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages
+             WHERE conversation_id=?1 AND author='user' AND created_ms>=?2)",
+            params![conversation, since_ms],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn conversations_matching(&self, query: &str) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut statement = db.prepare(query)?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     fn has_row(&self, query: &str, conversation: &str) -> Result<bool> {
         let row = self.db().query_row(query, [conversation], |_| Ok(()));
         Ok(row.optional()?.is_some())

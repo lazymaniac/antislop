@@ -50,9 +50,10 @@ impl Core {
         upto: u64,
         turn: &'a str,
     ) -> Result<RecoveredReply<'a>> {
-        let context = self.planner_turn_context(conversation, upto, Some(turn))?;
+        let mut context = self.planner_turn_context(conversation, upto, Some(turn))?;
         let core = self.clone();
         Ok(Box::new(move |answer, cancel| {
+            context.config = core.config_snapshot();
             core.handle_planner_answer(&context, answer, cancel)
         }))
     }

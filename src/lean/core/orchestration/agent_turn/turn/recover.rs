@@ -11,6 +11,9 @@ use crate::lean::turn_result::TurnResult;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
+#[path = "recover/held.rs"]
+mod held;
+
 pub(super) struct Wait {
     core: Arc<Core>,
     turn: String,
@@ -345,6 +348,8 @@ impl Core {
 struct Settled {
     status: TurnStatus,
     answer: Option<String>,
+    /// The receipt was already there when this start took the turn over.
+    before_start: bool,
 }
 
 fn run(wait: Wait, parked: ParkedTurn) {
@@ -378,24 +383,40 @@ fn recover(wait: &Wait, parked: &ParkedTurn) -> Result<()> {
     let Some(settled) = settled else {
         return Ok(());
     };
-    while core.store.paused(conversation)? && !cancel.load(Ordering::SeqCst) {
-        std::thread::sleep(park::TICK);
+    let at_once = held::stores_at_once(core, parked, &settled)?;
+    if !at_once {
+        held::wait_for_continue(core, conversation, cancel)?;
     }
-    if settled.status != TurnStatus::Cancelled && !cancel.load(Ordering::SeqCst) {
-        let handled = apply_owned(core, parked, &settled, reply, cancel)?;
-        if handled
-            || matches!(
-                parked.continuation,
-                Continuation::Orchestration | Continuation::Planning
-            )
-        {
-            core.store.finish_continuation(&parked.context.turn_id)?;
-        }
+    if settled.status == TurnStatus::Cancelled || cancel.load(Ordering::SeqCst) {
         wait.release_role();
-        return continue_recovered(wait, parked, settled, handled);
+        return continue_recovered(wait, parked, settled, false);
     }
+    let handled = apply_and_finish(core, parked, &settled, reply, cancel)?;
     wait.release_role();
-    continue_recovered(wait, parked, settled, false)
+    if at_once && core.store.paused(conversation)? {
+        return held::answer_new_messages(core, conversation, cancel);
+    }
+    continue_recovered(wait, parked, settled, handled)
+}
+
+/// Applies the result and ends the continuation nothing is left to apply of.
+fn apply_and_finish(
+    core: &Arc<Core>,
+    parked: &ParkedTurn,
+    settled: &Settled,
+    reply: Result<Option<RecoveredReply<'_>>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<bool> {
+    let handled = apply_owned(core, parked, settled, reply, cancel)?;
+    if handled
+        || matches!(
+            parked.continuation,
+            Continuation::Orchestration | Continuation::Planning
+        )
+    {
+        core.store.finish_continuation(&parked.context.turn_id)?;
+    }
+    Ok(handled)
 }
 
 fn prepare_reply<'a>(
@@ -710,7 +731,11 @@ fn settled_before_restart(core: &Core, parked: &ParkedTurn, status: TurnStatus) 
         },
         _ => None,
     };
-    Ok(Settled { status, answer })
+    Ok(Settled {
+        status,
+        answer,
+        before_start: true,
+    })
 }
 
 fn settle(core: &Arc<Core>, parked: &ParkedTurn, cancel: &AtomicBool) -> Result<Option<Settled>> {
@@ -722,10 +747,9 @@ fn settle(core: &Arc<Core>, parked: &ParkedTurn, cancel: &AtomicBool) -> Result<
         .store
         .turn_by_id(id)?
         .ok_or_else(|| Error::Invalid("the parked turn no longer exists".into()))?;
-    let conversation = parked.context.conversation.as_str();
     let inbox = core
         .store
-        .pending_mail(conversation, &parked.context.role)?
+        .pending_mail(&parked.context.conversation, &parked.context.role)?
         .into_iter()
         .filter(|mail| parked.attribution.inbox.contains(&mail.id))
         .collect::<Vec<_>>();
@@ -740,6 +764,7 @@ fn settle(core: &Arc<Core>, parked: &ParkedTurn, cancel: &AtomicBool) -> Result<
     Ok(core.store.park_receipt(id)?.map(|receipt| Settled {
         status: receipt.status,
         answer,
+        before_start: false,
     }))
 }
 
