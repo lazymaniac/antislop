@@ -28,7 +28,7 @@ impl Core {
         conversation: &str,
         project: &Path,
     ) -> Result<String> {
-        if !self.session_branch_path(conversation).try_exists()? {
+        if !self.session_branch_path(conversation)?.try_exists()? {
             return git::integrated_fingerprint(&self.session_worktree(conversation, project)?);
         }
         let record = self.load_session_branch(conversation)?;
@@ -58,10 +58,7 @@ impl Core {
                     }
                     // A merged session branch may have been deleted by the user.
                     // Its completed result remains identified by its recorded commit.
-                    let commit: Option<String> = self.store.db().query_row(
-                        "SELECT json_extract(payload,'$.commit') FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.branch')=?2 AND json_extract(payload,'$.project')=?3 AND json_extract(payload,'$.cleanup_complete')=1 ORDER BY seq DESC LIMIT 1",
-                        rusqlite::params![conversation,record.branch,record.project], |row| row.get(0)).optional()?.flatten();
-                    let Some(commit) = commit else {
+                    let Some(commit) = self.completed_commit(conversation, &record)? else {
                         return Err(Error::Invalid(format!(
                             "session integration branch {} is missing; restore its Git ref before retrying",
                             record.branch
@@ -71,6 +68,20 @@ impl Core {
                 }
             }
         }
+    }
+
+    fn completed_commit(
+        &self,
+        conversation: &str,
+        record: &SessionBranch,
+    ) -> Result<Option<String>> {
+        let former = match self.store.renamed_session_branch(conversation)? {
+            Some((former, current)) if current == record.branch => former,
+            _ => record.branch.clone(),
+        };
+        Ok(self.store.db().query_row(
+            "SELECT json_extract(payload,'$.commit') FROM events WHERE conversation_id=?1 AND kind='session_completed' AND json_extract(payload,'$.branch') IN (?2,?4) AND json_extract(payload,'$.project')=?3 AND json_extract(payload,'$.cleanup_complete')=1 ORDER BY seq DESC LIMIT 1",
+            rusqlite::params![conversation,record.branch,record.project,former], |row| row.get(0)).optional()?.flatten())
     }
 
     /// Streaming clients stay until the final branch and cleanup summary are recorded.
@@ -115,7 +126,7 @@ impl Core {
         &self,
         conversation: &str,
     ) -> Result<()> {
-        if !self.session_branch_path(conversation).try_exists()? {
+        if !self.session_branch_path(conversation)?.try_exists()? {
             return Ok(());
         }
         self.store.require_repaired(

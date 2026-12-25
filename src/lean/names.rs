@@ -40,6 +40,41 @@ pub fn is_compact(name: &str) -> bool {
     name.len() <= MAX && !undashed && !contains_groups(name, &[8, 4, 4, 4, 12])
 }
 
+pub fn fit_branch(branch: &str, suffix: &str) -> String {
+    let (kind, slug) = branch
+        .split_once('/')
+        .map_or((String::new(), branch), |(kind, slug)| {
+            (format!("{kind}/"), slug)
+        });
+    let mut slug = &slug[..slug.floor_char_boundary(MAX)];
+    slug = &slug[..identifier_start(slug).unwrap_or(slug.len())];
+    loop {
+        let trimmed = slug.trim_end_matches(['-', '/', '.']);
+        let readable = if trimmed.is_empty() {
+            "session"
+        } else {
+            trimmed
+        };
+        let name = format!("{kind}{readable}{suffix}");
+        if trimmed.is_empty() || is_compact(&name) {
+            return name;
+        }
+        slug = &trimmed[..trimmed.floor_char_boundary(trimmed.len() - 1)];
+    }
+}
+
+fn identifier_start(text: &str) -> Option<usize> {
+    (0..text.len()).find(|&start| {
+        let digest = text.as_bytes()[start..]
+            .get(..32)
+            .is_some_and(|run| run.iter().all(u8::is_ascii_hexdigit));
+        digest
+            || text
+                .get(start..start + 36)
+                .is_some_and(|run| contains_groups(run, &[8, 4, 4, 4, 12]))
+    })
+}
+
 /// `text` cut to [`LABEL`] bytes without a trailing `-`, or none when nothing
 /// readable is left: it is empty or a (cut) UUID or digest.
 pub(super) fn readable_label(text: &str) -> Option<&str> {

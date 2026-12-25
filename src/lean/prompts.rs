@@ -319,7 +319,7 @@ pub(crate) const TOOL_SUBMIT_REQUIREMENTS_MARKDOWN: &str = "The summary in Markd
 
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_TITLE: &str = "Short title of the confirmed scope";
 
-pub(crate) const TOOL_SUBMIT_REQUIREMENTS_BRANCH: &str = "Dedicated conventional Git branch name for this session in type/short-kebab-slug format (e.g. feat/ui-design-specialist, fix/login-timeout). Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Use concise lowercase ASCII kebab-case (1-60 chars after the slash), no session IDs or antislop/ prefixes.";
+pub(crate) const TOOL_SUBMIT_REQUIREMENTS_BRANCH: &str = "Dedicated conventional Git branch name for this session in type/short-kebab-slug format (e.g. feat/ui-design-specialist, fix/login-timeout). Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Use concise lowercase ASCII kebab-case (at most 64 bytes including the type), no session IDs or antislop/ prefixes.";
 
 pub(crate) const TOOL_COMPLETE_SUMMARY: &str =
     "A few sentences on what was delivered; tasks that depend on this one receive only this";

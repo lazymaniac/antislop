@@ -25,6 +25,20 @@ fn dirty_checkout(fixture: &Fixture, directory: &str, name: &str) -> PathBuf {
     path
 }
 
+fn compact(conversation: &str) -> String {
+    hash(conversation.as_bytes())[..12].to_owned()
+}
+
+fn checkout_to_repair(fixture: &Fixture, directory: &str, name: &str) -> (PathBuf, Vec<String>) {
+    let path = dirty_checkout(fixture, directory, name);
+    let kept = if directory == "worktrees" {
+        name.to_owned()
+    } else {
+        compact(&fixture.conversation)
+    };
+    (Path::new(directory).join(kept), work(&path))
+}
+
 fn work(path: &Path) -> Vec<String> {
     let mut work: Vec<String> = [
         &["rev-parse", "HEAD"][..],
@@ -88,10 +102,7 @@ impl Renamed {
             ("session-merges", &session),
         ]
         .into_iter()
-        .map(|(directory, name)| {
-            let path = dirty_checkout(&fixture, directory, name);
-            (Path::new(directory).join(name), work(&path))
-        })
+        .map(|(directory, name)| checkout_to_repair(&fixture, directory, name))
         .collect();
         fs::create_dir_all(fixture.state.join("session-branches")).unwrap();
         fs::write(
@@ -152,7 +163,7 @@ impl Renamed {
         }
         assert!(pending(fixture).is_empty());
         assert!(!state.join(RENAMED_FROM).exists());
-        let session = hash(fixture.conversation.as_bytes());
+        let session = compact(&fixture.conversation);
         let record: Value = serde_json::from_slice(
             &fs::read(state.join("session-branches").join(&session)).unwrap(),
         )
@@ -490,7 +501,7 @@ fn a_pending_merge_checkout_is_reported_and_left_alone() {
     let done = finished_session(&core, &fixture.project, result_file("done"));
     finish(&core, &done);
     drop(core);
-    let session = hash(done.id.as_bytes());
+    let session = compact(&done.id);
     dirty_checkout(&fixture, "session-merges", &session);
     rename_state(&mut fixture);
     let scratch = fixture.state.join("session-merges").join(&session);
@@ -511,7 +522,7 @@ fn session_branch(fixture: &Fixture, session: &Conversation) -> String {
     let record = fixture
         .state
         .join("session-branches")
-        .join(hash(session.id.as_bytes()));
+        .join(compact(&session.id));
     let record: Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
     record["branch"].as_str().unwrap().to_owned()
 }
@@ -525,7 +536,7 @@ fn pending_session_checkout(audited: bool) -> (Fixture, Conversation, PathBuf) {
         }
     });
     drop(core);
-    let relative = Path::new("session-worktrees").join(hash(session.id.as_bytes()));
+    let relative = Path::new("session-worktrees").join(compact(&session.id));
     if !audited {
         Fixture::dirty(&fixture.state.join(&relative));
     }

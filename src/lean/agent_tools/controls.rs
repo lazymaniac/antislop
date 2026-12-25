@@ -387,21 +387,15 @@ impl Core {
         self.create_session_pr_with(conversation, "gh")
     }
 
-    pub(super) fn create_session_pr_with(&self, conversation: &str, gh: &str) -> Result<Value> {
-        let completion: Option<String> = self.store.db().query_row(
-            "SELECT payload FROM events WHERE conversation_id=?1 AND kind='session_completed' ORDER BY seq DESC LIMIT 1",
-            [conversation], |row| row.get(0),
-        ).optional()?;
-        let Some(payload) = completion else {
+    pub(in crate::lean) fn create_session_pr_with(
+        &self,
+        conversation: &str,
+        gh: &str,
+    ) -> Result<Value> {
+        let Some((payload, branch)) = self.completed_session(conversation)? else {
             return self.session_pr_result(conversation, serde_json::json!({"status":"missing_inputs","inputs":["completed session branch"]}));
         };
-        let payload: Value = serde_json::from_str(&payload)?;
-        let branch = payload["branch"]
-            .as_str()
-            .filter(|branch| !branch.trim().is_empty());
-        let Some(branch) = branch else {
-            return self.session_pr_result(conversation, serde_json::json!({"status":"missing_inputs","inputs":["completed session branch"]}));
-        };
+        let branch = branch.as_str();
         let summary = payload["summary"]
             .as_str()
             .filter(|summary| !summary.trim().is_empty());
@@ -475,6 +469,25 @@ impl Core {
         };
         drop(checkout);
         self.session_pr_result(conversation, result)
+    }
+
+    fn completed_session(&self, conversation: &str) -> Result<Option<(Value, String)>> {
+        let completion: Option<String> = self.store.db().query_row(
+            "SELECT payload FROM events WHERE conversation_id=?1 AND kind='session_completed' ORDER BY seq DESC LIMIT 1",
+            [conversation], |row| row.get(0),
+        ).optional()?;
+        let Some(payload) = completion else {
+            return Ok(None);
+        };
+        let payload: Value = serde_json::from_str(&payload)?;
+        let Some(branch) = payload["branch"]
+            .as_str()
+            .filter(|branch| !branch.trim().is_empty())
+        else {
+            return Ok(None);
+        };
+        let branch = self.store.current_session_branch(conversation, branch)?;
+        Ok(Some((payload, branch)))
     }
 
     fn session_pr_result(&self, conversation: &str, result: Value) -> Result<Value> {

@@ -6,16 +6,21 @@ use crate::lean::core::worktree::paths::{
 };
 use crate::lean::paths::{present, project_identity};
 use crate::lean::store::runtime_moves::{PendingName, RuntimeMove};
-use crate::lean::store::runtime_names::{self, CheckoutIdentity, Namespace};
+use crate::lean::store::runtime_names::{
+    self, CheckoutIdentity, Namespace, session_branch_identity,
+};
 use crate::lean::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod queue;
 mod relocation;
+mod sessions;
 #[cfg(test)]
 mod tests;
+use queue::{Resource, resources};
 
 const BELOW_CLIENT_START_LIMIT: Duration = Duration::from_secs(5);
 
@@ -74,9 +79,9 @@ pub(in crate::lean) fn run(store: &Store, state: &Path, budget: Budget) -> Resul
         }
     }
     reports.extend(migration.adopt().into_iter().map(unadopted));
-    let mut pending = store.pending_runtime_names()?;
+    let mut pending = resources(store.pending_runtime_names()?);
     pending.retain(|resource| !migration.waits_for_repair(resource));
-    let mut queue: Vec<(bool, PendingName)> = pending
+    let mut queue: Vec<(bool, Resource)> = pending
         .into_iter()
         .map(|resource| (migration.half_moved(&resource).unwrap_or(false), resource))
         .collect();
@@ -87,20 +92,9 @@ pub(in crate::lean) fn run(store: &Store, state: &Path, budget: Budget) -> Resul
             reports.extend(migration.remaining(&queue[index..])?);
             break;
         }
-        match migration.migrate(resource) {
-            Ok(()) => {}
-            Err(Failure::Interrupted) => return Err(interrupted()),
-            Err(Failure::Refused(error)) => {
-                let detail = error.to_string();
-                store.set_runtime_name_detail(resource, &detail)?;
-                let owner = migration.conversation(resource)?;
-                refusals
-                    .entry((owner, detail))
-                    .or_default()
-                    .push(resource.name.clone());
-            }
-        }
+        migration.attempt(resource, &mut refusals)?;
     }
+    migration.settle_sessions(&mut reports)?;
     reports.extend(refusals.into_iter().map(refused));
     Ok(reports)
 }
@@ -194,7 +188,7 @@ impl Repository {
         let root = git::worktree_project(&project)?.canonicalize()?;
         Ok(Self {
             identity: Some(project_identity(&root)?),
-            branches: git::branches(&root, "antislop/")?.into_iter().collect(),
+            branches: git::branches(&root, "")?.into_iter().collect(),
             checked_out: git::checked_out_branches(&root)?,
             histories: git::view_history_commits(&root)?,
             root: Some(root),
@@ -321,18 +315,28 @@ fn inspect(checkout: &Checkout) -> Result<Found> {
     Ok(found)
 }
 
-fn inspect_directory(checkout: &Checkout, directory: &Path) -> Result<()> {
+fn require_repository(repository: &Repository, directory: &Path) -> Result<()> {
     let shown = directory.display();
     let project = git::worktree_project(directory)
         .and_then(|project| Ok(project.canonicalize()?))
         .map_err(|error| Error::Invalid(format!("{shown} cannot be inspected: {error}")))?;
     require(
-        checkout.repository.root.as_ref() == Some(&project),
+        repository.root.as_ref() == Some(&project),
         &format!("{shown} belongs to another repository"),
-    )?;
-    let branch = git::worktree_branch(directory).map_err(|error| {
+    )
+}
+
+fn checked_out_branch(directory: &Path) -> Result<String> {
+    git::worktree_branch(directory).map_err(|error| {
+        let shown = directory.display();
         Error::Invalid(format!("{shown} has a detached HEAD or no branch: {error}"))
-    })?;
+    })
+}
+
+fn inspect_directory(checkout: &Checkout, directory: &Path) -> Result<()> {
+    require_repository(&checkout.repository, directory)?;
+    let shown = directory.display();
+    let branch = checked_out_branch(directory)?;
     require(
         branch == checkout.old || branch == checkout.new,
         &format!("{shown} is on branch {branch}, not {}", checkout.old),
@@ -406,7 +410,14 @@ impl Migration<'_> {
         }))
     }
 
-    fn conversation(&self, pending: &PendingName) -> Result<Option<String>> {
+    fn conversation(&self, resource: &Resource) -> Result<Option<String>> {
+        match resource {
+            Resource::Name(pending) => self.owner(pending),
+            Resource::Session(conversation) => Ok(Some(conversation.clone())),
+        }
+    }
+
+    fn owner(&self, pending: &PendingName) -> Result<Option<String>> {
         if pending.namespace == Namespace::Plan {
             return self
                 .store
@@ -451,6 +462,7 @@ impl Migration<'_> {
             noted(&mut failures, self.adopt_plan_base(&plan));
         }
         noted(&mut failures, adopt_checkouts(self.store, candidates));
+        self.adopt_sessions(&mut failures);
         failures
     }
 
@@ -566,7 +578,7 @@ impl Migration<'_> {
             return Ok(None);
         }
         let prefix = branch_prefix(&pending.identity)?;
-        let conversation = self.conversation(pending)?;
+        let conversation = self.owner(pending)?;
         let repository = self.owning_repository(conversation.as_deref())?;
         let directory = worktree_directory(self.state)?;
         let (from, old) = (
@@ -597,7 +609,11 @@ impl Migration<'_> {
         }))
     }
 
-    fn half_moved(&mut self, pending: &PendingName) -> Result<bool> {
+    fn half_moved(&mut self, resource: &Resource) -> Result<bool> {
+        let pending = match resource {
+            Resource::Name(pending) => pending,
+            Resource::Session(conversation) => return self.session_half_moved(conversation),
+        };
         if let Some(records) = self.records(pending)
             && records.already_renamed()?
         {
@@ -611,7 +627,7 @@ impl Migration<'_> {
             return Ok(true);
         }
         let prefix = branch_prefix(&pending.identity)?;
-        let conversation = self.conversation(pending)?;
+        let conversation = self.owner(pending)?;
         let branches = &self.owning_repository(conversation.as_deref())?.branches;
         Ok(!branches.contains(&format!("{prefix}{}", pending.name))
             && branches.contains(&format!("{prefix}{}", pending.target)))
@@ -713,7 +729,7 @@ impl Migration<'_> {
             );
         }
         self.store.commit_runtime_move(&RuntimeMove {
-            pending,
+            renames: std::slice::from_ref(pending),
             former_and_current_paths: &paths,
             former_and_current_branch: checkout
                 .map(|checkout| (checkout.old.as_str(), checkout.new.as_str())),
@@ -721,7 +737,7 @@ impl Migration<'_> {
         })
     }
 
-    fn remaining(&self, queue: &[(bool, PendingName)]) -> Result<Vec<Report>> {
+    fn remaining(&self, queue: &[(bool, Resource)]) -> Result<Vec<Report>> {
         let mut counts = BTreeMap::<Option<String>, usize>::new();
         for (_, resource) in queue {
             *counts.entry(self.conversation(resource)?).or_default() += 1;
@@ -764,8 +780,7 @@ fn take_back(
     records: Option<&Records>,
     error: Error,
 ) -> Error {
-    let mut message = error.to_string();
-    for step in done.into_iter().rev() {
+    taken_back(done, error, |step| {
         let undone = match step {
             Step::Worktree => checkout.map(|checkout| {
                 git::move_worktree(checkout.repository.root()?, &checkout.to, &checkout.from)
@@ -778,7 +793,14 @@ fn take_back(
                 Ok(fs::rename(&records.to, &source)?)
             }),
         };
-        if let Some(Err(failed)) = undone {
+        undone.unwrap_or(Ok(()))
+    })
+}
+
+fn taken_back<S>(done: Vec<S>, error: Error, mut undo: impl FnMut(S) -> Result<()>) -> Error {
+    let mut message = error.to_string();
+    for step in done.into_iter().rev() {
+        if let Err(failed) = undo(step) {
             message = format!("{message}; it could not be moved back: {failed}");
         }
     }

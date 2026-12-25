@@ -47,14 +47,8 @@ impl Core {
                 inputs: vec!["session branch with finished work".into()],
             });
         };
-        let expected = match recorded.as_deref() {
-            Some(recorded) => branch == recorded,
-            None => {
-                branch.starts_with("antislop/session/")
-                    || crate::lean::turn_result::validate_session_branch_name(branch).is_ok()
-            }
-        };
-        if branch == "main" || !expected {
+        let branch = &self.store.current_session_branch(conversation, branch)?;
+        if !self.is_merge_source(conversation, branch, recorded.as_deref())? {
             return finished(SessionActionResult::Failed {
                 details: format!(
                     "completed session records unexpected source branch {branch:?}; refusing to merge it into main"
@@ -67,7 +61,7 @@ impl Core {
         let _integration = self.locks.integration();
         self.require_repaired_session_checkout(conversation)?;
         self.preserve_session_result(conversation)?;
-        let scratch = self.session_merge_path(conversation);
+        let scratch = self.session_merge_path(conversation)?;
         self.store.require_repaired("merge checkout", &scratch)?;
         let outcome = merge_session_into_main(&project, branch, &scratch)?;
         finished(match outcome {
@@ -103,6 +97,24 @@ impl Core {
                 SessionActionResult::MissingInputs { inputs }
             }
         })
+    }
+
+    fn is_merge_source(
+        &self,
+        conversation: &str,
+        branch: &str,
+        recorded: Option<&str>,
+    ) -> Result<bool> {
+        let renamed = self.store.renamed_session_branch(conversation)?;
+        let expected = match recorded {
+            Some(recorded) => branch == recorded,
+            None => {
+                renamed.is_some_and(|(_, current)| current == branch)
+                    || branch.starts_with("antislop/session/")
+                    || crate::lean::turn_result::validate_session_branch_name(branch).is_ok()
+            }
+        };
+        Ok(branch != "main" && expected)
     }
 
     /// Why the session branch does not hold a finished result yet.

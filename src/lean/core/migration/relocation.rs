@@ -365,14 +365,8 @@ impl Migration<'_> {
 
     fn checkout_conversation(&self, checkout: &Path) -> Option<String> {
         let name = checkout.file_name()?.to_str()?;
-        let session = self
-            .store
-            .conversations()
-            .ok()?
-            .into_iter()
-            .find(|conversation| hash(conversation.id.as_bytes()) == name);
-        if let Some(conversation) = session {
-            return Some(conversation.id);
+        if let Some(conversation) = self.session_of_directory(name) {
+            return Some(conversation);
         }
         let owner = self
             .store
@@ -380,7 +374,7 @@ impl Migration<'_> {
             .ok()
             .flatten()
             .and_then(|owner| {
-                self.conversation(&PendingName {
+                self.owner(&PendingName {
                     namespace: Namespace::Checkout,
                     identity: owner.identity,
                     name: owner.name.clone(),
@@ -392,7 +386,11 @@ impl Migration<'_> {
         owner.or_else(|| self.latest_conversation())
     }
 
-    pub(super) fn waits_for_repair(&self, pending: &PendingName) -> bool {
+    pub(super) fn waits_for_repair(&self, resource: &Resource) -> bool {
+        let pending = match resource {
+            Resource::Name(pending) => pending,
+            Resource::Session(conversation) => return self.session_waits_for_repair(conversation),
+        };
         let directory = self.state.join("worktrees");
         pending.namespace == Namespace::Checkout
             && [&pending.name, &pending.target]

@@ -224,7 +224,7 @@ pub fn branches(project: &Path, prefix: &str) -> Result<Vec<String>> {
     let pattern = format!("refs/heads/{prefix}");
     Ok(ok(
         project,
-        &["for-each-ref", "--format=%(refname:short)", &pattern],
+        &["for-each-ref", "--format=%(refname:lstrip=2)", &pattern],
     )?
     .lines()
     .map(str::to_owned)

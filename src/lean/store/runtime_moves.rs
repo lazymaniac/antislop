@@ -1,4 +1,4 @@
-use super::runtime_names::Namespace;
+use super::runtime_names::{Namespace, Owner};
 use super::*;
 use crate::lean::paths::{project_identity, relocate};
 use crate::require;
@@ -15,8 +15,19 @@ pub(in crate::lean) struct PendingName {
     pub target: String,
 }
 
+impl PendingName {
+    pub(in crate::lean) fn of(owner: &Owner) -> Option<Self> {
+        Some(Self {
+            namespace: owner.namespace,
+            identity: owner.identity.clone(),
+            name: owner.name.clone(),
+            target: owner.target.clone()?,
+        })
+    }
+}
+
 pub(in crate::lean) struct RuntimeMove<'a> {
-    pub pending: &'a PendingName,
+    pub renames: &'a [PendingName],
     pub former_and_current_paths: &'a [(PathBuf, PathBuf)],
     pub former_and_current_branch: Option<(&'a str, &'a str)>,
     pub repository: Option<&'a str>,
@@ -187,14 +198,14 @@ impl Store {
         let db = self.db();
         let mut statement = db.prepare(
             "SELECT namespace,identity,name,target FROM runtime_names
-             WHERE target IS NOT NULL AND namespace IN ('checkout','plan')
+             WHERE target IS NOT NULL
              ORDER BY detail IS NOT NULL, rowid",
         )?;
         let rows = statement.query_map([], |row| {
-            let namespace = if row.get::<_, String>(0)? == Namespace::Plan.as_str() {
-                Namespace::Plan
-            } else {
-                Namespace::Checkout
+            let namespace = match row.get::<_, String>(0)?.as_str() {
+                "plan" => Namespace::Plan,
+                "session" => Namespace::Session,
+                _ => Namespace::Checkout,
             };
             Ok(PendingName {
                 namespace,
@@ -221,19 +232,17 @@ impl Store {
     pub(in crate::lean) fn commit_runtime_move(&self, record: &RuntimeMove<'_>) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let renamed = tx.execute(
-            "UPDATE runtime_names SET name=target,legacy=name,target=NULL,detail=NULL
-             WHERE namespace=?1 AND identity=?2 AND target=?3",
-            params![
-                record.pending.namespace.as_str(),
-                record.pending.identity,
-                record.pending.target
-            ],
-        )?;
-        require(
-            renamed == 1,
-            "the registry row changed during its migration",
-        )?;
+        for pending in record.renames {
+            let renamed = tx.execute(
+                "UPDATE runtime_names SET name=target,legacy=name,target=NULL,detail=NULL
+                 WHERE namespace=?1 AND identity=?2 AND target=?3",
+                params![pending.namespace.as_str(), pending.identity, pending.target],
+            )?;
+            require(
+                renamed == 1,
+                "the registry row changed during its migration",
+            )?;
+        }
         for (former, current) in record.former_and_current_paths {
             rewrite_stored_paths(&tx, former, current)?;
             tx.execute(

@@ -7,6 +7,10 @@ use crate::lean::tasks::valid_checkout_name;
 use crate::{hash, require};
 use rusqlite::Transaction;
 
+#[path = "session_names.rs"]
+mod session_names;
+pub(in crate::lean) use session_names::session_branch_identity;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
 pub(in crate::lean) enum Namespace {

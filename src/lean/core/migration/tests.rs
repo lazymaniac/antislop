@@ -1,8 +1,10 @@
 mod relocation;
+mod sessions;
 
 use super::*;
 use crate::config::Config;
 use crate::lean::core::task::runtime;
+use crate::lean::names;
 use crate::lean::store::runtime_moves::rewrite_stored_paths;
 use crate::lean::store::{RunContext, TurnStatus};
 use rusqlite::params;
