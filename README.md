@@ -307,7 +307,7 @@ The rules, exactly as the parser and reviewer enforce them:
 Editing and loading:
 
 - Edit `antislop.toml` by hand, or use the TUI configuration editor. The
-  editor edits providers, profiles, routing and policy as fields and
+  editor edits providers, profiles, routing, policy and project checks as fields and
   preserves any `[review_risks]` section verbatim on save — edit the
   catalog as TOML, not through the field editor. The editor validates the
   whole file (including your catalog) before applying.

@@ -538,7 +538,14 @@ fn friendly_cards_show_origin_labels_and_no_raw_dotted_rows() {
     let mut editor = ConfigEditor::new(source, "/project/antislop.toml".into()).unwrap();
     let (_, text) = render_config(&editor, 160, 40);
     assert!(text.contains("Configuration (project): /project/antislop.toml"));
-    for label in ["Orchestrator", "Policy", "Profiles", "Providers", "Routing"] {
+    for label in [
+        "Orchestrator",
+        "Policy",
+        "Profiles",
+        "Providers",
+        "Routing",
+        "Project checks",
+    ] {
         assert!(
             text.contains(label),
             "missing friendly section {label}: {text}"
