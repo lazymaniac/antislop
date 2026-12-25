@@ -21,11 +21,11 @@ pub(in crate::lean) struct Check {
 }
 
 impl Check {
-    fn passed(&self) -> bool {
+    pub(in crate::lean::core) fn passed(&self) -> bool {
         self.exit == Some(0)
     }
 
-    fn status(&self) -> String {
+    pub(in crate::lean::core) fn status(&self) -> String {
         self.exit
             .map_or_else(|| "signal".into(), |exit| format!("exit {exit}"))
     }
@@ -156,9 +156,17 @@ impl Core {
         Ok(Some(Report { tree, checks }))
     }
 
+    pub(in crate::lean::core) fn baseline_path(&self) -> PathBuf {
+        self.state.join("verification").join("baseline")
+    }
+
     /// One checkout serves every baseline, so its build output is reused.
-    fn baseline_checkout(&self, project: &Path, base: &str) -> Result<PathBuf> {
-        let path = self.state.join("verification").join("baseline");
+    pub(in crate::lean::core) fn baseline_checkout(
+        &self,
+        project: &Path,
+        base: &str,
+    ) -> Result<PathBuf> {
+        let path = self.baseline_path();
         let target = path.to_string_lossy();
         if path.exists() {
             git::ok(&path, &["checkout", "--quiet", "--force", "--detach", base])?;
@@ -175,7 +183,11 @@ impl Core {
         Ok(path)
     }
 
-    fn recorded_check(&self, tree: &str, command: &str) -> Result<Option<Check>> {
+    pub(in crate::lean::core) fn recorded_check(
+        &self,
+        tree: &str,
+        command: &str,
+    ) -> Result<Option<Check>> {
         Ok(self
             .store
             .db()
@@ -194,7 +206,7 @@ impl Core {
             .optional()?)
     }
 
-    fn run_check(
+    pub(in crate::lean::core) fn run_check(
         &self,
         tree: &str,
         command: &str,

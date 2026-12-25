@@ -20,7 +20,8 @@ fn places(findings: &[ReviewFinding]) -> Vec<(&str, &str, usize)> {
     places
 }
 
-/// Size rules are measured; every other check says why it was not reached.
+/// Size rules are measured and the command runs; every other check says why
+/// it was not reached.
 fn assert_one_result_per_check(project: &Project, review: &CodeReview) {
     let checks = inventory(&project.config).unwrap();
     assert_eq!(review.inventory, checks);
@@ -32,8 +33,15 @@ fn assert_one_result_per_check(project: &Project, review: &CodeReview) {
     for check in checks.iter().filter(|check| check.source != Source::Size) {
         let mut results = review.results.iter();
         let result = results.find(|result| result.check == check.id).unwrap();
-        assert_eq!(result.status, CheckStatus::NotReached, "{result:?}");
-        assert_eq!(result.note, "this check is not connected yet");
+        let expected = match check.source {
+            Source::Command => (CheckStatus::Passed, ""),
+            _ => (CheckStatus::NotReached, "this check is not connected yet"),
+        };
+        assert_eq!(
+            (result.status, result.note.as_str()),
+            expected,
+            "{result:?}"
+        );
     }
 }
 
@@ -213,7 +221,8 @@ fn delete_with_a_leftover_checkout(project: &Project, review: &str, commit: &str
     assert!(!checkouts.exists());
     assert_eq!(run(&project.root, &pinned), "");
     let worktrees = run(&project.root, &["worktree", "list", "--porcelain"]);
-    assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
+    // The checkout the commands ran in stays, to reuse its build output.
+    assert!(!worktrees.contains("code-reviews"), "{worktrees}");
     let store = &project.core.store;
     assert_eq!(store.code_review(&project.conversation).unwrap(), None);
     assert!(project.findings(review).is_empty());

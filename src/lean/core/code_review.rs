@@ -1,6 +1,7 @@
 //! The review the user asks for: a job the runtime owns. It adds no message,
 //! wakes no orchestrator and holds the session's review slot while it runs.
 
+mod command;
 mod job;
 mod layout;
 mod size;
@@ -11,7 +12,7 @@ mod tests;
 use crate::lean::code_review::{Pin, Resolved, Scope};
 use crate::lean::store::{CodeReview, PartChange, PartState, ReviewPart, ReviewState};
 use crate::lean::*;
-use job::{Dispatch, Job, awaiting_runners};
+use job::{Dispatch, Job, runners};
 use slot::Slot;
 
 impl Core {
@@ -23,7 +24,7 @@ impl Core {
         scope: &Scope,
         resolved: &Resolved,
     ) -> Result<String> {
-        self.start_code_review_with(conversation, scope, resolved, awaiting_runners())
+        self.start_code_review_with(conversation, scope, resolved, runners())
     }
 
     /// Stops a running review; it is `stopped` once its parts have returned.
@@ -39,7 +40,7 @@ impl Core {
 
     /// Runs what a review is missing; finished parts are not run again.
     pub fn continue_code_review(self: &Arc<Self>, review: &str) -> Result<()> {
-        self.continue_code_review_with(review, awaiting_runners())
+        self.continue_code_review_with(review, runners())
     }
 
     fn start_code_review_with(

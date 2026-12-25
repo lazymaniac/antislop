@@ -993,6 +993,10 @@ macro_rules! template {
     (CHECK_PARAMETERS) => { "A function takes at most {limit} parameters" };
     (CHECK_PARTS_NOT_REACHED) => { "{unreached} of {parts} parts not reached" };
     (PART_FILE) => { "- {path} lines {first}-{last}" };
+    // core/code_review/command.rs
+    (COMMAND_NOT_REACHED) => { "{status}; log: {log}\n{tail}" };
+    (COMMAND_PLACES) => { "{status}; places inside the scope: {inside}, outside: {outside}" };
+    (COMMAND_UNPLACED) => { "`{command}` failed with {status} and named no place in the project's files. Log: {log}" };
     // code_review/size.rs
     (SIZE_EVIDENCE) => { "Function `{name}`." };
     (SIZE_NOTE_UNMEASURED) => { "Functions not measured in {files}" };

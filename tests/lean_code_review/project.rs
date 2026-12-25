@@ -24,6 +24,10 @@ pub struct Project {
 impl Project {
     /// `src/long.rs` and `src/spaces.rs` break one size rule each.
     pub fn new() -> Self {
+        Self::with_commands(&["true".into()])
+    }
+
+    pub fn with_commands(commands: &[String]) -> Self {
         let directory = common::tempdir();
         let root = directory.path().join("project");
         std::fs::create_dir(&root).unwrap();
@@ -31,7 +35,7 @@ impl Project {
         write(&root, "src/long.rs", LONG);
         write(&root, "src/spaces.rs", SPACES);
         commit(&root, "sources");
-        let config = config();
+        let config = config(commands);
         let core = Core::open(&directory.path().join("state"), config.clone()).unwrap();
         let conversation = core.store.create_conversation(root.to_str().unwrap());
         Self {
@@ -65,13 +69,13 @@ impl Project {
     }
 }
 
-/// Short functions only, and one command to check.
-fn config() -> Config {
+/// Short functions only.
+fn config(commands: &[String]) -> Config {
     let example = include_str!("../../examples/antislop.toml");
-    let toml = format!(
-        "{example}\n[code_size]\nmax_function_lines = 3\n\n[verification]\ncommands = [\"true\"]\n"
-    );
-    Config::from_toml(&toml).unwrap()
+    let toml = format!("{example}\n[code_size]\nmax_function_lines = 3\n");
+    let mut config = Config::from_toml(&toml).unwrap();
+    config.verification.commands = commands.to_vec();
+    config
 }
 
 pub fn write(root: &Path, path: &str, content: &str) {

@@ -1,8 +1,8 @@
 //! The running job: the size part first, then one track for each other kind of
 //! part. Each part is saved as it finishes.
 
-use super::size;
 use super::slot::Slot;
+use super::{command, size};
 use crate::lean::code_review::Pin;
 use crate::lean::store::{CodeReview, PartChange, PartDone, PartKind, PartState};
 use crate::lean::store::{ReviewPart, ReviewState};
@@ -15,13 +15,17 @@ const STOPPED: &str = "stopped by you";
 /// `Err` says why it could not run and leaves it to be continued.
 pub(super) type Dispatch = Arc<dyn Fn(&Job, &ReviewPart) -> Result<PartDone> + Send + Sync>;
 
-/// A bridge until the command, agent and gate runners exist.
-pub(super) fn awaiting_runners() -> Dispatch {
-    Arc::new(|_, _| Err(Error::Invalid("this check is not connected yet".into())))
+/// Commands run; the agent and gate runners do not exist yet.
+pub(super) fn runners() -> Dispatch {
+    Arc::new(|job, part| match part.kind {
+        PartKind::Command => command::run(job, part),
+        _ => Err(Error::Invalid("this check is not connected yet".into())),
+    })
 }
 
 pub(super) struct Job {
-    slot: Slot,
+    /// The core, and the flag that a stop sets, for what a runner waits on.
+    pub slot: Slot,
     /// The review as the job found it: what to check and how.
     pub review: CodeReview,
     pub project: PathBuf,
