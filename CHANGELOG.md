@@ -8,6 +8,8 @@ from the commits since the last tag with `packaging/changelog.sh`.
 - Reviewer risk checks can be replaced or disabled per work kind in
   `[review_risks]` of `antislop.toml`. A task keeps the checks its review
   started with. The goal, acceptance criteria and H001-H004 always stay.
+- A code review asked for while a finished session cleans up is refused with
+  that reason instead of failing in a checkout that is being removed.
 - The orchestrator merges a finished session into `main` itself, on request or
   from "Merge with main", without a new scope interview, plan or tasks.
   Uncommitted changes in the checkout of `main` no longer block it: they stay

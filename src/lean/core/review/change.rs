@@ -15,6 +15,7 @@ impl Core {
             .lock()
             .expect("session lifecycle mutex");
         self.require_accepting()?;
+        self.require_not_finishing(conversation)?;
         let work = self.prepare_code_review(conversation, plan, id)?;
         if let Err(error) = self.store.append_event(
             conversation,
@@ -580,6 +581,25 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(read.contains("injected sync failure"), "{read}");
+    }
+
+    #[test]
+    fn a_review_does_not_start_while_the_session_removes_its_checkouts() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = open_core(&directory.path().join("state"), EXAMPLE);
+        let session = core.store.create_conversation(".").unwrap();
+        core.activity
+            .finishing
+            .lock()
+            .unwrap()
+            .insert(session.id.clone());
+
+        let error = core
+            .review_change(&session.id, "plan", "send")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("finalizing its result"), "{error}");
+        assert!(!core.activity.review_running(&session.id));
     }
 
     #[test]

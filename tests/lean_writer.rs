@@ -290,6 +290,22 @@ fn original_tasks(core: &Core, conversation: &str) -> Vec<antislop::lean::store:
         .collect()
 }
 
+/// Retries work refused while the finished session removes its checkouts.
+fn after_cleanup<T>(mut work: impl FnMut() -> antislop::Result<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        match work() {
+            Err(error)
+                if error.to_string().contains("finalizing its result")
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result.unwrap(),
+        }
+    }
+}
+
 fn wait_idle(core: &Core, conversation: &str) {
     let deadline = Instant::now() + Duration::from_secs(120);
     while !core.is_idle(conversation) {
@@ -1418,8 +1434,7 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
     assert_eq!(file["lines"][1]["new"], 1);
     assert_eq!(diff["head"], task.result.clone().unwrap().as_str());
 
-    core.comment(&conversation, "diff:t1:hello.txt:1", "add a name")
-        .unwrap();
+    after_cleanup(|| core.comment(&conversation, "diff:t1:hello.txt:1", "add a name"));
     wait_idle(&core, &conversation);
     let before = core.task(&plan, "t1").unwrap();
     // Publish catalog B before the independent request: the request
@@ -1438,7 +1453,7 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
         parsed.orchestrator = current.orchestrator.clone();
         core.replace_config(parsed);
     }
-    core.review_change(&conversation, &plan, "t1").unwrap();
+    after_cleanup(|| core.review_change(&conversation, &plan, "t1"));
     assert!(
         core.review_change(&conversation, &plan, "t1").is_err(),
         "one review at a time"
@@ -1456,7 +1471,11 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
     let reviews: Vec<Value> = events.into_iter().map(|event| event.payload).collect();
     assert_eq!(reviews.len(), 2);
     assert_eq!(reviews[1]["approved"], false);
-    assert_eq!(reviews[1]["findings"][0]["issue"], "greeting lacks a name");
+    assert_eq!(
+        reviews[1]["findings"][0]["issue"], "greeting lacks a name",
+        "{}",
+        reviews[1]
+    );
     let calls: Vec<Value> = std::fs::read_to_string(dir.path().join("calls.jsonl"))
         .unwrap()
         .lines()
