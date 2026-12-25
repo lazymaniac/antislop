@@ -1,0 +1,12 @@
+  >_ OpenAI Codex (v0.180.0)
+     ~/project
+
+› say hi
+
+■ stream disconnected before completion: idle timeout waiting for SSE
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 default · ~/project · say hi
+  ← for agents · ? for shortcuts                                                               ⚠ 1 warning · f2 to view

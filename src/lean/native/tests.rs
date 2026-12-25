@@ -3110,6 +3110,46 @@ fn recorded_errors_above_the_input_box_are_blocks() {
 }
 
 #[test]
+fn a_recorded_codex_lost_connection_is_a_block_also_when_wrapped() {
+    let lost = |name, screen| {
+        let cause = blocks::BlockCause::Unavailable;
+        let reason = "■ stream disconnected before completion: ";
+        (name, ProviderKind::Codex, screen, cause, reason)
+    };
+    assert_blocks(&[
+        lost("closed", captured!("codex/unavailable-real-stream-closed")),
+        lost(
+            "narrow",
+            captured!("codex/unavailable-real-stream-closed-narrow"),
+        ),
+        lost("idle", captured!("codex/unavailable-real-idle-timeout-sse")),
+        lost("cut", captured!("codex/unavailable-real-transport-error")),
+    ]);
+}
+
+#[test]
+fn a_codex_lost_connection_that_is_not_the_end_of_the_turn_is_not_a_block() {
+    let codex = ProviderKind::Codex;
+    let screen = captured!("codex/unavailable-real-stream-closed");
+    let (history, input_box) = screen.split_at(screen.find('─').unwrap());
+    let message =
+        "■ stream disconnected before completion: stream closed before response.completed";
+    let followed = boxed(&format!("{message}\nThe next answer."), "›", FOOTER);
+    let worked_on = boxed(&format!("{message}\n• Ran cargo test"), "›", FOOTER);
+    let replayed = Shown {
+        history: Some(history),
+        ..Shown::new(codex, input_box)
+    };
+    let waiting = captured!("codex/none-real-waiting-for-network");
+    assert_no_blocks(&[
+        ("waiting-for-network", Shown::new(codex, waiting)),
+        ("followed", Shown::new(codex, &followed)),
+        ("worked-on", Shown::new(codex, &worked_on)),
+        ("replayed", replayed),
+    ]);
+}
+
+#[test]
 fn what_the_footer_holds_does_not_hide_the_error_above_the_box() {
     use blocks::BlockCause::{Quota, Unavailable};
     let claude = ProviderKind::Claude;

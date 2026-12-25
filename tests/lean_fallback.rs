@@ -362,6 +362,18 @@ fn an_overload_shown_above_an_input_box_moves_the_worker_to_the_fallback() {
 }
 
 #[test]
+fn a_codex_worker_that_loses_the_connection_finishes_on_the_fallback() {
+    let screen =
+        include_str!("fixtures/provider_blocks/codex/unavailable-real-stream-closed-screen.txt");
+    let fixture = finishes_on_fallback_from(
+        "codex-primary",
+        |fixture| fixture.leave("codex-primary", ".after_prompt", screen),
+        "unavailable",
+    );
+    assert_eq!(fixture.prompts("codex-primary").len(), 1);
+}
+
+#[test]
 fn a_refused_connection_or_a_capacity_429_moves_the_worker_to_the_fallback() {
     for screen in NETWORK_FAILURES {
         let fixture = finishes_on_fallback(

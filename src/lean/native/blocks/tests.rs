@@ -321,7 +321,27 @@ fn quoted_or_continued_overload_errors_are_not_blocks() {
         "■ unexpected status 500 Internal Server Error: busy, url: http://127.0.0.1/v1",
         "• We’re currently experiencing high demand, which may cause temporary errors.",
         &format!("{DEMAND} So the client backs off."),
-        "■ stream disconnected before completion: stream closed before response.completed",
+    ]);
+}
+
+#[test]
+fn only_a_marked_codex_disconnection_with_a_named_reason_is_a_block() {
+    let lost = "stream disconnected before completion: stream closed before response.completed";
+    assert_eq!(
+        cause(ProviderKind::Codex, &format!("■ {lost}")),
+        Some(BlockCause::Unavailable)
+    );
+    assert_unrecognized(&[
+        lost,
+        &format!("• {lost}"),
+        &format!("> ■ {lost}"),
+        &format!("■ \"{lost}\""),
+        &format!("■ `{lost}`"),
+        &format!("■ The log said {lost}"),
+        &format!("■ {lost} is what the log said"),
+        "■ stream disconnected before completion: Incomplete response returned, reason: content_filter",
+        "■ stream disconnected before completion: idle timeout waiting for approval",
+        "■ stream disconnected before completion: Transport error: network error: invalid URL",
     ]);
 }
 

@@ -192,6 +192,24 @@ const CODEX: &[Rule] = &[
         Unavailable,
         &["■ We're currently experiencing high demand, which may cause temporary errors."],
     ),
+    Rule(
+        Unavailable,
+        &["■ stream disconnected before completion: stream closed before response.completed"],
+    ),
+    Rule(
+        Unavailable,
+        &["■ stream disconnected before completion: idle timeout waiting for SSE"],
+    ),
+    Rule(
+        Unavailable,
+        &["■ stream disconnected before completion: idle timeout waiting for websocket"],
+    ),
+    Rule(
+        Unavailable,
+        &[
+            "■ stream disconnected before completion: Transport error: network error: error decoding response body",
+        ],
+    ),
 ];
 
 const AGY: &[Rule] = &[

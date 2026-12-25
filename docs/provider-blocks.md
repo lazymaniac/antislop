@@ -66,7 +66,8 @@ chain, the last one included. While on:
   `tests/fixtures/provider_blocks/`.
   - `real`: recorded by antislop. In the `…-screen.txt` samples the layout is the
     CLI's own and the provider response came from a local fake API (for a network
-    failure: a closed local port or a local fake proxy), so they show how a CLI
+    failure: a closed local port, a local fake proxy or a local server that
+    drops the connection), so they show how a CLI
     renders an error, not what a provider sends. Paths and status lines are
     redacted.
   - `documented`: the message is from the CLI's documentation or installed
@@ -121,12 +122,22 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | unavailable | Claude | `⎿` or `∷`, then `API Error: Request rejected (429) · this may be a temporary capacity issue. If it persists, check …`, ending like the server errors above. It is not a quota: the errors page calls it a temporary capacity issue of the provider, gateway or proxy | May switch | real: `claude/unavailable-real-rate-limit-screen.txt` (a local fake API answered `429` with an HTML page without a title, until Claude's retries ran out; the message is the CLI's own) |
 | unavailable | Codex | `■ Selected model is at capacity. Please try a different model.`; `■ exceeded retry limit, last status: 429 …` or `503 …` | May switch | documented: `codex/unavailable-documented-capacity.txt`, `codex/unavailable-documented-retry-limit.txt` (source: codex-cli binary) |
 | unavailable | Codex | `■ Selected model is at capacity. …`; `■ unexpected status 503 Service Unavailable: …, url: …`, optionally with `cf-ray` and `request id`; `■ We're currently experiencing high demand, which may cause temporary errors.` (HTTP 500) | May switch | real: `codex/unavailable-real-capacity-screen.txt`, `codex/unavailable-real-503-screen.txt`, `codex/unavailable-real-500-screen.txt` |
+| unavailable | Codex | `■ stream disconnected before completion: …` for `stream closed before response.completed`, `idle timeout waiting for SSE` or `Transport error: network error: error decoding response body` | May switch | real: `codex/unavailable-real-stream-closed-screen.txt`, `codex/unavailable-real-stream-closed-narrow-screen.txt` (44 columns, wrapped), `codex/unavailable-real-idle-timeout-sse-screen.txt`, `codex/unavailable-real-transport-error-screen.txt` |
+| unavailable | Codex | `■ stream disconnected before completion: idle timeout waiting for websocket` | May switch | documented: `codex/unavailable-documented-idle-timeout-websocket.txt` (source: codex-cli binary) |
 | unavailable | Agy | `Our servers are experiencing high traffic right now, please try again in a minute.` | May switch | documented: `agy/unavailable-documented-traffic.txt` (source: agy binary) |
 | unavailable | Gemini | `We are currently experiencing high demand….` (alone, for a model name, or for `all Pro models`) together with `/model to switch models.` | May switch | documented: `gemini/unavailable-documented-demand.txt`, `gemini/unavailable-documented-demand-pro.txt` (source: gemini-cli bundle) |
 | unavailable | OpenCode | `Provider is overloaded [retrying … attempt #…]` | No switch: the line is a retry status | documented: `opencode/unavailable-documented-overloaded.txt` (source: opencode binary) |
 | unavailable | Pi | adapter errors: connection refused, `terminated: other side closed (UND_ERR_SOCKET)`, `409` model busy while unload is pending, model being unloaded | May switch | real: `pi/unavailable-real-connection-refused.txt`, `pi/unavailable-real-socket-closed.txt`, `pi/unavailable-real-model-busy.txt`, `pi/unavailable-real-model-unloading.txt` |
 | unavailable | Pi | **Local-model memory** (separate entry `PI_LOCAL_MEMORY`): Metal out of memory, oMLX prefill guard, oMLX mid-prefill abort | May switch | real: `pi/unavailable-real-metal-memory.txt`, `pi/unavailable-real-prefill-guard.txt`, `pi/unavailable-real-mid-prefill.txt` (the last two are excerpts) |
 | unavailable | Pi | **Local-model memory**: the oMLX prefill guard inside `400: {"message": …}` | May switch | synthetic: `pi/unavailable-synthetic-prefill-guard-http.txt` |
+
+In the Codex `stream disconnected` samples the message and the layout are the
+CLI's own: the local server sent no error text and only lost the connection. It
+closed the stream after `response.created`, sent nothing more until Codex's idle
+timeout (set to 3 s), or closed in the middle of a chunk. The recordings set
+`stream_max_retries = 1`. Only these reasons are matched after that prefix: it
+also opens failures that are no outage, such as
+`Incomplete response returned, reason: content_filter`.
 
 Counting local-model memory errors as `unavailable` is an interpretation of
 "anything on the provider side that blocks progress", not a separate user
@@ -139,6 +150,7 @@ decision. To reverse it, remove `PI_LOCAL_MEMORY` and its samples.
 | Failed or rejected task result | It is not a provider message; no shape matches it |
 | Approval dialog | No shape matches a dialog; checked against every recorded one in `tests/fixtures/approvals/` |
 | CLI still working or retrying | `esc to interrupt` in the footer, a work signal right above the input box or a retry status line; recorded in `claude/none-real-working-screen.txt`, `claude/none-real-retrying-screen.txt`, `claude/none-real-retrying-refused-screen.txt` (closed local port), `claude/none-real-retrying-rate-limit-screen.txt` (the retry line is Claude's own, the `429` came from a local fake API) and `codex/none-real-reconnecting-screen.txt` |
+| Codex waiting for a network | No shape matches `Reconnecting... waiting for network`; recorded against a closed local port in `codex/none-real-waiting-for-network-screen.txt` |
 | User cancel or pause | No shape matches the runtime's or the CLI's cancellation text |
 | Daemon stop, restart or runtime switch | These are the runtime's own states, never classified |
 | Agent text or code mentioning quota or login | Only complete messages with their mark match; for example `pi/none-real-screen-prose.txt`. Pi's screen is never read |
@@ -188,8 +200,14 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
 - Only the recorded input box is understood. A box holding more than one line, a
   rule with a title in it, or any line between an error and the box means no
   switch for `unavailable`.
-- Codex's `■ stream disconnected before completion: …` is not recognised, nor is
-  an `unexpected status` other than 503.
+- Codex's `■ stream disconnected before completion: …` is recognised only with
+  the reasons in the table. An `unexpected status` other than 503 is not
+  recognised.
+- With no reachable server, codex-cli 0.180.0 shows
+  `Reconnecting... waiting for network` and does not give up: it was still doing
+  so after 13 minutes, with no final message, so there is no switch. Its
+  source retries a failed connection without limit while the feature
+  `unbounded_connection_retries` is on, which it is by default.
 - Readiness reminders still look for a bare prompt as the last line, so under
   these layouts none is typed.
 - Agy, Gemini and OpenCode messages and the login screens have no leading mark,
