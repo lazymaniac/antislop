@@ -148,7 +148,8 @@ decisions waiting above it.
 ## Configuration
 
 Configuration is a single `antislop.toml` in your project (start from
-[examples/antislop.toml](examples/antislop.toml)). It has four simple parts:
+[examples/antislop.toml](examples/antislop.toml)). It has four simple parts
+and one optional one:
 
 - **`schema_version`** — configuration format version; currently `6`.
 - **`[providers.*]`** — the CLIs antislop may use, e.g. `binary = "codex"`.
@@ -158,6 +159,10 @@ Configuration is a single `antislop.toml` in your project (start from
 - **`[routing.*]`** — which profile does which kind of work. Each kind names an
   `executor` (produces the result) and a `reviewer` (checks it, always in its own
   session). `[orchestrator].profile` picks the agent that talks to you.
+- **`[verification]`** *(optional)* — `commands`, a list of shell commands
+  antislop runs itself, in order, on every committed code result. A failure goes
+  back to the worker before review, unless the command also fails on the task's
+  base; the reviewer sees all results. Without it nothing extra runs.
 
 ```toml
 schema_version = 6
@@ -302,7 +307,7 @@ The rules, exactly as the parser and reviewer enforce them:
 Editing and loading:
 
 - Edit `antislop.toml` by hand, or use the TUI configuration editor. The
-  editor edits providers, profiles, routing and policy as fields and
+  editor edits providers, profiles, routing, policy and project checks as fields and
   preserves any `[review_risks]` section verbatim on save — edit the
   catalog as TOML, not through the field editor. The editor validates the
   whole file (including your catalog) before applying.
@@ -382,6 +387,7 @@ checkout, under `ANTISLOP_STATE_ROOT`, else `$XDG_STATE_HOME/antislop`, else
 ```sh
 ./cargo.sh build
 ./cargo.sh test --all-targets
+tests/run_parallel.py      # the same tests, several binaries at a time
 ./cargo.sh clippy --all-targets -- -D warnings
 ```
 

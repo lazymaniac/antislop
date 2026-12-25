@@ -1705,3 +1705,26 @@ fn code_size_limits_are_optional_and_checked() {
         assert!(error.to_string().contains(problem), "{error}");
     }
 }
+
+#[test]
+fn verification_commands_are_optional_and_never_blank() {
+    let source = include_str!("../../examples/antislop.toml");
+    assert!(
+        Config::from_toml(source).unwrap().verification.is_empty(),
+        "nothing runs unless the project asks for it"
+    );
+    let configured = |commands: &str| {
+        Config::from_toml(&format!(
+            "{source}\n[verification]\ncommands = {commands}\n"
+        ))
+    };
+    assert_eq!(
+        configured(r#"["cargo test", "cargo fmt --check"]"#)
+            .unwrap()
+            .verification
+            .commands,
+        ["cargo test", "cargo fmt --check"]
+    );
+    let error = configured(r#"[" "]"#).unwrap_err().to_string();
+    assert!(error.contains("verification.commands"), "{error}");
+}

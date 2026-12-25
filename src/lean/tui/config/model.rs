@@ -202,10 +202,12 @@ impl Field {
 fn value_from_text(path: &[String], text: &str) -> Result<Value, String> {
     let key = path.last().ok_or("Missing field path")?.as_str();
     let value = match key {
-        "args" | "command" if !text.is_empty() => serde_json::from_str::<Vec<String>>(text)
-            .map(|v| serde_json::json!(v))
-            .map_err(|e| format!(r#"JSON array of strings expected, e.g. ["a"]: {e}"#))?,
-        "args" => serde_json::json!([]),
+        "args" | "command" | "commands" if !text.is_empty() => {
+            serde_json::from_str::<Vec<String>>(text)
+                .map(|v| serde_json::json!(v))
+                .map_err(|e| format!(r#"JSON array of strings expected, e.g. ["a"]: {e}"#))?
+        }
+        "args" | "commands" => serde_json::json!([]),
         "local_commits" | "single_agent" => text
             .parse::<bool>()
             .map(Value::Bool)
@@ -291,6 +293,9 @@ impl ConfigEditor {
                 table.entry("args").or_insert(serde_json::json!([]));
                 table.entry("command").or_insert(Value::Null);
             }
+        }
+        if value["verification"].is_null() {
+            value["verification"] = serde_json::json!({"commands": []});
         }
         let mut editor = Self {
             fields: vec![],

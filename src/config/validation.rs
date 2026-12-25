@@ -113,6 +113,13 @@ pub(crate) fn collect_with_counts(
     {
         collector.push(vec!["review_risks".into()], error.to_string());
     }
+    let commands = &config.verification.commands;
+    if !commands.iter().all(|command| nonempty_text(command)) {
+        collector.push(
+            vec!["verification".into(), "commands".into()],
+            "verification.commands: each command must be nonempty without control characters",
+        );
+    }
     if let Some((key, message)) = config.code_size.problem() {
         collector.push(
             vec!["code_size".into(), key.into()],

@@ -169,7 +169,7 @@ fn navigate_to_value(fg: &mut Foreground, value: &str) {
 }
 
 fn select_section(fg: &mut Foreground, marker: &str) {
-    for _ in 0..5 {
+    for _ in 0..6 {
         if fg.display.find(marker).is_some() {
             return;
         }
@@ -183,7 +183,7 @@ fn select_section(fg: &mut Foreground, marker: &str) {
 }
 
 fn select_compact_section(fg: &mut Foreground, position: usize) {
-    select_section(fg, &format!("{position}/5"));
+    select_section(fg, &format!("{position}/6"));
 }
 
 fn navigate_to_back(fg: &mut Foreground, label: &str) {
@@ -899,11 +899,11 @@ fn ui_cf_005() {
     fg.assert_active();
     fg.key(F8);
     fg.wait_text("Config (project)");
-    fg.wait_text("1/5");
+    fg.wait_text("1/6");
     fg.key(DOWN);
-    fg.wait_text("2/5");
+    fg.wait_text("2/6");
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("3/5");
+    fg.wait_text("3/6");
 
     // F1 opens the context help over the editor; Esc returns to the editor.
     fg.key(F1);
@@ -918,13 +918,13 @@ fn ui_cf_005() {
     // Compact rows use shortened labels, so anchor on the actual value and
     // explicitly select the Profiles section before walking its fields.
     for _ in 0..5 {
-        if fg.display.find("3/5").is_some() {
+        if fg.display.find("3/6").is_some() {
             break;
         }
         fg.key(SHIFT_RIGHT);
         settle(&mut fg);
     }
-    fg.wait_text("3/5");
+    fg.wait_text("3/6");
     navigate_to_value(&mut fg, "base-model");
     fg.key(CTRL_O);
     fg.wait_text("Models for alpha profile");
@@ -1066,7 +1066,7 @@ fn compact_tiny_phase() {
     fg.wait_text("Config (pro");
     fg.key(DOWN);
     settle(&mut fg);
-    fg.wait_text("2/5");
+    fg.wait_text("2/6");
     fg.wait_text("[ On ]");
     let on_screen = fg.display.text();
     fg.key(ENTER);
@@ -1081,7 +1081,7 @@ fn compact_tiny_phase() {
     // Section and field traversal remain usable with only one body row.
     fg.key(SHIFT_RIGHT);
     settle(&mut fg);
-    fg.wait_text("3/5");
+    fg.wait_text("3/6");
     navigate_to_value(&mut fg, "base");
     fg.key(END);
     for _ in 0.."base-model".len() {
@@ -1268,7 +1268,7 @@ fn compact_edit_reload_phase() {
     fg.key(b"true");
     fg.wait_text("[ On ]");
     fg.key(CTRL_R);
-    fg.wait_text("1/5");
+    fg.wait_text("1/6");
     select_compact_section(&mut fg, 2);
     navigate_to_value(&mut fg, "Off");
     assert_eq!(
@@ -1315,7 +1315,7 @@ fn compact_edit_reload_phase() {
     // Restoring a valid file makes the same explicit reload succeed again.
     std::fs::write(fixture.project.join("antislop.toml"), original).unwrap();
     fg.key(CTRL_R);
-    fg.wait_text("1/5");
+    fg.wait_text("1/6");
     select_compact_section(&mut fg, 2);
     navigate_to_value(&mut fg, "Off");
 }

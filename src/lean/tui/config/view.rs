@@ -269,6 +269,7 @@ impl ConfigEditor {
             "profiles".to_owned(),
             "providers".to_owned(),
             "routing".to_owned(),
+            "verification".to_owned(),
         ];
         // Unknown future sections are still projected rather than silently
         // dropping a leaf.  The schema currently rejects them, but keeping the
@@ -385,6 +386,11 @@ fn section_metadata(name: &str) -> (String, String, Group) {
             "Executor and independent reviewer profiles for each work kind.",
             Group::Advanced,
         ),
+        "verification" => (
+            "Project checks",
+            "Commands antislop runs on finished code before its review.",
+            Group::Primary,
+        ),
         _ => {
             return (
                 friendly_name(name),
@@ -412,6 +418,7 @@ fn field_label(section: &str, leaf: &str) -> String {
         ("profiles", "effort") => "Reasoning effort".into(),
         ("routing", "executor") => "Executor profile".into(),
         ("routing", "reviewer") => "Reviewer profile".into(),
+        ("verification", "commands") => "Check commands".into(),
         _ => friendly_name(leaf),
     }
 }
@@ -443,6 +450,9 @@ fn field_description(section: &str, leaf: &str) -> String {
         }
         ("routing", "reviewer") => {
             "Choose the independent reviewing profile, or type a profile name."
+        }
+        ("verification", "commands") => {
+            "Shell commands as a JSON array, run in order; empty runs nothing."
         }
         _ => "Edit this setting; the canonical TOML draft is preserved on save.",
     };
