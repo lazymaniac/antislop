@@ -2029,7 +2029,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
     // 3. Picker visibility and reversed selection at 60x12
     let mut picker = Picker::new(Kind::Commands);
     let items_len = picker.items(&app.view).len();
-    assert_eq!(items_len, 9);
+    assert_eq!(items_len, 10);
     picker.selected = items_len - 1;
     app.picker = Some(picker);
 
@@ -9513,5 +9513,236 @@ fn attention_jump_session_stop_and_task_stop_show_raw_reasons_without_fallback()
     assert!(
         rendered.contains("raw socket EOF from provider"),
         "session stop must present actual raw reason even with no tasks:\n{rendered}"
+    );
+}
+
+#[test]
+fn attention_ui_f9_and_click_jump_to_background_decision_and_stopped_work() {
+    use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
+    use crossterm::event::{self, MouseButton, MouseEventKind};
+
+    let state = test_tempdir();
+    let proj = test_tempdir();
+    let path = proj.path().canonicalize().unwrap();
+    let path_srv = path.clone();
+    let listener = UnixListener::bind(test_socket(state.path())).unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let path_srv = path_srv.clone();
+            thread::spawn(move || {
+                let mut reader = BufReader::new(stream);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
+                    let op = parsed["request"]["op"].as_str().unwrap_or_default();
+                    let conv = parsed["conversation"]
+                        .as_str()
+                        .or_else(|| parsed["request"]["conversation"].as_str())
+                        .unwrap_or_default();
+                    let data = match op {
+                        "attention" => json!({
+                            "items": [
+                                {
+                                    "conversation": "bg-decision",
+                                    "project": path_srv,
+                                    "label": "Billing session",
+                                    "role": "orchestrator",
+                                    "kind": "user_decision",
+                                    "identity": "decision:5",
+                                    "arrival_seq": 5,
+                                    "created_ms": 5,
+                                    "title": "Approve billing rollout",
+                                    "status": "waiting",
+                                    "reason": "Need signoff for invoice worker"
+                                },
+                                {
+                                    "conversation": "bg-stop",
+                                    "project": path_srv,
+                                    "label": "Stop session",
+                                    "role": "orchestrator",
+                                    "kind": "session_stop",
+                                    "subtype": "failed",
+                                    "identity": "session:orchestrator:t-stop",
+                                    "arrival_seq": 9,
+                                    "created_ms": 9,
+                                    "title": "orchestrator failed",
+                                    "status": "failed",
+                                    "reason": "raw provider HTTP 503 upstream"
+                                }
+                            ],
+                            "watermark": 9,
+                            "complete": true
+                        }),
+                        "events" => {
+                            let after = parsed["request"]["after"].as_u64().unwrap_or(0);
+                            if conv == "bg-decision" && after < 5 {
+                                json!({
+                                    "events": [{
+                                        "seq": 5,
+                                        "kind": "user_decision_requested",
+                                        "payload": {
+                                            "id": "rollout",
+                                            "question": "Approve billing rollout?",
+                                            "context": "Need signoff for invoice worker",
+                                            "options": [{"label": "Approve"}, {"label": "Hold"}]
+                                        }
+                                    }],
+                                    "has_more": false,
+                                    "latest_seq": 5,
+                                    "idle": true
+                                })
+                            } else if conv == "bg-stop" && after < 9 {
+                                json!({
+                                    "events": [{
+                                        "seq": 9,
+                                        "kind": "turn_finished",
+                                        "turn_id": "t-stop",
+                                        "payload": {
+                                            "role": "orchestrator",
+                                            "status": "failed",
+                                            "error": "raw provider HTTP 503 upstream"
+                                        }
+                                    }],
+                                    "has_more": false,
+                                    "latest_seq": 9,
+                                    "idle": true
+                                })
+                            } else {
+                                let latest = if conv == "bg-decision" { 5 } else { 9 };
+                                json!({"events": [], "has_more": false, "latest_seq": latest, "idle": true})
+                            }
+                        }
+                        _ => json!([]),
+                    };
+                    if writeln!(reader.get_mut(), "{}", json!({"data": data, "error": null}))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+
+    let client = Client::at(state.path());
+    let (mut app, updates) = App::test_app_with_client(client.clone());
+    app.register_project(ProjectConn::new(path, client));
+    app.active_project = 0;
+    app.conversation = "active-conv".into();
+
+    // Put user in Composer with an unsent draft.
+    app.key(event::KeyEvent::new(
+        KeyCode::Char('k'),
+        KeyModifiers::CONTROL,
+    ));
+    app.paste("unsent composer draft 👩‍💻");
+
+    let decision_key = AttentionKey {
+        conversation: ConversationKey::new(&daemon_key(state.path()), "bg-decision"),
+        occurrence: Occurrence::Question("decision:5".into()),
+    };
+    let stop_key = AttentionKey {
+        conversation: ConversationKey::new(&daemon_key(state.path()), "bg-stop"),
+        occurrence: Occurrence::Session("session:orchestrator:t-stop".into()),
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && (app.attention_queue().get(&decision_key).is_none()
+            || app.attention_queue().get(&stop_key).is_none())
+    {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert_eq!(app.attention_queue().count(), 2);
+
+    // Draw main screen: badge shows 2 while active conversation stays unchanged.
+    let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+    let render = |app: &mut App, terminal: &mut Terminal<TestBackend>| -> String {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    };
+    let screen = render(&mut app, &mut terminal);
+    assert!(screen.contains("[F9 Attention: 2]"), "{screen}");
+    assert_eq!(app.conversation, "active-conv");
+
+    // F9 opens modal; Esc restores exact composer focus, preserves draft, and leaves items unresolved.
+    app.key(event::KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE));
+    let modal = render(&mut app, &mut terminal);
+    assert!(modal.contains("Approve billing rollout"), "{modal}");
+    assert!(modal.contains("Need signoff for invoice worker"), "{modal}");
+    app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert_eq!(app.conversation, "active-conv");
+    assert_eq!(app.attention_queue().count(), 2);
+    app.key(event::KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
+    assert_eq!(app.input.text, "unsent composer draft 👩‍💻!");
+
+    // Reopen via F9, select second item (stopped session) with Down, press Enter to jump.
+    app.key(event::KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE));
+    app.key(event::KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    let modal = render(&mut app, &mut terminal);
+    assert!(modal.contains("raw provider HTTP 503 upstream"), "{modal}");
+    app.key(event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.has_pending_attention_landing() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(!app.has_pending_attention_landing());
+    assert_eq!(app.conversation, "bg-stop");
+    let landed = render(&mut app, &mut terminal);
+    assert!(
+        landed.contains("raw provider HTTP 503 upstream"),
+        "stopped workbench landing must display raw reason:\n{landed}"
+    );
+
+    // Dismiss the landed recovery modal, then reopen Attention via F9 and click the first row (background decision).
+    app.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    app.key(event::KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE));
+    let _ = render(&mut app, &mut terminal);
+    // Row 0 of the list sits inside the centered panel; find the row containing "Approve billing rollout".
+    let buffer = terminal.backend().buffer();
+    let row = (0..35u16)
+        .find(|&y| {
+            (0..120u16)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .contains("Approve billing rollout")
+        })
+        .expect("background decision row must be rendered");
+    app.mouse(event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 30,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && app.has_pending_attention_landing() {
+        if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
+            app.apply_update(update);
+        }
+    }
+    assert!(
+        !app.has_pending_attention_landing(),
+        "conv={} after={} notice={:?}",
+        app.conversation,
+        app.view.after,
+        app.notice
+    );
+    assert_eq!(app.conversation, "bg-decision");
+    let landed = render(&mut app, &mut terminal);
+    assert!(
+        landed.contains("Approve billing rollout?"),
+        "decision landing must show the selected background decision:\n{landed}"
     );
 }

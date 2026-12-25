@@ -13,9 +13,70 @@ pub(in crate::lean::tui) fn inset(area: Rect) -> Rect {
     ))
 }
 
-pub(super) fn brand(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) -> Option<Rect> {
+/// The count of what needs the user, always shown and always clickable.
+fn attention_badge(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) -> Rect {
+    let count = app.attention_queue().count();
+    let label = if area.width >= 60 {
+        format!("[F9 Attention: {count}]")
+    } else {
+        format!("F9 Attn:{count}")
+    };
+    let label = theme.fit(&label, usize::from(area.width));
+    let width = label.width() as u16;
+    let hit = Rect::new(area.right() - width, area.y, width, 1);
+    let style = if count > 0 {
+        theme.decision()
+    } else {
+        theme.dim()
+    };
+    frame.render_widget(Paragraph::new(label).style(style), hit);
+    app.brand_actions.push((hit, Command::Attention));
+    hit
+}
+
+/// Terminals too short for the header keep the count in a corner without
+/// hiding compact titles on minimum-width terminals.
+pub(super) fn compact_attention_badge(frame: &mut Frame, app: &mut App, theme: &Theme) {
+    let shown = |(_, command): &(Rect, Command)| *command == Command::Attention;
+    if !app.brand_actions.iter().any(shown) {
+        overlay_attention_badge(frame, app, theme);
+    }
+}
+
+/// Full-screen editors paint over the header; keep the badge without hiding
+/// compact editor titles on minimum-width terminals.
+pub(super) fn overlay_attention_badge(frame: &mut Frame, app: &mut App, theme: &Theme) {
+    app.brand_actions
+        .retain(|(_, command)| *command != Command::Attention);
+    let screen = frame.area();
+    if screen.is_empty() {
+        return;
+    }
+    let y = if screen.width < 24 && screen.height >= 4 {
+        screen.bottom() - 2
+    } else {
+        screen.y
+    };
+    attention_badge(frame, Rect::new(screen.x, y, screen.width, 1), app, theme);
+}
+
+pub(super) fn brand(
+    frame: &mut Frame,
+    mut area: Rect,
+    app: &mut App,
+    theme: &Theme,
+) -> Option<Rect> {
     if area.is_empty() {
         return None;
+    }
+    // A narrow header has a third row free; a wide one has room beside the
+    // session's status.
+    if area.height > 2 {
+        let row = Rect::new(area.x, area.y + 2, area.width, 1);
+        attention_badge(frame, row, app, theme);
+    } else {
+        let badge = attention_badge(frame, area, app, theme);
+        area.width = badge.x.saturating_sub(area.x + 2);
     }
     let active_project = app.projects.get(app.active_project);
     let project = view::clean_line(active_project.map_or(app.project.as_str(), |p| &p.name));
@@ -58,7 +119,7 @@ pub(super) fn brand(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme)
     let session = theme.clean(&app.session_subject(theme.glyphs().dot));
     let rigor = theme.chrome(app.view.rigor_label());
     let labels_width = rigor.width() + session.width() + 2;
-    let inline_width = usize::from(left_width.saturating_sub(36));
+    let inline_width = usize::from(left_width.saturating_sub(48));
     let labels_area = if area.height > 2 {
         let reserved = if app.decisions_waiting() > 0 && area.width >= 60 {
             22

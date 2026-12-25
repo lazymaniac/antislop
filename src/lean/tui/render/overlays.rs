@@ -27,6 +27,7 @@ pub(super) fn draw_remaining(
 
 // These layers can be opened over configuration and flow/comment editors.
 pub(super) fn draw_foreground(app: &mut App, frame: &mut Frame, theme: &Theme) {
+    app.draw_attention(frame, theme);
     draw_picker(app, frame, theme);
     draw_help(app, frame);
 }

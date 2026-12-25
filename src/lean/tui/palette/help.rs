@@ -386,6 +386,7 @@ fn help_global() -> &'static [&'static str] {
         "Enter            send chat, or confirm the decision waiting for an answer",
         "F3 / F4 / F5     interview question / plan history / task actions",
         "F6 / F7 / F8     pause-continue / reject plan / configuration",
+        "F9               attention: what needs you in every session",
         "Ctrl+X           cancel running work",
         "Ctrl+Y           copy selected application text",
         "Ctrl+C           quit frontend; daemon work continues",

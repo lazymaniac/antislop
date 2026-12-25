@@ -25,6 +25,21 @@ impl App {
             }
             return self.route_screen(key).unwrap_or(true);
         }
+        if self.input_owner(InputKind::Key) == InputOwner::Attention {
+            if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                return false;
+            }
+            if key.code == KeyCode::F(1) {
+                self.show_help(self.help_here());
+            } else {
+                self.attention_key(key);
+            }
+            return true;
+        }
+        if key.code == KeyCode::F(9) && self.attention_reachable() {
+            self.toggle_attention();
+            return true;
+        }
         if let Some(result) = self.route_selection_and_config(key) {
             return result;
         }

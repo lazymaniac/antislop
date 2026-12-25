@@ -87,6 +87,7 @@ impl App {
         match self.input_owner(InputKind::Paste) {
             InputOwner::History
             | InputOwner::Help
+            | InputOwner::Attention
             | InputOwner::Flow
             | InputOwner::Filters
             | InputOwner::Consent

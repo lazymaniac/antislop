@@ -13,6 +13,9 @@ impl App {
         self.chrome_keys.clear();
         self.brand_actions.clear();
         self.workbench_tabs.clear();
+        if let Some(list) = &mut self.attention_list {
+            list.clear_hits();
+        }
         if let Some(diff) = &mut self.diff {
             diff.clear_file_picker();
         }
@@ -34,6 +37,7 @@ impl App {
         self.sync_native_views();
         self.sync_rigor_recommendation();
         if super::plan_history::draw_plan_history(self, frame, theme) {
+            super::chrome::compact_attention_badge(frame, self, theme);
             super::overlays::draw_foreground(self, frame, theme);
             return;
         }
@@ -59,10 +63,12 @@ impl App {
                     theme,
                 );
             }
+            super::chrome::overlay_attention_badge(frame, self, theme);
             super::overlays::draw_foreground(self, frame, theme);
             return;
         }
         super::specialized_screens::draw_secondary_or_main(self, frame, theme, head);
+        super::chrome::compact_attention_badge(frame, self, theme);
         super::overlays::draw_remaining(self, frame, theme, head);
     }
 }

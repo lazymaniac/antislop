@@ -137,6 +137,9 @@ impl App {
                 .find(|(rect, _)| rect.contains((mouse.column, mouse.row).into()))
                 .copied()
         {
+            if command == Command::Attention && !self.attention_reachable() {
+                return true;
+            }
             self.run_workflow(command);
             return true;
         }
@@ -554,6 +557,7 @@ impl App {
     fn handle_modal_mouse(&mut self, mouse: event::MouseEvent) -> bool {
         self.update_selection_context();
         match self.input_owner(InputKind::Mouse) {
+            InputOwner::Attention => self.attention_mouse(mouse),
             InputOwner::Filters => self.click_graph_filters(mouse),
             InputOwner::Recovery => self.click_unblock(mouse),
             InputOwner::Help | InputOwner::Interview => {

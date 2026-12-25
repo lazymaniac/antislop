@@ -313,6 +313,17 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
         "20 New session",
         &["new-session-empty", "new-session-composer"],
     ),
+    (
+        "21 Attention badge and actionable list",
+        &[
+            "attention-badge-decision",
+            "attention-list-mixed",
+            "attention-list-empty",
+            "attention-list-error",
+            "attention-list-compact",
+            "attention-stopped-workbench",
+        ],
+    ),
 ];
 
 const FIXTURES: &[Fixture] = &[
@@ -804,6 +815,36 @@ const FIXTURES: &[Fixture] = &[
     Fixture {
         id: "rigor-document",
         view: "rigor-picker",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "attention-badge-decision",
+        view: "attention",
+        state: "waiting",
+    },
+    Fixture {
+        id: "attention-list-mixed",
+        view: "attention",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "attention-list-empty",
+        view: "attention",
+        state: "empty",
+    },
+    Fixture {
+        id: "attention-list-error",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-list-compact",
+        view: "attention",
+        state: "compact",
+    },
+    Fixture {
+        id: "attention-stopped-workbench",
+        view: "attention-workbench",
         state: "ordinary",
     },
 ];
@@ -1549,7 +1590,171 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
                 unblock.selected = 3;
             }
         }
+        "attention-badge-decision"
+        | "attention-list-mixed"
+        | "attention-list-empty"
+        | "attention-list-error"
+        | "attention-list-compact"
+        | "attention-stopped-workbench" => apply_attention_fixture(app, id),
         _ => unreachable!("registered fixture {id}"),
+    }
+}
+
+fn apply_attention_fixture(app: &mut App, id: &str) {
+    let daemon = app.daemon_key();
+    app.attention.register(&daemon, Path::new("/owner/shop"));
+    let bg_decision = json!({
+        "conversation": "bg-billing",
+        "project": "/owner/billing",
+        "label": "Billing migration",
+        "kind": "user_decision",
+        "role": "orchestrator",
+        "identity": "decision:5",
+        "arrival_seq": 5,
+        "created_ms": 5,
+        "title": "Approve schema migration",
+        "status": "waiting",
+        "reason": "Requires production downtime window"
+    });
+    let task_failed = json!({
+        "conversation": "bg-api",
+        "project": "/owner/api",
+        "label": "API refactor",
+        "kind": "task_stop",
+        "role": "worker",
+        "identity": "task:p1:t2",
+        "arrival_seq": 12,
+        "created_ms": 12,
+        "title": "task t2",
+        "status": "failed",
+        "reason": "raw E_BOOM 👩\u{200d}💻e\u{301} assertion failed in auth\nsecond detail line\nTAIL"
+    });
+    let task_needs_user = json!({
+        "conversation": "bg-api",
+        "project": "/owner/api",
+        "label": "API refactor",
+        "kind": "task_stop",
+        "role": "worker",
+        "identity": "task:p1:t3",
+        "arrival_seq": 13,
+        "created_ms": 13,
+        "title": "task t3",
+        "status": "needs_user",
+        "reason": "merge conflict in src/auth.rs"
+    });
+    let session_interrupted = json!({
+        "conversation": "bg-web",
+        "project": "/owner/web",
+        "label": "Web checkout",
+        "kind": "session_stop",
+        "role": "planner",
+        "identity": "session:planner:t9",
+        "arrival_seq": 14,
+        "created_ms": 14,
+        "title": "planner t9",
+        "status": "interrupted",
+        "reason": "raw socket EOF from provider"
+    });
+    match id {
+        "attention-badge-decision" => {
+            apply_fixture(app, "graph-ordinary");
+            app.view.approvals.push(view::PendingApproval {
+                request: "orch-held-1".into(),
+                seq: 11,
+                role: "worker:t1".into(),
+                provider: "claude".into(),
+                summary: "Orchestrator reviewing tool call".into(),
+                orchestrator: true,
+                options: vec![("allow".into(), "Allow".into(), "allow".into())],
+            });
+            app.apply_update(Update::Attention {
+                daemon,
+                generation: 1,
+                serial: 1,
+                reply: Ok(json!({
+                    "items": [bg_decision, task_failed],
+                    "watermark": 12,
+                    "complete": true
+                })),
+            });
+        }
+        "attention-list-mixed" => {
+            apply_fixture(app, "graph-ordinary");
+            app.apply_update(Update::Attention {
+                daemon,
+                generation: 1,
+                serial: 1,
+                reply: Ok(json!({
+                    "items": [bg_decision, task_failed, task_needs_user, session_interrupted],
+                    "watermark": 14,
+                    "complete": true
+                })),
+            });
+            app.toggle_attention();
+        }
+        "attention-list-empty" => {
+            apply_fixture(app, "graph-ordinary");
+            app.apply_update(Update::Attention {
+                daemon,
+                generation: 1,
+                serial: 1,
+                reply: Ok(json!({"items": [], "watermark": 1, "complete": true})),
+            });
+            app.toggle_attention();
+        }
+        "attention-list-error" => {
+            apply_fixture(app, "graph-ordinary");
+            app.apply_update(Update::Attention {
+                daemon: daemon.clone(),
+                generation: 1,
+                serial: 1,
+                reply: Ok(json!({
+                    "items": [task_failed, session_interrupted],
+                    "watermark": 14,
+                    "complete": true
+                })),
+            });
+            app.apply_update(Update::Attention {
+                daemon,
+                generation: 1,
+                serial: 2,
+                reply: Err("connection refused".into()),
+            });
+            app.toggle_attention();
+        }
+        "attention-list-compact" => {
+            apply_fixture(app, "graph-ordinary");
+            app.apply_update(Update::Attention {
+                daemon,
+                generation: 1,
+                serial: 1,
+                reply: Ok(json!({
+                    "items": [task_failed, session_interrupted],
+                    "watermark": 14,
+                    "complete": true
+                })),
+            });
+            app.toggle_attention();
+        }
+        "attention-stopped-workbench" => {
+            apply_fixture(app, "workbench-summary");
+            if let Some(task) = app.view.tasks.first_mut() {
+                task.status = "failed".into();
+                task.reason = Some("raw socket EOF from provider".into());
+            }
+            app.apply_update(Update::Attention {
+                daemon,
+                generation: 1,
+                serial: 1,
+                reply: Ok(json!({
+                    "items": [task_failed],
+                    "watermark": 14,
+                    "complete": true
+                })),
+            });
+            app.workbench_select_tab(WorkbenchTab::Summary);
+        }
+        _ => unreachable!("registered attention fixture {id}"),
     }
 }
 
@@ -1855,6 +2060,31 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
             .flow_editor
             .as_ref()
             .is_some_and(|editor| !editor.sending && editor.error.is_some()),
+        "attention-badge-decision" => {
+            app.attention_list.is_none()
+                && app.attention_queue().count() == 2
+                && app.decisions_waiting() == 1
+        }
+        "attention-list-mixed" => {
+            app.attention_list.is_some() && app.attention_queue().count() == 4
+        }
+        "attention-list-empty" => {
+            app.attention_list.is_some() && app.attention_queue().count() == 0
+        }
+        "attention-list-error" => {
+            app.attention_list.is_some()
+                && app
+                    .attention_queue()
+                    .records()
+                    .iter()
+                    .all(|record| record.stale)
+        }
+        "attention-stopped-workbench" => {
+            app.navigation.screen == Screen::Workbench
+                && agent_selected(app, "worker:t1")
+                && app.navigation.presentation().tab == WorkbenchTab::Summary
+                && app.attention_queue().count() == 1
+        }
         _ => false,
     }
 }
@@ -1918,6 +2148,17 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "comment-editor-empty" => "Comment",
         "flow-editor-error" if geometry.width == 12 => "Err PgUp/D",
         "flow-editor-error" => "Err PgUp/Dn",
+        "attention-badge-decision" if geometry.width < 60 => "Attn:2",
+        "attention-badge-decision" => "[F9 Attention: 2]",
+        "attention-list-mixed" if geometry.width < 24 => "Attn: 4",
+        "attention-list-mixed" => "Attention: 4",
+        "attention-list-empty" => "No sessions",
+        "attention-list-error" if geometry.width < 24 => "E_BOOM",
+        "attention-list-error" => "(stale)",
+        "attention-list-compact" => "Attn: 2",
+        "attention-stopped-workbench" if geometry.width < 24 => "raw",
+        "attention-stopped-workbench" if geometry.width < 60 => "raw socket",
+        "attention-stopped-workbench" => "raw socket EOF from provider",
         _ => return None,
     })
 }
@@ -1931,6 +2172,8 @@ fn responsive_na(fixture: Fixture, geometry: Geometry) -> Option<&'static str> {
     if fixture.state == "compact" && fixture.id != "graph-compact" {
         return if fixture.id == "config-compact" {
             (width != 12 || height != 5).then_some("The compact Configuration renderer is selected only below 40 columns or 9 rows; among the six baseline geometries only 12x5 takes that path.")
+        } else if fixture.id == "attention-list-compact" {
+            (width != 12 || height != 5).then_some("The compact Attention modal specimen targets the 12x5 minimum viewport; other geometries render the full list.")
         } else {
             (width != 40 || height != 12).then_some("This compact Workbench specimen requires the 40x12 layout with neither agent list nor terminal split; other geometries retain their own data-state samples.")
         };
@@ -2202,6 +2445,20 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
                 .picker
                 .as_ref()
                 .is_some_and(|picker| picker.kind == Kind::Projects),
+            "attention" => {
+                if fixture.id == "attention-badge-decision" {
+                    app.navigation.screen == Screen::Graph
+                        && app
+                            .brand_actions
+                            .iter()
+                            .any(|(_, cmd)| *cmd == Command::Attention)
+                } else {
+                    app.attention_list.is_some()
+                }
+            }
+            "attention-workbench" => {
+                app.navigation.screen == Screen::Workbench && app.details.is_some()
+            }
             view if view.starts_with("workbench-") => workbench_identity(&app, fixture),
             _ => false,
         },
@@ -2288,6 +2545,8 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
     let reached_state = if fixture.state == "compact" && fixture.id != "graph-compact" {
         if fixture.id == "config-compact" {
             width == 12 && height == 5 && app.config_editor.is_some()
+        } else if fixture.id == "attention-list-compact" {
+            width == 12 && height == 5 && app.attention_list.is_some()
         } else {
             width == 40
                 && height == 12
@@ -2938,6 +3197,10 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         "comment-editor" => theme.accent(),
         "plan" => theme.accent(),
         "help" => theme.title(),
+        "attention" if fixture.id == "attention-badge-decision" => theme.decision(),
+        "attention" if fixture.id == "attention-list-empty" => theme.title(),
+        "attention" => theme.selected(),
+        "attention-workbench" => theme.card(),
         other => panic!("no semantic style contract for fixture view {other}"),
     }
 }
@@ -3022,7 +3285,7 @@ const CATALOG_STATES: [&str; 6] = [
 /// Absence of a fixture never decides applicability. Each row describes the
 /// surface's own model; child surfaces (tabs, PTY, composer) have their own rows.
 fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
-    if state == "compact" && !matches!(catalog, 0..=5 | 7) {
+    if state == "compact" && !matches!(catalog, 0..=5 | 7 | 20) {
         return Some(
             "Compact is a responsive geometry, not a separate data state of this surface. Its applicable data states are rendered at compact-40x12; responsive exclusions are recorded separately.",
         );
@@ -3092,6 +3355,9 @@ fn semantic_na(catalog: usize, state: &str) -> Option<&'static str> {
         (19, "waiting" | "error" | "no_history") => Some(
             "New session owns the initial goal draft before sending. Sending/errors belong to Message composer, and a new session has no retained history to lose.",
         ),
+        (20, "no_history") => Some(
+            "Attention lists only currently open items awaiting user action, not retained history.",
+        ),
         _ => None,
     }
 }
@@ -3132,6 +3398,7 @@ fn catalog_owns_fixture(catalog: usize, fixture: Fixture) -> bool {
         &["help"],
         &["delete-confirmation"],
         &["new-session"],
+        &["attention", "attention-workbench"],
     ];
     views[catalog].contains(&fixture.view)
 }
@@ -3161,7 +3428,7 @@ fn combination_index(samples: &[(Fixture, Geometry)]) -> Vec<Value> {
 
 #[test]
 fn fixture_contracts_reach_the_requested_views_and_export_full_buffers() {
-    assert_eq!(SECTION_2_CATALOG.len(), 20);
+    assert_eq!(SECTION_2_CATALOG.len(), 21);
     let fixture_ids = FIXTURES
         .iter()
         .map(|fixture| fixture.id)

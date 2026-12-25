@@ -31,9 +31,10 @@ fn command_palette_keeps_only_actions_without_a_direct_route() {
             Action::Run(Command::SwitchConversation),
             Action::Run(Command::NewConversation),
             Action::Run(Command::ToggleOfficeView),
+            Action::Run(Command::Attention),
         ]
     );
-    assert_eq!(COMMANDS.len(), 9);
+    assert_eq!(COMMANDS.len(), 10);
     assert!(
         Help::Chat
             .lines_for_width(100)

@@ -43,9 +43,10 @@ pub enum Command {
     DirectExecute,
     LinkTask,
     ToggleOfficeView,
+    Attention,
 }
 
-pub(super) const COMMANDS: [(Command, &str); 9] = [
+pub(super) const COMMANDS: [(Command, &str); 10] = [
     (
         Command::ApprovalsSupervised,
         "Approvals: you decide what agents may do",
@@ -72,6 +73,10 @@ pub(super) const COMMANDS: [(Command, &str); 9] = [
     (
         Command::ToggleOfficeView,
         "Graph style: switch classic / office (pixel-art agents)",
+    ),
+    (
+        Command::Attention,
+        "Attention: what needs you in every session · F9",
     ),
 ];
 

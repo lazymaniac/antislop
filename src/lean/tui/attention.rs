@@ -318,6 +318,11 @@ impl AttentionQueue {
         daemon.resolved.push(evidence);
     }
 
+    /// How many entries [`Self::records`] lists.
+    pub fn count(&self) -> usize {
+        self.daemons.values().map(|daemon| daemon.items.len()).sum()
+    }
+
     /// Every entry once: each daemon's in its arrival order, the daemons
     /// merged by the time their next entry arrived.
     pub fn records(&self) -> Vec<AttentionRecord> {

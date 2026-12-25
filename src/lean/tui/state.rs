@@ -218,6 +218,8 @@ pub struct App {
     pub active_project: usize,
     /// What needs the user in every connected daemon.
     pub(super) attention: attention::AttentionQueue,
+    /// The list of those entries, while it is open.
+    pub(super) attention_list: Option<attention_list::AttentionList>,
     /// Monotonic frontend identity for requests that create a session.
     pub new_conversation_request_id: u64,
     /// Filter a successful delete until a project poll confirms it is absent.
@@ -370,6 +372,7 @@ macro_rules! initial_app {
             projects: Vec::new(),
             active_project: 0,
             attention: Default::default(),
+            attention_list: None,
             new_conversation_request_id: 0,
             deleted_conversations: Default::default(),
         }

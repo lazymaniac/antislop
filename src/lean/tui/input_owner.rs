@@ -22,6 +22,7 @@ pub(super) enum InputOwner {
     History,
     Help,
     Picker,
+    Attention,
     Config,
     Flow,
     Filters,
@@ -43,6 +44,8 @@ impl App {
             Help
         } else if self.picker.is_some() {
             Picker
+        } else if self.attention_list.is_some() {
+            Attention
         } else if self.plan_history.is_some() {
             History
         } else if self

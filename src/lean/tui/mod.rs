@@ -33,6 +33,7 @@ std::thread_local! {
 
 mod approval;
 pub mod attention;
+mod attention_list;
 pub mod clipboard;
 pub mod config;
 pub mod consent;
