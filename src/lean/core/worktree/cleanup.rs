@@ -1,7 +1,8 @@
 //! Task-owned cleanup after execution and revisions; busy views are retried.
 #[cfg(test)]
 use crate::lean::core::worktree::paths::task_view_paths;
-use crate::lean::core::worktree::paths::{release_view, task_path_component};
+use crate::lean::core::worktree::paths::{is_foreign_checkout, release_view, task_path_component};
+use crate::lean::store::runtime_names::{CheckoutIdentity, Namespace};
 use crate::lean::*;
 
 /// A checkout lease excludes cleanup from every in-flight checkout user.
@@ -185,7 +186,7 @@ impl Core {
         keep: Option<&Path>,
         mut before_external_cleanup: impl FnMut(),
     ) {
-        let result = task_view_paths(&self.state, id, keep).map(|paths| {
+        let result = task_view_paths(&self.store, &self.state, id, keep).map(|paths| {
             let mut first_error = None;
             for path in paths {
                 let Some(_lease) = self.try_lease_worktree(&path) else {
@@ -255,9 +256,13 @@ impl Core {
                 )?;
                 let entry = entry?;
                 let name = entry.file_name().to_string_lossy().into_owned();
-                let task = tasks
-                    .iter()
-                    .find(|task| checkout_kind_for_task(&self.state, &name, task).is_some());
+                let mut task = None;
+                for candidate in tasks {
+                    if checkout_kind_for_task(&self.store, &name, candidate)?.is_some() {
+                        task = Some(candidate);
+                        break;
+                    }
+                }
                 let expected = match (task, scratch.get(&name)) {
                     (Some(_), _) => format!("antislop/{name}"),
                     (_, Some(branch)) => branch.clone(),
@@ -310,11 +315,14 @@ impl Core {
                 "session cleanup is paused; continue to resume cleanup",
             )?;
             let name = branch.trim_start_matches("antislop/");
-            if tasks
-                .iter()
-                .any(|task| checkout_kind_for_task(&self.state, name, task).is_some())
-                || scratch.values().any(|expected| expected == &branch)
-            {
+            let mut owned = false;
+            for task in tasks {
+                if checkout_kind_for_task(&self.store, name, task)?.is_some() {
+                    owned = true;
+                    break;
+                }
+            }
+            if owned || scratch.values().any(|expected| expected == &branch) {
                 let history = format!(
                     "refs/antislop/session-history/{}/{}",
                     crate::hash(conversation.as_bytes()),
@@ -365,7 +373,7 @@ impl Core {
             let mut candidates = Vec::new();
             let mut reservation_blocked = false;
             for (name, path) in entries {
-                let Some(kind) = checkout_kind_for_task(&self.state, &name, &task) else {
+                let Some(kind) = checkout_kind_for_task(&self.store, &name, &task)? else {
                     continue;
                 };
                 if !eligible(&task, kind) {
@@ -389,6 +397,10 @@ impl Core {
                 require(
                     !std::fs::symlink_metadata(&path)?.file_type().is_symlink(),
                     "task worktree path is a symlink; preserved",
+                )?;
+                require(
+                    !is_foreign_checkout(&self.store, &task, &path)?,
+                    "task worktree belongs to another repository; preserved",
                 )?;
                 // Recheck eligibility under the graph lock while the path lease
                 // prevents a new writer or pin from reaching this checkout.
@@ -470,42 +482,50 @@ impl Core {
 #[derive(Clone, Copy)]
 enum CheckoutKind {
     StableWriter,
+    LegacyWriter { generation: i64 },
     ReadOnlyView { generation: i64, round: Option<u32> },
 }
 
-/// Only exact runtime names qualify.
-fn checkout_kind(name: &str, id: &str) -> Option<CheckoutKind> {
-    let suffix = name.strip_prefix(id)?;
-    if suffix.is_empty() {
-        return Some(CheckoutKind::StableWriter);
+fn checkout_kind(identity: &CheckoutIdentity, task: &Task) -> Option<CheckoutKind> {
+    match identity {
+        CheckoutIdentity::Task {
+            plan,
+            task: owner_task,
+        } if plan == &task.plan_id && owner_task == &task.id => Some(CheckoutKind::StableWriter),
+        CheckoutIdentity::Writer {
+            task: owner_task,
+            generation,
+        } if owner_task == &task.id => Some(CheckoutKind::LegacyWriter {
+            generation: *generation,
+        }),
+        CheckoutIdentity::View {
+            task: owner_task,
+            kind,
+            generation,
+            round,
+        } if owner_task == &task.id => match kind.as_str() {
+            "review" => Some(CheckoutKind::ReadOnlyView {
+                generation: *generation,
+                round: Some(*round),
+            }),
+            "observation" => Some(CheckoutKind::ReadOnlyView {
+                generation: *generation,
+                round: None,
+            }),
+            _ => None,
+        },
+        _ => None,
     }
-    let suffix = suffix.strip_prefix('-')?;
-    if let Some(generation) = suffix.strip_prefix("observation-g") {
-        return Some(CheckoutKind::ReadOnlyView {
-            generation: generation.parse().ok()?,
-            round: None,
-        });
-    }
-    if let Some(review) = suffix.strip_prefix("review-g") {
-        let (generation, round) = review.split_once('-')?;
-        return Some(CheckoutKind::ReadOnlyView {
-            generation: generation.parse().ok()?,
-            round: Some(round.parse().ok()?),
-        });
-    }
-    None
 }
 
-fn checkout_kind_for_task(state: &Path, name: &str, task: &Task) -> Option<CheckoutKind> {
-    if crate::lean::core::worktree::paths::worktree_path(state, task)
-        .ok()?
-        .file_name()?
-        .to_str()
-        == Some(name)
-    {
-        return Some(CheckoutKind::StableWriter);
-    }
-    checkout_kind(name, &task.id)
+fn checkout_kind_for_task(store: &Store, name: &str, task: &Task) -> Result<Option<CheckoutKind>> {
+    let Some(owner) = store.runtime_name_owner(Namespace::Checkout, name)? else {
+        return Ok(None);
+    };
+    let Some(identity) = CheckoutIdentity::decode(&owner.identity) else {
+        return Ok(None);
+    };
+    Ok(checkout_kind(&identity, task))
 }
 
 fn eligible(task: &Task, checkout: CheckoutKind) -> bool {
@@ -515,6 +535,10 @@ fn eligible(task: &Task, checkout: CheckoutKind) -> bool {
     );
     match checkout {
         CheckoutKind::StableWriter => settled,
+        CheckoutKind::LegacyWriter { generation } => {
+            generation < task.input_generation
+                || matches!(task.status.as_str(), status::STALE | "superseded")
+        }
         CheckoutKind::ReadOnlyView { generation, round } => {
             generation < task.input_generation
                 || generation == task.input_generation

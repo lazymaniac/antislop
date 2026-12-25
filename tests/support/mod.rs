@@ -211,11 +211,10 @@ pub fn select_fixture_team(
 /// Canonical branch identity from the task's retained checkout contract.
 #[allow(dead_code)]
 pub fn task_branch(task: &antislop::lean::store::Task) -> String {
-    match task.spec["checkout_name"].as_str() {
-        Some(name) => format!(
-            "antislop/{name}-{}",
-            antislop::hash(format!("{}:{}", task.plan_id, task.id))
-        ),
-        None => format!("antislop/{}", task.id),
-    }
+    assert!(
+        !task.checkout.is_empty(),
+        "task {} has no registered checkout name",
+        task.id
+    );
+    format!("antislop/{}", task.checkout)
 }

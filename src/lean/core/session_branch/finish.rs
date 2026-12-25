@@ -383,6 +383,8 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::core::worktree::paths::{branch, worktree_path};
+    use crate::lean::store::runtime_names::{CheckoutIdentity, Namespace, allocate};
 
     #[test]
     fn completion_preserves_the_final_branch_and_releases_only_its_owned_resources() {
@@ -432,11 +434,19 @@ mod tests {
             .bind_plan_scope(&conversation.id, &task.plan_id, &scope.id)
             .unwrap();
         std::fs::write(result.worktree.join("result.txt"), "complete result").unwrap();
-        let task_path = core.state.join("worktrees").join(&retired.id);
-        let task_branch = format!("antislop/{}", retired.id);
+        let task_path = worktree_path(&core.state, &retired).unwrap();
+        let task_branch = branch(&retired).unwrap();
         git::add_worktree(&project, &task_path, &task_branch, &original).unwrap();
         std::fs::write(task_path.join("unfinished.txt"), "retained checkpoint").unwrap();
-        let orphan = format!("antislop/{}-observation-g0", retired.id);
+        let orphan_name = {
+            let mut db = core.store.db();
+            let tx = db.transaction().unwrap();
+            let identity = CheckoutIdentity::view(&retired.id, "observation", 0, 0);
+            let name = allocate(&tx, Namespace::Checkout, &identity, Some("observation")).unwrap();
+            tx.commit().unwrap();
+            name
+        };
+        let orphan = format!("antislop/{orphan_name}");
         git::ok(&project, &["branch", &orphan, &original]).unwrap();
         let scratch = crate::lean::core::plan::helpers::writer_base_scratch(
             &core.state,

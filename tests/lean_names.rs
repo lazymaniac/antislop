@@ -1,0 +1,335 @@
+mod common;
+mod support;
+
+use antislop::config::Config;
+use antislop::lean::store::Task;
+use antislop::lean::tasks::Team;
+use antislop::lean::{Core, Startup, names, paths};
+use std::collections::BTreeSet;
+use std::env;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn init_project(path: &Path) -> PathBuf {
+    fs::create_dir_all(path).unwrap();
+    git(path, &["init", "-q", "-b", "main"]);
+    git(path, &["config", "user.name", "Test"]);
+    git(path, &["config", "user.email", "test@example.com"]);
+    fs::write(path.join("README.md"), "initial\n").unwrap();
+    git(path, &["add", "."]);
+    git(path, &["commit", "-q", "-m", "init"]);
+    path.canonicalize().unwrap()
+}
+
+fn fake_clis(dir: &Path) -> (PathBuf, PathBuf) {
+    let codex = dir.join("codex");
+    fs::write(
+        &codex,
+        r#"#!/usr/bin/env python3
+import json, sys
+prompt = sys.argv[-1]
+plan = {
+    "tasks": [
+        {
+            "id": "t1",
+            "title": "Shared compact label",
+            "acceptance_criteria": [{"id": "C1", "text": "one.txt written"}],
+            "goal": "Create one.txt",
+            "change_kind": "code",
+            "kind": "implementation",
+            "reviewer": {"summary": "verify one.txt"},
+        },
+        {
+            "id": "t2",
+            "title": "Shared compact label",
+            "acceptance_criteria": [{"id": "C1", "text": "two.txt written"}],
+            "goal": "Create two.txt",
+            "change_kind": "code",
+            "kind": "implementation",
+            "reviewer": {"summary": "verify two.txt"},
+        },
+    ]
+}
+answer = "Plan.\n```plan\n" + json.dumps(plan) + "\n```" if "You are the planner" in prompt else "done"
+print(json.dumps({"type": "thread.started", "thread_id": "orch"}))
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
+print(json.dumps({"type": "turn.completed", "usage": {}}))
+"#,
+    )
+    .unwrap();
+
+    let agy = dir.join("agy");
+    fs::write(
+        &agy,
+        r#"#!/usr/bin/env python3
+import json, re, sys
+prompt = sys.argv[-1]
+def cover(answer):
+    ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
+    if "Provide `status`" not in prompt or not ids or "```verdict" not in answer:
+        return answer
+    head, body = answer.rsplit("```verdict", 1)
+    data = json.loads(body.split("```")[0])
+    data["coverage"] = {i: {"status": "ok", "note": "checked"} for i in ids}
+    return head + "```verdict\n" + json.dumps(data) + "\n```"
+
+REVIEW = ("independent plan reviewer", "Updated plan:", "Updated candidate revision:", "independent delivery auditor", "next plan:")
+if any(marker in prompt for marker in REVIEW):
+    session = "reviewer"
+    answer = '```verdict\n{"approved": true, "findings": []}\n```'
+elif "independent Task Reviewer" in prompt:
+    session = "task-reviewer"
+    answer = '```verdict\n{"approved": false, "findings": [{"severity": "low", "issue": "hold open"}]}\n```'
+else:
+    session = "worker"
+    filename = "one.txt" if "Task id: t1" in prompt else "two.txt"
+    with open(filename, "w") as f:
+        f.write("draft\n")
+    _fixture_tool(
+        "report_blocker",
+        report="Hold checkout for inspection",
+        resume_condition="User resumes",
+        unblocked_work_remaining=False,
+    )
+    answer = "blocked for inspection"
+
+answer = cover(answer)
+print(json.dumps({"event": "init", "conversation_id": session}))
+print(json.dumps({"event": "result", "result": {"conversation_id": session, "status": "SUCCESS", "response": answer, "usage": {}}}))
+"#,
+    )
+    .unwrap();
+
+    for script in [&codex, &agy] {
+        support::install_task_protocol(script);
+        support::install_task_options_protocol(script);
+        fs::set_permissions(script, PermissionsExt::from_mode(0o755)).unwrap();
+        common::interactive(script);
+    }
+    (codex, agy)
+}
+
+fn test_config(codex: &Path, agy: &Path) -> Config {
+    let text = common::fixture_config_toml(codex, Some(agy))
+        .replace("local_commits = true", "local_commits = false");
+    Config::from_toml(&text).unwrap()
+}
+
+fn assert_compact(name: &str, label: &str) {
+    assert!(
+        name.len() <= names::MAX,
+        "{label} {name:?} exceeds {} bytes ({})",
+        names::MAX,
+        name.len()
+    );
+    assert!(
+        names::is_compact(name),
+        "{label} {name:?} is not compact (contains a full UUID or 64-hex digest)"
+    );
+}
+
+#[test]
+fn reopening_keeps_every_compact_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_root = dir.path().join("state-root");
+    fs::create_dir_all(&state_root).unwrap();
+    let state_root = state_root.canonicalize().unwrap();
+    let long_basename =
+        "very-long-project-directory-basename-that-exceeds-sixty-four-bytes-1234567890";
+    assert!(long_basename.len() > names::MAX);
+    let project = init_project(&dir.path().join(long_basename));
+    let (codex, agy) = fake_clis(dir.path());
+    let config = test_config(&codex, &agy);
+
+    // SAFETY: this integration test binary contains only this test.
+    unsafe {
+        env::set_var("ANTISLOP_STATE_ROOT", &state_root);
+    }
+
+    let state = paths::open_project_state(&project).unwrap().path;
+    let project_dir_name = state
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap()
+        .to_owned();
+    assert_compact(&project_dir_name, "project state directory");
+
+    let core = Core::open(&state, config.clone()).unwrap();
+    let conversation = support::fixture_conversation(&core, &project).unwrap().id;
+    support::select_fixture_team(&state, &conversation, Team::NoQualityGates);
+    core.send(&conversation, "Build two tasks sharing a checkout label")
+        .unwrap();
+
+    let is_writer =
+        |t: &Task| t.spec["change_kind"] == "code" && t.spec["integration_batch"] != true;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let tasks = core.store.latest_plan(&conversation).unwrap();
+        if let Some(first) = tasks.first()
+            && first.status == "proposed"
+            && tasks.iter().filter(|t| is_writer(t)).count() == 2
+            && core
+                .store
+                .plan_review_approved(&conversation, &first.plan_id)
+                .unwrap()
+        {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let events = core.store.events_since(&conversation, 0, 1000).unwrap();
+            let tail: Vec<_> = events
+                .iter()
+                .rev()
+                .take(15)
+                .map(|e| format!("{} {}", e.kind, e.payload))
+                .collect();
+            panic!("timed out waiting for reviewed proposed plan; events: {tail:#?}");
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    let plan_id = core.store.latest_plan(&conversation).unwrap()[0]
+        .plan_id
+        .clone();
+    core.resume_plan(&conversation, &plan_id).unwrap();
+
+    // Wait until both writer tasks have created their worktrees and branches and paused in coordinating.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let tasks = core.store.plan(&plan_id).unwrap();
+        let writers: Vec<_> = tasks.iter().filter(|t| is_writer(t)).collect();
+        if writers.len() == 2 && writers.iter().all(|t| t.status == "coordinating") {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let events = core.store.events_since(&conversation, 0, 1000).unwrap();
+            let tail: Vec<_> = events
+                .iter()
+                .rev()
+                .take(25)
+                .map(|e| format!("{} {}", e.kind, e.payload))
+                .collect();
+            let statuses: Vec<_> = tasks
+                .iter()
+                .map(|t| format!("{} {} {:?}", t.spec["id"], t.status, t.checkout))
+                .collect();
+            panic!(
+                "timed out waiting for both writer tasks coordinating; tasks: {statuses:#?}; events: {tail:#?}"
+            );
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    let before_tasks: Vec<_> = core
+        .store
+        .plan(&plan_id)
+        .unwrap()
+        .into_iter()
+        .filter(|t| is_writer(t))
+        .collect();
+    assert_eq!(before_tasks.len(), 2);
+
+    let mut worktree_names = Vec::new();
+    let mut branch_suffixes = Vec::new();
+    let all_branches: BTreeSet<String> = git(&project, &["branch", "--format=%(refname:short)"])
+        .lines()
+        .map(str::to_owned)
+        .collect();
+
+    for task in &before_tasks {
+        assert!(
+            Uuid::parse_str(&task.id).is_ok(),
+            "task id should be a UUID: {}",
+            task.id
+        );
+        assert_eq!(task.spec["checkout_name"], "shared-compact-label");
+        assert_compact(&task.checkout, "task checkout");
+
+        let worktree = state.join("worktrees").join(&task.checkout);
+        assert!(
+            worktree.is_dir(),
+            "worktree directory should exist at {}",
+            worktree.display()
+        );
+        let dir_name = worktree.file_name().unwrap().to_str().unwrap().to_owned();
+        assert_compact(&dir_name, "worktree directory");
+        worktree_names.push(dir_name);
+
+        let branch = support::task_branch(task);
+        assert!(
+            all_branches.contains(&branch),
+            "expected branch {branch} in {all_branches:?}"
+        );
+        let suffix = branch.strip_prefix("antislop/").unwrap().to_owned();
+        assert_compact(&suffix, "task branch");
+        branch_suffixes.push(suffix);
+    }
+
+    assert_eq!(
+        worktree_names.iter().collect::<BTreeSet<_>>().len(),
+        2,
+        "worktree directories must be distinct: {worktree_names:?}"
+    );
+    assert_eq!(
+        branch_suffixes.iter().collect::<BTreeSet<_>>().len(),
+        2,
+        "task branches must be distinct: {branch_suffixes:?}"
+    );
+
+    let before_checkouts: Vec<(String, String)> = before_tasks
+        .iter()
+        .map(|t| (t.id.clone(), t.checkout.clone()))
+        .collect();
+
+    drop(core);
+
+    // Reopen the project state and daemon core.
+    let reopened_state = paths::open_project_state(&project).unwrap().path;
+    assert_eq!(reopened_state, state);
+
+    let reopened = Core::open_with(&reopened_state, config, Startup::Hold).unwrap();
+    let after_tasks: Vec<_> = reopened
+        .store
+        .plan(&plan_id)
+        .unwrap()
+        .into_iter()
+        .filter(|t| is_writer(t))
+        .collect();
+    let after_checkouts: Vec<(String, String)> = after_tasks
+        .iter()
+        .map(|t| (t.id.clone(), t.checkout.clone()))
+        .collect();
+    assert_eq!(after_checkouts, before_checkouts);
+
+    let after_branches: BTreeSet<String> = git(&project, &["branch", "--format=%(refname:short)"])
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    for task in &after_tasks {
+        assert!(
+            reopened_state
+                .join("worktrees")
+                .join(&task.checkout)
+                .is_dir()
+        );
+        assert!(after_branches.contains(&support::task_branch(task)));
+    }
+}
