@@ -1,6 +1,6 @@
 use super::*;
 use crate::lean::{AUDITOR, ORCHESTRATION_ROLES, PLAN_REVIEWER, task_role};
-use rusqlite::{Connection, ToSql};
+use rusqlite::{Connection, ToSql, Transaction};
 
 type WorkflowAssignmentRow = (
     String,
@@ -798,12 +798,20 @@ impl Store {
         Ok(())
     }
 
-    pub(in crate::lean::store) fn cancellation_exists_tx(
-        tx: &rusqlite::Transaction<'_>,
+    pub(in crate::lean) fn workflow_cancellation_exists(
+        &self,
         owner_kind: &str,
         owner_id: &str,
     ) -> Result<bool> {
-        Ok(tx.query_row(
+        Self::cancellation_exists_tx(&self.db(), owner_kind, owner_id)
+    }
+
+    pub(in crate::lean::store) fn cancellation_exists_tx(
+        db: &Connection,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<bool> {
+        Ok(db.query_row(
             "SELECT EXISTS(SELECT 1 FROM workflow_cancellations WHERE owner_kind=?1 AND owner_id=?2)",
             params![owner_kind, owner_id],
             |row| row.get(0),
@@ -1001,6 +1009,78 @@ impl Store {
                                      WHERE owner_kind=?2 AND owner_id=?3))",
             &[&owner_kind, &owner_id],
         )? > 0)
+    }
+
+    pub(in crate::lean) fn claim_unstarted_final_audit(
+        &self,
+        conversation: &str,
+        plan: &str,
+    ) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute(
+            "DELETE FROM interruption_claims WHERE claim_key=?1 AND disposition='settled'",
+            [interruption_key("audit", plan, None)],
+        )?;
+        insert_interruption_claim(
+            &tx,
+            ClaimInput {
+                owner_kind: "audit",
+                owner_id: plan,
+                origin_turn_id: None,
+                conversation,
+                plan_id: Some(plan),
+                task_id: None,
+                round: None,
+                generation: None,
+                role: Some(AUDITOR),
+                upto_message: None,
+                run_context_id: None,
+                checkpoint_ref: None,
+                payload: None,
+                request_key: None,
+                binding: None,
+                process: None,
+            },
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(in crate::lean::store) fn settle_unstarted_audit_claim_tx(
+        tx: &Transaction<'_>,
+        plan: &str,
+    ) -> Result<()> {
+        settle_claims(
+            tx,
+            "claim_key=?2 AND disposition='pending'",
+            &[&interruption_key("audit", plan, None)],
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn supersede_audit_cancellation(&self, plan: &str) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        Self::clear_workflow_cancellation_tx(&tx, "audit", plan)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn settle_final_audit_interruptions(
+        &self,
+        conversation: &str,
+        plan: &str,
+        origin: Option<&str>,
+    ) -> Result<()> {
+        settle_claims(
+            &self.db(),
+            "conversation_id=?2 AND disposition<>'settled' AND (
+               (owner_kind='audit' AND owner_id=?3)
+               OR (?4 IS NOT NULL AND origin_turn_id=?4))",
+            &[&conversation, &plan, &origin],
+        )?;
+        Ok(())
     }
 
     pub(in crate::lean) fn settle_task_interruptions(&self, task: &str) -> Result<()> {

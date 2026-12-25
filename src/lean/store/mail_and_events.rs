@@ -240,12 +240,21 @@ impl Store {
     }
 
     pub(in crate::lean) fn latest_audit_event(&self, conversation: &str) -> Result<Option<Event>> {
+        self.newest_audit_event(conversation, None)
+    }
+
+    pub(super) fn newest_audit_event(
+        &self,
+        conversation: &str,
+        plan: Option<&str>,
+    ) -> Result<Option<Event>> {
         let db = self.db();
         let row = db
             .query_row(
                 "SELECT seq,turn_id,plan_id,kind,payload,created_ms FROM events
-                 WHERE conversation_id=?1 AND kind='audit' ORDER BY seq DESC LIMIT 1",
-                [conversation],
+                 WHERE conversation_id=?1 AND (?2 IS NULL OR plan_id=?2) AND kind='audit'
+                 ORDER BY seq DESC LIMIT 1",
+                params![conversation, plan],
                 |row| {
                     Ok((
                         row.get::<_, i64>(0)?,

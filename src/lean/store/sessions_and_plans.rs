@@ -4,6 +4,7 @@ use super::*;
 pub(in crate::lean::store) mod carry;
 #[path = "sessions_and_plans/recovery.rs"]
 mod recovery;
+pub use recovery::InterruptionClaim;
 pub(super) use recovery::turn_interrupted;
 #[path = "sessions_and_plans/retained.rs"]
 mod retained;

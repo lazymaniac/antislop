@@ -1,5 +1,6 @@
 //! Durable, scoped question/answer exchange and submitted turn results.
 use super::*;
+use crate::lean::turn_result::TurnResult;
 
 impl Store {
     pub(in crate::lean) fn ask_agent_question(
@@ -192,6 +193,21 @@ impl Store {
         previous
             .map(|(id, round, verdict)| Ok((id, round, serde_json::from_str(&verdict)?)))
             .transpose()
+    }
+
+    pub(in crate::lean) fn turn_result(&self, turn: &str) -> Result<Option<TurnResult>> {
+        let encoded: Option<String> = self
+            .db()
+            .query_row(
+                "SELECT result FROM agent_results WHERE turn_id=?1",
+                [turn],
+                |row| row.get(0),
+            )
+            .optional()?;
+        encoded
+            .map(|encoded| serde_json::from_str(&encoded))
+            .transpose()
+            .map_err(Into::into)
     }
 
     /// The result the latest turn of `role` recorded through its tool.

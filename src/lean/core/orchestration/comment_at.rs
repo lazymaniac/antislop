@@ -258,7 +258,14 @@ impl Core {
     }
 
     pub fn cancel(&self, conversation: &str) {
-        if let Err(error) = self.store.record_explicit_cancellation(conversation) {
+        let recorded = {
+            let _plans = self.activity.plans.lock().expect("plans mutex");
+            let retired = self.retire_unfinished_audit(conversation);
+            self.store
+                .record_explicit_cancellation(conversation)
+                .and(retired)
+        };
+        if let Err(error) = recorded {
             self.notice(
                 conversation,
                 &format!("could not persist cancellation: {error}"),

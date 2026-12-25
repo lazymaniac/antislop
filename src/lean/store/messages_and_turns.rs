@@ -185,6 +185,9 @@ impl Store {
                 &assignment.owner_kind,
                 &assignment.owner_id,
             )?;
+            if assignment.owner_kind == "audit" {
+                Self::settle_unstarted_audit_claim_tx(&tx, &assignment.owner_id)?;
+            }
             tx.execute(
                 "INSERT INTO turn_assignments(turn_id,owner_kind,owner_id,payload,request_key,binding,event_floor) VALUES(?1,?2,?3,?4,?5,?6,(SELECT coalesce(max(seq),0) FROM events))",
                 params![turn.id, assignment.owner_kind, assignment.owner_id, assignment.payload, assignment.request_key, assignment.binding],

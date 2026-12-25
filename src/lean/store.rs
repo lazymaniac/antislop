@@ -339,6 +339,7 @@ mod plan_history;
 mod plan_tasks;
 #[path = "store/sessions_and_plans.rs"]
 mod sessions_and_plans;
+pub use sessions_and_plans::InterruptionClaim;
 use sessions_and_plans::turn_interrupted;
 #[path = "store/setup_and_conversations.rs"]
 mod setup_and_conversations;

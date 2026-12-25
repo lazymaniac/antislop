@@ -33,7 +33,13 @@ impl Core {
         plan_id: &str,
         cancel: &AtomicBool,
     ) -> Result<bool> {
+        if !cancel.load(Ordering::SeqCst) {
+            self.store.supersede_audit_cancellation(plan_id)?;
+        }
         self.run_plan(conversation, plan_id, cancel);
+        if !cancel.load(Ordering::SeqCst) || self.fenced() {
+            self.claim_due_final_audit(conversation, plan_id)?;
+        }
         if crate::lean::daemon::activation::draining(self) {
             self.clear_running_plan(conversation);
             return Ok(true);
@@ -41,6 +47,7 @@ impl Core {
         self.wait_for_revision_jobs(conversation, cancel);
         let graph = self.locks.graph();
         if cancel.load(Ordering::SeqCst) {
+            self.discard_cancelled_audit(conversation, plan_id)?;
             self.clear_running_plan(conversation);
             return Ok(true);
         }
@@ -53,6 +60,37 @@ impl Core {
         }
         drop(graph);
         self.finish_plan_run(conversation, plan_id, cancel)
+    }
+
+    fn claim_due_final_audit(&self, conversation: &str, plan: &str) -> Result<()> {
+        if self.store.accepted_plan(conversation)?.as_deref() != Some(plan)
+            || !self.final_audit_due(plan)?
+            || self.store.team(conversation)? == tasks::Team::NoQualityGates
+            || self.unfinished_final_audit_plan(conversation)?.is_some()
+            || self.final_audit_current(conversation, plan)?
+        {
+            return Ok(());
+        }
+        self.store.claim_unstarted_final_audit(conversation, plan)
+    }
+
+    pub(in crate::lean) fn final_audit_due(&self, plan: &str) -> Result<bool> {
+        if self.store.pending_scope_revision(plan)?.is_some()
+            || self.store.workflow_cancellation_exists("audit", plan)?
+        {
+            return Ok(false);
+        }
+        let tasks = self.store.plan(plan)?;
+        Ok(!tasks.is_empty() && !has_blocked_tasks(&tasks))
+    }
+
+    fn discard_cancelled_audit(&self, conversation: &str, plan: &str) -> Result<()> {
+        if self.fenced() {
+            return Ok(());
+        }
+        self.retire_unfinished_audit(conversation)?;
+        self.store
+            .settle_final_audit_interruptions(conversation, plan, None)
     }
 
     fn wait_for_revision_jobs(&self, conversation: &str, cancel: &AtomicBool) {
@@ -75,6 +113,15 @@ impl Core {
                 && task.spec["deferred"] != true
                 && dependencies_approved(task, &tasks)
         }))
+    }
+
+    pub(in crate::lean) fn has_continuable_work(
+        &self,
+        conversation: &str,
+        plan: &str,
+    ) -> Result<bool> {
+        Ok(self.has_runnable_dependents(plan)?
+            || self.unfinished_final_audit_plan(conversation)?.as_deref() == Some(plan))
     }
 
     fn clear_running_plan(&self, conversation: &str) {
@@ -121,6 +168,10 @@ impl Core {
         }
         let snapshot = self.audited_plan_snapshot(plan_id)?;
         let report = self.finished_plan_report(conversation, plan_id, cancel);
+        if self.fenced() {
+            self.clear_running_plan(conversation);
+            return Ok(true);
+        }
         let _graph = self.locks.graph();
         if self.audited_plan_changed(conversation, plan_id, cancel, &snapshot)? {
             return Ok(false);
@@ -165,6 +216,12 @@ impl Core {
         // Cancellation and the plan-to-orchestrator handoff use this same
         // lock order, so a cancelled plan cannot wake a new uncancelled turn.
         if cancel.load(Ordering::SeqCst) {
+            if let Err(error) = self.discard_cancelled_audit(conversation, plan) {
+                self.notice(
+                    conversation,
+                    &format!("could not persist cancellation: {error}"),
+                );
+            }
             plans.remove(conversation);
             return;
         }
@@ -330,6 +387,209 @@ fn dependencies_approved(task: &Task, tasks: &[Task]) -> bool {
 #[cfg(test)]
 mod deferred_tests {
     use super::*;
+    use rusqlite::params;
+    use std::time::{Duration, Instant};
+
+    fn approved_plan(dir: &Path) -> (Arc<Core>, String, String) {
+        let core = Core::open(
+            &dir.join("state"),
+            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap(),
+        )
+        .unwrap();
+        let conversation = core
+            .store
+            .create_conversation(dir.to_str().unwrap())
+            .unwrap()
+            .id;
+        let task = core
+            .store
+            .add_plan(
+                &conversation,
+                &[json!({"id":"done","title":"Done","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Do work","change_kind": "none", "kind":"analysis"})],
+            )
+            .unwrap()
+            .remove(0);
+        core.store
+            .db()
+            .execute(
+                "INSERT INTO plan_activations(plan_id,conversation_id) VALUES(?1,?2)",
+                params![task.plan_id, conversation],
+            )
+            .unwrap();
+        core.store
+            .db()
+            .execute("UPDATE tasks SET status='approved' WHERE id=?1", [&task.id])
+            .unwrap();
+        (core, conversation, task.plan_id)
+    }
+
+    fn start_audit_turn(core: &Core, conversation: &str, plan: &str) {
+        core.store
+            .start_turn_inner(
+                conversation,
+                AUDITOR,
+                "codex",
+                0,
+                Some(plan),
+                Some(store::WorkflowAssignment {
+                    owner_kind: "audit".into(),
+                    owner_id: plan.to_owned(),
+                    payload: None,
+                    request_key: None,
+                    binding: Some("binding-before-change".into()),
+                }),
+                None,
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_forced_stop_before_the_auditor_starts_retains_the_final_audit() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let (core, conversation, plan) = approved_plan(dir.path());
+        let held = || {
+            core.unfinished_final_audit_plan(&conversation)
+                .unwrap()
+                .is_some()
+        };
+        let run = || {
+            core.plan_runner(&conversation, &plan, &AtomicBool::new(false), false);
+        };
+        assert!(!held());
+
+        std::fs::write(state.join("stopped"), []).unwrap();
+        run();
+        assert!(held());
+
+        core.store
+            .settle_final_audit_interruptions(&conversation, &plan, None)
+            .unwrap();
+        assert!(!held());
+        run();
+        assert!(held());
+
+        core.cancel(&conversation);
+        assert!(!held());
+        let cancelled = core
+            .store
+            .latest_audit_event(&conversation)
+            .unwrap()
+            .unwrap();
+        assert!(cancelled.payload["error"].is_string());
+        assert_eq!(cancelled.payload["cancelled"], true);
+
+        start_audit_turn(&core, &conversation, &plan);
+        core.cancel(&conversation);
+        core.store.interrupt_running_turns().unwrap();
+        assert!(!held());
+        run();
+        assert!(held(), "a later run of the plan owes a new audit");
+    }
+
+    #[test]
+    fn cancelling_a_held_audit_returns_after_the_project_becomes_a_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, conversation, plan) = approved_plan(dir.path());
+        start_audit_turn(&core, &conversation, &plan);
+        core.store.interrupt_running_turns().unwrap();
+        git::ok(dir.path(), &["init", "--quiet", "--initial-branch=main"]).unwrap();
+        git::ok(
+            dir.path(),
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@localhost",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "--message=initial",
+            ],
+        )
+        .unwrap();
+
+        let (done, returned) = std::sync::mpsc::channel();
+        let (cancelling, cancelled_conversation) = (core.clone(), conversation.clone());
+        std::thread::spawn(move || {
+            cancelling.cancel(&cancelled_conversation);
+            done.send(()).unwrap();
+        });
+        returned
+            .recv_timeout(Duration::from_secs(30))
+            .expect("cancel did not return");
+
+        assert_eq!(
+            core.unfinished_final_audit_plan(&conversation).unwrap(),
+            None
+        );
+        let cancelled = core
+            .store
+            .latest_audit_event(&conversation)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cancelled.payload["cancelled"], true);
+        assert_eq!(cancelled.payload["binding"], "binding-before-change");
+        assert_eq!(
+            core.persisted_session_branch(&conversation).unwrap(),
+            None,
+            "cancel must not create a session branch"
+        );
+    }
+
+    #[test]
+    fn a_changed_binding_keeps_the_final_audit_until_the_replacement_turn_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let (core, conversation, plan) = approved_plan(dir.path());
+        let held = || core.unfinished_final_audit_plan(&conversation).unwrap();
+        start_audit_turn(&core, &conversation, &plan);
+        core.store.interrupt_running_turns().unwrap();
+        assert_eq!(held(), Some(plan.clone()));
+
+        core.plan_runner(&conversation, &plan, &AtomicBool::new(false), false);
+        assert_eq!(held(), Some(plan.clone()), "failed before the turn started");
+
+        let scope = core.store.create_scope(&conversation, "Audit it").unwrap();
+        core.store
+            .bind_plan_scope(&conversation, &plan, &scope.id)
+            .unwrap();
+        core.store.set_paused(&conversation, true).unwrap();
+        let notices = || {
+            core.store
+                .events_since(&conversation, 0, 100)
+                .unwrap()
+                .iter()
+                .filter(|event| {
+                    event.kind == "notice"
+                        && event.payload["text"].as_str().is_some_and(|text| {
+                            text.contains("changed since the previous final audit started")
+                        })
+                })
+                .count()
+        };
+        let before = notices();
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            threads.spawn(|| core.plan_runner(&conversation, &plan, &cancel, false));
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while notices() == before && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::fs::write(state.join("stopped"), []).unwrap();
+            cancel.store(true, Ordering::SeqCst);
+        });
+        assert!(
+            notices() > before,
+            "the replacement auditor was not reached"
+        );
+        assert_eq!(
+            held(),
+            Some(plan.clone()),
+            "stopped before the turn started"
+        );
+    }
+
     #[test]
     fn a_plan_read_error_is_reported_and_releases_the_running_plan() {
         let dir = tempfile::tempdir().unwrap();
