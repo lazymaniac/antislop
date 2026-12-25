@@ -835,15 +835,21 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
         return;
     }
     if !editing(app) {
+        let failure = head
+            .and_then(|head| head.failure.as_deref())
+            .or(app.notice.as_deref());
+        let prompt_only = failure.is_none();
         super::chrome::direction(
             frame,
             input_area,
             matches!(app.navigation.target, WorkbenchTarget::Session)
                 || app.navigation.screen == Screen::Graph,
-            head.and_then(|head| head.failure.as_deref())
-                .or(app.notice.as_deref()),
+            failure,
             theme,
         );
+        if prompt_only {
+            super::chrome::keep_attention_mark(frame, app, input_area, theme);
+        }
         app.chrome_keys
             .push((input_area, KeyCode::Char('k'), KeyModifiers::CONTROL));
         return;

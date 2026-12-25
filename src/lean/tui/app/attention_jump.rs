@@ -171,12 +171,12 @@ impl App {
         }
 
         let current = self.attention.get(&pending.record.key);
-        let stale_daemon = self
+        let stale = self
             .attention
-            .stale(&pending.record.key.conversation.daemon)
+            .stale(&pending.record.key.conversation)
             .is_some();
         match &current {
-            None if !stale_daemon => {
+            None if !stale => {
                 self.cancel_attention_landing(GONE.into());
                 return;
             }

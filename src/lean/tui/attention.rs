@@ -1,9 +1,13 @@
 //! The attention queue of every connected daemon. Linked worktrees share one
 //! daemon, keyed by its canonical state directory, with one cache and one
-//! polling connection. Snapshots replace a daemon's entries as a whole; a
-//! failed one keeps them and marks them stale.
+//! polling connection. A snapshot replaces the entries of every conversation
+//! it covers. A failed poll, or a conversation the daemon could not read,
+//! keeps the earlier entries and marks them stale; the queue then says what it
+//! does not know rather than that nothing needs the user.
 
-use crate::lean::{AttentionItem, AttentionKind, AttentionSnapshot, tasks::status};
+use crate::lean::{
+    AttentionFailure, AttentionItem, AttentionKind, AttentionSnapshot, tasks::status,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -66,8 +70,26 @@ pub struct AttentionRecord {
     /// connected or even reachable. Opening it reports why it cannot be.
     pub owner: PathBuf,
     pub item: AttentionItem,
-    /// The daemon's latest refresh failed; this is from an earlier one.
+    /// The latest refresh did not read it; this is from an earlier one.
     pub stale: bool,
+}
+
+/// Names one gap in the queue: a whole daemon, or one of its conversations.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProblemKey {
+    pub daemon: PathBuf,
+    pub conversation: Option<String>,
+}
+
+/// Sessions the queue knows nothing current about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttentionProblem {
+    pub key: ProblemKey,
+    pub project: PathBuf,
+    /// The label, or else the id, of the one conversation that was not read.
+    pub session: Option<String>,
+    /// The raw error; absent while the first reply is awaited.
+    pub error: Option<String>,
 }
 
 /// An answer or a restart seen in a conversation's events, ahead of the poll.
@@ -189,6 +211,15 @@ impl DaemonScope {
         })
     }
 
+    /// The polling connection's project, which names the daemon to the user.
+    fn project(&self) -> PathBuf {
+        self.representative
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .0
+            .clone()
+    }
+
     fn generation(&self) -> u64 {
         self.representative
             .lock()
@@ -197,15 +228,48 @@ impl DaemonScope {
     }
 }
 
+/// A conversation the last snapshot could not read.
+struct Unread {
+    failure: AttentionFailure,
+    /// The watermark of the last snapshot that did read it.
+    read_up_to: u64,
+}
+
 struct Daemon {
     scope: Arc<DaemonScope>,
     serial: u64,
     watermark: u64,
+    /// Why the latest poll failed.
     error: Option<String>,
+    /// Whether a snapshot has ever arrived.
+    answered: bool,
+    unread: Vec<Unread>,
     /// In the daemon's arrival order.
     items: Vec<AttentionItem>,
     resolved: Vec<Evidence>,
     deleted: BTreeSet<String>,
+}
+
+impl Daemon {
+    fn unread(&self, conversation: &str) -> Option<&Unread> {
+        self.unread
+            .iter()
+            .find(|unread| unread.failure.conversation == conversation)
+    }
+
+    /// The watermark up to which the entries of `conversation` are current.
+    fn read_up_to(&self, conversation: &str) -> u64 {
+        self.unread(conversation)
+            .map_or(self.watermark, |unread| unread.read_up_to)
+    }
+
+    /// Why the entries of `conversation` are stale, if they are.
+    fn stale(&self, conversation: &str) -> Option<&str> {
+        self.error.as_deref().or_else(|| {
+            self.unread(conversation)
+                .map(|unread| unread.failure.error.as_str())
+        })
+    }
 }
 
 #[derive(Default)]
@@ -234,6 +298,8 @@ impl AttentionQueue {
                 serial: 0,
                 watermark: 0,
                 error: None,
+                answered: false,
+                unread: Vec::new(),
                 items: Vec::new(),
                 resolved: Vec::new(),
                 deleted: BTreeSet::new(),
@@ -263,7 +329,7 @@ impl AttentionQueue {
                 .map_err(|error| format!("invalid attention snapshot: {error}"))
         });
         let snapshot = match snapshot {
-            Ok(snapshot) if snapshot.complete => snapshot,
+            Ok(snapshot) if snapshot.complete || !snapshot.failures.is_empty() => snapshot,
             Ok(_) => {
                 daemon.error = Some("incomplete attention snapshot".into());
                 return;
@@ -276,13 +342,31 @@ impl AttentionQueue {
         if snapshot.watermark < daemon.watermark {
             return;
         }
+        daemon.unread = snapshot
+            .failures
+            .into_iter()
+            .filter(|failure| !daemon.deleted.contains(&failure.conversation))
+            .map(|failure| Unread {
+                read_up_to: daemon.read_up_to(&failure.conversation),
+                failure,
+            })
+            .collect();
         daemon.watermark = snapshot.watermark;
         daemon.error = None;
+        daemon.answered = true;
         daemon
             .resolved
             .retain(|evidence| evidence.seq > snapshot.watermark);
+        let mut items = std::mem::take(&mut daemon.items);
+        items.retain(|item| daemon.unread(&item.conversation).is_some());
+        items.extend(
+            snapshot
+                .items
+                .into_iter()
+                .filter(|item| daemon.unread(&item.conversation).is_none()),
+        );
         let mut seen = BTreeSet::new();
-        daemon.items = snapshot.items;
+        daemon.items = items;
         daemon.items.retain(|item| {
             !daemon.deleted.contains(&item.conversation)
                 && !daemon.resolved.iter().any(|known| known.settles(item))
@@ -305,7 +389,7 @@ impl AttentionQueue {
         let Some(daemon) = self.daemons.get_mut(daemon) else {
             return;
         };
-        if seq <= daemon.watermark {
+        if seq <= daemon.read_up_to(conversation) {
             return;
         }
         let evidence = Evidence {
@@ -322,6 +406,9 @@ impl AttentionQueue {
             daemon
                 .items
                 .retain(|item| item.conversation != key.conversation);
+            daemon
+                .unread
+                .retain(|unread| unread.failure.conversation != key.conversation);
             daemon.deleted.insert(key.conversation.clone());
         }
     }
@@ -392,9 +479,73 @@ impl AttentionQueue {
             .map(|item| Path::new(&item.project))
     }
 
-    /// Why the daemon's entries are stale, if they are.
-    pub fn stale(&self, daemon: &Path) -> Option<&str> {
-        self.daemons.get(daemon)?.error.as_deref()
+    /// Why the conversation's entries are stale, if they are.
+    pub fn stale(&self, key: &ConversationKey) -> Option<&str> {
+        self.daemons.get(&key.daemon)?.stale(&key.conversation)
+    }
+
+    /// What the queue does not know, each daemon's own gap before those of
+    /// its conversations.
+    pub fn problems(&self) -> Vec<AttentionProblem> {
+        let mut problems = Vec::new();
+        for (key, daemon) in &self.daemons {
+            let problem =
+                |conversation, project, session, error: Option<&String>| AttentionProblem {
+                    key: ProblemKey {
+                        daemon: key.clone(),
+                        conversation,
+                    },
+                    project,
+                    session,
+                    error: error.cloned(),
+                };
+            if daemon.error.is_some() || !daemon.answered {
+                let project = daemon.scope.project();
+                problems.push(problem(None, project, None, daemon.error.as_ref()));
+            }
+            problems.extend(daemon.unread.iter().map(|unread| {
+                let failure = &unread.failure;
+                let session = failure
+                    .label
+                    .as_ref()
+                    .filter(|label| !label.trim().is_empty())
+                    .unwrap_or(&failure.conversation);
+                problem(
+                    Some(failure.conversation.clone()),
+                    PathBuf::from(&failure.project),
+                    Some(session.clone()),
+                    Some(&failure.error),
+                )
+            }));
+        }
+        problems
+    }
+
+    fn failed(&self) -> bool {
+        self.daemons
+            .values()
+            .any(|daemon| daemon.error.is_some() || !daemon.unread.is_empty())
+    }
+
+    /// Whether there is any problem, so the count may not be the whole story.
+    pub(super) fn uncertain(&self) -> bool {
+        self.failed() || self.daemons.values().any(|daemon| !daemon.answered)
+    }
+
+    /// What follows the name of the queue in the badge and the list title:
+    /// the count of entries, marked when it may not be the whole story.
+    pub(super) fn mark(&self, wide: bool) -> String {
+        let count = self.count();
+        if !self.uncertain() {
+            return count.to_string();
+        }
+        match (wide, count) {
+            (true, 0) if self.failed() => "unavailable".into(),
+            (true, 0) => "checking".into(),
+            (true, _) => format!("{count} (stale)"),
+            (false, 0) => "?".into(),
+            (false, _) => format!("{count}?"),
+        }
     }
 }
 
@@ -409,7 +560,7 @@ fn record(key: &Path, daemon: &Daemon, item: &AttentionItem) -> AttentionRecord 
         },
         owner: PathBuf::from(&item.project),
         item: item.clone(),
-        stale: daemon.error.is_some(),
+        stale: daemon.stale(&item.conversation).is_some(),
     }
 }
 

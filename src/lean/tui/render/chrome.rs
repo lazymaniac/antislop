@@ -13,22 +13,25 @@ pub(in crate::lean::tui) fn inset(area: Rect) -> Rect {
     ))
 }
 
-/// The count of what needs the user, always shown and always clickable.
+/// The count of what needs the user, or that it is not known, always shown and
+/// always clickable.
 fn attention_badge(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) -> Rect {
-    let count = app.attention_queue().count();
+    let queue = app.attention_queue();
     let label = if area.width >= 60 {
-        format!("[F9 Attention: {count}]")
+        format!("[F9 Attention: {}]", queue.mark(true))
     } else {
-        format!("F9 Attn:{count}")
+        format!("F9 Attn:{}", queue.mark(false))
     };
-    let label = theme.fit(&label, usize::from(area.width));
-    let width = label.width() as u16;
-    let hit = Rect::new(area.right() - width, area.y, width, 1);
-    let style = if count > 0 {
+    let style = if queue.uncertain() {
+        theme.warning()
+    } else if queue.count() > 0 {
         theme.decision()
     } else {
         theme.dim()
     };
+    let label = theme.fit(&label, usize::from(area.width));
+    let width = label.width() as u16;
+    let hit = Rect::new(area.right() - width, area.y, width, 1);
     frame.render_widget(Paragraph::new(label).style(style), hit);
     app.brand_actions.push((hit, Command::Attention));
     hit
@@ -39,6 +42,18 @@ fn attention_badge(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) 
 pub(super) fn compact_attention_badge(frame: &mut Frame, app: &mut App, theme: &Theme) {
     let shown = |(_, command): &(Rect, Command)| *command == Command::Attention;
     if !app.brand_actions.iter().any(shown) {
+        overlay_attention_badge(frame, app, theme);
+    }
+}
+
+/// The dock's prompt can share the badge's row at minimum width. A badge that
+/// reports a problem is painted over it, so its mark and warning stay whole.
+pub(super) fn keep_attention_mark(frame: &mut Frame, app: &mut App, dock: Rect, theme: &Theme) {
+    let shared = app
+        .brand_actions
+        .iter()
+        .any(|(hit, command)| *command == Command::Attention && hit.intersects(dock));
+    if shared && app.attention_queue().uncertain() {
         overlay_attention_badge(frame, app, theme);
     }
 }

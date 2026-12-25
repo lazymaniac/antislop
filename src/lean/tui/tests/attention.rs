@@ -73,6 +73,10 @@ fn deliver(
     });
 }
 
+fn of(scope: &DaemonScope, conversation: &str) -> ConversationKey {
+    ConversationKey::new(&scope.daemon, conversation)
+}
+
 fn identities(app: &App) -> Vec<String> {
     app.attention_queue()
         .records()
@@ -265,8 +269,8 @@ fn attention_failures_keep_entries_stale_and_overtaken_replies_are_ignored() {
     ] {
         poll(&mut app, &a, reply);
         assert_eq!(identities(&app), full);
-        assert!(app.attention_queue().stale(&a.daemon).is_some());
-        assert!(app.attention_queue().stale(&b.daemon).is_none());
+        assert!(app.attention_queue().stale(&of(&a, "c")).is_some());
+        assert!(app.attention_queue().stale(&of(&b, "c")).is_none());
         let stale: Vec<_> = app
             .attention_queue()
             .records()
@@ -278,7 +282,7 @@ fn attention_failures_keep_entries_stale_and_overtaken_replies_are_ignored() {
 
     // Equal watermark: liveness alone may have changed the entries.
     poll(&mut app, &a, Ok(snapshot(5, &[])));
-    assert!(app.attention_queue().stale(&a.daemon).is_none());
+    assert!(app.attention_queue().stale(&of(&a, "c")).is_none());
     assert_eq!(identities(&app), ["b:c:approval:x"]);
     poll(&mut app, &a, Ok(snapshot(6, &entry)));
 
@@ -288,7 +292,7 @@ fn attention_failures_keep_entries_stale_and_overtaken_replies_are_ignored() {
     deliver(&mut app, &a, generation + 1, serial, Ok(snapshot(9, &[])));
     deliver(&mut app, &a, generation - 1, serial, Err("late".into()));
     assert_eq!(identities(&app), full);
-    assert!(app.attention_queue().stale(&a.daemon).is_none());
+    assert!(app.attention_queue().stale(&of(&a, "c")).is_none());
 }
 
 #[test]
@@ -903,4 +907,122 @@ fn composer_capture_fixtures_render_their_draft() {
             .collect();
         assert!(text.contains("Please coordinate"), "{fixture}");
     }
+}
+
+/// A snapshot that could not read each of `unread`, as (conversation, error).
+fn partial(watermark: u64, items: &[Value], unread: &[(&str, &str)]) -> Value {
+    let failures: Vec<_> = unread
+        .iter()
+        .map(|(conversation, error)| {
+            json!({"conversation": conversation, "project": format!("/owner/{conversation}"),
+                "label": null, "error": error})
+        })
+        .collect();
+    json!({"items": items, "watermark": watermark, "complete": false, "failures": failures})
+}
+
+#[test]
+fn attention_partial_snapshot_keeps_only_what_it_could_not_read() {
+    let Daemons { mut app, a, b } = daemons();
+    let bad = app.conversation.clone();
+    let open = [
+        item(&bad, "approval", "approval:x", 3, 3),
+        item(&bad, "approval", "approval:y", 4, 4),
+        task_stop(&bad, "t1", 5),
+        item("good", "approval", "approval:old", 6, 6),
+        item("gone", "approval", "approval:gone", 7, 7),
+    ];
+    poll(&mut app, &a, Ok(snapshot(7, &open)));
+    poll(&mut app, &b, Err("connection refused".into()));
+
+    let new = [item("good", "approval", "approval:new", 8, 8)];
+    let unreadable: &[_] = &[(bad.as_str(), "bad record")];
+    poll(&mut app, &a, Ok(partial(20, &new, unreadable)));
+    let kept = [
+        format!("a:{bad}:approval:x"),
+        format!("a:{bad}:approval:y"),
+        format!("a:{bad}:task:p:t1:0:0:5"),
+        "a:good:approval:new".into(),
+    ];
+    assert_eq!(identities(&app), kept);
+    let queue = app.attention_queue();
+    let stale: Vec<_> = queue.records().iter().map(|record| record.stale).collect();
+    assert_eq!(stale, [true, true, true, false]);
+    assert_eq!(queue.stale(&of(&a, &bad)), Some("bad record"));
+    assert_eq!(queue.stale(&of(&a, "good")), None);
+    assert_eq!(
+        queue.problems()[0],
+        AttentionProblem {
+            key: ProblemKey {
+                daemon: a.daemon.clone(),
+                conversation: Some(bad.clone()),
+            },
+            project: format!("/owner/{bad}").into(),
+            session: Some(bad.clone()),
+            error: Some("bad record".into()),
+        }
+    );
+    assert_eq!(queue.problems().len(), 2);
+
+    // Both are at or below the watermark of 20; only the second is later than
+    // the snapshot at 7 that last read the conversation.
+    let resolved = |seq, request| event(seq, "approval_resolved", json!({"request": request}));
+    events(&mut app, vec![resolved(6, "x")]);
+    assert_eq!(identities(&app), kept);
+    events(&mut app, vec![resolved(9, "y")]);
+    assert_eq!(identities(&app).len(), 3);
+    assert!(!identities(&app).contains(&kept[1]));
+
+    // Still unreadable: the last snapshot to read it stays the one at 7.
+    poll(&mut app, &a, Ok(partial(21, &new, unreadable)));
+    events(
+        &mut app,
+        vec![event(10, "task", json!({"task":"t1", "status":"working"}))],
+    );
+    assert_eq!(identities(&app), [kept[0].clone(), kept[3].clone()]);
+
+    poll(&mut app, &a, Ok(snapshot(22, &open[..1])));
+    let queue = app.attention_queue();
+    assert_eq!(queue.stale(&of(&a, &bad)), None);
+    assert!(queue.records().iter().all(|record| !record.stale));
+    let remaining: Vec<_> = queue.problems().into_iter().map(|p| p.key).collect();
+    assert_eq!(
+        remaining,
+        [ProblemKey {
+            daemon: b.daemon.clone(),
+            conversation: None,
+        }],
+        "the other daemon keeps its own"
+    );
+}
+
+#[test]
+fn attention_deleted_conversation_takes_its_failure_along() {
+    let Daemons { mut app, a, .. } = daemons();
+    let entry = [item("c", "approval", "approval:x", 3, 3)];
+    poll(&mut app, &a, Ok(snapshot(3, &entry)));
+    let unreadable = [("c", "bad record"), ("d", "another")];
+    poll(&mut app, &a, Ok(partial(4, &[], &unreadable)));
+    app.attention.forget(&of(&a, "c"));
+    let sessions = |app: &App| -> Vec<_> {
+        let problems = app.attention_queue().problems();
+        problems
+            .into_iter()
+            .filter(|problem| problem.key.daemon == a.daemon)
+            .map(|problem| problem.session.unwrap())
+            .collect()
+    };
+    assert_eq!(sessions(&app), ["d"]);
+    assert!(identities(&app).is_empty());
+    assert_eq!(app.attention_queue().stale(&of(&a, "c")), None);
+    poll(&mut app, &a, Ok(partial(5, &[], &unreadable)));
+    assert_eq!(sessions(&app), ["d"], "a late listing does not restore it");
+
+    // Without failures there is nothing to say what is missing.
+    let unexplained = json!({"items": [], "watermark": 6, "complete": false});
+    poll(&mut app, &a, Ok(unexplained));
+    assert_eq!(
+        app.attention_queue().stale(&of(&a, "c")),
+        Some("incomplete attention snapshot")
+    );
 }

@@ -6,7 +6,7 @@
 //! TestBackend cell, and manifest.json maps the captured families to section 2.
 
 use super::*;
-use ratatui::{Terminal, backend::TestBackend};
+use ratatui::{Terminal, backend::TestBackend, style::Color};
 use serde_json::{Value, json};
 use std::{
     io::{BufWriter, Write},
@@ -322,6 +322,10 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
             "attention-list-error",
             "attention-list-compact",
             "attention-stopped-workbench",
+            "attention-badge-unavailable",
+            "attention-badge-stale",
+            "attention-list-unavailable",
+            "attention-list-stale",
         ],
     ),
 ];
@@ -846,6 +850,26 @@ const FIXTURES: &[Fixture] = &[
         id: "attention-stopped-workbench",
         view: "attention-workbench",
         state: "ordinary",
+    },
+    Fixture {
+        id: "attention-badge-unavailable",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-badge-stale",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-list-unavailable",
+        view: "attention",
+        state: "error",
+    },
+    Fixture {
+        id: "attention-list-stale",
+        view: "attention",
+        state: "error",
     },
 ];
 
@@ -1595,7 +1619,11 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
         | "attention-list-empty"
         | "attention-list-error"
         | "attention-list-compact"
-        | "attention-stopped-workbench" => apply_attention_fixture(app, id),
+        | "attention-stopped-workbench"
+        | "attention-badge-unavailable"
+        | "attention-badge-stale"
+        | "attention-list-unavailable"
+        | "attention-list-stale" => apply_attention_fixture(app, id),
         _ => unreachable!("registered fixture {id}"),
     }
 }
@@ -1720,6 +1748,32 @@ fn apply_attention_fixture(app: &mut App, id: &str) {
             }
             poll(app, 1, Ok((json!([task_failed]), 14)));
             app.workbench_select_tab(WorkbenchTab::Summary);
+        }
+        "attention-badge-unavailable" | "attention-list-unavailable" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Err("unknown operation: attention".into()));
+            if id == "attention-list-unavailable" {
+                app.toggle_attention();
+            }
+        }
+        "attention-badge-stale" | "attention-list-stale" => {
+            apply_fixture(app, "graph-ordinary");
+            poll(app, 1, Ok((json!([bg_decision, task_failed]), 12)));
+            let other = app
+                .attention
+                .register(Path::new("/nonexistent/infra"), Path::new("/owner/infra"));
+            app.apply_update(Update::Attention {
+                daemon: other.daemon.clone(),
+                generation: 1,
+                serial: 1,
+                reply: Ok(json!({"items": [], "watermark": 1, "complete": false,
+                    "failures": [{"conversation": "conv-release", "project": "/owner/infra",
+                        "label": "Release notes",
+                        "error": "raw database disk image is malformed"}]})),
+            });
+            if id == "attention-list-stale" {
+                app.toggle_attention();
+            }
         }
         _ => unreachable!("registered attention fixture {id}"),
     }
@@ -2046,6 +2100,16 @@ fn additional_state_reached(app: &App, fixture: Fixture) -> bool {
                     .iter()
                     .all(|record| record.stale)
         }
+        "attention-badge-unavailable" | "attention-list-unavailable" => {
+            app.attention_list.is_some() == (fixture.id == "attention-list-unavailable")
+                && app.attention_queue().count() == 0
+                && app.attention_queue().problems().len() == 1
+        }
+        "attention-badge-stale" | "attention-list-stale" => {
+            app.attention_list.is_some() == (fixture.id == "attention-list-stale")
+                && app.attention_queue().count() == 2
+                && app.attention_queue().problems().len() == 1
+        }
         "attention-stopped-workbench" => {
             app.navigation.screen == Screen::Workbench
                 && agent_selected(app, "worker:t1")
@@ -2123,6 +2187,14 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "attention-list-error" if geometry.width < 24 => "E_BOOM",
         "attention-list-error" => "(stale)",
         "attention-list-compact" => "Attn: 2",
+        "attention-badge-unavailable" if geometry.width < 60 => "F9 Attn:?",
+        "attention-badge-unavailable" => "[F9 Attention: unavailable]",
+        "attention-badge-stale" if geometry.width < 60 => "F9 Attn:2?",
+        "attention-badge-stale" => "[F9 Attention: 2 (stale)]",
+        "attention-list-unavailable" if geometry.width < 24 => "Attn: ?",
+        "attention-list-unavailable" => "Attention: unavailable",
+        "attention-list-stale" if geometry.width < 24 => "Attn: 2?",
+        "attention-list-stale" => "Attention: 2 (stale)",
         "attention-stopped-workbench" if geometry.width < 24 => "raw",
         "attention-stopped-workbench" if geometry.width < 60 => "raw socket",
         "attention-stopped-workbench" => "raw socket EOF from provider",
@@ -2413,7 +2485,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
                 .as_ref()
                 .is_some_and(|picker| picker.kind == Kind::Projects),
             "attention" => {
-                if fixture.id == "attention-badge-decision" {
+                if fixture.id.starts_with("attention-badge-") {
                     app.navigation.screen == Screen::Graph
                         && app
                             .brand_actions
@@ -2728,6 +2800,29 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
                 .collect::<String>()
         );
     }
+    if matches!(
+        fixture.id,
+        "attention-badge-unavailable" | "attention-badge-stale"
+    ) {
+        let warning = Theme::from_env().warning();
+        for cell in semantic_surface_cells(record, fixture).expect("painted badge") {
+            assert_eq!(
+                cell["fg"],
+                color(warning.fg.unwrap_or(Color::Reset)),
+                "{} badge foreground at {width}x{height}",
+                fixture.id
+            );
+            assert!(
+                cell["modifiers"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("{:?}", warning.add_modifier))
+                    || warning.add_modifier.is_empty(),
+                "{} badge modifiers at {width}x{height}",
+                fixture.id
+            );
+        }
+    }
     match fixture.id {
         "flow-editor-waiting" => {
             assert_eq!(record["model_state"]["flow_sending"], true);
@@ -2982,7 +3077,11 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
         );
         let theme = Theme::from_env();
         let expected = expected_surface_style(fixture, &theme);
-        let semantic_cells = semantic_surface_cells(record, fixture);
+        let badge = matches!(
+            fixture.id,
+            "attention-badge-unavailable" | "attention-badge-stale"
+        );
+        let semantic_cells = semantic_surface_cells(record, fixture).filter(|_| !badge);
         let visible = semantic_cells.as_ref().unwrap_or(&visible);
         // A card is a filled surface: its blank cells carry the fill too.
         let filled: Vec<&Value> = record["cells"].as_array().unwrap().iter().collect();
@@ -3082,7 +3181,9 @@ fn semantic_surface_cells(record: &Value, fixture: Fixture) -> Option<Vec<&Value
         "flow-editor-error" => record["state_marker"].as_str().unwrap(),
         "unblock-error" => "Fixture worker process failed",
         "plan-history-loading" => "loading",
-        "decision-queue-12x5" => record["state_marker"].as_str().unwrap(),
+        "decision-queue-12x5" | "attention-badge-unavailable" | "attention-badge-stale" => {
+            record["state_marker"].as_str().unwrap()
+        }
         _ => return None,
     };
     let width = record["width"].as_u64().unwrap() as usize;
@@ -3165,6 +3266,14 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         "plan" => theme.accent(),
         "help" => theme.title(),
         "attention" if fixture.id == "attention-badge-decision" => theme.decision(),
+        "attention"
+            if matches!(
+                fixture.id,
+                "attention-badge-unavailable" | "attention-badge-stale"
+            ) =>
+        {
+            theme.warning()
+        }
         "attention" if fixture.id == "attention-list-empty" => theme.title(),
         "attention" => theme.selected(),
         "attention-workbench" => theme.card(),
