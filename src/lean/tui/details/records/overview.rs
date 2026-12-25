@@ -410,6 +410,7 @@ fn json_value_end(text: &str, start: usize) -> Result<usize, usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::prompts::PLANNING_UI_DESIGN_ROLE;
 
     #[test]
     fn malformed_json_goal_keeps_the_complete_unscanned_suffix() {
@@ -429,25 +430,30 @@ mod tests {
         // The workbench reads the specialist kind out of the agent key and
         // renders the shared role summary; the UI Design key must resolve
         // through the same path as the forced planning specialists.
-        let details = Details::new("planning-ui_design:consultation".into());
-        let brief = role_brief(&details, &View::default());
-        let text: String = brief
-            .lines
-            .iter()
-            .map(|(_, line)| line.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            !text.trim().is_empty() && text != "No work description is available.",
-            "the UI Design role brief must render its assignment"
-        );
-        assert_eq!(text, crate::lean::prompts::PLANNING_UI_DESIGN_ROLE);
+        for key in ["planning-ui_design:consultation", "planning-ui_design"] {
+            let details = Details::new(key.into());
+            let brief = role_brief(&details, &View::default());
+            let text: String = brief
+                .lines
+                .iter()
+                .map(|(_, line)| line.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert_eq!(text, PLANNING_UI_DESIGN_ROLE, "{key}");
+        }
     }
 
     #[test]
     fn role_brief_explains_what_every_planning_specialist_does_and_achieves() {
-        for kind in ["analysis", "architecture", "ui_design"] {
-            let details = Details::new(format!("planning-{kind}:consultation"));
+        for kind in [
+            "analysis",
+            "architecture",
+            "ui_design",
+            "analysis:consultation",
+            "architecture:consultation",
+            "ui_design:consultation",
+        ] {
+            let details = Details::new(format!("planning-{kind}"));
             let brief = role_brief(&details, &View::default());
             assert_eq!(
                 brief.lines.len(),

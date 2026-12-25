@@ -283,7 +283,7 @@ impl Room<'_> {
                 (paused.into(), "waiting", reason)
             }
             Mood::Queued if view.paused => (paused.into(), "paused", String::new()),
-            _ if view.execution_queue.contains_key(key) => {
+            _ if view.queued_position(key).is_some() => {
                 let sign = health::stage_glyph(view, key, theme);
                 (sign, "in line", String::new())
             }

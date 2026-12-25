@@ -4,7 +4,7 @@
 use super::super::tasks::{TaskContract, status};
 use super::taskinfo;
 use super::theme::Theme;
-use super::view::{View, agent_name, dim, duration, status_label, wrap};
+use super::view::{View, agent_name, dim, duration, planning_specialist, status_label, wrap};
 use ratatui::{
     layout::Rect,
     style::{Modifier, Style},

@@ -162,6 +162,7 @@ impl App {
         // A resumed round attaches as `role#rN`, but the composer addresses the
         // role itself; the draft belongs where the user can open it.
         let recipient = role.split_once("#r").map_or(role, |(owner, _)| owner);
+        let recipient = view::planning_family(recipient).unwrap_or(recipient);
         self.save_native_draft(conversation, recipient, &text);
     }
 
@@ -221,6 +222,9 @@ impl App {
 
     fn workbench_native_binding(&self, details: &Details) -> Option<(String, String)> {
         let owner = self.workbench_terminal_owner();
+        if view::is_planning_family(&owner) {
+            return self.planning_native_binding(details, &owner);
+        }
         if details_match_terminal_owner(details, &owner)
             && details.selected_round.is_some()
             && !details.resume_round
@@ -228,6 +232,19 @@ impl App {
             return None;
         }
         Some(self.workbench_native_identity(details, &owner))
+    }
+
+    fn planning_native_binding(&self, details: &Details, family: &str) -> Option<(String, String)> {
+        if details_match_terminal_owner(details, family) && details.selected_round.is_some() {
+            if !details.resume_round {
+                return None;
+            }
+            let role = details.displayed_run_role()?;
+            let turn = details.task.as_ref()?["_run"].as_str()?;
+            return Some((role.to_owned(), format!("run:{turn}")));
+        }
+        let role = self.newest_attempt_role(family)?;
+        Some(self.workbench_native_identity(details, &role))
     }
 
     fn workbench_native_identity(&self, details: &Details, owner: &str) -> (String, String) {

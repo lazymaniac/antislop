@@ -137,6 +137,11 @@ impl App {
 
     pub(in crate::lean::tui) fn submit_agent_message(&mut self) {
         let Some(target) = self.agent_message_target() else {
+            if let Some(key) = self.details.as_ref().map(|details| details.key.clone())
+                && view::planning_specialist(&key).is_some()
+            {
+                self.notify_unaddressable(&key);
+            }
             return;
         };
         let Some(send) = self.prepare_agent_message(target) else {
@@ -146,27 +151,35 @@ impl App {
     }
 
     fn agent_message_target(&self) -> Option<AgentMessageTarget> {
-        let details = self
-            .details
-            .as_ref()
-            .filter(|details| details.selected_round.is_none())?;
+        let details = self.details.as_ref()?;
+        let specialist = view::planning_specialist(&details.key).is_some();
+        if details.selected_round.is_some() && !specialist {
+            return None;
+        }
         let (conversation, recipient) = details.composer_key();
         let task = details.task.as_ref();
-        let addressed = if let Some((role, _)) = recipient.split_once(':') {
+        let addressed = if specialist {
+            self.runtime_role(&details.key)?
+        } else if let Some((role, _)) = recipient.split_once(':') {
             let uuid = task.and_then(|task| task["id"].as_str())?;
             format!("{role}:{uuid}")
         } else {
             recipient.clone()
+        };
+        let expected_run = if specialist {
+            self.specialist_turn(&addressed)
+        } else {
+            task.and_then(|task| task["_latest_run"].as_str())
+                .map(str::to_owned)
         };
         Some(AgentMessageTarget {
             conversation,
             recipient,
             addressed,
             plan: self.view.plan.clone(),
-            expected_run: task
-                .and_then(|task| task["_latest_run"].as_str())
-                .map(str::to_owned),
+            expected_run,
             expected_round: task
+                .filter(|_| !specialist)
                 .and_then(|task| task["round"].as_u64())
                 .map(|round| round as u32),
             delivery: details
@@ -216,7 +229,12 @@ impl App {
             return None;
         }
         let text = composer.input.text.clone();
-        if composer.sent_text.as_ref() != Some(&text) {
+        if composer.sent_text.as_ref() != Some(&text)
+            || composer
+                .address
+                .as_ref()
+                .is_some_and(|address| *address != target.addressed)
+        {
             composer.operation = None;
         }
         composer.sent_text = Some(text.clone());
@@ -354,7 +372,9 @@ impl App {
         let round = self
             .details
             .as_ref()
-            .filter(|details| details.task_id().is_some())
+            .filter(|details| {
+                details.task_id().is_some() && view::planning_specialist(target).is_none()
+            })
             .and_then(|details| {
                 details.selected_round.or_else(|| {
                     details
@@ -367,7 +387,9 @@ impl App {
         let run_task = self
             .details
             .as_ref()
-            .filter(|details| details.task_id().is_none())
+            .filter(|details| {
+                details.task_id().is_none() && details.displayed_run_role() == Some(target)
+            })
             .and_then(|details| details.task.as_ref());
         let run = run_task
             .and_then(|task| task["_run"].as_str())
@@ -396,5 +418,33 @@ impl App {
 
         self.text_selection
             .invalidate_context(&self.selection_context());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_comment_keeps_its_operation_id_for_the_same_attempt_only() {
+        let mut app = App::test_app();
+        let editor = |attempt: &str| Editor {
+            target: format!("planning-analysis:{attempt}"),
+            input: InputBuffer::with_text("same text"),
+            diff_anchor: None,
+        };
+        let first = app.comment_operation_id(&editor("a"));
+        app.sending_comment = true;
+        app.apply_update(Update::CommentResult {
+            conversation: app.conversation.clone(),
+            plan: None,
+            operation_id: first.clone(),
+            generation: app.generation,
+            request_id: app.comment_request_id,
+            editor: editor("a"),
+            result: Err("connection interrupted".into()),
+        });
+        assert_ne!(app.comment_operation_id(&editor("b")), first);
+        assert_eq!(app.comment_operation_id(&editor("a")), first);
     }
 }

@@ -132,7 +132,7 @@ fn mood(view: &View, unit: &WorkUnit, stage: &str) -> Mood {
         Health::Problem => Mood::Trouble,
         Health::Done => Mood::Done,
         _ if held(view, unit) => Mood::Queued,
-        Health::Working if view.paused || view.execution_queue.contains_key(stage) => Mood::Queued,
+        Health::Working if view.paused || view.queued_position(stage).is_some() => Mood::Queued,
         Health::Working => Mood::Working,
         Health::Waiting => Mood::Queued,
         Health::Idle => Mood::Idle,
