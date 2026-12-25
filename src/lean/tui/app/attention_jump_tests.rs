@@ -12,10 +12,12 @@ use crate::lean::{COMMENT_ORCHESTRATOR, Config, Core, PLANNER};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
+use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::process;
 use std::slice;
 use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::thread;
@@ -1570,30 +1572,22 @@ fn attention_jump_keeps_text_typed_after_the_landing() {
     let (_fixture, mut app) = Landings::new();
     replay(&mut app, false);
     let target = "worker:t1";
-    let editor = |text: &str| Editor {
-        diff_anchor: None,
-        target: target.into(),
-        input: InputBuffer::with_text(text),
-    };
     // A direct jump: F9 is not reachable from an editor.
     let task = Landings::task(&app, "conv-a");
     let land_over_editor = |app: &mut App| {
-        app.editor = Some(editor("before"));
+        app.editor = Some(draft("before"));
         app.jump_to_attention(&task).unwrap();
         assert!(app.editor.is_none());
     };
 
     land_over_editor(&mut app);
     let input = app.get_comment_draft(target);
-    app.editor = Some(Editor {
-        input,
-        ..editor("")
-    });
+    app.editor = Some(Editor { input, ..draft("") });
     press(&mut app, KeyCode::Char('!'));
     press(&mut app, KeyCode::Esc);
     app.input = InputBuffer::with_text("chat typed after");
     leave_workbench(&mut app);
-    assert_eq!(app.editor, Some(editor("before!")));
+    assert_eq!(app.editor, Some(draft("before!")));
     assert_eq!(app.input.text, "chat typed after");
 
     // Sent or removed since: it does not come back.
@@ -1622,11 +1616,7 @@ fn attention_jump_keeps_a_comment_editor_below_an_interview_form() {
         ],
         Some(5),
     );
-    let editor = Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: InputBuffer::with_text("below the form"),
-    };
+    let editor = draft("below the form");
     app.editor = Some(editor.clone());
     app.prompt_focus = PromptFocus::Dismissed;
     app.sync_interview();
@@ -1648,26 +1638,21 @@ fn attention_jump_empty_comment_editor_returns_with_a_newer_draft() {
     let (_fixture, mut app) = Landings::new();
     replay(&mut app, false);
     let task = Landings::task(&app, "conv-a");
-    let editor = |text: &str| Editor {
-        diff_anchor: None,
-        target: "worker:t1".into(),
-        input: InputBuffer::with_text(text),
-    };
 
-    app.editor = Some(editor(""));
+    app.editor = Some(draft(""));
     app.jump_to_attention(&task).unwrap();
     assert!(app.editor.is_none());
     app.save_comment_draft("worker:t1", InputBuffer::with_text("newer"));
     leave_workbench(&mut app);
-    assert_eq!(app.editor, Some(editor("newer")));
+    assert_eq!(app.editor, Some(draft("newer")));
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.get_comment_draft("worker:t1").text, "newer");
 
     // With nothing newer it comes back as it was.
-    app.editor = Some(editor(""));
+    app.editor = Some(draft(""));
     app.jump_to_attention(&task).unwrap();
     leave_workbench(&mut app);
-    assert_eq!(app.editor, Some(editor("")));
+    assert_eq!(app.editor, Some(draft("")));
 }
 
 #[test]
@@ -1676,11 +1661,7 @@ fn attention_jump_comment_editor_returns_after_the_plan_changes() {
     for jumps in [1, 2] {
         let (_fixture, mut app) = Landings::new();
         replay(&mut app, false);
-        let editor = Editor {
-            diff_anchor: None,
-            target: "worker:t1".into(),
-            input: InputBuffer::with_text("before the replan"),
-        };
+        let editor = draft("before the replan");
         app.editor = Some(editor.clone());
         let task = Landings::task(&app, "conv-a");
         for _ in 0..jumps {
@@ -2864,13 +2845,13 @@ fn assert_names_the_move(shown: &Shown) {
 #[test]
 fn attention_jump_held_overlays_name_the_move_instead_of_keys() {
     const CHILD: &str = "ANTISLOP_TEST_HELD_HINTS";
-    if std::env::var_os(CHILD).is_some() {
+    if env::var_os(CHILD).is_some() {
         SHOWN_OVERLAYS.iter().for_each(assert_names_the_move);
         return;
     }
     let name = thread::current().name().unwrap().to_owned();
     for ascii in ["", "1"] {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = process::Command::new(env::current_exe().unwrap())
             .args(["--exact", &name])
             .env(CHILD, "1")
             .env("LC_ALL", "en_US.UTF-8")

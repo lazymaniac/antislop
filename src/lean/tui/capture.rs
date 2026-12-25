@@ -5,6 +5,7 @@
 //! The directory must be new; the final-renders.json object contains every
 //! TestBackend cell, and manifest.json maps the captured families to section 2.
 
+use super::input_owner::InputOwner;
 use super::*;
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 use serde_json::{Value, json};
@@ -1210,7 +1211,7 @@ pub(super) fn apply_fixture(app: &mut App, id: &str) {
         "graph-filters" => app.graph_filters = Some(graph_filters::FilterMenu::default()),
         "plan-view-held" => {
             apply_fixture(app, "plan-view");
-            app.hold_returned(vec![super::input_owner::InputOwner::Plan]);
+            app.hold_returned(vec![InputOwner::Plan]);
         }
         "delete-confirmation" => {
             let mut picker = Picker::new(Kind::Conversations);
@@ -2584,7 +2585,7 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "rigor-research" => app.view.team == Some(crate::lean::tasks::Team::Research) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "rigor-document" => app.view.team == Some(crate::lean::tasks::Team::Document) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "plan-view" => app.plan_view.is_some() && !app.view.plan_doc.is_empty(),
-        "plan-view-held" => app.is_held(super::input_owner::InputOwner::Plan),
+        "plan-view-held" => app.is_held(InputOwner::Plan),
         "workbench-summary" => {
             !app.view.tasks.is_empty()
                 && app.navigation.presentation().tab == WorkbenchTab::Summary

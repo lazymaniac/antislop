@@ -14,17 +14,10 @@ fn stop(id: &str, status: &str, seq: u64) -> Value {
         "status":status, "reason":LONG})
 }
 
-fn poll(app: &mut App, serial: u64, reply: std::result::Result<&[Value], &str>) {
-    let daemon = app.daemon_key();
-    app.attention.register(&daemon, Path::new("/project/a"));
-    app.apply_update(Update::Attention {
-        daemon,
-        generation: 1,
-        serial,
-        reply: reply
-            .map(|items| json!({"items":items, "watermark":serial, "complete":true}))
-            .map_err(str::to_owned),
-    });
+/// Delivers one poll of the shown project's daemon.
+fn poll(app: &mut App, serial: u64, items: std::result::Result<&[Value], &str>) {
+    let snapshot = items.map(|items| complete(serial, items));
+    reply(app, "/dev/null", serial, snapshot);
 }
 
 fn draw(app: &mut App, width: u16, height: u16, theme: &Theme) -> String {

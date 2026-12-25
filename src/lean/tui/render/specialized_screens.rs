@@ -443,7 +443,7 @@ impl App {
             ),
             (
                 if claimed.selection {
-                    "↑ ↓ choice"
+                    super::direction::ARROW_CHOICE
                 } else {
                     "↑ ↓ focus"
                 },

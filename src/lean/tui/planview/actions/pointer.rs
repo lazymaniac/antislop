@@ -1,11 +1,12 @@
 //! Clicks and wheel scrolling in the plan view.
 
 use super::*;
+use ratatui::layout::Position;
 
 impl PlanView {
     /// Handle mouse wheel scroll at `(col, row)`, targeting only the hovered pane.
     pub fn mouse_scroll(&mut self, col: u16, row: u16, down: bool, view: &View) {
-        let pos = ratatui::layout::Position::new(col, row);
+        let pos = Position::new(col, row);
         let code = if down { KeyCode::Down } else { KeyCode::Up };
         if self.task_area.contains(pos) && !view.tasks.is_empty() {
             self.graph_focused = true;
@@ -27,7 +28,7 @@ impl PlanView {
 
     /// Whether a click at `(col, row)` picks a button, a task or a line.
     pub(in crate::lean::tui) fn selects_at(&self, col: u16, row: u16) -> bool {
-        let pos = ratatui::layout::Position::new(col, row);
+        let pos = Position::new(col, row);
         self.button_rects
             .iter()
             .chain([&self.regime_rect])
@@ -46,7 +47,7 @@ impl PlanView {
         if let Some(action) = self.click_button(col, row, state) {
             return action;
         }
-        let pos = ratatui::layout::Position::new(col, row);
+        let pos = Position::new(col, row);
         if self.regime_rect.contains(pos) {
             self.button = BottomButton::Regime;
             return PlanAction::OpenRegimePicker;
@@ -65,7 +66,7 @@ impl PlanView {
     }
 
     fn click_button(&mut self, col: u16, row: u16, state: KeyState) -> Option<PlanAction> {
-        let pos = ratatui::layout::Position::new(col, row);
+        let pos = Position::new(col, row);
         let buttons = [
             BottomButton::Accept,
             BottomButton::Reject,
@@ -83,7 +84,7 @@ impl PlanView {
     }
 
     fn click_document(&mut self, col: u16, row: u16, view: &View) {
-        let pos = ratatui::layout::Position::new(col, row);
+        let pos = Position::new(col, row);
         if !self.doc_area.contains(pos) {
             return;
         }

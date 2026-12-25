@@ -1,4 +1,5 @@
 use super::super::*;
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy)]
 struct ButtonState {
@@ -107,9 +108,9 @@ impl PlanView {
         let style = self.button_style(theme, tone, active);
         frame.render_widget(Block::default().style(style), rect);
         let room = usize::from(rect.width.saturating_sub(2));
-        let label = if unicode_width::UnicodeWidthStr::width(label.as_str()) <= room {
+        let label = if label.width() <= room {
             label.as_str()
-        } else if self.held || unicode_width::UnicodeWidthStr::width(short) <= room {
+        } else if self.held || short.width() <= room {
             short
         } else {
             match button {

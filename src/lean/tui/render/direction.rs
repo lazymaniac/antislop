@@ -689,6 +689,13 @@ const ENTER_CONFIRM: (&str, KeyCode, KeyModifiers) =
 const ENTER_ANSWER: (&str, KeyCode, KeyModifiers) =
     ("enter answer", KeyCode::Enter, KeyModifiers::NONE);
 
+/// What key rows call moving between the options of a decision.
+/// [`hold_enter`] finds those keys by these labels.
+pub(super) const ARROW_CHOICE: &str = "↑ ↓ choice";
+const TAB_CHOICES: &str = "tab choices";
+const TAB_CHOICE: &str = "tab choice";
+const CHOICE_LABELS: [&str; 3] = [ARROW_CHOICE, TAB_CHOICES, TAB_CHOICE];
+
 pub(super) fn hold_enter(
     app: &App,
     claim: HeadKeys,
@@ -704,7 +711,7 @@ pub(super) fn hold_enter(
     let selects = confirms && (app.interview_visible() || claim.selection);
     keys.retain(|key| {
         let plain_enter = (key.1, key.2) == (KeyCode::Enter, KeyModifiers::NONE);
-        !(plain_enter || selects && matches!(key.0, "↑ ↓ choice" | "tab choices" | "tab choice"))
+        !(plain_enter || selects && CHOICE_LABELS.contains(&key.0))
     });
     if !selects {
         return;
@@ -747,7 +754,7 @@ pub(super) fn keybar(
         && let Some(head) = head
     {
         let mut keys = vec![
-            ("↑ ↓ choice", KeyCode::Down, KeyModifiers::NONE),
+            (ARROW_CHOICE, KeyCode::Down, KeyModifiers::NONE),
             head.confirm_key,
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
             ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
@@ -763,7 +770,7 @@ pub(super) fn keybar(
     let mut keys = if app.interview_visible() {
         vec![
             ENTER_ANSWER,
-            ("tab choices", KeyCode::Tab, KeyModifiers::NONE),
+            (TAB_CHOICES, KeyCode::Tab, KeyModifiers::NONE),
             ("PgDn review", KeyCode::PageDown, KeyModifiers::NONE),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
             ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
@@ -783,7 +790,7 @@ pub(super) fn keybar(
         // hint names the one the head really has rather than promising a Tab
         // the composer was given.
         let choice = if claim.selection {
-            ("tab choice", KeyCode::Tab, KeyModifiers::NONE)
+            (TAB_CHOICE, KeyCode::Tab, KeyModifiers::NONE)
         } else {
             ("alt enter newline", KeyCode::Enter, KeyModifiers::ALT)
         };
