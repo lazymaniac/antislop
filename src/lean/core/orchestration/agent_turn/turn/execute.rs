@@ -11,13 +11,14 @@ pub(super) fn execute(
     core: &Core,
     state: TurnState<'_>,
     cancel: &AtomicBool,
-    prompt: impl FnOnce(
+    prompt: impl Fn(
         crate::lean::prompt_context::SessionContext,
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-    ) -> String,
+    ) -> Result<String>,
     events: &TurnEvents<'_>,
 ) -> Result<agent::Outcome> {
-    let profile = state.profile.as_ref().map_err(clone_error)?.clone();
+    let chain = state.profile.as_ref().map_err(clone_error)?;
+    let profile = chain.primary.clone();
     execute_profile(core, &state, profile, cancel, prompt, events)
 }
 
@@ -26,10 +27,10 @@ fn execute_profile(
     state: &TurnState<'_>,
     profile: ResolvedProfile,
     cancel: &AtomicBool,
-    prompt: impl FnOnce(
+    prompt: impl Fn(
         crate::lean::prompt_context::SessionContext,
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-    ) -> String,
+    ) -> Result<String>,
     events: &TurnEvents<'_>,
 ) -> Result<agent::Outcome> {
     let _execution = enter_execution(core, state, cancel)?;
@@ -38,7 +39,7 @@ fn execute_profile(
     let mut prepared = prepare_agent(core, state, profile)?;
     announce_execution_started(state, events)?;
     let mut inputs = TurnInputs::default();
-    let text = prompt::prepare_prompt(core, state, &prepared.spec, prompt, &mut inputs)?;
+    let text = prompt::prepare_prompt(core, state, &prepared.spec, false, prompt, &mut inputs)?;
     events.prompt_bytes.set(Some(text.len()));
     check_task_inputs(core, &state.role)?;
     events.announce("agent", json!({"type":"prompt", "text": text}));

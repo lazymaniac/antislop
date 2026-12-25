@@ -216,7 +216,9 @@ fn review_comments(
 fn execute_code_review(core: &Core, work: &CodeReview) -> std::result::Result<Verdict, String> {
     let setup = review_turn_setup(core, work);
     let answer = core
-        .turn(setup, &work.cancel, |_, inputs| review_prompt(work, inputs))
+        .turn(setup, &work.cancel, |_, inputs| {
+            Ok(review_prompt(work, inputs))
+        })
         .map_err(|error| error.to_string())?;
     match answer {
         Some(answer) => crate::lean::turn_result::TurnResult::review_verdict(&answer)
@@ -235,7 +237,8 @@ fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
         role: format!("{CODE_REVIEW}:{}", work.task_id),
         profile: core
             .config_snapshot()
-            .resolve(work.spec.kind, RoleKind::Reviewer),
+            .resolve(work.spec.kind, RoleKind::Reviewer)
+            .map(ProfileChain::from),
         cwd: work.dir.clone(),
         add_dirs: vec![],
 

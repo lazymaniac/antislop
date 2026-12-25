@@ -16,11 +16,11 @@ impl Core {
         plan_id: Option<&str>,
         project: &Path,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(
+        prompt: impl Fn(
             bool,
             &str,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> String,
+        ) -> Result<String>,
     ) -> Result<std::result::Result<Verdict, String>> {
         self.review_with_report(conversation, role, plan_id, project, cancel, prompt)
             .map(|result| result.map(|outcome| outcome.verdict))
@@ -33,11 +33,11 @@ impl Core {
         plan_id: Option<&str>,
         project: &Path,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(
+        prompt: impl Fn(
             bool,
             &str,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> String,
+        ) -> Result<String>,
     ) -> Result<std::result::Result<ReviewOutcome, String>> {
         let config = self.config_snapshot();
         let answered = self.store.last_answered(conversation, role)?;
@@ -62,10 +62,10 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(
+        prompt: impl Fn(
             crate::lean::prompt_context::SessionContext,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> String,
+        ) -> Result<String>,
     ) -> Result<Option<String>> {
         self.turn_inner(setup, cancel, prompt)
     }
@@ -115,7 +115,9 @@ fn review_setup<'a>(
         conversation,
         plan_id: plan_id.map(str::to_string),
         role: role.into(),
-        profile: config.resolve(WorkKind::Orchestration, RoleKind::Reviewer),
+        profile: config
+            .resolve(WorkKind::Orchestration, RoleKind::Reviewer)
+            .map(ProfileChain::from),
         cwd: project.to_path_buf(),
         add_dirs: vec![],
 

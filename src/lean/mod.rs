@@ -43,7 +43,7 @@ pub mod turn_result;
 
 use crate::{
     Error, Result,
-    config::{Config, ResolvedProfile, RoleKind, WorkKind},
+    config::{Config, ProfileChain, ResolvedProfile, RoleKind, WorkKind},
     require,
 };
 use serde_json::json;
@@ -293,7 +293,7 @@ struct TurnSetup<'a> {
     conversation: &'a str,
     plan_id: Option<String>,
     role: String,
-    profile: Result<ResolvedProfile>,
+    profile: Result<ProfileChain>,
     cwd: PathBuf,
     add_dirs: Vec<PathBuf>,
 

@@ -183,7 +183,9 @@ fn turn_setup<'a>(
         conversation,
         plan_id: None,
         role: ORCHESTRATOR.into(),
-        profile: config.resolve(WorkKind::Orchestration, RoleKind::Orchestrator),
+        profile: config
+            .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
+            .map(ProfileChain::from),
         cwd: project.to_path_buf(),
         add_dirs: vec![],
 
@@ -239,7 +241,7 @@ pub(super) fn ask(
         let reframing = core
             .reframing_eligible(context.conversation)
             .unwrap_or(false);
-        render_prompt(context, session, inputs, reframing)
+        Ok(render_prompt(context, session, inputs, reframing))
     })
 }
 

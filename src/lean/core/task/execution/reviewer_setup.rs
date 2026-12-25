@@ -4,7 +4,7 @@ pub(in crate::lean) fn build<'a>(
     conversation: &'a str,
     task: &Task,
     role: String,
-    profile: Result<ResolvedProfile>,
+    profile: Result<ProfileChain>,
     cwd: &Path,
     add_dirs: Vec<PathBuf>,
 ) -> TurnSetup<'a> {

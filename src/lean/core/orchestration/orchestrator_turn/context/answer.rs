@@ -326,6 +326,7 @@ mod tests {
                 crate::lean::prompt_context::SessionContext {
                     start: crate::lean::prompt_context::SessionStart::Resumed,
                     restarted: false,
+                    switched: false,
                 },
                 &mut Default::default(),
                 false,

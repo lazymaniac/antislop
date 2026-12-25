@@ -1044,7 +1044,9 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
             conversation: &conversation,
             plan_id: None,
             role: role.into(),
-            profile: config.resolve(WorkKind::Orchestration, RoleKind::Orchestrator),
+            profile: config
+                .resolve(WorkKind::Orchestration, RoleKind::Orchestrator)
+                .map(Into::into),
             cwd: directory.path().into(),
             add_dirs: vec![],
 
@@ -1053,7 +1055,7 @@ fn a_provider_limit_is_reported_without_blocking_later_launches_or_restart() {
         };
         assert!(
             core.turn(setup, &AtomicBool::new(false), |_, _| {
-                "Synthetic limit probe".into()
+                Ok("Synthetic limit probe".into())
             })
             .unwrap()
             .is_none()
@@ -2122,7 +2124,7 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
                     conversation: &conversation,
                     plan_id: Some(task.plan_id.clone()),
                     role: role.clone(),
-                    profile: Ok(profile.clone()),
+                    profile: Ok(profile.clone().into()),
                     cwd: dir.path().into(),
                     add_dirs: vec![],
                     upto_message: 0,
@@ -2136,7 +2138,9 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
                             &body,
                             crate::lean::agent_tools::turn_inputs::ReadFor::Work,
                         );
-                        format!("Complete the fixture task. fixture-read-input\n{index}")
+                        Ok(format!(
+                            "Complete the fixture task. fixture-read-input\n{index}"
+                        ))
                     })
                     .unwrap()
                     .unwrap_or_else(|| {

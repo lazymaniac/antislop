@@ -124,7 +124,11 @@ fn review_audit(
         project,
         cancel,
         |_, request, inputs| {
-            tasks::render_no_plan_audit(&project.to_string_lossy(), request, inputs)
+            Ok(tasks::render_no_plan_audit(
+                &project.to_string_lossy(),
+                request,
+                inputs,
+            ))
         },
     )?
     .map_err(Error::Invalid)?;
@@ -170,7 +174,7 @@ fn review_plan(
                 &mut prompt,
                 team_guidance.as_ref(),
             );
-            prompt
+            Ok(prompt)
         },
     )?
     .map_err(Error::Invalid)?;

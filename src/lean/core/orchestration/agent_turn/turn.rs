@@ -11,7 +11,7 @@ pub(super) struct TurnState<'a> {
     pub(super) session_policy: SessionPolicy,
     pub(super) conversation: &'a str,
     pub(super) role: String,
-    pub(super) profile: Result<ResolvedProfile>,
+    pub(super) profile: Result<ProfileChain>,
     pub(super) cwd: PathBuf,
     pub(super) add_dirs: Vec<PathBuf>,
 
@@ -68,10 +68,10 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(
+        prompt: impl Fn(
             crate::lean::prompt_context::SessionContext,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> String,
+        ) -> Result<String>,
     ) -> Result<Option<String>> {
         let lock = self.turn_lock(setup.conversation, &setup.role);
         let Some(_guard) = mail::lock_cancellable(&lock, cancel) else {
@@ -102,15 +102,16 @@ impl TurnState<'_> {
 }
 
 fn announce_execution_started(state: &TurnState<'_>, events: &TurnEvents<'_>) -> Result<()> {
+    let profile = state.profile.as_ref().ok().map(|chain| &chain.primary);
     events.announce(
         "turn_started",
         json!({
             "role": state.role,
             "provider": state.provider,
-            "model": state.profile.as_ref().ok().and_then(|profile| profile.model.clone()),
-            "effort": state.profile.as_ref().ok().and_then(|profile| profile.native_effort.clone()),
+            "model": profile.and_then(|profile| profile.model.clone()),
+            "effort": profile.and_then(|profile| profile.native_effort.clone()),
             "comments": state.comments,
-            "execution_signature": state.profile.as_ref().ok().map(rounds::execution_signature).transpose()?,
+            "execution_signature": profile.map(rounds::execution_signature).transpose()?,
         }),
     );
     Ok(())

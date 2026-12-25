@@ -40,6 +40,9 @@ pub(crate) const READ_ONLY_COORDINATION_LABEL: &str = "Read-only coordination";
 
 pub(crate) const INBOX_LABEL: &str = "Inbox";
 
+pub(crate) const PROVIDER_SWITCH_LABEL: &str = "Provider switch";
+pub(crate) const PROVIDER_SWITCH_GUIDANCE: &str = "The previous agent on this turn was cut off by its provider. The tool actions it completed and the files it edited stand. Inspect the current state before continuing.";
+
 pub(crate) const EARLIER_FINDINGS_HEADING: &str =
     "Earlier blocking findings from the previous round:";
 

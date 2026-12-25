@@ -126,6 +126,7 @@ pub fn reviewer_turn_prompt(turn: ReviewerTurnPrompt<'_>) -> String {
     )
 }
 
+#[derive(Clone)]
 pub(crate) enum ReviewReport<'a> {
     Text(&'a str),
     Retained(String),

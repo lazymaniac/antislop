@@ -30,7 +30,7 @@ struct TurnStart<'a> {
     conversation: &'a str,
     plan_id: Option<String>,
     role: String,
-    profile: Result<ResolvedProfile>,
+    profile: Result<ProfileChain>,
     cwd: PathBuf,
     add_dirs: Vec<PathBuf>,
 
@@ -196,7 +196,7 @@ struct SetupParts<'a> {
     conversation: &'a str,
     plan_id: Option<String>,
     role: String,
-    profile: Result<ResolvedProfile>,
+    profile: Result<ProfileChain>,
     cwd: PathBuf,
     add_dirs: Vec<PathBuf>,
 
@@ -233,10 +233,10 @@ impl<'a> SetupParts<'a> {
     }
 }
 
-fn profile_provider(profile: &Result<ResolvedProfile>) -> String {
+fn profile_provider(profile: &Result<ProfileChain>) -> String {
     profile
         .as_ref()
-        .map_or("unconfigured", |profile| agent::name(profile.provider))
+        .map_or("unconfigured", |chain| agent::name(chain.primary.provider))
         .to_string()
 }
 
@@ -246,7 +246,7 @@ fn resume_session(core: &Core, setup: &SetupParts<'_>, provider: &str) -> Result
         &setup.role,
         provider,
         &setup.session_policy,
-        setup.profile.as_ref().ok(),
+        setup.profile.as_ref().ok().map(|chain| &chain.primary),
         &setup.cwd,
         &setup.add_dirs,
     )

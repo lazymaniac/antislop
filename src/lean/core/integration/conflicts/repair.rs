@@ -156,7 +156,7 @@ impl<'a> Repair<'a> {
                 self.spec,
                 crate::lean::agent_tools::turn_inputs::ReadFor::Work,
             );
-            self.worker_prompt(prompt, &spec)
+            Ok(self.worker_prompt(prompt, &spec))
         })?
         else {
             return Ok(None);
@@ -176,7 +176,8 @@ impl<'a> Repair<'a> {
             profile: self
                 .core
                 .config_snapshot()
-                .resolve(self.spec.kind, RoleKind::Executor),
+                .resolve(self.spec.kind, RoleKind::Executor)
+                .map(ProfileChain::from),
             cwd: self.worktree.to_path_buf(),
             add_dirs: vec![],
 

@@ -6,10 +6,11 @@ pub(super) fn prepare_prompt(
     core: &Core,
     state: &TurnState<'_>,
     spec: &agent::Spec,
-    prompt: impl FnOnce(
+    switched: bool,
+    prompt: impl Fn(
         crate::lean::prompt_context::SessionContext,
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-    ) -> String,
+    ) -> Result<String>,
     inputs: &mut TurnInputs,
 ) -> Result<String> {
     use crate::lean::prompt_context::{PromptContext, SessionContext, SessionStart};
@@ -23,6 +24,7 @@ pub(super) fn prepare_prompt(
             SessionStart::Resumed
         },
         restarted,
+        switched,
     };
     let mut context = PromptContext::default();
     let orchestrator = matches!(state.role.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR);
@@ -39,8 +41,14 @@ pub(super) fn prepare_prompt(
     if task_role(&state.role).is_some() && core.config_snapshot().policy.single_agent {
         context.section(prompts::EXECUTION_MODE_LABEL, prompts::SINGLE_AGENT_POLICY);
     }
+    if session.switched {
+        context.section(
+            prompts::PROVIDER_SWITCH_LABEL,
+            prompts::PROVIDER_SWITCH_GUIDANCE,
+        );
+    }
     context.section(prompts::INBOX_LABEL, inbox_text(state));
-    let mut assignment = prompt(session, inputs);
+    let mut assignment = prompt(session, inputs)?;
     if session.restarted {
         assignment.insert_str(0, prompts::ORCHESTRATOR_RESTART_GUIDANCE);
         assignment.push_str("\n\n");
@@ -315,7 +323,9 @@ fn append_round_handoff(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::prompt_context::SessionStart;
+    use crate::lean::core::orchestration::prompt_helpers::orchestrator_prompt;
+    use crate::lean::prompt_context::{SessionContext, SessionStart};
+    use crate::lean::risks::default_for_task;
 
     #[test]
     fn completed_prompt_layers_preserve_contracts_and_measure_sections_for_every_rigor_and_session()
@@ -386,14 +396,17 @@ mod tests {
                             },
                             conversation: &conversation,
                             role: role.clone(),
-                            profile: core.config_snapshot().resolve(
-                                WorkKind::Analysis,
-                                if reviewer {
-                                    RoleKind::Reviewer
-                                } else {
-                                    RoleKind::Executor
-                                },
-                            ),
+                            profile: core
+                                .config_snapshot()
+                                .resolve(
+                                    WorkKind::Analysis,
+                                    if reviewer {
+                                        RoleKind::Reviewer
+                                    } else {
+                                        RoleKind::Executor
+                                    },
+                                )
+                                .map(ProfileChain::from),
                             cwd: project.clone(),
                             add_dirs: vec![],
                             provider: "fixture".into(),
@@ -432,9 +445,10 @@ mod tests {
                             &core,
                             &state,
                             &spec,
+                            false,
                             |session, _| {
                                 assert_eq!(session.start, start);
-                                if reviewer {
+                                Ok(if reviewer {
                                     tasks::reviewer_turn_prompt(tasks::ReviewerTurnPrompt {
                                         project: &project.to_string_lossy(),
                                         task: &contract,
@@ -454,7 +468,7 @@ mod tests {
                                         None,
                                         "",
                                     )
-                                }
+                                })
                             },
                             &mut TurnInputs::default(),
                         )
@@ -597,7 +611,8 @@ mod tests {
                     role: role.clone(),
                     profile: core
                         .config_snapshot()
-                        .resolve(WorkKind::Analysis, RoleKind::Reviewer),
+                        .resolve(WorkKind::Analysis, RoleKind::Reviewer)
+                        .map(ProfileChain::from),
                     cwd: project.clone(),
                     add_dirs: vec![],
                     provider: "fixture".into(),
@@ -618,17 +633,20 @@ mod tests {
                     &core,
                     &state,
                     &spec,
-                    |_, _| match role.as_str() {
-                        AUDITOR => tasks::audit_prompt("project", "request", "results"),
-                        _ if role.starts_with("code-review:") => tasks::code_review_prompt(
-                            "project",
-                            &contract,
-                            "base",
-                            None,
-                            &[],
-                            &crate::lean::risks::default_for_task(&contract),
-                        ),
-                        _ => "ASSIGNMENT".into(),
+                    false,
+                    |_, _| {
+                        Ok(match role.as_str() {
+                            AUDITOR => tasks::audit_prompt("project", "request", "results"),
+                            _ if role.starts_with("code-review:") => tasks::code_review_prompt(
+                                "project",
+                                &contract,
+                                "base",
+                                None,
+                                &[],
+                                &crate::lean::risks::default_for_task(&contract),
+                            ),
+                            _ => "ASSIGNMENT".into(),
+                        })
                     },
                     &mut TurnInputs::default(),
                 )
@@ -736,14 +754,17 @@ mod tests {
                 },
                 conversation: &conversation,
                 role: role.clone(),
-                profile: core.config_snapshot().resolve(
-                    WorkKind::Analysis,
-                    if reviewer {
-                        RoleKind::Reviewer
-                    } else {
-                        RoleKind::Executor
-                    },
-                ),
+                profile: core
+                    .config_snapshot()
+                    .resolve(
+                        WorkKind::Analysis,
+                        if reviewer {
+                            RoleKind::Reviewer
+                        } else {
+                            RoleKind::Executor
+                        },
+                    )
+                    .map(ProfileChain::from),
                 cwd: spec.cwd.clone(),
                 add_dirs: vec![],
                 provider: "fixture".into(),
@@ -760,7 +781,8 @@ mod tests {
                 &core,
                 &state,
                 &spec,
-                |_, _| "ASSIGNMENT".into(),
+                false,
+                |_, _| Ok("ASSIGNMENT".into()),
                 &mut TurnInputs::default(),
             )
             .unwrap();
@@ -809,7 +831,8 @@ mod tests {
             role: role.clone(),
             profile: core
                 .config_snapshot()
-                .resolve(WorkKind::Analysis, RoleKind::Executor),
+                .resolve(WorkKind::Analysis, RoleKind::Executor)
+                .map(ProfileChain::from),
             cwd: project.clone(),
             add_dirs: vec![],
             provider: "fixture".into(),
@@ -828,10 +851,11 @@ mod tests {
             &core,
             &state,
             &spec,
+            false,
             |session, _| {
                 assert!(session.restarted);
                 assert!(!session.introduce());
-                "ASSIGNMENT".into()
+                Ok("ASSIGNMENT".into())
             },
             &mut TurnInputs::default(),
         )
@@ -844,5 +868,143 @@ mod tests {
         core.store
             .finish_turn(&state.turn.id, store::TurnStatus::Done, None)
             .unwrap();
+    }
+
+    fn state_for<'a>(core: &Core, conversation: &'a str, role: &str, cwd: &Path) -> TurnState<'a> {
+        let turn = core
+            .store
+            .start_turn(conversation, role, "fixture", 0, None)
+            .unwrap();
+        TurnState {
+            session_policy: SessionPolicy::Role,
+            conversation,
+            role: role.into(),
+            profile: core
+                .config_snapshot()
+                .resolve(WorkKind::Analysis, RoleKind::Executor)
+                .map(ProfileChain::from),
+            cwd: cwd.into(),
+            add_dirs: vec![],
+            provider: "fixture".into(),
+            resume: None,
+            handoff: false,
+            replace_session: false,
+            inbox: vec![],
+            history_mail: Default::default(),
+            comments: vec![],
+            turn,
+        }
+    }
+
+    #[test]
+    fn the_same_closure_rebuilds_complete_prompts_with_fresh_inputs() {
+        let (_directory, core, conversation, task, project) = boundary_fixture();
+        let large = "LARGE_SENTINEL é👩‍💻 ".repeat(600);
+        let mut contract: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
+        contract.goal = large.clone();
+        for text in [large.as_str(), "LAST_MESSAGE_SENTINEL"] {
+            core.store.add_message(&conversation, "user", text).unwrap();
+        }
+        let messages = core.store.messages_by(&conversation, "user", 0).unwrap();
+        let project_text = project.to_string_lossy();
+        let risks = default_for_task(&contract);
+        let report = tasks::ReviewReport::Text("REPORT_SENTINEL");
+        let worker = |_, inputs: &mut TurnInputs| {
+            let spec = inputs.task_contract(&contract, ReadFor::Work);
+            Ok(tasks::worker_turn_prompt(&project_text, &spec, None, ""))
+        };
+        let reviewer = |_, inputs: &mut TurnInputs| {
+            Ok(tasks::reviewer_result_prompt(
+                &project_text,
+                &contract,
+                report.clone(),
+                None,
+                true,
+                "",
+                &[],
+                "",
+                inputs,
+                &risks,
+            ))
+        };
+        let orchestrator = |session: SessionContext, inputs: &mut TurnInputs| {
+            Ok(orchestrator_prompt(
+                &project,
+                session.introduce(),
+                &messages,
+                inputs,
+            ))
+        };
+        type Prompt<'a> = &'a dyn Fn(SessionContext, &mut TurnInputs) -> Result<String>;
+        let roles: [(String, Prompt<'_>, &str); 3] = [
+            (
+                format!("worker:{}", task.id),
+                &worker,
+                prompts::WORKER_READ_ONLY_CLOSING,
+            ),
+            (
+                format!("reviewer:{}", task.id),
+                &reviewer,
+                "REPORT_SENTINEL",
+            ),
+            (ORCHESTRATOR.into(), &orchestrator, "LAST_MESSAGE_SENTINEL"),
+        ];
+        for (role, prompt, marker) in roles {
+            let state = state_for(&core, &conversation, &role, &project);
+            let build = || {
+                let mut inputs = TurnInputs::default();
+                let spec = spec_at(&project);
+                let text =
+                    prepare_prompt(&core, &state, &spec, false, prompt, &mut inputs).unwrap();
+                let index = inputs.read("turn", &json!({})).unwrap();
+                let first = inputs.read("turn", &json!({"input":"input-1"})).unwrap();
+                (text, index, first)
+            };
+            let first = build();
+            assert_eq!(first, build(), "{role}");
+            assert!(first.0.contains(marker), "{role}: {}", first.0);
+            assert!(first.0.contains("input-1"), "{role}: {}", first.0);
+            assert!(
+                first.2["text"].as_str().unwrap().contains("LARGE_SENTINEL"),
+                "{role}"
+            );
+            core.store
+                .finish_turn(&state.turn.id, store::TurnStatus::Done, None)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn only_a_switched_session_is_told_the_previous_agent_was_cut_off() {
+        let (_directory, core, conversation, _task, project) = boundary_fixture();
+        let state = state_for(&core, &conversation, PLAN_REVIEWER, &project);
+        let spec = spec_at(&project);
+        let build = |switched| {
+            prepare_prompt(
+                &core,
+                &state,
+                &spec,
+                switched,
+                |session, _| {
+                    assert_eq!(session.switched, switched);
+                    Ok("ASSIGNMENT".into())
+                },
+                &mut TurnInputs::default(),
+            )
+            .unwrap()
+        };
+        let section = format!(
+            "## {}\n\n{}\n\n",
+            prompts::PROVIDER_SWITCH_LABEL,
+            prompts::PROVIDER_SWITCH_GUIDANCE
+        );
+        let usual = build(false);
+        assert!(
+            !usual.contains(prompts::PROVIDER_SWITCH_GUIDANCE),
+            "{usual}"
+        );
+        let switched = build(true);
+        assert_eq!(switched.matches(&section).count(), 1, "{switched}");
+        assert_eq!(switched.replace(&section, ""), usual);
     }
 }

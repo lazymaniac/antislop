@@ -1,4 +1,6 @@
 use super::*;
+use crate::invalid;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Task) {
     let dir = tempfile::tempdir().unwrap();
@@ -292,7 +294,7 @@ echo '{"type":"turn.completed"}'
                     conversation: &conversation,
                     plan_id: Some(task.plan_id.clone()),
                     role: role.clone(),
-                    profile: Ok(profile),
+                    profile: Ok(profile.into()),
                     cwd: dir.path().into(),
                     add_dirs: vec![],
 
@@ -300,13 +302,15 @@ echo '{"type":"turn.completed"}'
                     review_generation: None,
                 };
                 assert_eq!(
-                    core.turn(setup, &AtomicBool::new(false), |_, _| "Do the task".into())
+                    core.turn(setup, &AtomicBool::new(false), |_, _| Ok(
+                        "Do the task".into()
+                    ))
+                    .unwrap()
+                    .map(|s| serde_json::from_str::<turn_result::TurnResult>(&s)
                         .unwrap()
-                        .map(|s| serde_json::from_str::<turn_result::TurnResult>(&s)
-                            .unwrap()
-                            .text()
-                            .to_owned())
-                        .as_deref(),
+                        .text()
+                        .to_owned())
+                    .as_deref(),
                     Some("complete report")
                 );
             }
@@ -597,7 +601,7 @@ fn execute(
             cwd: PathBuf::from(core.store.conversation(conversation).unwrap().project),
             add_dirs: vec![],
 
-            profile: Ok(profile),
+            profile: Ok(profile.into()),
             upto_message: 0,
             review_generation: None,
         },
@@ -605,12 +609,12 @@ fn execute(
         // Production identity markers live in the Assignment opening; the
         // fixture prompt must carry them too now that prompts name no role.
         |_, _| {
-            if reviewer {
+            Ok(if reviewer {
                 "You review the result in the project. Submit review."
             } else {
                 "You are a worker on a team."
             }
-            .into()
+            .into())
         },
     )
     .unwrap()
@@ -634,6 +638,54 @@ fn turn_prompt(dir: &Path, turn: &str) -> String {
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+#[test]
+fn a_prompt_error_fails_the_turn_once_with_its_raw_text() {
+    let (dir, core, conversation, task) = fixture();
+    let binary = fake_cli(dir.path());
+    let role = format!("worker:{}", task.id);
+    let builds = AtomicUsize::new(0);
+    let answer = core
+        .turn(
+            TurnSetup {
+                session_policy: SessionPolicy::Independent,
+                conversation: &conversation,
+                plan_id: Some(task.plan_id.clone()),
+                role: role.clone(),
+                profile: Ok(fake_profile(&core, &binary).into()),
+                cwd: dir.path().into(),
+                add_dirs: vec![],
+                upto_message: 0,
+                review_generation: None,
+            },
+            &AtomicBool::new(false),
+            |_, _| {
+                builds.fetch_add(1, SeqCst);
+                Err(invalid("the retained report is unreadable"))
+            },
+        )
+        .unwrap();
+    assert!(answer.is_none());
+    assert_eq!(builds.into_inner(), 1);
+    let turn = core.store.last_turn(&conversation, &role).unwrap().unwrap();
+    assert_eq!(turn.status, store::TurnStatus::Failed);
+    assert_eq!(
+        turn.error.as_deref(),
+        Some("the retained report is unreadable")
+    );
+    let events = core.store.events_since(&conversation, 0, 100).unwrap();
+    let finished: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "turn_finished")
+        .collect();
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished[0].payload["status"], "failed");
+    assert_eq!(
+        finished[0].payload["error"],
+        "the retained report is unreadable"
+    );
+    assert!(events.iter().all(|event| event.kind != "agent"));
 }
 
 #[test]

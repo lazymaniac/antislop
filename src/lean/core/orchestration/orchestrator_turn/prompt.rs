@@ -436,6 +436,7 @@ mod tests {
                             crate::lean::prompt_context::SessionStart::Resumed
                         },
                         restarted: false,
+                        switched: false,
                     },
                     answered: 1,
                     asked: &asked,
@@ -563,6 +564,7 @@ mod tests {
                 session: SessionContext {
                     start: crate::lean::prompt_context::SessionStart::Resumed,
                     restarted: false,
+                    switched: false,
                 },
                 answered: 1,
                 asked: &[],
@@ -616,6 +618,7 @@ mod tests {
                             session: SessionContext {
                                 start,
                                 restarted: false,
+                                switched: false,
                             },
                             answered: 1,
                             asked: &[],
@@ -678,6 +681,7 @@ mod tests {
                     session: SessionContext {
                         start: crate::lean::prompt_context::SessionStart::Initial,
                         restarted: false,
+                        switched: false,
                     },
                     answered: 1,
                     asked: &[],

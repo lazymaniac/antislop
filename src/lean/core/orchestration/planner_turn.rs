@@ -156,7 +156,7 @@ impl Core {
                     let provider = setup
                         .profile
                         .as_ref()
-                        .map_or("unconfigured", |profile| agent::name(profile.provider));
+                        .map_or("unconfigured", |chain| agent::name(chain.primary.provider));
                     let turn = self.store.start_turn(
                         context.conversation,
                         PLANNER,
@@ -188,7 +188,7 @@ impl Core {
                 });
                 prompt.push_str(&reports);
             }
-            prompt
+            Ok(prompt)
         })
     }
 
@@ -292,7 +292,8 @@ fn planner_setup<'a>(context: &PlannerTurnContext<'a>) -> TurnSetup<'a> {
         role: PLANNER.into(),
         profile: context
             .config
-            .resolve(WorkKind::Planning, RoleKind::Planner),
+            .resolve(WorkKind::Planning, RoleKind::Planner)
+            .map(ProfileChain::from),
         cwd: context.project.clone(),
         add_dirs: vec![],
 

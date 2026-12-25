@@ -526,7 +526,9 @@ impl Core {
             conversation,
             plan_id: None,
             role: role.into(),
-            profile: config.resolve(kind, RoleKind::Executor),
+            profile: config
+                .resolve(kind, RoleKind::Executor)
+                .map(ProfileChain::from),
             cwd: project,
             add_dirs: vec![],
             upto_message,
@@ -543,12 +545,6 @@ impl Core {
                 question,
                 inputs,
             )
-            .unwrap_or_else(|error| {
-                format!(
-                    "Planning consultation {} is not supported: {error}",
-                    tasks::work_kind_name(kind)
-                )
-            })
         })?;
         if answer.is_none() {
             let error = self
