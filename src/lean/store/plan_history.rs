@@ -1,28 +1,30 @@
-use super::provider_blocks;
+use super::provider_blocks::{self, SwitchedTurns};
 use super::*;
 
 impl Store {
     /// Detailed history of one plan: its tasks, agents, turns, reports and verdicts.
     pub fn plan_history(&self, conversation: &str, plan_id: &str) -> Result<PlanHistory> {
-        self.conversation(conversation)?;
-        let tasks = self.plan(plan_id)?;
-        crate::require(
-            !tasks.is_empty(),
-            &format!("no plan {plan_id} in conversation {conversation}"),
-        )?;
+        self.assemble_history(conversation, plan_id, None)
+    }
 
+    pub(super) fn assemble_history(
+        &self,
+        conversation: &str,
+        plan_id: &str,
+        page_switched: Option<&SwitchedTurns>,
+    ) -> Result<PlanHistory> {
+        let tasks = self.plan_history_tasks(conversation, plan_id)?;
         let db = self.db();
         let (created_ms, is_active) = plan_history_timing(&db, conversation, plan_id)?;
-        let status = plan_history_status(&tasks);
-        let (turns, agents) = plan_history_sessions(&db, conversation, plan_id, &tasks)?;
+        let (turns, agents) =
+            plan_history_sessions(&db, conversation, plan_id, &tasks, page_switched)?;
         let (reports, verdicts) = plan_history_outcomes(&tasks);
-        let scope_id = plan_history_scope(&db, plan_id)?;
         Ok(PlanHistory {
-            scope_id,
+            scope_id: plan_history_scope(&db, plan_id)?,
             id: plan_id.to_string(),
             conversation_id: conversation.to_string(),
             created_ms,
-            status,
+            status: plan_history_status(&tasks),
             is_active,
             tasks,
             agents,
@@ -30,6 +32,16 @@ impl Store {
             reports,
             verdicts,
         })
+    }
+
+    fn plan_history_tasks(&self, conversation: &str, plan_id: &str) -> Result<Vec<Task>> {
+        self.conversation(conversation)?;
+        let tasks = self.plan(plan_id)?;
+        crate::require(
+            !tasks.is_empty(),
+            &format!("no plan {plan_id} in conversation {conversation}"),
+        )?;
+        Ok(tasks)
     }
 }
 
@@ -63,9 +75,13 @@ fn plan_history_sessions(
     conversation: &str,
     plan_id: &str,
     tasks: &[Task],
+    page_switched: Option<&SwitchedTurns>,
 ) -> Result<(Vec<SessionInfo>, Vec<PlanAgentInfo>)> {
     let mut turns = plan_history_turn_rows(db, conversation, plan_id, tasks)?;
-    provider_blocks::name_switched_turns(db, conversation, &mut turns)?;
+    match page_switched {
+        Some(switched) => provider_blocks::apply_switched_turns(switched, &mut turns),
+        None => provider_blocks::name_switched_turns(db, conversation, &mut turns)?,
+    }
     let agents = plan_history_agents(&turns, tasks);
     Ok((turns, agents))
 }

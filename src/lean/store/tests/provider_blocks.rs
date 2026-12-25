@@ -12,14 +12,14 @@ use crate::lean::{ORCHESTRATOR, PLANNER};
 use serde_json::json;
 use std::slice;
 
-struct Fixture {
+pub(super) struct Fixture {
     dir: tempfile::TempDir,
-    store: Store,
-    conversation: String,
+    pub(super) store: Store,
+    pub(super) conversation: String,
     message: u64,
 }
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store
@@ -39,13 +39,31 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn turn(&self, role: &str, plan: Option<&str>) -> Turn {
+    pub(super) fn turn(&self, role: &str, plan: Option<&str>) -> Turn {
+        self.turn_in(&self.conversation, role, plan)
+    }
+
+    pub(super) fn turn_in(&self, conversation: &str, role: &str, plan: Option<&str>) -> Turn {
         self.store
-            .start_turn(&self.conversation, role, "claude", self.message, plan)
+            .start_turn(conversation, role, "claude", self.message, plan)
             .unwrap()
     }
 
-    fn task(&self) -> Task {
+    pub(super) fn other_conversation(&self) -> String {
+        self.store.create_conversation("/elsewhere").unwrap().id
+    }
+
+    pub(super) fn query_plan(&self, sql: &str, values: [&str; 4]) -> Vec<String> {
+        let db = self.store.db();
+        let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        statement
+            .query_map(values, |row| row.get("detail"))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    pub(super) fn task(&self) -> Task {
         self.store
             .add_plan(
                 &self.conversation,
@@ -146,7 +164,7 @@ impl Fixture {
     }
 }
 
-fn quota() -> ProviderBlock {
+pub(super) fn quota() -> ProviderBlock {
     ProviderBlock {
         cause: BlockCause::Quota,
         reason: "usage limit reached, token=sk-do-not-store".into(),
@@ -154,7 +172,7 @@ fn quota() -> ProviderBlock {
     }
 }
 
-fn request<'a>(turn: &'a Turn, block: &'a ProviderBlock) -> SwitchRequest<'a> {
+pub(super) fn request<'a>(turn: &'a Turn, block: &'a ProviderBlock) -> SwitchRequest<'a> {
     SwitchRequest {
         blocked_turn: &turn.id,
         role: &turn.role,

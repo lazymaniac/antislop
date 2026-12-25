@@ -9,11 +9,26 @@ use crate::lean::task_role;
 use crate::require;
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::json;
+#[cfg(test)]
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::Duration;
 
 /// How long a block that announced no reset time is remembered.
 pub(in crate::lean) const UNKNOWN_RESET_WAIT: Duration = Duration::from_secs(5 * 60);
+
+pub(in crate::lean) const ANOTHER_PROFILE_RAN_SINCE: &str = "
+    WITH last AS (
+      SELECT started_ms,rowid AS id FROM turns
+      WHERE conversation_id=?1 AND role=?2 AND session_id=?3
+      ORDER BY started_ms DESC,rowid DESC LIMIT 1
+    )
+    SELECT EXISTS(SELECT 1 FROM last, turns t
+      JOIN events e ON e.conversation_id=t.conversation_id AND e.turn_id=t.id
+        AND e.kind='turn_queued'
+      WHERE t.conversation_id=?1 AND t.role=?2
+        AND (t.started_ms,t.rowid)>(last.started_ms,last.id)
+        AND json_extract(e.payload,'$.profile') IS NOT ?4)";
 
 #[derive(Debug, Clone, Copy)]
 pub(in crate::lean) struct Learned<'a> {
@@ -225,16 +240,7 @@ impl Store {
         profile: &str,
     ) -> Result<bool> {
         Ok(self.db().query_row(
-            "WITH last AS (
-               SELECT started_ms,rowid AS id FROM turns
-               WHERE conversation_id=?1 AND role=?2 AND session_id=?3
-               ORDER BY started_ms DESC,rowid DESC LIMIT 1
-             )
-             SELECT EXISTS(SELECT 1 FROM last, turns t
-               JOIN events e ON e.turn_id=t.id AND e.kind='turn_queued'
-               WHERE t.conversation_id=?1 AND t.role=?2
-                 AND (t.started_ms,t.rowid)>(last.started_ms,last.id)
-                 AND json_extract(e.payload,'$.profile') IS NOT ?4)",
+            ANOTHER_PROFILE_RAN_SINCE,
             [conversation, role, session, profile],
             |row| row.get(0),
         )?)
@@ -339,19 +345,28 @@ pub(in crate::lean) struct SwitchedTurn {
 
 impl SwitchedTurn {
     pub(in crate::lean) fn name(
-        self,
+        &self,
         profile: &mut Option<String>,
         switched_to: &mut Option<String>,
     ) {
-        *profile = profile.take().or(self.profile);
-        *switched_to = self.switched_to;
+        *profile = profile.take().or_else(|| self.profile.clone());
+        switched_to.clone_from(&self.switched_to);
     }
+}
+
+pub(in crate::lean) type SwitchedTurns = HashMap<String, SwitchedTurn>;
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::lean) static SWITCH_READS: Cell<usize> = const { Cell::new(0) };
 }
 
 pub(in crate::lean) fn switched_turns(
     db: &Connection,
     conversation: &str,
-) -> Result<HashMap<String, SwitchedTurn>> {
+) -> Result<SwitchedTurns> {
+    #[cfg(test)]
+    SWITCH_READS.set(SWITCH_READS.get() + 1);
     let mut statement = db.prepare(
         "SELECT payload FROM events WHERE conversation_id=?1 AND kind='agent_switched' ORDER BY seq",
     )?;
@@ -377,13 +392,16 @@ pub(super) fn name_switched_turns(
     conversation: &str,
     sessions: &mut [SessionInfo],
 ) -> Result<()> {
-    let mut switched = switched_turns(db, conversation)?;
+    apply_switched_turns(&switched_turns(db, conversation)?, sessions);
+    Ok(())
+}
+
+pub(super) fn apply_switched_turns(switched: &SwitchedTurns, sessions: &mut [SessionInfo]) {
     for session in sessions {
-        if let Some(turn) = switched.remove(&session.turn_id) {
+        if let Some(turn) = switched.get(&session.turn_id) {
             turn.name(&mut session.profile, &mut session.switched_to);
         }
     }
-    Ok(())
 }
 
 fn blocked_turn_tx(tx: &Transaction<'_>, request: &SwitchRequest<'_>) -> Result<BlockedTurn> {

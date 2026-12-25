@@ -23,6 +23,8 @@ mod plan_revision;
 mod provider_blocks;
 #[path = "tests/review_risks.rs"]
 mod review_risks;
+#[path = "tests/switch_reads.rs"]
+mod switch_reads;
 
 impl Store {
     pub(in crate::lean) fn test_completion(&self, task: &Task, report: &str) {
