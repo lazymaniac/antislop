@@ -8,8 +8,8 @@ pub(super) struct Browser {
     pub loading: bool,
     pub error: Option<String>,
     plan: Option<crate::lean::store::PlanHistory>,
-    view: View,
-    plan_view: PlanView,
+    pub(in crate::lean::tui) view: View,
+    pub(in crate::lean::tui) plan_view: PlanView,
 }
 
 impl Browser {
@@ -53,12 +53,30 @@ impl Browser {
         self.sync_document();
     }
 
+    pub(super) fn idle_reason(&self, key: event::KeyEvent) -> Option<&'static str> {
+        if !key.modifiers.difference(KeyModifiers::SHIFT).is_empty() {
+            return None;
+        }
+        match key.code {
+            KeyCode::Char('[') if !self.loading && self.offset + 1 >= self.total => {
+                Some("there is no older plan")
+            }
+            KeyCode::Char(']') if !self.loading && self.offset == 0 => {
+                Some("there is no newer plan")
+            }
+            KeyCode::Char('b') if self.view.tasks.is_empty() => {
+                Some("there is no task graph to show")
+            }
+            _ => None,
+        }
+    }
+
     pub fn key(&mut self, key: event::KeyEvent) -> bool {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => return false,
             KeyCode::Char('[') => self.page_older(),
             KeyCode::Char(']') => self.page_newer(),
-            KeyCode::Char('v') if key.modifiers.is_empty() && !self.view.tasks.is_empty() => {
+            KeyCode::Char('b') if key.modifiers.is_empty() && !self.view.tasks.is_empty() => {
                 self.plan_view.graph_focused = !self.plan_view.graph_focused;
                 self.plan_view.graph_reveal = true;
             }

@@ -29,6 +29,7 @@ impl App {
             return;
         }
         let Some(plan) = self.view.plan.clone() else {
+            self.notice = Some("✗ there is no plan whose agents to act on".into());
             return;
         };
         match self.unblock_task(named) {
@@ -106,12 +107,7 @@ impl App {
             .and_then(|value| value.as_str().map(str::to_owned))
             .unwrap_or_default();
         let target = format!("unblock:{action}:{}:{}", state.plan, state.task);
-        let input = self.get_comment_draft(&target);
-        self.editor = Some(Editor {
-            target,
-            input,
-            diff_anchor: None,
-        });
+        self.open_comment_editor(target);
     }
 
     fn start_unblock_recovery(&self, state: unblock::Unblock, choice: unblock::Choice) {

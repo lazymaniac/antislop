@@ -4,7 +4,8 @@
 //! row, so presentation changes cannot silently hide a stale raw-path wait.
 
 use crate::support::helpers::{
-    BACKSPACE, CTRL_O, CTRL_R, CTRL_S, DOWN, ENTER, ESC, F1, F8, TAB, UP, escape, settle,
+    BACKSPACE, CTRL_O, CTRL_R, CTRL_S, DOWN, ENTER, ESC, TAB, UP, escape,
+    leave_autofocused_composer, settle,
 };
 use crate::support::providers::{DiscoveryMode, install_discovery_provider};
 use crate::support::{Fixture, FixtureOptions, Foreground, Keyboard, MultiProjectFixture, cases};
@@ -187,6 +188,8 @@ fn select_compact_section(fg: &mut Foreground, position: usize) {
 }
 
 fn navigate_to_back(fg: &mut Foreground, label: &str) {
+    // A half-drawn frame can show the cursor elsewhere, and this only moves up.
+    settle(fg);
     for _ in 0..100 {
         if let Some((_, row)) = fg.display.find(label)
             && fg.display.cursor().1 == i64::from(row)
@@ -205,10 +208,11 @@ fn navigate_to_back(fg: &mut Foreground, label: &str) {
 fn ui_cf_001() {
     let mut fixture = custom_fixture();
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
 
-    // Open the Config Editor (F8) and check the section list.
-    fg.key(F8);
+    // Open the Config Editor (`C`) and check the section list.
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
     fg.wait_text("> Orchestrator (1)");
 
@@ -256,7 +260,7 @@ fn ui_cf_001() {
     fg.wait_for("editor hidden", |display| {
         display.find("Configuration (project)").is_none()
     });
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
     settle(&mut fg);
     assert!(
@@ -279,9 +283,10 @@ fn ui_cf_002() {
     let profile_fields = fixture_field_count(&fixture, "profiles");
     let routing_fields = fixture_field_count(&fixture, "routing");
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
 
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
 
     // Adding a profile with Ctrl+N appends the entry immediately.
@@ -422,9 +427,10 @@ fn ui_cf_003() {
     set_executable(&launcher);
 
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
 
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
 
     // Navigate to the alpha model control and run discovery (Ctrl+O).
@@ -621,8 +627,26 @@ fn wait_for_log_line(project: &Path, needle: &str) -> String {
     }
 }
 
+fn open_help_from_detail(fg: &mut Foreground) {
+    fg.key(F2);
+    fg.wait_text("Esc back");
+    fg.key(b"?");
+    fg.wait_for("help over the detail page", |display| {
+        display.find("Esc back").is_none()
+    });
+}
+
+fn close_help_and_detail(fg: &mut Foreground) {
+    escape(fg);
+    fg.wait_text("Esc back");
+    escape(fg);
+    fg.wait_for("detail page closed", |display| {
+        display.find("Esc back").is_none()
+    });
+}
+
 /// Genuine PTY workspace switch: a slow discovery started in project A must
-/// stay isolated while project B (switched to through the Ctrl+G picker)
+/// stay isolated while project B (switched to through the `O` picker)
 /// discovers through its own relative wrapper, and an explicit B pick
 /// persists only in B's file.
 fn workspace_switch_discovery_phase() {
@@ -639,8 +663,9 @@ fn workspace_switch_discovery_phase() {
     let a_config_before = std::fs::read_to_string(a.join("antislop.toml")).unwrap();
 
     let mut fg = mp.foreground(0, 160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
     navigate_to(&mut fg, "default: Model override");
     fg.wait_text("a-base");
@@ -658,7 +683,7 @@ fn workspace_switch_discovery_phase() {
     );
 
     // Switch workspace through the UI while A's fetch is still in flight.
-    // Escape is deliberately settled: batching it with Ctrl+G would make
+    // Escape is deliberately settled: batching it with `O` would make
     // the terminal parser consume it as an escape prefix. The first Escape
     // closes only the picker; the second closes the editor so the global
     // project shortcut is reachable.
@@ -670,12 +695,13 @@ fn workspace_switch_discovery_phase() {
     fg.wait_for("A config editor hidden", |display| {
         display.find("Configuration (project)").is_none()
     });
-    fg.key(b"\x07");
+    fg.key(b"O");
     fg.wait_text("projects · Enter open · type a path");
     fg.key(b"/p1");
     fg.key(ENTER);
-    settle(&mut fg);
-    fg.key(F8);
+    fg.wait_text("antislop  p1");
+    leave_autofocused_composer(&mut fg);
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
     navigate_to(&mut fg, "default: Model override");
     fg.wait_text("b-base");
@@ -767,9 +793,10 @@ fn ui_cf_004() {
     let mut fixture = custom_fixture();
     let config_path = fixture.project.join("antislop.toml");
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
 
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
 
     // Dirty an early field with an invalid boolean, then a routing field with
@@ -896,8 +923,9 @@ fn ui_cf_005() {
     // Compact geometry: below 40 columns, so the pager + field window
     // renders instead of the side-by-side panel.
     let mut fg = fixture.foreground(39, 12, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Config (project)");
     fg.wait_text("1/6");
     fg.key(DOWN);
@@ -905,13 +933,13 @@ fn ui_cf_005() {
     fg.key(SHIFT_RIGHT);
     fg.wait_text("3/6");
 
-    // F1 opens the context help over the editor; Esc returns to the editor.
-    fg.key(F1);
+    // `?` is text in a field, so the context help opens from a detail page.
+    open_help_from_detail(&mut fg);
     for _ in 0..30 {
         fg.key(DOWN);
     }
     fg.wait_text("Compact view");
-    fg.key(ESC);
+    close_help_and_detail(&mut fg);
     fg.wait_text("Config (project)");
 
     // The model picker is a bounded full-area viewport at this size too.
@@ -968,8 +996,9 @@ fn compact_actions_phase() {
         |_, _| {},
     );
     let mut fg = fixture.foreground(39, 12, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Config (project)");
     select_compact_section(&mut fg, 3);
     navigate_to_value(&mut fg, "base-model");
@@ -979,13 +1008,12 @@ fn compact_actions_phase() {
         fg.resize(columns, rows);
         settle(&mut fg);
         fg.wait_text("base-model-zq");
-        println!("--- F8 {columns}x{rows} ---\n{}", fg.display.text());
+        println!("--- config {columns}x{rows} ---\n{}", fg.display.text());
         for action in [
             "Ctrl+S save",
             "Ctrl+R reload",
             "Ctrl+O models",
             "Ctrl+D delete",
-            "F1 help",
             "F2 detail",
             "Esc close",
             "Shift+←/→ sections",
@@ -1002,12 +1030,12 @@ fn compact_actions_phase() {
 
     fg.resize(12, 5);
     settle(&mut fg);
-    fg.wait_text("F1 help");
-    println!("--- F8 12x5 ---\n{}", fg.display.text());
+    fg.wait_text("F2 detail");
+    println!("--- config 12x5 ---\n{}", fg.display.text());
     assert!(cursor_line(&fg).contains("-zq"), "{}", fg.display.text());
-    fg.key(F1);
+    open_help_from_detail(&mut fg);
     fg.wait_text("help ↑/↓ Esc");
-    println!("--- F1 12x5 ---\n{}", fg.display.text());
+    println!("--- help 12x5 ---\n{}", fg.display.text());
     let mut missing = vec![
         "Ctrl+S:",
         "save/apply:",
@@ -1018,7 +1046,7 @@ fn compact_actions_phase() {
         "Ctrl+D:",
         "Ctrl+O:",
         "F2: detail",
-        "F1: this",
+        "?: this",
     ];
     for _ in 0..90 {
         let screen = fg.display.text();
@@ -1030,8 +1058,8 @@ fn compact_actions_phase() {
         settle(&mut fg);
     }
     assert!(missing.is_empty(), "unreachable in help: {missing:?}");
-    escape(&mut fg);
-    fg.wait_text("F1 help");
+    close_help_and_detail(&mut fg);
+    fg.wait_text("F2 detail");
     assert!(cursor_line(&fg).contains("-zq"), "{}", fg.display.text());
 }
 
@@ -1061,8 +1089,9 @@ fn compact_tiny_phase() {
     set_executable(&launcher);
 
     let mut fg = fixture.foreground(12, 5, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Config (pro");
     fg.key(DOWN);
     settle(&mut fg);
@@ -1096,9 +1125,9 @@ fn compact_tiny_phase() {
     fg.wait_text("Model picke");
     fg.wait_text("tiny");
 
-    // F1 help is a real scrolling modal at 12x5. Reach its compact-view
+    // The help is a real scrolling modal at 12x5. Reach its compact-view
     // entry, then return without losing the editor draft.
-    fg.key(F1);
+    open_help_from_detail(&mut fg);
     let mut saw_compact_help = false;
     for _ in 0..180 {
         if fg.display.find("Compact").is_some() {
@@ -1113,7 +1142,7 @@ fn compact_tiny_phase() {
         "compact help entry unreachable:\n{}",
         fg.display.text()
     );
-    escape(&mut fg);
+    close_help_and_detail(&mut fg);
     fg.wait_text("Config (pro");
     fg.wait_text("tiny");
 
@@ -1177,8 +1206,9 @@ fn compact_add_delete_phase(columns: u16, rows: u16) {
         |_, _| {},
     );
     let mut fg = fixture.foreground(columns, rows, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Config (pro");
     select_compact_section(&mut fg, 4);
     fg.key(CTRL_N_BYTE);
@@ -1198,8 +1228,8 @@ fn compact_add_delete_phase(columns: u16, rows: u16) {
 
     // Help is a modal above the chooser; closing it must not discard the
     // chooser or any draft, and the same choice remains available.
-    fg.key(F1);
-    fg.wait_text("help");
+    fg.key(b"?");
+    fg.wait_text("help ");
     escape(&mut fg);
     fg.wait_text("Add");
     fg.wait_text("> agy");
@@ -1245,8 +1275,9 @@ fn compact_edit_reload_phase() {
         |_, _| {},
     );
     let mut fg = fixture.foreground(39, 12, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Config (project)");
     select_compact_section(&mut fg, 2);
     navigate_to_value(&mut fg, "On");
@@ -1332,8 +1363,9 @@ fn compact_error_phase() {
         |_, _| {},
     );
     let mut fg = fixture.foreground(39, 12, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Config (project)");
     select_compact_section(&mut fg, 3);
     navigate_to_value(&mut fg, "gemini");
@@ -1382,8 +1414,9 @@ fn unicode_theme_phase() {
         command.env("NO_COLOR", "1");
         command.env("ANTISLOP_ASCII", "1");
     });
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Config (project)");
     select_compact_section(&mut fg, 3);
     navigate_to_value(&mut fg, "base-model");
@@ -1397,9 +1430,8 @@ fn unicode_theme_phase() {
 
     // Help and the model picker are separate modals; neither may erase the
     // Unicode draft when they close.
-    fg.key(F1);
-    fg.wait_text("help");
-    escape(&mut fg);
+    open_help_from_detail(&mut fg);
+    close_help_and_detail(&mut fg);
     fg.wait_text("zażółć");
     fg.key(CTRL_O);
     fg.wait_text("Models for");
@@ -1430,7 +1462,7 @@ const FOOTER_KEYS: [&str; 8] = [
     "Ctrl+R reload: discards dirty on success",
     "Ctrl+O models",
     "Ctrl+D delete",
-    "F1 help",
+    "Ctrl+N add",
     "F2 detail",
     "Shift+Left/Right section",
     "Esc close",
@@ -1461,11 +1493,12 @@ fn audited_sizes_phase() {
     let mut fixture = Fixture::new(|_, _| {});
     for (columns, rows) in [(80, 24), (60, 20), (40, 12), (160, 50)] {
         let mut fg = fixture.foreground(columns, rows, Keyboard::Degraded);
+        leave_autofocused_composer(&mut fg);
         fg.assert_active();
-        fg.key(F8);
+        fg.key(b"C");
         fg.wait_text("Configuration (project)");
         settle(&mut fg);
-        println!("--- F8 {columns}x{rows} ---\n{}", fg.display.text());
+        println!("--- config {columns}x{rows} ---\n{}", fg.display.text());
         for key in FOOTER_KEYS {
             assert!(
                 fg.display.find(key).is_some(),

@@ -8,8 +8,7 @@
 //! the observer lease handoff.
 
 use crate::support::helpers::{
-    BACKSPACE, CTRL_G, CTRL_K, CTRL_L, CTRL_O, CTRL_P, CTRL_R, ENTER, ESC, F1, F8, PAGE_UP, escape,
-    settle,
+    BACKSPACE, CTRL_R, ENTER, ESC, PAGE_UP, escape, leave_autofocused_composer, settle,
 };
 use crate::support::{Fixture, FixtureOptions, Keyboard, MultiProjectFixture, cases, providers};
 use antislop::lean::daemon::{ConversationRequest, Request};
@@ -19,9 +18,7 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
-const CTRL_F_BYTE: &[u8] = b"\x06";
-const CTRL_N_BYTE: &[u8] = b"\x0e";
-const CTRL_T: &[u8] = b"\x14";
+const DELETE: &[u8] = b"\x1b[3~";
 
 cases! {
     ui_pk_001_command_palette => ("UI-PK-001", "core_vs_extended", ui_pk_001);
@@ -69,17 +66,18 @@ fn remember_project(captured: &Rc<RefCell<Option<std::path::PathBuf>>>, project:
 fn ui_pk_001() {
     let mut fixture = Fixture::new(|_, _| {});
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg);
     fg.assert_active();
 
-    // Focus composer with Ctrl+K and type an unsent draft to verify Esc keeps it.
-    fg.key(CTRL_K);
+    // Focus composer with `i` and type an unsent draft to verify Esc keeps it.
+    fg.key(b"i");
     fg.key(b"unsent draft text");
     fg.wait_text("unsent draft text");
 
-    // Ctrl+P with an empty query lists the concise core actions only: the
+    // `:` with an empty query lists the concise core actions only: the
     // extended workflow and flow-editor commands are hidden.
     escape(&mut fg);
-    fg.key(CTRL_P);
+    fg.key(b":");
     fg.wait_text("Approvals: you decide what agents may do");
     fg.wait_text("Take control");
     assert!(
@@ -120,21 +118,25 @@ fn ui_pk_001() {
     fg.wait_text("> plan");
     fg.wait_text("Plan: accept proposed plan");
 
-    // F1 opens Picker help over the Palette; Esc returns to the Palette.
-    fg.key(F1);
-    fg.wait_text("help · Esc closes");
-    fg.key(ESC);
+    // `?` is part of the query, not a help key; Backspace removes it.
+    fg.key(b"?");
+    fg.wait_text("> plan?");
+    assert!(
+        fg.display.find("help · Esc closes").is_none(),
+        "a picker query must not open Help"
+    );
+    fg.key(BACKSPACE);
     fg.wait_text("> plan");
 
     // Esc closes the Palette and preserves the unsent composer draft.
     escape(&mut fg);
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.wait_text("unsent draft text");
 }
 
 fn ui_pk_002() {
     // Session A carries a long transcript with a tail anchor; session B
-    // carries its own pending decision. Ctrl+N then adds session C.
+    // carries its own pending decision. `n` then adds session C.
     let captured = project_capture();
     let sink = captured.clone();
     let mut fixture = Fixture::with_options(
@@ -181,14 +183,14 @@ fn ui_pk_002() {
 
     // Session A keeps a composer draft; Esc only moves focus off the
     // composer, never discarding the draft.
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.key(b"draft-A");
     fg.wait_text("draft-A");
     escape(&mut fg);
 
     // Switch into session B through the Conversation Switcher: its decision
     // queue head arrives, and A's draft does not leak in.
-    fg.key(CTRL_O);
+    fg.key(b"o");
     fg.wait_text("switch conversation");
     fg.key(b"isolation-target-B");
     fg.wait_text("isolation-target-B");
@@ -202,60 +204,60 @@ fn ui_pk_002() {
 
     // Back to session A: the composer draft returns and B's decision queue
     // does not follow.
-    fg.key(CTRL_O);
+    fg.key(b"o");
     fg.wait_text("switch conversation");
     fg.key(b"ACTIVE-session-A");
     fg.wait_text("ACTIVE-session-A");
     fg.key(ENTER);
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.wait_text("draft-A");
     assert!(
         fg.display.find("Isolation decision question?").is_none(),
         "B's decision queue must not follow into A"
     );
 
-    // Ctrl+N creates session C directly; it opens with a clean composer.
+    // `n` creates session C directly; it opens with a clean composer.
     escape(&mut fg);
-    fg.key(CTRL_N_BYTE);
+    fg.key(b"n");
     fg.wait_for("session C opens clean", |display| {
         display.find("draft-A").is_none()
     });
     settle(&mut fg);
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.key(b"draft-C");
     fg.wait_text("draft-C");
 
     // C's draft survives a trip through A, proving per-session composer
     // isolation in both directions.
     escape(&mut fg);
-    fg.key(CTRL_O);
+    fg.key(b"o");
     fg.wait_text("switch conversation");
     fg.key(b"ACTIVE-session-A");
     fg.wait_text("ACTIVE-session-A");
     fg.key(ENTER);
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.wait_text("draft-A");
     escape(&mut fg);
-    fg.key(CTRL_O);
+    fg.key(b"o");
     fg.wait_text("switch conversation");
     fg.key(b"New session");
     fg.wait_text("New session");
     fg.key(ENTER);
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.wait_text("draft-C");
 
     // Scroll isolation: open A's Conversation workbench, scroll away from
     // the tail anchor, visit C, and return — the scroll position is kept.
     escape(&mut fg);
-    fg.key(CTRL_O);
+    fg.key(b"o");
     fg.wait_text("switch conversation");
     fg.key(b"ACTIVE-session-A");
     fg.wait_text("ACTIVE-session-A");
     fg.key(ENTER);
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.wait_text("draft-A");
     escape(&mut fg);
-    fg.key(CTRL_T);
+    fg.key(b"w");
     fg.wait_text("Conversation");
     fg.key(PAGE_UP);
     fg.key(PAGE_UP);
@@ -263,15 +265,15 @@ fn ui_pk_002() {
     fg.wait_for("A tail scrolled away", |display| {
         display.find("A-tail-anchor latest message").is_none()
     });
-    fg.key(CTRL_O);
+    fg.key(b"o");
     fg.wait_text("switch conversation");
     fg.key(b"New session");
     fg.wait_text("New session");
     fg.key(ENTER);
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.wait_text("draft-C");
     escape(&mut fg);
-    fg.key(CTRL_O);
+    fg.key(b"o");
     fg.wait_text("switch conversation");
     fg.key(b"ACTIVE-session-A");
     fg.wait_text("ACTIVE-session-A");
@@ -289,7 +291,7 @@ fn ui_pk_002() {
     fg.key(b"zzq-search-marker");
     fg.key(ENTER);
     fg.wait_text("Filter: zzq-search-marker");
-    fg.key(CTRL_O);
+    fg.key(b"o");
     fg.wait_text("switch conversation");
     fg.key(b"New session");
     fg.wait_text("New session");
@@ -298,7 +300,7 @@ fn ui_pk_002() {
         display.find("zzq-search-marker").is_none()
     });
     escape(&mut fg);
-    fg.key(CTRL_O);
+    fg.key(b"o");
     fg.wait_text("switch conversation");
     fg.key(b"ACTIVE-session-A");
     fg.wait_text("ACTIVE-session-A");
@@ -341,11 +343,11 @@ fn ui_pk_003() {
 
     // Open the Conversation Switcher and filter to the active session: its
     // title is marked (current). Deleting it is blocked with a clear notice.
-    fg.key(CTRL_O);
+    fg.key(b"o");
     fg.wait_text("switch conversation");
     fg.key(b"ACTIVE-session-A");
     fg.wait_text("(current)");
-    fg.key(b"x");
+    fg.key(DELETE);
     fg.wait_text("y confirm");
     fg.key(b"y");
     settle(&mut fg);
@@ -368,13 +370,13 @@ fn ui_pk_003() {
         .unwrap();
     assert_eq!(active_exists, 1, "the active session must not be deleted");
 
-    // Filter to session B: x opens the confirmation bound to that exact row.
+    // Filter to session B: Del opens the confirmation bound to that exact row.
     for _ in 0..17 {
         fg.key(BACKSPACE);
     }
     fg.key(b"delete-target");
     fg.wait_text("delete-target-session-B goal");
-    fg.key(b"x");
+    fg.key(DELETE);
     fg.wait_text("y confirm");
 
     // n cancels the confirmation without deleting.
@@ -387,9 +389,9 @@ fn ui_pk_003() {
         "cancelling must not delete the session"
     );
 
-    // x then y confirms the deletion of that exact row: the switcher drops
+    // Del then y confirms the deletion of that exact row: the switcher drops
     // it and the daemon removes precisely that session id.
-    fg.key(b"x");
+    fg.key(DELETE);
     fg.wait_text("y confirm");
     fg.key(b"y");
     fg.wait_for("deleted session leaves the list", |display| {
@@ -440,13 +442,13 @@ fn ui_pk_004() {
     fg.assert_active();
 
     // A project draft, isolated from the other project's composer.
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.key(b"p0-draft");
     fg.wait_text("p0-draft");
 
     // The Project Switcher lists the live project and remembers p1 unopened.
     escape(&mut fg);
-    fg.key(CTRL_G);
+    fg.key(b"O");
     fg.wait_text("projects · Enter open · type a path");
     fg.wait_text("(not open)");
 
@@ -458,9 +460,9 @@ fn ui_pk_004() {
         display.find("p0-draft").is_none()
     });
     // Its proposed plan opens by itself once the session has loaded.
-    fg.wait_text("Tasks (v)");
+    fg.wait_text("Tasks (b)");
     escape(&mut fg);
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.wait_text("enter send");
     fg.key(b"p1-draft");
     fg.wait_text("p1-draft");
@@ -469,7 +471,7 @@ fn ui_pk_004() {
     // proposed conversation) and p0 shows the working badge for its live
     // orchestrator turn.
     escape(&mut fg);
-    fg.key(CTRL_G);
+    fg.key(b"O");
     fg.wait_text("projects · Enter open · type a path");
     fg.wait_text("(current)");
     fg.wait_text("!1");
@@ -480,20 +482,21 @@ fn ui_pk_004() {
     fg.key(ENTER);
     fg.wait_text("antislop  p0");
     settle(&mut fg);
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.wait_text("p0-draft");
 
     // Opening the arbitrary unopened directory works: it becomes the current
     // project with its own conversation.
     let unopened = mp.unopened_dir().to_string_lossy().to_string();
     escape(&mut fg);
-    fg.key(CTRL_G);
+    fg.key(b"O");
     fg.key(unopened.as_bytes());
     fg.wait_text("Open /");
     fg.key(ENTER);
     fg.wait_text("antislop  unopened");
     settle(&mut fg);
-    fg.key(CTRL_G);
+    leave_autofocused_composer(&mut fg);
+    fg.key(b"O");
     fg.wait_text("projects · Enter open · type a path");
     fg.key(b"/unopened");
     fg.wait_text("(current)");
@@ -501,9 +504,9 @@ fn ui_pk_004() {
 
     // An invalid path surfaces the raw error without crashing. The workbench
     // footer renders the notice verbatim.
-    fg.key(CTRL_T);
+    fg.key(b"w");
     fg.wait_text("Conversation");
-    fg.key(CTRL_G);
+    fg.key(b"O");
     fg.key(b"/nonexistent/antislop/invalid/path");
     fg.wait_text("Open /nonexistent");
     fg.key(ENTER);
@@ -541,10 +544,10 @@ fn ui_pk_005() {
         display.find("needle-alpha history entry").is_none()
     });
 
-    // 1. Ctrl+F history search: the picker lists the matching entry (which
+    // 1. `F` history search: the picker lists the matching entry (which
     // was not on screen), and Enter opens the Session Workbench Conversation
     // transcript at the searched history.
-    fg.key(CTRL_F_BYTE);
+    fg.key(b"F");
     fg.wait_text("search conversation");
     fg.key(b"needle-alpha");
     fg.wait_text("needle-alpha history entry");
@@ -573,7 +576,7 @@ fn ui_pk_005() {
     settle(&mut fg);
 
     // 3. Ctrl+R recipient picker sets the recipient without clearing the draft.
-    fg.key(CTRL_K);
+    fg.key(b"i");
     fg.key(b"keep my draft");
     fg.wait_text("keep my draft");
     fg.key(CTRL_R);
@@ -586,27 +589,30 @@ fn ui_pk_005() {
 fn ui_pk_006() {
     let mut fixture = Fixture::new(|_, _| {});
     let mut fg1 = fixture.foreground(160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg1);
     fg1.assert_active();
 
-    // Client 1 claims the conversation lease with a Change (Pause) and keeps
-    // an unsent draft behind it.
-    fg1.key(CTRL_P);
-    fg1.key(b"Pause");
+    // Client 1 claims the conversation lease with a Change (the approval mode;
+    // pause is refused while there is nothing to pause) and keeps an unsent
+    // draft behind it.
+    fg1.key(b":");
+    fg1.key(b"Approvals: you decide");
     fg1.key(ENTER);
     settle(&mut fg1);
-    fg1.key(CTRL_K);
+    fg1.key(b"i");
     fg1.key(b"fg1-draft");
     fg1.wait_text("fg1-draft");
     escape(&mut fg1);
 
     // Client 2 attaches as observer and shows the observer header badge.
     let mut fg2 = fixture.foreground(160, 50, Keyboard::Degraded);
+    leave_autofocused_composer(&mut fg2);
     fg2.assert_active();
     fg2.wait_text("observer ·");
 
     // A write attempt from the observer is rejected with the raw observer
     // error and does not mutate state.
-    fg2.key(CTRL_K);
+    fg2.key(b"i");
     fg2.key(b"observer-attempt");
     fg2.key(ENTER);
     fg2.wait_text("observer: another frontend controls this conversation");
@@ -618,7 +624,7 @@ fn ui_pk_006() {
 
     // Take control transfers the lease: the observer badge clears on client 2.
     escape(&mut fg2);
-    fg2.key(CTRL_P);
+    fg2.key(b":");
     fg2.key(b"Take control");
     fg2.key(ENTER);
     fg2.wait_for("observer badge cleared", |display| {
@@ -627,7 +633,7 @@ fn ui_pk_006() {
 
     // Client 1 cleanly degrades to observer without losing its draft.
     fg1.wait_text("observer ·");
-    fg1.key(CTRL_K);
+    fg1.key(b"i");
     fg1.wait_text("fg1-draft");
 }
 
@@ -660,13 +666,13 @@ fn ui_pk_007() {
 
     // The Command Palette executes the extended Pause action: the session
     // enters the paused state.
-    fg.key(CTRL_P);
+    fg.key(b":");
     fg.key(b"Pause");
     fg.key(ENTER);
     fg.wait_text("paused");
 
     // ...and the extended Continue action returns it to running.
-    fg.key(CTRL_P);
+    fg.key(b":");
     fg.key(b"Continue");
     fg.key(ENTER);
     fg.wait_for("execution resumed", |display| {
@@ -674,7 +680,7 @@ fn ui_pk_007() {
     });
 
     // The Configuration action opens the editor.
-    fg.key(F8);
+    fg.key(b"C");
     fg.wait_text("Configuration (project)");
     escape(&mut fg);
 
@@ -689,7 +695,7 @@ fn ui_pk_007() {
     escape(&mut fg);
 
     // The Plan action opens the current plan document.
-    fg.key(CTRL_L);
+    fg.key(b"p");
     fg.wait_text("Palette plan witness");
     escape(&mut fg);
 
@@ -707,7 +713,7 @@ fn ui_pk_007() {
 
     // The Command Palette executes the extended Steer action: the selected
     // task's agent surface opens for steering.
-    fg.key(CTRL_P);
+    fg.key(b":");
     fg.key(b"Steer");
     fg.key(ENTER);
     fg.wait_text("UI-PK-007 palette task");

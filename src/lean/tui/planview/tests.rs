@@ -160,7 +160,7 @@ fn an_open_comment_blocks_acceptance_through_keys_and_the_action_bar() {
     let mut plan = PlanView::new("p".into());
     assert_eq!(
         press(&mut plan, &view, KeyCode::Char('a')),
-        PlanAction::None
+        PlanAction::Unavailable("send the draft comments (Review) and resolve the rest first")
     );
     plan.button = BottomButton::Accept;
     assert_eq!(press(&mut plan, &view, KeyCode::Enter), PlanAction::None);
@@ -234,8 +234,8 @@ fn review_sends_the_drafts_only_when_there_are_some() {
     view.plan = Some("p".into());
     let mut plan = PlanView::new("p".into());
     assert_eq!(
-        press(&mut plan, &view, KeyCode::Char('R')),
-        PlanAction::None
+        press(&mut plan, &view, KeyCode::Char('V')),
+        PlanAction::Unavailable("there are no draft comments to send")
     );
     plan.button = BottomButton::Review;
     assert_eq!(press(&mut plan, &view, KeyCode::Enter), PlanAction::None);
@@ -244,7 +244,7 @@ fn review_sends_the_drafts_only_when_there_are_some() {
     view.comments.insert(2, comment(2, "open", 3));
     assert_eq!(view.draft_plan_comments().len(), 1);
     assert_eq!(
-        press(&mut plan, &view, KeyCode::Char('R')),
+        press(&mut plan, &view, KeyCode::Char('V')),
         PlanAction::SubmitReview
     );
     assert_eq!(
@@ -258,7 +258,7 @@ fn review_sends_the_drafts_only_when_there_are_some() {
     term.draw(|f| plan.draw(f, f.area(), &view, &theme))
         .unwrap();
     let text = screen(&term).join("\n");
-    assert!(text.contains("R send review"), "{text}");
+    assert!(text.contains("V send review"), "{text}");
     assert!(text.contains("1 draft comment(s)"), "{text}");
     assert!(text.contains("1 unresolved comment(s)"), "{text}");
     assert!(
@@ -273,7 +273,7 @@ fn review_sends_the_drafts_only_when_there_are_some() {
     // D takes back the draft on the cursor's line.
     plan.cursor = 1;
     assert_eq!(
-        press(&mut plan, &view, KeyCode::Char('D')),
+        press(&mut plan, &view, KeyCode::Char('d')),
         PlanAction::ToggleResolveComment {
             id: 1,
             next_status: "deleted".into()
@@ -292,7 +292,7 @@ fn review_sends_the_drafts_only_when_there_are_some() {
     );
     plan.cursor = 0;
     assert_eq!(
-        press(&mut plan, &view, KeyCode::Char('D')),
+        press(&mut plan, &view, KeyCode::Char('d')),
         PlanAction::ToggleResolveComment {
             id: 3,
             next_status: "deleted".into()
@@ -322,7 +322,7 @@ fn split_plan_keeps_prose_and_comment_anchors_and_draws_dependency_edges() {
         .unwrap();
     assert!(plan.doc_area.right() < plan.graph_area.x);
     let text = screen(&term).join("\n");
-    assert!(text.contains("Description (v)"));
+    assert!(text.contains("Description (b)"));
     assert!(text.contains("Opis 👩‍💻") && text.contains("e\u{301}"));
     assert!(text.contains("Title t1"));
     assert!(text.contains("Title t2"));
@@ -341,13 +341,13 @@ fn split_plan_keeps_prose_and_comment_anchors_and_draws_dependency_edges() {
         PlanAction::CommentLine { line: 12, .. }
     ));
     assert_eq!(
-        press(&mut plan, &view, KeyCode::Char('D')),
+        press(&mut plan, &view, KeyCode::Char('d')),
         PlanAction::ToggleResolveComment {
             id: 1,
             next_status: "deleted".into()
         }
     );
-    press(&mut plan, &view, KeyCode::Char('v'));
+    press(&mut plan, &view, KeyCode::Char('b'));
     press(&mut plan, &view, KeyCode::Right);
     assert_eq!(plan.graph_selected, 1);
     assert!(matches!(
@@ -391,7 +391,7 @@ fn graph_pan_survives_redraw_and_selecting_a_task_reveals_it() {
             .unwrap();
     };
     draw(&mut plan, &mut term);
-    press(&mut plan, &view, KeyCode::Char('v'));
+    press(&mut plan, &view, KeyCode::Char('b'));
     plan.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT), &view);
     draw(&mut plan, &mut term);
     assert_eq!(plan.graph_offset.1, 3);
@@ -454,9 +454,9 @@ fn a_phone_screen_stacks_the_panes_and_keeps_every_label_whole() {
     for label in [
         "a accept",
         "x reject",
-        "C comment",
-        "R no drafts",
-        "t regime",
+        "W comment",
+        "V no drafts",
+        "M regime",
     ] {
         assert!(buttons.contains(label), "{buttons}");
     }
@@ -467,7 +467,7 @@ fn a_phone_screen_stacks_the_panes_and_keeps_every_label_whole() {
         .unwrap();
     let tasks = rows
         .iter()
-        .position(|row| row.contains("Tasks (v)"))
+        .position(|row| row.contains("Tasks (b)"))
         .unwrap();
     assert!(
         tasks > description && tasks - description <= 5,
@@ -487,7 +487,7 @@ fn compact_plan_switches_readable_panes_without_losing_document_position() {
     assert!(screen(&term).join("\n").contains("Keep this note"));
     let document_position = (plan.cursor, plan.scroll);
     assert!(plan.graph_area.is_empty());
-    press(&mut plan, &view, KeyCode::Char('v'));
+    press(&mut plan, &view, KeyCode::Char('b'));
     press(&mut plan, &view, KeyCode::Down);
     term.draw(|frame| plan.draw(frame, frame.area(), &view, &theme))
         .unwrap();
@@ -495,7 +495,7 @@ fn compact_plan_switches_readable_panes_without_losing_document_position() {
     assert!(screen(&term).join("\n").contains("t2: Title t2"));
     assert_eq!((plan.cursor, plan.scroll), document_position);
     assert!(plan.button_rects.iter().all(|rect| rect.height == 1));
-    press(&mut plan, &view, KeyCode::Char('v'));
+    press(&mut plan, &view, KeyCode::Char('b'));
     term.draw(|frame| plan.draw(frame, frame.area(), &view, &theme))
         .unwrap();
     assert_eq!((plan.cursor, plan.scroll), document_position);
@@ -518,7 +518,7 @@ fn regime_picker_opens_from_keys_button_and_header_in_plan_review() {
     view.team = Some(crate::lean::tasks::Team::SmallChange);
     let theme = Theme::new(true, false);
     let mut plan = PlanView::new("p1".into());
-    for code in [KeyCode::Char('t'), KeyCode::Char('5')] {
+    for code in [KeyCode::Char('M'), KeyCode::Char('5')] {
         assert_eq!(press(&mut plan, &view, code), PlanAction::OpenRegimePicker);
     }
     plan.button = BottomButton::Regime;
@@ -532,7 +532,7 @@ fn regime_picker_opens_from_keys_button_and_header_in_plan_review() {
         .unwrap();
     let header_row = &screen(&term)[1];
     assert!(
-        header_row.contains("regime: small-change [t]"),
+        header_row.contains("regime: small-change [M]"),
         "{header_row}"
     );
     assert!(plan.regime_rect.width > 0);
@@ -553,14 +553,14 @@ fn remove_task_targets_graph_selection_or_cursor_task_line() {
     let mut plan = PlanView::new("p1".into());
     // When description is focused and cursor is not on a task line, falls back to selected graph task.
     assert_eq!(
-        press(&mut plan, &view, KeyCode::Char('d')),
+        press(&mut plan, &view, KeyCode::Char('D')),
         PlanAction::RemoveTask("t1".into())
     );
     // Focus graph and move to second task.
-    press(&mut plan, &view, KeyCode::Char('v'));
+    press(&mut plan, &view, KeyCode::Char('b'));
     press(&mut plan, &view, KeyCode::Down);
     assert_eq!(
-        press(&mut plan, &view, KeyCode::Char('d')),
+        press(&mut plan, &view, KeyCode::Char('D')),
         PlanAction::RemoveTask("t2".into())
     );
     assert_eq!(

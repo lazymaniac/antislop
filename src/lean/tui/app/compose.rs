@@ -6,24 +6,23 @@ use send::{AgentMessageSend, AgentMessageTarget, CommentSend, comment_text, is_r
 impl App {
     pub fn submit(&mut self) {
         if self.reject_duplicate_send()
-            || (self.input.text.trim().is_empty()
-                && self
-                    .image_drafts
-                    .get(&self.conversation)
-                    .is_none_or(Vec::is_empty))
+            || (self.input.text.trim().is_empty() && !self.has_pending_images())
         {
             return;
         }
         if self.navigation.session_delivery != crate::lean::store::Delivery::Queue
-            && self
-                .image_drafts
-                .get(&self.conversation)
-                .is_some_and(|images| !images.is_empty())
+            && self.has_pending_images()
         {
             self.notice = Some("Images use queue delivery. Choose queue with Ctrl+T; draft and attachments retained.".into());
             return;
         }
         self.begin_chat_send();
+    }
+
+    pub(in crate::lean::tui) fn has_pending_images(&self) -> bool {
+        self.image_drafts
+            .get(&self.conversation)
+            .is_some_and(|images| !images.is_empty())
     }
 
     fn reject_duplicate_send(&mut self) -> bool {
@@ -137,10 +136,11 @@ impl App {
 
     pub(in crate::lean::tui) fn submit_agent_message(&mut self) {
         let Some(target) = self.agent_message_target() else {
-            if let Some(key) = self.details.as_ref().map(|details| details.key.clone())
-                && view::planning_specialist(&key).is_some()
-            {
-                self.notify_unaddressable(&key);
+            match self.details.as_ref().map(|details| details.key.clone()) {
+                Some(key) if view::planning_specialist(&key).is_some() => {
+                    self.notify_unaddressable(&key)
+                }
+                _ => self.report_unloaded_task(),
             }
             return;
         };
@@ -148,6 +148,29 @@ impl App {
             return;
         };
         send.spawn();
+    }
+
+    fn report_unloaded_task(&mut self) {
+        let Some(details) = self
+            .details
+            .as_ref()
+            .filter(|details| details.selected_round.is_none())
+        else {
+            return;
+        };
+        let written = details
+            .drafts
+            .borrow()
+            .get(&details.composer_key())
+            .is_some_and(|composer| !composer.input.text.trim().is_empty());
+        if !written {
+            return;
+        }
+        let reason = details
+            .fetch_error
+            .as_deref()
+            .unwrap_or("the task is still loading");
+        self.notice = Some(format!("✗ {reason}; the message is kept"));
     }
 
     fn agent_message_target(&self) -> Option<AgentMessageTarget> {

@@ -40,8 +40,8 @@ fn enhanced_keyboard() -> bool {
 /// The probe as a rule over whether a keyboard is there to be asked and what it
 /// answered, so the rule can be read without one. A keyboard that is not there,
 /// and a terminal that declines the question, record the same degraded answer:
-/// Ctrl+Enter arrives as Ctrl+M, or not at all, so a plain Enter keeps the
-/// draft it was given and the send goes to a chord of its own.
+/// Ctrl+Enter arrives as Ctrl+M, or not at all, so the key row names Ctrl+S as
+/// the send chord. A plain Enter sends a written draft either way.
 fn keyboard_enhancement(asked: bool, answer: impl FnOnce() -> bool) -> bool {
     asked && answer()
 }
@@ -251,8 +251,8 @@ mod tests {
     /// The startup probe is a rule over whether a keyboard is there to be
     /// asked and what it answers: asked once, before the event loop reads
     /// stdin, because a reply landing between two keys would change the rule
-    /// under the user's hands. Every key binding that depends on telling
-    /// Ctrl+Enter from Enter reads the answer through this one function.
+    /// under the user's hands. The send chord the key row names follows the
+    /// answer read through this one function.
     #[test]
     fn the_probe_records_degraded_where_the_enhancement_was_not_confirmed() {
         for (asked, answered, expected) in [
@@ -288,8 +288,8 @@ mod tests {
         assert!(App::test_app().enhanced_keyboard);
     }
 
-    /// Run inside a PTY and send Ctrl+Right, Tab, Shift+Tab, Ctrl+Left,
-    /// Ctrl+K, Esc, Tab, waiting for each STEP before sending the next key.
+    /// Run inside a PTY and send Right, Tab, b, Shift+Tab, Left, i, Esc,
+    /// waiting for READY and then for each STEP before sending the next key.
     #[test]
     #[ignore = "requires a controlling PTY and real terminal input"]
     fn real_terminal_workbench_navigation() {
@@ -309,22 +309,13 @@ mod tests {
         }
         let _raw = RawMode;
         let states = [
-            (
-                WorkbenchTab::Conversation,
-                NavigationFocus::WorkbenchContent,
-            ),
-            (
-                WorkbenchTab::Conversation,
-                NavigationFocus::WorkbenchTerminal,
-            ),
-            (
-                WorkbenchTab::Conversation,
-                NavigationFocus::WorkbenchContent,
-            ),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchContent),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchTerminal),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchList),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchTerminal),
             (WorkbenchTab::Summary, NavigationFocus::WorkbenchContent),
             (WorkbenchTab::Summary, NavigationFocus::Composer),
             (WorkbenchTab::Summary, NavigationFocus::WorkbenchContent),
-            (WorkbenchTab::Summary, NavigationFocus::WorkbenchTerminal),
         ];
         println!("READY");
         std::io::stdout().flush().unwrap();

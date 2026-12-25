@@ -120,10 +120,10 @@ impl Details {
         let mut hint = if self.searching {
             records_hint(self, footer.width, theme)
         } else {
-            theme.chrome("↑/↓ scroll · Ctrl+F search · G latest")
+            theme.chrome("↑/↓ scroll · F search · G latest")
         };
         if selected.is_some() {
-            hint.push_str(&theme.chrome(" · r/o/x resolve/reopen/delete"));
+            hint.push_str(&theme.chrome(" · r resolve/reopen · d delete"));
         }
         if self.visible_result_keys().len() > 1 {
             hint.push_str(&theme.chrome(" · Alt+←/→ attachments"));
@@ -294,7 +294,7 @@ impl Details {
         };
         frame.render_widget(
             Paragraph::new(theme.clean(&hint)).style(theme.dim()),
-            footer,
+            super::clear_of_mode_badge(footer, frame.area()),
         );
     }
 

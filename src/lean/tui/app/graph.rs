@@ -74,6 +74,7 @@ impl App {
         let task_id = if let Some((_, id)) = self.selected.split_once(':') {
             id.to_string()
         } else {
+            self.notice = Some("✗ there is no task card to fold".into());
             return;
         };
         if self.graph_collapsed.contains(&task_id) {

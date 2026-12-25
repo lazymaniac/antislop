@@ -445,13 +445,13 @@ impl super::App {
                     .filter(|form| form.event == event)
                 {
                     form.selected = option;
-                    form.visible = true;
+                    form.summon();
                 }
             }
         }
     }
 
-    /// The chat surface the queue head may hold, and nothing else: the graph,
+    /// The composer the queue head may hold, and nothing else: the graph,
     /// the workbench panes and the attached CLI, the agent composer, the plan
     /// review and an open comment editor each keep their own Enter and their own
     /// digits, and an expanded graph card keeps the dock's rows. The focus test
@@ -460,10 +460,7 @@ impl super::App {
     /// rule would take a digit that belongs to a tab.
     fn chat_surface_holds_keys(&self) -> bool {
         self.navigation.background_focus == Focus::Chat
-            && matches!(
-                self.navigation.focus,
-                NavigationFocus::Chat | NavigationFocus::Composer
-            )
+            && self.navigation.focus == NavigationFocus::Composer
             && self.editor.is_none()
             && self.plan_view.is_none()
             && !self.details.as_ref().is_some_and(|details| details.editing)
@@ -483,23 +480,26 @@ impl super::App {
     /// keys, for a caller that already knows a decision waits — a frame reads
     /// that off the head it built, a keystroke off the snapshot it read.
     ///
-    /// `confirm` claims plain Enter; `selection` claims the option keys. With
-    /// an enhanced-keyboard draft, the head keeps Enter and the composer keeps
-    /// Ctrl+Enter and the editing keys. An uncertain completion claims Enter
-    /// under the same draft rules and offers no options.
+    /// `confirm` claims plain Enter; `selection` claims the option keys. A
+    /// composer that holds text or an attached image keeps both, on every
+    /// terminal, so Enter sends what was written and the decision stays
+    /// waiting. An uncertain completion claims Enter under the same draft
+    /// rule and offers no options.
     pub(in crate::lean::tui) fn head_keys(&self, delivery_uncertain: bool) -> HeadKeys {
-        if self.input_owner(super::input_owner::InputKind::Key)
-            == super::input_owner::InputOwner::Decision
-        {
+        use super::input_owner::{InputKind, InputOwner};
+        let owner = self.input_owner(InputKind::Key);
+        if owner == InputOwner::Decision {
             return HeadKeys {
                 confirm: true,
                 selection: !delivery_uncertain,
             };
         }
-        let held = self.prompt_focus != PromptFocus::Dismissed && self.chat_surface_holds_keys();
-        let drafted = !self.input.is_empty();
+        let held = self.prompt_focus != PromptFocus::Dismissed
+            && owner != InputOwner::DetailsInput
+            && self.chat_surface_holds_keys();
+        let drafted = !self.input.is_empty() || self.has_pending_images();
         HeadKeys {
-            confirm: held && (!drafted || self.enhanced_keyboard),
+            confirm: held && !drafted,
             selection: held && !drafted && !delivery_uncertain,
         }
     }
@@ -536,11 +536,13 @@ impl super::App {
     /// Give one chat key to the queue head, or delegate it. `Some` is the head
     /// consuming the key, so no second surface sees it.
     ///
-    /// Enter confirms the highlighted option. Retrying a failed completion
-    /// first requires Alt+R, including on terminals that report Ctrl+Enter.
-    /// Ctrl+Enter goes to chat. Alt+Enter is delegated so that it keeps
-    /// inserting a newline and can never gain a confirm or a scroll meaning.
-    /// Up/Down and Tab/BackTab move the highlight and a digit names one,
+    /// Enter confirms the highlighted option while the composer holds neither
+    /// text nor an image; otherwise the head leaves it to chat. Retrying a
+    /// failed completion first requires Alt+R. Ctrl+Enter goes to chat.
+    /// Alt+Enter is delegated so that it keeps inserting a newline and can
+    /// never gain a confirm or a scroll meaning.
+    /// Up/Down and Tab/BackTab move the highlight and, outside the composer, a
+    /// digit names one;
     /// PgUp/PgDn page the body the dock paints under this head — all only while
     /// nothing is written to send, so a draft keeps today's history recall,
     /// focus cycle and transcript scroll. A head the dock shows as its rows
@@ -561,9 +563,12 @@ impl super::App {
         {
             return Some(true);
         }
+        use super::input_owner::{InputKind, InputOwner};
+        let owner = self.input_owner(InputKind::Key);
+        let docked = owner == InputOwner::Decision;
         if key.code == KeyCode::Enter && !alt && head.keys.confirm {
             if control {
-                if self.prompt_focus != PromptFocus::Focused {
+                if !docked {
                     self.submit();
                 }
             } else if key.kind == KeyEventKind::Press
@@ -584,7 +589,7 @@ impl super::App {
                 self.raise_head_option(&head.id, option);
                 Some(true)
             }
-            KeyCode::Char(digit @ '1'..='9') if !control && !alt => {
+            KeyCode::Char(digit @ '1'..='9') if docked && !control && !alt => {
                 let option = head.named(digit)?;
                 self.raise_head_option(&head.id, option);
                 Some(true)

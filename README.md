@@ -205,17 +205,17 @@ reviewer = "review"
 # ... one [routing.*] table per work kind; see the example file for the full set.
 ```
 
-You can also configure from inside the TUI: open the configuration editor from
-the actions menu, edit fields, validate and apply without leaving your session.
+You can also configure from inside the TUI: open the configuration editor with
+`C`, edit fields, validate and apply without leaving your session.
 The rigor level and execution mode (concurrent, or one agent at a time for local
 model backends) are edited there too. Below 40 columns or 9 rows the editor
 switches to a compact pager: a section-position row plus a field window that
 scrolls to the selected field, with long errors wrapping below their field;
 the model picker becomes a full-area bounded window. Every action stays
 keyboard-reachable (Shift+←/→ sections, ↑/↓ fields, Ctrl+S save, Ctrl+R
-refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, F1 help) and
-pointer use is optional. Terminals below 12×5 show a minimum-size guard
-instead of the panel.
+refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, F2 detail pages,
+`?` help from a detail page or a list) and pointer use is optional. Terminals
+below 12×5 show a minimum-size guard instead of the panel.
 
 ### Project checks (`[verification]`)
 
@@ -412,15 +412,43 @@ antislop stop                     # stop the idle daemon
 antislop stop --force             # cancel running agents and stop the daemon
 ```
 
-Inside the TUI, `F1` explains what every key does in the current context, and
-the actions menu (`Ctrl+P`) keeps plan acceptance, task editing, recovery,
-rigor, approval mode and configuration one search away. No key list can cover
-every screen — the interface teaches itself.
+### Keys
+
+The TUI has two modes, shown in the bottom-right corner. In **navigation** mode
+(`NAV`) single keys run commands. In **text** mode (`TXT`, or `PTY` while a live
+CLI terminal has the keyboard) printable keys are typed. `i` opens the composer
+and `Esc` leaves text mode keeping the draft; `Ctrl+]` leaves a native terminal.
+A prompt arriving while you type does not take letters or digits.
+
+`Enter` in the composer sends your text or attached image on every terminal and
+leaves a waiting decision open. With an empty composer, `Enter` answers the
+decision's highlighted choice (a failed action takes `Alt+R` first).
+`Ctrl+Enter` (where the terminal reports it) and `Ctrl+S` also send, and
+`Alt+Enter` inserts a newline.
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `:` | command palette | `p` | open plan |
+| `?` | help for this screen | `h` | plan history |
+| `i` | write a message | `I` | answer interview |
+| `w` | Workbench | `u` | task actions |
+| `/` | search here | `Space` | pause / continue |
+| `F` | search history | `R` | resume plan |
+| `n` | new session | `X` | cancel work (asks first) |
+| `o` | switch session | `x` | reject proposed plan |
+| `O` | open projects | `C` | configuration |
+| `y` | copy selection | `M` | workflow rigor |
+| `q` | quit; daemon work continues | | |
+
+While writing, `Ctrl+R` changes the recipient, `Ctrl+T` the delivery mode,
+`Ctrl+Y` copies the selection, and `Ctrl+C` quits the frontend. Each screen has
+further keys of its own: `?` lists them, and the palette keeps plan acceptance,
+task editing, recovery, rigor and approval mode one search away.
 
 Runtime files (databases, logs, checkpoints, session history) live outside your
 checkout, under `ANTISLOP_STATE_ROOT`, else `$XDG_STATE_HOME/antislop`, else
 `~/.local/state/antislop`, keyed per project so linked worktrees share state.
-Deleting a session (`x` in the session list, `Ctrl+O`) removes its files,
+Deleting a session (`Delete` in the session list, `o`) removes its files,
 checkouts and task branches too. It asks again when work would be lost, and
 keeps the session's branch when `main` does not contain it.
 

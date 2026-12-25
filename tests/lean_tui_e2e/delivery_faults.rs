@@ -29,9 +29,6 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const CTRL_O: &[u8] = b"\x0f";
-const CTRL_T: &[u8] = b"\x14";
-const F6: &[u8] = b"\x1b[17~";
 const DROPPED_TEXT: &str = "hello world";
 const HELD_TEXT: &str = "second send under a late ack";
 const B_DRAFT: &str = "B draft 👩‍💻 kept exactly";
@@ -241,7 +238,7 @@ fn lost_ack_session_switch() {
 /// in-flight turn works on the owned provider and the frontend holds open
 /// composer and comment drafts. The frontend surfaces the raw transport
 /// diagnostic, restarts on the same owned state, the interrupted turn is
-/// marked and the restart hold keeps continuation on the manual F6 control,
+/// marked and the restart hold keeps continuation on the manual `Space` control,
 /// which resumes the interrupted work exactly once.
 fn killed_mid_work() {
     let release = Arc::new(Mutex::new(None::<std::path::PathBuf>));
@@ -269,15 +266,15 @@ fn killed_mid_work() {
 
     let mut tui = fixture.foreground(140, 45, Keyboard::Enhanced);
     tui.wait_text(PLAN_TITLE);
-    if tui.display.find("Description (v)").is_some() {
+    if tui.display.find("Description (b)").is_some() {
         // A proposed plan opens the Plan View first; back out to the
         // conversation surface before driving the composer.
         tui.key(b"\x1b");
         tui.wait_for("the Plan View closed", |display| {
-            display.find("Description (v)").is_none()
+            display.find("Description (b)").is_none()
         });
     }
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
 
     // Real work: an in-flight turn runs on the owned provider.
     focus_composer(&mut tui);
@@ -343,10 +340,10 @@ fn killed_mid_work() {
     );
 
     // The restart hold policy is stated in the conversation transcript.
-    // Escape first: from the composer Ctrl+T cycles the delivery mode.
+    // Escape first: in the composer `w` is text.
     tui.key(b"\x1b");
     tui.pump_for(Duration::from_millis(300));
-    tui.key(CTRL_T);
+    tui.key(b"w");
     tui.wait_text("SESSION TASKS");
     tui.key(b"3");
     tui.wait_text("paused: new steps wait");
@@ -370,10 +367,10 @@ fn killed_mid_work() {
         display.find(EDITOR_MARKER).is_none()
     });
 
-    // Manual continuation: F6 continues the held session and the interrupted
+    // Manual continuation: `Space` continues the held session and the interrupted
     // work runs again on a fresh provider launch.
     std::fs::write(&marker, b"release").unwrap();
-    tui.key(F6);
+    tui.key(b" ");
     crate::common::wait_until("the continued turn never ran again", || {
         let statuses = turn_statuses(&fixture);
         statuses.len() >= 2
@@ -417,13 +414,13 @@ fn seed_plan(store: &antislop::lean::store::Store, conversation: &str) {
 }
 
 /// Open the conversation picker, narrow it to one session with a query the
-/// session's picker row carries and open it. The composer keeps Ctrl+O for
-/// text editing, so the surface is defocused with Escape before the global
+/// session's picker row carries and open it. The composer types `o` as
+/// text, so the surface is defocused with Escape before the global
 /// shortcut claims it.
 fn switch_conversation(tui: &mut Foreground, query: &str) {
     tui.key(b"\x1b");
     tui.pump_for(Duration::from_millis(300));
-    tui.key(CTRL_O);
+    tui.key(b"o");
     tui.wait_text("switch conversation");
     for byte in query.bytes() {
         tui.key(&[byte]);
@@ -523,14 +520,14 @@ fn turn_statuses(fixture: &Fixture) -> Vec<(String, i64)> {
 
 /// Click the composer hint until the frame proves the composer took focus:
 /// the focused composer keybar carries the recipient shortcut, the unfocused
-/// surface carries the `ctrl k` hint instead.
+/// surface carries the `i type` hint instead.
 fn focus_composer(tui: &mut Foreground) {
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
         if tui.display.find(FOCUSED_COMPOSER).is_some() {
             return;
         }
-        let (x, y) = tui.wait_text("ctrl k");
+        let (x, y) = tui.wait_text("i type");
         tui.click(x, y);
         tui.pump_for(Duration::from_millis(200));
     }

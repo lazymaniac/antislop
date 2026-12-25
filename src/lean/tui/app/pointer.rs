@@ -3,6 +3,8 @@ mod click;
 #[cfg(test)]
 mod tests;
 use super::super::input_owner::{InputKind, InputOwner};
+use super::super::selection::DOUBLE_CLICK_WINDOW;
+use std::time::Instant;
 
 impl App {
     pub(in crate::lean::tui) fn mouse_scroll(&mut self, down: bool) {
@@ -136,12 +138,27 @@ impl App {
         }
     }
 
+    fn is_rest_of_double_click(&self, mouse: event::MouseEvent) -> bool {
+        mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && self.spent_click.is_some_and(|(target, at)| {
+                target.contains((mouse.column, mouse.row).into())
+                    && at.elapsed() < DOUBLE_CLICK_WINDOW
+            })
+    }
+
     fn mouse_inner(&mut self, mouse: event::MouseEvent) -> bool {
         if self.consume_picker_gesture(mouse.kind) {
             return true;
         }
         self.sync_interview();
         let owner = self.input_owner(InputKind::Mouse);
+        if self.is_rest_of_double_click(mouse) {
+            return true;
+        }
+        if owner == InputOwner::Confirm {
+            self.workbench_dragging = false;
+            return true;
+        }
         if matches!(owner, InputOwner::Interview | InputOwner::Decision) {
             self.workbench_dragging = false;
         }
@@ -222,7 +239,7 @@ impl App {
                 render::direction::Action::Answer(index) => self.click_head_option(index),
                 render::direction::Action::Review => {
                     if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
-                        form.visible = true;
+                        form.summon();
                     }
                 }
                 render::direction::Action::Plan => self.run_workflow(Command::Plan),
@@ -264,7 +281,7 @@ impl App {
                 || owner == InputOwner::Decision
                 || self.interview_visible()
                 || self.details.as_ref().is_some_and(|details| details.editing))
-            && let Some((_, code, modifiers)) = self
+            && let Some((target, code, modifiers)) = self
                 .chrome_keys
                 .iter()
                 .find(|(rect, _, _)| {
@@ -273,7 +290,11 @@ impl App {
                 })
                 .copied()
         {
+            let sends = self.send_request_id;
             self.key(event::KeyEvent::new(code, modifiers));
+            if self.send_request_id != sends {
+                self.spent_click = Some((target, Instant::now()));
+            }
             return true;
         }
         if dock_uncovered
@@ -284,7 +305,12 @@ impl App {
             if mouse.kind == MouseEventKind::Down(MouseButton::Left)
                 && let Some((send, cancel)) = self.direction_actions
             {
-                if send.contains((mouse.column, mouse.row).into()) {
+                let position = (mouse.column, mouse.row).into();
+                self.spent_click = [send, cancel]
+                    .into_iter()
+                    .find(|target| target.contains(position))
+                    .map(|target| (target, Instant::now()));
+                if send.contains(position) {
                     if self.interview_visible() {
                         self.key(event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
                     } else if self.details.as_ref().is_some_and(|details| details.editing) {
@@ -292,13 +318,25 @@ impl App {
                     } else {
                         self.submit();
                     }
-                } else if cancel.contains((mouse.column, mouse.row).into()) {
+                } else if cancel.contains(position) {
                     self.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
                 }
             }
             return true;
         }
         if owner == InputOwner::Decision {
+            return true;
+        }
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && (!self.selection_blocked() || self.native_focused())
+            && self
+                .composer_opener
+                .is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+        {
+            if self.native_focused() {
+                self.leave_native_input();
+            }
+            self.start_composer();
             return true;
         }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
@@ -310,12 +348,7 @@ impl App {
                 .copied()
         {
             if self.native_focused() {
-                self.navigation
-                    .update_presentation(|presentation| presentation.native_input = false);
-                self.navigation.focus = NavigationFocus::WorkbenchContent;
-                if let Some(details) = &mut self.details {
-                    details.native_focus = false;
-                }
+                self.leave_native_input();
             }
             self.key(event::KeyEvent::new(code, modifiers));
             return true;
@@ -334,6 +367,15 @@ impl App {
         }
         self.handle_content_mouse(mouse);
         true
+    }
+
+    fn leave_native_input(&mut self) {
+        self.navigation
+            .update_presentation(|presentation| presentation.native_input = false);
+        self.navigation.focus = NavigationFocus::WorkbenchContent;
+        if let Some(details) = &mut self.details {
+            details.native_focus = false;
+        }
     }
 
     fn handle_workbench_mouse(&mut self, mouse: event::MouseEvent) -> bool {
@@ -587,7 +629,8 @@ impl App {
                 }
             }
             InputOwner::Picker => self.picker_mouse(mouse),
-            InputOwner::History
+            InputOwner::Confirm
+            | InputOwner::History
             | InputOwner::Config
             | InputOwner::Flow
             | InputOwner::Consent

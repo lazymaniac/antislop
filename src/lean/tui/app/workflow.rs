@@ -7,6 +7,7 @@ impl App {
             PlanAction::Accept => self.accept_plan(),
             PlanAction::Reject => self.open_plan_rejection(),
             PlanAction::None => {}
+            PlanAction::Unavailable(reason) => self.notice = Some(format!("✗ {reason}")),
             PlanAction::CommentLine { line, .. } => self.open_plan_comment(Some(line)),
             PlanAction::CommentWholePlan => self.open_plan_comment(None),
             PlanAction::SubmitReview => self.submit_plan_review(),
@@ -40,15 +41,6 @@ impl App {
             |line| format!("plan:{plan}:line:{line}"),
         );
         self.open_comment_editor(target);
-    }
-
-    pub(super) fn open_comment_editor(&mut self, target: String) {
-        let input = self.get_comment_draft(&target);
-        self.editor = Some(Editor {
-            target,
-            input,
-            diff_anchor: None,
-        });
     }
 
     fn submit_plan_review(&self) {

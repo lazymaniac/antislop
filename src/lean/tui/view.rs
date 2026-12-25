@@ -21,7 +21,7 @@ mod presentation;
 mod projection;
 mod session_time;
 pub(super) use goals::task_goal;
-pub use header::{main_footer_hint, transcript_empty_state};
+pub use header::main_footer_hint;
 pub use model::*;
 pub(super) use presentation::{
     COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
@@ -2428,15 +2428,15 @@ mod tests {
     fn main_footer_hints_prioritized_by_width() {
         // Chat hints
         let wide = main_footer_hint(PanelFocus::Chat, false, false, None, 120);
-        assert!(wide.contains("Alt+Enter newline"));
-        assert!(wide.contains("F1 help"));
+        assert!(wide.contains("i type"));
+        assert!(wide.contains("? help"));
 
         let medium = main_footer_hint(PanelFocus::Chat, false, false, None, 80);
-        assert!(medium.contains("Ctrl+P"));
+        assert!(medium.contains(": actions"));
 
         let narrow = main_footer_hint(PanelFocus::Chat, false, false, None, 55);
-        assert!(narrow.contains("Esc"));
-        assert!(!narrow.contains("Alt+Enter"));
+        assert!(narrow.contains("i type") && narrow.contains(": actions"));
+        assert!(!narrow.contains("? help"));
 
         // Graph hints
         let graph_wide = main_footer_hint(PanelFocus::Graph, false, false, None, 120);
@@ -2444,13 +2444,6 @@ mod tests {
         assert!(graph_wide.contains("v diff"));
 
         let graph_narrow = main_footer_hint(PanelFocus::Graph, false, false, None, 55);
-        assert!(graph_narrow.contains("Tab chat"));
-    }
-
-    #[test]
-    fn transcript_empty_state_text() {
-        let lines = transcript_empty_state(80);
-        let text = lines[0].spans[0].content.as_ref();
-        assert_eq!(text, "No messages in this conversation.");
+        assert!(graph_narrow.contains("i type") && graph_narrow.contains(": actions"));
     }
 }

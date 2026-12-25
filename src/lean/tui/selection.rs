@@ -1,6 +1,9 @@
 //! Grapheme-safe selection of the rendered viewport.
 
 use super::sanitize::sanitize;
+use std::time::Duration;
+
+pub(super) const DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(450);
 
 #[derive(Debug, PartialEq, Eq)]
 struct VisibleGrapheme {
@@ -271,9 +274,8 @@ fn is_double_click(
     index: usize,
     now: std::time::Instant,
 ) -> bool {
-    previous.is_some_and(|(last, time)| {
-        last == index && now.duration_since(time) < std::time::Duration::from_millis(450)
-    })
+    previous
+        .is_some_and(|(last, time)| last == index && now.duration_since(time) < DOUBLE_CLICK_WINDOW)
 }
 
 #[cfg(test)]

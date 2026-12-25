@@ -335,13 +335,8 @@ fn replay_all_events(app: &mut App, client: &Client, conversation: &str) {
     }
 }
 
-fn select_from_composer_or_palette(app: &mut App, team: Team, slash: bool) {
-    if slash {
-        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
-        app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
-    } else {
-        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
-    }
+fn select_from_palette(app: &mut App, team: Team) {
+    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
     for ch in team.name().chars() {
         app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
     }
@@ -367,13 +362,13 @@ fn all_eight_rigors_drive_real_core_plans_and_direct_execution() {
         Team::Document,
     ];
 
-    for (index, team) in cases.into_iter().enumerate() {
+    for team in cases {
         let root = common::tempdir();
         let (conversation, daemon, request, database, provider_root) = setup(team, root.path());
         let (mut app, updates) = App::test_app_with_client(daemon.client.clone());
         app.conversation = conversation.clone();
 
-        select_from_composer_or_palette(&mut app, team, index % 2 == 1);
+        select_from_palette(&mut app, team);
         loop {
             match updates.recv_timeout(Duration::from_secs(20)).unwrap() {
                 Update::Notice(text) if text == "workflow rigor updated" => {

@@ -281,7 +281,7 @@ fn click_workflow_control(app: &mut App, label: &str) {
     let label = match label {
         "Pause" => "space pause",
         "Continue" => "space continue",
-        "Cancel" => "ctrl p actions",
+        "Cancel" => ": actions",
         label => label,
     };
     let mut terminal = Terminal::new(TestBackend::new(500, 40)).unwrap();
@@ -444,7 +444,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
     // Retry through the recovery modal. The deterministic provider fails again;
     // the task must retain the raw cause and must never be projected as success.
     app.selected = format!("worker:{task_id}");
-    app.key(KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
     let before_retry = fixture
         .client
         .call(&Request::Conversation(
@@ -528,9 +528,9 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
     )
     .unwrap();
 
-    // F5 opens the actual recovery overlay for the naturally failed writer.
+    // `u` opens the actual recovery overlay for the naturally failed writer.
     app.selected = format!("worker:{task_id}");
-    app.key(KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
     let screen = capture(&mut app);
     assert!(
         screen.contains("Task actions"),
@@ -594,8 +594,8 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
         "keep this user change\n"
     );
 
-    // Open the consent form through F5 and choose only the reviewed manual fix.
-    app.key(KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE));
+    // Open the consent form through `u` and choose only the reviewed manual fix.
+    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let consent_screen = pump_screen_until(
@@ -730,7 +730,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
 
     // Explicitly authorize the remaining reviewed file in a second consent
     // round; only then may the task and its dependent completion settle.
-    app.key(KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let second_consent_screen = pump_screen_until(
@@ -955,7 +955,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
     )
     .unwrap();
     app.selected = format!("worker:{task_id}");
-    app.key(KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
     for _ in 0..3 {
         app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     }
@@ -987,7 +987,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
 
     // Use the command palette while the task is in needs_user recovery. Both
     // toggles must preserve the reviewed snapshot and its manual decision.
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
     for ch in "pause".chars() {
         app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
     }
@@ -1004,7 +1004,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
             .status,
         "needs_user"
     );
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
     for ch in "pause".chars() {
         app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
     }
@@ -1015,7 +1015,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
 
     // Hold an unrelated orchestration turn so Cancel remains actionable while
     // the reviewed manual decision stays visible in recovery.
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input = InputBuffer::with_text("hold-for-cancel");
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -1028,6 +1028,7 @@ fn real_recovery_controls_pause_continue_and_cancel_preserve_reviewed_decision()
     // Cancel through the visible toolbar in the same recovery state. This
     // isolated fixture cannot address a user's active session.
     click_workflow_control(&mut app, "Cancel");
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     wait_for("recovery cancellation event", || {
         fixture
             .client
@@ -1120,7 +1121,7 @@ fn real_tui_manual_snapshot_consent_runs_dependent_dag_to_completion() {
     )
     .unwrap();
     app.selected = format!("worker:{task_id}");
-    app.key(KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(
         app.editor.is_some(),
@@ -1187,7 +1188,7 @@ fn real_tui_manual_snapshot_consent_runs_dependent_dag_to_completion() {
     )
     .unwrap();
     app.selected = format!("worker:{task_id}");
-    app.key(KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
     for _ in 0..3 {
         app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     }
@@ -1215,7 +1216,7 @@ fn real_tui_manual_snapshot_consent_runs_dependent_dag_to_completion() {
         .unwrap();
     let snapshot = reviewed["result"].as_str().unwrap().to_owned();
     let before_consent_head = git(&fixture.project(), &["rev-parse", "HEAD"]);
-    app.key(KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let consent = pump_screen_until(
@@ -1360,7 +1361,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
 
     // Keep a real orchestration turn active alongside the held task worker so
     // the session toolbar exposes its pause/cancel controls.
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input = InputBuffer::with_text("hold-for-cancel");
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -1379,7 +1380,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
     pump_until(&mut app, &updates, "paused session state", |app| {
         app.view.paused
     });
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
     for ch in "pause".chars() {
         app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
     }
@@ -1387,7 +1388,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
     pump_until(&mut app, &updates, "continued session state", |app| {
         !app.view.paused
     });
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
     for ch in "pause".chars() {
         app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
     }
@@ -1407,6 +1408,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
 
     // Click the visible header cancel button while the fake worker is held.
     click_workflow_control(&mut app, "Cancel");
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     wait_for("cancel event in isolated daemon", || {
         let Ok(events) = fixture.client.call(&Request::History(
             antislop::lean::daemon::HistoryRequest::Events {
@@ -1482,7 +1484,7 @@ fn real_daemon_pause_continue_and_cancel_keep_draft_and_raw_failure_is_not_succe
         cancellation_reason.contains("cancelled"),
         "the cancelled worker's actual result must remain recorded: {task}"
     );
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     let summary = capture(&mut app);
     assert!(
         summary.contains("draft survives pause"),

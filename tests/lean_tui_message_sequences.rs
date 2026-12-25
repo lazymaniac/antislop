@@ -12,7 +12,7 @@ use antislop::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::Value;
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -131,7 +131,7 @@ impl Proxy {
                             );
                         });
                     }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(5));
                     }
                     Err(_) => break,
@@ -191,6 +191,10 @@ impl Drop for Proxy {
     }
 }
 
+fn clear_inherited_nonblocking(accepted: &UnixStream) -> io::Result<()> {
+    accepted.set_nonblocking(false)
+}
+
 fn proxy_one(
     mut downstream: UnixStream,
     upstream_path: &Path,
@@ -198,7 +202,8 @@ fn proxy_one(
     hold_reply: &AtomicBool,
     release_reply: &AtomicBool,
     received: &mpsc::Sender<Value>,
-) -> std::io::Result<()> {
+) -> io::Result<()> {
+    clear_inherited_nonblocking(&downstream)?;
     let mut request_reader = BufReader::new(downstream.try_clone()?);
     let request_bytes = read_transport_message(&mut request_reader)?;
     let request = serde_json::from_slice::<Value>(&request_bytes)
@@ -233,7 +238,7 @@ fn proxy_one(
     downstream.flush()
 }
 
-fn read_transport_message(reader: &mut impl BufRead) -> std::io::Result<Vec<u8>> {
+fn read_transport_message(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
     let mut message = Vec::new();
     loop {
         let mut frame = Vec::new();
@@ -416,7 +421,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     let proxy = Proxy::start(&proxy_state, &state);
     let (mut app, updates) = App::test_app_with_client(proxy.client());
     app.open(conversation.clone());
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input = InputBuffer::with_text("sequence fixture request");
     proxy.drop_next_reply();
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -561,7 +566,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         "late reply must target another session"
     );
     app.open(other_conversation.clone());
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input = InputBuffer::with_text("late reply draft");
     proxy.hold_next_send_reply();
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -589,9 +594,12 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     assert_eq!(app.conversation, conversation);
     assert_eq!(app.input.text, "draft in the active session");
     app.input.clear();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('@'), KeyModifiers::NONE));
-    assert!(app.picker.is_some(), "@ opens the real recipient picker");
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    assert!(
+        app.picker.is_some(),
+        "Ctrl+R opens the real recipient picker"
+    );
     app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.input.text, "@all ");
@@ -767,10 +775,10 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
         // 'a' is the real Summary-view action that opens the agent composer.
         // Keep the transition on App::key so a shortcut/routing regression
         // fails before any draft or send assertions can mask it.
-        workbench_app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        workbench_app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         assert!(
             workbench_app.details.as_ref().unwrap().editing,
-            "agent composer opens from the Summary-view 'a' shortcut: tab={}, task_uuid={:?}, focus={:?}, selected_round={:?}, native_focus={}, native_input={}, diff={}",
+            "agent composer opens from the Summary-view 'i' shortcut: tab={}, task_uuid={:?}, focus={:?}, selected_round={:?}, native_focus={}, native_input={}, diff={}",
             workbench_app.details.as_ref().unwrap().tab,
             workbench_app.details.as_ref().unwrap().task_uuid,
             workbench_app.navigation.focus,

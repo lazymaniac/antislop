@@ -7,8 +7,8 @@
 use crate::support::{
     Fixture, FixtureOptions, Foreground, Keyboard, cases,
     helpers::{
-        ALT_ENTER, CTRL_K, DOWN, ENTER, F5, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone,
-        open_writable, quit, settle,
+        ALT_ENTER, DOWN, ENTER, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone, open_writable, quit,
+        settle,
     },
     providers,
 };
@@ -179,7 +179,7 @@ fn seed_accepted_plan(store: &Store, conversation: &str, specs: &[Value]) -> Str
 }
 
 fn set_composer_draft(tui: &mut Foreground, draft: &str) {
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text("Enter");
     tui.key(draft.as_bytes());
     tui.wait_text(draft);
@@ -187,7 +187,7 @@ fn set_composer_draft(tui: &mut Foreground, draft: &str) {
 }
 
 fn assert_composer_draft_preserved(tui: &mut Foreground, draft: &str) {
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text(draft);
     escape(tui);
 }
@@ -385,7 +385,7 @@ fn context_sensitive_choices() {
 
     // 6. Stopped code-delivery task (needs_user): full 5-choice set.
     select_agent(&mut tui, "t-code worker");
-    tui.key(F5);
+    tui.key(b"u");
     tui.wait_text("Task actions t-code");
     settle(&mut tui);
     let screen = tui.display.text();
@@ -435,7 +435,7 @@ fn context_sensitive_choices() {
     settle(&mut tui);
 
     // 7. Retryable Final Audit (auditor): approve all tasks and inject an audit failure event,
-    // then open unblock via F5.
+    // then open unblock via `u`.
     let plan = plan_id.borrow().clone();
     let db = open_writable(&fixture.state.join("core.db"));
     for id in [
@@ -467,12 +467,11 @@ fn context_sensitive_choices() {
     )
     .unwrap();
     drop(db);
-    // Wait for the frontend event poller to project all tasks approved + audit failure, then press F5.
-    tui.wait_for("audit failure projected", |display| {
-        !display.text().contains("manual integration needed")
-    });
-    tui.pump_for(Duration::from_millis(300));
-    tui.key(F5);
+    // Wait for the frontend event poller to project all tasks approved + audit failure, then press `u`.
+    // On the Canvas `u` acts on the selected card, so select the audit first.
+    let (ax, ay) = tui.wait_text("✕ auditor");
+    tui.click(ax, ay);
+    tui.key(b"u");
     tui.wait_text("Task actions auditor");
     settle(&mut tui);
     let screen = tui.display.text();

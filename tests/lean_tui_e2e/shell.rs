@@ -1,4 +1,5 @@
 use super::*;
+use crate::support::helpers::leave_autofocused_composer;
 
 cases! {
     ui_sh_001_branch_and_clock => ("UI-SH-001", "branch-and-clock", branch_and_clock);
@@ -20,7 +21,8 @@ cases! {
 fn top_level_q() {
     let mut fixture = Fixture::new(|_, _| {});
     let mut tui = fixture.foreground(100, 26, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("i type");
     tui.assert_active();
     tui.key(b"q");
     tui.assert_restored();
@@ -31,9 +33,10 @@ fn top_level_q() {
 fn composer_q() {
     let mut fixture = Fixture::new(|_, _| {});
     let mut tui = fixture.foreground(100, 26, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("i type");
     tui.assert_active();
-    tui.key(b"\x0b");
+    tui.key(b"i");
     tui.wait_text("enter send");
     tui.paste("literal-marker-");
     tui.key(b"q");
@@ -163,7 +166,8 @@ fn branch_and_clock() {
     }
     fixture.restart_daemon();
     clear_stopped_sentinel(&fixture);
-    let mut tui = fixture.foreground(180, 26, Keyboard::Enhanced);
+    let columns_fitting_full_branch = 220;
+    let mut tui = fixture.foreground(columns_fitting_full_branch, 26, Keyboard::Enhanced);
     tui.wait_for("project branch and unioned 00:10 clock in header", |d| {
         let text = d.text();
         let first_line = text.lines().next().unwrap_or("");
@@ -212,6 +216,7 @@ fn non_git_fallback() {
         |_, _| {},
     );
     let mut tui = fixture.foreground(80, 24, Keyboard::Enhanced);
+    leave_autofocused_composer(&mut tui);
     tui.wait_text("antislop  p  —");
     tui.key(b"q");
     tui.assert_restored();
@@ -220,6 +225,7 @@ fn non_git_fallback() {
     let mut ascii_tui = fixture.foreground_with(80, 24, Keyboard::Enhanced, |cmd| {
         cmd.env("ANTISLOP_ASCII", "1");
     });
+    leave_autofocused_composer(&mut ascii_tui);
     ascii_tui.wait_text("antislop  p  -");
     helpers::quit(ascii_tui, &mut fixture);
 }
@@ -235,6 +241,7 @@ fn unicode_branch_clip() {
     assert!(status.success());
 
     let mut tui = fixture.foreground(40, 12, Keyboard::Enhanced);
+    leave_autofocused_composer(&mut tui);
     tui.wait_for("clipped unicode branch with right status", |d| {
         let text = d.text();
         let first_line = text.lines().next().unwrap_or("");
@@ -282,7 +289,8 @@ fn resize_settled(tui: &mut crate::support::Foreground, cols: u16, rows: u16) {
 fn run_sigwinch_burst_progress() {
     let mut fixture = Fixture::new(|_, _| {});
     let mut tui = fixture.foreground(120, 30, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("i type");
     tui.assert_active();
     // Focus the composer so bracketed paste lands in the chat input buffer
     // regardless of which surface owns focus at launch.
@@ -295,10 +303,10 @@ fn run_sigwinch_burst_progress() {
     for round in 0..16 {
         // Two back-to-back resizes with no settle, then input queued
         // immediately: the SIGWINCH from the resizes is still in flight
-        // when the Ctrl+B and paste bytes land in the tty.
+        // when the `b` and paste bytes land in the tty.
         tui.resize(119, 30);
         tui.resize(120, 30);
-        tui.key(b"\x02");
+        tui.key(b"b");
         let marker = format!("burst-{round:02}");
         tui.paste(&marker);
         tui.wait_text(&marker);
@@ -357,7 +365,7 @@ fn min_viewport_guard() {
     tui.key(helpers::ESC);
     tui.wait_text("h history");
     // Text selection lives on the Workbench conversation transcript.
-    tui.key(helpers::CTRL_T);
+    tui.key(b"w");
     tui.wait_text("Summary");
     tui.key(b"3");
     let (ox, oy) = tui.wait_body_text("guard-select-witness");
@@ -373,7 +381,7 @@ fn min_viewport_guard() {
                 && c.style.reverse()
         })
     });
-    tui.key(helpers::CTRL_K);
+    tui.key(b"i");
     tui.wait_text("enter send");
     tui.paste("unsent-draft-text");
     tui.wait_text("unsent-draft-text");
@@ -446,8 +454,8 @@ fn responsive_breakpoints() {
     tui.wait_text("Breakpoint task");
 
     // 120 <-> 119: the Canvas Inspector is a side pane at >= 120 columns and
-    // collapses below; Ctrl+B toggles it explicitly in compact view.
-    tui.key(b"\x02");
+    // collapses below; `b` toggles it explicitly in compact view.
+    tui.key(b"b");
     tui.wait_for("120x30 Canvas Inspector side pane", |d| {
         d.text().contains("No messages yet.") && d.text().contains("Breakpoint task")
     });
@@ -457,7 +465,7 @@ fn responsive_breakpoints() {
     });
     let inspector_open =
         |d: &Display| d.text().contains("No messages yet.") || d.text().contains("Current plan");
-    tui.key(b"\x02");
+    tui.key(b"b");
     tui.wait_for("119x30 compact Inspector toggled on", inspector_open);
     tui.key(helpers::ESC);
     tui.wait_for("119x30 compact Inspector closed", |d| !inspector_open(d));
@@ -480,13 +488,13 @@ fn responsive_breakpoints() {
     // full-width overlay below 90. The workbench header carries the same
     // 30 <-> 29 vertical inset.
     resize_settled(&mut tui, 120, 30);
-    tui.key(helpers::CTRL_T);
+    tui.key(b"w");
     tui.wait_text("SESSION TASKS");
     resize_settled(&mut tui, 119, 30);
     tui.wait_for("119x30 Workbench sidebar collapsed", |d| {
         !d.text().contains("SESSION TASKS")
     });
-    tui.key(b"\x02");
+    tui.key(b"b");
     tui.wait_for("119x30 requested sidebar side-by-side", |d| {
         d.text().contains("SESSION TASKS") && d.text().contains("Summary")
     });
@@ -515,8 +523,9 @@ fn responsive_breakpoints() {
         |_, _| {},
     );
     let mut pty_tui = pty_fixture.foreground(120, 30, Keyboard::Enhanced);
-    pty_tui.wait_text("ctrl k");
-    pty_tui.key(helpers::CTRL_K);
+    leave_autofocused_composer(&mut pty_tui);
+    pty_tui.wait_text("i type");
+    pty_tui.key(b"i");
     pty_tui.key(b"hello pty");
     pty_tui.key(helpers::ENTER);
     pty_tui.wait_text("2 PTY");
@@ -595,8 +604,9 @@ fn no_color_monochrome() {
         cmd.env("NO_COLOR", "1");
         cmd.env("COLORTERM", "truecolor");
     });
-    pty_tui.wait_text("ctrl k");
-    pty_tui.key(helpers::CTRL_K);
+    leave_autofocused_composer(&mut pty_tui);
+    pty_tui.wait_text("i type");
+    pty_tui.key(b"i");
     pty_tui.key(b"hello pty");
     pty_tui.key(helpers::ENTER);
     pty_tui.wait_text("2 PTY");
@@ -798,7 +808,7 @@ fn keybar_chords_and_click() {
     tui.wait_text("History");
     tui.key(b"q");
     tui.wait_text("h history");
-    tui.key(helpers::CTRL_K);
+    tui.key(b"i");
     tui.wait_text("ctrl enter send");
     tui.key(helpers::ESC);
     helpers::quit(tui, &mut fixture);
@@ -809,14 +819,12 @@ fn keybar_chords_and_click() {
     deg_tui.wait_text("Keybar decision fixture");
     deg_tui.key(helpers::ESC);
     deg_tui.wait_text("h history");
-    deg_tui.key(helpers::CTRL_K);
+    deg_tui.key(b"i");
     deg_tui.wait_text("ctrl s send");
     helpers::quit(deg_tui, &mut fixture);
 
     // Clicking a keybar item while focused in a live PTY releases native
-    // focus and executes the bound action: F1 opens Help, and after closing
-    // it a second q reaches the app (which exits), proving native input was
-    // released instead of forwarded to the CLI.
+    // focus instead of being forwarded to the CLI.
     let pty_root = tempfile::tempdir().unwrap();
     let pty_bin = providers::install_interactive_pty_provider(pty_root.path());
     let config_toml = interactive_config(&pty_bin);
@@ -829,8 +837,9 @@ fn keybar_chords_and_click() {
         |_, _| {},
     );
     let mut pty_tui = pty_fixture.foreground(120, 30, Keyboard::Enhanced);
-    pty_tui.wait_text("ctrl k");
-    pty_tui.key(helpers::CTRL_K);
+    leave_autofocused_composer(&mut pty_tui);
+    pty_tui.wait_text("i type");
+    pty_tui.key(b"i");
     pty_tui.key(b"hello pty");
     pty_tui.key(helpers::ENTER);
     pty_tui.wait_text("2 PTY");
@@ -839,17 +848,21 @@ fn keybar_chords_and_click() {
     // t enters native terminal input inside the Pty tab: the CLI itself
     // receives the pasted word and echoes it back as PASTE:ping, which only
     // the native PTY path can produce.
+    let events = pty_root.path().join("pty-events.log");
+    helpers::wait_for_prompt_read(&mut pty_tui, &events, "hello pty");
     pty_tui.key(b"t");
     pty_tui.paste("ping");
     pty_tui.wait_text("PASTE:ping");
-    // Clicking the workbench keybar's "esc back" item releases the native
-    // focus and executes the bound Esc: the app returns to the Canvas, whose
-    // inspector keybar carries F1 help. A click forwarded to the CLI instead
-    // would leave the workbench (and its SESSION TASKS list) on screen.
-    let (fx, fy) = pty_tui.wait_text("esc back");
-    pty_tui.click(fx, fy);
+    // Clicking the PTY keybar's "release" item leaves native input, so Esc
+    // then returns to the Canvas, whose keybar offers `? help`. A click or Esc
+    // forwarded to the CLI instead would keep the PTY keybar and the workbench
+    // (with its SESSION TASKS list) on screen.
+    let (rx, ry) = pty_tui.wait_text("ctrl ] release");
+    pty_tui.click(rx, ry);
+    pty_tui.wait_text("NAV");
+    pty_tui.key(helpers::ESC);
     pty_tui.wait_for("keybar click released native focus to the Canvas", |d| {
-        d.text().contains("F1 help") && !d.text().contains("SESSION TASKS")
+        d.text().contains("? help") && !d.text().contains("SESSION TASKS")
     });
     std::fs::write(pty_root.path().join("pty-exit"), "stop").unwrap();
     helpers::quit(pty_tui, &mut pty_fixture);
@@ -876,6 +889,7 @@ fn outcome_and_observer_badge() {
         cmd.env("NO_COLOR", "1");
         cmd.env("ANTISLOP_ASCII", "1");
     });
+    leave_autofocused_composer(&mut tui);
     // The header outcome banner row from the session action result; ASCII
     // chrome replaces the middle dot with a hyphen.
     tui.wait_text("Create PR - succeeded: Compacted session");
@@ -907,7 +921,7 @@ fn outcome_and_observer_badge() {
     tui.wait_text("observer - ready - 00:00");
 
     // Take control back through the palette; the badge clears.
-    tui.key(helpers::CTRL_P);
+    tui.key(b":");
     tui.paste("Take control");
     tui.key(helpers::ENTER);
     tui.wait_for("observer badge cleared", |d| !d.text().contains("observer"));

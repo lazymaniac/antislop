@@ -23,6 +23,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 pub enum PlanAction {
     None,
     Close,
+    Unavailable(&'static str),
     Accept,
     Reject,
     CommentLine {
@@ -127,6 +128,7 @@ pub struct PlanView {
     pub task_rects: Vec<(Rect, usize)>,
     pub(in crate::lean::tui) graph_reveal: bool,
     task_scroll: usize,
+    pending_g: bool,
 }
 
 /// Columns taken by the line number and its separator.
@@ -158,6 +160,7 @@ impl PlanView {
             task_rects: Vec::new(),
             graph_reveal: true,
             task_scroll: 0,
+            pending_g: false,
         }
     }
 

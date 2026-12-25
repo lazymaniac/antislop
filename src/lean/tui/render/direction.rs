@@ -1,6 +1,6 @@
 //! One bottom dock for direction, editing, questions and contextual actions.
 use super::super::decision_queue::{HeadKeys, QueueId, Subject};
-use super::super::input_owner::{InputKind, InputOwner};
+use super::super::input_owner::{InputKind, InputOwner, Mode};
 use super::super::sanitize::sanitize_bounded;
 use super::super::*;
 use crate::lean::daemon::SessionActionResult;
@@ -46,16 +46,6 @@ fn editing(app: &App) -> bool {
         || (app.input_owner(InputKind::Key) != InputOwner::Decision
             && (app.navigation.focus == NavigationFocus::Composer
                 || app.details.as_ref().is_some_and(|details| details.editing)))
-}
-
-/// Whether the dock shows the draft. Beyond the composer, the graph's chat
-/// focus types into it, and Enter sends it from there.
-fn showing_draft(app: &App) -> bool {
-    editing(app)
-        || (app.navigation.screen == Screen::Graph
-            && app.navigation.focus == NavigationFocus::Chat
-            && !app.input.is_empty()
-            && app.input_owner(InputKind::Key) != InputOwner::Decision)
 }
 
 /// Whether an editor or the plan review owns the dock's rows, so [`draw`] and
@@ -657,7 +647,7 @@ fn input_height(app: &App, viewport: Rect) -> u16 {
     } else {
         app.input.text.lines().take(5).count().max(1)
     };
-    if showing_draft(app) {
+    if editing(app) {
         lines as u16 + 2
     } else if viewport.height < 20 {
         1
@@ -720,7 +710,9 @@ pub(super) fn keybar(
                 ("↑ ↓ choice", KeyCode::Down, KeyModifiers::NONE),
                 head.confirm_key,
                 ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-                ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
+                (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
+                ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
+                ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
             ],
             theme,
         );
@@ -731,27 +723,30 @@ pub(super) fn keybar(
     }
     let claim = head.map_or(HeadKeys::NONE, |head| head.keys);
     let keys = if app.interview_visible() {
-        vec![
+        let mut keys = vec![
             ("enter answer", KeyCode::Enter, KeyModifiers::NONE),
             ("tab choices", KeyCode::Tab, KeyModifiers::NONE),
             ("PgDn review", KeyCode::PageDown, KeyModifiers::NONE),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
-        ]
+        ];
+        if app.mode() == Mode::Navigation {
+            keys.push((": actions", KeyCode::Char(':'), KeyModifiers::NONE));
+            keys.push(("? help", KeyCode::Char('?'), KeyModifiers::NONE));
+            keys.push(("i type", KeyCode::Char('i'), KeyModifiers::NONE));
+        }
+        keys
     } else if claim.confirm {
-        // A queued decision holds Enter, so the hint says what the keys do now
-        // rather than promising a send the head has taken. The send keeps a
-        // chord of its own only where the terminal can tell it from Enter;
-        // where it cannot, the draft goes with Ctrl+S.
+        // A queued decision holds Enter, which it does only while the composer
+        // is empty, so the hint says what the keys do now rather than
+        // promising a send. It names the send chord this terminal reports:
+        // Ctrl+Enter where that differs from Enter, else Ctrl+S.
         let send = if app.enhanced_keyboard {
             ("ctrl enter send", KeyCode::Enter, KeyModifiers::CONTROL)
         } else {
             ("ctrl s send", KeyCode::Char('s'), KeyModifiers::CONTROL)
         };
-        // The head does not hold every key while a draft is written: the keys
-        // that name or move a highlighted option stay with the composer, so the
-        // hint names the one the head really has rather than promising a Tab
-        // the composer was given.
+        // An uncertain completion offers no option to move to, so the hint
+        // names the newline rather than promise a Tab the head does not take.
         let choice = if claim.selection {
             ("tab choice", KeyCode::Tab, KeyModifiers::NONE)
         } else {
@@ -762,7 +757,6 @@ pub(super) fn keybar(
             send,
             choice,
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
         ]
     } else {
         vec![
@@ -775,7 +769,6 @@ pub(super) fn keybar(
             ),
             ("ctrl t mode", KeyCode::Char('t'), KeyModifiers::CONTROL),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
         ]
     };
     super::chrome::keybar(app, frame, area, &keys, theme);
@@ -786,6 +779,7 @@ pub(super) fn keybar(
 /// dock's rows. Such a surface has no dock of its own to draw, so this row is
 /// the only sign a decision waits while it is open.
 pub(super) fn paint_head_line(frame: &mut Frame, area: Rect, head: &Head, theme: &Theme) {
+    let area = super::clear_of_mode_badge(area, frame.area());
     let line = head_line(head, usize::from(area.width), theme);
     let width = line.width().min(usize::from(area.width));
     frame.render_widget(
@@ -843,7 +837,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
     if input_area.is_empty() {
         return;
     }
-    if !showing_draft(app) {
+    if !editing(app) {
         super::chrome::direction(
             frame,
             input_area,
@@ -853,8 +847,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
                 .or(app.notice.as_deref()),
             theme,
         );
-        app.chrome_keys
-            .push((input_area, KeyCode::Char('k'), KeyModifiers::CONTROL));
+        app.composer_opener = Some(input_area);
         return;
     }
     let answering = app.interview_visible();
@@ -869,6 +862,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             .saturating_sub(u16::from(input_area.width >= 6) * 4),
         input_area.height.saturating_sub(meta),
     );
+    let inner = super::clear_of_mode_badge(inner, frame.area());
     if inner.is_empty() {
         return;
     }
@@ -954,7 +948,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
     if meta > 0 {
         let buttons = input_area.width >= 45;
-        let reserve = if buttons { 20 } else { 0 };
+        let held = head.filter(|head| session && head.keys.confirm);
+        let confirm = held
+            .filter(|head| head.confirm_key == ENTER_CONFIRM)
+            .map(|_| theme.chrome("↵ confirm"));
+        let send_label = theme.chrome(if held.is_some() { "Send" } else { "Send ↵" });
+        let send_width = send_label.width() as u16 + 3;
+        let cancel_width = "Cancel".width() as u16 + 1;
+        let confirm_width = confirm.as_ref().map_or(0, |hint| hint.width() as u16 + 2);
+        let column = confirm_width + send_width + 1 + cancel_width + 2;
+        let reserve = if buttons { column + 1 } else { 0 };
         let label = if status.is_empty() {
             let dot = theme.glyphs().dot;
             if direct {
@@ -984,12 +987,20 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             ),
         );
         if buttons {
-            let send = Rect::new(input_area.right() - 19, input_area.y, 9, 1);
-            let cancel = Rect::new(input_area.right() - 9, input_area.y, 7, 1);
-            frame.render_widget(
-                Paragraph::new(theme.chrome("Send ↵")).style(theme.accent()),
-                send,
+            let cancel = Rect::new(
+                input_area.right() - cancel_width - 2,
+                input_area.y,
+                cancel_width,
+                1,
             );
+            let send = Rect::new(cancel.x - 1 - send_width, input_area.y, send_width, 1);
+            if let Some(hint) = confirm {
+                frame.render_widget(
+                    Paragraph::new(hint).style(theme.text()),
+                    Rect::new(send.x - confirm_width, input_area.y, confirm_width, 1),
+                );
+            }
+            frame.render_widget(Paragraph::new(send_label).style(theme.accent()), send);
             frame.render_widget(Paragraph::new("Cancel").style(theme.dim()), cancel);
             if app.picker.is_none() && app.help.is_none() {
                 app.direction_actions = Some((send, cancel));
@@ -1080,7 +1091,7 @@ fn draw_extension(
                 frame,
                 head_row,
                 &Row {
-                    label: vec![Text::chrome("Review plan · Ctrl+L")],
+                    label: vec![Text::chrome("Review plan · p")],
                     action: Some(Action::Plan),
                     mark: Mark::Prompt,
                 },
@@ -1286,6 +1297,7 @@ fn draw_diagnostic(
     area: Rect,
     explanation: [Option<&'static str>; 2],
 ) -> u16 {
+    let area = super::clear_of_mode_badge(area, frame.area());
     if area.is_empty() {
         return 0;
     }
@@ -1322,9 +1334,11 @@ fn draw_diagnostic(
     } else {
         ["Alt+↑/↓", "Alt↑↓", "↑/↓"]
     };
-    let hint_width = cues[0].width() as u16;
-    let inline_hint =
-        area.height == 1 && area.width > hint_width + 1 && rows(area.width).nth(1).is_some();
+    let cue = cues
+        .into_iter()
+        .find(|cue| usize::from(area.width) >= cue.width() + 5);
+    let hint_width = cue.map_or(0, |cue| cue.width() as u16);
+    let inline_hint = area.height == 1 && cue.is_some() && rows(area.width).nth(1).is_some();
     let wrap_width = area.width - if inline_hint { hint_width + 1 } else { 0 };
     let (mut visible, more) = {
         let mut rows = rows(wrap_width).skip(offset);

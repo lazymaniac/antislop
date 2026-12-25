@@ -1,14 +1,14 @@
-//! Direction dock, composer editing, slash commands, rigor selection,
+//! Direction dock, composer editing, literal slash text, rigor selection,
 //! paste, history recall and clipboard scenarios (UI-ED-001, 002, 003, 004,
 //! 005, 007).
 
 use super::*;
 use crate::support::Foreground;
+use crate::support::helpers::leave_autofocused_composer;
 use antislop::lean::tui::{clipboard, sanitize::sanitize, selection::TextSelection};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::path::Path;
 
-const CTRL_K: &[u8] = b"\x0b";
 const CTRL_T: &[u8] = b"\x14";
 const CTRL_W: &[u8] = b"\x17";
 const CTRL_Y: &[u8] = b"\x19";
@@ -103,7 +103,7 @@ fn rigor_header(tui: &mut Foreground, rigor: &str) {
 }
 
 fn focus_composer(tui: &mut Foreground) {
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text("enter send");
 }
 
@@ -128,7 +128,7 @@ fn send_composed(fixture: &Fixture, tui: &mut Foreground, text: &str) {
 /// a transition still in flight can land after the dock check below and leave
 /// the test on the workbench while it believes it is at the dock; the next
 /// keys would then route through the workbench instead of the composer (a
-/// Ctrl+R there takes the global Resume shortcut, not the recipient picker).
+/// Ctrl+R there does not open the recipient picker).
 /// A short settle window before accepting the dock absorbs that transition.
 fn return_to_dock(tui: &mut Foreground) {
     let workbench_visible = |tui: &Foreground| {
@@ -175,7 +175,7 @@ fn osc52_payloads(raw: &[u8]) -> Vec<String> {
 }
 
 fn wait_copy(tui: &mut Foreground, after: usize) -> String {
-    tui.wait_for("Ctrl+Y produced an OSC 52 payload", |display| {
+    tui.wait_for("a copy key produced an OSC 52 payload", |display| {
         !osc52_payloads(&display.raw[after..]).is_empty()
     });
     let payloads = osc52_payloads(&tui.display.raw[after..]);
@@ -183,7 +183,7 @@ fn wait_copy(tui: &mut Foreground, after: usize) -> String {
     payloads.into_iter().next().unwrap()
 }
 
-/// Assert Ctrl+Y emits no new OSC 52 payload while frames keep advancing.
+/// Assert a copy key emits no new OSC 52 payload while frames keep advancing.
 fn assert_no_copy(tui: &mut Foreground, after: usize) {
     tui.pump_for(std::time::Duration::from_millis(600));
     let payloads = osc52_payloads(&tui.display.raw[after..]);
@@ -214,9 +214,11 @@ fn row_text(display: &Display, row: usize) -> String {
 }
 
 fn reversed_cells(display: &Display) -> Vec<(usize, usize, String)> {
-    display
-        .cells()
+    let cells = display.cells();
+    let mode_badge_row = cells.iter().map(|cell| cell.y).max().unwrap_or(0);
+    cells
         .into_iter()
+        .filter(|cell| cell.y != mode_badge_row)
         .filter(|cell| cell.continuation_of.is_none() && cell.style.reverse())
         .map(|cell| (cell.x, cell.y, cell.text.clone()))
         .collect()
@@ -263,7 +265,8 @@ fn write_executable(path: &Path, script: &str) {
 fn dock_graphemes() {
     let mut fixture = Fixture::new(|_, _| {});
     let mut tui = fixture.foreground(160, 50, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("i type");
     tui.assert_active();
     focus_composer(&mut tui);
     tui.wait_text("To: orchestrator");
@@ -327,12 +330,12 @@ fn dock_graphemes() {
     assert!(visible, "composer cursor disappeared");
     assert!(cursor_x < 160, "cursor rendered out of bounds: {cursor_x}");
 
-    // Esc leaves the dock keeping the exact draft and cursor; Ctrl+K returns.
+    // Esc leaves the dock keeping the exact draft and cursor; `i` returns.
     tui.pump_for(std::time::Duration::from_millis(300));
     let before = tui.display.cursor();
     tui.key(b"\x1b");
     tui.wait_for("dock released the composer", |display| {
-        display.find("ctrl k").is_some()
+        display.find("i type").is_some()
     });
     focus_composer(&mut tui);
     tui.pump_for(std::time::Duration::from_millis(300));
@@ -357,7 +360,8 @@ fn dock_graphemes_ascii_compact() {
         command.env("NO_COLOR", "1");
         command.env("ANTISLOP_ASCII", "1");
     });
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("i type");
     tui.assert_active();
     focus_composer(&mut tui);
 
@@ -377,10 +381,10 @@ fn dock_graphemes_ascii_compact() {
     tui.key("日本語".as_bytes());
     tui.wait_text("日本語");
 
-    // Esc keeps the draft; Ctrl+K returns and the durable result is exact.
+    // Esc keeps the draft; `i` returns and the durable result is exact.
     tui.key(b"\x1b");
     tui.wait_for("compact dock released the composer", |display| {
-        display.find("ctrl k").is_some()
+        display.find("i type").is_some()
     });
     focus_composer(&mut tui);
     tui.wait_text("日本語");
@@ -417,11 +421,11 @@ fn recipients_delivery() {
         },
     );
     let mut tui = fixture.foreground(120, 40, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
     focus_composer(&mut tui);
 
-    // '@' on empty input opens the Recipient picker; select the broadcast.
-    tui.key(b"@");
+    // Ctrl+R opens the Recipient picker; select the broadcast.
+    tui.key(helpers::CTRL_R);
     tui.wait_text("message recipient");
     tui.key(DOWN);
     tui.key(b"\r");
@@ -491,7 +495,7 @@ fn live_pty_steer_interrupt() {
     let root = fixture.state.parent().unwrap().to_path_buf();
     let events_log = root.join("pty-events.log");
     let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
     tui.assert_active();
 
     // Wake the orchestrator so interactive-pty.py is running on a live PTY.
@@ -513,7 +517,7 @@ fn live_pty_steer_interrupt() {
     // Steer the live running PTY turn via the recipient picker.
     return_to_dock(&mut tui);
     focus_composer(&mut tui);
-    tui.key(b"@");
+    tui.key(helpers::CTRL_R);
     tui.wait_text("message recipient");
     tui.key(b"orchestrator");
     tui.key(helpers::ENTER);
@@ -588,7 +592,7 @@ fn steered_mail_count(fixture: &Fixture, text: &str) -> usize {
 }
 
 // ---------------------------------------------------------------------------
-// UI-ED-003: Slash Commands & Rigor / Direct Execution Selection
+// UI-ED-003: Rigor / Direct Execution Selection
 
 fn latest_team_selected(fixture: &Fixture) -> Option<String> {
     let db = fixture.db();
@@ -632,52 +636,44 @@ fn slash_rigor_direct() {
             .unwrap();
     });
     let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
     tui.assert_active();
 
-    // Focus composer and verify unmatched /nonexistent-command inserts literal text on Enter.
+    // '/' is ordinary text in the composer: it opens no picker and an
+    // unmatched /nonexistent-command stays literal.
     focus_composer(&mut tui);
-    tui.key(b"/");
-    tui.wait_text("slash commands (/)");
-    tui.key(b"nonexistent-command");
-    tui.wait_text("Nothing matches the query.");
-    tui.key(helpers::ENTER);
-    tui.wait_for("unmatched slash query inserted literally", |display| {
+    tui.key(b"/nonexistent-command");
+    tui.wait_for("slash text inserted literally", |display| {
         display.find("slash commands (/)").is_none()
             && composer_line(display).contains("/nonexistent-command")
     });
-    // Clear the literal draft before opening the slash picker again.
     tui.key(b"\x15"); // Ctrl+U
     tui.wait_for("literal slash draft cleared", |display| {
         display.find("/nonexistent-command").is_none()
     });
+    helpers::escape(&mut tui);
 
-    // Substring filter in `/` picker narrows to `/rigor`, which opens the rigor picker
-    // with the orchestrator recommendation banner visible.
-    tui.key(b"/");
-    tui.wait_text("slash commands (/)");
-    tui.key(b"rig");
-    tui.wait_for("slash picker filtered to /rigor", |display| {
-        display.find("/rigor").is_some() && display.find("/direct").is_none()
-    });
-    tui.key(helpers::ENTER);
+    // `M` opens the rigor picker with the orchestrator recommendation banner.
+    tui.key(b"M");
     tui.wait_text("Recommended rigor");
     tui.wait_text("Orchestrator recommends: security-fix");
     tui.wait_text("Reason: touches auth boundary");
 
-    // Select the first rigor (`small-change`) from the `/rigor` picker.
+    // Select the first rigor (`small-change`) from the rigor picker.
     tui.key(b"small-change");
     tui.key(helpers::ENTER);
     wait_durable(
-        "small-change persisted via /rigor",
+        "small-change persisted via the rigor picker",
         &fixture,
         &mut tui,
         |fixture| latest_team_selected(fixture).as_deref() == Some("small-change"),
     );
     // Clear the transient status notice so the composer header shows the active rigor.
+    focus_composer(&mut tui);
     rigor_header(&mut tui, "small-change");
+    helpers::escape(&mut tui);
 
-    // Cycle and select the remaining 7 rigors via Ctrl+M (all 8 rigors covered).
+    // Cycle and select the remaining 7 rigors via M (all 8 rigors covered).
     for rigor in [
         "feature",
         "refactoring",
@@ -687,27 +683,25 @@ fn slash_rigor_direct() {
         "research",
         "document",
     ] {
-        tui.key(helpers::CTRL_M);
+        tui.key(b"M");
         tui.wait_text("workflow rigor");
         tui.key(rigor.as_bytes());
         tui.key(helpers::ENTER);
         wait_durable(
-            &format!("{rigor} persisted via Ctrl+M"),
+            &format!("{rigor} persisted via M"),
             &fixture,
             &mut tui,
             |fixture| latest_team_selected(fixture).as_deref() == Some(rigor),
         );
+        focus_composer(&mut tui);
         rigor_header(&mut tui, rigor);
+        helpers::escape(&mut tui);
     }
 
-    // Select `/direct` from `/` picker, verify `Direct execution · document` header,
-    // and submit a direct request.
-    tui.key(b"/");
-    tui.wait_text("slash commands (/)");
-    tui.key(b"direct");
-    tui.wait_text("/direct");
-    tui.key(helpers::ENTER);
-    tui.key(b"patch readme");
+    // Type `/direct`, verify the `Direct execution · document` header and
+    // submit a direct request.
+    focus_composer(&mut tui);
+    tui.key(b"/direct patch readme");
     tui.wait_text("Direct execution · document");
     tui.key(CTRL_ENTER);
     wait_durable(
@@ -772,7 +766,8 @@ esac
     let mut tui = fixture.foreground_with(140, 40, Keyboard::Enhanced, |command| {
         prepend_path(command, &root.join("bin"));
     });
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("i type");
     focus_composer(&mut tui);
 
     // Dropped image paths attach, deduplicate, and count in the dock meta.
@@ -876,7 +871,8 @@ fn history_entries(state: &Path) -> Vec<String> {
 fn history_recall_restart() {
     let mut fixture = Fixture::new(|_, _| {});
     let mut tui = fixture.foreground(110, 30, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("i type");
     for message in ["msg 1", "msg 2", "msg 3"] {
         focus_composer(&mut tui);
         tui.key(message.as_bytes());
@@ -913,7 +909,7 @@ fn history_recall_restart() {
     });
 
     // Esc while recalling also restores the unsent draft; Esc leaves the dock,
-    // so Ctrl+K returns to observe the restored text.
+    // so `i` returns to observe the restored text.
     tui.key(UP);
     tui.wait_for("recall active again", |display| {
         composer_line(display).contains("msg 3")
@@ -929,7 +925,7 @@ fn history_recall_restart() {
     // A restarted frontend loads the same per-project history.
     drop(tui);
     let mut tui = fixture.foreground(110, 30, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
     tui.pump_for(std::time::Duration::from_millis(1000));
     return_to_dock(&mut tui);
     focus_composer(&mut tui);
@@ -970,12 +966,17 @@ fn drag_select(tui: &mut Foreground, from: (u16, u16), to: (u16, u16)) {
 }
 
 /// The selectable transcript lives in the workbench conversation tab; the
-/// unfocused dock's Ctrl+T opens the session workbench and "3" its tab.
+/// unfocused dock's `w` opens the session workbench and "3" its tab.
 fn open_conversation_workbench(tui: &mut Foreground) {
-    tui.key(CTRL_T);
+    tui.key(b"w");
     tui.wait_text("Conversation");
     tui.key(b"3");
     tui.wait_text("1 Summary");
+}
+
+fn wait_body_below_header_title(tui: &mut Foreground, text: &str) -> (u16, u16) {
+    let (x, y) = wait_stable_text(tui, &format!("▌ {text}"));
+    (x + 2, y)
 }
 
 /// Wait for text whose position has settled: a tab switch can render the same
@@ -998,7 +999,7 @@ fn selection_copy() {
         seed_selection_transcript(store, conversation);
     });
     let mut tui = fixture.foreground(160, 24, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
     open_conversation_workbench(&mut tui);
     let marker = format!("alpha {ZWJ_WOMAN} selection witness line");
     let (x, y) = wait_stable_text(&mut tui, &marker);
@@ -1031,9 +1032,9 @@ fn selection_copy() {
         "the ZWJ grapheme lost its wide-cell continuation"
     );
 
-    // Ctrl+Y copies the exact visible text with trailing padding trimmed.
+    // y copies the exact visible text with trailing padding trimmed.
     let before = tui.display.raw.len();
-    tui.key(CTRL_Y);
+    tui.key(b"y");
     let payload = wait_copy(&mut tui, before);
     assert_eq!(payload, marker);
 
@@ -1050,7 +1051,7 @@ fn selection_copy() {
             && highlighted.len() == "selection".chars().count()
     });
     let before = tui.display.raw.len();
-    tui.key(CTRL_Y);
+    tui.key(b"y");
     assert_eq!(wait_copy(&mut tui, before), "selection");
 
     // Scrolling with the selection active pins it to the same document lines.
@@ -1078,12 +1079,12 @@ fn copy_isolation() {
         seed_user_message(store, conversation, "isolated selection witness");
     });
     let mut tui = fixture.foreground(120, 30, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
     open_conversation_workbench(&mut tui);
-    let (x, y) = wait_stable_text(&mut tui, "isolated selection witness");
+    let (x, y) = wait_body_below_header_title(&mut tui, "isolated selection witness");
 
     // Shrink or switch context invalidates the selection: a smaller viewport
-    // must clear the highlight and stop Ctrl+Y from copying.
+    // must clear the highlight and stop y from copying.
     drag_select(&mut tui, (x, y), (x + 12, y));
     tui.wait_for("drag highlighted the witness", |display| {
         !reversed_cells(display).is_empty()
@@ -1093,20 +1094,20 @@ fn copy_isolation() {
         reversed_cells(display).is_empty()
     });
     let before = tui.display.raw.len();
-    tui.key(CTRL_Y);
+    tui.key(b"y");
     assert_no_copy(&mut tui, before);
 
-    // Re-select, then open the Help modal: Ctrl+Y is blocked while the modal
+    // Re-select, then open the Help modal: y is blocked while the modal
     // isolates input, and the blocked copy never reaches the wire.
-    let (_, y) = wait_stable_text(&mut tui, "isolated selection witness");
+    let (_, y) = wait_body_below_header_title(&mut tui, "isolated selection witness");
     drag_select(&mut tui, (x, y), (x + 12, y));
     tui.wait_for("re-selected witness highlighted", |display| {
         !reversed_cells(display).is_empty()
     });
-    tui.key(b"\x1bOP"); // F1 opens the Help modal over the selection.
-    tui.wait_text("show / hide the task and agent list");
+    tui.key(b"?"); // ? opens the Help modal over the selection.
+    tui.wait_text("show / hide task and agent list");
     let before = tui.display.raw.len();
-    tui.key(CTRL_Y);
+    tui.key(b"y");
     assert_no_copy(&mut tui, before);
     tui.key(b"\x1b"); // Esc closes the modal before quitting.
     tui.wait_for("Help modal closed", |display| {
@@ -1138,9 +1139,9 @@ fn fallback_diagnostic() {
         prepend_path(command, &root.join("bin"));
         command.env("ANTISLOP_E2E_OSC52_FAIL_ONCE", "1");
     });
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
     open_conversation_workbench(&mut tui);
-    let (x, y) = wait_stable_text(&mut tui, "fallback clipboard witness");
+    let (x, y) = wait_body_below_header_title(&mut tui, "fallback clipboard witness");
     drag_select(&mut tui, (x, y), (x + 40, y));
     tui.wait_for("drag highlighted the fallback witness", |display| {
         !reversed_cells(display).is_empty()
@@ -1149,7 +1150,7 @@ fn fallback_diagnostic() {
 
     // The one-shot injected OSC 52 failure drives the real fallback path.
     let before = tui.display.raw.len();
-    tui.key(CTRL_Y);
+    tui.key(b"y");
     #[cfg(target_os = "macos")]
     {
         tui.wait_text("copied with pbcopy");
@@ -1175,9 +1176,9 @@ fn fallback_diagnostic() {
     }
     assert!(osc52_payloads(&tui.display.raw[before..]).is_empty());
 
-    // A second Ctrl+Y in the same process succeeds via OSC 52 with no loss.
+    // A second y in the same process succeeds via OSC 52 with no loss.
     let before = tui.display.raw.len();
-    tui.key(CTRL_Y);
+    tui.key(b"y");
     assert_eq!(wait_copy(&mut tui, before), marker);
     tui.key(b"\x03");
     tui.assert_restored();
@@ -1205,15 +1206,15 @@ fn osc52_size_guard() {
         seed_user_message(store, conversation, "bounded copy witness");
     });
     let mut tui = fixture.foreground(120, 30, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
     open_conversation_workbench(&mut tui);
-    let (x, y) = wait_stable_text(&mut tui, "bounded copy witness");
+    let (x, y) = wait_body_below_header_title(&mut tui, "bounded copy witness");
     drag_select(&mut tui, (x, y), (x + 20, y));
     tui.wait_for("drag highlighted the bounded witness", |display| {
         !reversed_cells(display).is_empty()
     });
     let before = tui.display.raw.len();
-    tui.key(CTRL_Y);
+    tui.key(b"y");
     let payload = wait_copy(&mut tui, before);
     assert!(payload.len() < clipboard::MAX_CLIPBOARD_BYTES);
     tui.key(b"\x03");

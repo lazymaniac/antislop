@@ -21,6 +21,21 @@ impl App {
                 self.view.after,
             );
         }
+        self.mark_resolved_question();
+    }
+
+    fn mark_resolved_question(&mut self) {
+        if self.view.after == 0 || self.history_replay_pending() {
+            return;
+        }
+        let asked = self
+            .view
+            .interview_question
+            .as_ref()
+            .map(|(event, _)| *event);
+        if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+            form.resolved = asked != Some(form.event);
+        }
     }
 
     fn should_autofocus_question(&self, event: u64) -> bool {
@@ -38,7 +53,7 @@ impl App {
         self.question_at_head(event)
     }
 
-    fn question_at_head(&self, event: u64) -> bool {
+    pub(super) fn question_at_head(&self, event: u64) -> bool {
         let earlier_approval = self
             .view
             .approvals
@@ -50,17 +65,21 @@ impl App {
         !earlier_approval && !earlier_completion
     }
 
+    pub(in crate::lean::tui) fn release_question(&mut self) {
+        if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+            form.summoned = false;
+        }
+    }
+
     pub(in crate::lean::tui) fn interview_visible(&self) -> bool {
         self.plan_view.is_none()
             && self.live_question().is_some_and(|form| {
-                self.question_at_head(form.event)
-                    && if self.prompt_focus == decision_queue::PromptFocus::Focused {
-                        self.editor.is_none()
-                    } else {
-                        form.visible
+                (form.summoned || !self.text_field_active())
+                    && self.question_at_head(form.event)
+                    && (self.prompt_focus == decision_queue::PromptFocus::Focused
+                        || form.visible
                             && (self.view.workflow_phase.as_deref() == Some("interview")
-                                || self.view.user_decision)
-                    }
+                                || self.view.user_decision))
             })
     }
 
