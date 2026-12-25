@@ -127,3 +127,18 @@ CREATE TABLE IF NOT EXISTS review_finding_dispositions(
 );
 CREATE INDEX IF NOT EXISTS review_dispositions_by_destination
  ON review_finding_dispositions(destination_task,revision_request) WHERE destination_task IS NOT NULL;
+
+-- Durable registry of generated runtime names (checkouts, sessions, plans).
+-- Deliberately has no foreign key to conversations, plans or tasks: rows are
+-- kept when a session is deleted because the checkout or branch may still
+-- exist; keeping the row reserves the name permanently and lets cleanup
+-- identify the resource.
+CREATE TABLE IF NOT EXISTS runtime_names(
+ namespace TEXT NOT NULL CHECK(namespace IN ('checkout','session','plan')),
+ identity TEXT NOT NULL,  -- full, length-framed
+ name TEXT NOT NULL,      -- effective now
+ target TEXT,             -- planned compact name while migration is pending
+ legacy TEXT,             -- former name, kept for reverse lookup
+ detail TEXT,             -- last migration error
+ PRIMARY KEY(namespace,identity), UNIQUE(namespace,name));
+CREATE UNIQUE INDEX IF NOT EXISTS runtime_names_target ON runtime_names(namespace,target) WHERE target IS NOT NULL;

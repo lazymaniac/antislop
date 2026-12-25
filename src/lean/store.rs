@@ -47,6 +47,8 @@ mod plan_reviews;
 pub(super) mod review_dispositions;
 #[path = "store/revision_jobs.rs"]
 mod revision_jobs;
+#[path = "store/runtime_names.rs"]
+pub(in crate::lean) mod runtime_names;
 #[path = "store/task_progress.rs"]
 mod task_progress;
 
@@ -239,6 +241,8 @@ pub struct Task {
     pub input_generation: i64,
     pub id: String,
     pub plan_id: String,
+    #[serde(skip)]
+    pub checkout: String,
     pub spec: Value,
     pub status: String,
     pub round: u32,

@@ -159,7 +159,7 @@ fn insert_proposed_task(
     spec: &Value,
     now: i64,
 ) -> Result<Task> {
-    let task = proposed_task(plan_id, spec);
+    let mut task = proposed_task(plan_id, spec);
     tx.execute(
         "INSERT INTO tasks(id,conversation_id,plan_id,position,spec,status,created_ms)
          VALUES(?1,?2,?3,?4,?5,'proposed',?6)",
@@ -172,6 +172,7 @@ fn insert_proposed_task(
             now
         ],
     )?;
+    task.checkout = runtime_names::allocate_task(tx, plan_id, &task.id, spec)?;
     Ok(task)
 }
 
@@ -180,6 +181,7 @@ fn proposed_task(plan_id: &str, spec: &Value) -> Task {
         input_generation: 0,
         id: crate::id(),
         plan_id: plan_id.into(),
+        checkout: String::new(),
         spec: spec.clone(),
         status: "proposed".into(),
         round: 0,

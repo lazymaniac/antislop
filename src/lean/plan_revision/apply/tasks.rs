@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::store::runtime_names::allocate_task;
 use rusqlite::OptionalExtension;
 
 impl RevisionApply<'_> {
@@ -283,6 +284,8 @@ fn insert_revision_task(
     };
     tx.execute("INSERT INTO tasks(id,conversation_id,plan_id,position,spec,status,created_ms) VALUES(?1,?2,?3,?4,?5,?6,?7)", params![id, apply.conversation, apply.revision.plan, position, encoded, target_status, now_ms()])?;
     tx.execute("INSERT INTO task_inputs(task_id) VALUES(?1)", [id])?;
+    let spec: Value = serde_json::from_str(encoded)?;
+    allocate_task(tx, &apply.revision.plan, id, &spec)?;
 
     Ok(())
 }

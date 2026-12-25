@@ -37,6 +37,7 @@ impl Store {
                  DROP TABLE previous_approval_modes;",
             )?;
         }
+        runtime_names::backfill_tasks(&migration)?;
         migration.commit()?;
         connection.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
@@ -316,6 +317,10 @@ impl Store {
             [conversation],
         )?;
         tx.execute("DELETE FROM conversations WHERE id=?1", [conversation])?;
+        // `runtime_names` has no foreign key and its rows are deliberately kept
+        // when a session is deleted, because the checkout or branch may still
+        // exist; the kept row reserves the name permanently and lets cleanup
+        // identify the resource.
         tx.commit()?;
         self.content.remove_unreferenced(&mut db)?;
         Ok(())
