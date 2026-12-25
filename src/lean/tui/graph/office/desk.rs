@@ -278,6 +278,11 @@ impl Room<'_> {
             }
             Mood::Done => (self.sign(health), "done", String::new()),
             _ if held(view, unit) => return "⏸ held".into(),
+            _ if let Some(task) = task.filter(|task| task.check.is_some()) => (
+                self.sign(health),
+                taskinfo::state_label(task),
+                taskinfo::check_activity(task).unwrap_or_default(),
+            ),
             _ if status == status::WAITING => {
                 let reason = task.and_then(taskinfo::cause).unwrap_or_default();
                 (paused.into(), "waiting", reason)

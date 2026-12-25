@@ -6,6 +6,7 @@ impl Details {
         frame: &mut Frame,
         area: Rect,
         key: &str,
+        notice: Option<&str>,
         theme: &Theme,
     ) {
         if area.is_empty() {
@@ -33,19 +34,31 @@ impl Details {
             })
         });
         if !rendered {
-            let status =
-                match error {
-                    Some(error) => Paragraph::new(theme.clean(error)).style(theme.warning()),
-                    None => Paragraph::new(theme.chrome(
-                        "native session has not started · t terminal · T retry · i direction",
+            let status = match (error, notice) {
+                (Some(error), _) => Paragraph::new(theme.clean(error)).style(theme.warning()),
+                (None, Some(notice)) => Paragraph::new(theme.clean(notice)).style(theme.text()),
+                (None, None) => {
+                    let absent = self
+                        .native
+                        .get(key)
+                        .and_then(|snapshot| snapshot.absent.as_deref())
+                        .unwrap_or("native session has not started");
+                    Paragraph::new(format!(
+                        "{}{}",
+                        theme.clean(absent),
+                        theme.chrome(" · t terminal · T retry · i direction")
                     ))
-                    .style(theme.dim()),
-                };
-            frame.render_widget(status, inner);
+                    .style(theme.dim())
+                }
+            };
+            frame.render_widget(status.wrap(ratatui::widgets::Wrap { trim: true }), inner);
         }
         let footer_text = match error {
             Some(error) if rendered || inner.is_empty() => {
                 Paragraph::new(theme.clean(error)).style(theme.warning())
+            }
+            None if rendered && notice.is_some() => {
+                Paragraph::new(theme.clean(notice.unwrap_or_default())).style(theme.text())
             }
             _ => Paragraph::new(
                 theme.chrome("  t focus terminal    PgUp scrollback    Ctrl+] return"),
@@ -358,7 +371,7 @@ mod delivery_tests {
             let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
             terminal
                 .draw(|frame| {
-                    details.draw_workbench_terminal_for(frame, area, "orchestrator", &theme);
+                    details.draw_workbench_terminal_for(frame, area, "orchestrator", None, &theme);
                 })
                 .unwrap();
             assert_eq!(details.text_area, content);
@@ -394,6 +407,7 @@ mod delivery_tests {
                     frame,
                     area,
                     "orchestrator",
+                    None,
                     &Theme::new(true, false),
                 );
             })
@@ -408,6 +422,43 @@ mod delivery_tests {
         assert!(text.contains("native session has not started"), "{text}");
         assert!(!text.contains("native terminal disconnected"), "{text}");
         assert!(!text.contains("To "), "{text}");
+    }
+
+    fn terminal_text(details: &mut Details, notice: Option<&str>) -> String {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
+        terminal
+            .draw(|frame| {
+                let theme = Theme::new(true, false);
+                details.draw_workbench_terminal_for(
+                    frame,
+                    frame.area(),
+                    "worker:t1",
+                    notice,
+                    &theme,
+                );
+            })
+            .unwrap();
+        let cells = &terminal.backend().buffer().content;
+        cells.iter().map(|cell| cell.symbol()).collect()
+    }
+
+    #[test]
+    fn an_empty_terminal_says_what_happens_or_why_nothing_shows() {
+        let mut details = Details::new("worker:t1".into());
+        let native = crate::lean::tui::native_view::Snapshot {
+            absent: Some("this session has ended".into()),
+            ..Default::default()
+        };
+        details.native.insert("worker:t1".into(), native);
+        let ended = terminal_text(&mut details, None);
+        assert!(ended.contains("this session has ended"), "{ended}");
+        let checking = terminal_text(&mut details, Some("antislop checks its result"));
+        assert!(
+            checking.contains("antislop checks its result"),
+            "{checking}"
+        );
+        assert!(!checking.contains("has ended"), "{checking}");
     }
 
     #[test]

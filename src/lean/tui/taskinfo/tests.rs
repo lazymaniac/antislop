@@ -377,3 +377,53 @@ fn card_meta_drops_the_least_important_part_first() {
     let narrow = card_meta("worker", &view, &t1, 12, &Theme::from_env());
     assert_eq!(narrow, "not reported", "deps give way, the label stays");
 }
+
+fn checking(step: crate::lean::tui::view::CheckStep) -> TaskRow {
+    let mut row = row("working", 2);
+    row.uuid = Some("uuid".into());
+    row.check = Some(crate::lean::tui::view::ProjectCheck {
+        step,
+        since_ms: Some(crate::lean::store::now_ms() - 125_000),
+    });
+    row
+}
+
+#[test]
+fn project_checks_say_what_runs_instead_of_a_working_agent() {
+    use crate::lean::tui::view::CheckStep;
+    let running = |at_base| CheckStep::Running {
+        command: "make test".into(),
+        position: 2,
+        total: 3,
+        at_base,
+    };
+    let row = checking(running(false));
+    let mut view = View::default();
+    view.tasks = vec![row.clone()];
+    assert_eq!(worker_status(&row), "project checks r2");
+    assert_eq!(reviewer_status(&row), "waits for project checks r2");
+    let activity = worker_activity(&view, &row).unwrap();
+    assert!(
+        activity.starts_with("check 2/3 running · 2 min "),
+        "{activity}"
+    );
+    assert!(activity.ends_with(" · make test"), "{activity}");
+    assert!(next_step(&view, &row).contains("the worker has finished"));
+    for role in ["worker:t1", "reviewer:uuid", "worker:uuid#r2"] {
+        let notice = terminal_notice(&view, role).unwrap();
+        assert!(notice.contains("then the review starts"), "{notice}");
+        assert!(notice.contains("make test"), "{notice}");
+    }
+    assert_eq!(terminal_notice(&view, "worker:other"), None);
+    assert_eq!(terminal_notice(&view, "orchestrator"), None);
+
+    let base = check_activity(&checking(running(true))).unwrap();
+    assert!(base.contains("on the code before this task"), "{base}");
+    let waiting = checking(CheckStep::Waiting);
+    assert_eq!(state_label(&waiting), "waits for project checks");
+    assert!(
+        check_activity(&waiting)
+            .unwrap()
+            .starts_with("another task's checks run first · 2 min ")
+    );
+}

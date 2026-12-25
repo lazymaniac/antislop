@@ -273,6 +273,8 @@ pub struct TaskRow {
     pub round: u64,
     /// What its worker or reviewer is doing right now.
     pub activity: String,
+    /// The runtime's own checks of the worker's result, while they run.
+    pub check: Option<ProjectCheck>,
     /// Why it stopped, when it stopped short of approval.
     pub reason: Option<String>,
     pub revision_token: Option<String>,
@@ -289,6 +291,26 @@ pub struct TaskRow {
     /// How the current round's result landed
     /// (`{outcome, source, detail, ...}`). `None`: not reported yet.
     pub integration: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectCheck {
+    pub step: CheckStep,
+    /// When this step began, if known.
+    pub since_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckStep {
+    /// The checks of another task run first.
+    Waiting,
+    Running {
+        command: String,
+        position: u64,
+        total: u64,
+        /// The command failed and now runs on the code before the task.
+        at_base: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

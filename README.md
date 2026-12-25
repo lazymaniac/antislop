@@ -232,6 +232,10 @@ pass for the project to be healthy: formatter, linter, tests. Choose commands th
   base is not held against the worker and so catches nothing;
 - leave no files behind that Git would see as new.
 
+The commands can use any language or tool; antislop only looks at the exit
+status. While they run, the task shows `project checks` with the current command
+and its time. One task is checked at a time, so another may wait for its turn.
+
 The commands run again for every corrected result, so a slow suite adds its time
 to each round. Versions of antislop without this feature reject a file that
 contains the section.

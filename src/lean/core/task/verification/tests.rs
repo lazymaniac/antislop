@@ -6,6 +6,7 @@ struct Fixture {
     project: PathBuf,
     worktree: PathBuf,
     base: String,
+    steps: std::sync::Mutex<Vec<serde_json::Value>>,
 }
 
 fn fixture() -> Fixture {
@@ -25,10 +26,34 @@ fn fixture() -> Fixture {
         project,
         worktree,
         base,
+        steps: Default::default(),
     }
 }
 
 impl Fixture {
+    fn subject<'a>(&'a self, base: &'a str, result: &'a str) -> Subject<'a> {
+        Subject {
+            project: &self.project,
+            worktree: &self.worktree,
+            base,
+            result,
+        }
+    }
+
+    /// The announced steps as `state` or `position/total@base`, then forgets them.
+    fn steps(&self) -> Vec<String> {
+        std::mem::take(&mut *self.steps.lock().unwrap())
+            .iter()
+            .map(|step| match step["state"].as_str().unwrap() {
+                "running" => format!(
+                    "{}/{} at_base={}",
+                    step["position"], step["total"], step["at_base"]
+                ),
+                state => state.to_owned(),
+            })
+            .collect()
+    }
+
     fn commit(&self, text: &str) -> String {
         std::fs::write(self.worktree.join("state.txt"), text).unwrap();
         git::commit_all(&self.worktree, git::CommitPurpose::TestFixture).unwrap()
@@ -53,11 +78,9 @@ impl Fixture {
         self.core
             .verify_result(
                 &[command.to_owned()],
-                &self.project,
-                &self.worktree,
-                base,
-                result,
+                self.subject(base, result),
                 &AtomicBool::new(false),
+                &|step| self.steps.lock().unwrap().push(step.payload("t1", "uuid")),
             )
             .unwrap()
             .unwrap()
@@ -90,6 +113,31 @@ fn a_passing_tree_is_checked_once_and_a_failure_is_checked_again() {
         fixture.runs(),
         4,
         "a failure may be flaky, its baseline is kept"
+    );
+}
+
+#[test]
+fn every_step_is_announced_and_a_known_result_is_not_a_step() {
+    let fixture = fixture();
+    let command = fixture.command();
+    let good = fixture.commit("good again\n");
+    fixture.verify(&command, &fixture.base, &good);
+    assert_eq!(
+        fixture.steps(),
+        ["waiting", "1/1 at_base=false", "finished"]
+    );
+    fixture.verify(&command, &fixture.base, &good);
+    assert_eq!(fixture.steps(), ["waiting", "finished"]);
+    let bad = fixture.commit("broken\n");
+    fixture.verify(&command, &fixture.base, &bad);
+    assert_eq!(
+        fixture.steps(),
+        [
+            "waiting",
+            "1/1 at_base=false",
+            "1/1 at_base=true",
+            "finished"
+        ]
     );
 }
 
@@ -127,11 +175,9 @@ fn cancelling_ends_the_command_with_its_children_and_records_nothing() {
         let running = scope.spawn(|| {
             fixture.core.verify_result(
                 std::slice::from_ref(&command),
-                &fixture.project,
-                &fixture.worktree,
-                &fixture.base,
-                &result,
+                fixture.subject(&fixture.base, &result),
                 &cancel,
+                &|_| (),
             )
         });
         while std::fs::read_to_string(&pid)

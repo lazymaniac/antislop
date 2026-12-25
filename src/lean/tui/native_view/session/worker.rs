@@ -153,11 +153,17 @@ impl Worker {
             self.sequence = 0;
             self.blocked = None;
             self.next_open_at = None;
-            self.clear_output();
+            // A lost attachment without a session to restore has ended, even
+            // when the daemon only knows that no identifier was reported.
+            self.clear_output_as(if is_waiting_open_error(&message) {
+                SESSION_ENDED.into()
+            } else {
+                message
+            });
             return;
         }
         if is_transient_open_error(&error) || is_waiting_open_error(&message) {
-            self.clear_output();
+            self.clear_output_as(message);
             self.schedule_reopen();
             return;
         }
@@ -362,6 +368,14 @@ impl Worker {
         *self.output.lock().expect("native view") = Snapshot::default();
     }
 
+    /// Clears the view but keeps why nothing is shown.
+    fn clear_output_as(&self, reason: String) {
+        *self.output.lock().expect("native view") = Snapshot {
+            absent: Some(absence(&reason)),
+            ..Snapshot::default()
+        };
+    }
+
     fn clear_output_error(&self) {
         self.output.lock().expect("native view").error = None;
     }
@@ -378,6 +392,42 @@ impl Worker {
             error,
         });
     }
+}
+
+/// Why a terminal is empty, in the user's words. A reason nobody foresaw is
+/// shown as the daemon gave it, without the screen that may follow it.
+fn absence(message: &str) -> String {
+    let ended = [
+        SESSION_ENDED,
+        "[process_exit]",
+        "[cancelled]",
+        "was stopped",
+    ];
+    if ended.iter().any(|marker| message.contains(marker)) {
+        return "this session has ended".into();
+    }
+    if message.contains("has not reported this session's identifier") {
+        return "the agent has not reported a session yet".into();
+    }
+    message.lines().next().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn an_empty_terminal_keeps_a_reason_the_user_can_read() {
+    assert_eq!(absence("native session ended"), "this session has ended");
+    // It may still start or may have failed, so the text claims neither.
+    assert_eq!(
+        absence("the provider has not reported this session's identifier yet"),
+        "the agent has not reported a session yet"
+    );
+    assert_eq!(
+        absence("[process_exit] claude exited (1): secret\nscreen"),
+        "this session has ended"
+    );
+    assert_eq!(
+        absence("the execution profile changed; start a new turn\nmore"),
+        "the execution profile changed; start a new turn"
+    );
 }
 
 fn is_disconnected_screen(screen: &Screen) -> bool {
