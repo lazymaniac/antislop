@@ -2,6 +2,7 @@ use super::claude_quota;
 use std::iter;
 
 const MOST_WORDS_IN_A_CLOCK: usize = 2;
+const CLAUDE_CAPACITY_SENTENCE: &str = "this may be a temporary capacity issue";
 
 struct Opening<'a> {
     words: &'a str,
@@ -98,6 +99,7 @@ fn hole_accepts(kind: &str, value: &str) -> bool {
         "wait" => only(|c| c.is_ascii_digit() || " dhms".contains(c)),
         "spinner" => only(|c| ('\u{2800}'..='\u{28ff}').contains(&c) || "■⬝".contains(c)),
         "text" => !value.is_empty(),
+        "server_text" => is_server_text(value),
         _ => claude_quota::accepts(kind, value),
     }
 }
@@ -108,6 +110,10 @@ fn is_retry_advice(value: &str) -> bool {
             .strip_prefix("try again at ")
             .and_then(|time| time.strip_suffix('.'))
             .is_some_and(clock_with_optional_date)
+}
+
+fn is_server_text(value: &str) -> bool {
+    !value.is_empty() && !value.starts_with(CLAUDE_CAPACITY_SENTENCE)
 }
 
 fn is_server_status(value: &str) -> bool {

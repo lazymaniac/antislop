@@ -2,9 +2,10 @@
 //! until the session is told that the turn has another profile to move to.
 
 use super::*;
+use crate::config::ProviderKind;
 use crate::lean::native::blocks::{self, BlockCause, ProviderBlock};
 use crate::lean::native::readiness::{self, ScreenState};
-use layout::{Judged, judge, last_messages};
+use layout::{Judged, judge, last_messages, server_text_at_end};
 
 mod layout;
 
@@ -46,25 +47,39 @@ impl Session {
     }
 
     fn redacted_rows(&self, count: usize) -> String {
-        terminal::tail(&self.screen, count).replace(self.gateway.token(), "[REDACTED]")
+        self.redacted(terminal::tail(&self.screen, count))
     }
 
-    /// The lines printed since the prompt was typed, without the copies the
-    /// terminal already held then; `None` before a prompt.
+    fn redacted(&self, text: String) -> String {
+        text.replace(self.gateway.token(), "[REDACTED]")
+    }
+
+    /// The rows printed since the prompt was typed. A copy of a line the
+    /// terminal already held then is left blank, so that it still ends a
+    /// message; `None` before a prompt.
     fn fresh_output(&self) -> Option<String> {
         let mut earlier = self.prompt_lines.lock().ok()?.clone()?;
-        let buffer = terminal::buffer(&self.screen);
+        let buffer = terminal::scrollback_rows_text(&self.screen);
         let fresh: Vec<&str> = buffer
             .lines()
-            .filter(|line| match earlier.get_mut(*line) {
+            .map(|line| match earlier.get_mut(line) {
                 Some(copies) if *copies > 0 => {
                     *copies -= 1;
-                    false
+                    ""
                 }
-                _ => true,
+                _ => line,
             })
             .collect();
-        Some(fresh.join("\n").replace(self.gateway.token(), "[REDACTED]"))
+        Some(self.redacted(fresh.join("\n")))
+    }
+
+    fn last_shown(&self, output: &str, screen_end: &str) -> Vec<String> {
+        let provider = self.spec.provider;
+        let mut last = last_messages(provider, output);
+        last.extend(last_messages(provider, screen_end));
+        let rows = self.redacted(terminal::displayed_with_blank_lines(&self.screen));
+        last.extend(server_text_at_end(provider, &rows));
+        last
     }
 
     /// The block the screen shows once the CLI has given up: it is not
@@ -83,16 +98,15 @@ impl Session {
         if !exited && state == ScreenState::Working {
             return None;
         }
-        let mut last = last_messages(provider, &output);
-        last.extend(last_messages(provider, &screen_end));
+        let last = self.last_shown(&output, &screen_end);
         if last_only && last.is_empty() {
             return None;
         }
         let fresh = self.fresh_output();
         let submitted = fresh.is_some();
         let retrying = output.lines().any(readiness::is_retry_status);
-        blocks::screen_blocks(provider, fresh.as_deref().unwrap_or(&output))
-            .map(|(block, _)| block)
+        printed_blocks(provider, fresh.as_deref().unwrap_or(&output))
+            .into_iter()
             .find(|block| {
                 let is_last = last.contains(&block.reason);
                 (submitted || block.cause == BlockCause::Login)
@@ -267,6 +281,14 @@ impl Session {
             .lock()
             .is_ok_and(|mut terminal| terminal.exited().is_some())
     }
+}
+
+fn printed_blocks(provider: ProviderKind, rows: &str) -> Vec<ProviderBlock> {
+    let filled = terminal::without_blank_rows(rows);
+    blocks::screen_blocks(provider, &filled)
+        .chain(blocks::rejected_request(provider, rows))
+        .map(|(block, _)| block)
+        .collect()
 }
 
 fn stopped_by(error: &str, cause: StopCause) -> bool {

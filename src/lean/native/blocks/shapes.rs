@@ -149,6 +149,8 @@ const CLAUDE: &[Rule] = &[
     ),
 ];
 
+pub(super) const CLAUDE_SERVER_429: &str = "∷ API Error: Request rejected (429) · {server_text}";
+
 const CODEX: &[Rule] = &[
     Rule(
         Quota,

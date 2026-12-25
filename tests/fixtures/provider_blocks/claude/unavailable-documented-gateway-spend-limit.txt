@@ -1,0 +1,1 @@
+∷ API Error: Request rejected (429) · spend limit reached · resets Dec 1

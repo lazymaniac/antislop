@@ -19,7 +19,9 @@ use controls::Filter;
 pub use emulator::GraphemeStream;
 #[cfg(test)]
 pub(crate) use session::disconnect_for_test;
-pub(crate) use session::handles::{buffer, quiet_for, tail};
+pub(crate) use session::handles::{
+    buffer, displayed_with_blank_lines, quiet_for, scrollback_rows_text, tail, without_blank_rows,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

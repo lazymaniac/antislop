@@ -55,9 +55,10 @@ const UNREACHABLE_SCREENS: [(&str, &str); 3] = [
 const EXPIRED_LOGIN: &str =
     include_str!("fixtures/provider_blocks/claude/login-real-expired-screen.txt");
 
-const NETWORK_FAILURES: [&str; 2] = [
+const NETWORK_FAILURES: [&str; 3] = [
     include_str!("fixtures/provider_blocks/claude/unavailable-real-connection-refused-screen.txt"),
     include_str!("fixtures/provider_blocks/claude/unavailable-real-rate-limit-screen.txt"),
+    include_str!("fixtures/provider_blocks/claude/unavailable-real-server-429-screen.txt"),
 ];
 
 const GATEWAY_FAILURES: [&str; 7] = [
@@ -420,7 +421,7 @@ fn a_codex_worker_that_loses_the_connection_finishes_on_the_fallback() {
 }
 
 #[test]
-fn a_refused_connection_or_a_capacity_429_moves_the_worker_to_the_fallback() {
+fn a_refused_connection_or_a_429_moves_the_worker_to_the_fallback() {
     for screen in NETWORK_FAILURES {
         let fixture = finishes_on_fallback(
             |fixture| fixture.leave("claude-primary", ".after_prompt", screen),

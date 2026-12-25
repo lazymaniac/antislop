@@ -107,6 +107,25 @@ fn opencode_box(lines: &[&str]) -> Option<usize> {
 /// ready prompt and OpenCode's agent and model line below them.
 pub(super) fn last_messages(provider: ProviderKind, screen: &str) -> Vec<String> {
     let mut lines: Vec<&str> = screen.lines().collect();
+    drop_prompt_and_borders(provider, &mut lines);
+    blocks::screen_blocks(provider, &lines.join("\n"))
+        .filter(|(_, end)| end + 1 == lines.len())
+        .map(|(block, _)| block.reason)
+        .collect()
+}
+
+pub(super) fn server_text_at_end(provider: ProviderKind, rows: &str) -> Option<String> {
+    let mut lines: Vec<&str> = rows.lines().collect();
+    if let Some(top) = input_box(provider, &lines) {
+        lines.truncate(top);
+    }
+    drop_prompt_and_borders(provider, &mut lines);
+    blocks::rejected_request(provider, &lines.join("\n"))
+        .filter(|(_, end)| end + 1 == lines.len())
+        .map(|(block, _)| block.reason)
+}
+
+fn drop_prompt_and_borders(provider: ProviderKind, lines: &mut Vec<&str>) {
     while lines.last().is_some_and(|line| {
         line.chars()
             .all(|c| c.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&c))
@@ -115,8 +134,4 @@ pub(super) fn last_messages(provider: ProviderKind, screen: &str) -> Vec<String>
     }) {
         lines.pop();
     }
-    blocks::screen_blocks(provider, &lines.join("\n"))
-        .filter(|(_, end)| end + 1 == lines.len())
-        .map(|(block, _)| block.reason)
-        .collect()
 }

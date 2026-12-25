@@ -1,11 +1,13 @@
 mod claude_quota;
 mod matcher;
+mod rejected;
 mod reset;
 mod shapes;
 
 use crate::config::ProviderKind;
 use crate::lean::agent::persisted_error;
 use matcher::matches_whole_shape;
+pub(super) use rejected::rejected_request;
 use reset::reset_at_ms;
 #[cfg(test)]
 use reset::{machine_iana_zone, reset_in_zone};
@@ -76,6 +78,7 @@ impl ProviderBlock {
 #[cfg(test)]
 pub(crate) fn classify_screen(provider: ProviderKind, fresh_lines: &str) -> Option<ProviderBlock> {
     screen_blocks(provider, fresh_lines)
+        .chain(rejected_request(provider, fresh_lines))
         .next()
         .map(|(block, _)| block)
 }

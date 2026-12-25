@@ -3415,6 +3415,110 @@ fn a_single_profile_gateway_failure_is_not_a_block() {
     assert_no_blocks(&cases);
 }
 
+const SERVER_429: &str = "∷ API Error: Request rejected (429) · rate limited";
+const PROXY_429: &str = "∷ API Error: Request rejected (429) · Too Many Requests";
+const CAP_429: &str = "∷ API Error: Request rejected (429) · spend limit reached · resets Dec 1";
+const WRAPPED_429: &str = "∷ API Error: Request rejected (429) · This request exceeds your group's budget. Ask your organization's admins\n  to raise it, or try again after it resets on November 1 at 00:00 UTC.";
+
+fn server_429_screens() -> [(&'static str, String); 4] {
+    let shown = |message| boxed(message, "❯", FOOTER);
+    let recorded = captured!("claude/unavailable-real-server-429");
+    [
+        ("recorded", recorded.to_owned()),
+        ("title", shown(PROXY_429)),
+        ("cap", shown(CAP_429)),
+        ("wrapped", shown(WRAPPED_429)),
+    ]
+}
+
+#[test]
+fn a_429_with_the_servers_own_text_above_the_input_box_is_a_block() {
+    let claude = ProviderKind::Claude;
+    let screens = server_429_screens();
+    let cases = screens.each_ref().map(|(name, screen)| {
+        let cause = blocks::BlockCause::Unavailable;
+        let reason = "∷ API Error: Request rejected (429) · ";
+        (*name, claude, screen.as_str(), cause, reason)
+    });
+    assert_blocks(&cases);
+}
+
+#[test]
+fn a_single_profile_429_with_the_servers_own_text_is_not_a_block() {
+    let screens = server_429_screens();
+    let cases = screens.each_ref().map(|(name, screen)| {
+        let off = Shown {
+            detect: false,
+            ..Shown::new(ProviderKind::Claude, screen)
+        };
+        (*name, off)
+    });
+    assert_no_blocks(&cases);
+}
+
+#[test]
+fn a_changed_status_line_below_the_box_is_not_part_of_the_server_text() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let status = |at| format!("{FOOTER}\n  status 12:0{at}");
+    let history = boxed("⏺ Ready.", "❯", &status(0));
+    for (name, message) in [("short", SERVER_429), ("wrapped", WRAPPED_429)] {
+        let screen = format!("\x1b[H\x1b[2J{}", boxed(message, "❯", &status(1)));
+        let shown = Shown {
+            history: Some(&history),
+            ..Shown::new(ProviderKind::Claude, &screen)
+        };
+        let block = shown.run(&core, dir.path(), name).block.expect(name);
+        assert_eq!(block.cause, blocks::BlockCause::Unavailable, "{name}");
+        let words: Vec<&str> = message.split_whitespace().collect();
+        assert_eq!(block.reason, words.join(" "), "{name}");
+    }
+    core.native.shutdown().unwrap();
+}
+
+#[test]
+fn a_server_text_that_is_not_claudes_last_message_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let unmarked = SERVER_429.trim_start_matches("∷ ");
+    let screens = [
+        ("tool", format!("  ⎿  {unmarked}")),
+        ("indented", format!("  {SERVER_429}")),
+        ("unmarked", unmarked.to_owned()),
+        ("bullet", format!("⏺ {unmarked}")),
+        ("dot", format!("● {unmarked}")),
+        ("quoted", format!("∷ \"{unmarked}\"")),
+        ("prose", format!("The log said {SERVER_429}")),
+        ("capacity", format!("{CAPACITY_429} Ask your provider.")),
+        ("empty", "∷ API Error: Request rejected (429) · ".to_owned()),
+        ("long", format!("{SERVER_429}{}", "\n  and busy".repeat(6))),
+        ("blank", format!("{SERVER_429}\n\n  Try later.")),
+        ("followed", format!("{SERVER_429}\n\n⏺ Connected again.")),
+        ("indented-after", format!("{SERVER_429}\n\n  Connected.")),
+    ]
+    .map(|(name, output)| (name, boxed(&output, "❯", FOOTER)));
+    let cases = screens
+        .each_ref()
+        .map(|(name, screen)| (*name, Shown::new(claude, screen)));
+    assert_no_blocks(&cases);
+}
+
+#[test]
+fn a_replayed_or_still_retried_server_text_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let recorded = captured!("claude/unavailable-real-server-429");
+    let (history, input_box) = recorded.split_at(recorded.find('─').unwrap());
+    let replayed = Shown {
+        history: Some(history),
+        ..Shown::new(claude, input_box)
+    };
+    let retrying = captured!("claude/none-real-retrying-rate-limit");
+    let retrying = with_error_above_box(retrying, SERVER_429);
+    assert_no_blocks(&[
+        ("replayed", replayed),
+        ("retrying", Shown::new(claude, &retrying)),
+    ]);
+}
+
 const EXPIRED_LOGIN: &str = "∷ Please run /login · API Error: 401 OAuth access token has expired. Obtain a new token or refresh your existing\n  token.";
 
 #[test]

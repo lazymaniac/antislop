@@ -581,9 +581,93 @@ fn a_network_failure_needs_its_prefix_its_code_and_its_own_wording() {
         "∷ API Error: Unable to connect to API (ECONN-RESET)",
         "∷ API Error: Connection dropped (ECONNRESET). The response above may be incomplete.",
         "∷ API Error: Unable to connect to API: SSL certificate has expired",
-        "∷ API Error: Request rejected (429) · rate limited",
-        "∷ API Error: Request rejected (429) · Sign in to Example Proxy",
         &format!("∷ API Error: No response from API (waited a while). {NO_RESPONSE_ADVICE}"),
+    ]);
+}
+
+const REJECTED: &str = "∷ API Error: Request rejected (429) ·";
+const GROUP_BUDGET: &str = "This request exceeds your group's budget. Ask your organization's admins\n  to raise it, or try again after it resets on November 1 at 00:00 UTC.";
+const SERVER_TEXTS: [&str; 9] = [
+    "rate limited",
+    "Error",
+    "{}",
+    "status code (no body)",
+    r#"{"type":"error","error":{"type":"rate_limit_error"}}"#,
+    "Too Many Requests",
+    "Sign in to Example Proxy",
+    "spend limit reached · resets Dec 1",
+    GROUP_BUDGET,
+];
+
+#[test]
+fn a_claude_429_with_the_servers_own_text_is_unavailable() {
+    for text in SERVER_TEXTS {
+        let message = format!("{REJECTED} {text}");
+        assert_eq!(
+            cause(ProviderKind::Claude, &message),
+            Some(BlockCause::Unavailable),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_server_text_is_read_over_all_its_rows_up_to_six() {
+    let rows = |count: usize| format!("{REJECTED} busy{}", "\n  still busy".repeat(count - 1));
+    let block = classify_screen(ProviderKind::Claude, &rows(6)).unwrap();
+    assert_eq!(block.reason.matches("busy").count(), 6, "{}", block.reason);
+    assert_eq!(cause(ProviderKind::Claude, &rows(7)), None);
+}
+
+#[test]
+fn a_clock_time_in_a_server_text_is_the_reset_and_a_date_is_not() {
+    let now = january_2026_local_ms(15, 1, 0);
+    let reset = |text: &str| {
+        let message = format!("{REJECTED} spend limit reached · {text}");
+        let block = classify_screen(ProviderKind::Claude, &message).unwrap();
+        block.with_reset_as_of(now).resets_at_ms
+    };
+    assert_eq!(
+        reset("resets 2:30am"),
+        Some(january_2026_local_ms(15, 2, 30))
+    );
+    assert_eq!(reset("resets Dec 1"), None);
+}
+
+#[test]
+fn only_claudes_own_rows_at_the_left_edge_hold_a_server_text() {
+    for text in SERVER_TEXTS {
+        let message = format!("{REJECTED} {text}");
+        let unmarked = message.trim_start_matches("∷ ");
+        assert_unrecognized(&[
+            unmarked,
+            &format!("⎿  {unmarked}"),
+            &format!("  {message}"),
+            &format!("     {message}"),
+            &format!("⏺ {unmarked}"),
+            &format!("● {unmarked}"),
+            &format!("⏺ {message}"),
+            &format!("> {message}"),
+            &format!("`{message}`"),
+            &format!("∷ \"{unmarked}\""),
+            &format!("∷ The log said {unmarked}"),
+            &format!("The log said {message}"),
+        ]);
+    }
+}
+
+#[test]
+fn an_empty_text_or_claudes_capacity_sentence_is_not_a_server_text() {
+    let own = "this may be a temporary capacity issue";
+    assert_unrecognized(&[
+        REJECTED,
+        &format!("{REJECTED} "),
+        "∷ API Error: Request rejected (429)",
+        &format!("{REJECTED} {own}"),
+        &format!("{REJECTED} {own}. If it persists, ask your provider."),
+        &format!("{REJECTED} {own}, said the log"),
+        &format!("{REJECTED} this may be a\n  temporary capacity issue, said the log"),
+        &format!("{REJECTED}\n  {own}. Try later."),
     ]);
 }
 
