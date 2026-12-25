@@ -89,12 +89,13 @@ mid-turn.
    product decisions. The confirmed scope stays attached to the plan.
 2. **Planning.** A planner commissions discovery/impact/dependency analysis and
    architecture/verification design, then drafts tasks with goals, dependencies
-   and acceptance criteria.
+   and acceptance criteria. Code tasks that combine separate outcomes are split.
 3. **Plan review.** An independent reviewer checks coverage and dependencies.
    You accept the plan before anything runs; rejected plans are corrected and
    reviewed again.
 4. **Execution.** Workers implement in isolated worktrees; independent tasks run
-   concurrently. Code tasks get their options analysis and quality gates,
+   concurrently. Written code is measured and your project's own checks run
+   before any review. Code tasks get their options analysis and quality gates,
    according to the chosen rigor.
 5. **Review.** Dedicated reviewers inspect results and evidence and may run
    checks themselves. Findings go back to the worker for correction.
@@ -103,6 +104,10 @@ mid-turn.
 7. **End-to-end & final audit.** One last independent pass checks end-to-end
    integration and verifies the combined result against the scope, the original
    sources and the task criteria before the request is reported complete.
+8. **Delivery.** The result stays on the session's own branch. Choose "Create PR",
+   "Merge with main" or "Continue work". Merging keeps your uncommitted changes
+   in `main` and saves their earlier version under `refs/antislop/local-changes/`;
+   the orchestrator resolves conflicts in a separate checkout first.
 
 ## Installation
 
@@ -148,8 +153,8 @@ decisions waiting above it.
 ## Configuration
 
 Configuration is a single `antislop.toml` in your project (start from
-[examples/antislop.toml](examples/antislop.toml)). It has four simple parts
-and one optional one:
+[examples/antislop.toml](examples/antislop.toml)). It has five required
+parts and a few optional ones:
 
 - **`schema_version`** — configuration format version; currently `6`.
 - **`[providers.*]`** — the CLIs antislop may use, e.g. `binary = "codex"`.
@@ -159,13 +164,22 @@ and one optional one:
 - **`[routing.*]`** — which profile does which kind of work. Each kind names an
   `executor` (produces the result) and a `reviewer` (checks it, always in its own
   session). `[orchestrator].profile` picks the agent that talks to you.
+- **`[policy]`** — `local_commits = true` commits each approved change
+  to the session's branch, `false` leaves it uncommitted there;
+  `single_agent = true` runs agents one at a time, for local models.
 - **`[verification]`** *(optional)* — `commands`, a list of shell commands
   antislop runs itself, in order, on every committed code result. A failure goes
   back to the worker before review, unless the command also fails on the task's
-  base; the reviewer sees all results. Without it nothing extra runs.
+  base; the reviewer sees all results. Without it nothing extra runs. See
+  [Project checks](#project-checks-verification).
+- **`[code_size]`** *(optional)* — [limits on the size of written code](#size-of-written-code-code_size).
+- **`[review_risks]`** *(optional)* — [your own reviewer checks](#reviewer-risk-catalog-review_risks).
 
 ```toml
 schema_version = 6
+
+[policy]
+local_commits = true
 
 [providers.codex]
 binary = "codex"
@@ -203,6 +217,25 @@ refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, F1 help) and
 pointer use is optional. Terminals below 12×5 show a minimum-size guard
 instead of the panel.
 
+### Project checks (`[verification]`)
+
+```toml
+[verification]
+commands = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings", "cargo test"]
+```
+
+Each command runs with `sh -c` in the task's own checkout, so list what must
+pass for the project to be healthy: formatter, linter, tests. Choose commands that
+
+- work in a fresh checkout, without files that Git does not track;
+- pass on the current code, because a command that already fails on the task's
+  base is not held against the worker and so catches nothing;
+- leave no files behind that Git would see as new.
+
+The commands run again for every corrected result, so a slow suite adds its time
+to each round. Versions of antislop without this feature reject a file that
+contains the section.
+
 ### Size of written code (`[code_size]`)
 
 When a worker finishes a code task, antislop measures the change: lines of code
@@ -226,6 +259,12 @@ exclude = ["vendor/**"]
 
 Edit this section as TOML; the configuration editor keeps it unchanged. Versions
 of antislop without this feature reject a file that contains it.
+
+### What every code review checks
+
+Besides the task's goal and acceptance criteria, five checks apply to written
+code and cannot be turned off: imports (H001), whitespace (H002), no leftover
+files (H003), code that is clear without comments (H004) and size (H005).
 
 ### Reviewer risk catalog (`[review_risks]`)
 
