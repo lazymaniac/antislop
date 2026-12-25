@@ -51,13 +51,25 @@ impl Pin<'_> {
 
     /// Removes the checkouts and the ref; what is already gone stays gone.
     pub fn release(&self) -> Result<()> {
+        self.discard_checkouts()?;
+        let reference = self.reference()?;
+        git::ok(self.project, &["update-ref", "-d", &reference]).map(drop)
+    }
+
+    /// Removes the checkouts and keeps the commit held.
+    pub fn discard_checkouts(&self) -> Result<()> {
+        self.remove_checkout_directories()?;
+        self.unregister()
+    }
+
+    /// Removes the checkout directories alone, for a project that is no
+    /// repository any more.
+    pub fn remove_checkout_directories(&self) -> Result<()> {
         let directory = self.directory()?;
         if directory.exists() {
             fs::remove_dir_all(&directory)?;
         }
-        self.unregister()?;
-        let reference = self.reference()?;
-        git::ok(self.project, &["update-ref", "-d", &reference]).map(drop)
+        Ok(())
     }
 
     /// Git lists a checkout until it is told, also when its directory is gone.

@@ -1,5 +1,6 @@
 //! What the store takes and returns for a code review.
 
+use crate::config::ResolvedProfile;
 use crate::lean::code_review::{
     Check, CheckResult, FindingState, NewFinding, Origin, Outcome, PartFile, Scope, Severity,
     Skipped,
@@ -39,6 +40,8 @@ pub enum PartState {
 
 #[derive(Clone, Debug)]
 pub struct NewCodeReview {
+    /// Chosen by the caller, who pins the snapshot under it before storing.
+    pub id: String,
     pub scope: Scope,
     pub snapshot: String,
     pub base: Option<String>,
@@ -54,6 +57,8 @@ pub struct NewReviewPart {
     pub kind: PartKind,
     pub files: Vec<PartFile>,
     pub checks: Vec<String>,
+    /// Who judges a gate or judged part, fixed when the review starts.
+    pub reviewer: Option<ResolvedProfile>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,12 +80,21 @@ pub struct CodeReview {
     pub results: Vec<CheckResult>,
 }
 
+/// What an announcement and a lookup by review id need.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewHead {
+    pub conversation: String,
+    pub state: ReviewState,
+    pub revision: u64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReviewPart {
     pub position: u32,
     pub kind: PartKind,
     pub files: Vec<PartFile>,
     pub checks: Vec<String>,
+    pub reviewer: Option<ResolvedProfile>,
     pub state: PartState,
     pub turn: Option<String>,
     pub reason: Option<String>,

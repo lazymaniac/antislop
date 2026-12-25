@@ -53,6 +53,8 @@ pub(in crate::lean) struct Activity {
     pub(in crate::lean::core) plans: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Conversations with a code review the user asked for, and its flag.
     pub(in crate::lean::core) reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// The review jobs that hold such a slot, by review id, and their flags.
+    pub(in crate::lean::core) code_reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub(in crate::lean::core) agent_reviews: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Active task processes can be cancelled independently.
     pub(in crate::lean::core) task_cancels: Mutex<HashMap<String, (String, Arc<AtomicBool>)>>,

@@ -1,5 +1,6 @@
 use super::*;
 
+mod code_review;
 pub(super) mod execution;
 
 pub(in crate::lean) mod integration;

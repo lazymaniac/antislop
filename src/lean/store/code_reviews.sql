@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS code_review_parts(
     kind TEXT NOT NULL CHECK (kind IN ('size','command','gate','judged','summary')),
     files TEXT NOT NULL CHECK (json_valid(files)),
     checks TEXT NOT NULL CHECK (json_valid(checks)),
+    reviewer TEXT CHECK (reviewer IS NULL OR json_valid(reviewer)),
     state TEXT NOT NULL CHECK (state IN ('pending','running','done','failed','interrupted')),
     turn_id TEXT,
     reason TEXT,

@@ -1,5 +1,6 @@
 use super::*;
-use crate::lean::code_review::{CheckResult, CheckStatus, Skipped, fold};
+use crate::lean::code_review::{CheckResult, CheckStatus, Scope, Skipped, fold};
+use crate::lean::tasks::{DETAIL_LIMIT, bound};
 use std::collections::BTreeMap;
 
 impl Store {
@@ -12,6 +13,38 @@ impl Store {
         review.parts = part_rows(&db, &review.id)?;
         review.results = folded_results(&db, &review.id, &review.parts)?;
         Ok(Some(review))
+    }
+
+    pub fn review_head(&self, review: &str) -> Result<ReviewHead> {
+        let db = self.db();
+        let head = db.query_row(
+            "SELECT conversation_id,state,revision FROM code_reviews WHERE id=?1",
+            [review],
+            |row| {
+                Ok(ReviewHead {
+                    conversation: row.get(0)?,
+                    state: named(row, 1)?,
+                    revision: row.get::<_, i64>(2)? as u64,
+                })
+            },
+        );
+        let missing = || Error::Invalid(format!("no code review {review}"));
+        head.optional()?.ok_or_else(missing)
+    }
+
+    /// The goal of a session that holds a review. Takes the locked connection.
+    pub(in crate::lean::store) fn review_goal(
+        db: &Connection,
+        conversation: &str,
+    ) -> Result<Option<String>> {
+        let scope: Option<Scope> = db
+            .query_row(
+                "SELECT scope FROM code_reviews WHERE conversation_id=?1",
+                [conversation],
+                |row| json(row, 0),
+            )
+            .optional()?;
+        Ok(scope.map(|scope| format!("Code review: {scope}")))
     }
 
     /// Up to `limit` skipped files whose path sorts after `after`; start with "".
@@ -69,7 +102,7 @@ fn decode_review(row: &Row<'_>) -> rusqlite::Result<CodeReview> {
 
 fn part_rows(db: &Connection, review: &str) -> Result<Vec<ReviewPart>> {
     let mut statement = db.prepare(
-        "SELECT position,kind,files,checks,state,turn_id,reason,content_ref,revision
+        "SELECT position,kind,files,checks,state,turn_id,reason,content_ref,revision,reviewer
          FROM code_review_parts WHERE review=?1 ORDER BY position",
     )?;
     let rows = statement.query_map([review], decode_part)?;
@@ -87,17 +120,21 @@ fn decode_part(row: &Row<'_>) -> rusqlite::Result<ReviewPart> {
         reason: row.get(6)?,
         text: json(row, 7)?,
         revision: row.get::<_, i64>(8)? as u64,
+        reviewer: json(row, 9)?,
     })
 }
 
 /// One result per check over every part that lists it. A part that saved no
-/// result for a check has not reached it, whatever the part's state.
+/// result for a check has not reached it, whatever the part's state; the
+/// part's reason says why.
 fn folded_results(db: &Connection, review: &str, parts: &[ReviewPart]) -> Result<Vec<CheckResult>> {
     let mut results = saved_results(db, review)?;
     for part in parts {
         for check in &part.checks {
             let listed = (check.clone(), part.position);
-            results.entry(listed).or_insert_with(|| not_reached(check));
+            results
+                .entry(listed)
+                .or_insert_with(|| not_reached(check, part.reason.as_deref()));
         }
     }
     let results: Vec<_> = results.into_values().collect();
@@ -120,10 +157,10 @@ fn saved_results(db: &Connection, review: &str) -> Result<BTreeMap<(String, u32)
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
-fn not_reached(check: &str) -> CheckResult {
+fn not_reached(check: &str, reason: Option<&str>) -> CheckResult {
     CheckResult {
         check: check.to_owned(),
         status: CheckStatus::NotReached,
-        note: String::new(),
+        note: bound(reason.unwrap_or_default(), DETAIL_LIMIT),
     }
 }

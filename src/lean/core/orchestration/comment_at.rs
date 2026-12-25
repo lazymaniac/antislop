@@ -333,6 +333,7 @@ impl Core {
             self.is_idle_with_plans(conversation, &plans),
             "stop this session's work before deleting it",
         )?;
+        self.release_code_review(conversation)?;
         self.store.delete_session(conversation)
     }
 

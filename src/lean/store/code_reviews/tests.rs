@@ -74,6 +74,7 @@ impl Fixture {
 
 fn new_review() -> NewCodeReview {
     let part = |kind, check: &str| NewReviewPart {
+        reviewer: None,
         kind,
         files: vec![PartFile {
             path: "src/lib.rs".into(),
@@ -83,6 +84,7 @@ fn new_review() -> NewCodeReview {
         checks: vec![check.into()],
     };
     NewCodeReview {
+        id: crate::id(),
         scope: Scope::Range {
             from: "a".into(),
             to: "b".into(),

@@ -61,7 +61,10 @@ impl Core {
         })
     }
 
-    fn reserve_review(&self, conversation: &str) -> Result<Arc<AtomicBool>> {
+    pub(in crate::lean::core) fn reserve_review(
+        &self,
+        conversation: &str,
+    ) -> Result<Arc<AtomicBool>> {
         let mut reviews = self.activity.reviews.lock().expect("reviews mutex");
         require(
             !reviews.contains_key(conversation),
