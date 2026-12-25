@@ -155,6 +155,7 @@ impl<'a> Scheduler<'a> {
             .expect("revision mutex")
             .contains(&task.id)
             && !self.core.task_park_recovering(&task.id)
+            && !self.core.activity.manual_review_running(&task.id)
             && !self.core.store.scope_holds_task(&task.id).unwrap_or(true)
             && self.is_runnable(task, id)
     }

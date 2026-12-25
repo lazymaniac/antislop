@@ -127,7 +127,8 @@ impl Core {
             .map(|plan| self.store.plan(plan))
             .transpose()?
             .unwrap_or_default();
-        let reply = self.store.enqueue_agent_message(message)?;
+        let update_task = !self.held_by_review(message);
+        let reply = self.store.enqueue_mail(message, update_task)?;
         if reply["state"] == "delivered" {
             return Ok(reply);
         }

@@ -246,12 +246,33 @@ pub(super) fn update_agent_task(
     queue_agent_task(tx, task, request.recipient.starts_with("worker:"))
 }
 
-fn queue_agent_task(tx: &rusqlite::Transaction<'_>, task: &str, worker: bool) -> Result<()> {
+/// Whether mail sent since the task's last review mark is queued for its
+/// agents, and if so whether any of it is for its worker.
+pub(super) fn held_task_mail(
+    tx: &rusqlite::Transaction<'_>,
+    conversation: &str,
+    task: &str,
+) -> Result<Option<bool>> {
+    Ok(tx.query_row(
+        "SELECT max(recipient='worker:'||?1) FROM mail WHERE delivered_turn IS NULL AND kind='agent_work'
+         AND recipient IN ('worker:'||?1,'reviewer:'||?1)
+         AND id>(SELECT json_extract(payload,'$.after') FROM events WHERE conversation_id=?2
+         AND kind='manual_review_mail' AND json_extract(payload,'$.task')=?1 ORDER BY seq DESC LIMIT 1)",
+        [task, conversation],
+        |row| row.get(0),
+    )?)
+}
+
+pub(super) fn queue_agent_task(
+    tx: &rusqlite::Transaction<'_>,
+    task: &str,
+    worker: bool,
+) -> Result<()> {
     tx.execute(
         "UPDATE tasks SET status='queued',verdict=NULL,feedback=NULL,
         base=CASE WHEN status='approved' AND ?2 THEN NULL ELSE base END,
         result=CASE WHEN status='approved' AND ?2 THEN NULL ELSE result END
-        WHERE id=?1 AND status NOT IN ('working','reviewing','queued','proposed','stale')",
+        WHERE id=?1 AND status NOT IN ('working','reviewing','queued','proposed','stale','superseded')",
         params![task, worker],
     )?;
     Ok(())

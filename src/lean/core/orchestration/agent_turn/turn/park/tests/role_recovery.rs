@@ -7,7 +7,7 @@ use crate::lean::agent_tools::turn_inputs::{ParkedInput, ReadFor};
 use crate::lean::core::worktree::paths::{worktree_branch, worktree_path};
 use crate::lean::git;
 use crate::lean::store::PlanRevision;
-use crate::lean::store::parked_turns::{Continuation, LaunchEvidence, ParkPolicy};
+use crate::lean::store::parked_turns::{Continuation, LaunchEvidence, ParkPolicy, ParkedTask};
 use crate::lean::tasks::{self, Outcome, TaskContract, status};
 use crate::lean::turn_result::TurnResult;
 use crate::lean::{
@@ -20,7 +20,7 @@ use std::thread;
 
 const HOUR: i64 = 3_600_000;
 
-fn init_git_project(dir: &Path) -> String {
+pub(super) fn init_git_project(dir: &Path) -> String {
     assert!(
         Command::new("git")
             .args(["init", "-q", "-b", "main"])
@@ -33,7 +33,7 @@ fn init_git_project(dir: &Path) -> String {
     git::commit_all(dir, git::CommitPurpose::TestFixture).unwrap()
 }
 
-fn review_verdict_for(spec: &TaskContract, approved: bool, report: &str) -> String {
+pub(super) fn review_verdict_for(spec: &TaskContract, approved: bool, report: &str) -> String {
     let mut coverage = serde_json::Map::new();
     for (id, _) in tasks::obligations(spec) {
         coverage.insert(id, json!({"status": "ok", "note": "checked"}));
@@ -67,7 +67,7 @@ fn completed_json(report: &str, summary: &str, commit_message: &str) -> String {
 }
 
 /// Ends the work recovery started, before the fixture directory goes away.
-fn stop(harness: &Harness) {
+pub(super) fn stop(harness: &Harness) {
     harness.core.cancel(&harness.conversation);
     until("idle", || !harness.core.busy());
 }
@@ -576,7 +576,7 @@ fn notices_with(harness: &Harness, text: &str) -> Vec<serde_json::Value> {
 }
 
 /// The notices of parked turns that could not be recovered.
-fn recovery_failures(harness: &Harness) -> Vec<serde_json::Value> {
+pub(super) fn recovery_failures(harness: &Harness) -> Vec<serde_json::Value> {
     notices_with(harness, "could not recover the parked")
 }
 
@@ -1860,13 +1860,19 @@ fn parked_role_recovery_manual_review_applies_verdict_once_and_awaits_consent() 
 
     let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
     let verdict = review_verdict_for(&spec, true, "Manual snapshot verified");
+    let owner = ParkedTask {
+        id: task.id.clone(),
+        round: task.round,
+        generation: task.input_generation,
+        prior_status: status::REVIEWING.into(),
+    };
     for _ in 0..2 {
         harness
             .core
             .recover_manual_review(
                 &conversation,
                 &mut task,
-                Some(verdict.clone()),
+                (&owner, Some(verdict.clone())),
                 &Arc::new(AtomicBool::new(false)),
             )
             .unwrap();

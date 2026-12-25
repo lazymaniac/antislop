@@ -480,9 +480,10 @@ fn apply_owned_task(
     let turn = parked.context.turn_id.as_str();
     let current = {
         let _graph = core.locks.graph();
-        core.store
-            .task_by_id(&owner.id)?
-            .filter(|task| task.input_generation == owner.generation)
+        core.store.task_by_id(&owner.id)?.filter(|task| {
+            task.input_generation == owner.generation
+                || matches!(parked.continuation, Continuation::ManualReview { .. })
+        })
     };
     let Some(mut task) = current else {
         return Ok(true);
@@ -499,7 +500,7 @@ fn apply_owned_task(
             return Ok(true);
         }
         Continuation::ManualReview { .. } => {
-            core.recover_manual_review(conversation, &mut task, answer, cancel)?;
+            core.recover_manual_review(conversation, &mut task, (owner, answer), cancel)?;
             return Ok(true);
         }
         _ if !done => {

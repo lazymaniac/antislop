@@ -6,6 +6,16 @@ mod agent;
 impl Store {
     /// Compare the expected scope and enqueue exactly once in one transaction.
     pub fn enqueue_agent_message(&self, request: &AgentMessage) -> Result<Value> {
+        self.enqueue_mail(request, true)
+    }
+
+    /// Without `update_task` the recipient's task row is left to
+    /// [`Store::apply_held_mail`].
+    pub(in crate::lean) fn enqueue_mail(
+        &self,
+        request: &AgentMessage,
+        update_task: bool,
+    ) -> Result<Value> {
         let signature = agent::agent_message_signature(request)?;
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -17,9 +27,50 @@ impl Store {
         let stored_text = self.content.encode(&request.text)?;
         let mail =
             agent::insert_agent_mail(&tx, request, &signature, task.as_deref(), &stored_text, now)?;
-        agent::update_agent_task(&tx, request, task.as_deref(), now)?;
+        let updated = task.as_deref().filter(|_| update_task);
+        agent::update_agent_task(&tx, request, updated, now)?;
         tx.commit()?;
         Ok(serde_json::json!({"mail":mail,"state":"queued","recipient":request.recipient}))
+    }
+
+    /// Records the last mail sent before a manual review of `task` claims it:
+    /// the review holds only later mail. A restored review reads this back.
+    pub(in crate::lean) fn mark_review_mail(&self, conversation: &str, task: &Task) -> Result<()> {
+        let last: i64 = self
+            .db()
+            .query_row("SELECT coalesce(max(id),0) FROM mail", [], |row| row.get(0))?;
+        self.append_event(
+            conversation,
+            None,
+            Some(&task.plan_id),
+            "manual_review_mail",
+            &serde_json::json!({"task": task.id, "after": last}),
+        )?;
+        Ok(())
+    }
+
+    /// Updates `task` for the queued mail its manual review held, as delivering
+    /// that mail would have. Returns whether there was any.
+    pub(in crate::lean) fn apply_held_mail(&self, conversation: &str, task: &Task) -> Result<bool> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let Some(worker) = agent::held_task_mail(&tx, conversation, &task.id)? else {
+            return Ok(false);
+        };
+        if worker {
+            let operation = "worker-correction";
+            invalidate_dependents(
+                &tx,
+                &task.id,
+                &task.plan_id,
+                conversation,
+                operation,
+                now_ms(),
+            )?;
+        }
+        agent::queue_agent_task(&tx, &task.id, worker)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn invalidate_task_dependents(&self, conversation: &str, task: &Task) -> Result<()> {

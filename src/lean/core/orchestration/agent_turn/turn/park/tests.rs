@@ -231,6 +231,8 @@ impl Running {
     }
 }
 
+#[path = "tests/manual_review.rs"]
+mod manual_review;
 #[path = "tests/recovery.rs"]
 mod recovery;
 #[path = "tests/role_recovery.rs"]
