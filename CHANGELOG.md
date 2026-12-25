@@ -5,6 +5,9 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- Plans split code tasks that combine separate outcomes. A task with five or
+  more acceptance criteria is split or says why it cannot be, and the plan
+  reviewer checks it.
 - The size of written code is measured when a worker finishes, in any
   programming language: functions under 30 lines of code, files under 300,
   nesting up to 3, parameters up to 5, no spaces at the end of lines. The worker
