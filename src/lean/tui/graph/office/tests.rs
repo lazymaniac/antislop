@@ -103,12 +103,14 @@ fn sprite(view: &View, key: &str, tick: u64) -> String {
 
 #[test]
 fn every_line_fits_the_narrowest_bubble_and_every_title_its_plate() {
-    let width = desk::BUBBLE_COLUMNS;
-    assert!(BUBBLE_X as usize + width + 2 <= usize::from(MIN_DESK_WIDTH) + 8);
-    for line in quips::all() {
-        let rows = wrap(line, width);
-        assert!(rows.len() <= 3, "{line:?} takes {rows:?}");
-        assert!(rows.iter().all(|row| row.width() <= width), "{rows:?}");
+    for desk_width in MIN_DESK_WIDTH..=MAX_DESK_WIDTH {
+        let width = desk::bubble_columns(desk_width);
+        assert!(BUBBLE_X as usize + width + 2 <= usize::from(desk_width));
+        for line in quips::all() {
+            let rows = wrap(line, width);
+            assert!(rows.len() <= 3, "{line:?} takes {rows:?}");
+            assert!(rows.iter().all(|row| row.width() <= width), "{rows:?}");
+        }
     }
     for job in Job::ALL {
         assert!(job.title().width() + 2 <= BUBBLE_X as usize);
@@ -127,9 +129,29 @@ fn everybody_has_an_office_job_and_shows_what_the_agent_does() {
         "Copywriter",
         "editing files",
         "claude · opus",
+        // Who waits says for what, and who failed what to press.
+        "queued · after office, checks",
+        "u unblocks",
     ] {
         assert!(shown.contains(expected), "{expected}: {shown}");
     }
+    // A reviewer's work does not read like a worker's.
+    let mut review = team();
+    set(&mut review, "office", "reviewing", false);
+    let agent = review.agents.get("worker:office").unwrap().clone();
+    let running = Agent {
+        running: true,
+        ..agent
+    };
+    review.agents.insert("reviewer:office".into(), running);
+    review
+        .doing
+        .insert("reviewer:office".into(), Doing::Searching);
+    let shown = text(&review, (170, 60), 0);
+    let sign = office().glyphs().reviewer;
+    let state = format!("{sign} reviewing · searching the code");
+    assert!(shown.contains(&state), "{state}: {shown}");
+    assert!(shown.contains("Quality Inspector"), "{shown}");
     // Another activity is another pose, at the same moment.
     let mut reading = team();
     reading.doing.insert("worker:office".into(), Doing::Reading);
@@ -401,7 +423,8 @@ fn everything_behind_the_desks_uses_a_small_dim_palette() {
     }
     let view = team();
     for viewport in VIEWPORTS {
-        let (graph, stage) = stage(&view, viewport, ORCHESTRATOR, 0);
+        // No selection: its outline is not part of the room.
+        let (graph, stage) = stage(&view, viewport, "", 0);
         let size = (graph.width.into(), graph.height.max(viewport.1).into());
         check("the room", painted(&stage, size));
     }
@@ -440,12 +463,36 @@ fn pull(status: &str, selected: bool) -> f64 {
             let pixels =
                 (top..top + height).flat_map(|y| (left..left + width).map(move |x| (x, y)));
             let differences = pixels
-                .filter_map(|(x, y)| stage.front.get(x, y))
+                .filter_map(|(x, y)| stage.front.get(x, y).or_else(|| stage.back.get(x, y)))
                 .map(|color| distance(lab(linear(color)), bare));
             differences.sum::<f64>() / (width * height) as f64
         })
         .sum();
     sum / ticks.len() as f64
+}
+
+/// Moves the task `id` to `status`, its worker running or not.
+fn set(view: &mut View, id: &str, status: &str, running: bool) {
+    let task = view.tasks.iter_mut().find(|task| task.id == id).unwrap();
+    task.status = status.into();
+    if let Some(agent) = view.agents.get_mut(&format!("worker:{id}")) {
+        agent.running = running;
+    }
+}
+
+/// What the desk of the task `office` says: its state row and its title row.
+fn front(view: &View, selected: &str) -> (String, String) {
+    let viewport = (170, 60);
+    let graph = graph(view, viewport);
+    let node = graph.node("worker:office").unwrap();
+    let mut canvas = paint(view, viewport, selected, 0);
+    let mut row = |y| {
+        (node.x..node.right())
+            .map(|x| Canvas::glyph(canvas.cell(x, y).unwrap()).to_owned())
+            .collect::<String>()
+    };
+    let bottom = node.y + node.height;
+    (row(bottom - 2), row(bottom - 1))
 }
 
 /// The agent of the task `office` waits for an answer.
@@ -514,6 +561,147 @@ fn states_differ_without_color_and_for_color_blind_eyes() {
             }
         }
     }
+}
+
+#[test]
+fn what_to_act_on_outranks_what_holds_the_work_back() {
+    let theme = office();
+    let paused = theme.glyphs().paused;
+    let failed = theme.glyphs().failed;
+    let mut view = team();
+    let mut says = |change: &dyn Fn(&mut View), state: &str, aside: &str| {
+        change(&mut view);
+        let (first, second) = front(&view, "");
+        assert!(first.contains(state), "{state}: {first}");
+        assert!(second.contains(aside), "{state}, {aside}: {second}");
+    };
+    says(&|view| view.paused = true, &format!("{paused} paused"), "");
+    says(
+        &|view| {
+            view.paused = false;
+            view.execution_queue.insert("worker:office".into(), 2);
+        },
+        "2 ⏸ in line",
+        "",
+    );
+    says(
+        &|view| {
+            view.execution_queue.clear();
+            view.task_meta.entry("office".into()).or_default().deferred = true;
+        },
+        "⏸ held",
+        "",
+    );
+    // A stopped task says so even when held.
+    says(
+        &|view| set(view, "office", "failed", false),
+        &format!("{failed} failed"),
+        "u unblocks",
+    );
+    says(
+        &|view| set(view, "office", "needs_user", false),
+        "! blocked · needs you",
+        "u unblocks",
+    );
+    says(
+        &|view| set(view, "office", "coordinating", false),
+        &format!("{paused} blocked"),
+        "with orchestrator",
+    );
+    says(&ask, "! needs your decision", "answer below");
+    says(
+        &|view| {
+            view.approvals.clear();
+            view.task_meta.get_mut("office").unwrap().deferred = false;
+            set(view, "office", "waiting", false);
+        },
+        &format!("{paused} waiting"),
+        "u unblocks",
+    );
+    says(
+        &|view| set(view, "office", "cancelled", false),
+        "– cancelled",
+        "",
+    );
+    says(
+        &|view| set(view, "office", "approved", false),
+        &format!("{} done", theme.glyphs().done),
+        "",
+    );
+}
+
+#[test]
+fn the_desk_offers_u_only_where_it_reaches_what_stopped() {
+    use crate::lean::tui::view::TaskMeta;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut view = team();
+    view.apply(
+        &json!({"seq": 1, "kind": "plan_proposed", "plan_id": "p", "payload": {
+        "tasks": [
+            {"id": "opt", "title": "Weigh the looks", "goal": "g", "kind": "options",
+                "depends_on": [], "change_kind": "none"},
+            {"id": "office", "title": "Draw the office", "goal": "g", "kind": "implementation",
+                "depends_on": ["opt"], "change_kind": "code"},
+        ]}}),
+    );
+    view.task_meta.insert(
+        "opt".into(),
+        TaskMeta {
+            options_for: Some("office".into()),
+            ..TaskMeta::default()
+        },
+    );
+    view.plan = Some("p".into());
+    view.agents.clear();
+    view.doing.clear();
+    set(&mut view, "opt", "failed", false);
+    set(&mut view, "office", "queued", false);
+    let (first, second) = front(&view, "worker:office");
+    assert!(first.contains("failed"), "{first}");
+    // `u` would open the queued owner: say how to get to the failed stage.
+    assert!(second.contains("Tab to Consultant · u"), "{second}");
+    assert!(!second.contains("u unblocks"), "{second}");
+    // Those keys do reach it.
+    let mut app = crate::lean::tui::App::test_app();
+    app.view = std::mem::take(&mut view);
+    app.navigation.screen = crate::lean::tui::Screen::Graph;
+    app.navigation.background_focus = crate::lean::tui::contracts::Focus::Graph;
+    app.selected = "worker:office".into();
+    for code in [KeyCode::Tab, KeyCode::Char('u')] {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+    assert_eq!(app.unblock.take().map(|open| open.task), Some("opt".into()));
+    view = std::mem::take(&mut app.view);
+
+    set(&mut view, "opt", "approved", false);
+    set(&mut view, "office", "failed", false);
+    let (_, second) = front(&view, "worker:office");
+    assert!(second.contains("u unblocks"), "{second}");
+}
+
+#[test]
+fn a_stopped_final_audit_offers_its_retry() {
+    let mut view = team();
+    for id in ["map", "office", "checks", "docs"] {
+        set(&mut view, id, "approved", false);
+    }
+    view.apply(
+        &json!({"seq": 80, "kind": "turn_started", "plan_id": "p", "payload": {
+        "role": "auditor", "provider": "claude"}}),
+    );
+    view.apply(
+        &json!({"seq": 81, "kind": "turn_finished", "plan_id": "p", "payload": {
+        "role": "auditor", "status": "failed", "error": "audit CLI crashed"}}),
+    );
+    assert!(view.audit_retryable());
+    let viewport = (170, 60);
+    let graph = graph(&view, viewport);
+    let node = graph.node(AUDITOR).unwrap();
+    let mut canvas = paint(&view, viewport, AUDITOR, 0);
+    let row: String = (node.x..node.right())
+        .map(|x| Canvas::glyph(canvas.cell(x, node.y + node.height - 1).unwrap()).to_owned())
+        .collect();
+    assert!(row.contains("u unblocks"), "{row}");
 }
 
 #[test]
@@ -613,7 +801,539 @@ fn only_the_selected_desk_has_a_frame() {
             usize::from(node.x) * 2 - 1,
             usize::from(node.y + node.height) * 4 - 1,
         );
-        let framed = stage.front.get(corner.0, corner.1) == Some(colors::TEXT);
+        let framed = stage.back.get(corner.0, corner.1) == Some(colors::TEXT);
         assert_eq!(framed, node.key == "worker:map", "{}", node.key);
+    }
+    // An open card carries the selection itself: no desk is marked then.
+    let scope = Scope {
+        office: true,
+        ..Scope::default()
+    };
+    let open = Graph::new_with_expanded(
+        &view,
+        &scope,
+        &Default::default(),
+        GroupingMode::Dependency,
+        Some((118, 44)),
+        Some("worker:map".into()),
+        0,
+    );
+    let mut canvas = Canvas::new(open.width, open.height);
+    open.render_with(
+        &view,
+        &mut canvas,
+        Relations::default(),
+        "worker:map",
+        &office(),
+        0,
+    );
+    let pointer = office().glyphs().pointer;
+    for node in open.nodes.iter().filter(|node| node.visible) {
+        if node.key != "worker:map" {
+            let at = canvas.cell(node.x, node.y + node.height - 2).unwrap();
+            assert_ne!(Canvas::glyph(at), pointer, "{}", node.key);
+        }
+    }
+    // And a mark beside the plate, for whoever cannot see it change color.
+    let title = "Zażółć 東京 👩‍💻 office";
+    let mut named = team();
+    named.tasks[1].title = title.into();
+    for selected in ["worker:office", "worker:map"] {
+        let (state, shown) = front(&named, selected);
+        let marked = state.starts_with(pointer);
+        assert_eq!(marked, selected == "worker:office", "{state}");
+        // Wide cells are followed by a blank one.
+        assert!(shown.replace(' ', "").contains("東京👩‍💻office"), "{shown}");
+    }
+}
+
+#[test]
+fn a_selected_desk_covers_no_line_beside_or_below_it() {
+    let view = team();
+    for (viewport, key) in [((54, 24), "worker:map"), ((118, 44), "worker:map")] {
+        let (graph, stage) = stage(&view, viewport, key, 0);
+        let node = graph.node(key).unwrap();
+        let below = usize::from(node.y + node.height);
+        for column in usize::from(node.x) - 1..=usize::from(node.right()) {
+            assert!(
+                !stage.front.is_painted((column, below)),
+                "{viewport:?}: column {column} below the desk"
+            );
+            let row =
+                (below * 4..below * 4 + 4).flat_map(|y| [(column * 2, y), (column * 2 + 1, y)]);
+            for (x, y) in row {
+                assert_ne!(
+                    stage.back.get(x, y),
+                    Some(colors::TEXT),
+                    "{viewport:?}: the outline leaves the desk at {x},{y}"
+                );
+            }
+        }
+        for row in usize::from(node.y)..below {
+            for column in [usize::from(node.x) - 1, usize::from(node.right())] {
+                assert!(
+                    !stage.front.is_painted((column, row)),
+                    "{viewport:?}: {column},{row}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bubble_the_scroll_cuts_is_not_said_at_all() {
+    let view = team();
+    let viewport = (118, 44);
+    let graph = graph(&view, viewport);
+    let node = graph.node("worker:office").unwrap();
+    let top = node.y + 1;
+    let said = |tick: u64, origin: u16, height: u16, row: u16| {
+        let mut canvas = Canvas::new_window(0, origin, viewport.0, height);
+        graph.render_with(
+            &view,
+            &mut canvas,
+            Relations::default(),
+            ORCHESTRATOR,
+            &office(),
+            tick,
+        );
+        (node.x + BUBBLE_X as u16..node.right()).any(|x| {
+            canvas
+                .cell(x, row)
+                .is_some_and(|cell| Canvas::glyph(cell).chars().any(char::is_alphabetic))
+        })
+    };
+    // A minute at which the developer needs a second line.
+    let tick = (0..200)
+        .map(|turn| turn * TICKS_PER_QUIP)
+        .find(|&tick| said(tick, 0, 44, top + 1))
+        .unwrap();
+    assert!(said(tick, top, 20, top), "whole at the top edge");
+    assert!(!said(tick, top + 1, 20, top + 1), "its first line cut off");
+    assert!(!said(tick, 0, top + 1, top), "its last line cut off");
+}
+
+/// A left click on the first screen cell of `node`, if it is on screen.
+fn click(app: &mut crate::lean::tui::App, node: &Node) -> bool {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let area = app.graph_area.unwrap();
+    let x = node.x.max(app.offset.0);
+    let y = node.y.max(app.offset.1);
+    if x >= node.right().min(app.offset.0 + area.width)
+        || y >= (node.y + node.height).min(app.offset.1 + area.height)
+    {
+        return false;
+    }
+    app.mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: area.x + x - app.offset.0,
+        row: area.y + y - app.offset.1,
+        modifiers: KeyModifiers::NONE,
+    });
+    true
+}
+
+#[test]
+fn hit_targets_follow_the_painted_layout_across_modes_and_sizes() {
+    use crate::lean::tui::{App, contracts::Screen};
+    use ratatui::{Terminal, backend::TestBackend};
+    let themes = [
+        office(),
+        Theme::new(false, false),
+        Theme::new(true, true),
+        Theme::new(false, true),
+    ];
+    let sizes = [(11, 4), (12, 5), (53, 13), (54, 14), (80, 24), (160, 50)];
+    for theme in themes {
+        for (width, height) in sizes {
+            for expanded in [false, true] {
+                let mut app = App::test_app();
+                app.view = team();
+                app.office_view = true;
+                app.navigation.screen = Screen::Graph;
+                app.selected = "worker:office".into();
+                app.graph_expanded = expanded.then(|| "worker:office".into());
+                app.scene_clock = None;
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                let mut draw = |app: &mut App| {
+                    terminal
+                        .draw(|frame| app.draw_with_theme(frame, &theme))
+                        .unwrap();
+                    terminal.backend().buffer().clone()
+                };
+                draw(&mut app);
+                let first = draw(&mut app);
+                let case = format!("{theme:?} {width}x{height} expanded {expanded}");
+                assert_eq!(first, draw(&mut app), "{case}");
+                // Below the minimum size nothing of the graph is shown.
+                if app.graph_viewport.is_none() {
+                    continue;
+                }
+                let graph = app.graph_for_key();
+                let desks =
+                    theme.with_office(true).office_cards() && super::fits(app.graph_viewport);
+                assert_eq!(graph.office, desks, "{case}");
+                // An open card keeps the selection to itself.
+                if expanded {
+                    let open = graph.node("worker:office").unwrap();
+                    if click(&mut app, open) {
+                        assert_eq!(app.selected, "worker:office", "{case}");
+                    }
+                    continue;
+                }
+                for node in graph.nodes.iter().filter(|node| node.visible) {
+                    app.selected = "worker:office".into();
+                    draw(&mut app);
+                    if click(&mut app, node) {
+                        assert_eq!(app.selected, node.key, "{case}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_desk_needs_exactly_the_smallest_office_viewport() {
+    let view = team();
+    for (viewport, desks) in [((53, 14), false), ((54, 13), false), ((54, 14), true)] {
+        assert_eq!(graph(&view, viewport).office, desks, "{viewport:?}");
+    }
+}
+
+fn plan(tasks: &[(&str, &[&str])]) -> View {
+    let mut view = View::default();
+    let tasks: Vec<_> = tasks
+        .iter()
+        .map(|(id, deps)| {
+            json!({"id": id, "title": id, "goal": id, "kind": "implementation",
+                "depends_on": deps, "change_kind": "code"})
+        })
+        .collect();
+    view.apply(&json!({"seq": 1, "kind": "plan_proposed", "plan_id": "p",
+        "payload": {"tasks": tasks}}));
+    view.plan = Some("p".into());
+    view
+}
+
+/// One chain, one branch that joins again and a row too wide for one line.
+fn tangled() -> Vec<View> {
+    vec![
+        team(),
+        plan(&[("a", &[]), ("b", &["a"]), ("c", &["b"])]),
+        plan(&[
+            ("a", &[]),
+            ("b", &["a"]),
+            ("c", &["a"]),
+            ("d", &["a"]),
+            ("e", &["a"]),
+            ("f", &["b", "c", "d", "e"]),
+            ("g", &["a", "f"]),
+        ]),
+    ]
+}
+
+#[test]
+fn dependencies_reach_their_desk_beside_the_bubble_and_cross_no_desk() {
+    for view in tangled() {
+        for viewport in VIEWPORTS {
+            let graph = graph(&view, viewport);
+            let mut arrows = 0;
+            for edge in graph.edges.iter().filter(|edge| edge.kind == Kind::Depends) {
+                // The first desk of the unit the line leads to.
+                let Some(desk) = graph.node(&edge.to) else {
+                    continue;
+                };
+                let path = edge.path.as_ref().unwrap();
+                let &(x, y) = path.last().unwrap();
+                let case = format!("{viewport:?} {} -> {}", edge.from, edge.to);
+                assert_eq!((x, y + 1), (desk.x + PORT_X, desk.y), "{case}");
+                assert!(i32::from(x - desk.x) < BUBBLE_X, "{case}");
+                assert!(path[path.len() - 2].1 < y, "{case} points down");
+                for pair in path.windows(2) {
+                    let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
+                    for node in graph.nodes.iter().filter(|node| node.visible) {
+                        let misses = ax.max(bx) < node.x
+                            || ax.min(bx) >= node.right()
+                            || ay.max(by) < node.y
+                            || ay.min(by) >= node.y + node.height;
+                        assert!(misses, "{case} crosses {}", node.key);
+                    }
+                }
+                arrows += 1;
+            }
+            assert!(arrows >= 2, "{viewport:?}");
+        }
+    }
+    // A chain is one straight line from desk to desk.
+    let chain = graph(&tangled()[1], (118, 44));
+    for edge in chain.edges.iter().filter(|edge| edge.kind == Kind::Depends) {
+        let path = edge.path.as_ref().unwrap();
+        assert!(path.iter().all(|point| point.0 == path[0].0), "{path:?}");
+    }
+}
+
+/// The cells of a vertical run shared by dependencies with neither end in
+/// common, which would read as a dependency between the other two ends.
+fn joined_runs(graph: &Graph) -> Vec<(&str, &str, u16)> {
+    let runs: Vec<_> = graph
+        .edges
+        .iter()
+        .filter(|edge| edge.kind == Kind::Depends)
+        .flat_map(|edge| {
+            let path = edge.path.as_ref().unwrap();
+            path.windows(2)
+                .filter(|pair| pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1)
+                .map(move |pair| {
+                    let (top, bottom) = (pair[0].1.min(pair[1].1), pair[0].1.max(pair[1].1));
+                    (edge, pair[0].0, top, bottom)
+                })
+        })
+        .collect();
+    let mut joined = Vec::new();
+    for &(a, x, top, bottom) in &runs {
+        for &(b, other, first, last) in &runs {
+            if a.from != b.from && a.to != b.to && x == other && top.max(first) <= bottom.min(last)
+            {
+                joined.push((a.from.as_str(), b.to.as_str(), x));
+            }
+        }
+    }
+    joined
+}
+
+#[test]
+fn unrelated_dependencies_never_share_a_vertical_line() {
+    let ids = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
+    let crowded: &[(&str, &[&str])] = &[
+        ("t0", &[]),
+        ("t1", &["t0"]),
+        ("t2", &[]),
+        ("t3", &[]),
+        ("t4", &[]),
+        ("t5", &["t3"]),
+    ];
+    for viewport in VIEWPORTS.into_iter().chain([(160, 44)]) {
+        let view = plan(crowded);
+        let graph = graph(&view, viewport);
+        assert_eq!(joined_runs(&graph), [], "{viewport:?}");
+    }
+    // Random graphs, from a fixed seed.
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut roll = |limit: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % limit
+    };
+    for case in 0..1500 {
+        let count = 4 + roll(5) as usize;
+        let parents: Vec<Vec<&str>> = (0..count)
+            .map(|child| {
+                (0..child)
+                    .filter(|_| roll(4) == 0)
+                    .map(|parent| ids[parent])
+                    .collect()
+            })
+            .collect();
+        let tasks: Vec<(&str, &[&str])> = ids
+            .iter()
+            .copied()
+            .zip(parents.iter().map(Vec::as_slice))
+            .collect();
+        let view = plan(&tasks);
+        for viewport in [(160, 44), (118, 44)] {
+            let graph = graph(&view, viewport);
+            assert_eq!(joined_runs(&graph), [], "{case} {viewport:?} {tasks:?}");
+        }
+    }
+}
+
+#[test]
+fn each_conversation_returns_to_its_own_view_after_a_resize() {
+    use crate::lean::tui::{App, contracts::ConversationState, contracts::Screen};
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut app = App::test_app();
+    app.view = team();
+    app.office_view = true;
+    app.navigation.screen = Screen::Graph;
+    app.selected = "worker:office".into();
+    app.scene_clock = None;
+    let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
+    let mut draw = |app: &mut App, (width, height)| {
+        terminal.backend_mut().resize(width, height);
+        for _ in 0..2 {
+            terminal
+                .draw(|frame| app.draw_with_theme(frame, &office()))
+                .unwrap();
+        }
+    };
+    let (large, small) = ((160, 50), (80, 24));
+    let pan_small = |app: &mut App, draw: &mut dyn FnMut(&mut App, (u16, u16))| {
+        draw(app, small);
+        let graph = app.graph_for_key();
+        app.pan_graph(&graph, true, 3, false);
+        draw(app, small);
+        draw(app, large);
+    };
+    draw(&mut app, large);
+    let saved = ConversationState::capture(&app);
+    saved.restore(&mut app);
+    draw(&mut app, small);
+    let own = app.offset;
+
+    // Another conversation is resized, panned and resized back.
+    saved.restore(&mut app);
+    draw(&mut app, large);
+    pan_small(&mut app, &mut draw);
+    let other = app.offset;
+    saved.restore(&mut app);
+    draw(&mut app, large);
+    draw(&mut app, small);
+    assert_eq!(app.offset, own, "took the scroll {other:?}");
+
+    // A scroll from before the selection or the layout changed is not
+    // brought back when the card or layout returns.
+    saved.restore(&mut app);
+    draw(&mut app, large);
+    pan_small(&mut app, &mut draw);
+    let panned = app.offset;
+    draw(&mut app, small);
+    app.pan_graph(&app.graph_for_key(), true, 3, false);
+    draw(&mut app, small);
+    draw(&mut app, large);
+    for change in [
+        (|app: &mut App| app.selected = "orchestrator".into()) as fn(&mut App),
+        |app| app.office_view = false,
+    ] {
+        draw(&mut app, small);
+        draw(&mut app, large);
+        let (selected, office_view) = (app.selected.clone(), app.office_view);
+        change(&mut app);
+        draw(&mut app, large);
+        app.selected = selected;
+        app.office_view = office_view;
+        draw(&mut app, large);
+        assert!(!app.graph_resize_anchors.has_views(), "{panned:?}");
+    }
+}
+
+#[test]
+fn a_resize_and_back_returns_to_the_same_view_of_the_same_desk() {
+    use crate::lean::tui::{App, contracts::Screen};
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut app = App::test_app();
+    app.view = team();
+    app.office_view = true;
+    app.navigation.screen = Screen::Graph;
+    app.selected = "worker:office".into();
+    app.scene_clock = None;
+    let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
+    let mut draw = |app: &mut App, (width, height)| {
+        terminal.backend_mut().resize(width, height);
+        for _ in 0..2 {
+            terminal
+                .draw(|frame| app.draw_with_theme(frame, &office()))
+                .unwrap();
+        }
+        terminal.backend().buffer().clone()
+    };
+    for (large, small) in [((160, 50), (40, 12)), ((120, 40), (80, 24))] {
+        let before = draw(&mut app, large);
+        let offset = app.offset;
+        draw(&mut app, small);
+        draw(&mut app, (12, 5));
+        assert_eq!(draw(&mut app, large), before, "{large:?} {small:?}");
+        assert_eq!(
+            (app.offset, app.selected.as_str()),
+            (offset, "worker:office")
+        );
+    }
+    // State and animation updates move no desk.
+    let rects = |app: &App| {
+        let graph = app.graph_for_key();
+        let rect = |node: &Node| (node.key.clone(), node.x, node.y, node.width, node.height);
+        graph.nodes.iter().map(rect).collect::<Vec<_>>()
+    };
+    let (still, offset) = (rects(&app), app.offset);
+    app.tick += 100;
+    app.view
+        .doing
+        .insert("worker:office".into(), Doing::Running);
+    draw(&mut app, (120, 40));
+    assert_eq!((rects(&app), app.offset), (still, offset));
+    // A view the user moved is the one to return to.
+    draw(&mut app, (160, 50));
+    let graph = app.graph_for_key();
+    let revealed = app.offset;
+    app.pan_graph(&graph, true, 4, false);
+    assert_ne!(app.offset, revealed);
+    let panned = draw(&mut app, (160, 50));
+    let offset = app.offset;
+    draw(&mut app, (40, 12));
+    assert_eq!(draw(&mut app, (160, 50)), panned);
+    assert_eq!(app.offset, offset);
+}
+
+#[test]
+fn poses_and_desk_things_stay_within_their_space_in_every_frame() {
+    use super::desk::{GADGETS_X, things};
+    use super::gadgets::Gadget;
+    use super::pixmap::Pixmap;
+    let (columns, rows) = (60, 12);
+    let reach = |picture: &Pixmap| {
+        (0..rows * 4)
+            .flat_map(|y| (0..columns * 2).map(move |x| (x, y)))
+            .filter(|&(x, y)| picture.get(x, y).is_some())
+            .collect::<Vec<_>>()
+    };
+    let (left, base) = (20, furniture::DESK);
+    let bubble_headroom = 16;
+    for gadget in Gadget::ALL {
+        for (frame, awake) in (0..24).flat_map(|frame| [(frame, true), (frame, false)]) {
+            let mut picture = Pixmap::new(columns, rows);
+            gadget.draw(&mut picture, (left, base), frame, awake);
+            for (x, y) in reach(&picture) {
+                assert!(
+                    (left..left + gadget.width()).contains(&(x as i32))
+                        && (base - bubble_headroom..base).contains(&(y as i32)),
+                    "{gadget:?} frame {frame} leaves its place or the room under a bubble at {x},{y}"
+                );
+            }
+        }
+    }
+    for (seed, live) in (0..200).flat_map(|seed| [(seed, true), (seed, false)]) {
+        for (gadget, x) in things(seed, i32::from(MAX_DESK_WIDTH) * 2, live) {
+            assert_eq!(x % 2, 0, "{gadget:?} of seed {seed} straddles its cells");
+        }
+    }
+    for pose in [
+        Pose::Typing,
+        Pose::Reading,
+        Pose::Searching,
+        Pose::Watching,
+        Pose::Browsing,
+        Pose::Noting,
+        Pose::Phoning,
+        Pose::Thinking,
+        Pose::HandUp,
+        Pose::Panicking,
+        Pose::Sipping,
+        Pose::Sleeping,
+        Pose::Laughing,
+        Pose::Yelling,
+        Pose::Video,
+    ] {
+        for (seed, frame) in (0..12).flat_map(|seed| (0..24).map(move |frame| (seed, frame))) {
+            let mut picture = Pixmap::new(columns, rows);
+            people::seated(&mut picture, Job::Developer, pose, seed, frame);
+            furniture::emote(&mut picture, pose, frame);
+            for (x, y) in reach(&picture) {
+                assert!(
+                    (x as i32) < GADGETS_X,
+                    "{pose:?} seed {seed} frame {frame} reaches the desk things at {x},{y}"
+                );
+            }
+        }
     }
 }

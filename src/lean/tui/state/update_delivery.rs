@@ -1,3 +1,4 @@
+use super::super::input::{keep_stored_attempt_draft, sent_draft_is_disposable};
 use super::super::*;
 
 impl App {
@@ -219,7 +220,7 @@ impl App {
         match result {
             Ok(()) => {
                 self.failed_comment = None;
-                self.remove_comment_draft(&editor.target);
+                self.remove_sent_comment_draft(&editor);
             }
             Err(error) => {
                 self.restore_active_comment(editor);
@@ -259,7 +260,7 @@ impl App {
         state.sending_comment = false;
         state.pending_comment = None;
         match result {
-            Ok(()) => clear_comment_failure(state, conversation, plan, &editor.target),
+            Ok(()) => clear_comment_failure(state, conversation, plan, &editor),
             Err(_) => preserve_background_comment(state, conversation, plan, editor),
         }
     }
@@ -301,10 +302,13 @@ fn clear_comment_failure(
     state: &mut ConversationState,
     conversation: &str,
     plan: Option<&str>,
-    target: &str,
+    sent: &Editor,
 ) {
     state.failed_comment = None;
-    let key = App::comment_key(conversation, plan, target);
+    let key = App::comment_draft_key(conversation, plan, &sent.target);
+    if !sent_draft_is_disposable(state.comment_drafts.get(&key), sent) {
+        return;
+    }
     state.comment_drafts.remove(&key);
     state.comment_draft_cursors.remove(&key);
     state.comment_draft_anchors.remove(&key);
@@ -320,14 +324,13 @@ fn preserve_background_comment(
         state.editor = Some(editor);
         return;
     }
-    let key = App::comment_key(conversation, plan, &editor.target);
+    let key = App::comment_draft_key(conversation, plan, &editor.target);
+    let mut draft = editor.clone();
+    keep_stored_attempt_draft(state.comment_drafts.get(&key), &mut draft);
     state
-        .comment_drafts
-        .insert(key.clone(), editor.input.text.clone());
-    state.comment_draft_cursors.insert(
-        key.clone(),
-        (editor.input.cursor, editor.input.preferred_col),
-    );
+        .comment_draft_cursors
+        .insert(key.clone(), (draft.input.cursor, draft.input.preferred_col));
+    state.comment_drafts.insert(key.clone(), draft.input.text);
     if let Some(anchor) = &editor.diff_anchor {
         state.comment_draft_anchors.insert(key, anchor.clone());
     } else {

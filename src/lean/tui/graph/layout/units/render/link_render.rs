@@ -1,12 +1,12 @@
 use super::super::super::*;
+use super::super::build::member_keys;
 use super::super::links::{is_short, spots};
 use super::*;
 use std::collections::HashMap;
 
 /// The column where a unit's bus enters its frame: the middle of the top
-/// border between the title and the right corner, so the arrow never lands
-/// on the title, also when a growing card is still narrow; a border too
-/// short for that takes the arrow in its middle.
+/// border, or the port of its first desk in the office, where the middle is
+/// under a speech bubble or between the desks of a team.
 pub(in crate::lean::tui::graph::layout::units) fn entry_columns(
     builder: &Builder<'_>,
     units: &[Unit],
@@ -18,11 +18,20 @@ pub(in crate::lean::tui::graph::layout::units) fn entry_columns(
         .iter()
         .map(|bus| {
             let frame = spot[&bus.to];
-            let _ = (builder, units);
-            let x = frame.x + frame.width / 2;
+            let x = desk_port(builder, &units[bus.to], frame).unwrap_or(frame.x + frame.width / 2);
             (bus.to, x)
         })
         .collect()
+}
+
+/// The column of a unit's first desk where its dependencies arrive and a
+/// single one leaves, so that a chain of desks is joined by straight lines.
+/// A unit holding the expanded card is a panel rather than a desk.
+fn desk_port(builder: &Builder<'_>, unit: &Unit, frame: &Placed) -> Option<u16> {
+    let expanded = builder.size.expanded_key.as_ref();
+    let opened =
+        expanded.is_some_and(|key| member_keys(builder.view, unit).iter().any(|k| k == key));
+    (builder.graph.office && !opened).then(|| frame.x + office::PORT_X.min(frame.width / 2))
 }
 
 /// The routed dependencies of one layout: the links, their buses, the
@@ -57,7 +66,14 @@ pub(in crate::lean::tui::graph::layout::units) fn push_links(
         .iter()
         .filter_map(|bus| Some((bus.to, bus.lane.as_ref()?)))
         .collect();
-    let exits = exit_columns(links, &spot, &lanes, entries);
+    let mut exits = exit_columns(links, &spot, &lanes, entries);
+    for (number, link) in links.iter().enumerate() {
+        let alone = links.iter().filter(|other| other.from == link.from).count() == 1;
+        if alone && let Some(port) = desk_port(builder, &units[link.from], spot[&link.from]) {
+            exits.insert(number, port);
+        }
+    }
+    clear_entry_columns(links, &spot, entries, &mut exits);
     for (number, link) in links.iter().enumerate() {
         let (from, to) = (spot[&link.from], spot[&link.to]);
         let (px, cx) = (exits[&number], entries[&link.to]);
@@ -117,6 +133,44 @@ fn exit_columns(
         }
     }
     columns
+}
+
+/// A line leaving a frame in the column where another unit's line in the
+/// same gap comes down would join it into a dependency that does not exist,
+/// so it leaves a few columns aside.
+fn clear_entry_columns(
+    links: &[Link],
+    spot: &HashMap<usize, &Placed>,
+    entries: &HashMap<usize, u16>,
+    exits: &mut HashMap<usize, u16>,
+) {
+    for (number, link) in links.iter().enumerate() {
+        // Every line leaving a row turns in the gap right below it.
+        let gap = spot[&link.from].row + 1;
+        let foreign = |column: u16| {
+            entries
+                .iter()
+                .any(|(&to, &x)| x == column && to != link.to && spot[&to].row == gap)
+        };
+        let wanted = exits[&number];
+        if !foreign(wanted) {
+            continue;
+        }
+        let frame = spot[&link.from];
+        let inside = frame.x + 1..frame.x + frame.width.saturating_sub(1);
+        let taken = |column: u16| {
+            links.iter().enumerate().any(|(other, sibling)| {
+                other != number && sibling.from == link.from && exits[&other] == column
+            })
+        };
+        let free = (1..frame.width / 2)
+            .flat_map(|step| [wanted.checked_sub(2 * step), wanted.checked_add(2 * step)])
+            .flatten()
+            .find(|&column| inside.contains(&column) && !foreign(column) && !taken(column));
+        if let Some(column) = free {
+            exits.insert(number, column);
+        }
+    }
 }
 
 /// The row of the bus's line in `gap`.

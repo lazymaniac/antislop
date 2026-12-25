@@ -218,6 +218,13 @@ pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
         }
     }
     if let Some(task) = &state.contract
+        && !task.changes_code()
+        && let Some(complete) = list.iter_mut().find(|tool| tool["name"] == "complete")
+        && let Some(properties) = complete["inputSchema"]["properties"].as_object_mut()
+    {
+        properties.remove("size_exceptions");
+    }
+    if let Some(task) = &state.contract
         && !task.change_kind.has_delivery()
         && let Some(complete) = list.iter_mut().find(|tool| tool["name"] == "complete")
     {
@@ -561,7 +568,7 @@ fn turn_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
         ),
         "complete" => (
             format!(prompts::template!(TOOL_COMPLETE), RETRY = RETRY),
-            json!({"summary":{"type":"string","description":prompts::TOOL_COMPLETE_SUMMARY},"report":{"type":"string","description":prompts::TOOL_COMPLETE_REPORT},"commit_message":{"type":"string","description":prompts::TOOL_COMPLETE_COMMIT_MESSAGE}}),
+            json!({"summary":{"type":"string","description":prompts::TOOL_COMPLETE_SUMMARY},"report":{"type":"string","description":prompts::TOOL_COMPLETE_REPORT},"commit_message":{"type":"string","description":prompts::TOOL_COMPLETE_COMMIT_MESSAGE},"size_exceptions":{"type":"array","items":{"type":"object","properties":{"place":{"type":"string"},"reason":{"type":"string"}},"required":["place","reason"],"additionalProperties":false},"description":prompts::TOOL_COMPLETE_SIZE_EXCEPTIONS}}),
             vec!["turn", "summary", "report", "commit_message"],
         ),
         "select" => (

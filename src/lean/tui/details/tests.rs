@@ -991,8 +991,15 @@ fn the_record_of_a_task_before_its_first_round_is_not_a_round() {
 }
 
 #[test]
-fn the_footer_hint_fits_beside_the_tab_numbers_and_offers_rounds_only_to_tasks() {
-    for key in ["worker:t1", "orchestrator", "conversation"] {
+fn the_footer_hint_fits_beside_the_tab_numbers_and_offers_rounds_to_tasks_and_planning_families() {
+    for (key, rounds) in [
+        ("worker:t1", true),
+        ("planning-analysis", true),
+        ("planning-ui_design:consultation", true),
+        ("planning-research", false),
+        ("orchestrator", false),
+        ("conversation", false),
+    ] {
         for tab in tabs_for(key) {
             for width in 30..140 {
                 let hint = details_footer_hint_for(key, tab, width);
@@ -1004,11 +1011,11 @@ fn the_footer_hint_fits_beside_the_tab_numbers_and_offers_rounds_only_to_tasks()
                     hint.ends_with("Esc") || hint.ends_with("Esc back"),
                     "{hint}"
                 );
-                assert!(!hint.contains("rounds") || key.contains(':'), "{hint}");
+                assert!(!hint.contains("rounds") || rounds, "{key}: {hint}");
                 assert!(key != "conversation" || !hint.contains(" m "), "{hint}");
                 assert!(
-                    hint.contains("rounds") || !key.contains(':') || width < 72,
-                    "{hint}"
+                    hint.contains("rounds") || !rounds || width < 72,
+                    "{key}: {hint}"
                 );
             }
         }

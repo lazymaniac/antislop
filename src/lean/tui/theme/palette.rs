@@ -1,6 +1,7 @@
 //! Color and text operations for the shared TUI theme.
 
 use super::super::sanitize::sanitize;
+use super::rendering_variable;
 use super::tokens::{ASCII, Glyphs, UNICODE};
 use super::tokens::{Theme, Tone, ayu, tone};
 use ratatui::style::{Color, Modifier, Style};
@@ -40,13 +41,18 @@ impl Theme {
     /// ANTISLOP_ASCII selects ASCII chrome. Otherwise the first nonempty
     /// LC_ALL/LC_CTYPE/LANG selects Unicode only for a UTF-8 locale.
     pub fn from_env() -> Self {
-        let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
-        let ascii = if std::env::var_os("ANTISLOP_ASCII").is_some_and(|v| !v.is_empty()) {
+        let no_color = rendering_variable("NO_COLOR").is_some_and(|v| !v.is_empty());
+        let ascii = if rendering_variable("ANTISLOP_ASCII").is_some_and(|v| !v.is_empty()) {
             true
         } else {
             let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
                 .iter()
-                .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+                .find_map(|name| {
+                    rendering_variable(name)?
+                        .into_string()
+                        .ok()
+                        .filter(|v| !v.is_empty())
+                })
                 .unwrap_or_default()
                 .to_ascii_lowercase();
             !(locale.contains("utf-8") || locale.contains("utf8"))

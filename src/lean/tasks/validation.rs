@@ -9,9 +9,9 @@ pub const GOAL_CHECK: &str = "goal";
 /// Stable ids for the hygiene obligations appended to independent code
 /// reviews. Reserved in authored acceptance criteria so a verdict cannot
 /// have two different obligations under one coverage key.
-pub const HYGIENE_OBLIGATION_IDS: [&str; 4] = ["H001", "H002", "H003", "H004"];
+pub const HYGIENE_OBLIGATION_IDS: [&str; 5] = ["H001", "H002", "H003", "H004", "H005"];
 
-const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 4] = [
+const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 5] = [
     (
         "H001",
         "Minimal imports: inspect the actual imports and diff, not just the worker's report; flag an unnecessary fully qualified import and allow one only for a genuine naming conflict or ambiguity; preserving existing style and avoiding unrelated import rewrites do not excuse a style-only qualified import",
@@ -28,6 +28,10 @@ const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 4] = [
         "H004",
         "Clarity: new implementation code must be self-explanatory and must not depend on explanatory comments; do not add or require explanatory comments, and do not delete unrelated existing comments",
     ),
+    (
+        "H005",
+        "Size: the runtime measured this change and its result is given with the changes; do not count again. For each place it lists as over a limit, judge the worker's reason: it is an issue when there is no reason or when a split would make the code clearer. Also flag a function cut into pieces that have no purpose of their own, or lines squeezed together to pass. Without a measurement, mark this ok",
+    ),
 ];
 
 /// Whether an id belongs to the hygiene set.
@@ -35,7 +39,7 @@ pub fn is_hygiene_obligation_id(id: &str) -> bool {
     HYGIENE_OBLIGATION_IDS.contains(&id)
 }
 
-/// The four hygiene obligations, in stable order.
+/// The hygiene obligations, in stable order.
 pub fn hygiene_obligations() -> Vec<(String, String)> {
     HYGIENE_OBLIGATION_TEXT
         .iter()
@@ -59,7 +63,7 @@ pub fn task_review_applies(task: &TaskContract, role: &str) -> bool {
 }
 
 /// Obligations for a task-review turn: the authored goal, criteria and
-/// risks in their existing order, plus exactly H001–H004 when the review
+/// risks in their existing order, plus exactly H001–H005 when the review
 /// applies. An authored criterion colliding with a reserved H id is an
 /// error rather than a silent rename or overwrite.
 pub fn task_review_obligations(

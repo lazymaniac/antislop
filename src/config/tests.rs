@@ -1674,3 +1674,34 @@ else:
         listing.failure
     );
 }
+
+#[test]
+fn code_size_limits_are_optional_and_checked() {
+    let source = include_str!("../../examples/antislop.toml");
+    let read = |extra: &str| Config::from_toml(&format!("{source}\n{extra}"));
+    let default = read("").unwrap();
+    assert!(default.code_size.enabled);
+    assert!(
+        !serde_json::to_string(&default)
+            .unwrap()
+            .contains("code_size")
+    );
+
+    let changed = read("[code_size]\nmax_function_lines = 50\n").unwrap();
+    assert_eq!(changed.code_size.max_function_lines, 50);
+    assert_eq!(changed.code_size.max_file_lines, 299);
+    for (line, problem) in [
+        (
+            "max_file_lines = 0",
+            "code_size.max_file_lines must be at least 1",
+        ),
+        (
+            "exclude = [\" \"]",
+            "code_size.exclude must not contain a blank pattern",
+        ),
+        ("max_lines = 3", "unknown field"),
+    ] {
+        let error = read(&format!("[code_size]\n{line}\n")).unwrap_err();
+        assert!(error.to_string().contains(problem), "{error}");
+    }
+}

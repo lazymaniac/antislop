@@ -3,7 +3,7 @@ mod actions;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl App {
-    pub(super) fn details_key(&mut self, key: event::KeyEvent) {
+    pub(in crate::lean::tui) fn details_key(&mut self, key: event::KeyEvent) {
         if self.details_edit_key(key) || self.details_search_key(key) {
             return;
         }

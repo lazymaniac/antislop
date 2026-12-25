@@ -48,6 +48,16 @@ fn editing(app: &App) -> bool {
                 || app.details.as_ref().is_some_and(|details| details.editing)))
 }
 
+/// Whether the dock shows the draft. Beyond the composer, the graph's chat
+/// focus types into it, and Enter sends it from there.
+fn showing_draft(app: &App) -> bool {
+    editing(app)
+        || (app.navigation.screen == Screen::Graph
+            && app.navigation.focus == NavigationFocus::Chat
+            && !app.input.is_empty()
+            && app.input_owner(InputKind::Key) != InputOwner::Decision)
+}
+
 /// Whether an editor or the plan review owns the dock's rows, so [`draw`] and
 /// [`keybar`] leave them to that surface.
 fn claimed(app: &App) -> bool {
@@ -647,7 +657,7 @@ fn input_height(app: &App, viewport: Rect) -> u16 {
     } else {
         app.input.text.lines().take(5).count().max(1)
     };
-    if editing(app) {
+    if showing_draft(app) {
         lines as u16 + 2
     } else if viewport.height < 20 {
         1
@@ -833,7 +843,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
     if input_area.is_empty() {
         return;
     }
-    if !editing(app) {
+    if !showing_draft(app) {
         super::chrome::direction(
             frame,
             input_area,

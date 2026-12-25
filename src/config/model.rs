@@ -1,5 +1,6 @@
 //! Configuration types shared by routing and runtime setup.
 
+use crate::lean::code_size::Limits;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -181,4 +182,7 @@ pub struct Config {
     /// shipped catalog; an explicitly empty vector disables that kind.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub review_risks: BTreeMap<WorkKind, Vec<RiskCheck>>,
+    /// How large the code a task writes may get before it is sent back.
+    #[serde(default, skip_serializing_if = "Limits::is_default")]
+    pub code_size: Limits,
 }

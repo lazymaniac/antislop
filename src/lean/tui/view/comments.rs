@@ -26,7 +26,7 @@ impl View {
             .rev()
             .filter(|comment| comment.status != "deleted")
             .filter(|comment| {
-                comment.target == key
+                role_belongs_to(&comment.target, key)
                     || reviewer
                         .as_ref()
                         .is_some_and(|target| comment.target == *target)

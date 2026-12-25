@@ -49,7 +49,7 @@ impl Execution<'_> {
         else {
             return Ok(None);
         };
-        let changes = worker::commit_round(
+        let mut changes = worker::commit_round(
             self.task,
             &self.spec,
             self.worktree.as_deref(),
@@ -61,6 +61,11 @@ impl Execution<'_> {
         if let Some(path) = self.worktree.as_deref() {
             self.core
                 .validate_artifact_delta(self.task, &self.spec, path)?;
+            let measured = |text| {
+                self.core
+                    .with_change_size(path, self.task, &self.spec, text)
+            };
+            changes = changes.map(measured);
         }
         if let Some(result) = &self.task.result {
             self.core.store.db().execute("INSERT INTO task_source_revisions(task_id,generation,revision) VALUES(?1,?2,?3) ON CONFLICT(task_id,generation) DO UPDATE SET revision=excluded.revision",rusqlite::params![self.task.id,self.task.input_generation,result])?;
