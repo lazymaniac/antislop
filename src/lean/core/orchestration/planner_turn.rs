@@ -9,16 +9,14 @@ use prompt::{PlannerPrompt, planner_prompt_text};
 
 #[path = "planner_turn/prompt.rs"]
 mod prompt;
-use super::comment_helpers::{CommentContext, comment_context};
+use super::request_context::{RequestContext, SessionRequest};
 
 struct PlannerTurnContext<'a> {
     conversation: &'a str,
     upto: u64,
     config: Arc<Config>,
     project: PathBuf,
-    asked_full: Vec<store::Message>,
-    asked_resumed: Vec<store::Message>,
-    retained_history: Vec<store::Message>,
+    request: RequestContext,
     requirements: String,
     team_guidance: Option<store::TeamGuidance>,
     scope_context: Option<String>,
@@ -27,8 +25,6 @@ struct PlannerTurnContext<'a> {
     plan_id: Option<String>,
     revision: Option<String>,
     reviewed_draft: bool,
-    comments_full: CommentContext,
-    comments_resumed: CommentContext,
     recovery_origin: Option<String>,
     assignment: Option<store::WorkflowAssignment>,
 }
@@ -82,10 +78,6 @@ impl Core {
         let upto = request.upto;
         let config = self.config_snapshot();
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
-        let answered = self.store.last_orchestration_answered(conversation)?;
-        let asked_full = self.asked_since(conversation, answered, upto)?;
-        let asked_resumed = self.asked_of_resumed_session(conversation, answered, &request)?;
-        let retained_history = self.retained_history_before(conversation, answered)?;
         let workflow = self.store.workflow(conversation)?;
         let requirements = workflow.summary.clone();
         let team_guidance = self.store.team_guidance(conversation)?;
@@ -117,6 +109,7 @@ impl Core {
                 (latest_id.map(str::to_owned), None)
             }
         };
+        let asked = RequestContext::load(self, conversation, &request, plan_id.as_deref())?;
         let scope_context =
             planning_scope_context(self, conversation, plan_id.as_deref(), &requirements)?;
         let reviewed_draft = revision.is_none()
@@ -129,21 +122,15 @@ impl Core {
         } else {
             (
                 self.keepable_tasks_note(conversation)?,
-                self.replaced_graph(conversation, &asked_full)?,
+                self.replaced_graph(conversation, &asked.full.messages)?,
             )
         };
-        let comments_full =
-            comment_context(self, conversation, &asked_full, plan_id.as_deref(), true)?;
-        let comments_resumed =
-            comment_context(self, conversation, &asked_resumed, plan_id.as_deref(), true)?;
         Ok(PlannerTurnContext {
             conversation,
             upto,
             config,
             project,
-            asked_full,
-            asked_resumed,
-            retained_history,
+            request: asked,
             requirements,
             team_guidance,
             scope_context,
@@ -152,8 +139,6 @@ impl Core {
             plan_id,
             revision,
             reviewed_draft,
-            comments_full,
-            comments_resumed,
             recovery_origin: request.recovery_origin,
             assignment: request.assignment,
         })
@@ -274,7 +259,7 @@ impl Core {
                     .add_message(context.conversation, PLANNER, &other.text())?;
                 self.emit_comment_reply(
                     context.conversation,
-                    &context.comments_full.comments,
+                    &context.request.full.comments.comments,
                     &other,
                 )?;
                 Ok(())
@@ -352,32 +337,18 @@ fn planner_prompt(
     session: SessionContext,
     inputs: &mut TurnInputs,
 ) -> String {
-    let comments = if session.fresh() {
-        &context.comments_full
-    } else {
-        &context.comments_resumed
-    };
-    let mut prompt = planner_assignment(context, session, comments, inputs);
-    prompt.push_str(&comments.render(inputs));
+    let request = context.request.for_session(session);
+    let mut prompt = planner_assignment(context, &request, inputs);
+    prompt.push_str(&request.comments.render(inputs));
     prompt
 }
 
 fn planner_assignment(
     context: &PlannerTurnContext<'_>,
-    session: SessionContext,
-    comments: &CommentContext,
+    request: &SessionRequest<'_>,
     inputs: &mut TurnInputs,
 ) -> String {
-    let asked = if session.fresh() {
-        context.asked_full.as_slice()
-    } else {
-        context.asked_resumed.as_slice()
-    };
-    let retained_history = if session.fresh() {
-        context.retained_history.as_slice()
-    } else {
-        &[]
-    };
+    let asked = request.comments.other_messages(request.asked);
     if let Some(revision) = &context.revision {
         let scope = context
             .scope_context
@@ -385,8 +356,8 @@ fn planner_assignment(
             .unwrap_or(&context.requirements);
         let scope = inputs.block("Accepted scope and sources", scope, ReadFor::ScopeChange);
         let plan = inputs.block("Accepted plan snapshot", revision, ReadFor::Plan);
-        let mut messages = format_retained_history(retained_history, inputs);
-        let current = format_messages(&comments.other_messages(asked), inputs);
+        let mut messages = format_retained_history(request.retained_history, inputs);
+        let current = format_messages(&asked, inputs);
         if !messages.is_empty() && !current.is_empty() {
             messages.push_str("\n\n");
         }
@@ -408,8 +379,8 @@ fn planner_assignment(
             project: &context.project,
             requirements: &context.requirements,
             team_guidance: context.team_guidance.as_ref(),
-            asked: &comments.other_messages(asked),
-            retained_history,
+            asked: &asked,
+            retained_history: request.retained_history,
             replaced: context.replaced.as_deref(),
             keepable: context.keepable.as_deref(),
             scope_context: context.scope_context.as_deref(),

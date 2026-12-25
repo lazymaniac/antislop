@@ -1,4 +1,6 @@
 use super::*;
+use rusqlite::{Row, Transaction};
+use serde_json::json;
 
 impl Store {
     /// Resolve only plan feedback included in the successful revision.
@@ -189,13 +191,13 @@ impl Store {
             let ids: Vec<_> = claims.iter().map(|(id, _)| id).collect();
             tx.execute(
                 "INSERT INTO events(conversation_id,turn_id,kind,payload,created_ms) VALUES(?1,?2,'comment_forwarded',?3,?4)",
-                params![conversation,turn,serde_json::json!({"message":message,"basis":basis,"claims":claims,"comments":ids}).to_string(),now_ms()],
+                params![conversation,turn,json!({"message":message,"basis":basis,"claims":claims,"comments":ids}).to_string(),now_ms()],
             )?;
         }
         if let Some((audit_ref, finding_ids)) = references.audit {
             tx.execute(
                 "INSERT INTO events(conversation_id,turn_id,kind,payload,created_ms) VALUES(?1,?2,'audit_findings_forwarded',?3,?4)",
-                params![conversation,turn,serde_json::json!({"message":message,"basis":basis,"audit_ref":audit_ref,"finding_ids":finding_ids}).to_string(),now_ms()],
+                params![conversation,turn,json!({"message":message,"basis":basis,"audit_ref":audit_ref,"finding_ids":finding_ids}).to_string(),now_ms()],
             )?;
         }
         tx.commit()?;
@@ -241,7 +243,7 @@ impl Store {
 
     pub(in crate::lean) fn resolve_revision_comments(
         &self,
-        tx: &rusqlite::Transaction<'_>,
+        tx: &Transaction<'_>,
         conversation: &str,
         request: &str,
     ) -> Result<()> {
@@ -302,7 +304,7 @@ impl Store {
         if changed > 0 {
             tx.execute(
                 "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,NULL,NULL,'paused',?2,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-                params![conversation, serde_json::json!({"paused": paused}).to_string()],
+                params![conversation, json!({"paused": paused}).to_string()],
             )?;
         }
         tx.commit()?;
@@ -390,7 +392,7 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    fn queued_mail(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<Mail> {
+    fn queued_mail(&self, row: &Row<'_>) -> rusqlite::Result<Mail> {
         Ok(Mail {
             id: row.get::<_, i64>(0)? as u64,
             sender: row.get(1)?,
@@ -433,7 +435,7 @@ impl Store {
 }
 
 fn resolve_comments(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     comments: Vec<Comment>,
     only: Option<&[u64]>,
@@ -447,11 +449,7 @@ fn resolve_comments(
     Ok(())
 }
 
-fn resolve_comment(
-    tx: &rusqlite::Transaction<'_>,
-    conversation: &str,
-    comment: &mut Comment,
-) -> Result<()> {
+fn resolve_comment(tx: &Transaction<'_>, conversation: &str, comment: &mut Comment) -> Result<()> {
     tx.execute(
         "UPDATE comments SET status='resolved',updated_ms=?1 WHERE id=?2",
         params![now_ms(), comment.id as i64],

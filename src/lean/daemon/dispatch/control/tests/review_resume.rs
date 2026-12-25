@@ -1,12 +1,11 @@
-use super::super::super::handle;
 use super::*;
 use crate::lean::daemon::ConversationRequest;
 use crate::lean::store::{ApprovalRequest, Mail, Turn, WorkflowAssignment};
-use crate::lean::tasks::Team;
 use crate::lean::turn_result::TurnResult;
 use crate::lean::{
     AUDITOR, PLAN_REVIEWER, RecoveryAction, Startup, Task, TaskRecoveryRequest, TurnStatus, git,
 };
+use rusqlite::params;
 
 fn restart(fixture: Fixture) -> Fixture {
     let Fixture {
@@ -272,6 +271,7 @@ fn stop_after_verdict(
             0,
             plan,
             Some(assignment),
+            None,
         )
         .unwrap();
     fixture
@@ -335,7 +335,7 @@ fn record_verdict_of(fixture: &Fixture, kind: &str) {
         .db()
         .execute(
             "INSERT INTO agent_results(turn_id,result) VALUES(?1,?2)",
-            rusqlite::params![origin, serde_json::to_string(&recorded_verdict()).unwrap()],
+            params![origin, serde_json::to_string(&recorded_verdict()).unwrap()],
         )
         .unwrap();
 }
@@ -357,14 +357,7 @@ fn held_revision() -> (Fixture, String, String) {
         ids = Some((run.plan.clone(), run.revision.clone().unwrap()));
         let store = &fixture.core.store;
         let asked = store
-            .start_turn_with_assignment(
-                &fixture.conversation,
-                "orchestrator",
-                "codex",
-                0,
-                None,
-                None,
-            )
+            .start_turn(&fixture.conversation, "orchestrator", "codex", 0, None)
             .unwrap();
         store
             .finish_turn(&asked.id, TurnStatus::Done, None)
@@ -374,7 +367,7 @@ fn held_revision() -> (Fixture, String, String) {
             .execute(
                 "INSERT INTO agent_questions(id,conversation_id,turn_id,request_key,question,state)
                  VALUES('open',?1,?2,'k','Which?','awaiting_user')",
-                rusqlite::params![fixture.conversation, asked.id],
+                params![fixture.conversation, asked.id],
             )
             .unwrap();
         Some(run)
@@ -413,7 +406,7 @@ fn a_recorded_revision_verdict_is_applied_without_another_review() {
     let store = &fixture.core.store;
     assert_eq!(turns_run(&fixture, PLAN_REVIEWER), 1);
     assert_eq!(store.plan_revision(&plan).unwrap(), 1);
-    assert_eq!(job_state(&fixture, &request)["request_key"], "key");
+    assert_eq!(store.retained_revision(&request).unwrap().0, "key");
     assert_eq!(question_state(&fixture), "awaiting_user");
     assert!(
         !claims(&fixture).contains(&"revision_job".into()),

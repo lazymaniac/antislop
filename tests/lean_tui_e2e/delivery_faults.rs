@@ -20,12 +20,13 @@
 //! controlling PTY; durable effects are checked independently against the
 //! owned store.
 
+use crate::common::{interactive, wait_until};
 use crate::faults::{
     Phase, Relay, SEND_KEY, attach, is_request, is_upstream, send_from, send_from_composer,
 };
 use crate::support::{Fixture, Foreground, Keyboard, cases};
 use antislop::lean::daemon::{self, Client, ControlRequest, Request};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -284,7 +285,7 @@ fn killed_mid_work() {
     // Real work: an in-flight turn runs on the owned provider.
     focus_composer(&mut tui);
     send_from_composer(&mut tui, WORK_TEXT);
-    crate::common::wait_until("the owned provider started its turn", || {
+    wait_until("the owned provider started its turn", || {
         fixture.provider_started() && running_turns(&fixture) >= 1
     });
     leave_workbench(&mut tui);
@@ -376,7 +377,7 @@ fn killed_mid_work() {
     // work runs again on a fresh provider launch.
     std::fs::write(&marker, b"release").unwrap();
     tui.key(F6);
-    crate::common::wait_until("the continued turn never ran again", || {
+    wait_until("the continued turn never ran again", || {
         let statuses = turn_statuses(&fixture);
         statuses.len() >= 2
             && statuses.contains(&("interrupted".to_owned(), 1))
@@ -619,7 +620,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
                     ),
                 )
                 .unwrap();
-                crate::common::interactive(&root.join("provider"));
+                interactive(&root.join("provider"));
                 *launches_path.lock().unwrap() = Some(launches);
                 *hold_path.lock().unwrap() = Some(hold);
                 *entered_path.lock().unwrap() = Some(entered);
@@ -648,7 +649,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     let hold_file = hold_path.lock().unwrap().clone().unwrap();
     let entered_file = entered_path.lock().unwrap().clone().unwrap();
 
-    let read_launches = || -> Vec<serde_json::Value> {
+    let read_launches = || -> Vec<Value> {
         match std::fs::read_to_string(&launches_file) {
             Ok(text) => text
                 .lines()
@@ -687,7 +688,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     tui.wait_text("ctrl k");
     focus_composer(&mut tui);
     send_from_composer(&mut tui, "first-retained-e2e");
-    crate::common::wait_until("first turn did not complete", || {
+    wait_until("first turn did not complete", || {
         conversation_turns(&fixture, &fixture.conversation)
             .iter()
             .any(|(status, session)| status == "done" && session.as_deref() == Some("E2E-S1"))
@@ -698,7 +699,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     std::fs::write(&hold_file, "hold-1").unwrap();
     focus_composer(&mut tui);
     send_from_composer(&mut tui, "second-compatible-e2e");
-    crate::common::wait_until("second turn did not reach barrier", || {
+    wait_until("second turn did not reach barrier", || {
         entered_file.exists()
     });
     drop(tui);
@@ -720,7 +721,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
 
     // Press actual Space on the graph surface to continue ONLY the selected conversation.
     tui.key(b" ");
-    crate::common::wait_until("Space did not continue compatible interrupted turn", || {
+    wait_until("Space did not continue compatible interrupted turn", || {
         let turns = conversation_turns(&fixture, &fixture.conversation);
         turns.len() == 3 && turns[2].0 == "done"
     });
@@ -748,7 +749,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     std::fs::write(&hold_file, "hold-2").unwrap();
     focus_composer(&mut tui);
     send_from_composer(&mut tui, "third-incompatible-e2e");
-    crate::common::wait_until("third turn did not reach barrier", || entered_file.exists());
+    wait_until("third turn did not reach barrier", || entered_file.exists());
     drop(tui);
 
     // Modify execution config (profile effort) so the saved E2E-S1 session is incompatible.
@@ -776,7 +777,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     assert_eq!(read_launches().len(), launches_before_fresh);
 
     tui.key(b" ");
-    crate::common::wait_until("Space did not run fresh retained-context fallback", || {
+    wait_until("Space did not run fresh retained-context fallback", || {
         let turns = conversation_turns(&fixture, &fixture.conversation);
         turns.len() == 5 && turns[4].0 == "done"
     });

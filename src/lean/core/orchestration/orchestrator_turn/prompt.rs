@@ -38,7 +38,7 @@ pub(super) fn orchestrator_prompt_text(
         &[],
         inputs,
     );
-    if context.session.fresh() && !context.retained_history.is_empty() {
+    if !context.retained_history.is_empty() {
         prompt.push_str(&format_retained_history(context.retained_history, inputs));
         prompt.push_str("\n\n");
     }

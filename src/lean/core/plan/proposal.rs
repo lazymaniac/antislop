@@ -17,7 +17,6 @@ struct ProposalPublication<'a> {
     addressed: Option<&'a [u64]>,
     plan: &'a PreparedPlan,
     specs: &'a [TaskContract],
-    config: &'a Config,
     cancel: &'a AtomicBool,
 }
 
@@ -236,7 +235,6 @@ impl Core {
             addressed,
             plan: &plan,
             specs: &specs,
-            config,
             cancel,
         })
     }
@@ -267,30 +265,10 @@ impl Core {
     }
 
     fn complete_proposal(self: &Arc<Self>, publication: ProposalPublication<'_>) -> Result<()> {
-        let ProposalPublication {
-            conversation,
-            project,
-            text,
-            addressed,
-            plan,
-            specs,
-            config,
-            cancel,
-        } = publication;
         if self.fenced() {
             return Ok(());
         }
-        let review = self.review_plan(
-            conversation,
-            project,
-            plan,
-            specs,
-            config,
-            cancel,
-            text,
-            addressed,
-            None,
-        )?;
+        let review = self.review_plan(publication, None)?;
         self.apply_proposal_review(publication, review)
     }
 
@@ -333,38 +311,20 @@ impl Core {
         let specs = plan.contracts()?;
         let changed = (specs != retained.specs).then_some("the plan's tasks changed");
         let project = PathBuf::from(self.store.conversation(conversation)?.project);
-        let config = self.config_snapshot();
-        let addressed = Some(retained.addressed.as_slice());
+        let publication = ProposalPublication {
+            conversation,
+            project: &project,
+            text: &retained.text,
+            addressed: Some(retained.addressed.as_slice()),
+            plan: &plan,
+            specs: &specs,
+            cancel,
+        };
         let (review, decided) = match self.review_continuation(&claim, PLAN_REVIEWER, changed)? {
             ReviewContinuation::Decided { origin, outcome } => (Ok(outcome.verdict), Some(origin)),
-            ReviewContinuation::Run(recovery) => (
-                self.review_plan(
-                    conversation,
-                    &project,
-                    &plan,
-                    &specs,
-                    &config,
-                    cancel,
-                    &retained.text,
-                    addressed,
-                    recovery,
-                )?,
-                None,
-            ),
+            ReviewContinuation::Run(recovery) => (self.review_plan(publication, recovery)?, None),
         };
-        self.apply_proposal_review(
-            ProposalPublication {
-                conversation,
-                project: &project,
-                text: &retained.text,
-                addressed,
-                plan: &plan,
-                specs: &specs,
-                config: &config,
-                cancel,
-            },
-            review,
-        )?;
+        self.apply_proposal_review(publication, review)?;
         if let Some(origin) = decided
             && !self.fenced()
         {

@@ -1,5 +1,7 @@
 //! Durable revision submission receipts; a daemon restart never loses a proposal.
 use super::*;
+use rusqlite::Transaction;
+use serde_json::json;
 
 type RevisionJobRow = (
     String,
@@ -67,7 +69,7 @@ impl Store {
         if !claims.is_empty() {
             tx.execute(
                 "INSERT INTO events(conversation_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,'revision_comments_addressed',?3,?4)",
-                params![conversation,revision.plan,serde_json::json!({"request":id,"claims":claims}).to_string(),now_ms()],
+                params![conversation,revision.plan,json!({"request":id,"claims":claims}).to_string(),now_ms()],
             )?;
         }
         tx.commit()?;
@@ -75,21 +77,21 @@ impl Store {
     }
 
     pub fn revision_job(&self, id: &str) -> Result<Value> {
-        let (state, error, request_key, proposal, plan): (
-            String,
-            Option<String>,
-            String,
-            String,
-            String,
-        ) = self.db().query_row(
-            "SELECT status,error,request_key,proposal,plan_id FROM plan_revision_jobs WHERE id=?1",
+        let (state, error): (String, Option<String>) = self.db().query_row(
+            "SELECT status,error FROM plan_revision_jobs WHERE id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let payload: Value = serde_json::from_str(&proposal)?;
-        Ok(
-            serde_json::json!({"request":id,"state":state,"error":error,"request_key":request_key,"plan":plan,"payload":payload,"proposal":payload}),
-        )
+        Ok(json!({"request":id,"state":state,"error":error}))
+    }
+
+    pub fn retained_revision(&self, id: &str) -> Result<(String, PlanRevision)> {
+        let (request_key, proposal): (String, String) = self.db().query_row(
+            "SELECT request_key,proposal FROM plan_revision_jobs WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((request_key, serde_json::from_str(&proposal)?))
     }
 
     pub(in crate::lean) fn previous_revision_findings(
@@ -198,7 +200,7 @@ impl Store {
 }
 
 fn resume_revision_job(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     key: &str,
     payload: &str,
@@ -227,7 +229,7 @@ fn resume_revision_job(
 }
 
 fn insert_revision_job(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     key: &str,
     revision: &PlanRevision,
@@ -241,7 +243,7 @@ fn insert_revision_job(
     Ok(id)
 }
 
-fn require_no_review(tx: &rusqlite::Transaction<'_>, conversation: &str) -> Result<()> {
+fn require_no_review(tx: &Transaction<'_>, conversation: &str) -> Result<()> {
     let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM plan_revision_jobs WHERE conversation_id=?1 AND status IN ('reviewing','awaiting_acceptance'))",[conversation],|r|r.get(0))?;
     crate::require(!busy, "another plan revision is still under review")
 }

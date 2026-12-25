@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::agent;
 
 pub(super) fn route(context: &Context<'_>, request: Request) -> Result<Route> {
     route_pipeline(
@@ -105,7 +106,7 @@ fn force_shutdown(context: &Context<'_>, request: Request) -> Result<Route> {
     let core = context.core;
     Ok(match request {
         Request::Control(crate::lean::daemon::ControlRequest::ForceShutdown) => Route::Handled({
-            let _lifecycle = core
+            let lifecycle = core
                 .locks
                 .session_lifecycle
                 .lock()
@@ -115,9 +116,9 @@ fn force_shutdown(context: &Context<'_>, request: Request) -> Result<Route> {
             let turns = core.store.interrupt_running_turns();
             let tasks = core.store.interrupt_unfinished_tasks();
             let revisions = core.store.interrupt_revision_jobs();
-            drop(_lifecycle);
+            drop(lifecycle);
             for (pid, started_ms, provider) in processes.iter().flatten() {
-                super::super::super::agent::reap(*pid, *started_ms, provider);
+                agent::reap(*pid, *started_ms, provider);
             }
             core.cancel_operations();
             super::super::activation::cancel_all(core)?;

@@ -1,7 +1,21 @@
 use super::*;
+use crate::lean::turn_result::TurnResult;
+use serde_json::json;
 
 fn test_tempdir() -> crate::test_resources::TestDir {
     crate::test_resources::tempdir()
+}
+
+fn start_successor(store: &Store, conversation: &str, upto: u64, origin: &str) -> Result<Turn> {
+    store.start_turn_with_assignment(
+        conversation,
+        "orchestrator",
+        "fixture",
+        upto,
+        None,
+        None,
+        Some(origin),
+    )
 }
 
 #[test]
@@ -19,7 +33,7 @@ fn deleting_a_session_removes_history_and_its_external_content() {
     let task = store
         .add_plan(
             &conversation.id,
-            &[serde_json::json!({"id":"remove-me","title":"Purge","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Remove the stored plan","change_kind":"none","kind":"analysis","reviewer":{"summary":"Check purge"}})],
+            &[json!({"id":"remove-me","title":"Purge","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Remove the stored plan","change_kind":"none","kind":"analysis","reviewer":{"summary":"Check purge"}})],
         )
         .unwrap()
         .remove(0);
@@ -121,7 +135,7 @@ fn large_agent_text_is_kept_out_of_the_sqlite_event_row() {
             None,
             None,
             "agent",
-            &serde_json::json!({"type": "text", "text": text}),
+            &json!({"type": "text", "text": text}),
         )
         .unwrap();
     let stored: String = store
@@ -209,7 +223,7 @@ fn history_budget_keeps_oversized_first_event_and_continues_from_its_sequence() 
             None,
             None,
             "message",
-            &serde_json::json!({"text": "é".repeat(80)}),
+            &json!({"text": "é".repeat(80)}),
         )
         .unwrap();
     let second = store
@@ -218,7 +232,7 @@ fn history_budget_keeps_oversized_first_event_and_continues_from_its_sequence() 
             None,
             None,
             "message",
-            &serde_json::json!({"text": "next"}),
+            &json!({"text": "next"}),
         )
         .unwrap();
 
@@ -243,7 +257,7 @@ fn repeated_events_keep_distinct_sequences_and_exclusive_cursor_order() {
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
     let cursor = store.latest_event_seq(&conversation.id).unwrap();
-    let payload = serde_json::json!({"type": "agent_status", "status": "working"});
+    let payload = json!({"type": "agent_status", "status": "working"});
 
     let first = store
         .append_event(&conversation.id, None, None, "agent", &payload)
@@ -311,18 +325,18 @@ fn restarting_queued_tasks_does_not_invent_reports_or_accumulate_notices() {
     let store = Store::open(&dir.path().join("core.db")).unwrap();
     let conversation = store.create_conversation("/p").unwrap();
     let mut tasks = store.add_plan(&conversation.id, &[
-        serde_json::json!({"id":"fresh","title":"Fresh","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run","change_kind": "none", "kind":"analysis"}),
-        serde_json::json!({"id":"legacy","title":"Legacy","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run","change_kind": "none", "kind":"analysis"}),
-        serde_json::json!({"id":"checkpoint","title":"Checkpoint","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"}),
-        serde_json::json!({"id":"working","title":"Working","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"}),
-        serde_json::json!({"id":"reviewing","title":"Reviewing","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"})
+        json!({"id":"fresh","title":"Fresh","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run","change_kind": "none", "kind":"analysis"}),
+        json!({"id":"legacy","title":"Legacy","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Run","change_kind": "none", "kind":"analysis"}),
+        json!({"id":"checkpoint","title":"Checkpoint","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"}),
+        json!({"id":"working","title":"Working","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"}),
+        json!({"id":"reviewing","title":"Reviewing","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Continue","change_kind": "none", "kind":"analysis"})
     ]).unwrap();
     for task in &mut tasks {
         task.status = "queued".into();
         store.update_task(task).unwrap();
     }
     tasks[1].report = Some("[interrupted] the daemon stopped while this task ran\n\n".repeat(13));
-    tasks[1].feedback = Some(serde_json::json!({"resume_role":"reviewer"}));
+    tasks[1].feedback = Some(json!({"resume_role":"reviewer"}));
     store.update_task(&tasks[1]).unwrap();
     tasks[2].report = Some("Actual retained worker findings".into());
     store.update_task(&tasks[2]).unwrap();
@@ -414,20 +428,9 @@ fn interruption_claim_survives_late_finish() {
             .len(),
         1
     );
-    let succ = store
-        .start_turn(&conversation.id, "orchestrator", "fixture", 3, None)
-        .unwrap();
-    assert!(
-        store
-            .claim_interruption_successor(&turn.id, &succ.id)
-            .unwrap()
-    );
-    assert!(
-        !store
-            .claim_interruption_successor(&turn.id, &succ.id)
-            .unwrap()
-    );
-    assert!(store.settle_interruption_claim(&turn.id).unwrap());
+    let succ = start_successor(&store, &conversation.id, 3, &turn.id).unwrap();
+    assert!(start_successor(&store, &conversation.id, 3, &turn.id).is_err());
+    assert!(store.settle_recovery_successor(&succ.id).unwrap());
     assert_eq!(
         store
             .interruption_claim_for_turn(&turn.id)
@@ -452,7 +455,7 @@ fn committed_turn_result_is_reconciled_without_replay() {
     let turn = store
         .start_turn(&conversation.id, "worker:task", "fixture", 4, None)
         .unwrap();
-    let result = crate::lean::turn_result::TurnResult::Completed {
+    let result = TurnResult::Completed {
         summary: "done".into(),
         report: "committed report".into(),
         commit_message: String::new(),
@@ -474,7 +477,7 @@ fn committed_turn_result_is_reconciled_without_replay() {
             .unwrap()
             .is_empty()
     );
-    let late = crate::lean::turn_result::TurnResult::Completed {
+    let late = TurnResult::Completed {
         summary: "late".into(),
         report: "late report".into(),
         commit_message: String::new(),
@@ -512,7 +515,7 @@ fn only_completed_turns_prove_delivered_prompt_sections() {
                 Some(&turn.id),
                 None,
                 "prompt_sections",
-                &serde_json::json!({"section_hashes":[hash]}),
+                &json!({"section_hashes":[hash]}),
             )
             .unwrap();
         store.finish_turn(&turn.id, status, None).unwrap();
@@ -570,16 +573,7 @@ fn recovery_successor_persists_its_origin_once() {
         .start_turn(&conversation.id, "orchestrator", "fixture", 2, None)
         .unwrap();
     store.interrupt_running_turns().unwrap();
-    let successor = store
-        .start_turn_from_recovery(
-            &conversation.id,
-            "orchestrator",
-            "fixture",
-            2,
-            None,
-            &origin.id,
-        )
-        .unwrap();
+    let successor = start_successor(&store, &conversation.id, 2, &origin.id).unwrap();
     assert_eq!(
         successor.recovery_origin.as_deref(),
         Some(origin.id.as_str())
@@ -593,11 +587,7 @@ fn recovery_successor_persists_its_origin_once() {
             .as_deref(),
         Some(origin.id.as_str())
     );
-    assert!(
-        !store
-            .claim_interruption_successor(&origin.id, &successor.id)
-            .unwrap()
-    );
+    assert!(start_successor(&store, &conversation.id, 2, &origin.id).is_err());
 }
 
 #[test]
@@ -637,16 +627,7 @@ fn interrupted_steering_and_successors_stay_recoverable_once() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].id, mail.id);
 
-    let successor = store
-        .start_turn_from_recovery(
-            &conversation.id,
-            "orchestrator",
-            "fixture",
-            1,
-            None,
-            &origin.id,
-        )
-        .unwrap();
+    let successor = start_successor(&store, &conversation.id, 1, &origin.id).unwrap();
     store.interrupt_running_turns().unwrap();
     let claims = store.pending_interruption_claims(&conversation.id).unwrap();
     assert_eq!(claims.len(), 1);

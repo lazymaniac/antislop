@@ -1,5 +1,6 @@
 use crate::lean::prompts;
 use crate::lean::*;
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -136,7 +137,7 @@ impl<'a> Repair<'a> {
         Ok(self.core.store.db().query_row(
             "SELECT EXISTS(SELECT 1 FROM turn_assignments a JOIN turns t ON t.id=a.turn_id
              WHERE a.owner_kind='repair' AND a.owner_id=?1 AND t.rowid>?2)",
-            rusqlite::params![self.task.id, after],
+            params![self.task.id, after],
             |row| row.get(0),
         )?)
     }
@@ -150,7 +151,7 @@ impl<'a> Repair<'a> {
         )?;
         self.core.store.db().execute(
             "INSERT OR IGNORE INTO integration_attempts(task_id,generation,basis) VALUES(?1,?2,?3)",
-            rusqlite::params![self.task.id, self.task.input_generation, basis],
+            params![self.task.id, self.task.input_generation, basis],
         )?;
         Ok(())
     }
@@ -449,6 +450,7 @@ mod tests {
         ContinuationPhase, continuation_phase,
     };
     use std::process::Command;
+    use tempfile::TempDir;
 
     #[test]
     fn conflict_repair_prompt_states_contract_boundary_and_batch_next_step() {
@@ -493,7 +495,7 @@ mod tests {
 
     /// A planned greeting task whose writer worktree holds `text`, uncommitted.
     struct Greeting {
-        _directory: tempfile::TempDir,
+        _directory: TempDir,
         project: PathBuf,
         base: String,
         core: Arc<Core>,
@@ -643,6 +645,7 @@ mod tests {
                 Some(store::WorkflowAssignment::for_task(
                     "repair", &task.id, &task.spec,
                 )),
+                None,
             )
             .unwrap();
         let result = turn_result::TurnResult::Completed {

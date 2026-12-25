@@ -1026,6 +1026,7 @@ fn interrupted_origin(core: &Core, origin: Origin<'_>) -> String {
             0,
             Some(origin.plan),
             origin.assignment,
+            None,
         )
         .unwrap();
     core.store

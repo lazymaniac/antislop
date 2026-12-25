@@ -16,7 +16,7 @@ pub(in crate::lean) fn build<'a>(
         },
         conversation,
         plan_id: Some(task.plan_id.clone()),
-        role: role.clone(),
+        role,
         profile,
         cwd: cwd.to_path_buf(),
         add_dirs,

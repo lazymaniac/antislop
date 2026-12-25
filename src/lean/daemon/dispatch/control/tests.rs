@@ -1,7 +1,14 @@
+use super::super::handle;
 use super::*;
 use crate::config::Config;
+use crate::lean::PlanProposal;
 use crate::lean::daemon::ControlRequest;
-use std::sync::atomic::AtomicBool;
+use crate::lean::native::fixture::interactive;
+use crate::lean::tasks::{TaskContract, Team};
+use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use tempfile::TempDir;
 
 mod recovery_gaps;
 mod review_resume;
@@ -21,12 +28,12 @@ enum Workflow {
 }
 
 struct Fixture {
-    directory: tempfile::TempDir,
+    directory: TempDir,
     core: Arc<Core>,
     conversation: String,
 }
 
-fn fixture(team: crate::lean::tasks::Team) -> Fixture {
+fn fixture(team: Team) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     let script = root.join("fake-codex");
@@ -45,8 +52,8 @@ echo '{{"type":"turn.completed"}}'
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    crate::lean::native::fixture::interactive(&script);
+    std::fs::set_permissions(&script, PermissionsExt::from_mode(0o755)).unwrap();
+    interactive(&script);
     let project = root.join("project");
     std::fs::create_dir(&project).unwrap();
     let core = Core::open(&root.join("state"), config(&root)).unwrap();
@@ -85,7 +92,7 @@ fn contract(goal: &str) -> Value {
 struct Run {
     plan: String,
     revision: Option<String>,
-    worker: Option<std::thread::JoinHandle<()>>,
+    worker: Option<JoinHandle<()>>,
 }
 
 fn start(fixture: &Fixture, workflow: Workflow, cancel: &Arc<AtomicBool>) -> Run {
@@ -94,11 +101,10 @@ fn start(fixture: &Fixture, workflow: Workflow, cancel: &Arc<AtomicBool>) -> Run
     let project = fixture.directory.path().join("project");
     let cancel = cancel.clone();
     if workflow == Workflow::Proposal {
-        let specs: Vec<crate::lean::tasks::TaskContract> =
-            vec![serde_json::from_value(contract("Inspect")).unwrap()];
+        let specs: Vec<TaskContract> = vec![serde_json::from_value(contract("Inspect")).unwrap()];
         let worker = std::thread::spawn(move || {
             let config = core.config_snapshot();
-            let proposal = crate::lean::PlanProposal {
+            let proposal = PlanProposal {
                 keep: &[],
                 scope: Some("Inspect the project"),
                 config: &config,
@@ -167,7 +173,7 @@ fn wait_for(what: &str, ready: impl Fn() -> bool) {
 
 fn force_stop(fixture: &Fixture) {
     let project = fixture.directory.path().join("project");
-    super::super::handle(
+    handle(
         &fixture.core,
         &project,
         &fixture.directory.path().join("antislop.toml"),
@@ -179,9 +185,9 @@ fn force_stop(fixture: &Fixture) {
 
 fn settle(workflow: Workflow, ending: Ending) {
     let fixture = fixture(if workflow == Workflow::Audit {
-        crate::lean::tasks::Team::SmallChange
+        Team::SmallChange
     } else {
-        crate::lean::tasks::Team::NoQualityGates
+        Team::NoQualityGates
     });
     let core = &fixture.core;
     let conversation = &fixture.conversation;
@@ -211,7 +217,7 @@ fn settle(workflow: Workflow, ending: Ending) {
         Ending::CommitThenStop => {}
         Ending::ForceStop => force_stop(&fixture),
         Ending::Cancel => {
-            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            cancel.store(true, Ordering::SeqCst);
             core.cancel(conversation);
         }
     }
@@ -288,8 +294,9 @@ fn settle(workflow: Workflow, ending: Ending) {
                 Ending::CommitThenStop => "applied",
             };
             assert_eq!(receipt["state"], state, "{receipt}");
-            assert_eq!(receipt["request_key"], "key");
-            assert_eq!(receipt["payload"]["reason"], "narrow the goal");
+            let (request_key, revision) = core.store.retained_revision(&owner).unwrap();
+            assert_eq!(request_key, "key");
+            assert_eq!(revision.reason, "narrow the goal");
             if let Some(claim) = &claim {
                 assert_eq!(claim.request_key.as_deref(), Some("key"));
             }

@@ -1,5 +1,7 @@
 use super::*;
 use crate::lean::tasks::status;
+use rusqlite::{Row, Transaction};
+use serde_json::json;
 
 #[path = "mail_and_events/event_encoding.rs"]
 mod event_encoding;
@@ -154,7 +156,7 @@ impl Store {
     ) -> Result<()> {
         let db = self.db();
         let transaction = db.unchecked_transaction()?;
-        let payload = serde_json::json!({"path": path});
+        let payload = json!({"path": path});
         transaction.execute("INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(NULL,'config_updated',?1,CAST(unixepoch('subsec')*1000 AS INTEGER))", [payload.to_string()])?;
         publish()?;
         transaction.commit()?;
@@ -298,7 +300,7 @@ impl Store {
         rows: rusqlite::MappedRows<
             '_,
             impl FnMut(
-                &rusqlite::Row<'_>,
+                &Row<'_>,
             )
                 -> rusqlite::Result<(i64, Option<String>, Option<String>, String, String, i64)>,
         >,
@@ -344,7 +346,7 @@ impl Store {
 }
 
 pub(in crate::lean::store) fn deliver_mail_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     ids: &[u64],
     turn: &str,
@@ -363,7 +365,7 @@ pub(in crate::lean::store) fn deliver_mail_tx(
         .optional()?;
     tx.execute(
         "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,(SELECT plan_id FROM turns WHERE id=?2),'mail_delivered',?3,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-        params![conversation, turn, serde_json::json!({"ids": ids, "delivered_ms": now, "state": "delivered","recipient":recipient}).to_string()],
+        params![conversation, turn, json!({"ids": ids, "delivered_ms": now, "state": "delivered","recipient":recipient}).to_string()],
     )?;
     Ok(())
 }

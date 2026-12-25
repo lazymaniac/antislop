@@ -1,3 +1,4 @@
+use super::super::ProposalPublication;
 use super::*;
 use crate::lean::core::plan::review::ReviewRecovery;
 use serde::{Deserialize, Serialize};
@@ -11,19 +12,20 @@ pub(in crate::lean::core::plan::proposal) struct RetainedProposal {
 }
 
 impl Core {
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::lean::core::plan::proposal) fn review_plan(
         self: &Arc<Self>,
-        conversation: &str,
-        project: &Path,
-        plan: &PreparedPlan,
-        specs: &[TaskContract],
-        _config: &Config,
-        cancel: &AtomicBool,
-        text: &str,
-        addressed: Option<&[u64]>,
+        publication: ProposalPublication<'_>,
         recovery: Option<ReviewRecovery>,
     ) -> Result<std::result::Result<Verdict, String>> {
+        let ProposalPublication {
+            conversation,
+            project,
+            text,
+            addressed,
+            plan,
+            specs,
+            cancel,
+        } = publication;
         record_plan_review_start(&self.store, conversation, &plan.id)?;
         let assignment = store::WorkflowAssignment {
             owner_kind: "proposal".into(),

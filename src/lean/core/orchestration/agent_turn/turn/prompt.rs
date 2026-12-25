@@ -6,13 +6,12 @@ pub(super) fn prepare_prompt(
     core: &Core,
     state: &TurnState<'_>,
     spec: &agent::Spec,
-    prompt: impl FnMut(
+    mut prompt: impl FnMut(
         crate::lean::prompt_context::SessionContext,
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
     ) -> String,
     inputs: &mut TurnInputs,
 ) -> Result<String> {
-    let mut prompt = prompt;
     use crate::lean::prompt_context::{PromptContext, SessionContext, SessionStart};
     // A resumed session that predates this daemon start gets the one-line
     // restart notice in its Assignment instead of a full re-paste.

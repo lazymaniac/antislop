@@ -1,16 +1,7 @@
 use super::*;
 use crate::lean::store::mail_and_events::deliver_mail_tx;
 use crate::lean::{AUDITOR, ORCHESTRATION_ROLES, PLAN_REVIEWER, task_role};
-use rusqlite::{Connection, ToSql, Transaction};
-
-type WorkflowAssignmentRow = (
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
+use rusqlite::{Connection, Row, ToSql, Transaction};
 
 struct TurnDetails {
     conversation: String,
@@ -27,7 +18,7 @@ struct TurnDetails {
     checkpoint: Option<String>,
 }
 
-fn turn_details(tx: &rusqlite::Transaction<'_>, turn: &str) -> Result<TurnDetails> {
+fn turn_details(tx: &Transaction<'_>, turn: &str) -> Result<TurnDetails> {
     Ok(tx.query_row(
         "SELECT t.conversation_id,t.plan_id,t.role,t.upto_message,t.pid,
                 coalesce((SELECT started_ms FROM native_processes p WHERE p.pid=t.pid),t.started_ms),
@@ -94,7 +85,7 @@ fn applies_receipt(role: &str) -> bool {
     ORCHESTRATION_ROLES.contains(&role) || role.starts_with("reviewer:")
 }
 
-pub(super) fn running_orchestrators(tx: &rusqlite::Transaction<'_>) -> Result<Vec<String>> {
+pub(super) fn running_orchestrators(tx: &Transaction<'_>) -> Result<Vec<String>> {
     let mut statement = tx.prepare(
         "SELECT DISTINCT conversation_id FROM turns
          WHERE status='running' AND (role IN ('orchestrator','comment-orchestrator')
@@ -107,7 +98,7 @@ pub(super) fn running_orchestrators(tx: &rusqlite::Transaction<'_>) -> Result<Ve
         .collect::<std::result::Result<_, _>>()?)
 }
 
-pub(super) fn record_turn_interruptions(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+pub(super) fn record_turn_interruptions(tx: &Transaction<'_>) -> Result<()> {
     reconcile_receipts(tx)?;
     for turn in running_turn_rows(tx)? {
         if Store::cancellation_exists_tx(tx, "turn", &turn)? {
@@ -158,20 +149,22 @@ fn assignment_of(db: &Connection, turn: &str) -> Result<Option<WorkflowAssignmen
             "SELECT owner_kind,owner_id,payload,request_key,binding
                  FROM turn_assignments WHERE turn_id=?1",
             [turn],
-            |row| {
-                Ok(WorkflowAssignment {
-                    owner_kind: row.get(0)?,
-                    owner_id: row.get(1)?,
-                    payload: row.get(2)?,
-                    request_key: row.get(3)?,
-                    binding: row.get(4)?,
-                })
-            },
+            decode_assignment,
         )
         .optional()?)
 }
 
-fn reconcile_receipts(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+fn decode_assignment(row: &Row<'_>) -> rusqlite::Result<WorkflowAssignment> {
+    Ok(WorkflowAssignment {
+        owner_kind: row.get(0)?,
+        owner_id: row.get(1)?,
+        payload: row.get(2)?,
+        request_key: row.get(3)?,
+        binding: row.get(4)?,
+    })
+}
+
+fn reconcile_receipts(tx: &Transaction<'_>) -> Result<()> {
     let receipted: Vec<String> = tx
         .prepare(
             "SELECT id FROM turns t WHERE status='running'
@@ -215,7 +208,7 @@ fn deliver_taken_mail(tx: &Transaction<'_>, conversation: &str, turn: &str) -> R
     Ok(())
 }
 
-fn cancel_turn(tx: &rusqlite::Transaction<'_>, turn: &str) -> Result<()> {
+fn cancel_turn(tx: &Transaction<'_>, turn: &str) -> Result<()> {
     tx.execute(
         "UPDATE turns SET status='cancelled',error='explicitly cancelled',finished_ms=?2 WHERE id=?1 AND status='running'",
         params![turn, now_ms()],
@@ -223,10 +216,7 @@ fn cancel_turn(tx: &rusqlite::Transaction<'_>, turn: &str) -> Result<()> {
     Ok(())
 }
 
-fn cancel_unfinished_orchestration_turns(
-    tx: &rusqlite::Transaction<'_>,
-    conversation: &str,
-) -> Result<()> {
+fn cancel_unfinished_orchestration_turns(tx: &Transaction<'_>, conversation: &str) -> Result<()> {
     tx.execute(
         "UPDATE turns SET status='cancelled',error='explicitly cancelled',finished_ms=?2
          WHERE conversation_id=?1 AND status='interrupted'
@@ -240,7 +230,7 @@ fn cancel_unfinished_orchestration_turns(
 }
 
 fn infer_workflow_assignment(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     details: &TurnDetails,
 ) -> Result<Option<WorkflowAssignment>> {
     let Some(plan) = details.plan.as_deref() else {
@@ -303,32 +293,23 @@ fn deliver_assignment_requests(tx: &Transaction<'_>, turn: &str) -> Result<()> {
     Ok(())
 }
 
-fn record_completed_workflow_assignments(tx: &rusqlite::Transaction<'_>) -> Result<()> {
-    let assignments: Vec<(WorkflowAssignmentRow, i64)> = {
+fn record_completed_workflow_assignments(tx: &Transaction<'_>) -> Result<()> {
+    let assignments: Vec<(WorkflowAssignment, String, i64)> = {
         let mut statement = tx.prepare(
-            "SELECT a.owner_kind,a.owner_id,a.turn_id,a.payload,a.request_key,a.binding,a.event_floor
+            "SELECT a.owner_kind,a.owner_id,a.payload,a.request_key,a.binding,a.turn_id,a.event_floor
              FROM turn_assignments a JOIN turns t ON t.id=a.turn_id
              WHERE t.status='done'
                AND a.owner_kind IN ('proposal','audit','queued_review','queued_audit','code_review','manual_review','repair')",
         )?;
         statement
             .query_map([], |row| {
-                Ok((
-                    (
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                    ),
-                    row.get(6)?,
-                ))
+                Ok((decode_assignment(row)?, row.get(5)?, row.get(6)?))
             })?
             .collect::<std::result::Result<_, _>>()?
     };
-    for ((owner_kind, owner_id, turn, payload, request_key, binding), floor) in assignments {
-        if Store::cancellation_exists_tx(tx, &owner_kind, &owner_id)?
+    for (assignment, turn, floor) in assignments {
+        let (owner_kind, owner_id) = (&assignment.owner_kind, &assignment.owner_id);
+        if Store::cancellation_exists_tx(tx, owner_kind, owner_id)?
             || Store::cancellation_exists_tx(tx, "turn", &turn)?
         {
             continue;
@@ -338,7 +319,7 @@ fn record_completed_workflow_assignments(tx: &rusqlite::Transaction<'_>) -> Resu
                 let proposed: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM tasks WHERE plan_id=?1 AND status='proposed')
                      AND NOT EXISTS(SELECT 1 FROM events WHERE plan_id=?1 AND kind='plan_proposed')",
-                    [&owner_id],
+                    [owner_id],
                     |row| row.get(0),
                 )?;
                 !proposed
@@ -362,9 +343,9 @@ fn record_completed_workflow_assignments(tx: &rusqlite::Transaction<'_>) -> Resu
                 params![owner_id, turn, floor],
                 |row| row.get(0),
             )?,
-            "manual_review" => !manual_review_unapplied(tx, &owner_id, &turn, floor)?,
+            "manual_review" => !manual_review_unapplied(tx, owner_id, &turn, floor)?,
             "queued_review" => true,
-            _ => repair_persisted(tx, &owner_id, &turn)?,
+            _ => repair_persisted(tx, owner_id, &turn)?,
         };
         if terminal {
             deliver_assignment_requests(tx, &turn)?;
@@ -380,22 +361,10 @@ fn record_completed_workflow_assignments(tx: &rusqlite::Transaction<'_>) -> Resu
             }
             continue;
         }
-        let assignment = WorkflowAssignment {
-            owner_kind,
-            owner_id,
-            payload,
-            request_key,
-            binding,
-        };
         let details = turn_details(tx, &turn)?;
         insert_interruption_claim(
             tx,
-            details.claim(
-                &turn,
-                &assignment.owner_kind,
-                &assignment.owner_id,
-                Some(&assignment),
-            ),
+            details.claim(&turn, owner_kind, owner_id, Some(&assignment)),
         )?;
     }
     Ok(())
@@ -418,7 +387,7 @@ fn manual_review_unapplied(
     )?)
 }
 
-fn repair_persisted(tx: &rusqlite::Transaction<'_>, task: &str, turn: &str) -> Result<bool> {
+fn repair_persisted(tx: &Transaction<'_>, task: &str, turn: &str) -> Result<bool> {
     let unapplied: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM tasks k JOIN turns t ON t.id=?2
          JOIN turn_scopes s ON s.turn_id=t.id
@@ -430,7 +399,7 @@ fn repair_persisted(tx: &rusqlite::Transaction<'_>, task: &str, turn: &str) -> R
     Ok(!unapplied)
 }
 
-fn running_turn_rows(tx: &rusqlite::Transaction<'_>) -> Result<Vec<String>> {
+fn running_turn_rows(tx: &Transaction<'_>) -> Result<Vec<String>> {
     let mut statement =
         tx.prepare("SELECT id FROM turns WHERE status='running' AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=turns.id)")?;
     Ok(statement
@@ -438,19 +407,15 @@ fn running_turn_rows(tx: &rusqlite::Transaction<'_>) -> Result<Vec<String>> {
         .collect::<std::result::Result<_, _>>()?)
 }
 
-fn record_turn_interruption(
-    tx: &rusqlite::Transaction<'_>,
-    turn: &str,
-    details: &TurnDetails,
-) -> Result<()> {
+fn record_turn_interruption(tx: &Transaction<'_>, turn: &str, details: &TurnDetails) -> Result<()> {
     tx.execute(
         "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,'turn_finished',?4,?5)",
-        params![details.conversation, turn, details.plan, serde_json::json!({"role": details.role, "status": "interrupted", "error": "the daemon stopped while this turn ran"}).to_string(), now_ms()],
+        params![details.conversation, turn, details.plan, json!({"role": details.role, "status": "interrupted", "error": "the daemon stopped while this turn ran"}).to_string(), now_ms()],
     )?;
     Ok(())
 }
 
-pub(super) fn unfinished_plans(tx: &rusqlite::Transaction<'_>) -> Result<Vec<(String, String)>> {
+pub(super) fn unfinished_plans(tx: &Transaction<'_>) -> Result<Vec<(String, String)>> {
     let mut statement = tx.prepare(
         "SELECT DISTINCT conversation_id, plan_id FROM tasks
          WHERE status IN ('queued','working','reviewing')",
@@ -461,7 +426,7 @@ pub(super) fn unfinished_plans(tx: &rusqlite::Transaction<'_>) -> Result<Vec<(St
 }
 
 impl Store {
-    pub(super) fn mark_tasks_interrupted(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    pub(super) fn mark_tasks_interrupted(&self, tx: &Transaction<'_>) -> Result<()> {
         for (id, report, task_status) in unfinished_task_rows(tx)? {
             self.mark_task_interrupted(tx, &id, report.as_deref(), task_status != "queued")?;
         }
@@ -470,7 +435,7 @@ impl Store {
 
     fn mark_task_interrupted(
         &self,
-        tx: &rusqlite::Transaction<'_>,
+        tx: &Transaction<'_>,
         id: &str,
         report: Option<&str>,
         was_running: bool,
@@ -561,9 +526,7 @@ fn unsettled_review(db: &Connection, task: &str) -> Result<Option<TaskTurnResult
         .optional()?)
 }
 
-fn unfinished_task_rows(
-    tx: &rusqlite::Transaction<'_>,
-) -> Result<Vec<(String, Option<String>, String)>> {
+fn unfinished_task_rows(tx: &Transaction<'_>) -> Result<Vec<(String, Option<String>, String)>> {
     let mut statement = tx.prepare(
         "SELECT id,report,status FROM tasks WHERE status IN ('queued','working','reviewing')",
     )?;
@@ -598,7 +561,7 @@ fn interrupted_report(
 }
 
 pub(super) fn insert_proposed_tasks(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     plan_id: &str,
     specs: &[Value],
@@ -614,7 +577,7 @@ pub(super) fn insert_proposed_tasks(
 }
 
 fn insert_proposed_task(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     plan_id: &str,
     position: usize,
@@ -656,7 +619,7 @@ fn proposed_task(plan_id: &str, spec: &Value) -> Task {
 }
 
 /// After a restart no agent waits for an approval any more.
-pub(super) fn close_open_approvals(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+pub(super) fn close_open_approvals(tx: &Transaction<'_>) -> Result<()> {
     let open = {
         let mut query =
             tx.prepare("SELECT id,conversation_id FROM approvals WHERE state='open'")?;
@@ -670,9 +633,9 @@ pub(super) fn close_open_approvals(tx: &rusqlite::Transaction<'_>) -> Result<()>
         tx.execute("UPDATE approvals SET state='closed' WHERE id=?1", [&id])?;
         tx.execute(
             "INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,'approval_resolved',?2,?3)",
-            rusqlite::params![
+            params![
                 conversation,
-                serde_json::json!({"request":id,"state":"closed","reason":"restart"}).to_string(),
+                json!({"request":id,"state":"closed","reason":"restart"}).to_string(),
                 super::super::now_ms()
             ],
         )?;
@@ -680,10 +643,7 @@ pub(super) fn close_open_approvals(tx: &rusqlite::Transaction<'_>) -> Result<()>
     Ok(())
 }
 
-pub(in crate::lean::store) fn turn_interrupted(
-    db: &rusqlite::Connection,
-    turn: &str,
-) -> Result<bool> {
+pub(in crate::lean::store) fn turn_interrupted(db: &Connection, turn: &str) -> Result<bool> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM interruption_claims WHERE origin_turn_id=?1)",
         [turn],
@@ -770,10 +730,7 @@ fn interruption_key(owner_kind: &str, owner_id: &str, origin: Option<&str>) -> S
     format!("{owner_kind}:{owner_id}:{}", origin.unwrap_or_default())
 }
 
-fn insert_interruption_claim(
-    tx: &rusqlite::Transaction<'_>,
-    input: ClaimInput<'_>,
-) -> Result<bool> {
+fn insert_interruption_claim(tx: &Transaction<'_>, input: ClaimInput<'_>) -> Result<bool> {
     let (pid, started, provider) = input
         .process
         .map(|(pid, started, provider)| (Some(pid), Some(started), Some(provider)))
@@ -811,7 +768,7 @@ fn insert_interruption_claim(
     Ok(changed == 1)
 }
 
-fn decode_claim(row: &rusqlite::Row<'_>) -> rusqlite::Result<InterruptionClaim> {
+fn decode_claim(row: &Row<'_>) -> rusqlite::Result<InterruptionClaim> {
     Ok(InterruptionClaim {
         id: row.get(0)?,
         claim_key: row.get(1)?,
@@ -939,7 +896,7 @@ impl Store {
     }
 
     pub(in crate::lean::store) fn clear_workflow_cancellation_tx(
-        tx: &rusqlite::Transaction<'_>,
+        tx: &Transaction<'_>,
         owner_kind: &str,
         owner_id: &str,
     ) -> Result<()> {
@@ -983,32 +940,6 @@ impl Store {
             "owner_kind=?1 AND owner_id=?2 AND disposition='pending'",
             &[&owner_kind, &owner_id],
         )
-    }
-
-    pub fn workflow_interruption(
-        &self,
-        owner_kind: &str,
-        owner_id: &str,
-    ) -> Result<Option<InterruptionClaim>> {
-        newest_claim(
-            &self.db(),
-            "owner_kind=?1 AND owner_id=?2",
-            &[&owner_kind, &owner_id],
-        )
-    }
-
-    pub fn recovery_origin_for_task(&self, task: &str, role: &str) -> Result<Option<String>> {
-        Ok(self
-            .db()
-            .query_row(
-                "SELECT origin_turn_id FROM interruption_claims
-             WHERE owner_kind='turn' AND task_id=?1 AND role=?2
-               AND disposition='pending' AND origin_turn_id IS NOT NULL
-             ORDER BY created_ms DESC LIMIT 1",
-                params![task, role],
-                |row| row.get(0),
-            )
-            .optional()?)
     }
 
     pub(in crate::lean) fn load_attempt_recovery(&self, task: &Task) -> Result<TaskRecovery> {
@@ -1105,26 +1036,6 @@ impl Store {
             .optional()?)
     }
 
-    pub fn claim_interruption_successor(&self, origin: &str, successor: &str) -> Result<bool> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        let changed = tx.execute(
-            "UPDATE interruption_claims SET disposition='successor',successor_turn_id=?2
-             WHERE origin_turn_id=?1 AND disposition='pending' AND successor_turn_id IS NULL",
-            params![origin, successor],
-        )?;
-        tx.commit()?;
-        Ok(changed > 0)
-    }
-
-    pub fn settle_interruption_claim(&self, origin: &str) -> Result<bool> {
-        Ok(settle_claims(
-            &self.db(),
-            "origin_turn_id=?2 AND disposition='successor' AND successor_turn_id IS NOT NULL",
-            &[&origin],
-        )? > 0)
-    }
-
     pub fn settle_recovery_successor(&self, successor: &str) -> Result<bool> {
         Ok(settle_successor(&self.db(), successor)? > 0)
     }
@@ -1159,7 +1070,7 @@ impl Store {
     }
 
     pub(in crate::lean::store) fn record_revision_interruption_tx(
-        tx: &rusqlite::Transaction<'_>,
+        tx: &Transaction<'_>,
         job: &str,
         conversation: &str,
         plan_id: Option<&str>,
@@ -1212,7 +1123,7 @@ impl Store {
 
     pub(in crate::lean::store) fn settle_workflow_interruption_tx(
         &self,
-        tx: &rusqlite::Transaction<'_>,
+        tx: &Transaction<'_>,
         owner_kind: &str,
         owner_id: &str,
     ) -> Result<bool> {

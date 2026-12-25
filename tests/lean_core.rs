@@ -3,6 +3,8 @@ use antislop::{
     config::Config,
     lean::{Core, Startup, store::TurnStatus},
 };
+use rusqlite::{Connection, OpenFlags, params};
+use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -207,11 +209,7 @@ fn comments_share_the_orchestrator_session_and_new_conversations_start_their_own
         .collect();
     assert_eq!(
         ids,
-        [
-            serde_json::json!([first.id]),
-            serde_json::json!([second.id]),
-            serde_json::json!([third.id])
-        ]
+        [json!([first.id]), json!([second.id]), json!([third.id])]
     );
     core.send(&conversation.id, "Continue the request").unwrap();
     wait_idle(&core, &conversation.id);
@@ -263,7 +261,7 @@ fn diff_comments_are_delivered_to_the_validated_worker_once_with_location() {
         .store
         .add_plan(
             &conversation.id,
-            &[serde_json::json!({
+            &[json!({
                 "id": "local-task",
                 "title": "Implement feature",
                 "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal": "Change source",
@@ -515,7 +513,15 @@ fn interrupted_comment_sessions_resume_after_daemon_restart() {
             None,
         )
         .unwrap();
-    store.append_event(&conversation.id, Some(&turn.id), None, "turn_started", &serde_json::json!({"role":COMMENT_ORCHESTRATOR, "provider":"codex", "comments":[comment.id]})).unwrap();
+    store
+        .append_event(
+            &conversation.id,
+            Some(&turn.id),
+            None,
+            "turn_started",
+            &json!({"role":COMMENT_ORCHESTRATOR, "provider":"codex", "comments":[comment.id]}),
+        )
+        .unwrap();
     drop(store);
     let core = Core::open(&state, config(&comment_codex(dir.path()))).unwrap();
     wait_idle(&core, &conversation.id);
@@ -1046,11 +1052,9 @@ fn the_cli_talks_to_one_daemon_that_outlives_it() {
         }
         command.output().unwrap()
     };
-    let database = rusqlite::Connection::open_with_flags(
-        dir.join("state/core.db"),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .unwrap();
+    let database =
+        Connection::open_with_flags(dir.join("state/core.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
     let mut running = None;
     common::wait_until("no CLI process was recorded", || {
         running = database
@@ -1225,7 +1229,7 @@ fn a_held_start_pauses_cut_off_work_until_the_user_continues() {
         .unwrap();
     drop(core);
 
-    let core = Core::open_with(&state, config(&codex), antislop::lean::Startup::Hold).unwrap();
+    let core = Core::open_with(&state, config(&codex), Startup::Hold).unwrap();
     assert!(core.store.paused(&conversation.id).unwrap());
     let notices = core
         .store
@@ -1253,7 +1257,7 @@ fn a_held_start_pauses_cut_off_work_until_the_user_continues() {
     );
 
     drop(core);
-    let core = Core::open_with(&state, config(&codex), antislop::lean::Startup::Hold).unwrap();
+    let core = Core::open_with(&state, config(&codex), Startup::Hold).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     assert!(core.store.paused(&conversation.id).unwrap());
     assert_eq!(
@@ -1312,7 +1316,7 @@ fn held_before_submission(dir: &Path, request: &str) -> (Arc<Core>, String, Stri
     core.store.set_session(&turn.id, "T1").unwrap();
     drop(core);
     // Copy the finished turn's execution identity, as preparing a turn does.
-    let db = rusqlite::Connection::open(state.join("core.db")).unwrap();
+    let db = Connection::open(state.join("core.db")).unwrap();
     let columns = db
         .prepare("SELECT name FROM pragma_table_info('run_contexts') WHERE name<>'turn_id'")
         .unwrap()
@@ -1444,20 +1448,18 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     );
     let deadline = Instant::now() + Duration::from_secs(120);
     let daemon = loop {
-        let running_turn = rusqlite::Connection::open_with_flags(
-            state.join("core.db"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .ok()
-        .and_then(|db| {
-            db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM turns WHERE status='running')",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .ok()
-        })
-        .unwrap_or(false);
+        let running_turn =
+            Connection::open_with_flags(state.join("core.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .ok()
+                .and_then(|db| {
+                    db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM turns WHERE status='running')",
+                        [],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .ok()
+                })
+                .unwrap_or(false);
         if let Some(identity) =
             identity().filter(|identity| identity["busy"] == true && running_turn)
         {
@@ -1519,18 +1521,15 @@ fn reconnect_to_busy_daemon(rebuilt: bool, edit_config: bool) {
     }
     let second = run(current_build, "second");
     common::wait_until("the second frontend did not queue its message", || {
-        rusqlite::Connection::open_with_flags(
-            state.join("core.db"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .and_then(|db| {
-            db.query_row(
-                "SELECT count(*) FROM messages WHERE author='user'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-        })
-        .is_ok_and(|messages| messages == 2)
+        Connection::open_with_flags(state.join("core.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|db| {
+                db.query_row(
+                    "SELECT count(*) FROM messages WHERE author='user'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+            })
+            .is_ok_and(|messages| messages == 2)
     });
     assert_eq!(identity().unwrap()["pid"], daemon);
     drop(release);
@@ -1611,7 +1610,7 @@ fn a_daemon_whose_socket_is_removed_serves_it_again() {
     };
     let pid = identity().unwrap()["pid"].clone();
     assert_eq!(
-        antislop::lean::daemon::state_lock_owner(&state).map(serde_json::Value::from),
+        antislop::lean::daemon::state_lock_owner(&state).map(Value::from),
         Some(pid.clone())
     );
 
@@ -1762,7 +1761,6 @@ fn a_frontend_outlives_a_daemon_killed_mid_turn() {
 #[test]
 fn new_card_feedback_payloads_survive_storage_and_events() {
     use antislop::lean::{store::Store, tasks};
-    use serde_json::json;
 
     let dir = common::tempdir();
     let store = Store::open(&dir.path().join("core.db")).unwrap();
@@ -1774,7 +1772,7 @@ fn new_card_feedback_payloads_survive_storage_and_events() {
     let mut task = store.add_plan(&conversation.id, &specs).unwrap().remove(0);
 
     let obligations = vec![("R1".to_owned(), "risk".to_owned())];
-    let mut coverage = serde_json::Map::new();
+    let mut coverage = Map::new();
     coverage.insert("R1".into(), json!({"status": "ok", "note": "checked"}));
     for id in ["W1", "W2", "W3"] {
         coverage.insert(id.into(), json!({"status": "ok", "note": "n"}));
@@ -1870,7 +1868,7 @@ fn new_card_feedback_payloads_survive_storage_and_events() {
     assert_eq!(restored.feedback, old.feedback);
     assert_eq!(
         restored.feedback.as_ref().unwrap()["effect_cut"],
-        serde_json::Value::Null
+        Value::Null
     );
     assert!(!tasks::feedback_is_current(&restored.feedback.unwrap(), 2));
 }
@@ -2119,7 +2117,7 @@ fn runtime_activation_checks_environment_drains_work_and_confirms_the_successor(
         .unwrap();
     let client = Client::at(&state);
     let identity = || client.call(&Request::Control(ControlRequest::Identity));
-    let wait_for = |predicate: &dyn Fn(&serde_json::Value) -> bool| {
+    let wait_for = |predicate: &dyn Fn(&Value) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             if let Ok(value) = identity()
@@ -2293,7 +2291,7 @@ fn runtime_activation_checks_environment_drains_work_and_confirms_the_successor(
         .unwrap();
     assert!(offline.status.success(), "{offline:?}");
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&offline.stdout).unwrap()["state"],
+        serde_json::from_slice::<Value>(&offline.stdout).unwrap()["state"],
         "applied"
     );
 }
@@ -2378,7 +2376,13 @@ fn single_agent_serializes_conversations_before_starting_another_cli_turn() {
 
 #[test]
 fn force_stop_preserves_terminal_and_paused_work() {
-    use std::os::unix::process::CommandExt;
+    use antislop::lean::{
+        daemon::{Client, ControlRequest, ConversationRequest, Request},
+        store::Store,
+    };
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+    use std::process::Command;
+
     let dir = common::tempdir();
     let dir = dir.path();
     let _daemon = common::DaemonStateGuard(dir.join("state"));
@@ -2391,16 +2395,14 @@ fn force_stop_preserves_terminal_and_paused_work() {
     )
     .unwrap();
     assert!(chat(dir, &project, "first").contains("answer: first"));
-    let client = antislop::lean::daemon::Client::at(&dir.join("state"));
+    let client = Client::at(&dir.join("state"));
     let conversation = client
-        .call(&antislop::lean::daemon::Request::Control(
-            antislop::lean::daemon::ControlRequest::Conversations,
-        ))
+        .call(&Request::Control(ControlRequest::Conversations))
         .unwrap()[0]["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let store = antislop::lean::store::Store::open(&dir.join("state/core.db")).unwrap();
+    let store = Store::open(&dir.join("state/core.db")).unwrap();
     let completed = store
         .last_turn(&conversation, "orchestrator")
         .unwrap()
@@ -2419,12 +2421,9 @@ fn force_stop_preserves_terminal_and_paused_work() {
 
     let script = dir.join("codex-idle");
     std::fs::write(&script, "#!/bin/sh\nsleep 60\n").unwrap();
-    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut idle = std::process::Command::new(&script)
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    let database = rusqlite::Connection::open(dir.join("state/core.db")).unwrap();
+    std::fs::set_permissions(&script, PermissionsExt::from_mode(0o755)).unwrap();
+    let mut idle = Command::new(&script).process_group(0).spawn().unwrap();
+    let database = Connection::open(dir.join("state/core.db")).unwrap();
     database
         .execute(
             "INSERT INTO native_processes(pid,started_ms,provider)
@@ -2435,15 +2434,13 @@ fn force_stop_preserves_terminal_and_paused_work() {
     drop(database);
 
     client
-        .call(&antislop::lean::daemon::Request::Conversation(
-            antislop::lean::daemon::ConversationRequest::Send {
-                conversation: conversation.clone(),
-                operation_id: None,
-                text: "sleepy".into(),
-                to: None,
-                images: vec![],
-            },
-        ))
+        .call(&Request::Conversation(ConversationRequest::Send {
+            conversation: conversation.clone(),
+            operation_id: None,
+            text: "sleepy".into(),
+            to: None,
+            images: vec![],
+        }))
         .unwrap();
     common::wait_until("the turn did not start", || {
         store
@@ -2452,7 +2449,7 @@ fn force_stop_preserves_terminal_and_paused_work() {
             .iter()
             .any(|turn| turn.status == "running" && turn.pid.is_some())
     });
-    let forced = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
+    let forced = Command::new(env!("CARGO_BIN_EXE_antislop"))
         .current_dir(dir)
         .args(["stop", "--state", "state", "--force"])
         .output()
@@ -2464,7 +2461,7 @@ fn force_stop_preserves_terminal_and_paused_work() {
     drop(store);
 
     let turns = || {
-        let store = antislop::lean::store::Store::open(&dir.join("state/core.db")).unwrap();
+        let store = Store::open(&dir.join("state/core.db")).unwrap();
         (
             store.sessions(&conversation).unwrap().len(),
             store.sessions(&other).unwrap().len(),
@@ -2472,12 +2469,7 @@ fn force_stop_preserves_terminal_and_paused_work() {
     };
     let stopped = turns();
     for _ in 0..2 {
-        let core = Core::open_with(
-            &dir.join("state"),
-            config(&codex),
-            antislop::lean::Startup::Hold,
-        )
-        .unwrap();
+        let core = Core::open_with(&dir.join("state"), config(&codex), Startup::Hold).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert!(core.store.paused(&conversation).unwrap());
         assert!(core.store.paused(&other).unwrap());
@@ -2509,6 +2501,11 @@ fn force_stop_preserves_terminal_and_paused_work() {
 
 #[test]
 fn interrupted_workflow_claims_keep_their_assignments() {
+    use antislop::{
+        Error,
+        lean::store::{PlanRevision, WorkflowAssignment},
+    };
+
     let dir = common::tempdir();
     let project = dir.path().join("project");
     init_project(&project);
@@ -2518,11 +2515,11 @@ fn interrupted_workflow_claims_keep_their_assignments() {
     let conversation = core.start(&project).unwrap();
     let plan_id = core
         .store
-        .add_plan(&conversation.id, &[serde_json::json!({"id":"t1","title":"T","goal":"G","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"ok"}]})])
+        .add_plan(&conversation.id, &[json!({"id":"t1","title":"T","goal":"G","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"ok"}]})])
         .unwrap()[0]
         .plan_id
         .clone();
-    let revision = antislop::lean::store::PlanRevision {
+    let revision = PlanRevision {
         scope: None,
         plan: plan_id.clone(),
         base_revision: 0,
@@ -2537,14 +2534,13 @@ fn interrupted_workflow_claims_keep_their_assignments() {
         .store
         .reserve_revision_job(&conversation.id, "fence-key", &revision)
         .unwrap();
-    let assignment =
-        |kind: &str, id: &str, payload: String| antislop::lean::store::WorkflowAssignment {
-            owner_kind: kind.into(),
-            owner_id: id.into(),
-            payload: Some(payload),
-            request_key: (kind == "revision_job").then(|| "fence-key".into()),
-            binding: (kind == "audit").then(|| "audit-binding".into()),
-        };
+    let assignment = |kind: &str, id: &str, payload: String| WorkflowAssignment {
+        owner_kind: kind.into(),
+        owner_id: id.into(),
+        payload: Some(payload),
+        request_key: (kind == "revision_job").then(|| "fence-key".into()),
+        binding: (kind == "audit").then(|| "audit-binding".into()),
+    };
     let proposal = core
         .store
         .start_turn_with_assignment(
@@ -2554,6 +2550,7 @@ fn interrupted_workflow_claims_keep_their_assignments() {
             0,
             Some(&plan_id),
             Some(assignment("proposal", &plan_id, "proposal-input".into())),
+            None,
         )
         .unwrap();
     let revision_turn = core
@@ -2569,6 +2566,7 @@ fn interrupted_workflow_claims_keep_their_assignments() {
                 &request,
                 serde_json::to_string(&revision).unwrap(),
             )),
+            None,
         )
         .unwrap();
     let audit = core
@@ -2580,6 +2578,7 @@ fn interrupted_workflow_claims_keep_their_assignments() {
             0,
             Some(&plan_id),
             Some(assignment("audit", &plan_id, "audit-input".into())),
+            None,
         )
         .unwrap();
 
@@ -2638,12 +2637,13 @@ fn interrupted_workflow_claims_keep_their_assignments() {
     }
     core.store.finish_revision_job(&request, &Ok(())).unwrap();
     core.store
-        .finish_revision_job(&request, &Err(antislop::Error::Invalid("late".into())))
+        .finish_revision_job(&request, &Err(Error::Invalid("late".into())))
         .unwrap();
     let receipt = core.store.revision_job(&request).unwrap();
     assert_eq!(receipt["state"], "interrupted");
-    assert_eq!(receipt["request_key"], "fence-key");
-    assert_eq!(receipt["payload"]["reason"], "r");
+    let (request_key, submitted) = core.store.retained_revision(&request).unwrap();
+    assert_eq!(request_key, "fence-key");
+    assert_eq!(submitted.reason, "r");
     let events = core.store.events_since(&conversation.id, 0, 1000).unwrap();
     assert!(!events.iter().any(|event| {
         (event.kind == "plan_review" && event.payload["approved"] == false)
@@ -2703,7 +2703,7 @@ def reply(thread, answer):
             root = root.to_string_lossy(),
         );
         std::fs::write(&codex, prelude + turn).unwrap();
-        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&codex, PermissionsExt::from_mode(0o755)).unwrap();
         common::interactive(&codex);
         std::fs::write(
             root.join("antislop.toml"),
@@ -2745,7 +2745,9 @@ def reply(thread, answer):
     }
 
     fn force_stop(&self, mut guard: common::ChildGuard) {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
+        use std::process::Command;
+
+        let output = Command::new(env!("CARGO_BIN_EXE_antislop"))
             .current_dir(&self.root)
             .args(["stop", "--state", self.state.to_str().unwrap(), "--force"])
             .output()
@@ -2764,7 +2766,7 @@ def reply(thread, answer):
         let _ = std::fs::remove_file(self.root.join("hold"));
     }
 
-    fn launches(&self) -> Vec<serde_json::Value> {
+    fn launches(&self) -> Vec<Value> {
         match std::fs::read_to_string(self.root.join("launches.jsonl")) {
             Ok(text) => text
                 .lines()
@@ -2850,11 +2852,11 @@ else:
                 },
             )
             .unwrap();
-        let db = rusqlite::Connection::open(state.join("core.db")).unwrap();
+        let db = Connection::open(state.join("core.db")).unwrap();
         db.execute(
             "INSERT INTO agent_questions(id,conversation_id,turn_id,request_key,question,state,answer)
              VALUES('req-1',?1,?2,'topic','Which approach?','answered','Use option A')",
-            rusqlite::params![&conv_orch, &first_turn.id],
+            params![&conv_orch, &first_turn.id],
         )
         .unwrap();
         db.execute(
@@ -3025,7 +3027,7 @@ else:
             "prior completed answer must remain exactly once"
         );
         common::wait_until("delivered answer receipt did not clear", || {
-            let db = rusqlite::Connection::open(state.join("core.db")).unwrap();
+            let db = Connection::open(state.join("core.db")).unwrap();
             let pending: i64 = db
                 .query_row(
                     "SELECT count(*) FROM agent_answer_receipts WHERE conversation=?1 AND resume_pending=1",
@@ -3052,7 +3054,7 @@ else:
         store
             .interview_summary(&conv_plan, "Plan the feature", req.seq)
             .unwrap();
-        let db = rusqlite::Connection::open(state.join("core.db")).unwrap();
+        let db = Connection::open(state.join("core.db")).unwrap();
         db.execute(
             "UPDATE session_workflow SET phase='planning' WHERE conversation_id=?1",
             [&conv_plan],
@@ -3068,7 +3070,7 @@ else:
         let tasks = store
             .add_plan(
                 &conv_plan,
-                &[serde_json::json!({
+                &[json!({
                     "id": "p1",
                     "title": "Prior plan task",
                     "goal": "Existing plan",
@@ -3088,7 +3090,7 @@ else:
                 None,
                 Some(&plan_id),
                 "plan_proposed",
-                &serde_json::json!({"plan": plan_id, "review": {"approved": true, "findings": []}}),
+                &json!({"plan": plan_id, "review": {"approved": true, "findings": []}}),
             )
             .unwrap();
         // Run a real first planner turn (no barrier) so PLAN-S1 and its execution
@@ -3262,7 +3264,6 @@ fn force_stop_continues_proposal_and_revision_reviews() {
         daemon::{Client, ControlRequest, ConversationRequest, Request},
         store::Store,
     };
-    use serde_json::{Value, json};
 
     let scripted = ScriptedDaemon::new(
         r##"
@@ -3300,7 +3301,7 @@ else:
         .interview_summary(&conversation, "Inspect the project", asked.seq)
         .unwrap();
     {
-        let db = rusqlite::Connection::open(state.join("core.db")).unwrap();
+        let db = Connection::open(state.join("core.db")).unwrap();
         db.execute(
             "UPDATE session_workflow SET phase='planning' WHERE conversation_id=?1",
             [&conversation],
@@ -3435,9 +3436,10 @@ else:
 
     let job = store.revision_job(&request).unwrap();
     assert_eq!(job["state"], "awaiting_acceptance", "{job}");
-    assert_eq!(job["request_key"], revision_key);
-    assert_eq!(job["payload"]["reason"], "narrow the goal");
-    let db = rusqlite::Connection::open(state.join("core.db")).unwrap();
+    let (request_key, submitted) = store.retained_revision(&request).unwrap();
+    assert_eq!(request_key, revision_key);
+    assert_eq!(submitted.reason, "narrow the goal");
+    let db = Connection::open(state.join("core.db")).unwrap();
     let count = |query: &str| -> i64 { db.query_row(query, [], |row| row.get(0)).unwrap() };
     assert_eq!(count("SELECT count(*) FROM plan_revision_jobs"), 1);
     assert_eq!(count("SELECT count(*) FROM plan_heads WHERE revision>0"), 0);

@@ -10,21 +10,16 @@ mod audit;
 mod plan_view;
 pub(super) use audit::PlanReportContext;
 
-use super::super::comment_helpers::{CommentContext, comment_context};
+use super::super::request_context::RequestContext;
 use super::super::unanswered::PendingOrchestration;
 
 pub(super) struct OrchestrationContext<'a> {
     conversation: &'a str,
     role: String,
     upto: u64,
-    answered: u64,
-    asked_full: Vec<store::Message>,
-    asked_resumed: Vec<store::Message>,
-    retained_history: Vec<store::Message>,
+    request: RequestContext,
     config: Arc<Config>,
     project: PathBuf,
-    comments_full: CommentContext,
-    comments_resumed: CommentContext,
     workflow: store::Workflow,
     interviewing: bool,
     graph: Vec<Task>,
@@ -65,15 +60,12 @@ pub(super) fn prepare_request<'a>(
     pending: PendingOrchestration,
 ) -> Result<OrchestrationContext<'a>> {
     let upto = pending.upto;
-    let request = request_context(core, conversation, &pending)?;
     let config = core.config_snapshot();
     let project = PathBuf::from(core.store.conversation(conversation)?.project);
     let view = plan_view::load(core, conversation)?;
     let interviewing = view.workflow.interviewing();
     let plan_id = view.graph.first().map(|task| task.plan_id.as_str());
-    let comments_full = comment_context(core, conversation, &request.asked_full, plan_id, false)?;
-    let comments_resumed =
-        comment_context(core, conversation, &request.asked_resumed, plan_id, false)?;
+    let request = RequestContext::load(core, conversation, &pending, plan_id)?;
     let decision = if interviewing {
         None
     } else {
@@ -94,7 +86,8 @@ pub(super) fn prepare_request<'a>(
     };
     if let Some(report) = &mut plan_report
         && !request
-            .asked_resumed
+            .resumed
+            .messages
             .iter()
             .any(|message| message.seq == report.handoff.message)
     {
@@ -107,14 +100,9 @@ pub(super) fn prepare_request<'a>(
         conversation,
         role: pending.role,
         upto,
-        answered: request.answered,
-        asked_full: request.asked_full,
-        asked_resumed: request.asked_resumed,
-        retained_history: request.retained_history,
+        request,
         config,
         project,
-        comments_full,
-        comments_resumed,
         interviewing,
         workflow: view.workflow,
         graph: view.graph,
@@ -156,30 +144,6 @@ fn execution_decision(
     })
 }
 
-struct RequestContext {
-    answered: u64,
-    asked_full: Vec<store::Message>,
-    asked_resumed: Vec<store::Message>,
-    retained_history: Vec<store::Message>,
-}
-
-fn request_context(
-    core: &Core,
-    conversation: &str,
-    pending: &PendingOrchestration,
-) -> Result<RequestContext> {
-    let answered = core.store.last_orchestration_answered(conversation)?;
-    let asked_full = core.asked_since(conversation, answered, pending.upto)?;
-    let asked_resumed = core.asked_of_resumed_session(conversation, answered, pending)?;
-    let retained_history = core.retained_history_before(conversation, answered)?;
-    Ok(RequestContext {
-        answered,
-        asked_full,
-        asked_resumed,
-        retained_history,
-    })
-}
-
 fn turn_setup<'a>(context: &OrchestrationContext<'a>) -> TurnSetup<'a> {
     TurnSetup {
         session_policy: SessionPolicy::Role,
@@ -203,27 +167,15 @@ fn render_prompt(
     session: SessionContext,
     inputs: &mut TurnInputs,
 ) -> String {
-    let (asked, comments, retained_history) = if session.fresh() {
-        (
-            context.asked_full.as_slice(),
-            &context.comments_full,
-            context.retained_history.as_slice(),
-        )
-    } else {
-        (
-            context.asked_resumed.as_slice(),
-            &context.comments_resumed,
-            &[][..],
-        )
-    };
+    let request = context.request.for_session(session);
     orchestrator_prompt_text(
         PromptContext {
             project: &context.project,
             session,
-            answered: context.answered,
-            asked,
-            retained_history,
-            comment_context: comments,
+            answered: context.request.answered,
+            asked: request.asked,
+            retained_history: request.retained_history,
+            comment_context: request.comments,
             graph: &context.graph,
             graph_json: &context.graph_json,
             interviewing: context.interviewing,

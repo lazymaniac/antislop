@@ -18,106 +18,56 @@ pub(super) fn wait_until_resumed(
 }
 
 pub(super) fn begin<'a>(core: &Core, setup: TurnSetup<'a>) -> Result<TurnState<'a>> {
-    let _lifecycle = core
+    let lifecycle = core
         .locks
         .session_lifecycle
         .lock()
         .expect("session lifecycle mutex");
     core.require_accepting()?;
-    let start = TurnStart::new(core, setup)?;
+    let provider = profile_provider(&setup.profile);
+    let (resume, decision) = resume_session(core, &setup, &provider)?;
     let (inbox, history_mail) = pending_inbox(
         core,
-        start.conversation,
-        &start.role,
-        start.upto_message,
-        start.recovery_origin.as_deref(),
+        setup.conversation,
+        &setup.role,
+        setup.upto_message,
+        setup.recovery_origin.as_deref(),
     )?;
-    let comments = pending_comments(core, start.conversation, &start.role, start.upto_message)?;
-    let turn = core.store.start_turn_inner(
-        start.conversation,
-        &start.role,
-        &start.provider,
-        start.upto_message,
-        start.plan_id.as_deref(),
-        start.assignment.clone(),
-        start.recovery_origin.as_deref(),
+    let comments = pending_comments(core, setup.conversation, &setup.role, setup.upto_message)?;
+    let turn = core.store.start_turn_with_assignment(
+        setup.conversation,
+        &setup.role,
+        &provider,
+        setup.upto_message,
+        setup.plan_id.as_deref(),
+        setup.assignment.clone(),
+        setup.recovery_origin.as_deref(),
     )?;
-    if start.recovery_origin.is_none() {
+    if setup.recovery_origin.is_none() {
         core.store.supersede_interruptions(
-            start.conversation,
-            &start.role,
-            start.assignment.as_ref(),
+            setup.conversation,
+            &setup.role,
+            setup.assignment.as_ref(),
         )?;
     }
-    drop(_lifecycle);
-    attribute_inbox(core, start.conversation, &inbox, &turn.id)?;
-    Ok(start.finish(turn, inbox, history_mail, comments))
-}
+    drop(lifecycle);
+    attribute_inbox(core, setup.conversation, &inbox, &turn.id)?;
+    Ok(TurnState {
+        session_policy: setup.session_policy,
+        conversation: setup.conversation,
+        role: setup.role,
+        profile: setup.profile,
+        cwd: setup.cwd,
+        add_dirs: setup.add_dirs,
 
-struct TurnStart<'a> {
-    session_policy: SessionPolicy,
-    conversation: &'a str,
-    plan_id: Option<String>,
-    role: String,
-    profile: Result<ResolvedProfile>,
-    cwd: PathBuf,
-    add_dirs: Vec<PathBuf>,
-
-    upto_message: u64,
-    provider: String,
-    decision: Option<rounds::ResumeDecision>,
-    resume: Option<String>,
-    recovery_origin: Option<String>,
-    assignment: Option<store::WorkflowAssignment>,
-}
-
-impl<'a> TurnStart<'a> {
-    fn new(core: &Core, setup: TurnSetup<'a>) -> Result<Self> {
-        let parts = SetupParts::from_setup(setup);
-        let provider = profile_provider(&parts.profile);
-        let (resume, decision) = resume_session(core, &parts, &provider)?;
-        Ok(Self {
-            session_policy: parts.session_policy,
-            conversation: parts.conversation,
-            plan_id: parts.plan_id,
-            role: parts.role,
-            profile: parts.profile,
-            cwd: parts.cwd,
-            add_dirs: parts.add_dirs,
-
-            upto_message: parts.upto_message,
-            provider,
-            decision,
-            resume,
-            recovery_origin: parts.recovery_origin,
-            assignment: parts.assignment,
-        })
-    }
-
-    fn finish(
-        self,
-        turn: store::Turn,
-        inbox: Vec<store::Mail>,
-        history_mail: std::collections::HashSet<u64>,
-        comments: Vec<u64>,
-    ) -> TurnState<'a> {
-        TurnState {
-            session_policy: self.session_policy,
-            conversation: self.conversation,
-            role: self.role,
-            profile: self.profile,
-            cwd: self.cwd,
-            add_dirs: self.add_dirs,
-
-            provider: self.provider,
-            resume: self.resume,
-            decision: self.decision,
-            inbox,
-            history_mail,
-            comments,
-            turn,
-        }
-    }
+        provider,
+        resume,
+        decision,
+        inbox,
+        history_mail,
+        comments,
+        turn,
+    })
 }
 
 fn pending_inbox(
@@ -188,51 +138,6 @@ fn attribute_inbox(
     core.store.attribute_mail(conversation, &ids, turn)
 }
 
-struct SetupParts<'a> {
-    session_policy: SessionPolicy,
-    conversation: &'a str,
-    plan_id: Option<String>,
-    role: String,
-    profile: Result<ResolvedProfile>,
-    cwd: PathBuf,
-    add_dirs: Vec<PathBuf>,
-
-    upto_message: u64,
-    recovery_origin: Option<String>,
-    assignment: Option<store::WorkflowAssignment>,
-}
-
-impl<'a> SetupParts<'a> {
-    fn from_setup(setup: TurnSetup<'a>) -> Self {
-        let TurnSetup {
-            session_policy,
-            conversation,
-            plan_id,
-            role,
-            profile,
-            cwd,
-            add_dirs,
-
-            upto_message,
-            recovery_origin,
-            assignment,
-        } = setup;
-        Self {
-            session_policy,
-            conversation,
-            plan_id,
-            role,
-            profile,
-            cwd,
-            add_dirs,
-
-            upto_message,
-            recovery_origin,
-            assignment,
-        }
-    }
-}
-
 fn profile_provider(profile: &Result<ResolvedProfile>) -> String {
     profile
         .as_ref()
@@ -242,7 +147,7 @@ fn profile_provider(profile: &Result<ResolvedProfile>) -> String {
 
 fn resume_session(
     core: &Core,
-    setup: &SetupParts<'_>,
+    setup: &TurnSetup<'_>,
     provider: &str,
 ) -> Result<(Option<String>, Option<rounds::ResumeDecision>)> {
     let mut decision = None;

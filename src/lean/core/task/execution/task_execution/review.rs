@@ -15,7 +15,7 @@ pub(super) struct ReviewRound<'a> {
     pub findings: &'a [serde_json::Value],
     pub report: &'a str,
     pub changes: Option<&'a str>,
-    pub committed: Option<(String, String)>,
+    pub committed: Option<store::TaskTurnResult>,
     pub recovery_origin: Option<String>,
 }
 
@@ -62,12 +62,15 @@ pub(super) fn run(mut input: ReviewRound<'_>) -> Result<Option<Verdict>> {
 }
 
 fn request_review(input: &mut ReviewRound<'_>) -> Result<Option<String>> {
-    if let Some((turn, result)) = input.committed.take() {
-        input.core.store.complete_committed_turn(&turn, true)?;
+    if let Some(committed) = input.committed.take() {
+        input
+            .core
+            .store
+            .complete_committed_turn(&committed.turn_id, true)?;
         input
             .core
             .set_status(input.conversation, input.task, status::REVIEWING)?;
-        return Ok(Some(result));
+        return Ok(Some(committed.result));
     }
     input
         .core

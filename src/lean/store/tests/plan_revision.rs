@@ -866,10 +866,19 @@ fn interruption_preserves_revision_job_disposition() {
         .unwrap();
     assert!(fresh);
     store.interrupt_revision_jobs().unwrap();
-    let interrupted = store.revision_job(&request).unwrap();
-    assert_eq!(interrupted["state"], "interrupted");
-    assert_eq!(interrupted["request_key"], "durable");
-    assert_eq!(interrupted["payload"]["plan"], baseline[0].plan_id);
+    assert_eq!(
+        store.revision_job(&request).unwrap(),
+        json!({
+            "request": request,
+            "state": "interrupted",
+            "error": "daemon interrupted revision review",
+        }),
+        "the receipt does not repeat the proposal"
+    );
+    assert_eq!(
+        store.retained_revision(&request).unwrap(),
+        ("durable".into(), revision.clone())
+    );
     assert!(
         store
             .pending_workflow_interruption("revision_job", &request)
@@ -907,13 +916,14 @@ fn interruption_preserves_revision_job_disposition() {
                 "fixture",
                 0,
                 Some(&revision.plan),
-                Some(crate::lean::store::WorkflowAssignment {
+                Some(WorkflowAssignment {
                     owner_kind: "revision_job".into(),
                     owner_id: request.clone(),
                     payload: None,
                     request_key: None,
                     binding: None,
                 }),
+                None,
             )
             .unwrap();
         assert_eq!(reinterrupted(), Some(turn.id.clone()));

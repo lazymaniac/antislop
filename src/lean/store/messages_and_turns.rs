@@ -121,39 +121,19 @@ impl Store {
         upto_message: u64,
         plan_id: Option<&str>,
     ) -> Result<Turn> {
-        self.start_turn_inner(
+        self.start_turn_with_assignment(
             conversation,
             role,
             provider,
             upto_message,
             plan_id,
             None,
-            None,
-        )
-    }
-
-    pub fn start_turn_with_assignment(
-        &self,
-        conversation: &str,
-        role: &str,
-        provider: &str,
-        upto_message: u64,
-        plan_id: Option<&str>,
-        assignment: Option<WorkflowAssignment>,
-    ) -> Result<Turn> {
-        self.start_turn_inner(
-            conversation,
-            role,
-            provider,
-            upto_message,
-            plan_id,
-            assignment,
             None,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::lean) fn start_turn_inner(
+    pub fn start_turn_with_assignment(
         &self,
         conversation: &str,
         role: &str,
@@ -166,18 +146,14 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let resolved_plan = Self::resolve_turn_plan(&tx, role, plan_id)?;
-        let mut turn = Self::insert_turn(
+        let turn = Self::insert_turn(
             &tx,
             conversation,
             role,
             provider,
             upto_message,
             resolved_plan,
-        )?;
-        turn.recovery_origin = recovery_origin.map(str::to_string);
-        tx.execute(
-            "UPDATE turns SET recovery_origin=?2 WHERE id=?1",
-            params![turn.id, turn.recovery_origin],
+            recovery_origin,
         )?;
         if let Some(assignment) = assignment {
             Self::clear_workflow_cancellation_tx(
@@ -236,8 +212,9 @@ impl Store {
         provider: &str,
         upto_message: u64,
         resolved_plan: Option<String>,
+        recovery_origin: Option<&str>,
     ) -> Result<Turn> {
-        let turn = new_turn(role, upto_message, resolved_plan);
+        let turn = new_turn(role, upto_message, resolved_plan, recovery_origin);
         persist_turn(tx, conversation, provider, &turn)?;
         persist_turn_scope(tx, conversation, &turn)?;
         Ok(turn)
@@ -299,26 +276,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn start_turn_from_recovery(
-        &self,
-        conversation: &str,
-        role: &str,
-        provider: &str,
-        upto_message: u64,
-        plan_id: Option<&str>,
-        origin: &str,
-    ) -> Result<Turn> {
-        self.start_turn_inner(
-            conversation,
-            role,
-            provider,
-            upto_message,
-            plan_id,
-            None,
-            Some(origin),
-        )
-    }
-
     /// The latest turn of `role`, which carries the session to resume and the
     /// last message it answered.
     pub fn last_turn(&self, conversation: &str, role: &str) -> Result<Option<Turn>> {
@@ -330,7 +287,12 @@ impl Store {
     }
 }
 
-fn new_turn(role: &str, upto_message: u64, plan_id: Option<String>) -> Turn {
+fn new_turn(
+    role: &str,
+    upto_message: u64,
+    plan_id: Option<String>,
+    recovery_origin: Option<&str>,
+) -> Turn {
     Turn {
         id: crate::id(),
         role: role.into(),
@@ -339,7 +301,7 @@ fn new_turn(role: &str, upto_message: u64, plan_id: Option<String>) -> Turn {
         error: None,
         upto_message,
         plan_id,
-        recovery_origin: None,
+        recovery_origin: recovery_origin.map(str::to_owned),
     }
 }
 

@@ -426,7 +426,7 @@ mod deferred_tests {
 
     fn start_audit_turn(core: &Core, conversation: &str, plan: &str) {
         core.store
-            .start_turn_inner(
+            .start_turn_with_assignment(
                 conversation,
                 AUDITOR,
                 "codex",

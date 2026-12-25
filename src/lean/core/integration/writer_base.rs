@@ -1,5 +1,6 @@
 use crate::lean::core::plan::helpers::writer_base_scratch;
 use crate::lean::*;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 impl Core {
@@ -201,7 +202,7 @@ impl Core {
 
 /// A plan's base commit and the task results that have landed since the
 /// plan started, each as (task id, result commit).
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlanBase {
     #[serde(default)]
@@ -212,7 +213,7 @@ struct PlanBase {
     landings: BTreeMap<String, TaskLanding>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TaskLanding {
     generation: i64,

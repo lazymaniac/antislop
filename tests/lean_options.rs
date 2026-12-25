@@ -9,7 +9,7 @@ use antislop::{
         tasks::{self, TaskContract},
     },
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 use std::{
     collections::HashSet,
@@ -19,6 +19,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use tempfile::TempDir;
 
 fn writer(id: &str) -> Value {
     json!({"id":id,"title":id,"acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Implement selected format","change_kind": "code", "kind":"implementation","open_decisions":["Choose output format"],"reviewer":{"summary": "selected format"}})
@@ -142,7 +143,7 @@ fn run_scenario_with_team(
             .unwrap()
             .execute(
                 "INSERT INTO teams(conversation_id,team,reason,version,updated_ms,user_selected,origin) VALUES(?1,?2,?3,?4,0,1,'user')",
-                rusqlite::params![conversation.id, team.name(), "Selected in integration fixture", tasks::TEAM_VERSION],
+                params![conversation.id, team.name(), "Selected in integration fixture", tasks::TEAM_VERSION],
             )
             .unwrap();
     }
@@ -1082,7 +1083,7 @@ fn an_independently_reviewed_local_choice_can_select_b() {
 }
 
 struct ForceStopFixture {
-    dir: tempfile::TempDir,
+    dir: TempDir,
     state: PathBuf,
     config_toml: String,
     conversation: String,
@@ -1145,7 +1146,7 @@ impl ForceStopFixture {
             .unwrap()
             .execute(
                 "INSERT INTO teams(conversation_id,team,reason,version,updated_ms,user_selected,origin) VALUES(?1,?2,?3,?4,0,1,'user')",
-                rusqlite::params![conversation, tasks::Team::SmallChange.name(), "Selected in integration fixture", tasks::TEAM_VERSION],
+                params![conversation, tasks::Team::SmallChange.name(), "Selected in integration fixture", tasks::TEAM_VERSION],
             )
             .unwrap();
         (
@@ -1241,7 +1242,7 @@ impl ForceStopFixture {
             .unwrap()
             .execute(
                 "INSERT INTO agent_results(turn_id,result) VALUES(?1,?2)",
-                rusqlite::params![turn.id, result.to_string()],
+                params![turn.id, result.to_string()],
             )
             .unwrap();
     }
@@ -1284,6 +1285,15 @@ impl ForceStopFixture {
             .into_iter()
             .filter(|call| call["worker"] == worker && call["task"] == "w")
             .collect()
+    }
+
+    fn pending_origin(&self, core: &Core, role: &str) -> Option<String> {
+        core.store
+            .pending_interruption_claims(&self.conversation)
+            .unwrap()
+            .into_iter()
+            .rfind(|claim| claim.owner_kind == "turn" && claim.role.as_deref() == Some(role))
+            .and_then(|claim| claim.origin_turn_id)
     }
 
     fn integration_events(&self, core: &Core) -> usize {
@@ -1452,7 +1462,7 @@ fn force_stop_resumes_worker_in_current_round() {
         .unwrap()
         .execute(
             "INSERT INTO agent_evidence(id,turn_id,label,bytes,sha256) VALUES('ev-partial-1',?1,'partial-check',12,'sha-partial')",
-            rusqlite::params![first_turn.id],
+            params![first_turn.id],
         )
         .unwrap();
     core.store
@@ -1488,9 +1498,8 @@ fn force_stop_resumes_worker_in_current_round() {
     assert_eq!(held_w.input_generation, initial_gen);
     assert_eq!(held_w.status, "queued");
     assert_eq!(
-        core.store
-            .recovery_origin_for_task(&w_id, &format!("worker:{w_id}"))
-            .unwrap()
+        fixture
+            .pending_origin(&core, &format!("worker:{w_id}"))
             .as_deref(),
         Some(first_turn.id.as_str())
     );
@@ -1531,10 +1540,7 @@ fn force_stop_resumes_worker_in_current_round() {
     let core = fixture.reopen_held(&fixture.config_toml);
     assert!(core.store.paused(&fixture.conversation).unwrap());
     assert_eq!(
-        core.store
-            .recovery_origin_for_task(&w_id, &w_role)
-            .unwrap()
-            .as_deref(),
+        fixture.pending_origin(&core, &w_role).as_deref(),
         Some(second_turn.id.as_str()),
         "repeated stop during successor must advance the durable recovery origin"
     );

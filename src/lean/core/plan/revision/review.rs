@@ -89,17 +89,12 @@ impl Core {
             .store
             .previous_revision_findings(&context.revision.plan, context.revision.base_revision)?;
         let team_guidance = self.store.team_guidance(context.conversation)?;
-        let request_key = self
-            .store
-            .revision_job(data.request)?
-            .get("request_key")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let (request_key, _) = self.store.retained_revision(data.request)?;
         let assignment = store::WorkflowAssignment {
             owner_kind: "revision_job".into(),
             owner_id: data.request.to_owned(),
             payload: Some(serde_json::to_string(&context.revision)?),
-            request_key,
+            request_key: Some(request_key),
             binding: None,
         };
         let recovery = match context.interrupted {

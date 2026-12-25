@@ -1,4 +1,6 @@
 use super::*;
+use rusqlite::{Transaction, TransactionBehavior};
+use serde_json::json;
 
 #[path = "sessions_and_plans/carry.rs"]
 pub(in crate::lean::store) mod carry;
@@ -127,7 +129,8 @@ impl Store {
             params![
                 conversation,
                 turn,
-                serde_json::json!({"role":role,"provider":provider,"session":session,"reason":reason}).to_string(),
+                json!({"role":role,"provider":provider,"session":session,"reason":reason})
+                    .to_string(),
                 now_ms()
             ],
         )?;
@@ -275,7 +278,7 @@ impl Store {
         let prepared = captured.compare_sources()?;
         prepared.validate_sources()?;
         let mut db = self.db();
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         crate::require(
             carry::capture(&tx, conversation, plan_id)? == captured,
             "carry inputs changed during preparation; approve the plan again",
@@ -293,7 +296,7 @@ impl Store {
                 params![
                     conversation,
                     plan_id,
-                    serde_json::json!({"text": text}).to_string(),
+                    json!({"text": text}).to_string(),
                     now_ms()
                 ],
             )?;
@@ -378,11 +381,7 @@ impl Store {
     }
 }
 
-fn proposed_task_count(
-    tx: &rusqlite::Transaction<'_>,
-    conversation: &str,
-    plan_id: &str,
-) -> Result<i64> {
+fn proposed_task_count(tx: &Transaction<'_>, conversation: &str, plan_id: &str) -> Result<i64> {
     let proposed: i64 = carry::one(
         tx,
         "SELECT COUNT(*) FROM tasks WHERE conversation_id=?1 AND plan_id=?2 AND status='proposed'",
@@ -402,11 +401,7 @@ fn proposed_task_count(
     Ok(all)
 }
 
-fn record_plan_activation(
-    tx: &rusqlite::Transaction<'_>,
-    conversation: &str,
-    plan_id: &str,
-) -> Result<()> {
+fn record_plan_activation(tx: &Transaction<'_>, conversation: &str, plan_id: &str) -> Result<()> {
     // Activation records the reviewed plan used by scheduling and recovery.
     carry::execute(
         tx,
@@ -416,11 +411,7 @@ fn record_plan_activation(
     Ok(())
 }
 
-fn advance_workflow(
-    tx: &rusqlite::Transaction<'_>,
-    conversation: &str,
-    plan_id: &str,
-) -> Result<()> {
+fn advance_workflow(tx: &Transaction<'_>, conversation: &str, plan_id: &str) -> Result<()> {
     let changed = carry::execute(
         tx,
         "UPDATE session_workflow SET phase='implementation' WHERE conversation_id=?1 AND phase<>'interview'",
@@ -433,7 +424,7 @@ fn advance_workflow(
             params![
                 conversation,
                 plan_id,
-                serde_json::json!({"phase":"implementation"}).to_string(),
+                json!({"phase":"implementation"}).to_string(),
                 now_ms()
             ],
         )?;
@@ -441,7 +432,7 @@ fn advance_workflow(
     Ok(())
 }
 
-fn clear_session_identity(tx: &rusqlite::Transaction<'_>, turn: &str) -> Result<()> {
+fn clear_session_identity(tx: &Transaction<'_>, turn: &str) -> Result<()> {
     tx.execute("UPDATE turns SET session_id=NULL WHERE id=?1", [turn])?;
     tx.execute(
         "UPDATE run_contexts SET provider_thread_id=NULL,provider_session_id=NULL WHERE turn_id=?1",

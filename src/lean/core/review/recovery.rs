@@ -21,9 +21,9 @@ impl Core {
         if self.fenced() || self.store.paused(conversation)? {
             return Ok(());
         }
-        let mut claims = self.store.pending_interruption_claims(conversation)?;
-        claims.sort_by_key(|claim| claim.created_ms);
-        let newest: BTreeMap<_, _> = claims
+        let newest: BTreeMap<_, _> = self
+            .store
+            .pending_interruption_claims(conversation)?
             .into_iter()
             .map(|claim| ((claim.owner_kind.clone(), claim.owner_id.clone()), claim))
             .collect();
@@ -127,6 +127,13 @@ impl Core {
             );
             return Ok(ReviewContinuation::Run(None));
         }
+        self.unchanged_review_continuation(claim)
+    }
+
+    pub(in crate::lean) fn unchanged_review_continuation(
+        &self,
+        claim: &InterruptionClaim,
+    ) -> Result<ReviewContinuation> {
         let Some(recovery) = ReviewRecovery::of(claim) else {
             return Ok(ReviewContinuation::Run(None));
         };

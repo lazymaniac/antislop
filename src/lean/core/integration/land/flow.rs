@@ -255,6 +255,7 @@ fn conflict_with_files(outcome: &git::Integration) -> Option<(Outcome, &[String]
 mod tests {
     use super::*;
     use std::process::Command;
+    use tempfile::TempDir;
 
     #[test]
     fn successful_output_selection_uses_only_landed_declared_text_files() {
@@ -413,7 +414,7 @@ mod tests {
     }
 
     struct GreetingWriter {
-        _directory: tempfile::TempDir,
+        _directory: TempDir,
         project: PathBuf,
         worktree: PathBuf,
         base: String,

@@ -186,11 +186,10 @@ impl Core {
             }
         }
         let conversation = claim.conversation_id.as_str();
-        let revision: PlanRevision = serde_json::from_value(job["payload"].clone())?;
-        let request_key = job["request_key"].as_str().unwrap_or_default();
+        let (request_key, revision) = self.store.retained_revision(&claim.owner_id)?;
         let registration = self.reserve_revision(
             conversation,
-            request_key,
+            &request_key,
             &revision,
             Reservation::Interrupted,
         )?;

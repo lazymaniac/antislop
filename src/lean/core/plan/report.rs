@@ -1,22 +1,17 @@
-use super::review::ReviewRecovery;
+use super::review::{ReviewOutcome, ReviewRecovery};
+use crate::lean::core::review::recovery::ReviewContinuation;
 use crate::lean::core::task::feedback_helpers::review_json;
 use crate::lean::prompts;
-use crate::lean::store::{Event, InterruptionClaim};
-use crate::lean::turn_result::TurnResult;
+use crate::lean::store::Event;
 use crate::lean::*;
 
 const CANCELLED_AUDIT: &str = "final audit cancelled; retry the audit to finish this session";
 
-type AuditOutcome = std::result::Result<(String, Verdict), String>;
+type AuditOutcome = std::result::Result<ReviewOutcome, String>;
 
 enum AuditRecovery {
     Saved(Event),
-    Committed {
-        origin: String,
-        report: String,
-        verdict: Verdict,
-    },
-    Run(Option<ReviewRecovery>),
+    Review(ReviewContinuation),
 }
 
 impl Core {
@@ -98,7 +93,11 @@ impl Core {
         let recovery = if input.automatic {
             self.recover_automatic_audit(input.conversation, input.plan_id, &binding)?
         } else {
-            self.recover_queued_audit(input.conversation, input.plan_id, &binding)?
+            AuditRecovery::Review(self.recover_queued_audit(
+                input.conversation,
+                input.plan_id,
+                &binding,
+            )?)
         };
         let mut recorded = None;
         let (audit, origin) = match recovery {
@@ -114,15 +113,11 @@ impl Core {
                 append_audit_summary(text, approved, event.seq);
                 return Ok(event.seq);
             }
-            AuditRecovery::Committed {
-                origin,
-                report,
-                verdict,
-            } => {
+            AuditRecovery::Review(ReviewContinuation::Decided { origin, outcome }) => {
                 recorded = (!input.automatic).then(|| origin.clone());
-                (Ok((report, verdict)), Some(origin))
+                (Ok(outcome), Some(origin))
             }
-            AuditRecovery::Run(recovery) => {
+            AuditRecovery::Review(ReviewContinuation::Run(recovery)) => {
                 let origin = recovery.as_ref().map(|item| item.origin.clone());
                 (self.run_report_audit(&input, &binding, recovery)?, origin)
             }
@@ -141,21 +136,21 @@ impl Core {
         conversation: &str,
         plan_id: &str,
         binding: &str,
-    ) -> Result<AuditRecovery> {
+    ) -> Result<ReviewContinuation> {
         let Some(claim) = self.pending_review_claim(conversation, "queued_audit")? else {
-            return Ok(AuditRecovery::Run(None));
+            return Ok(ReviewContinuation::Run(None));
         };
         if claim.owner_id != plan_id {
             self.retire_review_claim(&claim, "the audited plan was replaced")?;
-            return Ok(AuditRecovery::Run(None));
+            return Ok(ReviewContinuation::Run(None));
         }
         if claim.binding.as_deref() == Some(binding) {
-            let recovery = self.resume_interrupted_audit(&claim)?;
-            if matches!(recovery, AuditRecovery::Run(_))
+            let recovery = self.unchanged_review_continuation(&claim)?;
+            if matches!(recovery, ReviewContinuation::Run(_))
                 && self.has_uncovered_requests(&claim, AUDITOR)?
             {
                 self.retire_review_claim(&claim, "a new audit was requested since it started")?;
-                return Ok(AuditRecovery::Run(None));
+                return Ok(ReviewContinuation::Run(None));
             }
             return Ok(recovery);
         }
@@ -163,7 +158,7 @@ impl Core {
             conversation,
             "Starting a new auditor session for the current valid scope: plan, scope or integrated files changed since the interrupted audit started",
         );
-        Ok(AuditRecovery::Run(None))
+        Ok(ReviewContinuation::Run(None))
     }
 
     fn recover_automatic_audit(
@@ -189,7 +184,9 @@ impl Core {
             .as_ref()
             .filter(|claim| claim.binding.as_deref() == Some(binding))
         {
-            return self.resume_interrupted_audit(claim);
+            return Ok(AuditRecovery::Review(
+                self.unchanged_review_continuation(claim)?,
+            ));
         }
         if unpublished.is_some() || claim.is_some_and(|claim| claim.origin_turn_id.is_some()) {
             self.notice(
@@ -197,21 +194,7 @@ impl Core {
                 "Starting a new auditor session for the current valid scope: plan, scope or integrated files changed since the previous final audit started",
             );
         }
-        Ok(AuditRecovery::Run(None))
-    }
-
-    fn resume_interrupted_audit(&self, claim: &InterruptionClaim) -> Result<AuditRecovery> {
-        let Some(recovery) = ReviewRecovery::of(claim) else {
-            return Ok(AuditRecovery::Run(None));
-        };
-        Ok(match self.store.turn_result(&recovery.origin)? {
-            Some(TurnResult::Review { report, verdict }) => AuditRecovery::Committed {
-                origin: recovery.origin,
-                report,
-                verdict,
-            },
-            _ => AuditRecovery::Run(Some(recovery)),
-        })
+        Ok(AuditRecovery::Review(ReviewContinuation::Run(None)))
     }
 
     fn record_plan_audit(
@@ -226,7 +209,7 @@ impl Core {
             return Ok(0);
         }
         let code_review = self.store.team(input.conversation)? == tasks::Team::CodeReview;
-        let audit_report = audit.as_ref().ok().map(|(report, _)| report.clone());
+        let audit_report = audit.as_ref().ok().map(|outcome| outcome.report.clone());
         let source = self.locks.source(input.conversation);
         let _source = source.lock().expect("conversation source scope");
         let _graph = self.locks.graph();
@@ -248,7 +231,7 @@ impl Core {
         if self.fenced() {
             return Ok(0);
         }
-        let mut verdict = audit.map(|(_, verdict)| verdict);
+        let mut verdict = audit.map(|outcome| outcome.verdict);
         apply_audit_gates(&mut verdict, input.tasks);
         let audit_ref = self.persist_plan_audit(
             input.conversation,
@@ -528,7 +511,6 @@ impl Core {
                 }
             },
         )
-        .map(|result| result.map(|outcome| (outcome.report, outcome.verdict)))
     }
 }
 

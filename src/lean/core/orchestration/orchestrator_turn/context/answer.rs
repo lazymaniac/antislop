@@ -30,11 +30,19 @@ pub(super) fn finish(
             &text,
             audit_response.as_ref(),
         )?;
-        core.emit_comment_reply(conversation, &context.comments_full.comments, &result)?;
+        core.emit_comment_reply(
+            conversation,
+            &context.request.full.comments.comments,
+            &result,
+        )?;
         return Ok(());
     }
 
-    core.emit_comment_reply(conversation, &context.comments_full.comments, &result)?;
+    core.emit_comment_reply(
+        conversation,
+        &context.request.full.comments.comments,
+        &result,
+    )?;
     match result {
         TurnResult::Question { question } if context.interviewing => {
             core.store.ask_interview_question(conversation, &question)?;

@@ -1,12 +1,13 @@
 use super::*;
 use crate::config::ProviderKind;
+use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn turn_text_keeps_the_current_turn_and_gateway_completion_scope() {
     let gateway = mcp::Gateway::start().unwrap();
     gateway.set_role("worker:task").unwrap();
-    let contract = serde_json::from_value(serde_json::json!({"id":"task","title":"Task","kind":"analysis","change_kind":"none","goal":"Report","acceptance_criteria":[{"id":"C1","text":"Verified"}]})).unwrap();
+    let contract = serde_json::from_value(json!({"id":"task","title":"Task","kind":"analysis","change_kind":"none","goal":"Report","acceptance_criteria":[{"id":"C1","text":"Verified"}]})).unwrap();
     gateway.set_task_contract(contract).unwrap();
     let body = "Preserve this body, including an old turn = \"previous\".";
     let text = turn_text(body, &gateway.completion_footer(None, "current").unwrap());
@@ -1549,7 +1550,7 @@ fn pi_pty_executes_shipped_extension_and_terminal_prose_does_not_finish_the_turn
             .set_tool_handler(Arc::new(|name, args| {
                 assert_eq!(name, "complete");
                 assert_eq!(args["report"], "adapter result");
-                Ok(serde_json::json!({"recorded":true}))
+                Ok(json!({"recorded":true}))
             }))
             .unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1647,7 +1648,7 @@ fn pi_lifecycle_spec(core: &Core, directory: &Path, wrapped: bool) -> agent::Spe
 
 fn pi_fixture_handler(session: &Session) {
     session
-        .set_tool_handler(Arc::new(|_, _| Ok(serde_json::json!({"recorded":true}))))
+        .set_tool_handler(Arc::new(|_, _| Ok(json!({"recorded":true}))))
         .unwrap();
 }
 
@@ -1803,7 +1804,7 @@ fn pi_and_unsloth_keep_context_across_cancel_failure_and_restart() {
                 Some(&saved.id),
                 None,
                 "agent_final",
-                &serde_json::json!({"text":first.text}),
+                &json!({"text":first.text}),
             )
             .unwrap();
         core.store
@@ -1888,7 +1889,7 @@ fn pi_core_rounds_rotate_and_startup_retry_binds_only_the_ready_session() {
             .create_conversation(dir.path().to_str().unwrap())
             .unwrap()
             .id;
-        let mut task = core.store.add_plan(&conversation, &[serde_json::json!({"id":"pi-rounds","title":"Pi rounds","goal":"Preserve round isolation and startup recovery","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"The fixture reports its result"}]})]).unwrap().remove(0);
+        let mut task = core.store.add_plan(&conversation, &[json!({"id":"pi-rounds","title":"Pi rounds","goal":"Preserve round isolation and startup recovery","kind":"analysis","change_kind":"none","acceptance_criteria":[{"id":"C1","text":"The fixture reports its result"}]})]).unwrap().remove(0);
         let role = format!("worker:{}", task.id);
         let mut profile = core
             .config_snapshot()
@@ -2276,7 +2277,7 @@ fn session_launch_exposes_phase_tools_before_first_turn_and_splits_phase_scopes(
             None,
             None,
             "session_completed",
-            &serde_json::json!({}),
+            &json!({}),
         )
         .unwrap();
     let orch_scope = role_phase_scope(&core, &conversation.id, ORCHESTRATOR);
@@ -2313,7 +2314,7 @@ time.sleep(60)
 "#,
     )
     .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&binary, PermissionsExt::from_mode(0o755)).unwrap();
     fixture::interactive(&binary);
     let conversation = core
         .store
@@ -2340,7 +2341,7 @@ time.sleep(60)
         .prepare_scoped(&core, &conversation, "worker:task", &spec, "")
         .unwrap();
     session
-        .set_tool_handler(Arc::new(|_, _| Ok(serde_json::json!({"recorded":true}))))
+        .set_tool_handler(Arc::new(|_, _| Ok(json!({"recorded":true}))))
         .unwrap();
     assert_eq!(
         session.identity(),

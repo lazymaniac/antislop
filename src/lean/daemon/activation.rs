@@ -645,6 +645,31 @@ mod tests {
     use super::*;
     use crate::lean::store::WorkflowAssignment;
 
+    fn applied(dir: &Path, conversation: &str, plan: Option<String>) -> Activation {
+        Activation {
+            id: crate::id(),
+            executable: std::env::current_exe().unwrap(),
+            build: build().into(),
+            project: dir.into(),
+            config: dir.join("config"),
+            path: OsString::from("/usr/bin:/bin"),
+            task: None,
+            conversation: None,
+            resume: vec![Resume {
+                conversation: conversation.into(),
+                plan,
+                cancelled: false,
+            }],
+            state: ActivationState::Applied,
+            signature: String::new(),
+            generation: None,
+            config_revision: String::new(),
+            log: None,
+            diagnostic_tail: None,
+            error: None,
+        }
+    }
+
     #[test]
     fn a_settled_activation_resumes_interrupted_reviews() {
         let dir = tempfile::tempdir().unwrap();
@@ -667,36 +692,12 @@ mod tests {
                     "gone",
                     &json!({}),
                 )),
+                None,
             )
             .unwrap();
         core.store.interrupt_running_turns().unwrap();
 
-        resume(
-            &core,
-            Activation {
-                id: crate::id(),
-                executable: std::env::current_exe().unwrap(),
-                build: build().into(),
-                project: dir.path().into(),
-                config: dir.path().join("config"),
-                path: OsString::from("/usr/bin:/bin"),
-                task: None,
-                conversation: None,
-                resume: vec![Resume {
-                    conversation: conversation.clone(),
-                    plan: None,
-                    cancelled: false,
-                }],
-                state: ActivationState::Applied,
-                signature: String::new(),
-                generation: None,
-                config_revision: String::new(),
-                log: None,
-                diagnostic_tail: None,
-                error: None,
-            },
-        )
-        .unwrap();
+        resume(&core, applied(dir.path(), &conversation, None)).unwrap();
 
         let claims = core
             .store
@@ -737,28 +738,7 @@ mod tests {
 
         resume(
             &core,
-            Activation {
-                id: crate::id(),
-                executable: std::env::current_exe().unwrap(),
-                build: build().into(),
-                project: dir.path().into(),
-                config: dir.path().join("config"),
-                path: OsString::from("/usr/bin:/bin"),
-                task: None,
-                conversation: None,
-                resume: vec![Resume {
-                    conversation: conversation.clone(),
-                    plan: Some(task.plan_id),
-                    cancelled: false,
-                }],
-                state: ActivationState::Applied,
-                signature: String::new(),
-                generation: None,
-                config_revision: String::new(),
-                log: None,
-                diagnostic_tail: None,
-                error: None,
-            },
+            applied(dir.path(), &conversation, Some(task.plan_id)),
         )
         .unwrap();
 

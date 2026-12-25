@@ -43,19 +43,12 @@ pub(in crate::lean) fn writer_worktree(
         .feedback
         .as_ref()
         .is_some_and(|f| f["continuation_review"] == true);
-    let saved_delta_valid = if spec.change_kind() == tasks::ChangeKind::Artifact
-        && task.base.is_some()
-        && task.result.is_some()
-    {
-        git::changed_files(
-            project,
-            task.base.as_deref().expect("checked task base"),
-            task.result.as_deref().expect("checked task result"),
-        )
-        .map(|files| spec.validate_change_paths(&files).is_ok())
-        .unwrap_or(false)
-    } else {
-        true
+    let saved_delta_valid = match (spec.change_kind(), &task.base, &task.result) {
+        (tasks::ChangeKind::Artifact, Some(base), Some(result)) => {
+            git::changed_files(project, base, result)
+                .is_ok_and(|files| spec.validate_change_paths(&files).is_ok())
+        }
+        _ => true,
     };
     let phase = if !continuation_review && task.base.is_some() && path.exists() && saved_delta_valid
     {
@@ -73,15 +66,15 @@ pub(in crate::lean) fn writer_worktree(
             .clone()
             .or_else(|| task.base.clone())
             .expect("checked task base");
-        let tip = git::ok(
+        let compatible = git::ok(
             project,
             &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
         )
-        .ok();
-        let compatible = tip.as_deref() == Some(start.as_str())
-            || tip.as_deref().is_some_and(|tip| {
-                git::tree_identity(project, tip).ok() == git::tree_identity(project, &start).ok()
-            });
+        .is_ok_and(|tip| {
+            tip == start
+                || git::tree_identity(project, &tip).ok()
+                    == git::tree_identity(project, &start).ok()
+        });
         if compatible {
             git::add_worktree(project, &path, &branch, &start)?;
             return Ok(Some(path));
@@ -450,8 +443,7 @@ pub(super) fn is_recheck(
     if !completed {
         return Ok(false);
     }
-    let worker_empty = core.store.pending_mail(conversation, worker)?.is_empty();
-    if !worker_empty {
+    if !core.store.pending_mail(conversation, worker)?.is_empty() {
         return Ok(false);
     }
     if task
@@ -461,12 +453,11 @@ pub(super) fn is_recheck(
     {
         return Ok(true);
     }
-    let reviewer_work = core
+    Ok(core
         .store
         .pending_mail(conversation, reviewer)?
         .iter()
-        .any(|mail| mail.kind == "agent_work");
-    Ok(reviewer_work)
+        .any(|mail| mail.kind == "agent_work"))
 }
 
 pub(super) struct WorkerRound<'a> {

@@ -2,6 +2,7 @@ use crate::lean::core::integration::RepairContext;
 use crate::lean::core::worktree::cleanup::WorktreeLease;
 use crate::lean::prompts;
 use crate::lean::*;
+use rusqlite::params;
 
 mod review;
 mod rounds;
@@ -36,43 +37,31 @@ struct RoundState {
 
 pub(in crate::lean) enum ContinuationPhase {
     ApprovedIntegration,
+    Repair(RepairContext),
+    InterruptedRound(InterruptedRound),
+    NewRound,
+}
+
+pub(in crate::lean) enum InterruptedRound {
     SettleVerdict {
-        round: u32,
         worker_result: Option<store::TaskTurnResult>,
         review: store::TaskTurnResult,
     },
     ContinueReviewer {
-        round: u32,
         origin: String,
         worker_result: Option<store::TaskTurnResult>,
     },
     ContinueWorker {
-        round: u32,
         origin: String,
     },
-    FinishWorkerResult {
-        round: u32,
-        worker_result: store::TaskTurnResult,
-    },
-    NewRound,
-    Repair(RepairContext),
+    FinishWorkerResult(store::TaskTurnResult),
 }
 
-impl ContinuationPhase {
-    fn round(&self) -> u32 {
-        match self {
-            Self::SettleVerdict { round, .. }
-            | Self::ContinueReviewer { round, .. }
-            | Self::ContinueWorker { round, .. }
-            | Self::FinishWorkerResult { round, .. } => *round,
-            Self::ApprovedIntegration | Self::NewRound | Self::Repair(_) => 0,
-        }
-    }
-
+impl InterruptedRound {
     fn running_status(&self) -> &'static str {
         match self {
             Self::SettleVerdict { .. } | Self::ContinueReviewer { .. } => status::REVIEWING,
-            _ => status::WORKING,
+            Self::ContinueWorker { .. } | Self::FinishWorkerResult(_) => status::WORKING,
         }
     }
 }
@@ -97,7 +86,7 @@ impl Prepared {
         let worktree = worker::writer_worktree(core, task, &spec, &project)?;
         let (workdir, add_dirs) = worker::task_directories(core, task, &spec, &project, &worktree)?;
         if git::is_repository(&workdir) {
-            core.store.db().execute("INSERT OR IGNORE INTO task_source_revisions(task_id,generation,revision) VALUES(?1,?2,?3)",rusqlite::params![task.id,task.input_generation,git::head(&workdir)?])?;
+            core.store.db().execute("INSERT OR IGNORE INTO task_source_revisions(task_id,generation,revision) VALUES(?1,?2,?3)",params![task.id,task.input_generation,git::head(&workdir)?])?;
         }
         let mut upstream = if spec.integration_batch {
             String::new()
@@ -185,31 +174,25 @@ impl<'a> Execution<'a> {
         if self.spec.integration_batch {
             return self.run_batch_integration();
         }
-        let phase = continuation_phase(self.core, self.conversation, self.task)?;
-        if matches!(
-            phase,
-            ContinuationPhase::ApprovedIntegration | ContinuationPhase::Repair(_)
-        ) {
-            self.drop_superseded_resume_hints()?;
-        }
-        match phase {
-            ContinuationPhase::ApprovedIntegration => return self.approve_round(),
-            ContinuationPhase::Repair(context) => return self.resume_repair(&context),
-            _ => {}
-        }
-        let mut state = self.round_state()?;
-        let next_round = match phase {
-            ContinuationPhase::ApprovedIntegration | ContinuationPhase::Repair(_) => unreachable!(),
-            ContinuationPhase::NewRound => state.first_round,
-            phase => {
-                let round = phase.round();
-                if !self.continue_round(phase, &mut state)? {
-                    return Ok(());
-                }
-                round + 1
+        let interrupted = match continuation_phase(self.core, self.conversation, self.task)? {
+            ContinuationPhase::ApprovedIntegration => {
+                self.drop_superseded_resume_hints()?;
+                return self.approve_round();
             }
+            ContinuationPhase::Repair(context) => {
+                self.drop_superseded_resume_hints()?;
+                return self.resume_repair(&context);
+            }
+            ContinuationPhase::InterruptedRound(interrupted) => Some(interrupted),
+            ContinuationPhase::NewRound => None,
         };
-        for round in next_round.. {
+        let mut state = self.round_state()?;
+        if let Some(interrupted) = interrupted
+            && !self.continue_round(interrupted, &mut state)?
+        {
+            return Ok(());
+        }
+        for round in state.first_round.. {
             if !self.run_round(round, &mut state)? {
                 return Ok(());
             }
@@ -452,7 +435,6 @@ pub(in crate::lean) fn continuation_phase(
     if task.round == 0 || (verdict.is_some() && verdict_round == Some(task.round)) {
         return Ok(ContinuationPhase::NewRound);
     }
-    let round = task.round;
     let recovery = core.store.load_attempt_recovery(task)?;
     let worker_mail_empty = core
         .store
@@ -460,22 +442,26 @@ pub(in crate::lean) fn continuation_phase(
         .is_empty();
     if worker_mail_empty {
         if let Some(review) = recovery.reviewer_result {
-            return Ok(ContinuationPhase::SettleVerdict {
-                round,
-                worker_result: recovery.worker_result,
-                review,
-            });
+            return Ok(ContinuationPhase::InterruptedRound(
+                InterruptedRound::SettleVerdict {
+                    worker_result: recovery.worker_result,
+                    review,
+                },
+            ));
         }
         if let Some(origin) = recovery.reviewer_origin {
-            return Ok(ContinuationPhase::ContinueReviewer {
-                round,
-                origin,
-                worker_result: recovery.worker_result,
-            });
+            return Ok(ContinuationPhase::InterruptedRound(
+                InterruptedRound::ContinueReviewer {
+                    origin,
+                    worker_result: recovery.worker_result,
+                },
+            ));
         }
     }
     if let Some(origin) = recovery.worker_origin {
-        return Ok(ContinuationPhase::ContinueWorker { round, origin });
+        return Ok(ContinuationPhase::InterruptedRound(
+            InterruptedRound::ContinueWorker { origin },
+        ));
     }
     let interrupted = task
         .feedback
@@ -485,10 +471,9 @@ pub(in crate::lean) fn continuation_phase(
         && let Some(worker_result) = recovery.worker_result
         && interrupted == Some(worker_result.turn_id.as_str())
     {
-        return Ok(ContinuationPhase::FinishWorkerResult {
-            round,
-            worker_result,
-        });
+        return Ok(ContinuationPhase::InterruptedRound(
+            InterruptedRound::FinishWorkerResult(worker_result),
+        ));
     }
     Ok(ContinuationPhase::NewRound)
 }
@@ -509,6 +494,7 @@ fn apply_batch_delta(worktree: &Path, base: &str, result: &str) -> Result<BatchD
 #[cfg(test)]
 mod integration_batch_tests {
     use super::*;
+    use serde_json::Map;
     use std::process::Command;
 
     #[test]
@@ -682,7 +668,7 @@ mod integration_batch_tests {
             .db()
             .execute(
                 "UPDATE tasks SET spec=?2,status='queued',verdict=NULL WHERE id=?1",
-                rusqlite::params![reopened.id, reopened.spec.to_string()],
+                params![reopened.id, reopened.spec.to_string()],
             )
             .unwrap();
         core.store
@@ -727,31 +713,11 @@ mod integration_batch_tests {
     #[test]
     fn a_second_stop_before_review_finishes_the_interrupted_round() {
         let directory = tempfile::tempdir().unwrap();
-        let project = directory.path().join("project");
-        std::fs::create_dir(&project).unwrap();
-        let config =
-            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-        let core = Core::open(&directory.path().join("state"), config).unwrap();
-        let conversation = core
-            .store
-            .create_conversation(project.to_str().unwrap())
-            .unwrap();
-        let mut task = core
-            .store
-            .add_plan(
-                &conversation.id,
-                &[json!({
-                    "id":"reader", "title":"Read files", "goal":"Report the layout",
-                    "kind":"analysis", "change_kind":"none",
-                    "acceptance_criteria":[{"id":"C1","text":"The layout is reported"}]
-                })],
-            )
-            .unwrap()
-            .remove(0);
+        let (core, conversation, mut task) = reader_task(directory.path());
         task.round = 1;
         task.status = status::WORKING.into();
         core.store.update_task(&task).unwrap();
-        finished_turn(&core, &conversation.id, &task, "worker", "task", |_| {
+        finished_turn(&core, &conversation, &task, "worker", "task", |_| {
             completed_work()
         });
         let stop = || {
@@ -764,22 +730,50 @@ mod integration_batch_tests {
         let cancel = AtomicBool::new(false);
 
         let mut held = stop();
-        let phase = continuation_phase(&core, &conversation.id, &held).unwrap();
-        assert!(matches!(
-            phase,
-            ContinuationPhase::FinishWorkerResult { round: 1, .. }
-        ));
-        let running = phase.running_status();
-        Execution::new(&core, &conversation.id, &mut held, &cancel, None)
+        assert_eq!(held.round, 1);
+        let ContinuationPhase::InterruptedRound(
+            interrupted @ InterruptedRound::FinishWorkerResult(_),
+        ) = continuation_phase(&core, &conversation, &held).unwrap()
+        else {
+            panic!("the stopped round does not finish its worker result");
+        };
+        Execution::new(&core, &conversation, &mut held, &cancel, None)
             .unwrap()
-            .consume_interruption_marker_as(running)
+            .consume_interruption_marker_as(interrupted.running_status())
             .unwrap();
 
         let held = stop();
+        assert_eq!(held.round, 1);
         assert!(matches!(
-            continuation_phase(&core, &conversation.id, &held).unwrap(),
-            ContinuationPhase::FinishWorkerResult { round: 1, .. }
+            continuation_phase(&core, &conversation, &held).unwrap(),
+            ContinuationPhase::InterruptedRound(InterruptedRound::FinishWorkerResult(_))
         ));
+    }
+
+    fn reader_task(directory: &Path) -> (Arc<Core>, String, Task) {
+        let project = directory.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let config =
+            Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&directory.join("state"), config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(project.to_str().unwrap())
+            .unwrap()
+            .id;
+        let task = core
+            .store
+            .add_plan(
+                &conversation,
+                &[json!({
+                    "id":"reader", "title":"Read files", "goal":"Report the layout",
+                    "kind":"analysis", "change_kind":"none",
+                    "acceptance_criteria":[{"id":"C1","text":"The layout is reported"}]
+                })],
+            )
+            .unwrap()
+            .remove(0);
+        (core, conversation, task)
     }
 
     fn finished_turn(
@@ -801,6 +795,7 @@ mod integration_batch_tests {
                 Some(store::WorkflowAssignment::for_task(
                     kind, &task.id, &task.spec,
                 )),
+                None,
             )
             .unwrap();
         core.store
@@ -952,33 +947,12 @@ mod integration_batch_tests {
     fn a_rejected_continued_round_does_not_repeat_its_dependent_invalidation() {
         for worker_round in [2, 1] {
             let directory = tempfile::tempdir().unwrap();
-            let project = directory.path().join("project");
-            std::fs::create_dir(&project).unwrap();
-            let config =
-                Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
-            let core = Core::open(&directory.path().join("state"), config).unwrap();
-            let conversation = core
-                .store
-                .create_conversation(project.to_str().unwrap())
-                .unwrap()
-                .id;
-            let mut task = core
-                .store
-                .add_plan(
-                    &conversation,
-                    &[json!({
-                        "id":"reader", "title":"Read files", "goal":"Report the layout",
-                        "kind":"analysis", "change_kind":"none",
-                        "acceptance_criteria":[{"id":"C1","text":"The layout is reported"}]
-                    })],
-                )
-                .unwrap()
-                .remove(0);
+            let (core, conversation, mut task) = reader_task(directory.path());
             let spec: TaskContract = serde_json::from_value(task.spec.clone()).unwrap();
             let coverage = tasks::obligations(&spec)
                 .into_iter()
                 .map(|(id, _)| (id, json!({"status": "ok", "note": "verified"})))
-                .collect::<serde_json::Map<_, _>>();
+                .collect::<Map<_, _>>();
             task.status = status::REVIEWING.into();
             task.round = worker_round;
             core.store.update_task(&task).unwrap();
@@ -1000,17 +974,19 @@ mod integration_batch_tests {
                 .task_in_plan_by_id(&task.plan_id, "reader")
                 .unwrap()
                 .unwrap();
-            let phase = continuation_phase(&core, &conversation, &held).unwrap();
-            assert!(matches!(
-                phase,
-                ContinuationPhase::SettleVerdict { round: 2, .. }
-            ));
+            assert_eq!(held.round, 2);
+            let ContinuationPhase::InterruptedRound(
+                interrupted @ InterruptedRound::SettleVerdict { .. },
+            ) = continuation_phase(&core, &conversation, &held).unwrap()
+            else {
+                panic!("the recorded verdict is not settled");
+            };
             let cancel = AtomicBool::new(false);
             let mut execution =
                 Execution::new(&core, &conversation, &mut held, &cancel, None).unwrap();
             let mut state = execution.round_state().unwrap();
 
-            assert!(execution.continue_round(phase, &mut state).unwrap());
+            assert!(execution.continue_round(interrupted, &mut state).unwrap());
             assert_eq!(
                 state.dependents_invalidated,
                 worker_round == 2,

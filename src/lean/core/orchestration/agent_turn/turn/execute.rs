@@ -10,7 +10,7 @@ struct PreparedAgent {
 
 pub(super) fn execute(
     core: &Core,
-    state: TurnState<'_>,
+    mut state: TurnState<'_>,
     cancel: &AtomicBool,
     prompt: impl FnMut(
         crate::lean::prompt_context::SessionContext,
@@ -18,7 +18,6 @@ pub(super) fn execute(
     ) -> String,
     events: &TurnEvents<'_>,
 ) -> Result<agent::Outcome> {
-    let mut state = state;
     let profile = state.profile.as_ref().map_err(clone_error)?.clone();
     execute_profile(core, &mut state, profile, cancel, prompt, events)
 }
@@ -49,7 +48,7 @@ fn execute_profile(
         events.prompt_bytes.set(Some(text.len()));
         check_task_inputs(core, &state.role)?;
         events.announce("agent", json!({"type":"prompt", "text": text}));
-        let inputs = Arc::new(std::sync::Mutex::new(inputs));
+        let inputs = Arc::new(Mutex::new(inputs));
         let handler = tool_handler(core, state, inputs.clone());
         let outcome = run_cli(core, state, &mut prepared, &text, &handler, cancel, events);
         *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();

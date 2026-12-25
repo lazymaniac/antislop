@@ -4,6 +4,7 @@
 //! Every case drives the real Cargo-built `antislop chat` binary on a live PTY
 //! against an isolated daemon, SQLite store, and Git project.
 
+use crate::common;
 use crate::support::{
     Fixture, FixtureOptions, Foreground, Keyboard, cases,
     helpers::{
@@ -1487,7 +1488,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{}}}}), flush=True)
         }))
         .unwrap();
 
-    crate::common::wait_until(
+    common::wait_until(
         "all tasks approved and automatic auditor active with native ID",
         || {
             if !entered_file.exists() {
@@ -1545,7 +1546,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{}}}}), flush=True)
     );
 
     tui.key(b" ");
-    crate::common::wait_until("Space did not launch successor auditor", || {
+    common::wait_until("Space did not launch successor auditor", || {
         entered_file.exists()
             && fixture
                 .db()
@@ -1610,7 +1611,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{}}}}), flush=True)
     );
 
     tui.key(b" ");
-    crate::common::wait_until(
+    common::wait_until(
         "second Space did not complete automatic final audit",
         || {
             let db = fixture.db();
