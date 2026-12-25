@@ -1541,12 +1541,14 @@ fn per_target_and_conversation_state_isolation() {
     tui.wait_text("Task Beta One / worker");
 
     // Step back to Task Alpha One -> restores exact Conversation tab & search query!
-    // The task list is filled after the switch; stepping needs it complete.
-    tui.wait_text("Task Alpha One");
+    // A reviewer that never ran has no row, so one step can be enough.
     settle(&mut tui);
     tui.key(SHIFT_UP);
+    tui.wait_text("Task Alpha One / ");
     settle(&mut tui);
-    tui.key(SHIFT_UP);
+    if tui.display.find("Task Alpha One / worker").is_none() {
+        tui.key(SHIFT_UP);
+    }
     tui.wait_text("Task Alpha One / worker");
     tui.wait_text("Filter: alpha-search-token");
 
