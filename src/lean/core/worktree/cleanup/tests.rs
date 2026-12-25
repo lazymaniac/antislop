@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::core::task::runtime;
 use crate::lean::core::worktree::paths::{
     adopt_existing_checkouts, branch, release_settled_views, worktree_path,
 };
@@ -445,7 +446,7 @@ fn durable_runtime_survives_checkout_cleanup_and_is_discovered_by_successor() {
         &commit,
     )
     .unwrap();
-    let runtime = crate::lean::core::task::runtime::directory(&core.state, &source).unwrap();
+    let runtime = runtime::directory(&core.store, &core.state, &source).unwrap();
     for file in ["journal", "snapshot", "training.json"] {
         std::fs::write(runtime.join(file), file).unwrap();
     }
@@ -454,7 +455,7 @@ fn durable_runtime_survives_checkout_cleanup_and_is_discovered_by_successor() {
         .unwrap();
     drain_until(&core, || !writer.exists());
     crate::lean::core::worktree::paths::release_settled_views(&core.store, &core.state).unwrap();
-    let handoff = crate::lean::core::task::runtime::sources(&core, &tasks[1]).unwrap();
+    let handoff = runtime::sources(&core, &tasks[1]).unwrap();
     assert_eq!(handoff.len(), 1);
     assert_eq!(handoff[0]["task"], source.id);
     assert_eq!(handoff[0]["available"], true);
@@ -463,7 +464,7 @@ fn durable_runtime_survives_checkout_cleanup_and_is_discovered_by_successor() {
         runtime.parent().unwrap().to_string_lossy().as_ref()
     );
     source.input_generation += 1;
-    let next = crate::lean::core::task::runtime::directory(&core.state, &source).unwrap();
+    let next = runtime::directory(&core.store, &core.state, &source).unwrap();
     assert_ne!(runtime, next);
     for file in ["journal", "snapshot", "training.json"] {
         assert_eq!(std::fs::read_to_string(runtime.join(file)).unwrap(), file);
@@ -483,7 +484,7 @@ fn approval_keeps_only_the_runtime_generation_that_produced_the_result() {
         )
         .unwrap();
     let owner = core.state.join("task-state").join(&task.id);
-    let other = crate::lean::core::task::runtime::directory(&core.state, &tasks[1]).unwrap();
+    let other = runtime::directory(&core.store, &core.state, &tasks[1]).unwrap();
     let outside = directory.path().join("outside");
     std::fs::create_dir_all(&outside).unwrap();
     for name in ["g0/run-1", "g1/run-2", "notes"] {

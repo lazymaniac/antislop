@@ -1,5 +1,6 @@
 //! Durable user-owned locations, independent of disposable worktrees.
 use crate::{Error, Result};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 fn environment_path(name: &str) -> Option<PathBuf> {
@@ -182,9 +183,19 @@ fn suffixed(name: &str, identity: &str, width: usize) -> String {
     format!("{name}-{}", &identity[..width])
 }
 
+/// Whether anything, even a dangling symlink, has this name. Any failure other
+/// than a missing entry is reported.
+pub(in crate::lean) fn present(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Whether anything, even a dangling symlink, has this name.
 fn occupied(path: &Path) -> bool {
-    !matches!(path.symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    !matches!(present(path), Ok(false))
 }
 
 /// Creates a marked state directory in one step, so that no other process sees

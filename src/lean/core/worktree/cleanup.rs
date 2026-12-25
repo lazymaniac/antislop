@@ -1,4 +1,6 @@
 //! Task-owned cleanup after execution and revisions; busy views are retried.
+use crate::lean::core::plan::helpers::writer_base_scratch;
+use crate::lean::core::task::runtime;
 #[cfg(test)]
 use crate::lean::core::worktree::paths::task_view_paths;
 use crate::lean::core::worktree::paths::{is_foreign_checkout, release_view, task_path_component};
@@ -238,11 +240,8 @@ impl Core {
         for task in tasks {
             task_path_component(&task.id)?;
             if let Some(id) = task.spec["id"].as_str() {
-                let path = crate::lean::core::plan::helpers::writer_base_scratch(
-                    &self.state,
-                    &task.plan_id,
-                    id,
-                );
+                let path =
+                    writer_base_scratch(&self.store, &self.state, project, &task.plan_id, id)?;
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
                 scratch.insert(name.clone(), format!("antislop/combine-{name}"));
             }
@@ -387,7 +386,7 @@ impl Core {
             }
             (task, candidates, reservation_blocked)
         };
-        crate::lean::core::task::runtime::prune_settled_generations(&self.state, &task)?;
+        runtime::prune_settled_generations(&self.store, &self.state, &task)?;
         let mut complete = !reservation_blocked;
         let mut first_error = None;
         for (name, path, kind, _lease) in candidates {

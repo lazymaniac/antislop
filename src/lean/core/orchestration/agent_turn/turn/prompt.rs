@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
+use crate::lean::core::task::runtime;
 use crate::lean::prompts;
 
 pub(super) fn prepare_prompt(
@@ -159,14 +160,14 @@ fn append_task_context(
             git::head(&spec.cwd)?
         ));
     }
-    let runtime = crate::lean::core::task::runtime::directory(&core.state, &task)?;
+    let runtime = runtime::directory(&core.store, &core.state, &task)?;
     if !reviewer {
         text.push_str(&format!(
             prompts::template!(SCRATCH_ALLOCATION),
             runtime.display()
         ));
     }
-    let sources = crate::lean::core::task::runtime::sources(core, &task)?;
+    let sources = runtime::sources(core, &task)?;
     if !sources.is_empty() {
         text.push_str(&format!(
             prompts::template!(PRODUCER_SCRATCH),

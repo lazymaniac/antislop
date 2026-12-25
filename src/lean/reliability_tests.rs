@@ -1,11 +1,14 @@
 use super::*;
-use crate::lean::core::plan::helpers::writer_base_scratch;
+use crate::lean::core::plan::helpers::{resume_scratch, writer_base_scratch};
+use crate::lean::core::task::runtime;
 use crate::lean::core::worktree::paths::*;
+use crate::lean::names::is_compact;
 use crate::lean::store::runtime_names::{self, CheckoutIdentity, Namespace};
 use rusqlite::params;
 use std::collections::BTreeSet;
 use std::fs;
 use std::process::Command;
+use uuid::Uuid;
 
 #[test]
 fn task_path_components_reject_unsafe_database_ids() {
@@ -270,7 +273,7 @@ fn add_worktree_rejects_existing_checkout_from_another_project() {
 
 #[test]
 fn task_path_components_preserve_uuid_and_full_path_identity() {
-    let id = uuid::Uuid::new_v4().to_string();
+    let id = Uuid::new_v4().to_string();
     assert_eq!(task_path_component(&id).unwrap(), id);
     let root = Path::new(".antislop/worktrees");
     let path = root.join(task_path_component(&id).unwrap());
@@ -287,9 +290,16 @@ fn task_path_components_preserve_uuid_and_full_path_identity() {
 
 #[test]
 fn scratch_paths_contain_untrusted_ids_and_distinguish_pairs() {
-    let state = Path::new(".antislop");
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    fs::create_dir_all(&state).unwrap();
+    git::ok(dir.path(), &["init", "--quiet"]).unwrap();
+    let store = Store::open(&state.join("core.db")).unwrap();
+    let scratch = |plan: &str, spec: &str| {
+        writer_base_scratch(&store, &state, dir.path(), plan, spec).unwrap()
+    };
     for id in ["../../escape", "/tmp/escape", r"a\b", "", "W1", "a..b"] {
-        let path = writer_base_scratch(state, "../../plan", id);
+        let path = scratch("../../plan", id);
         assert_eq!(path.parent(), Some(state.join("worktrees").as_path()));
         assert!(
             path.file_name()
@@ -299,14 +309,89 @@ fn scratch_paths_contain_untrusted_ids_and_distinguish_pairs() {
                 .starts_with("base-")
         );
     }
-    assert_ne!(
-        writer_base_scratch(state, "a-b", "c"),
-        writer_base_scratch(state, "a", "b-c")
+    assert_ne!(scratch("a-b", "c"), scratch("a", "b-c"));
+    assert_ne!(scratch("p", "W1"), scratch("p", "w1"));
+}
+
+#[test]
+fn runtime_names_are_compact_distinct_and_stable_after_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let state = root.join("state");
+    assert!(
+        Command::new("git")
+            .args(["init", "--quiet", "-b", "main"])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
     );
-    assert_ne!(
-        writer_base_scratch(state, "p", "W1"),
-        writer_base_scratch(state, "p", "w1")
+    fs::write(root.join("initial"), "initial").unwrap();
+    git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
+    let config = Config::from_toml(include_str!("../../examples/antislop.toml")).unwrap();
+    let core = Core::open(&state, config.clone()).unwrap();
+    let conversation = core.start(root).unwrap().id;
+    let spec = json!({
+        "id": "writer", "title": "Writer", "checkout_name": "fix-auth",
+        "acceptance_criteria": [{"id": "C1", "text": "ok"}], "goal": "g",
+        "change_kind": "code", "kind": "implementation", "reviewer": {"summary": "r"}
+    });
+    let mut task = core
+        .store
+        .add_plan(&conversation, &[spec])
+        .unwrap()
+        .remove(0);
+    let plans = [task.plan_id.clone(), Uuid::new_v4().to_string()];
+
+    let names = |core: &Core, task: &mut Task| {
+        let mut paths = Vec::new();
+        for plan in &plans {
+            for spec in ["writer", "other"] {
+                paths.push(writer_base_scratch(&core.store, &state, root, plan, spec).unwrap());
+            }
+            core.initial_plan_anchor(plan, root).unwrap();
+        }
+        for generation in [0, 1] {
+            paths.push(resume_scratch(&core.store, &state, root, &task.id, generation).unwrap());
+            task.input_generation = generation;
+            paths.push(runtime::directory(&core.store, &state, task).unwrap());
+        }
+        paths
+    };
+    let before = names(&core, &mut task);
+    assert_eq!(before.iter().collect::<BTreeSet<_>>().len(), before.len());
+
+    for path in &before {
+        let parts: Vec<_> = path
+            .strip_prefix(&state)
+            .unwrap()
+            .iter()
+            .map(|part| part.to_str().unwrap())
+            .collect();
+        assert!(parts.iter().all(|part| is_compact(part)), "{parts:?}");
+        if parts[0] == "worktrees" {
+            assert!(is_compact(&format!("combine-{}", parts[1])), "{parts:?}");
+        }
+    }
+    let records = || {
+        fs::read_dir(state.join("plan-bases"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<BTreeSet<_>>()
+    };
+    let recorded = records();
+    assert_eq!(recorded.len(), plans.len());
+    assert!(
+        recorded
+            .iter()
+            .all(|name| name.len() == 12 && name.bytes().all(|b| b.is_ascii_hexdigit())),
+        "{recorded:?}"
     );
+
+    drop(core);
+    let reopened = Core::open(&state, config).unwrap();
+    assert_eq!(names(&reopened, &mut task), before);
+    assert_eq!(records(), recorded);
 }
 
 #[test]

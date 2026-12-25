@@ -228,6 +228,27 @@ fn adopt_with_digest(
     Ok(legacy_name.to_owned())
 }
 
+/// The committed name of `identity`: `legacy_name` is adopted when its
+/// resource is `present`, otherwise a compact name is allocated.
+pub(in crate::lean) fn register(
+    store: &Store,
+    namespace: Namespace,
+    identity: &str,
+    legacy_name: &str,
+    present: bool,
+    label: Option<&str>,
+) -> Result<String> {
+    let mut db = store.db();
+    let tx = db.transaction()?;
+    let name = if present {
+        adopt(&tx, namespace, identity, legacy_name, label)?
+    } else {
+        allocate(&tx, namespace, identity, label)?
+    };
+    tx.commit()?;
+    Ok(name)
+}
+
 /// Exact lookup by current `name`, `target`, or `legacy` name within
 /// `namespace`. Never matches by prefix.
 #[allow(dead_code)]

@@ -59,11 +59,7 @@ pub fn add_worktree(project: &Path, path: &Path, branch: &str, base: &str) -> Re
         std::fs::create_dir_all(parent)?;
     }
     let target = path.to_string_lossy();
-    let reference = format!("refs/heads/{branch}");
-    if git(project, &["show-ref", "--verify", "--quiet", &reference])?
-        .status
-        .success()
-    {
+    if branch_exists(project, branch)? {
         // Reattach a preserved branch at its current tip. `git worktree add`
         // enforces that the branch is not already checked out elsewhere.
         ok(project, &["worktree", "add", "--quiet", &target, branch])?;
@@ -188,6 +184,20 @@ pub fn branches(project: &Path, prefix: &str) -> Result<Vec<String>> {
     .collect())
 }
 
+/// Whether the branch exists; an unreadable repository is an error.
+pub fn branch_exists(project: &Path, branch: &str) -> Result<bool> {
+    let reference = format!("refs/heads/{branch}");
+    let found = git(project, &["show-ref", "--verify", "--quiet", &reference])?;
+    match found.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(Error::Invalid(format!(
+            "cannot inspect branch {branch}: {}",
+            String::from_utf8_lossy(&found.stderr).trim()
+        ))),
+    }
+}
+
 /// Deletes a branch no worktree has checked out.
 pub fn delete_branch(project: &Path, branch: &str) -> Result<()> {
     ok(project, &["branch", "-D", branch]).map(|_| ())
@@ -292,6 +302,9 @@ fn combine_or_conflict_with_outputs(
     );
     if scratch.exists() {
         let _ = remove_worktree(project, scratch, &branch);
+    }
+    if branch_exists(project, &branch)? {
+        delete_branch(project, &branch)?;
     }
     add_worktree(project, scratch, &branch, onto)?;
     let file = scratch.with_extension("patch");

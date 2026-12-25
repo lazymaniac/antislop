@@ -294,6 +294,22 @@ fn reopening_keeps_every_compact_name() {
         "task branches must be distinct: {branch_suffixes:?}"
     );
 
+    let state_names = |directory: &str| -> BTreeSet<String> {
+        fs::read_dir(state.join(directory))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect()
+    };
+    let task_state = state_names("task-state");
+    let plan_bases = state_names("plan-bases");
+    for task in &before_tasks {
+        assert!(task_state.contains(&task.checkout), "{task_state:?}");
+    }
+    assert!(!plan_bases.is_empty());
+    for name in task_state.iter().chain(&plan_bases) {
+        assert_compact(name, "state entry");
+    }
+
     let before_checkouts: Vec<(String, String)> = before_tasks
         .iter()
         .map(|t| (t.id.clone(), t.checkout.clone()))
@@ -318,6 +334,8 @@ fn reopening_keeps_every_compact_name() {
         .map(|t| (t.id.clone(), t.checkout.clone()))
         .collect();
     assert_eq!(after_checkouts, before_checkouts);
+    assert_eq!(state_names("task-state"), task_state);
+    assert_eq!(state_names("plan-bases"), plan_bases);
 
     let after_branches: BTreeSet<String> = git(&project, &["branch", "--format=%(refname:short)"])
         .lines()

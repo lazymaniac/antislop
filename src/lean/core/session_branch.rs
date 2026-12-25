@@ -428,33 +428,20 @@ fn sanitize_branch_slug(text: &str) -> String {
     slug.trim_matches('-').to_owned()
 }
 
-fn branch_exists(project: &Path, branch: &str) -> Result<bool> {
-    let reference = format!("refs/heads/{branch}");
-    let found = git::git(project, &["show-ref", "--verify", "--quiet", &reference])?;
-    require(
-        found.status.success() || found.status.code() == Some(1),
-        &format!(
-            "cannot inspect session branch {branch}: {}",
-            String::from_utf8_lossy(&found.stderr).trim()
-        ),
-    )?;
-    Ok(found.status.success())
-}
-
 fn unique_branch_name(project: &Path, base_name: &str, conversation: &str) -> Result<String> {
-    if !branch_exists(project, base_name)? {
+    if !git::branch_exists(project, base_name)? {
         return Ok(base_name.to_owned());
     }
     for index in 2..=99 {
         let candidate = format!("{base_name}-{index}");
-        if !branch_exists(project, &candidate)? {
+        if !git::branch_exists(project, &candidate)? {
             return Ok(candidate);
         }
     }
     let short_id = &crate::hash(conversation.as_bytes())[..8];
     let candidate = format!("{base_name}-{short_id}");
     require(
-        !branch_exists(project, &candidate)?,
+        !git::branch_exists(project, &candidate)?,
         &format!("session branch {candidate} already exists"),
     )?;
     Ok(candidate)

@@ -33,7 +33,7 @@ pub(in crate::lean) fn branch(task: &Task) -> Result<String> {
     Ok(format!("antislop/{}", checkout_name(task)?))
 }
 
-fn checkout_name(task: &Task) -> Result<&str> {
+pub(in crate::lean) fn checkout_name(task: &Task) -> Result<&str> {
     let name = task.checkout.as_str();
     if name.is_empty()
         || name.starts_with("combine-")

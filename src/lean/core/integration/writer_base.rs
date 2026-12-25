@@ -1,4 +1,7 @@
+use crate::hash;
 use crate::lean::core::plan::helpers::writer_base_scratch;
+use crate::lean::paths::present;
+use crate::lean::store::runtime_names::{self, Namespace};
 use crate::lean::*;
 
 impl Core {
@@ -53,7 +56,8 @@ impl Core {
         if changes.is_empty() {
             return Ok(onto);
         }
-        let scratch = writer_base_scratch(&self.state, plan_id, &spec.id);
+        let scratch =
+            writer_base_scratch(&self.store, &self.state, &session_tree, plan_id, &spec.id)?;
         git::combine(&session_tree, &scratch, &onto, &changes).map_err(|error| {
             Error::Invalid(format!(
                 "could not combine the results of {} for {}: {error}",
@@ -108,14 +112,22 @@ impl Core {
         self.save_plan_base_record(plan_id, &record)
     }
 
-    fn plan_base_path(&self, plan_id: &str) -> PathBuf {
-        self.state
-            .join("plan-bases")
-            .join(crate::hash(plan_id.as_bytes()))
+    fn plan_base_path(&self, plan_id: &str) -> Result<PathBuf> {
+        let directory = self.state.join("plan-bases");
+        let legacy = hash(plan_id.as_bytes());
+        let name = runtime_names::register(
+            &self.store,
+            Namespace::Plan,
+            plan_id,
+            &legacy,
+            present(&directory.join(&legacy))?,
+            None,
+        )?;
+        Ok(directory.join(name))
     }
 
     fn plan_base_record(&self, plan_id: &str) -> Result<PlanBase> {
-        let path = self.plan_base_path(plan_id);
+        let path = self.plan_base_path(plan_id)?;
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -129,7 +141,7 @@ impl Core {
     }
 
     fn save_plan_base_record(&self, plan_id: &str, record: &PlanBase) -> Result<()> {
-        let path = self.plan_base_path(plan_id);
+        let path = self.plan_base_path(plan_id)?;
         if let Some(directory) = path.parent() {
             std::fs::create_dir_all(directory)?;
         }
@@ -157,12 +169,157 @@ struct PlanBase {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::core::plan::helpers::resume_scratch;
+    use crate::lean::names::is_compact;
+    use std::fs::{create_dir_all, read_dir, remove_file, write};
+    use std::slice::from_ref;
+
+    fn entries(directory: &Path) -> Vec<String> {
+        let mut names: Vec<_> = read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn assert_adopted(core: &Core, namespace: Namespace, legacy: &str) {
+        let owner = core
+            .store
+            .runtime_name_owner(namespace, legacy)
+            .unwrap()
+            .unwrap();
+        assert_eq!(owner.name, legacy);
+        assert!(is_compact(owner.target.as_deref().unwrap()));
+    }
+
+    #[test]
+    fn a_legacy_plan_base_record_is_read_and_updated_in_place() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&directory.path().join("state"), config).unwrap();
+        let records = core.state.join("plan-bases");
+        create_dir_all(&records).unwrap();
+        let legacy = hash("plan".as_bytes());
+        write(
+            records.join(&legacy),
+            r#"{"base":null,"landed":[["first","one"]]}"#,
+        )
+        .unwrap();
+
+        assert!(core.plan_has_integrated_results("plan").unwrap());
+        core.record_plan_landing("plan", "second", "two").unwrap();
+
+        assert_eq!(entries(&records), from_ref(&legacy));
+        assert_eq!(core.plan_base_record("plan").unwrap().landed.len(), 2);
+        assert_adopted(&core, Namespace::Plan, &legacy);
+    }
+
+    #[test]
+    fn legacy_scratch_checkouts_and_branches_are_reused() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        git::ok(root, &["init", "--quiet", "-b", "main"]).unwrap();
+        write(root.join("initial"), "initial").unwrap();
+        let base = git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&state.path().join("state"), config).unwrap();
+        let worktrees = core.state.join("worktrees");
+        let task = "12345678-1111-4111-8111-111111111111";
+        let combine = |spec: &str| format!("base-{}", hash(format!("4:plan{spec}").as_bytes()));
+
+        // An interrupted combine and resume left their checkouts; another
+        // combine left only its branch.
+        let checkout = combine("checkout");
+        let branch_only = combine("branch");
+        let resume = format!("resume-{task}-g2");
+        for name in [&checkout, &resume] {
+            let branch = format!("antislop/combine-{name}");
+            git::add_worktree(root, &worktrees.join(name), &branch, &base).unwrap();
+        }
+        git::ok(
+            root,
+            &["branch", &format!("antislop/combine-{branch_only}"), &base],
+        )
+        .unwrap();
+
+        let scratch =
+            |spec| writer_base_scratch(&core.store, &core.state, root, "plan", spec).unwrap();
+        assert_eq!(scratch("checkout"), worktrees.join(&checkout));
+        assert_eq!(scratch("branch"), worktrees.join(&branch_only));
+        let resumed = resume_scratch(&core.store, &core.state, root, task, 2).unwrap();
+        assert_eq!(resumed, worktrees.join(&resume));
+        for name in [&checkout, &branch_only, &resume] {
+            assert_adopted(&core, Namespace::Checkout, name);
+        }
+
+        // The leftovers are rebuilt under the same name and then removed.
+        for path in [scratch("checkout"), scratch("branch"), resumed] {
+            git::combine(root, &path, &base, &[]).unwrap();
+        }
+        assert!(entries(&worktrees).is_empty());
+        assert!(git::branches(root, "antislop/").unwrap().is_empty());
+        assert_eq!(scratch("checkout"), worktrees.join(&checkout));
+    }
+
+    #[test]
+    fn a_leftover_scratch_branch_does_not_pin_a_stale_base() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        git::ok(root, &["init", "--quiet", "-b", "main"]).unwrap();
+        write(root.join("initial"), "initial").unwrap();
+        let stale = git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
+        write(root.join("later"), "later").unwrap();
+        let onto = git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
+        let state = tempfile::tempdir().unwrap();
+        git::ok(root, &["branch", "antislop/combine-base-leftover", &stale]).unwrap();
+        let scratch = state.path().join("base-leftover");
+        let lock = root.join(".git/packed-refs.lock");
+
+        write(&lock, "").unwrap();
+        let error = git::combine(root, &scratch, &onto, &[]).unwrap_err();
+        assert!(error.to_string().contains("branch -D"), "{error}");
+        assert!(!scratch.exists());
+
+        remove_file(lock).unwrap();
+        let combined = git::combine(root, &scratch, &onto, &[]).unwrap();
+
+        assert_eq!(
+            git::tree_identity(root, &combined).unwrap(),
+            git::tree_identity(root, &onto).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_failed_legacy_probe_registers_no_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&directory.path().join("state"), config).unwrap();
+
+        // A file where the records directory belongs fails the probe with
+        // something other than a missing entry; outside a repository git
+        // cannot say whether the scratch branch exists.
+        write(core.state.join("plan-bases"), "").unwrap();
+        assert!(core.plan_base_path("plan").is_err());
+        let scratch =
+            writer_base_scratch(&core.store, &core.state, directory.path(), "plan", "spec");
+        assert!(scratch.is_err());
+
+        let registered: i64 = core
+            .store
+            .db()
+            .query_row("SELECT COUNT(*) FROM runtime_names", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(registered, 0);
+    }
+
     #[test]
     fn old_or_corrupt_plan_base_is_reported_without_reinterpreting_it_as_a_commit() {
         let directory = tempfile::tempdir().unwrap();
         let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
         let core = Core::open(&directory.path().join("state"), config).unwrap();
-        let path = core.plan_base_path("plan");
+        let path = core.plan_base_path("plan").unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         for raw in ["0123456789012345678901234567890123456789", "{truncated"] {
             std::fs::write(&path, raw).unwrap();

@@ -383,6 +383,8 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::core::plan::helpers::writer_base_scratch;
+    use crate::lean::core::task::runtime;
     use crate::lean::core::worktree::paths::{branch, worktree_path};
     use crate::lean::store::runtime_names::{CheckoutIdentity, Namespace, allocate};
 
@@ -448,17 +450,15 @@ mod tests {
         };
         let orphan = format!("antislop/{orphan_name}");
         git::ok(&project, &["branch", &orphan, &original]).unwrap();
-        let scratch = crate::lean::core::plan::helpers::writer_base_scratch(
-            &core.state,
-            &task.plan_id,
-            "write",
-        );
+        let scratch =
+            writer_base_scratch(&core.store, &core.state, &project, &task.plan_id, "write")
+                .unwrap();
         let scratch_branch = format!(
             "antislop/combine-{}",
             scratch.file_name().unwrap().to_string_lossy()
         );
         git::add_worktree(&project, &scratch, &scratch_branch, &original).unwrap();
-        let evidence = crate::lean::core::task::runtime::directory(&core.state, &task)
+        let evidence = runtime::directory(&core.store, &core.state, &task)
             .unwrap()
             .join("measurements.txt");
         std::fs::write(&evidence, "retained evidence").unwrap();

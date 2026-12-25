@@ -958,7 +958,7 @@ fn same_round_cli_turns_keep_known_identity_when_resumed_output_omits_it() {
         let expected = core
             .state
             .join("task-state")
-            .join(&task.id)
+            .join(&task.checkout)
             .join(format!("g{}", task.input_generation));
         if reviewer {
             // The reviewer gets no write instructions and no scratch anchor.
