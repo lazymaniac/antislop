@@ -146,9 +146,40 @@ impl Store {
         Ok(SwitchOutcome::Switched(successor))
     }
 
-    #[cfg_attr(not(test), expect(dead_code))] // No caller needs it yet.
     pub(in crate::lean) fn is_switch_successor(&self, turn: &str) -> Result<bool> {
         has_switch_tx(&self.db(), turn, "json_extract(payload,'$.to_turn')=?1")
+    }
+
+    pub(in crate::lean) fn fell_back(&self, conversation: &str, role: &str) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE conversation_id=?1 AND kind='agent_switched'
+               AND json_extract(payload,'$.role')=?2)",
+            [conversation, role],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(in crate::lean) fn another_profile_ran_since(
+        &self,
+        conversation: &str,
+        role: &str,
+        session: &str,
+        profile: &str,
+    ) -> Result<bool> {
+        Ok(self.db().query_row(
+            "WITH last AS (
+               SELECT started_ms,rowid AS id FROM turns
+               WHERE conversation_id=?1 AND role=?2 AND session_id=?3
+               ORDER BY started_ms DESC,rowid DESC LIMIT 1
+             )
+             SELECT EXISTS(SELECT 1 FROM last, turns t
+               JOIN events e ON e.turn_id=t.id AND e.kind='turn_queued'
+               WHERE t.conversation_id=?1 AND t.role=?2
+                 AND (t.started_ms,t.rowid)>(last.started_ms,last.id)
+                 AND json_extract(e.payload,'$.profile') IS NOT ?4)",
+            [conversation, role, session, profile],
+            |row| row.get(0),
+        )?)
     }
 
     fn successor_turn_tx(

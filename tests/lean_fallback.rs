@@ -1,5 +1,4 @@
-//! Moving a task, review or consultant turn to its profile's fallback when the
-//! provider refuses it. Every CLI is the PTY double, told by files next to it
+//! Moving a turn to its profile's fallback when the provider refuses it. Every CLI is the PTY double, told by files next to it
 //! how to fail.
 mod common;
 mod support;
@@ -29,7 +28,22 @@ PLAN = {"tasks": [{"id": "t1", "title": "Inspect", "goal": "Inspect the project"
     "depends_on": [], "change_kind": "none", "kind": "analysis",
     "reviewer": {"summary": "Check the inspection"}}]}
 rejection = os.path.abspath(sys.argv[0]) + ".reject_once"
-if "independent Task Reviewer" in prompt and os.path.exists(rejection):
+crash = os.path.abspath(sys.argv[0]) + ".crash_once"
+if os.path.exists(crash):
+    os.remove(crash)
+    sys.exit("the CLI crashed")
+# `.reframe` makes the interview record a reframing, and leaves how the fresh
+# session of the handoff is refused.
+reframe = os.path.abspath(sys.argv[0]) + ".reframe"
+if "Then call submit_reframing" in prompt and os.path.exists(reframe):
+    with open(reframe) as left:
+        refusal = json.load(left)
+    with open(os.path.abspath(sys.argv[0]) + refusal["suffix"], "w") as out:
+        out.write(refusal["text"])
+    answer = "```reframing\n" + json.dumps({"expert_contrast": "none", "rawest_material": "the request",
+        "methods_and_tools": "inspection", "independent_evidence": "none available",
+        "reframed_request": "REWRITTEN: inspect the fixture"}) + "\n```"
+elif "independent Task Reviewer" in prompt and os.path.exists(rejection):
     os.remove(rejection)
     answer = "```verdict\n" + json.dumps({"approved": False, "findings": [
         {"severity": "high", "issue": "No greeting", "where": "hello.txt:1"}]}) + "\n```"
@@ -746,35 +760,34 @@ fn session_ids(fixture: &Fixture, name: &str) -> Vec<String> {
     ids
 }
 
-#[test]
-fn a_restarted_daemon_resumes_without_a_foreign_session() {
-    let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
-    let routed = "[routing.implementation]\nexecutor = ";
-    let toml = fixture.toml.replace(
-        &format!("{routed}\"agent\""),
-        &format!("{routed}\"claude-primary\""),
-    );
-    assert_ne!(toml, fixture.toml);
+/// Sends `message` to a daemon running `toml`, kills the daemon while
+/// agy-backup holds the turn claude-primary was refused, and lets the restarted
+/// one go on. The frontend and daemon stop when the result is dropped.
+fn restart_during_the_fallback(
+    fixture: &Fixture,
+    toml: String,
+    message: &str,
+) -> (common::ChildGuard, common::DaemonStateGuard) {
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     fixture.leave("agy-backup", ".hold", "");
     let dir = fixture.path("");
-    let _daemon = common::DaemonStateGuard(fixture.state());
+    let daemon_guard = common::DaemonStateGuard(fixture.state());
     std::fs::write(dir.join("antislop.toml"), toml).unwrap();
     common::runtime_environment(&fixture.project());
     common::assert_test_socket(Path::new("../state"), &fixture.project());
-    let _frontend = Command::new(env!("CARGO_BIN_EXE_antislop"))
+    let frontend = Command::new(env!("CARGO_BIN_EXE_antislop"))
         .current_dir(fixture.project())
         .arg("chat")
         .arg("--config")
         .arg(dir.join("antislop.toml"))
-        .args(["--state", "../state", "/direct Create hello.txt"])
+        .args(["--state", "../state", message])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map(common::ChildGuard::new)
         .unwrap();
-    wait_until_holding(&fixture, "agy-backup");
+    wait_until_holding(fixture, "agy-backup");
     let client = Client::at(&fixture.state());
     let control = |request| client.call(&Request::Control(request));
     let daemon = control(ControlRequest::Identity).unwrap()["pid"]
@@ -801,6 +814,19 @@ fn a_restarted_daemon_resumes_without_a_foreign_session() {
             }))
             .is_ok()
     });
+    (frontend, daemon_guard)
+}
+
+#[test]
+fn a_restarted_daemon_resumes_without_a_foreign_session() {
+    let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
+    let routed = "[routing.implementation]\nexecutor = ";
+    let toml = fixture.toml.replace(
+        &format!("{routed}\"agent\""),
+        &format!("{routed}\"claude-primary\""),
+    );
+    assert_ne!(toml, fixture.toml);
+    let _daemon = restart_during_the_fallback(&fixture, toml, "/direct Create hello.txt");
     wait_for("the task never ended", || {
         fixture.count("SELECT COUNT(*) FROM tasks WHERE status='approved'") == 1
     });
@@ -814,4 +840,331 @@ fn a_restarted_daemon_resumes_without_a_foreign_session() {
         primary.iter().all(|id| !backup.contains(id)),
         "{primary:?} {backup:?}"
     );
+}
+
+/// claude-primary, which falls back to `backup`, runs the orchestrator.
+fn orchestrated_by_primary(backup: &str) -> (Fixture, Config) {
+    let (fixture, mut config) = Fixture::new(&["claude-primary", backup]);
+    config.orchestrator.profile = "claude-primary".into();
+    config
+        .routing
+        .get_mut(&WorkKind::Orchestration)
+        .unwrap()
+        .executor = "claude-primary".into();
+    (fixture, config)
+}
+
+/// The orchestrator's answers in the conversation.
+fn answers(core: &Core, conversation: &str) -> usize {
+    core.store
+        .messages_by(conversation, "orchestrator", 0)
+        .unwrap()
+        .len()
+}
+
+fn wait_for_answers(core: &Core, conversation: &str, count: usize) {
+    wait_for("the orchestrator never answered", || {
+        core.is_idle(conversation) && answers(core, conversation) == count
+    });
+}
+
+/// The session each launch of a double resumed, `null` for a fresh one.
+fn resumed(fixture: &Fixture, name: &str) -> Vec<Value> {
+    fixture
+        .records(name, ".launches")
+        .iter()
+        .map(|launch| launch["resume"].clone())
+        .collect()
+}
+
+/// How often the first message, the second and so on is in `prompt`.
+fn occurrences(prompt: &str) -> [usize; 3] {
+    ["message-one", "message-two", "message-three"].map(|text| prompt.matches(text).count())
+}
+
+#[test]
+fn an_orchestrator_turn_finishes_on_the_fallback_with_one_answer() {
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    core.send(&conversation, "Hello there.").unwrap();
+
+    wait_for_answers(&core, &conversation, 1);
+    let switches = switches(&core, &conversation);
+    assert_eq!(switches.len(), 1, "{switches:?}");
+    assert_eq!(switches[0]["role"], "orchestrator");
+    assert_eq!(switches[0]["to_profile"], "agy-backup");
+    assert_eq!(fixture.launches("claude-primary"), 1);
+    assert_eq!(fixture.launches("agy-backup"), 1);
+    assert_eq!(fixture.results("orchestrator"), 1);
+}
+
+#[test]
+fn a_planner_turn_finishes_on_the_fallback_with_one_plan() {
+    let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
+    config
+        .routing
+        .get_mut(&WorkKind::Planning)
+        .unwrap()
+        .executor = "claude-primary".into();
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    let core = fixture.open(config);
+    let conversation = support::fixture_conversation(&core, &fixture.project())
+        .unwrap()
+        .id;
+    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    core.send(&conversation, "inspect the project").unwrap();
+
+    wait_for("the plan was never proposed", || {
+        core.is_idle(&conversation) && !events(&core, &conversation, "plan_proposed").is_empty()
+    });
+    let switches = switches(&core, &conversation);
+    assert_eq!(switches.len(), 1, "{switches:?}");
+    assert_eq!(switches[0]["role"], "planner");
+    assert_eq!(events(&core, &conversation, "plan_proposed").len(), 1);
+    assert_eq!(fixture.results("planner"), 1);
+    assert_eq!(fixture.launches("agy-backup"), 1);
+}
+
+#[test]
+fn the_fallback_and_then_the_main_agent_get_every_message_they_have_not_seen() {
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    // A failed turn leaves its message unanswered, seen by the primary alone.
+    fixture.leave("claude-primary", ".crash_once", "");
+    core.send(&conversation, "message-one").unwrap();
+    wait_for("the first turn never failed", || {
+        core.is_idle(&conversation)
+            && fixture
+                .turns("orchestrator")
+                .iter()
+                .any(|turn| turn.0 == "failed")
+    });
+    assert!(switches(&core, &conversation).is_empty());
+
+    fixture.leave("claude-primary", ".hold", "");
+    fixture.leave("claude-primary", ".after_hold", QUOTA);
+    fixture.leave("agy-backup", ".hold", "");
+    core.send(&conversation, "message-two").unwrap();
+    wait_until_holding(&fixture, "claude-primary");
+    fixture.take("claude-primary", ".hold");
+    wait_until_holding(&fixture, "agy-backup");
+    core.send(&conversation, "message-three").unwrap();
+    fixture.take("claude-primary", ".after_hold");
+    fixture.take("agy-backup", ".hold");
+    wait_for_answers(&core, &conversation, 2);
+
+    let primary = fixture.prompts("claude-primary");
+    assert_eq!(primary.len(), 3, "{primary:?}");
+    // The resumed session is not given what it already saw.
+    assert_eq!(occurrences(&primary[1]), [0, 1, 0], "{}", primary[1]);
+    let backup = fixture.prompts("agy-backup");
+    assert_eq!(backup.len(), 1, "{backup:?}");
+    assert_eq!(occurrences(&backup[0]), [1, 1, 0], "{}", backup[0]);
+    // The main agent returns in a fresh session, with what the fallback
+    // handled.
+    let launches = resumed(&fixture, "claude-primary");
+    assert!(launches[1].is_string(), "{launches:?}");
+    assert_eq!(launches[2], Value::Null, "{launches:?}");
+    assert_eq!(occurrences(&primary[2]), [1, 1, 1], "{}", primary[2]);
+}
+
+#[test]
+fn a_restart_during_a_fallback_orchestrator_turn_still_answers_the_question() {
+    let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
+    let mut toml = fixture.toml.clone();
+    for routed in [
+        "[orchestrator]\nprofile",
+        "[routing.orchestration]\nexecutor",
+    ] {
+        let primary = toml.replace(
+            &format!("{routed} = \"orchestrator\""),
+            &format!("{routed} = \"claude-primary\""),
+        );
+        assert_ne!(primary, toml);
+        toml = primary;
+    }
+    let _daemon = restart_during_the_fallback(&fixture, toml, "message-one");
+    wait_for("the question was never answered", || {
+        fixture.count("SELECT COUNT(*) FROM messages WHERE author='orchestrator'") == 1
+    });
+
+    assert_eq!(fixture.results("orchestrator"), 1);
+    assert_eq!(
+        resumed(&fixture, "claude-primary"),
+        [Value::Null, Value::Null]
+    );
+    assert_eq!(resumed(&fixture, "agy-backup"), [Value::Null, Value::Null]);
+    let primary = session_ids(&fixture, "claude-primary");
+    let backup = session_ids(&fixture, "agy-backup");
+    assert!(
+        primary.iter().all(|id| !backup.contains(id)),
+        "{primary:?} {backup:?}"
+    );
+    for name in ["claude-primary", "agy-backup"] {
+        let prompt = &fixture.prompts(name)[1];
+        assert_eq!(occurrences(prompt), [1, 0, 0], "{name}: {prompt}");
+    }
+}
+
+/// An interview turn records a reframing, and the primary is refused in the
+/// fresh session of the handoff as `suffix` and `text` set it up.
+fn a_handoff_survives_a_block(
+    suffix: &str,
+    text: &str,
+    cause: &str,
+) -> (Fixture, Arc<Core>, String) {
+    let (fixture, config) = orchestrated_by_primary("agy-backup");
+    fixture.leave(
+        "claude-primary",
+        ".reframe",
+        &json!({"suffix": suffix, "text": text}).to_string(),
+    );
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    core.send(&conversation, "Inspect the project").unwrap();
+
+    wait_for("the handoff never completed", || {
+        core.is_idle(&conversation)
+            && !events(&core, &conversation, "interview_reframing").is_empty()
+            && core
+                .store
+                .pending_interview_reframings(&conversation)
+                .unwrap()
+                .is_empty()
+    });
+    let switches = switches(&core, &conversation);
+    assert_eq!(switches.len(), 1, "{:?}", fixture.turns("orchestrator"));
+    assert_eq!(switches[0]["cause"], cause, "{switches:?}");
+    assert_eq!(answers(&core, &conversation), 1);
+    let backup = fixture.prompts("agy-backup");
+    assert_eq!(backup.len(), 1, "{backup:?}");
+    assert!(backup[0].contains("REWRITTEN"), "{}", backup[0]);
+    assert_eq!(resumed(&fixture, "agy-backup"), [Value::Null]);
+    let completed_by_the_fallback = fixture.count(
+        "SELECT COUNT(*) FROM interview_reframings r JOIN turns t ON t.id=r.completed_turn
+         WHERE r.state='completed' AND t.provider='agy'",
+    );
+    assert_eq!(completed_by_the_fallback, 1);
+    (fixture, core, conversation)
+}
+
+#[test]
+fn an_interview_handoff_survives_a_block_before_its_session_claim() {
+    let (fixture, ..) = a_handoff_survives_a_block(".exit_at_startup", "1", "start_failed");
+    // The handoff is not restarted on the same profile.
+    let exits = std::fs::read_to_string(fixture.beside("claude-primary", ".startup_exits"));
+    assert_eq!(exits.unwrap().lines().count(), 1);
+    assert_eq!(fixture.prompts("claude-primary").len(), 1);
+}
+
+#[test]
+fn an_interview_handoff_survives_a_block_after_its_session_claim() {
+    let (fixture, core, conversation) = a_handoff_survives_a_block(".after_prompt", QUOTA, "quota");
+    assert_eq!(fixture.prompts("claude-primary").len(), 2);
+
+    // The main agent returns after the handoff was completed, and the
+    // interview goes on from the reframed request.
+    fixture.take("claude-primary", ".after_prompt");
+    fixture.take("claude-primary", ".reframe");
+    core.send(&conversation, "message-two").unwrap();
+    wait_for_answers(&core, &conversation, 2);
+    assert_eq!(resumed(&fixture, "claude-primary")[2], Value::Null);
+    let prompt = &fixture.prompts("claude-primary")[2];
+    for recorded in ["REWRITTEN", "independent_evidence:\nnone available"] {
+        assert!(prompt.contains(recorded), "{recorded}: {prompt}");
+    }
+    // What led to the reframing is provenance, not an earlier message.
+    let (_, original) = prompt
+        .split_once("Original user input (provenance)")
+        .expect(prompt);
+    assert!(original.contains("Inspect the project"), "{prompt}");
+    assert_eq!(prompt.matches("Inspect the project").count(), 1, "{prompt}");
+    assert!(!prompt.contains("already handled"), "{prompt}");
+}
+
+#[test]
+fn an_orchestrator_with_every_profile_blocked_reports_once_and_answers_later() {
+    let (fixture, config) = orchestrated_by_primary("codex-backup");
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    fixture.leave("codex-backup", ".after_prompt", &long_codex_limit("alpha"));
+    let core = fixture.open(config);
+    let conversation = core.start(&fixture.project()).unwrap().id;
+    core.send(&conversation, "message-one").unwrap();
+    wait_for("the turn never ended", || {
+        core.is_idle(&conversation) && fixture.turns("orchestrator").len() == 2
+    });
+    // Nothing starts the refused turn again by itself.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(core.is_idle(&conversation));
+    assert_eq!(fixture.turns("orchestrator").len(), 2);
+    assert_eq!(fixture.launches("claude-primary"), 1);
+    assert_eq!(fixture.launches("codex-backup"), 1);
+    assert_eq!(answers(&core, &conversation), 0);
+    let failures: Vec<String> = events(&core, &conversation, "turn_finished")
+        .into_iter()
+        .filter(|event| event["status"] == "failed" && event["switched_to"].is_null())
+        .map(|event| event["error"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    for reason in [
+        "[all_profiles_blocked]",
+        "claude-primary (quota)",
+        "5-hour limit",
+        "codex-backup (quota)",
+        "alpha",
+    ] {
+        assert!(failures[0].contains(reason), "{reason}: {}", failures[0]);
+    }
+
+    fixture.take("claude-primary", ".after_prompt");
+    core.send(&conversation, "message-two").unwrap();
+    wait_for_answers(&core, &conversation, 1);
+    assert_eq!(
+        resumed(&fixture, "claude-primary"),
+        [Value::Null, Value::Null]
+    );
+    let prompt = &fixture.prompts("claude-primary")[1];
+    assert_eq!(occurrences(prompt), [1, 1, 0], "{prompt}");
+}
+
+#[test]
+fn a_returning_plan_reviewer_starts_afresh_with_what_its_fallback_answered() {
+    let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
+    config
+        .routing
+        .get_mut(&WorkKind::Orchestration)
+        .unwrap()
+        .reviewer = "claude-primary".into();
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    let core = fixture.open(config);
+    let conversation = support::fixture_conversation(&core, &fixture.project())
+        .unwrap()
+        .id;
+    support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
+    let proposed = |count: usize| {
+        wait_for("the plan was never proposed", || {
+            core.is_idle(&conversation)
+                && events(&core, &conversation, "plan_proposed").len() == count
+        });
+    };
+    core.send(&conversation, "message-one").unwrap();
+    proposed(1);
+    assert_eq!(switches(&core, &conversation).len(), 1);
+
+    fixture.take("claude-primary", ".after_prompt");
+    core.send(&conversation, "message-two").unwrap();
+    proposed(2);
+
+    assert_eq!(
+        resumed(&fixture, "claude-primary"),
+        [Value::Null, Value::Null]
+    );
+    // A fresh session is told every message, not only those after the
+    // fallback's answer.
+    let prompt = &fixture.prompts("claude-primary")[1];
+    let (_, told) = prompt.split_once("New messages:").expect(prompt);
+    assert_eq!(occurrences(told), [1, 1, 0], "{prompt}");
 }

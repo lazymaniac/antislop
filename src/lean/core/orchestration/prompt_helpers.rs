@@ -1,4 +1,5 @@
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
+use crate::lean::prompt_context::SessionContext;
 use crate::lean::prompts;
 use crate::lean::*;
 
@@ -96,6 +97,37 @@ pub(in crate::lean) fn format_messages(messages: &[Message], inputs: &mut TurnIn
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+impl Core {
+    pub(in crate::lean) fn handled_messages(
+        &self,
+        conversation: &str,
+        after: u64,
+        session: SessionContext,
+        inputs: &mut TurnInputs,
+    ) -> Result<String> {
+        if session.switched {
+            return Ok(String::new());
+        }
+        let answered = self.store.last_orchestration_answered(conversation)?;
+        let handled = self
+            .asked_since(conversation, after, answered)?
+            .iter()
+            .map(format_message)
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        Ok(if handled.is_empty() {
+            handled
+        } else {
+            let block = inputs.block(
+                prompts::HANDLED_MESSAGES_LABEL,
+                &handled,
+                ReadFor::Reference,
+            );
+            format!("\n\n{block}")
+        })
+    }
 }
 
 fn format_message(message: &Message) -> String {

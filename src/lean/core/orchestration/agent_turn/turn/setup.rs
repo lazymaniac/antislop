@@ -259,7 +259,7 @@ fn resume_session(core: &Core, setup: &SetupParts<'_>, provider: &str) -> Result
         &setup.role,
         provider,
         &setup.session_policy,
-        setup.profile.as_ref().ok().map(|chain| &chain.primary),
+        setup.profile.as_ref().ok(),
         &setup.cwd,
         &setup.add_dirs,
     )

@@ -94,7 +94,7 @@ fn sessions_follow_persisted_round_and_compatible_execution_context() {
                     task: task.id.clone(),
                     round,
                 },
-                Some(&profile),
+                Some(&ProfileChain::from(profile.clone())),
                 cwd,
                 &[],
             )
@@ -114,7 +114,7 @@ fn sessions_follow_persisted_round_and_compatible_execution_context() {
                     task: task.id.clone(),
                     round: 1
                 },
-                Some(&changed_profile),
+                Some(&ProfileChain::from(changed_profile.clone())),
                 &cwd,
                 &[]
             )
@@ -146,7 +146,7 @@ fn sessions_follow_persisted_round_and_compatible_execution_context() {
                         task: task.id.clone(),
                         round: 1
                     },
-                    Some(&changed),
+                    Some(&ProfileChain::from(changed.clone())),
                     &cwd,
                     &[]
                 )
@@ -350,7 +350,7 @@ echo '{"type":"turn.completed"}'
                     task: task.id.clone(),
                     round
                 },
-                Some(&profile),
+                Some(&ProfileChain::from(profile.clone())),
                 dir.path(),
                 &[]
             )

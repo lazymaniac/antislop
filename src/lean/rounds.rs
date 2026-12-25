@@ -92,14 +92,21 @@ impl Core {
         role: &str,
         provider: &str,
         policy: &SessionPolicy,
-        profile: Option<&ResolvedProfile>,
+        chain: Option<&ProfileChain>,
         cwd: &Path,
         add_dirs: &[PathBuf],
     ) -> Result<Option<String>> {
         if matches!(policy, SessionPolicy::Independent) {
             return Ok(None);
         }
+        let profile = chain.map(|chain| &chain.primary);
         let SessionPolicy::TaskRound { task, round } = policy else {
+            if let Some(last) = self.store.last_turn(conversation, role)?
+                && last.status == TurnStatus::Interrupted
+                && self.store.is_switch_successor(&last.id)?
+            {
+                return Ok(None);
+            }
             let Some(session) = self.store.last_session(conversation, role, provider)? else {
                 return Ok(None);
             };
@@ -110,6 +117,17 @@ impl Core {
             let Some(profile) = profile else {
                 return Ok(Some(session));
             };
+            let has_fallback = chain.is_some_and(|chain| !chain.fallbacks.is_empty());
+            if has_fallback
+                && self.store.another_profile_ran_since(
+                    conversation,
+                    role,
+                    &session,
+                    &profile.profile,
+                )?
+            {
+                return Ok(None);
+            }
             let expected = execution_signature(profile)?;
             let recorded = self.role_session_signature(conversation, role, &session)?;
             return Ok((recorded.as_deref() == Some(expected.as_str())).then_some(session));
