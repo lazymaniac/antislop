@@ -96,6 +96,7 @@ fn prepare_review(core: &Core, work: &mut RecoveryWork) -> Result<ManualReview> 
         super::ensure_current(core, work)?;
         core.set_status(&work.req.conversation, &mut work.task, status::REVIEWING)?;
     }
+    let changes = core.with_change_size(&work.project, &work.task, &work.spec, changes);
     let (verdict, selected_risks) = run_reviewer(core, work, &snapshot, &changes)?;
     let obligations = tasks::review_obligations(&work.spec, &selected_risks);
     let mut verdict = verdict;

@@ -361,6 +361,14 @@ pub(crate) const TOOL_COMPLETE_REPORT: &str =
 
 pub(crate) const TOOL_COMPLETE_COMMIT_MESSAGE: &str = "For delivery tasks, a specific one-line Conventional Commits subject describing the changes actually made: type: summary or type(scope): summary. Choose an appropriate type such as feat, fix, docs, refactor, or test. Do not reuse generic wording across different tasks. For non-delivery tasks this may be empty.";
 
+pub(crate) const TOOL_COMPLETE_SIZE_EXCEPTIONS: &str = "Only after `complete` listed places over a size limit, and only where splitting would make the code worse: copy the place and give the reason. Your reviewer judges it.";
+
+pub(crate) const SIZE_EXCEPTIONS_LABEL: &str = "Size exceptions";
+
+pub(crate) const SIZE_WITHIN_LIMITS: &str = "Size measured by the runtime: every place this change is answerable for is within the limits.\n";
+
+pub(crate) const SIZE_FAILED: &str = "The runtime could not measure the size of this change";
+
 pub(crate) const TOOL_ASK: &str = "Ask the orchestrator a question about your task without ending your turn. Waits up to 25 seconds and returns the answer if one came; asking the same question again returns its state.";
 
 pub(crate) const TOOL_WAIT_FOR_ANSWER: &str = "End your turn until the question you asked is answered; your work so far is kept and the task resumes with the answer.";
@@ -622,7 +630,7 @@ pub(crate) const UPDATED_WORKER_REPORT_LABEL: &str = "Updated worker report";
 // tasks/prompts/worker.rs
 pub(crate) const READ_ONLY_CODE_REVIEW_WORKER_RULES: &str = "Read-only code-review task: inspect the declared target and surrounding call paths; do not modify, create, delete, or commit project files, and do not repair findings. Review correctness, regressions, architecture, maintainability, tests, security, and performance where relevant. Independently verify each candidate finding against source and read-only checks; merge duplicates and drop unsupported claims. In complete.report state: reviewed scope, overall verdict, prioritized confirmed findings (severity, file:line, trigger, impact, evidence, remediation), unresolved questions, checks actually run with outcomes, and coverage gaps (no confirmed findings is valid). If the target is unavailable or ambiguous, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
-pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Keep every function or method you add or change under 30 lines of code and every source file under 300, tests included and blank or comment-only lines not counted; where existing code is already over, do not make it longer. Resolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
+pub(crate) const WRITER_CHANGE_RULES: &str = "Edit only files required by this task's contract inside this allocated worktree; do not edit outside it and do not commit (the runtime records commits). Keep each function you add or change under 30 lines of code, each source file under 300, nesting at most 3 and parameters at most 5, unless [code_size] in antislop.toml says otherwise. Blank and comment-only lines do not count. `complete` measures this and lists what to fix. Resolve technical issues within the contract autonomously. If a missing input, failed premise, or required change to the goal or dependencies blocks you, ask the orchestrator with ask; if a concrete external prerequisite prevents further work, preserve progress and call report_blocker with the resume condition.\n\n";
 
 pub(crate) const OPTIONS_WORKER_RULES: &str = "Read-only options task in the owner's shared worktree: inspect files and diffs, but do not modify, create, delete, or commit project files, and do not run builds, tests, or other validation commands. If a missing constraint or contradiction prevents a supported selection, ask the orchestrator with ask or call report_blocker with the resume condition.\n\n";
 
@@ -930,6 +938,15 @@ macro_rules! template {
     (WORKER_PROMPT_OPENING) => { "You are a worker on a team.\nTask: {}\nTask id: {}\nKind: {}\nCheckout: {project}\n{continuation}\nGoal: {}\n{criteria}\n{binding}\n{}\n" };
     (WORKER_ACCEPTANCE_CRITERIA) => { "Task acceptance criteria:\n{}\n" };
     (ARTIFACT_DELIVERY_RULES) => { "Deliver only these declared artifact files: {}. Do not modify code, tests, or configuration. Only declared artifact outputs reach the reviewer; other ignored files do not. Failing checks in the inspected project are evidence to report, not an instruction to repair it. If required inputs or decisions are missing, ask the orchestrator with ask or call report_blocker with the resume condition." };
+    // code_size/text.rs
+    (SIZE_REFUSAL) => { "not finished yet: this change leaves {count} place(s) over a size limit:\n{places}\n{unknown}\
+         Your turn is still open. Fix them now, run the affected checks again, then call `complete` again. \
+         Split by responsibility, so that every part has a clear name and purpose; do not squeeze lines together or cut a function into pieces only to pass. \
+         Where a split would make the code worse, add size_exceptions: [{{\"place\": the place copied from this list, \"reason\": why}}]." };
+    (SIZE_UNKNOWN_EXCEPTIONS) => { "These size_exceptions match no place in the list: {names}.\n" };
+    (SIZE_OVER_LIMITS) => { "Size measured by the runtime. Over a limit because of this change:\n{places}\nThe worker's reasons are in the report under Size exceptions.\n" };
+    (SIZE_OTHER_PLACES) => { "Not to be reported: {count} more place(s) are over a limit in tests, or were before this change.\n" };
+    (SIZE_UNMEASURED) => { "Not measured, look at the size of these files yourself:\n{files}\n" };
     (CHANGES_TEXT) => { "The worker's changes are recorded as commits in this repository. \
          Inspect them with `git diff {base} {result}`.\nSummary:\n{stat}" };
     // tasks/templates.rs

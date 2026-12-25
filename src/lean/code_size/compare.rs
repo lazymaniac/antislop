@@ -75,14 +75,14 @@ pub(super) fn places(files: &[Measured], limits: &Limits) -> Vec<Place> {
 
 fn file_place(file: &Measured, after: &Metrics, limits: &Limits) -> Option<Place> {
     let base = file.before.as_ref().map(|before| before.lines);
-    let effect = effect(after.lines, base, limits.file_lines, file.test)?;
+    let effect = effect(after.lines, base, limits.max_file_lines, file.test)?;
     Some(Place {
         path: file.path.clone(),
         line: 1,
         function: None,
         rule: Rule::FileLines,
         value: after.lines,
-        limit: limits.file_lines,
+        limit: limits.max_file_lines,
         base,
         effect,
     })
@@ -97,9 +97,9 @@ fn function_places(
     let test = file.test || function.test;
     let values = |f: &Function| [f.lines, f.nesting, f.parameters];
     let rules = [
-        (Rule::FunctionLines, limits.function_lines, test),
-        (Rule::Nesting, limits.nesting, false),
-        (Rule::Parameters, limits.parameters, false),
+        (Rule::FunctionLines, limits.max_function_lines, test),
+        (Rule::Nesting, limits.max_nesting, false),
+        (Rule::Parameters, limits.max_parameters, false),
     ];
     let place = |(index, (rule, limit, lenient))| {
         let value = values(function)[index];

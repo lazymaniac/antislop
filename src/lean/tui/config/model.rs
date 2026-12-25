@@ -35,6 +35,8 @@ pub struct ConfigEditor {
     /// only routing/profile/provider/policy fields. Its TOML is patched only
     /// by an explicit TOML edit, never by an unrelated field save.
     pub review_risks: BTreeMap<WorkKind, Vec<crate::config::RiskCheck>>,
+    /// Edited as TOML like `review_risks`.
+    pub code_size: crate::lean::code_size::Limits,
     /// The exact TOML submitted for the in-flight save, stored when the save
     /// is issued so the reply can be verified against it without
     /// re-emitting (or mutating diagnostics on) the draft.
@@ -280,6 +282,7 @@ impl ConfigEditor {
     pub fn new(source: &str, path: String) -> crate::Result<Self> {
         let config = Config::from_toml(source)?;
         let review_risks = config.review_risks.clone();
+        let code_size = config.code_size.clone();
         let mut value = serde_json::to_value(config)?;
         for section in ["providers", "profiles"] {
             for entry in value[section].as_object_mut().unwrap().values_mut() {
@@ -304,6 +307,7 @@ impl ConfigEditor {
             pending_source: None,
             diagnostic_history: std::collections::VecDeque::new(),
             review_risks,
+            code_size,
             baseline: BTreeMap::new(),
             issues: vec![],
             section_errors: BTreeMap::new(),
@@ -356,7 +360,7 @@ impl ConfigEditor {
     pub(super) fn flatten(&mut self, path: Vec<String>, value: &Value) -> Result<(), String> {
         // The catalog is edited as TOML, not as generic scalar fields. Keep
         // its typed value for validation and leave its source untouched.
-        if path == ["review_risks"] {
+        if path == ["review_risks"] || path == ["code_size"] {
             return Ok(());
         }
         if let Some(table) = value.as_object() {
@@ -502,6 +506,7 @@ impl ConfigEditor {
     pub fn applied(&mut self, source: &str) {
         if let Ok(config) = Config::from_toml(source) {
             self.review_risks = config.review_risks;
+            self.code_size = config.code_size;
         }
         self.base_source = source.into();
         self.baseline = self.inputs();
@@ -588,6 +593,9 @@ impl ConfigEditor {
                     error.to_string(),
                 )),
             }
+        }
+        if !self.code_size.is_default() {
+            root["code_size"] = serde_json::json!(self.code_size);
         }
         self.issues = issues;
         Some(root)

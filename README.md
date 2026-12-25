@@ -198,6 +198,30 @@ refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, F1 help) and
 pointer use is optional. Terminals below 12×5 show a minimum-size guard
 instead of the panel.
 
+### Size of written code (`[code_size]`)
+
+When a worker finishes a code task, antislop measures the change: lines of code
+per function (at most 29) and per file (299), nesting (3), parameters (5) and
+spaces at the end of lines. The worker gets the list of places to fix and
+continues in the same turn. A place may stay over a limit with a reason, which
+the reviewer judges.
+
+It works for any programming language, because it reads comments, text, brackets
+and indentation. Files it cannot read are named to the reviewer and never stop a
+task. Large functions and files in tests, and code that was over a limit before
+the change, do not stop a task either. Generated, vendored, data and
+documentation files are skipped.
+
+```toml
+[code_size]
+max_function_lines = 40
+exclude = ["vendor/**"]
+# enabled = false
+```
+
+Edit this section as TOML; the configuration editor keeps it unchanged. Versions
+of antislop without this feature reject a file that contains it.
+
 ### Reviewer risk catalog (`[review_risks]`)
 
 Every reviewer also checks a catalog of failure modes for the work kind it

@@ -5,9 +5,11 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
-- Task reviews check size (H005): functions and methods stay under 30 lines of
-  code and source files under 300. Code already over a limit is reported only
-  when the change makes it longer.
+- The size of written code is measured when a worker finishes, in any
+  programming language: functions under 30 lines of code, files under 300,
+  nesting up to 3, parameters up to 5, no spaces at the end of lines. The worker
+  fixes the listed places in the same turn or gives a reason, which the reviewer
+  judges (H005). Limits are set in `[code_size]` of `antislop.toml`.
 - The model picker's built-in lists match the current CLIs, including Claude
   Opus 5.6 and Sonnet 5.6.
 - Reviewer risk checks can be replaced or disabled per work kind in

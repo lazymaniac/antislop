@@ -1857,6 +1857,40 @@ fn repair_rounds_reuse_one_task_branch_and_keep_earlier_changes_visible() {
 }
 
 #[test]
+fn a_long_function_goes_back_to_the_writer_in_the_same_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = project(dir.path());
+    let (codex, agy) = fake_clis(dir.path());
+    let refused = dir.path().join("refused");
+    let writes = "    session = \"worker\"\n";
+    let script = std::fs::read_to_string(&agy).unwrap();
+    assert!(script.contains(writes));
+    let long_until_told = format!(
+        "{writes}    told = \"over a size limit\" in prompt\n    if told:\n        open({refused:?}, \"w\").write(prompt)\n    with open(\"steps.py\", \"w\") as f:\n        f.write(\"def steps():\\n\" + \"    step()\\n\" * (5 if told else 40))\n"
+    );
+    std::fs::write(&agy, script.replace(writes, &long_until_told)).unwrap();
+    let core = Core::open(&project.join(".antislop"), config(&codex, &agy)).unwrap();
+    let conversation =
+        run_plan_with_team(&core, &project, antislop::lean::tasks::Team::NoQualityGates);
+    let task = original_tasks(&core, &conversation)[0].clone();
+
+    assert_eq!((task.status.as_str(), task.round), ("approved", 1));
+    let refusal = std::fs::read_to_string(refused).unwrap();
+    assert!(
+        refusal.contains("`steps.py:steps:function_lines` (line 1): 41 lines of code, at most 29"),
+        "{refusal}"
+    );
+    let reviewed = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
+    let reviewed = reviewed.lines().any(|call| {
+        let call: Value = serde_json::from_str(call).unwrap();
+        let prompt = call["args"].to_string();
+        prompt.contains("independent Task Reviewer")
+            && prompt.contains("Size measured by the runtime")
+    });
+    assert!(reviewed, "the reviewer reads the measurement");
+}
+
+#[test]
 fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
     let dir = tempfile::tempdir().unwrap();
     let project = project(dir.path());

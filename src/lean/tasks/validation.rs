@@ -30,7 +30,7 @@ const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 5] = [
     ),
     (
         "H005",
-        "Size: every added or changed function or method has fewer than 30 lines of code and every added or changed source file has fewer than 300, tests included; count lines that are neither blank nor comment-only, measure them instead of estimating, and compare with the base; one that already reached its limit in the base is an issue only if this change makes it longer; exclude generated, vendored, data, configuration and documentation files; name each violation with its path and count",
+        "Size: the runtime measured this change and its result is given with the changes; do not count again. For each place it lists as over a limit, judge the worker's reason: it is an issue when there is no reason or when a split would make the code clearer. Also flag a function cut into pieces that have no purpose of their own, or lines squeezed together to pass. Without a measurement, mark this ok",
     ),
 ];
 

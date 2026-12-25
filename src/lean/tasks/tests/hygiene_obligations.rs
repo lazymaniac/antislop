@@ -630,12 +630,8 @@ fn h004_comment_dependent_new_code_is_an_issue_but_clear_code_approves() {
 fn a_size_violation_blocks_and_the_writer_knows_the_limits() {
     let task = code_task("t1");
     let role = "reviewer:t1";
-    let (_, text) = hygiene_obligations().pop().unwrap();
-    for part in ["fewer than 30 lines", "fewer than 300", "makes it longer"] {
-        assert!(text.contains(part), "{part}: {text}");
-    }
     let writer = worker_prompt("/p", &task);
-    assert!(writer.contains("under 30 lines of code and every source file under 300"));
+    assert!(writer.contains("under 30 lines of code, each source file under 300"));
     let note = format!("{SOURCE_PATH}:6 parse has 34 lines of code, 21 in the base");
     let verdict = issue_verdict(&task, role, "H005", note);
     assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H005", "src/lib.rs:6");

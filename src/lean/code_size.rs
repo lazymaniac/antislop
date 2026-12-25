@@ -16,17 +16,24 @@ mod parameters;
 mod syntax;
 #[cfg(test)]
 mod tests;
+mod text;
+
+pub(in crate::lean) use text::{Exception, note, refusal, with_exceptions};
 
 use crate::Result;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// The largest values that need no attention.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `[code_size]` of the configuration: the largest values that need no
+/// attention.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Limits {
-    pub function_lines: usize,
-    pub file_lines: usize,
-    pub nesting: usize,
-    pub parameters: usize,
+    pub enabled: bool,
+    pub max_function_lines: usize,
+    pub max_file_lines: usize,
+    pub max_nesting: usize,
+    pub max_parameters: usize,
     /// Globs from the repository root that are not measured.
     pub exclude: Vec<String>,
 }
@@ -34,12 +41,30 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            function_lines: 29,
-            file_lines: 299,
-            nesting: 3,
-            parameters: 5,
+            enabled: true,
+            max_function_lines: 29,
+            max_file_lines: 299,
+            max_nesting: 3,
+            max_parameters: 5,
             exclude: Vec::new(),
         }
+    }
+}
+
+impl Limits {
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub(crate) fn problem(&self) -> Option<(&'static str, &'static str)> {
+        if self.max_function_lines == 0 {
+            return Some(("max_function_lines", "must be at least 1"));
+        }
+        if self.max_file_lines == 0 {
+            return Some(("max_file_lines", "must be at least 1"));
+        }
+        let blank = self.exclude.iter().any(|glob| glob.trim().is_empty());
+        blank.then_some(("exclude", "must not contain a blank pattern"))
     }
 }
 
