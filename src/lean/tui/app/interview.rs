@@ -1,6 +1,22 @@
 use super::super::*;
 
+const HISTORY_WAIT: &str = "Wait for session history to catch up before answering a question.";
+
 impl App {
+    pub(in crate::lean::tui) fn question_history_wait(&self) -> Option<&'static str> {
+        self.live_question()
+            .filter(|form| {
+                form.history_wait == Some(self.generation) && self.opening_replay_pending()
+            })
+            .map(|_| HISTORY_WAIT)
+    }
+
+    pub(in crate::lean::tui) fn clear_history_wait_notice(&mut self) {
+        if !self.opening_replay_pending() {
+            self.notice.take_if(|notice| notice == HISTORY_WAIT);
+        }
+    }
+
     pub(in crate::lean::tui) fn sync_interview(&mut self) {
         if let Some((event, question)) = &self.view.interview_question {
             let autofocus = self.should_autofocus_question(*event);
@@ -68,8 +84,11 @@ impl App {
 
     pub(in crate::lean::tui) fn send_interview_answer(&mut self, text: String) {
         if self.opening_replay_pending() {
-            self.notice =
-                Some("Wait for session history to catch up before answering a question.".into());
+            self.notice = Some(HISTORY_WAIT.into());
+            let conversation = self.active_conversation_key();
+            if let Some(form) = self.interview_forms.get_mut(&conversation) {
+                form.wait_for_history(self.generation);
+            }
             return;
         }
         let Some(live_event) = self.live_question().map(|form| form.event) else {

@@ -18,6 +18,7 @@ impl App {
             self.observer = observer;
             self.apply_active_event_batch(&events, idle);
             self.record_replay_catch_up();
+            self.clear_history_wait_notice();
             self.sync_stop_reasons();
             self.mark_attention_replay_observed(&conversation, generation);
             self.try_complete_attention_landing();

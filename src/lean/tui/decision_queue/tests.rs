@@ -1,7 +1,9 @@
 use super::*;
 use crate::lean::daemon::{Client, SessionActionKind, SessionActionResult, socket};
 use crate::lean::tui::render::direction::Action;
+use crate::lean::tui::workspace::ProjectConn;
 use crate::lean::tui::{App, InputBuffer, Theme, Update, UpdateReceiver, tests::terminal_text};
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 use std::{
@@ -4385,4 +4387,741 @@ fn a_reopened_conversation_blocks_question_answers_until_its_replay_catches_up()
         Update::InterviewResult { question: 5, .. }
     ));
     assert_no_dispatch(&updates);
+}
+
+/// What the one attention entry of a test lands on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    Approval,
+    Question,
+    Completion,
+    Stop,
+}
+
+const DOCK_TARGETS: [Target; 3] = [Target::Approval, Target::Question, Target::Completion];
+const TARGETS: [Target; 4] = [
+    Target::Approval,
+    Target::Question,
+    Target::Completion,
+    Target::Stop,
+];
+
+impl Target {
+    fn item(self, project: &Path) -> Value {
+        let (kind, identity, role) = match self {
+            Self::Approval => ("approval", "approval:a".to_owned(), "worker:t1"),
+            Self::Question => ("interview_question", "question:scope:5".to_owned(), ""),
+            Self::Completion => ("session_completion", "completion:5".to_owned(), ""),
+            Self::Stop => ("session_stop", "session:stop".to_owned(), "orchestrator"),
+        };
+        json!({
+            "conversation": "session-a",
+            "project": project.to_string_lossy(),
+            "label": "session-a",
+            "kind": kind,
+            "identity": identity,
+            "arrival_seq": 5,
+            "created_ms": 5,
+            "title": "The entry under test",
+            "status": "stopped",
+            "role": (!role.is_empty()).then_some(role),
+            "reason": "the agent stopped",
+        })
+    }
+
+    fn event(self) -> Value {
+        match self {
+            Self::Approval => approval_requested(5, "a", "user", "rm -rf build"),
+            Self::Question => question_requested(5),
+            Self::Completion => session_completed(5),
+            Self::Stop => event(5, "notice", json!({"text": "stopped"})),
+        }
+    }
+}
+
+/// A conversation with `items` in its attention queue, and `target`'s history
+/// delivered, or only its first page while `loading`.
+fn attention_app_with(
+    target: Target,
+    items: &[Value],
+    project: &Path,
+    loading: bool,
+) -> (App, UpdateReceiver) {
+    let (mut app, updates) = replay_app();
+    let scope = app.attention.register(app.client.state_dir(), project);
+    app.projects = vec![ProjectConn::new(project.to_path_buf(), app.client.clone())];
+    app.active_project = 0;
+    let (generation, serial) = scope.poll_turn(project).unwrap();
+    app.apply_update(Update::Attention {
+        daemon: scope.daemon.clone(),
+        generation,
+        serial,
+        reply: Ok(json!({"items": items, "watermark": 10, "complete": true})),
+    });
+    if loading {
+        app.history_bounds
+            .entry(app.active_conversation_key())
+            .or_default()
+            .store(5, Ordering::SeqCst);
+        apply_page(
+            &mut app,
+            vec![event(1, "notice", json!({"text": "first page"}))],
+        );
+        assert!(app.history_replay_pending());
+    } else {
+        apply_page(&mut app, vec![target.event()]);
+    }
+    (app, updates)
+}
+
+fn attention_app(target: Target, loading: bool) -> (App, UpdateReceiver) {
+    let project = Path::new("/project/a");
+    attention_app_with(target, &[target.item(project)], project, loading)
+}
+
+fn jump_by_enter(app: &mut App) {
+    assert!(app.key(key(KeyCode::F(9))));
+    assert!(app.key(key(KeyCode::Enter)));
+    assert!(app.attention_list.is_none(), "{:?}", app.notice);
+}
+
+fn assert_landed(app: &mut App, target: Target) {
+    assert!(!app.has_pending_attention_landing(), "{target:?}");
+    if target == Target::Stop {
+        assert!(app.unblock.is_some());
+    } else {
+        assert_eq!(app.prompt_focus, PromptFocus::Focused, "{target:?}");
+        assert!(app.selected_decision().is_some(), "{target:?}");
+    }
+}
+
+fn repeat(code: KeyCode) -> KeyEvent {
+    let mut event = key(code);
+    event.kind = KeyEventKind::Repeat;
+    event
+}
+
+fn release(code: KeyCode) -> KeyEvent {
+    let mut event = key(code);
+    event.kind = KeyEventKind::Release;
+    event
+}
+
+fn many_enters(app: &mut App) {
+    for _ in 0..3 {
+        assert!(app.key(key(KeyCode::Enter)));
+        assert!(app.key(repeat(KeyCode::Enter)));
+        assert!(app.key(release(KeyCode::Enter)));
+    }
+}
+
+/// An answer or a recovery request leaving the frontend. A recovery reports
+/// back as a notice.
+fn answer_reply(updates: &UpdateReceiver, timeout: Duration) -> Option<Update> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let update = updates
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()?;
+        if matches!(
+            update,
+            Update::ApprovalResult { .. }
+                | Update::SessionAction { .. }
+                | Update::InterviewResult { .. }
+                | Update::Notice(_)
+        ) {
+            return Some(update);
+        }
+    }
+}
+
+fn assert_nothing_sent(updates: &UpdateReceiver) {
+    let reply = answer_reply(updates, Duration::from_millis(150));
+    let kind = reply.map(|reply| match reply {
+        Update::Notice(text) => format!("notice: {text}"),
+        Update::ApprovalResult { .. } => "approval".into(),
+        Update::SessionAction { .. } => "session action".into(),
+        _ => "interview answer".into(),
+    });
+    assert_eq!(kind, None, "something was sent");
+}
+
+fn assert_sent_once(updates: &UpdateReceiver, target: Target) {
+    let reply = answer_reply(updates, Duration::from_secs(3));
+    assert!(
+        matches!(
+            (&reply, target),
+            (Some(Update::ApprovalResult { .. }), Target::Approval)
+                | (Some(Update::InterviewResult { .. }), Target::Question)
+                | (Some(Update::SessionAction { .. }), Target::Completion)
+                | (Some(Update::Notice(_)), Target::Stop)
+        ),
+        "{target:?} was not sent"
+    );
+    assert_nothing_sent(updates);
+}
+
+#[test]
+fn repeated_enter_after_a_jump_sends_nothing() {
+    for target in TARGETS {
+        for loading in [false, true] {
+            let (mut app, updates) = attention_app(target, loading);
+            jump_by_enter(&mut app);
+            assert_eq!(app.has_pending_attention_landing(), loading);
+            many_enters(&mut app);
+            if loading {
+                apply_page(&mut app, vec![target.event()]);
+            }
+            assert_landed(&mut app, target);
+            many_enters(&mut app);
+            assert_nothing_sent(&updates);
+            assert!(app.enter_held());
+        }
+    }
+}
+
+#[test]
+fn a_selection_key_or_a_typed_answer_lets_one_enter_answer() {
+    for target in DOCK_TARGETS {
+        for selection in [KeyCode::Char('1'), KeyCode::Down, KeyCode::Char('2')] {
+            let (mut app, updates) = attention_app(target, false);
+            jump_by_enter(&mut app);
+            many_enters(&mut app);
+            assert!(app.key(key(selection)));
+            assert_nothing_sent(&updates);
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_sent_once(&updates, target);
+        }
+    }
+    let (mut app, updates) = attention_app(Target::Question, false);
+    jump_by_enter(&mut app);
+    for character in "7 days".chars() {
+        assert!(app.key(key(KeyCode::Char(character))));
+    }
+    assert_nothing_sent(&updates);
+    assert!(app.key(key(KeyCode::Enter)));
+    assert_sent_once(&updates, Target::Question);
+
+    // A paste is a different input too.
+    let (mut app, updates) = attention_app(Target::Question, false);
+    jump_by_enter(&mut app);
+    app.paste("pasted answer");
+    assert!(app.key(key(KeyCode::Enter)));
+    assert_sent_once(&updates, Target::Question);
+}
+
+#[test]
+fn a_problem_row_arms_no_jump_guard() {
+    let (mut app, updates) = attention_app(Target::Approval, false);
+    let project = Path::new("/project/beta");
+    let scope = app
+        .attention
+        .register(Path::new("/nonexistent/daemon-b"), project);
+    let (generation, serial) = scope.poll_turn(project).unwrap();
+    app.apply_update(Update::Attention {
+        daemon: scope.daemon.clone(),
+        generation,
+        serial,
+        reply: Err("E_BUSY".into()),
+    });
+    assert!(app.key(key(KeyCode::F(9))));
+    assert!(app.key(key(KeyCode::Up)));
+    assert!(app.key(key(KeyCode::Enter)));
+    assert!(app.attention_list.is_some() && app.jump_guard.is_none());
+
+    let rows = draw_at(&mut app, (120, 40), &Theme::new(true, false));
+    let row = rows.iter().position(|row| row.contains("E_BUSY")).unwrap();
+    click(&mut app, (60, row as u16));
+    assert!(app.attention_list.is_some() && app.jump_guard.is_none());
+    assert_nothing_sent(&updates);
+}
+
+#[test]
+fn a_jump_guard_leaves_the_recovery_panel_its_arrows_and_digits() {
+    let (mut app, updates) = attention_app(Target::Stop, false);
+    jump_by_enter(&mut app);
+    many_enters(&mut app);
+    assert!(app.key(key(KeyCode::Down)));
+    assert_nothing_sent(&updates);
+    assert!(app.key(key(KeyCode::Enter)));
+    assert_sent_once(&updates, Target::Stop);
+
+    let (mut app, updates) = attention_app(Target::Stop, false);
+    jump_by_enter(&mut app);
+    many_enters(&mut app);
+    assert!(app.key(key(KeyCode::Char('1'))));
+    assert_sent_once(&updates, Target::Stop);
+}
+
+#[test]
+fn an_armed_retry_waits_for_a_selection_after_a_jump() {
+    let (mut app, updates) = attention_app(Target::Completion, false);
+    app.prompt_focus = PromptFocus::Focused;
+    assert!(app.key(key(KeyCode::Enter)));
+    let Some(Update::SessionAction {
+        conversation,
+        completion,
+        operation_id,
+        action,
+        ..
+    }) = answer_reply(&updates, Duration::from_secs(3))
+    else {
+        panic!("expected a first attempt");
+    };
+    app.apply_update(Update::SessionAction {
+        conversation,
+        completion,
+        operation_id,
+        action,
+        result: SessionActionResult::Failed {
+            details: "refused".into(),
+        },
+        delivery_uncertain: false,
+    });
+    assert!(app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT)));
+    jump_by_enter(&mut app);
+    many_enters(&mut app);
+    assert_nothing_sent(&updates);
+    let screen = frame_text(&mut app);
+    assert!(screen.contains("1→Enter to retry"), "{screen}");
+    assert!(!screen.contains("enter confirm"), "{screen}");
+    assert!(app.key(key(KeyCode::Char('1'))));
+    assert_nothing_sent(&updates);
+    assert!(frame_text(&mut app).contains("Enter to retry"));
+    assert!(app.key(key(KeyCode::Enter)));
+    assert_sent_once(&updates, Target::Completion);
+}
+
+fn draw_at(app: &mut App, (width, height): (u16, u16), theme: &Theme) -> Vec<String> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| app.draw_with_theme(frame, theme))
+        .unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content
+        .chunks(usize::from(width))
+        .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+        .collect()
+}
+
+fn pointer(app: &mut App, kind: MouseEventKind, (column, row): (u16, u16)) {
+    app.mouse(MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+}
+
+fn click(app: &mut App, cell: (u16, u16)) {
+    pointer(app, MouseEventKind::Down(MouseButton::Left), cell);
+    pointer(app, MouseEventKind::Up(MouseButton::Left), cell);
+}
+
+fn option_cell(app: &App, wanted: Action) -> (u16, u16) {
+    app.direction_choices
+        .iter()
+        .find_map(|(rect, action)| (*action == wanted).then_some((rect.x, rect.y)))
+        .unwrap_or_else(|| panic!("{wanted:?} is not drawn: {:?}", app.direction_choices))
+}
+
+/// Whether a click on `cell` would take a recovery choice or a dock option.
+fn takes_a_choice(app: &App, target: Target, cell: (u16, u16)) -> bool {
+    if target == Target::Stop {
+        app.unblock
+            .as_ref()
+            .is_some_and(|modal| modal.rects.iter().any(|rect| rect.contains(cell.into())))
+    } else {
+        app.direction_choices
+            .iter()
+            .find(|(rect, _)| rect.contains(cell.into()))
+            .is_some_and(|(_, action)| matches!(action, Action::Answer(_) | Action::Highlight(_)))
+    }
+}
+
+/// Clicks the list row of the entry under test, and returns that cell.
+fn click_entry(app: &mut App, size: (u16, u16)) -> (u16, u16) {
+    assert!(app.key(key(KeyCode::F(9))));
+    let rows = draw_at(app, size, &Theme::new(true, false));
+    let row = rows
+        .iter()
+        .position(|row| row.contains("The entry under test"))
+        .unwrap_or_else(|| panic!("the entry is not listed: {rows:?}"));
+    let cell = (size.0 / 2, row as u16);
+    click(app, cell);
+    assert!(app.attention_list.is_none(), "{:?}", app.notice);
+    cell
+}
+
+fn jump_by_click(target: Target) -> (App, UpdateReceiver) {
+    let (mut app, updates) = attention_app(target, false);
+    click_entry(&mut app, (120, 40));
+    (app, updates)
+}
+
+/// Shrinks or grows the terminal until a choice of `target`'s surface is under
+/// `cell`, so that another click there is the double click to guard against.
+fn draw_a_choice_under(app: &mut App, target: Target, cell: (u16, u16)) -> (u16, u16) {
+    let theme = Theme::new(true, false);
+    (5..=40)
+        .map(|height| (120, height))
+        .find(|size| {
+            draw_at(app, *size, &theme);
+            takes_a_choice(app, target, cell)
+        })
+        .unwrap_or_else(|| panic!("no height puts a {target:?} choice under {cell:?}"))
+}
+
+#[test]
+fn a_repeated_click_after_a_jump_neither_sends_nor_highlights() {
+    for target in TARGETS {
+        for loading in [false, true] {
+            let (mut app, updates) = attention_app(target, loading);
+            let cell = click_entry(&mut app, (120, 40));
+            click(&mut app, cell);
+            if loading {
+                apply_page(&mut app, vec![target.event()]);
+            }
+            assert_landed(&mut app, target);
+            draw_a_choice_under(&mut app, target, cell);
+            // None of these is a different input.
+            pointer(&mut app, MouseEventKind::Moved, (1, 1));
+            pointer(&mut app, MouseEventKind::ScrollDown, (1, 1));
+            pointer(&mut app, MouseEventKind::ScrollUp, (1, 1));
+            assert!(app.key(release(KeyCode::Left)));
+            app.raised_options.clear();
+            for button in [MouseButton::Right, MouseButton::Middle] {
+                pointer(&mut app, MouseEventKind::Down(button), cell);
+                pointer(&mut app, MouseEventKind::Up(button), cell);
+            }
+            for _ in 0..3 {
+                click(&mut app, cell);
+            }
+            assert!(app.raised_options.is_empty(), "{target:?}");
+            assert_eq!(
+                app.prompt_focus == PromptFocus::Focused,
+                target != Target::Stop
+            );
+            assert!(app.unblock.as_ref().is_none_or(|modal| modal.selected == 0));
+            assert_nothing_sent(&updates);
+        }
+    }
+}
+
+#[test]
+fn scrolling_and_releases_keep_enter_held() {
+    for target in TARGETS {
+        let (mut app, updates) = attention_app(target, false);
+        jump_by_enter(&mut app);
+        frame_text(&mut app);
+        pointer(&mut app, MouseEventKind::Moved, (1, 1));
+        pointer(&mut app, MouseEventKind::ScrollDown, (1, 1));
+        pointer(&mut app, MouseEventKind::ScrollUp, (1, 1));
+        assert!(app.key(release(KeyCode::Left)));
+        assert!(app.enter_held(), "{target:?}");
+        many_enters(&mut app);
+        assert_nothing_sent(&updates);
+    }
+}
+
+#[test]
+fn the_first_click_elsewhere_only_highlights() {
+    const SIZE: (u16, u16) = (120, 40);
+    let theme = Theme::new(true, false);
+    for target in DOCK_TARGETS {
+        let (mut app, updates) = jump_by_click(target);
+        draw_at(&mut app, SIZE, &theme);
+        let elsewhere = option_cell(&app, Action::Highlight(1));
+        click(&mut app, elsewhere);
+        let id = app.selected_decision().unwrap().id;
+        assert_eq!(raised(&app, &id), 1, "{target:?}");
+        assert_nothing_sent(&updates);
+        draw_at(&mut app, SIZE, &theme);
+        let raised_option = option_cell(&app, Action::Answer(1));
+        click(&mut app, raised_option);
+        assert_sent_once(&updates, target);
+
+        // The highlighted option itself.
+        let (mut app, updates) = jump_by_click(target);
+        draw_at(&mut app, SIZE, &theme);
+        let highlighted = option_cell(&app, Action::Answer(0));
+        click(&mut app, highlighted);
+        assert_nothing_sent(&updates);
+        click(&mut app, highlighted);
+        assert_sent_once(&updates, target);
+    }
+
+    // The Send button and the key row's confirm hint.
+    for button in ["Send ↵", "enter answer", "enter confirm"] {
+        let target = if button == "enter confirm" {
+            Target::Approval
+        } else {
+            Target::Question
+        };
+        let (mut app, updates) = jump_by_click(target);
+        let rows = draw_at(&mut app, SIZE, &theme);
+        let cell = rows
+            .iter()
+            .enumerate()
+            .find_map(|(y, row)| {
+                row.find(button)
+                    .map(|at| (row[..at].chars().count() as u16, y as u16))
+            })
+            .unwrap_or_else(|| panic!("{button} is not drawn: {rows:?}"));
+        click(&mut app, cell);
+        assert_nothing_sent(&updates);
+        click(&mut app, cell);
+        assert_sent_once(&updates, target);
+    }
+
+    let (mut app, updates) = jump_by_click(Target::Stop);
+    draw_at(&mut app, SIZE, &theme);
+    let choice = app.unblock.as_ref().unwrap().rects[0];
+    // Another cell of the same choice row.
+    let elsewhere = (choice.x, choice.y);
+    click(&mut app, elsewhere);
+    assert!(app.unblock.is_some());
+    assert_nothing_sent(&updates);
+    click(&mut app, elsewhere);
+    assert_sent_once(&updates, Target::Stop);
+
+    // A key press after a click ends the guard, so Enter answers at once.
+    let (mut app, updates) = jump_by_click(Target::Approval);
+    assert!(app.key(key(KeyCode::Enter)));
+    assert_sent_once(&updates, Target::Approval);
+}
+
+#[test]
+fn held_enter_is_never_promised_alone() {
+    let promises = [
+        "enter confirm",
+        "enter answer",
+        "Enter or 1-9",
+        "Send ↵",
+        "Enter send · PgUp",
+    ];
+    for theme in [Theme::new(true, false), Theme::new(false, true)] {
+        let ascii = theme.ascii;
+        let dock_hint = if ascii {
+            "^/v or 1-9, then Enter"
+        } else {
+            "↑/↓ or 1-9, then Enter"
+        };
+        let narrow_hint = if ascii {
+            "^v > Enter"
+        } else {
+            "↑↓ → Enter"
+        };
+        for size in [(120, 40), (12, 5)] {
+            for target in TARGETS {
+                let (mut app, _updates) = attention_app(target, false);
+                jump_by_enter(&mut app);
+                let screen = draw_at(&mut app, size, &theme).join("\n");
+                for promise in promises {
+                    assert!(
+                        !screen.contains(&theme.chrome(promise)),
+                        "{target:?} {size:?} promises {promise}:\n{screen}"
+                    );
+                }
+                let narrow = size.0 == 12;
+                if target == Target::Stop {
+                    // The smallest panel has no row for a hint.
+                    if !narrow {
+                        // The panel takes its character set from the environment.
+                        let hint = Theme::from_env().chrome("↑/↓ then Enter, or 1-9");
+                        assert!(screen.contains(&hint), "{screen}");
+                    }
+                } else if !(narrow && target == Target::Question) {
+                    // A minimum question dock keeps no key row.
+                    let hint = if narrow { narrow_hint } else { dock_hint };
+                    assert!(screen.contains(hint), "{target:?} {size:?}:\n{screen}");
+                }
+                // Any other key brings the usual hints back.
+                assert!(app.key(key(KeyCode::Left)));
+                let screen = draw_at(&mut app, size, &theme).join("\n");
+                assert!(!screen.contains("then Enter"), "{screen}");
+                assert!(!screen.contains(narrow_hint), "{screen}");
+                if !narrow {
+                    let usual = match target {
+                        Target::Question => "enter answer",
+                        Target::Stop => "Enter or 1-9 do it",
+                        _ => "enter confirm",
+                    };
+                    assert!(screen.contains(usual), "{target:?}:\n{screen}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_jump_still_loading_offers_no_plain_enter() {
+    for target in TARGETS {
+        for draft in ["", "draft"] {
+            let (mut app, _updates) = attention_app(target, true);
+            app.input = InputBuffer::with_text(draft);
+            jump_by_enter(&mut app);
+            assert!(app.has_pending_attention_landing(), "{target:?}");
+            let screen = frame_text(&mut app);
+            for hint in ["enter send", "enter inspect"] {
+                assert!(!screen.contains(hint), "{target:?} {draft:?}:\n{screen}");
+            }
+        }
+    }
+}
+
+/// The footer row of the recovery panel is its only one that offers the digits.
+fn assert_recovery_hint_keeps_digits(app: &mut App, theme: &Theme) {
+    let forms =
+        ["↑/↓ then Enter, or 1-9", "↑↓→Enter, 1-9", "↑↓→Ent,1-9"].map(|form| theme.chrome(form));
+    for width in 12..=140 {
+        for height in [7, 8, 12, 20, 40] {
+            let screen = draw_at(app, (width, height), theme).join("\n");
+            assert!(
+                forms.iter().any(|form| screen.contains(form)),
+                "{width}x{height}:\n{screen}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_held_recovery_hint_keeps_the_digits_at_every_width() {
+    let (mut app, _updates) = attention_app(Target::Stop, false);
+    jump_by_enter(&mut app);
+    assert_recovery_hint_keeps_digits(&mut app, &Theme::from_env());
+}
+
+#[test]
+fn a_normal_arrival_and_a_directly_opened_panel_take_the_first_enter() {
+    for target in DOCK_TARGETS {
+        let (mut app, updates) = attention_app(target, false);
+        app.prompt_focus = PromptFocus::Focused;
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_sent_once(&updates, target);
+    }
+    let (mut app, updates) = attention_app(Target::Stop, false);
+    app.open_unblock(Some("orchestrator".into()));
+    assert!(app.key(key(KeyCode::Enter)));
+    assert_sent_once(&updates, Target::Stop);
+
+    // A jump made without an input guards nothing.
+    let (mut app, updates) = attention_app(Target::Approval, false);
+    let entry = app.attention.records()[0].key.clone();
+    app.jump_to_attention(&entry).unwrap();
+    assert!(app.key(key(KeyCode::Enter)));
+    assert_sent_once(&updates, Target::Approval);
+}
+
+/// A focused question in a reopened conversation whose replay has not caught up.
+fn reopened_question_app() -> (App, UpdateReceiver) {
+    let (mut app, updates) = replay_app();
+    apply_page(&mut app, vec![question_requested(5)]);
+    switched(&mut app, "session-b");
+    switched(&mut app, "session-a");
+    apply_page(&mut app, vec![]);
+    apply_history_page(&mut app, vec![question_requested(5)], true);
+    app.history_bounds[&app.active_conversation_key()].store(7, Ordering::SeqCst);
+    app.prompt_focus = PromptFocus::Focused;
+    assert!(app.interview_visible());
+    (app, updates)
+}
+
+#[test]
+fn the_dock_says_why_a_question_answer_was_held_until_replay_catches_up() {
+    for theme in [Theme::new(true, false), Theme::new(false, true)] {
+        for (size, wait) in [
+            ((120, 40), "Wait for session history to catch up"),
+            ((12, 5), "Wait "),
+        ] {
+            let (mut app, updates) = reopened_question_app();
+            app.paste("ship it");
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_nothing_sent(&updates);
+            let screen = draw_at(&mut app, size, &theme).join("\n");
+            assert!(screen.contains(wait), "{size:?}:\n{screen}");
+            // The shell clears the notice at the next key; the dock keeps it.
+            app.notice = None;
+            assert!(app.key(key(KeyCode::Left)));
+            let screen = draw_at(&mut app, size, &theme).join("\n");
+            assert!(screen.contains(wait), "{size:?}:\n{screen}");
+            let form = app.live_question().unwrap();
+            assert_eq!(form.input.text, "ship it");
+            assert_eq!(form.selected, form.question.options.len());
+
+            assert!(app.key(key(KeyCode::Enter)));
+            apply_page(
+                &mut app,
+                vec![event(6, "message", json!({"author": "user", "text": "go"}))],
+            );
+            apply_page(
+                &mut app,
+                vec![event(7, "notice", json!({"text": "caught up"}))],
+            );
+            assert!(app.notice.is_none(), "{:?}", app.notice);
+            let screen = draw_at(&mut app, size, &theme).join("\n");
+            assert!(!screen.contains("Wait "), "{size:?}:\n{screen}");
+            assert!(app.key(key(KeyCode::Enter)));
+            assert_sent_once(&updates, Target::Question);
+        }
+    }
+}
+
+#[test]
+fn a_history_wait_does_not_replace_a_delivery_error() {
+    let (mut app, updates) = reopened_question_app();
+    assert!(app.key(key(KeyCode::Down)));
+    let conversation = app.active_conversation_key();
+    app.interview_forms.get_mut(&conversation).unwrap().error = Some("daemon refused it".into());
+    assert!(app.key(key(KeyCode::Enter)));
+    assert_nothing_sent(&updates);
+    assert_eq!(app.live_question().unwrap().selected, 1);
+    let screen = draw_at(&mut app, (120, 40), &Theme::new(true, false)).join("\n");
+    assert!(screen.contains("daemon refused it"), "{screen}");
+    assert!(!screen.contains("Wait for session history"), "{screen}");
+}
+
+#[test]
+fn a_history_wait_outlives_an_earlier_empty_answer_complaint() {
+    let (mut app, updates) = reopened_question_app();
+    assert!(app.key(key(KeyCode::Down)));
+    assert!(app.key(key(KeyCode::Down)));
+    assert!(app.key(key(KeyCode::Enter)));
+    app.paste("now answered");
+    assert!(app.key(key(KeyCode::Enter)));
+    assert_nothing_sent(&updates);
+    let screen = draw_at(&mut app, (120, 40), &Theme::new(true, false)).join("\n");
+    assert!(screen.contains("Wait for session history"), "{screen}");
+}
+
+/// The panel takes its character set from the environment, so this runs again
+/// in a process of its own with ASCII chrome selected.
+#[test]
+fn the_ascii_recovery_panel_offers_the_digits_while_enter_is_held() {
+    const CHILD: &str = "ANTISLOP_TEST_ASCII_RECOVERY";
+    if std::env::var_os(CHILD).is_none() {
+        let name = std::thread::current().name().unwrap().to_owned();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env(CHILD, "1")
+            .env("ANTISLOP_ASCII", "1")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{report}");
+        assert!(report.contains("1 passed"), "{report}");
+        return;
+    }
+    let theme = Theme::new(false, true);
+    let (mut app, _updates) = attention_app(Target::Stop, false);
+    jump_by_enter(&mut app);
+    let screen = draw_at(&mut app, (120, 40), &theme).join("\n");
+    assert!(screen.contains("^/v then Enter, or 1-9"), "{screen}");
+    assert!(!screen.contains("Enter or 1-9"), "{screen}");
+    assert_recovery_hint_keeps_digits(&mut app, &theme);
+    assert!(app.key(key(KeyCode::Left)));
+    let screen = draw_at(&mut app, (120, 40), &theme).join("\n");
+    assert!(screen.contains("Enter or 1-9 do it"), "{screen}");
 }

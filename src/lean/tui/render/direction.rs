@@ -332,9 +332,12 @@ impl Head {
             .filter(|_| keys.confirm || app.workbench_completion_holds_retry_keys())
             .map(|_| {
                 if needs_retry_arm {
-                    "Alt+R then Enter to retry"
+                    "Alt+R then Enter to retry".to_owned()
+                } else if app.enter_held() {
+                    let unbreakable_keys = format!("{}→Enter", raised + 1);
+                    format!("{unbreakable_keys} to retry")
                 } else {
-                    "Enter to retry"
+                    "Enter to retry".to_owned()
                 }
             });
         let offering = match head.subject {
@@ -434,7 +437,7 @@ impl Head {
                 app.terminal_area,
                 DeliveryLabel::Retry {
                     action: view::session_action_name(attempt.action),
-                    hint: retry_hint,
+                    hint: retry_hint.as_deref(),
                 },
             ))
         } else {
@@ -683,6 +686,46 @@ pub(in crate::lean::tui) fn footer_height(
 /// drift apart in wording.
 const ENTER_CONFIRM: (&str, KeyCode, KeyModifiers) =
     ("enter confirm", KeyCode::Enter, KeyModifiers::NONE);
+const ENTER_ANSWER: (&str, KeyCode, KeyModifiers) =
+    ("enter answer", KeyCode::Enter, KeyModifiers::NONE);
+
+pub(super) fn hold_enter(
+    app: &App,
+    claim: HeadKeys,
+    keys: &mut Vec<(&str, KeyCode, KeyModifiers)>,
+    width: u16,
+) {
+    if !app.enter_held() {
+        return;
+    }
+    let confirms = keys
+        .iter()
+        .any(|key| *key == ENTER_CONFIRM || *key == ENTER_ANSWER);
+    let selects = confirms && (app.interview_visible() || claim.selection);
+    keys.retain(|key| {
+        let plain_enter = (key.1, key.2) == (KeyCode::Enter, KeyModifiers::NONE);
+        !(plain_enter || selects && matches!(key.0, "↑ ↓ choice" | "tab choices" | "tab choice"))
+    });
+    if !selects {
+        return;
+    }
+    let digits_type_text = app.interview_visible()
+        && app
+            .live_question()
+            .is_some_and(|form| form.selected == form.question.options.len());
+    let full = if digits_type_text {
+        "↑/↓ or type, then Enter"
+    } else {
+        "↑/↓ or 1-9, then Enter"
+    };
+    let label = if full.width() <= usize::from(width) {
+        full
+    } else {
+        "↑↓ → Enter"
+    };
+    let highlight_only_key = KeyCode::Down;
+    keys.insert(0, (label, highlight_only_key, KeyModifiers::NONE));
+}
 
 pub(super) fn keybar(
     app: &mut App,
@@ -703,27 +746,23 @@ pub(super) fn keybar(
     if app.input_owner(InputKind::Key) == InputOwner::Decision
         && let Some(head) = head
     {
-        super::chrome::keybar(
-            app,
-            frame,
-            area,
-            &[
-                ("↑ ↓ choice", KeyCode::Down, KeyModifiers::NONE),
-                head.confirm_key,
-                ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-                ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
-            ],
-            theme,
-        );
+        let mut keys = vec![
+            ("↑ ↓ choice", KeyCode::Down, KeyModifiers::NONE),
+            head.confirm_key,
+            ("esc back", KeyCode::Esc, KeyModifiers::NONE),
+            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
+        ];
+        hold_enter(app, head.keys, &mut keys, area.width);
+        super::chrome::keybar(app, frame, area, &keys, theme);
         return true;
     }
     if !editing(app) {
         return false;
     }
     let claim = head.map_or(HeadKeys::NONE, |head| head.keys);
-    let keys = if app.interview_visible() {
+    let mut keys = if app.interview_visible() {
         vec![
-            ("enter answer", KeyCode::Enter, KeyModifiers::NONE),
+            ENTER_ANSWER,
             ("tab choices", KeyCode::Tab, KeyModifiers::NONE),
             ("PgDn review", KeyCode::PageDown, KeyModifiers::NONE),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
@@ -769,6 +808,7 @@ pub(super) fn keybar(
             ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
         ]
     };
+    hold_enter(app, claim, &mut keys, area.width);
     super::chrome::keybar(app, frame, area, &keys, theme);
     true
 }
@@ -816,6 +856,15 @@ pub(super) fn dock_areas(area: Rect, head: Option<&Head>) -> (Rect, Rect) {
     reserve_head_row(area, keybar)
 }
 
+fn paint_over_head_line(frame: &mut Frame, extension: Rect, text: &str, theme: &Theme) {
+    let row = Rect::new(extension.x, extension.y, extension.width, 1);
+    frame.render_widget(Clear, row);
+    frame.render_widget(
+        Paragraph::new(theme.fit(&theme.chrome(text), usize::from(row.width))).style(theme.error()),
+        row,
+    );
+}
+
 pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option<&Head>) {
     if claimed(app) || app.direction_area.is_empty() {
         return;
@@ -831,12 +880,21 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
     let [extension, input_area] =
         Layout::vertical([Constraint::Length(extra), Constraint::Min(input)]).areas(area);
     draw_extension(app, frame, extension, head, theme);
+    let history_wait = app.question_history_wait();
+    let status_row_missing = input_area.height < 3;
+    if let Some(wait) = history_wait
+        && status_row_missing
+        && !extension.is_empty()
+    {
+        paint_over_head_line(frame, extension, wait, theme);
+    }
     if input_area.is_empty() {
         return;
     }
     if !editing(app) {
         let failure = head
             .and_then(|head| head.failure.as_deref())
+            .or(history_wait)
             .or(app.notice.as_deref());
         let prompt_only = failure.is_none();
         super::chrome::direction(
@@ -878,7 +936,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             "Answer to antislop".to_owned(),
             String::new(),
             form.error.clone().unwrap_or_else(|| {
-                if form.sending {
+                if let Some(wait) = history_wait {
+                    wait.into()
+                } else if form.sending {
                     "Sending answer…".into()
                 } else {
                     "Tab choices · type your own answer".into()
@@ -924,6 +984,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
         let status = head
             .and_then(|head| head.failure.clone())
             .or_else(|| app.failed_send.clone())
+            .or_else(|| history_wait.map(str::to_owned))
             .or_else(|| app.notice.clone())
             .unwrap_or_else(|| {
                 if images > 0 {
@@ -986,8 +1047,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
         if buttons {
             let send = Rect::new(input_area.right() - 19, input_area.y, 9, 1);
             let cancel = Rect::new(input_area.right() - 9, input_area.y, 7, 1);
+            let label = if app.enter_held() { "Send" } else { "Send ↵" };
             frame.render_widget(
-                Paragraph::new(theme.chrome("Send ↵")).style(theme.accent()),
+                Paragraph::new(theme.chrome(label)).style(theme.accent()),
                 send,
             );
             frame.render_widget(Paragraph::new("Cancel").style(theme.dim()), cancel);

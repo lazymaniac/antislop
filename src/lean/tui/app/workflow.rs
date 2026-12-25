@@ -81,6 +81,16 @@ impl App {
     }
 
     pub fn key(&mut self, key: event::KeyEvent) -> bool {
+        if self.holds_back(&key) {
+            return true;
+        }
+        if key.kind != event::KeyEventKind::Release {
+            self.jump_guard = None;
+        }
+        self.dispatch_key(key)
+    }
+
+    pub(in crate::lean::tui) fn dispatch_key(&mut self, key: event::KeyEvent) -> bool {
         let before = (self.navigation.clone(), self.open_layers());
         let revision = self.navigation_revision;
         let keep_running = self.key_inner(key);

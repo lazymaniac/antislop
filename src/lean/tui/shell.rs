@@ -185,7 +185,9 @@ fn handle_events(app: &mut App) -> Result<bool> {
 fn dispatch_event(app: &mut App, event: Event) -> bool {
     match event {
         Event::Key(key) if key.kind != KeyEventKind::Release || app.native_focused() => {
-            app.notice = None;
+            if !app.holds_back(&key) {
+                app.notice = None;
+            }
             app.key(key)
         }
         Event::Mouse(mouse) => app.mouse(mouse),

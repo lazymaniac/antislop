@@ -1,6 +1,7 @@
 use super::super::super::*;
 
 pub(super) fn draw_unblock(app: &mut App, frame: &mut Frame) {
+    let enter_held = app.enter_held();
     if let Some(consent) = &app.recovery_consent {
         // A queued decision paints its head below the dock. The consent box
         // stops above those rows so the queue stays indicated while it is open.
@@ -19,6 +20,7 @@ pub(super) fn draw_unblock(app: &mut App, frame: &mut Frame) {
             consent.draw(frame);
         }
     } else if let Some(modal) = &mut app.unblock {
+        modal.enter_held = enter_held;
         modal.draw(frame);
     }
 }

@@ -12,6 +12,7 @@ mod app {
     mod diff;
     mod graph;
     mod interview;
+    pub(super) mod jump_guard;
     mod picker;
     mod pointer;
     mod projects;

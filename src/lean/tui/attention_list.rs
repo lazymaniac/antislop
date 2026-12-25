@@ -3,6 +3,7 @@
 //! attention queue, and closing the list settles none of them. What the queue
 //! does not know is listed above them and can be read, but not opened.
 
+use super::app::jump_guard::JumpGuard;
 use super::attention::{
     AttentionKey, AttentionProblem, AttentionQueue, AttentionRecord, ProblemKey,
 };
@@ -300,7 +301,7 @@ impl App {
             KeyCode::PageDown => list.reason_scroll += list.reason_page.max(1),
             KeyCode::Enter => {
                 if let Some(RowKey::Entry(key)) = list.selected.clone() {
-                    self.open_attention_entry(&key);
+                    self.open_attention_entry(&key, JumpGuard::Enter);
                 }
             }
             _ => {}
@@ -327,7 +328,9 @@ impl App {
                     .and_then(|list| list.hits.iter().find(|(area, _)| area.contains(at)))
                     .map(|(_, key)| key.clone());
                 match hit {
-                    Some(RowKey::Entry(key)) => self.open_attention_entry(&key),
+                    Some(RowKey::Entry(key)) => {
+                        self.open_attention_entry(&key, JumpGuard::Click(at));
+                    }
                     Some(problem) => self.select_attention_row(&problem),
                     None => {}
                 }
@@ -347,11 +350,14 @@ impl App {
     }
 
     /// A refused jump says why in the notice and leaves the list open.
-    fn open_attention_entry(&mut self, key: &AttentionKey) {
+    fn open_attention_entry(&mut self, key: &AttentionKey, opener: JumpGuard) {
         let list = self.attention_list.take();
-        if let Err(error) = self.jump_to_attention(key) {
-            self.notice = Some(error);
-            self.attention_list = list;
+        match self.jump_to_attention(key) {
+            Ok(()) => self.jump_guard = Some(opener),
+            Err(error) => {
+                self.notice = Some(error);
+                self.attention_list = list;
+            }
         }
     }
 

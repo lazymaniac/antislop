@@ -3,6 +3,7 @@ use super::*;
 
 impl App {
     pub fn paste(&mut self, text: &str) {
+        self.jump_guard = None;
         self.sync_interview();
         if self.paste_native_or_overlay(text) {
             return;

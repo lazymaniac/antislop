@@ -3,6 +3,7 @@ mod click;
 #[cfg(test)]
 mod tests;
 use super::super::input_owner::{InputKind, InputOwner};
+use super::jump_guard::Press;
 
 impl App {
     pub(in crate::lean::tui) fn mouse_scroll(&mut self, down: bool) {
@@ -95,7 +96,20 @@ impl App {
         };
     }
 
+    fn press_hint(&mut self, code: KeyCode, modifiers: KeyModifiers, highlight_only: bool) {
+        if !(highlight_only && self.hint_answers(code, modifiers)) {
+            self.dispatch_key(event::KeyEvent::new(code, modifiers));
+        }
+    }
+
     pub fn mouse(&mut self, mouse: event::MouseEvent) -> bool {
+        let press = match mouse.kind {
+            MouseEventKind::Down(_) => self.guard_press((mouse.column, mouse.row).into()),
+            _ => Press::Normal,
+        };
+        if press == Press::Repeat {
+            return true;
+        }
         let snapshot = |app: &Self| {
             (
                 app.navigation.clone(),
@@ -106,7 +120,7 @@ impl App {
         };
         let before = snapshot(self);
         let revision = self.navigation_revision;
-        let result = self.mouse_inner(mouse);
+        let result = self.mouse_inner(mouse, press == Press::HighlightOnly);
         if before != snapshot(self) && self.navigation_revision == revision {
             self.navigation_revision = self.navigation_revision.wrapping_add(1);
             self.cancel_superseded_attention_landing();
@@ -115,7 +129,7 @@ impl App {
         result
     }
 
-    fn mouse_inner(&mut self, mouse: event::MouseEvent) -> bool {
+    fn mouse_inner(&mut self, mouse: event::MouseEvent, highlight_only: bool) -> bool {
         self.sync_interview();
         let owner = self.input_owner(InputKind::Mouse);
         if matches!(owner, InputOwner::Interview | InputOwner::Decision) {
@@ -143,7 +157,7 @@ impl App {
             self.run_workflow(command);
             return true;
         }
-        if !dock_uncovered && self.handle_modal_mouse(mouse) {
+        if !dock_uncovered && self.handle_modal_mouse(mouse, highlight_only) {
             self.workbench_dragging = false;
             return true;
         }
@@ -190,7 +204,11 @@ impl App {
                 .copied()
         {
             match action {
-                render::direction::Action::Highlight(index) => {
+                render::direction::Action::Answer(index) if !highlight_only => {
+                    self.click_head_option(index)
+                }
+                render::direction::Action::Highlight(index)
+                | render::direction::Action::Answer(index) => {
                     // A first click only raises the option, so nothing is sent
                     // until a click lands on the option the dock highlights.
                     if let Some(head) = self.selected_decision() {
@@ -198,7 +216,6 @@ impl App {
                         self.raise_head_option(&id, index);
                     }
                 }
-                render::direction::Action::Answer(index) => self.click_head_option(index),
                 render::direction::Action::Review => {
                     let active = self.active_conversation_key();
                     if let Some(form) = self.interview_forms.get_mut(&active) {
@@ -237,7 +254,7 @@ impl App {
             } else {
                 KeyCode::Up
             };
-            return self.key(event::KeyEvent::new(code, KeyModifiers::NONE));
+            return self.dispatch_key(event::KeyEvent::new(code, KeyModifiers::NONE));
         }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && dock_uncovered
@@ -254,7 +271,7 @@ impl App {
                 })
                 .copied()
         {
-            self.key(event::KeyEvent::new(code, modifiers));
+            self.press_hint(code, modifiers, highlight_only);
             return true;
         }
         if dock_uncovered
@@ -267,14 +284,14 @@ impl App {
             {
                 if send.contains((mouse.column, mouse.row).into()) {
                     if self.interview_visible() {
-                        self.key(event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                        self.press_hint(KeyCode::Enter, KeyModifiers::NONE, highlight_only);
                     } else if self.details.as_ref().is_some_and(|details| details.editing) {
                         self.submit_agent_message();
                     } else {
                         self.submit();
                     }
                 } else if cancel.contains((mouse.column, mouse.row).into()) {
-                    self.key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+                    self.dispatch_key(event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
                 }
             }
             return true;
@@ -298,7 +315,7 @@ impl App {
                     details.native_focus = false;
                 }
             }
-            self.key(event::KeyEvent::new(code, modifiers));
+            self.press_hint(code, modifiers, highlight_only);
             return true;
         }
         if self.handle_workbench_mouse(mouse) {
@@ -554,12 +571,12 @@ impl App {
         true
     }
 
-    fn handle_modal_mouse(&mut self, mouse: event::MouseEvent) -> bool {
+    fn handle_modal_mouse(&mut self, mouse: event::MouseEvent, highlight_only: bool) -> bool {
         self.update_selection_context();
         match self.input_owner(InputKind::Mouse) {
             InputOwner::Attention => self.attention_mouse(mouse),
             InputOwner::Filters => self.click_graph_filters(mouse),
-            InputOwner::Recovery => self.click_unblock(mouse),
+            InputOwner::Recovery => self.click_unblock(mouse, highlight_only),
             InputOwner::Help | InputOwner::Interview => {
                 if matches!(
                     mouse.kind,
@@ -615,7 +632,7 @@ impl App {
         }
     }
 
-    fn click_unblock(&mut self, mouse: event::MouseEvent) {
+    fn click_unblock(&mut self, mouse: event::MouseEvent, highlight_only: bool) {
         if let MouseEventKind::ScrollUp | MouseEventKind::ScrollDown = mouse.kind
             && let Some(modal) = self.unblock.as_mut()
         {
@@ -630,6 +647,7 @@ impl App {
             .as_mut()
             .map(|modal| modal.click(mouse.column, mouse.row));
         if let Some(unblock::Outcome::Choose(choice)) = outcome
+            && !highlight_only
             && let Some(state) = self.unblock.take()
         {
             self.unblock_choice(state, choice);

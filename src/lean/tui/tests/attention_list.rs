@@ -717,7 +717,7 @@ fn attention_problem_row_is_read_but_never_opened() {
         }
         assert_eq!(selected_problem(&app).as_deref(), Some(SECOND));
         assert_eq!(app.conversation, conversation);
-        assert!(!app.can_return_from_attention_jump() && app.notice.is_none());
+        assert!(!app.has_pending_attention_landing() && app.notice.is_none());
         let text = draw(&mut app, 120, 40, &theme);
         assert!(!text.contains("Enter"), "{text}");
         let narrow = draw(&mut app, 12, 5, &theme);

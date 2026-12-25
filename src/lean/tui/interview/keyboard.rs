@@ -1,4 +1,4 @@
-use super::Form;
+use super::{EMPTY_ANSWER, Form};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl Form {
@@ -83,7 +83,7 @@ impl Form {
             self.question.options[self.selected].label.clone()
         };
         if answer.is_empty() {
-            self.error = Some("Enter your answer first.".into());
+            self.error = Some(EMPTY_ANSWER.into());
             None
         } else {
             Some(self.answer_message(&answer))

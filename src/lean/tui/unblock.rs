@@ -10,6 +10,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use unicode_width::UnicodeWidthStr;
 
 /// Whether a task has stopped short of approval and waits for the user.
 pub fn is_blocked(status: &str) -> bool {
@@ -107,6 +108,7 @@ pub struct Unblock {
     /// First shown row of the wrapped reason, and how many rows were drawn.
     reason_scroll: usize,
     reason_page: usize,
+    pub(super) enter_held: bool,
 }
 
 impl Unblock {
@@ -130,6 +132,7 @@ impl Unblock {
             rects: Vec::new(),
             reason_scroll: 0,
             reason_page: 1,
+            enter_held: false,
         }
     }
 
@@ -181,6 +184,7 @@ impl Unblock {
             rects: Vec::new(),
             reason_scroll: 0,
             reason_page: 1,
+            enter_held: false,
         }
     }
 
@@ -285,22 +289,43 @@ impl Unblock {
             inner,
             text_width,
         ));
-        let hint = if reason.len() > self.reason_page {
-            let shown = format!(
+        let shown = (reason.len() > self.reason_page).then(|| {
+            format!(
                 "PgUp/PgDn reason {}-{end}/{}",
                 self.reason_scroll + 1,
                 reason.len()
-            );
-            fit_hint(
-                &[&shown, "↑/↓ choose", "Enter or 1-9 do it", "Esc back"],
-                text_width,
-                true,
             )
+        });
+        let (hint, footer_width) = if self.enter_held {
+            let width = usize::from(inner.width);
+            (held_hint(shown.as_deref(), width), width)
+        } else if let Some(shown) = &shown {
+            let parts = [shown, "↑/↓ choose", "Enter or 1-9 do it", "Esc back"];
+            (fit_hint(&parts, text_width, true), text_width)
         } else {
-            "↑/↓ choose · Enter or 1-9 do it · Esc back".into()
+            (
+                "↑/↓ choose · Enter or 1-9 do it · Esc back".into(),
+                text_width,
+            )
         };
-        append_footer(&mut lines, inner.height, text_width, &hint);
+        append_footer(&mut lines, inner.height, footer_width, &hint);
         lines
+    }
+}
+
+fn held_hint(shown: Option<&str>, width: usize) -> String {
+    let keys = ["↑/↓ then Enter, or 1-9", "↑↓→Enter, 1-9"]
+        .into_iter()
+        .find(|keys| keys.width() <= width)
+        .unwrap_or("↑↓→Ent,1-9");
+    let mut parts = vec![keys];
+    parts.extend(shown);
+    parts.push("Esc back");
+    let hint = fit_hint(&parts, width, true);
+    if hint.width() <= width {
+        hint
+    } else {
+        keys.to_owned()
     }
 }
 

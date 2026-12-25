@@ -428,37 +428,33 @@ impl App {
         } else {
             ("enter inspect", KeyCode::Enter, KeyModifiers::NONE)
         };
-        super::chrome::keybar(
-            self,
-            frame,
-            footer,
-            &[
-                (
-                    if self.navigation.compact_secondary {
-                        "canvas"
-                    } else {
-                        "inspector"
-                    },
-                    KeyCode::Char('b'),
-                    KeyModifiers::CONTROL,
-                ),
-                (
-                    if claimed.selection {
-                        "↑ ↓ choice"
-                    } else {
-                        "↑ ↓ focus"
-                    },
-                    KeyCode::Down,
-                    KeyModifiers::NONE,
-                ),
-                confirm,
-                (pause, KeyCode::Char(' '), KeyModifiers::NONE),
-                ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
-                ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
-                ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
-            ],
-            theme,
-        );
+        let mut keys = vec![
+            (
+                if self.navigation.compact_secondary {
+                    "canvas"
+                } else {
+                    "inspector"
+                },
+                KeyCode::Char('b'),
+                KeyModifiers::CONTROL,
+            ),
+            (
+                if claimed.selection {
+                    "↑ ↓ choice"
+                } else {
+                    "↑ ↓ focus"
+                },
+                KeyCode::Down,
+                KeyModifiers::NONE,
+            ),
+            confirm,
+            (pause, KeyCode::Char(' '), KeyModifiers::NONE),
+            ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
+            ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
+            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
+        ];
+        super::direction::hold_enter(self, claimed, &mut keys, footer.width);
+        super::chrome::keybar(self, frame, footer, &keys, theme);
     }
 
     pub(super) fn draw_main(
