@@ -35,6 +35,11 @@ const BOXED_OVERLOADS: [(&str, &str); 2] = [
     ),
 ];
 
+const NETWORK_FAILURES: [&str; 2] = [
+    include_str!("fixtures/provider_blocks/claude/unavailable-real-connection-refused-screen.txt"),
+    include_str!("fixtures/provider_blocks/claude/unavailable-real-rate-limit-screen.txt"),
+];
+
 /// Every fixture CLI: it answers each role well enough to finish its turn.
 const AGENT: &str = r#"#!/usr/bin/env python3
 import json, os, sys
@@ -333,6 +338,39 @@ fn an_overload_shown_above_an_input_box_moves_the_worker_to_the_fallback() {
             "unavailable",
         );
         assert_eq!(fixture.prompts(primary).len(), 1, "{primary}");
+    }
+}
+
+#[test]
+fn a_refused_connection_or_a_capacity_429_moves_the_worker_to_the_fallback() {
+    for screen in NETWORK_FAILURES {
+        let fixture = finishes_on_fallback(
+            |fixture| fixture.leave("claude-primary", ".after_prompt", screen),
+            "unavailable",
+        );
+        assert_eq!(fixture.prompts("claude-primary").len(), 1, "{screen}");
+    }
+}
+
+#[test]
+fn a_network_failure_leaves_a_single_profile_running() {
+    for screen in NETWORK_FAILURES {
+        let (fixture, mut config) = Fixture::new(&["claude-primary"]);
+        route_worker(&mut config, "claude-primary");
+        fixture.leave("claude-primary", ".after_prompt", screen);
+        let core = fixture.open(config);
+        let conversation = conversation(&fixture, &core);
+        execute(&core, &conversation);
+
+        wait_until("the worker never got its prompt", || {
+            !fixture.prompts("claude-primary").is_empty()
+        });
+        thread::sleep(Duration::from_secs(2));
+        assert_eq!(task(&core, &conversation).status, "working", "{screen}");
+        assert!(switches(&core, &conversation).is_empty(), "{screen}");
+        assert_eq!(fixture.turns("worker")[0].0, "running", "{screen}");
+        core.cancel(&conversation);
+        wait_until("the cancel never settled", || core.is_idle(&conversation));
     }
 }
 

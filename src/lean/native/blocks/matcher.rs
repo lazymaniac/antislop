@@ -94,6 +94,7 @@ fn hole_accepts(kind: &str, value: &str) -> bool {
         }
         "zone" => only(|c| c.is_ascii_alphanumeric() || "_/+-".contains(c)),
         "name" => only(|c| !c.is_whitespace() && !"'\"`".contains(c)),
+        "code" => only(|c| c.is_ascii_alphanumeric() || c == '_'),
         "gemini_model" => value == "all Pro models" || hole_accepts("name", value),
         "num" => only(|c| c.is_ascii_digit() || c == '.'),
         "wait" => only(|c| c.is_ascii_digit() || " dhms".contains(c)),

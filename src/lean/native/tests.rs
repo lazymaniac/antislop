@@ -3031,7 +3031,28 @@ fn boxed(output: &str, prompt: &str, footer: &str) -> String {
     format!("{output}\n{RULE}\n{prompt}\n{RULE}\n{footer}")
 }
 
-const RECORDED_BLOCKS: [BlockCase; 7] = [
+const RECORDED_BLOCKS: [BlockCase; 10] = [
+    (
+        "refused",
+        ProviderKind::Claude,
+        captured!("claude/unavailable-real-connection-refused"),
+        blocks::BlockCause::Unavailable,
+        "∷ API Error: Connection refused",
+    ),
+    (
+        "rate-limit",
+        ProviderKind::Claude,
+        captured!("claude/unavailable-real-rate-limit"),
+        blocks::BlockCause::Unavailable,
+        "∷ API Error: Request rejected (429)",
+    ),
+    (
+        "proxy",
+        ProviderKind::Claude,
+        captured!("claude/unavailable-real-proxy"),
+        blocks::BlockCause::Unavailable,
+        "∷ API Error: Couldn't connect through your proxy",
+    ),
     (
         "internal",
         ProviderKind::Claude,
@@ -3195,9 +3216,58 @@ fn an_error_from_before_the_prompt_above_an_input_box_is_not_a_block() {
     };
     let claude = captured!("claude/unavailable-real-internal");
     let codex = captured!("codex/unavailable-real-503");
+    let refused = captured!("claude/unavailable-real-connection-refused");
+    let limited = captured!("claude/unavailable-real-rate-limit");
     assert_no_blocks(&[
         ("claude-replayed", replayed(ProviderKind::Claude, claude)),
         ("codex-replayed", replayed(ProviderKind::Codex, codex)),
+        ("refused-replayed", replayed(ProviderKind::Claude, refused)),
+        ("429-replayed", replayed(ProviderKind::Claude, limited)),
+    ]);
+}
+
+const REFUSED: &str =
+    "∷ API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)";
+const CAPACITY_429: &str = "∷ API Error: Request rejected (429) · this may be a temporary capacity issue. If it persists, check https://status.claude.com.";
+
+#[test]
+fn a_network_failure_claude_is_still_retrying_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let refused = captured!("claude/none-real-retrying-refused");
+    let limited = captured!("claude/none-real-retrying-rate-limit");
+    let refused_above = with_error_above_box(refused, REFUSED);
+    let limited_above = with_error_above_box(limited, CAPACITY_429);
+    assert_no_blocks(&[
+        ("refused", Shown::new(claude, refused)),
+        ("429", Shown::new(claude, limited)),
+        ("refused-above", Shown::new(claude, &refused_above)),
+        ("429-above", Shown::new(claude, &limited_above)),
+    ]);
+}
+
+#[test]
+fn a_followed_unprefixed_or_single_profile_network_failure_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let followed = |error| boxed(&format!("{error}\n⏺ Connected again."), "❯", FOOTER);
+    let (refused, limited) = (followed(REFUSED), followed(CAPACITY_429));
+    let tool = boxed("  ⎿  Request timed out", "❯", FOOTER);
+    let off = |screen| Shown {
+        detect: false,
+        ..Shown::new(claude, screen)
+    };
+    assert_no_blocks(&[
+        ("refused-followed", Shown::new(claude, &refused)),
+        ("429-followed", Shown::new(claude, &limited)),
+        ("tool-timeout", Shown::new(claude, &tool)),
+        (
+            "off-refused",
+            off(captured!("claude/unavailable-real-connection-refused")),
+        ),
+        (
+            "off-429",
+            off(captured!("claude/unavailable-real-rate-limit")),
+        ),
+        ("off-proxy", off(captured!("claude/unavailable-real-proxy"))),
     ]);
 }
 

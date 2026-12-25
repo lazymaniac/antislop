@@ -1,0 +1,1 @@
+⎿  API Error: No internet route — check your connection or VPN (EHOSTUNREACH)

@@ -62,6 +62,58 @@ const CLAUDE: &[Rule] = &[
         Unavailable,
         &["{error_mark} API Error: Server is temporarily limiting requests (not your usage limit)"],
     ),
+    Rule(
+        Unavailable,
+        &["{error_mark} API Error: Unable to connect to API. Check your internet connection"],
+    ),
+    Rule(
+        Unavailable,
+        &["{error_mark} API Error: Unable to connect to API ({code})"],
+    ),
+    Rule(
+        Unavailable,
+        &[
+            "{error_mark} API Error: Connection refused — a firewall or proxy may be blocking it ({code})",
+        ],
+    ),
+    Rule(
+        Unavailable,
+        &[
+            "{error_mark} API Error: Can't reach the API server — check your internet or DNS ({code})",
+        ],
+    ),
+    Rule(
+        Unavailable,
+        &["{error_mark} API Error: No internet route — check your connection or VPN ({code})"],
+    ),
+    Rule(
+        Unavailable,
+        &[
+            "{error_mark} API Error: Couldn't connect through your proxy ({code}) — the proxy refused the tunnel: check its credentials and that it allows this host",
+        ],
+    ),
+    Rule(
+        Unavailable,
+        &["{error_mark} API Error: Connection dropped ({code})"],
+    ),
+    Rule(
+        Unavailable,
+        &[
+            "{error_mark} API Error: Request timed out<. Check your internet connection and proxy settings>",
+        ],
+    ),
+    Rule(
+        Unavailable,
+        &[
+            "{error_mark} API Error: No response from API (waited {wait}<, then {wait} on the retry>). If a proxy or gateway on your network holds responses until they complete, raise API_TIMEOUT_MS or CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS to wait longer.",
+        ],
+    ),
+    Rule(
+        Unavailable,
+        &[
+            "{error_mark} API Error: Request rejected (429) · this may be a temporary capacity issue. If it persists, check {status_page}.",
+        ],
+    ),
 ];
 
 const CODEX: &[Rule] = &[

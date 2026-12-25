@@ -491,6 +491,82 @@ fn a_weekly_reset_has_no_five_hour_bound() {
     );
 }
 
+const NO_RESPONSE_ADVICE: &str = "If a proxy or gateway on your network holds responses until they complete, raise API_TIMEOUT_MS or CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS to wait longer.";
+
+fn claude_network_failures() -> Vec<String> {
+    let capacity =
+        "Request rejected (429) · this may be a temporary capacity issue. If it persists, check";
+    [
+        "Unable to connect to API. Check your internet connection",
+        "Unable to connect to API (ECONNRESET)",
+        "Connection refused — a firewall or proxy may be blocking it (ConnectionRefused)",
+        "Can't reach the API server — check your internet or DNS (ENOTFOUND)",
+        "No internet route — check your connection or VPN (EHOSTUNREACH)",
+        "Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host",
+        "Connection dropped (ECONNRESET)",
+        "Request timed out",
+        "Request timed out. Check your internet connection and proxy settings",
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .chain(["60s", "1m 30s", "3m, then 10m on the retry"].map(|waited| {
+        format!("No response from API (waited {waited}). {NO_RESPONSE_ADVICE}")
+    }))
+    .chain(
+        ["https://status.claude.com", "your inference gateway (127.0.0.1:8080)"]
+            .map(|place| format!("{capacity} {place}.")),
+    )
+    .collect()
+}
+
+#[test]
+fn a_claude_network_failure_or_capacity_429_is_unavailable_with_either_mark() {
+    for failure in claude_network_failures() {
+        for mark in ["⎿  ", "∷ "] {
+            let message = format!("{mark}API Error: {failure}");
+            assert_eq!(
+                cause(ProviderKind::Claude, &message),
+                Some(BlockCause::Unavailable),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unmarked_quoted_or_continued_network_failure_is_not_a_block() {
+    for failure in claude_network_failures() {
+        let error = format!("API Error: {failure}");
+        assert_unrecognized(&[
+            &error,
+            &format!("⏺ {error}"),
+            &format!("● {error}"),
+            &format!("> ∷ {error}"),
+            &format!("∷ \"{error}\""),
+            &format!("∷ `{error}`"),
+            &format!("∷ The log said {error}"),
+            &format!("∷ {error} That is what the old client printed."),
+        ]);
+    }
+}
+
+#[test]
+fn a_network_failure_needs_its_prefix_its_code_and_its_own_wording() {
+    assert_unrecognized(&[
+        "  ⎿  Request timed out",
+        "∷ Request timed out",
+        "  ⎿  Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
+        "∷ API Error: Connection dropped ()",
+        "∷ API Error: Connection dropped (read ECONNRESET)",
+        "∷ API Error: Unable to connect to API (ECONN-RESET)",
+        "∷ API Error: Connection dropped (ECONNRESET). The response above may be incomplete.",
+        "∷ API Error: Unable to connect to API: SSL certificate has expired",
+        "∷ API Error: Request rejected (429) · rate limited",
+        "∷ API Error: Request rejected (429) · Sign in to Example Proxy",
+        &format!("∷ API Error: No response from API (waited a while). {NO_RESPONSE_ADVICE}"),
+    ]);
+}
+
 #[test]
 fn block_table_covers_every_provider_and_marks_sources() {
     let table = fs::read_to_string(repository().join("docs/provider-blocks.md")).unwrap();

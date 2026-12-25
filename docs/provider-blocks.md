@@ -64,9 +64,10 @@ chain, the last one included. While on:
 - **Sample** says where the text comes from. Files are under
   `tests/fixtures/provider_blocks/`.
   - `real`: recorded by antislop. In the `…-screen.txt` samples the layout is the
-    CLI's own and the provider response came from a local fake API, so they show
-    how a CLI renders an error, not what a provider sends. Paths and status lines
-    are redacted.
+    CLI's own and the provider response came from a local fake API (for a network
+    failure: a closed local port or a local fake proxy), so they show how a CLI
+    renders an error, not what a provider sends. Paths and status lines are
+    redacted.
   - `documented`: the message is from the CLI's documentation or installed
     source, cited after `source:`. The screen layout around it was not recorded.
   - `synthetic`: built for the test, not observed as a whole.
@@ -113,6 +114,9 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | start_failed | Pi | as for Claude, from the session's state | May switch | no sample |
 | unavailable | Claude | `⎿` or `∷`, then `API Error: …` for `Repeated 529 Overloaded errors. …`, `529 Overloaded. …` or `500 Internal server error. …`, ending `check https://status.claude.com.` or `check your inference gateway (…).`; `API Error: Server is temporarily limiting requests (not your usage limit)` | May switch | documented: `claude/unavailable-documented-overloaded.txt`, `claude/unavailable-documented-internal.txt`, `claude/unavailable-documented-throttled.txt` (source: errors page, "Server errors") |
 | unavailable | Claude | the `∷` form with the gateway ending, above the input box | May switch | real: `claude/unavailable-real-internal-screen.txt`, `claude/unavailable-real-overloaded-screen.txt`, `claude/unavailable-real-repeated-overloaded-screen.txt` |
+| unavailable | Claude | `⎿` or `∷`, then `API Error: …` for a network failure: `Unable to connect to API. Check your internet connection`; `Unable to connect to API (…)`; `Connection refused — a firewall or proxy may be blocking it (…)`; `Can't reach the API server — check your internet or DNS (…)`; `No internet route — check your connection or VPN (…)`; `Couldn't connect through your proxy (…) — the proxy refused the tunnel: check its credentials and that it allows this host`; `Connection dropped (…)`; `Request timed out`, optionally `. Check your internet connection and proxy settings`; `No response from API (waited …). If a proxy or gateway on your network holds responses until they complete, raise API_TIMEOUT_MS or CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS to wait longer.`, where the wait may read `3m, then 10m on the retry`. In parentheses after the first six is one error code of ASCII letters, digits and underscores | May switch | documented: `claude/unavailable-documented-unreachable.txt`, `claude/unavailable-documented-unreachable-code.txt`, `claude/unavailable-documented-dns.txt`, `claude/unavailable-documented-no-route.txt`, `claude/unavailable-documented-connection-dropped.txt`, `claude/unavailable-documented-timed-out.txt`, `claude/unavailable-documented-timed-out-connection.txt`, `claude/unavailable-documented-no-response.txt` (source: errors page, "Unable to connect to API", "Request timed out", "No response from API") |
+| unavailable | Claude | the `∷` form of a refused connection and of a proxy that refuses the tunnel, above the input box | May switch | real: `claude/unavailable-real-connection-refused-screen.txt` (closed local port), `claude/unavailable-real-proxy-screen.txt` (local fake proxy answering `403`); the whole screen text is the CLI's own |
+| unavailable | Claude | `⎿` or `∷`, then `API Error: Request rejected (429) · this may be a temporary capacity issue. If it persists, check …`, ending like the server errors above. It is not a quota: the errors page calls it a temporary capacity issue of the provider, gateway or proxy | May switch | real: `claude/unavailable-real-rate-limit-screen.txt` (a local fake API answered `429` with an HTML page without a title, until Claude's retries ran out; the message is the CLI's own) |
 | unavailable | Codex | `■ Selected model is at capacity. Please try a different model.`; `■ exceeded retry limit, last status: 429 …` or `503 …` | May switch | documented: `codex/unavailable-documented-capacity.txt`, `codex/unavailable-documented-retry-limit.txt` (source: codex-cli binary) |
 | unavailable | Codex | `■ Selected model is at capacity. …`; `■ unexpected status 503 Service Unavailable: …, url: …`, optionally with `cf-ray` and `request id`; `■ We're currently experiencing high demand, which may cause temporary errors.` (HTTP 500) | May switch | real: `codex/unavailable-real-capacity-screen.txt`, `codex/unavailable-real-503-screen.txt`, `codex/unavailable-real-500-screen.txt` |
 | unavailable | Agy | `Our servers are experiencing high traffic right now, please try again in a minute.` | May switch | documented: `agy/unavailable-documented-traffic.txt` (source: agy binary) |
@@ -132,7 +136,7 @@ decision. To reverse it, remove `PI_LOCAL_MEMORY` and its samples.
 | --- | --- |
 | Failed or rejected task result | It is not a provider message; no shape matches it |
 | Approval dialog | No shape matches a dialog; checked against every recorded one in `tests/fixtures/approvals/` |
-| CLI still working or retrying | `esc to interrupt` in the footer, a work signal right above the input box or a retry status line; recorded in `claude/none-real-working-screen.txt`, `claude/none-real-retrying-screen.txt` and `codex/none-real-reconnecting-screen.txt` |
+| CLI still working or retrying | `esc to interrupt` in the footer, a work signal right above the input box or a retry status line; recorded in `claude/none-real-working-screen.txt`, `claude/none-real-retrying-screen.txt`, `claude/none-real-retrying-refused-screen.txt` (closed local port), `claude/none-real-retrying-rate-limit-screen.txt` (the retry line is Claude's own, the `429` came from a local fake API) and `codex/none-real-reconnecting-screen.txt` |
 | User cancel or pause | No shape matches the runtime's or the CLI's cancellation text |
 | Daemon stop, restart or runtime switch | These are the runtime's own states, never classified |
 | Agent text or code mentioning quota or login | Only complete messages with their mark match; for example `pi/none-real-screen-prose.txt`. Pi's screen is never read |
@@ -161,6 +165,18 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
 - Shapes marked `documented` may render differently on screen than assumed. Then
   nothing matches and there is no switch.
 - The screen layouts of Agy and Gemini were not verified.
+- Claude's `… The response above may be incomplete.` messages are not
+  recognised: they report one answer cut off midway.
+- Claude's certificate errors are not recognised.
+- A Claude `429` is recognised only with the capacity sentence. One that carries
+  a proxy's own page title is not, nor is one that shows the response's own
+  message or body, such as `API Error: Request rejected (429) · rate limited`.
+- With a custom `ANTHROPIC_BASE_URL`, Claude Code 2.1.358 shows two final
+  messages that are not recognised, so the turn does not switch:
+  `∷ API Error: Connection dropped (ECONNRESET). Check the gateway set in ANTHROPIC_BASE_URL, then try again.`
+  and, with `API_TIMEOUT_MS=4000`,
+  `∷ Request timed out. If the API is slow to answer, or a proxy or gateway holds responses, set API_TIMEOUT_MS above 4000.`
+- Claude's `No response from API` message was not observed on screen.
 - A real message over 2,000 characters, such as a `503` with a long response
   body, is not recognised. Neither is a shorter one followed at once by rows that
   are joined to it and take it past 2,000 characters, which needs a terminal
