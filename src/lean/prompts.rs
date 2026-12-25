@@ -717,6 +717,17 @@ pub(crate) const NO_SIZE_PLACES: &str = "- no place over a limit";
 pub(crate) const SIZES_NOT_MEASURED: &str =
     "The runtime did not measure sizes for this part; judge them from the files.";
 
+// code_review/size.rs
+pub(crate) const SIZE_NO_SOURCE: &str = "No file of the scope is source code.";
+pub(crate) const SIZE_SPLIT_FUNCTION: &str =
+    "Split the function into smaller ones that each have a purpose of their own.";
+pub(crate) const SIZE_SPLIT_FILE: &str = "Move a coherent part of the file into its own module.";
+pub(crate) const SIZE_REDUCE_NESTING: &str =
+    "Return early or move the inner block into a function of its own.";
+pub(crate) const SIZE_GROUP_PARAMETERS: &str =
+    "Group the parameters that belong together into a type.";
+pub(crate) const SIZE_REMOVE_SPACES: &str = "Remove the spaces or tabs at the end of the line.";
+
 // tasks/validation.rs
 pub(crate) const RISK_CATALOG_RULES: &str = "The catalog risks are ways this kind of work goes wrong, not extra deliverables. A risk is n/a when it does not bear on the goal, ok when the work shows no sign of it, and an issue only when the work exhibits that failure in something the goal needs. Its \"How to check\" says how to look for the failure; it never asks for an exhaustive graph, matrix, table or reconciliation.";
 
@@ -982,6 +993,9 @@ macro_rules! template {
     (CHECK_PARAMETERS) => { "A function takes at most {limit} parameters" };
     (CHECK_PARTS_NOT_REACHED) => { "{unreached} of {parts} parts not reached" };
     (PART_FILE) => { "- {path} lines {first}-{last}" };
+    // code_review/size.rs
+    (SIZE_EVIDENCE) => { "Function `{name}`." };
+    (SIZE_NOTE_UNMEASURED) => { "Functions not measured in {files}" };
     // code_review/brief.rs
     (TARGET_CHANGE) => { "Target: a change on base {base}; inspect it with {range}. Judge what the change adds or makes worse compared with that base. A problem the base already had and the change does not worsen does not count." };
     (SIZE_CHECK_RULES) => { "\nH005: its text speaks of a worker, a reason and `ok`; none of that applies here, nor its rule to mark it ok without a measurement. The check is violated by a place over a limit when a split would make the code clearer, by functions cut into pieces without a purpose of their own and by lines squeezed together to pass a limit.\n{measured}\n" };

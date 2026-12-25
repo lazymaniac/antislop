@@ -5,7 +5,7 @@ mod pin;
 mod select;
 mod symbol;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use crate::{Result, invalid};
 pub use pin::Pin;

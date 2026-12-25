@@ -55,6 +55,12 @@ impl Place {
     }
 
     pub(in crate::lean) fn describe(&self) -> String {
+        let measured = self.against_limit();
+        format!("- `{}` (line {}): {measured}", self.key(), self.line)
+    }
+
+    /// The value against its limit, and what it was before the change.
+    pub(in crate::lean) fn against_limit(&self) -> String {
         let (value, limit) = (self.value, self.limit);
         let measured = match self.rule {
             Rule::FunctionLines | Rule::FileLines => {
@@ -66,7 +72,7 @@ impl Place {
         };
         let base = self.base.map(|base| format!(", {base} before the change"));
         let base = base.unwrap_or_default();
-        format!("- `{}` (line {}): {measured}{base}", self.key(), self.line)
+        format!("{measured}{base}")
     }
 }
 

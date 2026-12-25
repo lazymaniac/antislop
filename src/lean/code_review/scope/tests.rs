@@ -15,23 +15,23 @@ use std::process::{Command, Stdio};
 const LIB: &str = "pub struct Config;\n\npub fn helper() {}\n";
 const GUIDE: &str = "# Guide\ntext\n";
 
-fn run(dir: &Path, args: &[&str]) -> String {
+pub(in crate::lean::code_review) fn run(dir: &Path, args: &[&str]) -> String {
     git::ok(dir, args).unwrap()
 }
 
-fn write(dir: &Path, path: &str, content: &str) {
+pub(in crate::lean::code_review) fn write(dir: &Path, path: &str, content: &str) {
     let path = dir.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, content).unwrap();
 }
 
-fn commit(dir: &Path, message: &str) -> String {
+pub(in crate::lean::code_review) fn commit(dir: &Path, message: &str) -> String {
     run(dir, &["add", "-A"]);
     run(dir, &["commit", "-qm", message]);
     git::head(dir).unwrap()
 }
 
-fn init() -> tempfile::TempDir {
+pub(in crate::lean::code_review) fn init() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     run(dir.path(), &["init", "--quiet", "-b", "main"]);
     run(dir.path(), &["config", "user.name", "t"]);
@@ -65,7 +65,7 @@ fn project() -> tempfile::TempDir {
     dir
 }
 
-fn resolved(dir: &Path, scope: Scope) -> Resolved {
+pub(in crate::lean::code_review) fn resolved(dir: &Path, scope: Scope) -> Resolved {
     resolve(dir, &scope).unwrap()
 }
 
@@ -81,7 +81,7 @@ fn skipped(resolved: &Resolved) -> Vec<(&str, &str)> {
         .collect()
 }
 
-fn paths(paths: &[&str]) -> Scope {
+pub(in crate::lean::code_review) fn paths(paths: &[&str]) -> Scope {
     Scope::Paths(paths.iter().map(|path| (*path).to_owned()).collect())
 }
 

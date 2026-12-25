@@ -56,12 +56,13 @@ pub fn inventory(config: &Config) -> Result<Vec<Check>> {
 fn size_checks(limits: &Limits) -> impl Iterator<Item = Check> {
     Rule::ALL.into_iter().map(|rule| Check {
         enabled: limits.enabled,
-        ..Check::new(
-            format!("size:{}", rule.name()),
-            Source::Size,
-            size_text(rule, limits),
-        )
+        ..Check::new(size_id(rule), Source::Size, size_text(rule, limits))
     })
+}
+
+/// The id of the check of a size rule.
+pub(super) fn size_id(rule: Rule) -> String {
+    format!("size:{}", rule.name())
 }
 
 fn size_text(rule: Rule, limits: &Limits) -> String {

@@ -78,6 +78,11 @@ pub(in crate::lean) fn is_generated(text: &str) -> bool {
     })
 }
 
+/// Whether a file is measured as code; `text` matters only without an extension.
+pub(in crate::lean) fn counts_as_code(path: &str, text: &str) -> bool {
+    syntax_of(path, text).is_some()
+}
+
 /// How to read a file, or `None` when it is not source code.
 pub(super) fn syntax_of(path: &str, text: &str) -> Option<Syntax> {
     let extension = extension(path);
