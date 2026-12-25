@@ -244,12 +244,7 @@ impl Store {
             )?;
         }
         for (former, current) in record.former_and_current_paths {
-            rewrite_stored_paths(&tx, former, current)?;
-            tx.execute(
-                "INSERT OR REPLACE INTO runtime_moves(former,current,repository,done)
-                 VALUES(?1,?2,?3,1)",
-                params![utf8(former)?, utf8(current)?, record.repository],
-            )?;
+            record_move(&tx, former, current, record.repository)?;
         }
         if let Some((former, current)) = record.former_and_current_branch {
             tx.execute(
@@ -277,7 +272,7 @@ impl Store {
     pub(in crate::lean) fn former_paths(&self, current: &Path) -> Result<Vec<PathBuf>> {
         let db = self.db();
         let mut statement =
-            db.prepare("SELECT former FROM runtime_moves WHERE current=?1 ORDER BY former")?;
+            db.prepare("SELECT former FROM runtime_moves WHERE current=?1 ORDER BY rowid")?;
         let rows = statement.query_map([utf8(current)?], |row| row.get::<_, String>(0))?;
         Ok(rows
             .map(|row| row.map(PathBuf::from))
@@ -347,6 +342,22 @@ impl Store {
 fn utf8(path: &Path) -> Result<&str> {
     path.to_str()
         .ok_or_else(|| Error::Invalid(format!("path is not UTF-8: {}", path.display())))
+}
+
+fn record_move(
+    tx: &Transaction<'_>,
+    former: &Path,
+    current: &Path,
+    repository: Option<&str>,
+) -> Result<()> {
+    rewrite_stored_paths(tx, former, current)?;
+    rewrite_column(tx, "runtime_moves", "current", former, current)?;
+    tx.execute(
+        "INSERT OR REPLACE INTO runtime_moves(former,current,repository,done)
+         VALUES(?1,?2,?3,1)",
+        params![utf8(former)?, utf8(current)?, repository],
+    )?;
+    Ok(())
 }
 
 pub(in crate::lean) fn rewrite_stored_paths(

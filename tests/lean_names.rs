@@ -1,4 +1,10 @@
+#[path = "lean_names/checks.rs"]
+mod checks;
+#[path = "lean_names/combined.rs"]
+mod combined;
 mod common;
+#[path = "lean_names/legacy_layout.rs"]
+mod legacy_layout;
 mod support;
 
 use antislop::config::Config;
@@ -10,9 +16,10 @@ use antislop::lean::{Core, Startup, names, paths};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};

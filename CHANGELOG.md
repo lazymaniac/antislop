@@ -5,6 +5,31 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- Generated names are short now. Task, review and scratch checkouts and their
+  branches, task runtime directories, plan-base records, session checkouts,
+  records and branches, and project state directories now have names of at most
+  64 bytes (not counting `antislop/`), with no full UUID or 64-character hash.
+- Existing state is migrated automatically at start, keeping uncommitted files,
+  branch tips and cited runtime files:
+  - A running daemon defers the rename of its project state directory until it
+    has stopped and antislop is reopened.
+  - A start takes on no further resources after a few seconds, so a large
+    backlog may take several starts.
+  - A resource that cannot be renamed safely, such as a locked worktree, keeps
+    its name and stays usable; it is reported and retried at the next start.
+  - A worktree whose repository is gone is reported at each start until you
+    restore the repository or remove that checkout directory.
+  - Provider sessions that ran in a moved directory are not resumed; the agent
+    starts fresh with a handoff.
+  - An older antislop opens migrated state, but looks for unfinished work under
+    the long names and does not find it.
+- Some names stay long on purpose. The new bound covers generated directory
+  names shown in agent tool calls, and these are internal storage not normally
+  shown there: Pi launch directories and session files (`pi/<32 hex>`),
+  activation log files (`activation-logs/<64 hex>-...`),
+  `session-content/<uuid>` and `inspection-cache/<uuid>`. Git's
+  `.git/worktrees/<old name>` directories also stay, because Git has no command
+  to rename them.
 - Opening a project for the first time no longer fails with "must be a directory
   owned by the current user with mode 0700"; state directories left open by that
   bug are made private on the next start.

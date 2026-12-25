@@ -8,6 +8,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::thread;
 use std::time::{Instant, UNIX_EPOCH};
 
+mod citations;
+
 fn rename_state(fixture: &mut Fixture) -> PathBuf {
     let former = fixture.state.clone();
     let current = fixture.root.join("renamed");
