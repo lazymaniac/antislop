@@ -519,6 +519,36 @@ fn a_block_that_cannot_be_saved_fails_the_turn_with_both_reasons() {
     assert_eq!(fixture.launches("agy-backup"), 0);
 }
 
+#[test]
+fn a_block_that_cannot_be_cleared_keeps_the_finished_answer() {
+    let (fixture, _, core, clock) = worker_chain(&["claude-primary", "agy-backup"]);
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    work(&fixture, &core, "approved");
+    fixture.take("claude-primary", ".after_prompt");
+    clock.fetch_add(2 * 24 * 60 * 60 * 1000, Ordering::SeqCst);
+    fixture
+        .database()
+        .execute_batch(
+            "CREATE TRIGGER keep_blocks BEFORE DELETE ON provider_blocks
+             BEGIN SELECT RAISE(ABORT,'the block is stuck'); END",
+        )
+        .unwrap();
+
+    let conversation = conversation(&fixture, &core);
+    execute(&core, &conversation);
+    let task = settle(&core, &conversation);
+
+    assert_eq!(task.status, "approved", "{:?}", fixture.turns("worker"));
+    assert!(switches(&core, &conversation).is_empty());
+    assert_eq!(fixture.turns("worker").last().unwrap().0, "done");
+    assert_eq!(fixture.results("worker"), 2);
+    let notices = events(&core, &conversation, "notice");
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let text = notices[0]["text"].as_str().unwrap();
+    assert!(text.contains("claude-primary"), "{text}");
+    assert!(text.contains("the block is stuck"), "{text}");
+}
+
 /// A worker turn that ends, or goes on, without its profile being refused.
 fn never_switches(prepare: impl FnOnce(&Fixture), drive: impl FnOnce(&Fixture, &Arc<Core>, &str)) {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);

@@ -56,12 +56,20 @@ pub(super) fn block_to_pass_over(
     Ok(None)
 }
 
-pub(super) fn clear_block_of(core: &Core, state: &TurnState<'_>, started_ms: i64) -> Result<()> {
+pub(super) fn clear_block_of(core: &Core, state: &TurnState<'_>, started_ms: i64) {
     let Ok(chain) = &state.profile else {
-        return Ok(());
+        return;
     };
-    core.store
-        .lift_provider_block(&rounds::execution_signature(&chain.primary)?, started_ms)
+    let cleared = rounds::execution_signature(&chain.primary)
+        .and_then(|signature| core.store.lift_provider_block(&signature, started_ms));
+    if let Err(error) = cleared {
+        let text = format!(
+            "The remembered block of profile {} could not be cleared, so new turns may use \
+             its fallback until the block expires: {error}",
+            chain.primary.profile
+        );
+        core.notice(state.conversation, &text);
+    }
 }
 
 pub(super) fn settle(

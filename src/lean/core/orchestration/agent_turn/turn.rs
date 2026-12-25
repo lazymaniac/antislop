@@ -116,10 +116,7 @@ impl Core {
             if let Err(error) = taken_over {
                 return finish::finish(self, Err(error), events, cancel);
             }
-            events.announce(
-                "turn_queued",
-                json!({"role":state.role,"provider":state.provider,"profile":state.profile_name()}),
-            );
+            announce_queued(&state, &events);
             let attempt = execute::execute(self, &state, cancel, &prompt, &events);
             let started_ms = attempt.started_ms;
             match switch::settle(self, &mut state, attempt, &events, cancel) {
@@ -127,7 +124,7 @@ impl Core {
                 switch::Next::Finish(outcome) => {
                     let answer = finish::finish(self, outcome, events, cancel)?;
                     if answer.is_some() {
-                        switch::clear_block_of(self, &state, started_ms)?;
+                        switch::clear_block_of(self, &state, started_ms);
                     }
                     return Ok(answer);
                 }
@@ -148,6 +145,13 @@ impl TurnState<'_> {
         setup::wait_until_resumed(core, setup.conversation, &setup.role, cancel)?;
         setup::begin(core, setup).map(Some)
     }
+}
+
+fn announce_queued(state: &TurnState<'_>, events: &TurnEvents<'_>) {
+    events.announce(
+        "turn_queued",
+        json!({"role":state.role,"provider":state.provider,"profile":state.profile_name()}),
+    );
 }
 
 fn announce_execution_started(state: &TurnState<'_>, events: &TurnEvents<'_>) -> Result<()> {
