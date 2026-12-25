@@ -121,7 +121,9 @@ fn every_step_is_announced_and_a_known_result_is_not_a_step() {
     let fixture = fixture();
     let command = fixture.command();
     let good = fixture.commit("good again\n");
-    fixture.verify(&command, &fixture.base, &good);
+    let report = fixture.verify(&command, &fixture.base, &good);
+    let announced = fixture.steps.lock().unwrap()[1]["log"].clone();
+    assert_eq!(announced, json!(report.checks[0].log));
     assert_eq!(
         fixture.steps(),
         ["waiting", "1/1 at_base=false", "finished"]

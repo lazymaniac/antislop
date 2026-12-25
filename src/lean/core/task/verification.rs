@@ -42,6 +42,8 @@ pub(in crate::lean) enum Step<'a> {
         total: usize,
         /// The command failed and now runs on the code before the task.
         at_base: bool,
+        /// Receives the output while the command runs.
+        log: &'a Path,
     },
     Finished,
 }
@@ -55,8 +57,9 @@ impl Step<'_> {
                 position,
                 total,
                 at_base,
+                log,
             } => json!({"id": id, "task": task, "state": "running", "command": command,
-                "position": position, "total": total, "at_base": at_base}),
+                "position": position, "total": total, "at_base": at_base, "log": log}),
             Self::Finished => json!({"id": id, "task": task, "state": "finished"}),
         }
     }
@@ -188,16 +191,19 @@ impl Core {
         let base_tree = git::tree_identity(worktree, base)?;
         let mut checks = Vec::new();
         for (index, command) in commands.iter().enumerate() {
-            let step = |at_base| Step::Running {
-                command,
-                position: index + 1,
-                total: commands.len(),
-                at_base,
+            let announce = |at_base, tree: &str| {
+                observe(Step::Running {
+                    command,
+                    position: index + 1,
+                    total: commands.len(),
+                    at_base,
+                    log: &self.check_log(tree, command),
+                });
             };
             let mut check = match self.recorded_check(&tree, command)? {
                 Some(check) if check.passed() => check,
                 _ => {
-                    observe(step(false));
+                    announce(false, &tree);
                     match self.run_check(&tree, command, worktree, cancel)? {
                         Some(check) => check,
                         None => return Ok(None),
@@ -208,7 +214,7 @@ impl Core {
                 let at_base = match self.recorded_check(&base_tree, command)? {
                     Some(check) => check,
                     None => {
-                        observe(step(true));
+                        announce(true, &base_tree);
                         let checkout = self.baseline_checkout(project, base)?;
                         match self.run_check(&base_tree, command, &checkout, cancel)? {
                             Some(check) => check,
@@ -261,6 +267,15 @@ impl Core {
             .optional()?)
     }
 
+    fn check_log(&self, tree: &str, command: &str) -> PathBuf {
+        let name = format!("{}.log", &crate::hash(command.as_bytes())[..16]);
+        self.state
+            .join("verification")
+            .join("logs")
+            .join(tree)
+            .join(name)
+    }
+
     fn run_check(
         &self,
         tree: &str,
@@ -268,9 +283,8 @@ impl Core {
         cwd: &Path,
         cancel: &AtomicBool,
     ) -> Result<Option<Check>> {
-        let logs = self.state.join("verification").join("logs").join(tree);
-        std::fs::create_dir_all(&logs)?;
-        let log = logs.join(format!("{}.log", &crate::hash(command.as_bytes())[..16]));
+        let log = self.check_log(tree, command);
+        std::fs::create_dir_all(log.parent().expect("a log has a directory"))?;
         let output = std::fs::File::create(&log)?;
         let marker = process_tree::marker(&self.state);
         let mut child = std::process::Command::new("sh")

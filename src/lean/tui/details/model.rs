@@ -187,6 +187,8 @@ pub struct Details {
     /// An earlier round was chosen and its session is being resumed to look at.
     pub resume_round: bool,
     pub native_areas: [Rect; 2],
+    /// Live output of a project check, shown in place of the terminal.
+    pub(in crate::lean::tui) check_output: super::super::check_output::CheckOutput,
     /// Last rendered document viewport, excluding the scrollbar.
     pub text_area: Rect,
     /// None follows the current round; an explicit older round freezes selection.

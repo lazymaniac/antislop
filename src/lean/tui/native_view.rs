@@ -15,6 +15,10 @@ pub(super) enum Command {
     Retry,
 }
 
+/// Placeholders of an empty terminal.
+pub(super) const ENDED: &str = "this session has ended";
+pub(super) const UNREPORTED: &str = "the agent has not reported a session yet";
+
 mod app;
 mod render;
 mod session;

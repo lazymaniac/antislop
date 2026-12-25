@@ -310,6 +310,8 @@ pub enum CheckStep {
         total: u64,
         /// The command failed and now runs on the code before the task.
         at_base: bool,
+        /// Where its output appears while it runs.
+        log: std::path::PathBuf,
     },
 }
 

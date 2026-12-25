@@ -30,6 +30,7 @@ pub fn check_activity(row: &TaskRow) -> Option<String> {
             position,
             total,
             at_base,
+            ..
         } => {
             let place = if *at_base {
                 "failed; now on the code before this task"
@@ -53,14 +54,26 @@ pub fn check_activity(row: &TaskRow) -> Option<String> {
 
 /// Explains, in an agent's terminal, why this agent is not working now.
 pub fn terminal_notice(view: &View, role: &str) -> Option<String> {
-    let (_, owner) = role.split_once(':')?;
-    let owner = owner.split_once("#r").map_or(owner, |(owner, _)| owner);
-    let row = view
-        .tasks
-        .iter()
-        .find(|row| row.id == owner || row.uuid.as_deref() == Some(owner))?;
+    let row = owned_task(view, role)?;
     Some(format!(
         "The worker has finished; antislop checks its result, then the review starts. {}",
         check_activity(row)?
     ))
+}
+
+/// The live output of the command that checks this agent's task right now.
+pub fn check_log<'a>(view: &'a View, role: &str) -> Option<&'a std::path::Path> {
+    match &owned_task(view, role)?.check.as_ref()?.step {
+        CheckStep::Running { log, .. } => Some(log.as_path()),
+        CheckStep::Waiting => None,
+    }
+}
+
+/// The task of a worker or reviewer in its current round; `role#rN` names an
+/// earlier round, which the present checks say nothing about.
+fn owned_task<'a>(view: &'a View, role: &str) -> Option<&'a TaskRow> {
+    let (_, owner) = role.split_once(':')?;
+    view.tasks
+        .iter()
+        .find(|row| row.id == owner || row.uuid.as_deref() == Some(owner))
 }

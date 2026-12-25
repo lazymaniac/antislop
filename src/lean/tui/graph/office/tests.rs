@@ -270,6 +270,7 @@ fn a_desk_says_that_project_checks_run_after_its_worker_finished() {
             position: 2,
             total: 3,
             at_base: false,
+            log: "check.log".into(),
         },
         since_ms: None,
     });

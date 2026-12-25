@@ -145,7 +145,7 @@ pub use effects::{
     coverage_full, coverage_short, effect_front, effect_line, integration_detail,
     integration_label, integration_line, settled_total,
 };
-pub use project_check::{check_activity, state_label, terminal_notice};
+pub use project_check::{check_activity, check_log, state_label, terminal_notice};
 
 /// The bottom line of a task card: the reviewer shows the coverage it
 /// accounts for, both roles show how the result landed, concrete

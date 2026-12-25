@@ -404,10 +404,10 @@ fn absence(message: &str) -> String {
         "was stopped",
     ];
     if ended.iter().any(|marker| message.contains(marker)) {
-        return "this session has ended".into();
+        return super::super::ENDED.into();
     }
     if message.contains("has not reported this session's identifier") {
-        return "the agent has not reported a session yet".into();
+        return super::super::UNREPORTED.into();
     }
     message.lines().next().unwrap_or_default().to_owned()
 }

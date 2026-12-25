@@ -188,6 +188,7 @@ fn draw_workbench(
     }
     let native_input = presentation.native_input && !app.native_input_blocked();
     let notice = super::super::taskinfo::terminal_notice(&app.view, &terminal_view_role);
+    let check_log = app.check_log(&terminal_view_role);
     if let Some(details) = &mut app.details {
         if historical_terminal {
             draw_historical_terminal(frame, areas.terminal, details, theme);
@@ -197,7 +198,11 @@ fn draw_workbench(
                 frame,
                 areas.terminal,
                 &terminal_view_role,
-                notice.as_deref(),
+                super::specialized_overview::TerminalStand {
+                    notice: notice.as_deref(),
+                    check_log: check_log.as_deref(),
+                    running: agent_runs(&app.view, &terminal_view_role),
+                },
                 theme,
             );
         }
@@ -293,6 +298,20 @@ fn details_match_terminal_owner(details: &super::super::Details, owner: &str) ->
             owner
                 .split_once(':')
                 .is_some_and(|(_, owner_task)| owner_task == task)
+        })
+}
+
+fn agent_runs(view: &View, role: &str) -> bool {
+    let role = role.split_once("#r").map_or(role, |(role, _)| role);
+    view.agents.get(role).is_some_and(|agent| agent.running)
+        || view.tasks.iter().any(|row| {
+            row.uuid.as_deref().is_some_and(|uuid| {
+                role.strip_suffix(uuid).is_some_and(|prefix| {
+                    view.agents
+                        .get(&format!("{prefix}{}", row.id))
+                        .is_some_and(|agent| agent.running)
+                })
+            })
         })
 }
 

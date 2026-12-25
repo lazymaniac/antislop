@@ -209,6 +209,7 @@ pub(super) fn on_project_check(view: &mut View, event: &Value, payload: &Value) 
             position: payload["position"].as_u64().unwrap_or_default(),
             total: payload["total"].as_u64().unwrap_or_default(),
             at_base: payload["at_base"] == true,
+            log: payload["log"].as_str().unwrap_or_default().into(),
         }),
         _ => None,
     };

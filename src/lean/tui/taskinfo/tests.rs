@@ -396,6 +396,7 @@ fn project_checks_say_what_runs_instead_of_a_working_agent() {
         position: 2,
         total: 3,
         at_base,
+        log: "check.log".into(),
     };
     let row = checking(running(false));
     let mut view = View::default();
@@ -409,12 +410,13 @@ fn project_checks_say_what_runs_instead_of_a_working_agent() {
     );
     assert!(activity.ends_with(" · make test"), "{activity}");
     assert!(next_step(&view, &row).contains("the worker has finished"));
-    for role in ["worker:t1", "reviewer:uuid", "worker:uuid#r2"] {
+    for role in ["worker:t1", "reviewer:uuid"] {
         let notice = terminal_notice(&view, role).unwrap();
         assert!(notice.contains("then the review starts"), "{notice}");
         assert!(notice.contains("make test"), "{notice}");
     }
     assert_eq!(terminal_notice(&view, "worker:other"), None);
+    assert_eq!(terminal_notice(&view, "worker:uuid#r1"), None);
     assert_eq!(terminal_notice(&view, "orchestrator"), None);
 
     let base = check_activity(&checking(running(true))).unwrap();
