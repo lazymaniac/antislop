@@ -3,7 +3,7 @@
 //! first configuration from the CLIs that can.
 
 use crate::Result;
-use crate::config::{Config, ProviderKind, RoleKind, WorkKind};
+use crate::config::{Config, ProfileChain, ProviderKind, RoleKind, WorkKind};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -48,31 +48,45 @@ fn profile_command(config: &Config, name: &str) -> std::result::Result<PathBuf, 
     Ok(resolved)
 }
 
+fn chain_names(chain: ProfileChain) -> Vec<String> {
+    std::iter::once(chain.primary)
+        .chain(chain.fallbacks)
+        .map(|resolved| resolved.profile)
+        .collect()
+}
+
+fn chain_problem(config: &Config, chain: &[String]) -> Option<String> {
+    chain
+        .iter()
+        .map(|name| profile_command(config, name).err())
+        .collect::<Option<Vec<_>>>()
+        .map(|problems| problems.join("; "))
+}
+
 pub(in crate::lean) fn preflight(config: &Config) -> Result<()> {
     let mut problems = launch_problems(config, config.routing.keys().copied());
-    if let Err(error) = profile_command(config, &config.orchestrator.profile) {
-        problems.push(error);
-    }
+    let orchestrator = config.resolve_chain(WorkKind::Orchestration, RoleKind::Orchestrator)?;
+    problems.extend(chain_problem(config, &chain_names(orchestrator)));
     crate::require(problems.is_empty(), &problems.join("; "))
 }
 
-/// Why the profiles routed for `kinds` cannot be launched; empty when every
-/// one of them can. Each problem names the profiles that would launch.
+/// Why the routes of `kinds` cannot be launched; empty when each has a profile
+/// that can. Each problem names the profiles that would launch.
 pub(crate) fn launch_problems(
     config: &Config,
     kinds: impl IntoIterator<Item = WorkKind>,
 ) -> Vec<String> {
-    let mut names = BTreeSet::new();
+    let mut chains = BTreeSet::new();
     for kind in kinds {
         for role in [RoleKind::Executor, RoleKind::Reviewer] {
-            if let Ok(resolved) = config.resolve(kind, role) {
-                names.insert(resolved.profile);
+            if let Ok(chain) = config.resolve_chain(kind, role) {
+                chains.insert(chain_names(chain));
             }
         }
     }
-    let problems = names
+    let problems = chains
         .iter()
-        .filter_map(|name| profile_command(config, name).err())
+        .filter_map(|chain| chain_problem(config, chain))
         .collect::<Vec<_>>();
     if problems.is_empty() {
         return problems;
@@ -369,6 +383,52 @@ mod tests {
             profile.provider = ProviderKind::Codex;
         }
         assert!(launch_problems(&fixed, [WorkKind::Implementation]).is_empty());
+    }
+
+    #[test]
+    fn a_chain_is_refused_only_when_none_of_its_profiles_can_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = initial_config("codex", "codex")
+            .unwrap()
+            .replace("binary = \"codex\"", "binary = \"sh\"")
+            .replace(
+                "[profiles.agent]\n",
+                "[profiles.agent]\nfallback = [\"backup\"]\n",
+            );
+        let missing = |name: &str| {
+            let path = dir.path().join(name).display().to_string();
+            format!("binary = {path:?}\n")
+        };
+        let config = |backup: &str| {
+            let text = format!(
+                "{base}\n[profiles.backup]\nprovider = \"codex\"\neffort = \"high\"\n{backup}"
+            );
+            let mut config = Config::from_toml(&text).unwrap();
+            config.profiles.get_mut("agent").unwrap().binary = Some(dir.path().join("no-main-cli"));
+            config
+        };
+
+        let working = config("");
+        assert_eq!(
+            launch_problems(&working, [WorkKind::Implementation]),
+            Vec::<String>::new()
+        );
+        preflight(&working).unwrap();
+
+        let broken = config(&missing("no-backup-cli"));
+        let problems = launch_problems(&broken, [WorkKind::Implementation]);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        let error = preflight(&broken).unwrap_err().to_string();
+        for text in [&problems[0], &error] {
+            for tried in [
+                "profile `agent` launches",
+                "no-main-cli",
+                "profile `backup` launches",
+                "no-backup-cli",
+            ] {
+                assert!(text.contains(tried), "{tried}: {text}");
+            }
+        }
     }
 
     #[test]

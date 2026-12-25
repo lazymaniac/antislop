@@ -760,6 +760,32 @@ fn session_ids(fixture: &Fixture, name: &str) -> Vec<String> {
     ids
 }
 
+/// Sends `message` to a daemon running `toml`, which `chat` starts. The
+/// frontend and daemon stop when the result is dropped.
+fn start_daemon(
+    fixture: &Fixture,
+    toml: String,
+    message: &str,
+) -> (common::ChildGuard, common::DaemonStateGuard) {
+    std::fs::write(fixture.path("antislop.toml"), toml).unwrap();
+    let daemon_guard = common::DaemonStateGuard(fixture.state());
+    common::runtime_environment(&fixture.project());
+    common::assert_test_socket(Path::new("../state"), &fixture.project());
+    let frontend = Command::new(env!("CARGO_BIN_EXE_antislop"))
+        .current_dir(fixture.project())
+        .arg("chat")
+        .arg("--config")
+        .arg(fixture.path("antislop.toml"))
+        .args(["--state", "../state", message])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(common::ChildGuard::new)
+        .unwrap();
+    (frontend, daemon_guard)
+}
+
 /// Sends `message` to a daemon running `toml`, kills the daemon while
 /// agy-backup holds the turn claude-primary was refused, and lets the restarted
 /// one go on. The frontend and daemon stop when the result is dropped.
@@ -770,37 +796,21 @@ fn restart_during_the_fallback(
 ) -> (common::ChildGuard, common::DaemonStateGuard) {
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     fixture.leave("agy-backup", ".hold", "");
-    let dir = fixture.path("");
-    let daemon_guard = common::DaemonStateGuard(fixture.state());
-    std::fs::write(dir.join("antislop.toml"), toml).unwrap();
-    common::runtime_environment(&fixture.project());
-    common::assert_test_socket(Path::new("../state"), &fixture.project());
-    let frontend = Command::new(env!("CARGO_BIN_EXE_antislop"))
-        .current_dir(fixture.project())
-        .arg("chat")
-        .arg("--config")
-        .arg(dir.join("antislop.toml"))
-        .args(["--state", "../state", message])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(common::ChildGuard::new)
-        .unwrap();
+    let daemon = start_daemon(fixture, toml, message);
     wait_until_holding(fixture, "agy-backup");
     let client = Client::at(&fixture.state());
     let control = |request| client.call(&Request::Control(request));
-    let daemon = control(ControlRequest::Identity).unwrap()["pid"]
+    let crashed = control(ControlRequest::Identity).unwrap()["pid"]
         .as_i64()
         .unwrap() as libc::pid_t;
     // SAFETY: kills the test's own daemon, as a crash would.
-    unsafe { libc::kill(daemon, libc::SIGKILL) };
+    unsafe { libc::kill(crashed, libc::SIGKILL) };
     fixture.take("agy-backup", ".hold");
 
     // The frontend restarts the daemon, which holds the interrupted work.
     wait_for("the daemon never came back", || {
         control(ControlRequest::Identity)
-            .is_ok_and(|identity| identity["pid"].as_i64() != Some(i64::from(daemon)))
+            .is_ok_and(|identity| identity["pid"].as_i64() != Some(i64::from(crashed)))
     });
     let conversation = control(ControlRequest::Conversations).unwrap()[0]["id"]
         .as_str()
@@ -814,18 +824,33 @@ fn restart_during_the_fallback(
             }))
             .is_ok()
     });
-    (frontend, daemon_guard)
+    daemon
 }
+
+/// `toml` with claude-primary in place of the profile each setting names.
+fn routed_to_primary(toml: &str, settings: &[(&str, &str)]) -> String {
+    settings
+        .iter()
+        .fold(toml.to_owned(), |toml, (setting, profile)| {
+            let routed = toml.replace(
+                &format!("{setting} = \"{profile}\""),
+                &format!("{setting} = \"claude-primary\""),
+            );
+            assert_ne!(routed, toml, "{setting}");
+            routed
+        })
+}
+
+const ORCHESTRATION: [(&str, &str); 2] = [
+    ("[orchestrator]\nprofile", "orchestrator"),
+    ("[routing.orchestration]\nexecutor", "orchestrator"),
+];
+const IMPLEMENTATION: (&str, &str) = ("[routing.implementation]\nexecutor", "agent");
 
 #[test]
 fn a_restarted_daemon_resumes_without_a_foreign_session() {
     let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
-    let routed = "[routing.implementation]\nexecutor = ";
-    let toml = fixture.toml.replace(
-        &format!("{routed}\"agent\""),
-        &format!("{routed}\"claude-primary\""),
-    );
-    assert_ne!(toml, fixture.toml);
+    let toml = routed_to_primary(&fixture.toml, &[IMPLEMENTATION]);
     let _daemon = restart_during_the_fallback(&fixture, toml, "/direct Create hello.txt");
     wait_for("the task never ended", || {
         fixture.count("SELECT COUNT(*) FROM tasks WHERE status='approved'") == 1
@@ -839,6 +864,87 @@ fn a_restarted_daemon_resumes_without_a_foreign_session() {
     assert!(
         primary.iter().all(|id| !backup.contains(id)),
         "{primary:?} {backup:?}"
+    );
+}
+
+#[test]
+fn a_main_cli_missing_from_the_start_leaves_the_work_to_the_fallback() {
+    let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
+    let toml = routed_to_primary(&fixture.toml, &ORCHESTRATION);
+    let toml = routed_to_primary(&toml, &[IMPLEMENTATION]);
+    std::fs::remove_file(fixture.path("claude-primary")).unwrap();
+    let _daemon = start_daemon(&fixture, toml, "message-one");
+    let client = Client::at(&fixture.state());
+    wait_for("the orchestrator never answered", || {
+        client
+            .call(&Request::Control(ControlRequest::Identity))
+            .is_ok()
+            && fixture.count("SELECT COUNT(*) FROM messages WHERE author='orchestrator'") == 1
+    });
+    let identity = client
+        .call(&Request::Control(ControlRequest::Identity))
+        .unwrap();
+    assert_eq!(identity["launch_error"], Value::Null, "{identity}");
+
+    let conversation = client
+        .call(&Request::Control(ControlRequest::Conversations))
+        .unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    client
+        .call(&Request::Conversation(ConversationRequest::Send {
+            conversation,
+            operation_id: None,
+            text: "/direct Create hello.txt".into(),
+            to: None,
+            images: vec![],
+        }))
+        .unwrap();
+    wait_for("the task never ended", || {
+        fixture.count("SELECT COUNT(*) FROM tasks WHERE status='approved'") == 1
+    });
+
+    let database = fixture.database();
+    let mut statement = database
+        .prepare("SELECT payload FROM events WHERE kind='agent_switched' ORDER BY seq")
+        .unwrap();
+    let switches: Vec<Value> = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|payload| serde_json::from_str(&payload.unwrap()).unwrap())
+        .collect();
+    for role in ["orchestrator", "worker"] {
+        assert!(
+            switches
+                .iter()
+                .any(|switch| switch["role"].as_str().unwrap().starts_with(role)),
+            "{role}: {switches:?}"
+        );
+    }
+    for switch in &switches {
+        assert_eq!(switch["cause"], "cli_missing", "{switch}");
+        assert_eq!(switch["launched"], false, "{switch}");
+        assert_eq!(switch["to_profile"], "agy-backup", "{switch}");
+    }
+    assert!(fixture.results("orchestrator") >= 1);
+    assert_eq!(fixture.results("worker"), 1);
+
+    let doctor = Command::new(env!("CARGO_BIN_EXE_antislop"))
+        .current_dir(fixture.project())
+        .arg("doctor")
+        .arg("--config")
+        .arg(fixture.path("antislop.toml"))
+        .args(["--state", "../state"])
+        .output()
+        .unwrap();
+    assert!(!doctor.status.success(), "{doctor:?}");
+    let report = String::from_utf8_lossy(&doctor.stdout);
+    assert!(
+        report.lines().any(
+            |line| line.contains("✗ claude-primary") && line.contains("not an executable file")
+        ),
+        "{report}"
     );
 }
 
@@ -974,18 +1080,7 @@ fn the_fallback_and_then_the_main_agent_get_every_message_they_have_not_seen() {
 #[test]
 fn a_restart_during_a_fallback_orchestrator_turn_still_answers_the_question() {
     let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
-    let mut toml = fixture.toml.clone();
-    for routed in [
-        "[orchestrator]\nprofile",
-        "[routing.orchestration]\nexecutor",
-    ] {
-        let primary = toml.replace(
-            &format!("{routed} = \"orchestrator\""),
-            &format!("{routed} = \"claude-primary\""),
-        );
-        assert_ne!(primary, toml);
-        toml = primary;
-    }
+    let toml = routed_to_primary(&fixture.toml, &ORCHESTRATION);
     let _daemon = restart_during_the_fallback(&fixture, toml, "message-one");
     wait_for("the question was never answered", || {
         fixture.count("SELECT COUNT(*) FROM messages WHERE author='orchestrator'") == 1
