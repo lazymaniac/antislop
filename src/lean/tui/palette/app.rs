@@ -66,6 +66,7 @@ impl App {
                 KeyCode::Char('y') => return self.delete_selected_conversation(),
                 KeyCode::Char('n') | KeyCode::Esc => {
                     picker.confirm_delete = false;
+                    picker.discard_work = false;
                     picker.delete_target = None;
                 }
                 _ => {}
@@ -88,6 +89,7 @@ impl App {
                             _ => None,
                         });
                 picker.confirm_delete = picker.delete_target.is_some();
+                picker.discard_work = false;
             }
             KeyCode::Up => picker.move_selection(&self.view, false, 1),
             KeyCode::Down => picker.move_selection(&self.view, true, 1),
@@ -175,6 +177,10 @@ impl App {
         {
             return true;
         }
+        let discard = self
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.discard_work);
         if let Some(picker) = &mut self.picker {
             picker.status = Some("Deleting session...".into());
             picker.invalidate_drawn();
@@ -187,6 +193,7 @@ impl App {
                 .call(&crate::lean::daemon::Request::Session(
                     crate::lean::daemon::SessionRequest::DeleteSession {
                         conversation: selected.id.clone(),
+                        discard,
                     },
                 ))
                 .map_err(|error| error.to_string());
@@ -218,13 +225,24 @@ impl App {
                 target.id == selected.id && target.project == selected.project
             })
         {
-            picker.confirm_delete = false;
-            picker.delete_target = None;
+            let unsaved = result
+                .as_ref()
+                .is_err_and(|error| error.contains(crate::lean::daemon::UNSAVED_WORK));
+            picker.confirm_delete = unsaved;
+            picker.discard_work = unsaved;
+            if !unsaved {
+                picker.delete_target = None;
+            }
             picker.status = result.as_ref().err().cloned();
             picker.invalidate_drawn();
         }
         match result {
-            Ok(_) => {
+            Ok(reply) => {
+                let kept = reply["kept_branch"]
+                    .as_str()
+                    .map_or(String::new(), |branch| {
+                        format!(" Branch {branch} is kept: main does not contain it.")
+                    });
                 if let Some(picker) = &mut self.picker
                     && picker.kind == Kind::Conversations
                 {
@@ -261,7 +279,7 @@ impl App {
                         .retain(|item| item["id"] != selected.id);
                 }
                 self.notice = Some(format!(
-                    "Session {} ({}) and its history permanently deleted.",
+                    "Session {} ({}) and its files permanently deleted.{kept}",
                     selected.id, selected.project
                 ));
             }

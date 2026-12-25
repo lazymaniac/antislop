@@ -1002,3 +1002,37 @@ fn mouse_release_after_a_pick_does_not_reach_the_native_terminal() {
     }
     assert_eq!(forwarded(), [MouseEventKind::Moved, PRESS]);
 }
+
+#[test]
+fn unsaved_work_asks_again_before_the_session_is_deleted() {
+    use super::super::App;
+    let mut app = App::test_app();
+    let target = ConversationItem {
+        id: "old-session".into(),
+        project: app.project.clone(),
+        title: "Old session".into(),
+    };
+    let mut picker = Picker::new(Kind::Conversations);
+    picker.conversations.push(target.clone());
+    picker.delete_target = Some(target.clone());
+    app.picker = Some(picker);
+    let refusal = format!("{}: draft.txt", crate::lean::daemon::UNSAVED_WORK);
+    app.apply_conversation_deleted(target.project.clone(), target.id.clone(), Err(refusal));
+
+    let picker = app.picker.as_ref().unwrap();
+    assert!(picker.confirm_delete && picker.discard_work);
+    assert!(picker.status.as_deref().unwrap().contains("draft.txt"));
+    app.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+    let picker = app.picker.as_ref().unwrap();
+    assert!(!picker.confirm_delete && !picker.discard_work);
+
+    let reply = serde_json::json!({"kept_branch": "feat/result"});
+    app.apply_conversation_deleted(target.project, target.id, Ok(reply));
+    assert!(
+        app.notice
+            .as_deref()
+            .unwrap()
+            .contains("Branch feat/result is kept")
+    );
+    assert!(app.picker.as_ref().unwrap().conversations.is_empty());
+}

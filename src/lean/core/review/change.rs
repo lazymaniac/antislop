@@ -618,7 +618,8 @@ mod tests {
             .expect("session lifecycle mutex");
         let deleting_core = core.clone();
         let conversation = session.id.clone();
-        let deleting = std::thread::spawn(move || deleting_core.delete_session(&conversation));
+        let deleting =
+            std::thread::spawn(move || deleting_core.delete_session(&conversation, false));
         while core.activity.plans.try_lock().is_ok() {
             std::thread::yield_now();
         }

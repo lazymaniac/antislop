@@ -405,6 +405,7 @@ impl Picker {
             current_conversation: None,
             projects: Vec::new(),
             confirm_delete: false,
+            discard_work: false,
             delete_target: None,
             recommendation: None,
             drawn: None,
@@ -621,8 +622,13 @@ impl Picker {
             self.delete_target.as_ref().map_or_else(
                 || theme.chrome(" delete session? y confirm · n/Esc cancel "),
                 |target| {
+                    let lost = if self.discard_work {
+                        " and its unsaved work"
+                    } else {
+                        ""
+                    };
                     format!(
-                        " delete {}? {}",
+                        " delete {}{lost}? {}",
                         target.title,
                         theme.chrome("y confirm · n/Esc cancel ")
                     )

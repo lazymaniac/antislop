@@ -4,6 +4,8 @@ use crate::lean::core::worktree::paths::task_view_paths;
 use crate::lean::core::worktree::paths::{release_view, task_path_component};
 use crate::lean::*;
 
+pub(in crate::lean::core) mod allocations;
+
 /// A checkout lease excludes cleanup from every in-flight checkout user.
 pub(in crate::lean) struct WorktreeLease<'a> {
     core: &'a Core,

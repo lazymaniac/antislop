@@ -76,6 +76,7 @@ fn identity(context: &Context<'_>, request: Request) -> Result<Route> {
                 "config": config,
                 "config_modified": core.config.modified(),
                 "launch_path": std::env::var("PATH").ok(),
+                "leftovers": core.worktrees.leftovers.get(),
                 "launch_error": crate::lean::doctor::preflight(&core.config_snapshot()).err().map(|e|e.to_string()),
             })
         }),

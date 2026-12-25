@@ -81,6 +81,8 @@ pub(in crate::lean) struct WorktreeState {
     pub(in crate::lean::core) leases:
         Mutex<HashMap<PathBuf, crate::lean::core::worktree::cleanup::WorktreeLeaseState>>,
     pub(in crate::lean::core) lease_changed: std::sync::Condvar,
+    /// What deleted sessions left, found when the state was opened.
+    pub(in crate::lean) leftovers: std::sync::OnceLock<String>,
 }
 
 /// Locks that serialize work across conversations.
@@ -342,7 +344,7 @@ mod scope_tests {
         assert!(core.busy());
         assert!(!core.is_idle(&conversation));
         assert!(
-            core.delete_session(&conversation)
+            core.delete_session(&conversation, false)
                 .unwrap_err()
                 .to_string()
                 .contains("stop this session")
@@ -352,7 +354,7 @@ mod scope_tests {
         drop(operation);
         assert!(!core.busy());
         assert!(core.is_idle(&conversation));
-        core.delete_session(&conversation).unwrap();
+        core.delete_session(&conversation, false).unwrap();
         let retained = core
             .store
             .create_conversation(dir.path().to_str().unwrap())

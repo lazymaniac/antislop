@@ -288,13 +288,13 @@ fn paged_events_and_sessions(context: &Context<'_>, request: Request) -> Result<
                 json!(core.sessions(&conversation)?)
             })
         }
-        Request::Session(crate::lean::daemon::SessionRequest::DeleteSession { conversation }) => {
-            Route::Handled({
-                validate_project_conversation(core, project, &conversation)?;
-                core.delete_session(&conversation)?;
-                Value::Null
-            })
-        }
+        Request::Session(crate::lean::daemon::SessionRequest::DeleteSession {
+            conversation,
+            discard,
+        }) => Route::Handled({
+            validate_project_conversation(core, project, &conversation)?;
+            json!({"kept_branch": core.delete_session(&conversation, discard)?})
+        }),
         request => Route::Unmatched(request),
     })
 }

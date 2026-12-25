@@ -710,6 +710,7 @@ fn grouped_requests_reach_each_daemon_dispatch_domain() {
         .client
         .call(&Request::Session(SessionRequest::DeleteSession {
             conversation: conversation.clone(),
+            discard: false,
         }))
         .unwrap();
     assert!(

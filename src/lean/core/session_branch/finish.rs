@@ -1,8 +1,8 @@
 use super::*;
 
-struct FinishLease<'a> {
-    core: &'a Core,
-    conversation: &'a str,
+pub(super) struct FinishLease<'a> {
+    pub(super) core: &'a Core,
+    pub(super) conversation: &'a str,
 }
 
 impl Drop for FinishLease<'_> {
@@ -234,21 +234,7 @@ impl Core {
         if !self.native.retire_conversation(&conversation.id)? {
             return Ok(());
         }
-        let all_tasks = {
-            let ids = self
-                .store
-                .db()
-                .prepare("SELECT id FROM tasks WHERE conversation_id=?1")?
-                .query_map([&conversation.id], |row| row.get::<_, String>(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            ids.iter()
-                .map(|id| {
-                    self.store
-                        .task_by_id(id)?
-                        .ok_or_else(|| Error::Invalid("session task disappeared".into()))
-                })
-                .collect::<Result<Vec<_>>>()?
-        };
+        let all_tasks = self.store.tasks_of_conversation(Some(&conversation.id))?;
         let project = PathBuf::from(&conversation.project);
         let completed_tasks = self.store.plan(&plan)?;
         let summary = self.session_completion_summary(&completed_tasks)?;

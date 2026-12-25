@@ -121,13 +121,13 @@ fn preparation_releases_plans_and_cancellation_rolls_back_real_queue() {
     assert!(!core.is_idle(&conversation));
     core.pause(&conversation, true).unwrap();
     assert!(core.store.paused(&conversation).unwrap());
-    assert!(core.delete_session(&conversation).is_err());
+    assert!(core.delete_session(&conversation, false).is_err());
     assert!(core.is_idle(&other));
     core.pause(&other, true).unwrap();
     core.store
         .add_message(&other, "user", "independent work")
         .unwrap();
-    core.delete_session(&other).unwrap();
+    core.delete_session(&other, false).unwrap();
     let starting = core.locks.turn(&conversation, "plan-start");
     assert!(starting.try_lock().is_err());
     let competing = core.clone();
