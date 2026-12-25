@@ -1,13 +1,18 @@
 use super::*;
+use crate::lean::core::plan::review::ReviewRecovery;
+use crate::lean::core::review::recovery::ReviewContinuation;
 use crate::lean::core::task::execution::reviewer_setup;
 
 mod finish;
+
+pub(super) const ASSIGNMENT: &str = "manual_review";
 
 struct ManualReview {
     snapshot: String,
     base: String,
     stat: String,
     verdict: Verdict,
+    recorded: Option<String>,
 }
 
 pub(super) fn apply(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
@@ -19,10 +24,16 @@ pub(super) fn apply(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     let fixed = git::changed_files(&work.project, &review.base, &review.snapshot)?;
     work.task.feedback = Some(feedback(&review, &work.spec, &fixed, work.task.round));
     if review.verdict.approved {
-        finish::approve(core, work, &review, &fixed)
+        finish::approve(core, work, &review, &fixed)?;
     } else {
-        finish::reject(core, work, &review, &fixed)
+        finish::reject(core, work, &review, &fixed)?;
     }
+    if let Some(origin) = review.recorded
+        && !core.fenced()
+    {
+        core.store.complete_committed_turn(&origin, true)?;
+    }
+    Ok(())
 }
 
 fn await_consent(
@@ -91,17 +102,46 @@ fn prepare_review(core: &Core, work: &mut RecoveryWork) -> Result<ManualReview> 
         .unwrap_or_else(|| git::head(&work.project).unwrap_or_default());
     let stat = git::diff_stat(&work.project, &base, &snapshot)?;
     let changes = tasks::changes_text(&base, &snapshot, &stat);
-    work.task.round += 1;
+    let binding = crate::hash(&serde_json::to_vec(&(
+        git::tree_identity(&work.project, &snapshot)?,
+        &base,
+        &work.task.spec,
+    ))?);
+    let unchanged = work
+        .interrupted
+        .as_ref()
+        .is_some_and(|claim| claim.binding.as_deref() == Some(binding.as_str()));
+    if !unchanged {
+        work.task.round += 1;
+    }
     work.task.verdict = None;
     work.task.base = Some(base.clone());
     work.task.result = Some(snapshot.clone());
+    let round = work.task.round;
+    work.task
+        .feedback
+        .get_or_insert_with(|| json!({"round": round}))["manual_review_round"] = json!(round);
     {
         let _graph = core.locks.graph();
         let _integration = core.locks.integration();
         super::ensure_current(core, work)?;
         core.set_status(&work.req.conversation, &mut work.task, status::REVIEWING)?;
     }
-    let verdict = run_reviewer(core, work, &snapshot, &changes)?;
+    let continuation = match &work.interrupted {
+        Some(claim) => core.review_continuation(
+            claim,
+            &format!("reviewer:{}", work.task.id),
+            (!unchanged).then_some("the project files or task contract changed"),
+        )?,
+        None => ReviewContinuation::Run(None),
+    };
+    let (verdict, recorded) = match continuation {
+        ReviewContinuation::Decided { origin, outcome } => (outcome.verdict, Some(origin)),
+        ReviewContinuation::Run(recovery) => {
+            let verdict = run_reviewer(core, work, &snapshot, &changes, binding, recovery)?;
+            (verdict, None)
+        }
+    };
     let obligations = tasks::obligations(&work.spec);
     let mut verdict = verdict;
     tasks::settle(
@@ -114,6 +154,7 @@ fn prepare_review(core: &Core, work: &mut RecoveryWork) -> Result<ManualReview> 
         base,
         stat,
         verdict,
+        recorded,
     })
 }
 
@@ -122,8 +163,15 @@ fn run_reviewer(
     work: &mut RecoveryWork,
     snapshot: &str,
     changes: &str,
+    binding: String,
+    recovery: Option<ReviewRecovery>,
 ) -> Result<Verdict> {
-    let (setup, project) = reviewer_setup(core, work, snapshot)?;
+    let (mut setup, project) = reviewer_setup(core, work, snapshot)?;
+    setup.recovery_origin = recovery.map(|recovery| recovery.origin);
+    setup.assignment = Some(store::WorkflowAssignment {
+        binding: Some(binding),
+        ..store::WorkflowAssignment::for_task(ASSIGNMENT, &work.task.id, &work.task.spec)
+    });
     let upstream = core.upstream(&work.task.plan_id, &work.spec)?;
     let context = format!(
         crate::lean::prompts::template!(MANUAL_SNAPSHOT_REVIEW_CONTEXT),

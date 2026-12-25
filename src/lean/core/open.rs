@@ -46,6 +46,8 @@ impl Core {
     /// pending agent mail and delivered answers. Each step is a no-op when
     /// its work already runs.
     pub(in crate::lean) fn resume_held_work(self: &Arc<Self>, conversation: &str) -> Result<()> {
+        let _restarting = self.locks.restarting.lock().expect("restart mutex");
+        self.resume_interrupted_reviews(conversation)?;
         if let Some(plan) = self.store.accepted_plan(conversation)?
             && self.has_continuable_work(conversation, &plan)?
         {
@@ -215,11 +217,20 @@ fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Star
     }
     wake_planning(core)?;
     if accepting {
+        let _restarting = core.locks.restarting.lock().expect("restart mutex");
+        resume_reviews(core)?;
         resume_cut_off(core, &interrupted.cut_off)?;
         resume_interrupted(core, &runnable)?;
         resume_unfinished_final_audits(core)?;
         answer_pending_mail(core)?;
         core.replay_delivered_answers()?;
+    }
+    Ok(())
+}
+
+fn resume_reviews(core: &Arc<Core>) -> Result<()> {
+    for conversation in core.store.conversations()? {
+        core.resume_interrupted_reviews(&conversation.id)?;
     }
     Ok(())
 }

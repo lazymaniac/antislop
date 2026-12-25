@@ -3,7 +3,7 @@ use antislop::{
     config::Config,
     lean::{Core, Startup, store::TurnStatus},
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -2660,98 +2660,112 @@ fn interrupted_workflow_claims_keep_their_assignments() {
     );
 }
 
-#[test]
-fn force_stop_resumes_unanswered_orchestration() {
-    use antislop::lean::{
-        PLANNER, REPLAN,
-        daemon::{Client, ControlRequest, ConversationRequest, Request},
-        store::{Mail, Store},
-    };
-    use std::os::unix::fs::PermissionsExt;
-    use std::process::{Command, Stdio};
-    use std::sync::Barrier;
+struct ScriptedDaemon {
+    _daemon: common::DaemonStateGuard,
+    _directory: common::TestDir,
+    root: PathBuf,
+    state: PathBuf,
+}
 
-    let dir = common::tempdir();
-    let root = dir.path().canonicalize().unwrap();
-    let project = root.join("project");
-    let state = root.join("state");
-    let _daemon = common::DaemonStateGuard(state.clone());
-    init_project(&project);
+impl ScriptedDaemon {
+    fn new(turn: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
 
-    let launches_path = root.join("launches.jsonl");
-    let hold_path = root.join("hold");
-    let codex = root.join("barrier-codex");
-    std::fs::write(
-        &codex,
-        format!(
+        let directory = common::tempdir();
+        let root = directory.path().canonicalize().unwrap();
+        let state = root.join("state");
+        init_project(&root.join("project"));
+        let codex = root.join("barrier-codex");
+        let prelude = format!(
             r#"#!/usr/bin/env python3
 import json, os, sys, time
 root = {root:?}
-launches = {launches:?}
-hold = {hold:?}
 argv = sys.argv[1:]
 prompt = argv[-1] if argv else ""
-with open(launches, "a") as fh:
+with open(os.path.join(root, "launches.jsonl"), "a") as fh:
     fh.write(json.dumps({{"argv": argv, "prompt": prompt}}) + "\n")
     fh.flush()
-is_planner = ("PLAN-S1" in argv) or ("You are the planner" in prompt)
-thread_id = "PLAN-S1" if is_planner else "ORCH-S1"
-if os.path.exists(hold):
-    tag = open(hold).read().strip()
-    if tag:
-        open(os.path.join(root, "entered-" + tag), "w").write("entered\n")
-        while os.path.exists(hold) and open(hold).read().strip() == tag:
-            time.sleep(0.01)
-print(json.dumps({{"type": "thread.started", "thread_id": thread_id}}), flush=True)
-answer = "planner-ok" if is_planner else ("answer: " + (prompt.splitlines()[-1] if prompt else ""))
-print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": answer}}}}), flush=True)
-print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "output_tokens": 1}}}}), flush=True)
+hold = os.path.join(root, "hold")
+
+def barrier():
+    if os.path.exists(hold):
+        tag = open(hold).read().strip()
+        if tag:
+            open(os.path.join(root, "entered-" + tag), "w").write("entered\n")
+            while os.path.exists(hold) and open(hold).read().strip() == tag:
+                time.sleep(0.01)
+
+def reply(thread, answer):
+    print(json.dumps({{"type": "thread.started", "thread_id": thread}}), flush=True)
+    print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": answer}}}}), flush=True)
+    print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "output_tokens": 1}}}}), flush=True)
 "#,
             root = root.to_string_lossy(),
-            launches = launches_path.to_string_lossy(),
-            hold = hold_path.to_string_lossy(),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::interactive(&codex);
-    let config_path = root.join("antislop.toml");
-    std::fs::write(&config_path, common::fixture_config_toml(&codex, None)).unwrap();
+        );
+        std::fs::write(&codex, prelude + turn).unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::interactive(&codex);
+        std::fs::write(
+            root.join("antislop.toml"),
+            common::fixture_config_toml(&codex, None),
+        )
+        .unwrap();
+        Self {
+            _daemon: common::DaemonStateGuard(state.clone()),
+            _directory: directory,
+            root,
+            state,
+        }
+    }
 
-    let start_daemon = || -> common::ChildGuard {
-        let _ = std::fs::remove_file(state.join("stopped"));
+    fn start(&self) -> common::ChildGuard {
+        use antislop::lean::daemon::{Client, ControlRequest, Request};
+        use std::process::{Command, Stdio};
+
+        let _ = std::fs::remove_file(self.state.join("stopped"));
+        let project = self.root.join("project");
         let mut command = Command::new(env!("CARGO_BIN_EXE_antislop"));
         command
             .arg("__core")
             .arg(&project)
-            .arg(&config_path)
-            .arg(&state)
+            .arg(self.root.join("antislop.toml"))
+            .arg(&self.state)
             .current_dir(&project)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let guard = common::ChildGuard::new(command.spawn().unwrap());
-        let client = Client::at(&state);
+        let client = Client::at(&self.state);
         common::wait_until("daemon did not become ready", || {
             client
                 .call(&Request::Control(ControlRequest::Identity))
                 .is_ok()
         });
         guard
-    };
-    let force_stop = |mut guard: common::ChildGuard| {
-        let output = Command::new(env!("CARGO_BIN_EXE_antislop"))
-            .current_dir(&root)
-            .args(["stop", "--state", state.to_str().unwrap(), "--force"])
+    }
+
+    fn force_stop(&self, mut guard: common::ChildGuard) {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_antislop"))
+            .current_dir(&self.root)
+            .args(["stop", "--state", self.state.to_str().unwrap(), "--force"])
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         common::wait_until("daemon did not exit after force stop", || {
             guard.try_wait().unwrap().is_some()
         });
-    };
-    let read_launches = || -> Vec<serde_json::Value> {
-        match std::fs::read_to_string(&launches_path) {
+    }
+
+    fn hold(&self, tag: &str) {
+        std::fs::write(self.root.join("hold"), tag).unwrap();
+    }
+
+    fn release(&self) {
+        let _ = std::fs::remove_file(self.root.join("hold"));
+    }
+
+    fn launches(&self) -> Vec<serde_json::Value> {
+        match std::fs::read_to_string(self.root.join("launches.jsonl")) {
             Ok(text) => text
                 .lines()
                 .filter(|line| !line.trim().is_empty())
@@ -2759,13 +2773,35 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
                 .collect(),
             Err(_) => Vec::new(),
         }
-    };
+    }
+}
 
-    let client = Client::at(&state);
+#[test]
+fn force_stop_resumes_unanswered_orchestration() {
+    use antislop::lean::{
+        PLANNER, REPLAN,
+        daemon::{Client, ControlRequest, ConversationRequest, Request},
+        store::{Mail, Store},
+    };
+    use std::sync::Barrier;
+
+    let scripted = ScriptedDaemon::new(
+        r#"
+is_planner = ("PLAN-S1" in argv) or ("You are the planner" in prompt)
+barrier()
+if is_planner:
+    reply("PLAN-S1", "planner-ok")
+else:
+    reply("ORCH-S1", "answer: " + (prompt.splitlines()[-1] if prompt else ""))
+"#,
+    );
+    let (root, state) = (&scripted.root, &scripted.state);
+
+    let client = Client::at(state);
 
     // --- 1. Orchestrator: saved ID + delivered floor == interrupted boundary,
     // pending mail & delivered-answer receipt, concurrent continue, and second interruption ---
-    let daemon = start_daemon();
+    let daemon = scripted.start();
     // Opening a store writes, which can fail a turn of the running daemon;
     // open it once and only read through it while a turn runs.
     let store = Store::open(&state.join("core.db")).unwrap();
@@ -2830,7 +2866,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     }
 
     // Active barrier for interrupted orchestrator turn #1.
-    std::fs::write(&hold_path, "orch-1").unwrap();
+    scripted.hold("orch-1");
     client
         .call(&Request::Conversation(ConversationRequest::Send {
             conversation: conv_orch.clone(),
@@ -2858,14 +2894,14 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
         );
         turn.upto_message
     };
-    force_stop(daemon);
+    scripted.force_stop(daemon);
 
     // Restart (Startup::Hold): no invocation until continue.
-    let launches_before_continue = read_launches().len();
-    let daemon = start_daemon();
+    let launches_before_continue = scripted.launches().len();
+    let daemon = scripted.start();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(
-        read_launches().len(),
+        scripted.launches().len(),
         launches_before_continue,
         "held restart must not launch any agent before continue"
     );
@@ -2884,7 +2920,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     }
 
     // Concurrent continue requests while successor enters barrier #2 -> only one successor launches.
-    std::fs::write(&hold_path, "orch-2").unwrap();
+    scripted.hold("orch-2");
     let barrier = Arc::new(Barrier::new(2));
     let mut handles = Vec::new();
     for _ in 0..2 {
@@ -2909,7 +2945,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
         root.join("entered-orch-2").exists()
     });
     std::thread::sleep(Duration::from_millis(200));
-    let launches_after_concurrent = read_launches();
+    let launches_after_concurrent = scripted.launches();
     assert_eq!(
         launches_after_concurrent.len(),
         launches_before_continue + 1,
@@ -2931,13 +2967,13 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
     );
 
     // Interrupt the successor itself and verify the same recovery remains possible!
-    force_stop(daemon);
-    let _ = std::fs::remove_file(&hold_path);
-    let launches_before_second_continue = read_launches().len();
-    let daemon = start_daemon();
+    scripted.force_stop(daemon);
+    scripted.release();
+    let launches_before_second_continue = scripted.launches().len();
+    let daemon = scripted.start();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(
-        read_launches().len(),
+        scripted.launches().len(),
         launches_before_second_continue,
         "second held restart must not launch before continue"
     );
@@ -2963,7 +2999,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
         },
     );
     {
-        let launches = read_launches();
+        let launches = scripted.launches();
         assert_eq!(launches.len(), launches_before_second_continue + 1);
         let last = launches.last().unwrap();
         let argv: Vec<String> = serde_json::from_value(last["argv"].clone()).unwrap();
@@ -3082,7 +3118,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
             .seq
     };
 
-    std::fs::write(&hold_path, "plan-1").unwrap();
+    scripted.hold("plan-1");
     // Pause->Continue wakes the queued REPLAN for the planner.
     client
         .call(&Request::Conversation(ConversationRequest::Pause {
@@ -3105,14 +3141,14 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
             plan_upto
         );
     }
-    force_stop(daemon);
+    scripted.force_stop(daemon);
 
-    let _ = std::fs::remove_file(&hold_path);
-    let launches_before_plan_continue = read_launches().len();
-    let daemon = start_daemon();
+    scripted.release();
+    let launches_before_plan_continue = scripted.launches().len();
+    let daemon = scripted.start();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(
-        read_launches().len(),
+        scripted.launches().len(),
         launches_before_plan_continue,
         "held planner must not launch before continue"
     );
@@ -3133,7 +3169,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
                 .is_empty()
     });
     {
-        let launches = read_launches();
+        let launches = scripted.launches();
         assert_eq!(launches.len(), launches_before_plan_continue + 1);
         let argv: Vec<String> =
             serde_json::from_value(launches.last().unwrap()["argv"].clone()).unwrap();
@@ -3172,7 +3208,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
         .as_str()
         .unwrap()
         .to_owned();
-    std::fs::write(&hold_path, "cancel-1").unwrap();
+    scripted.hold("cancel-1");
     client
         .call(&Request::Conversation(ConversationRequest::Send {
             conversation: conv_cancel.clone(),
@@ -3192,10 +3228,10 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
             revision_token: None,
         }))
         .unwrap();
-    let _ = std::fs::remove_file(&hold_path);
-    force_stop(daemon);
-    let launches_after_cancel = read_launches().len();
-    let daemon = start_daemon();
+    scripted.release();
+    scripted.force_stop(daemon);
+    let launches_after_cancel = scripted.launches().len();
+    let daemon = scripted.start();
     client
         .call(&Request::Conversation(ConversationRequest::Pause {
             conversation: conv_cancel.clone(),
@@ -3204,7 +3240,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
         .unwrap();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(
-        read_launches().len(),
+        scripted.launches().len(),
         launches_after_cancel,
         "explicitly cancelled turn must not be selected as an unfinished request"
     );
@@ -3216,5 +3252,208 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "outp
                 .is_empty()
         );
     }
-    force_stop(daemon);
+    scripted.force_stop(daemon);
+}
+
+#[test]
+fn force_stop_continues_proposal_and_revision_reviews() {
+    use antislop::lean::{
+        REPLAN,
+        daemon::{Client, ControlRequest, ConversationRequest, Request},
+        store::Store,
+    };
+    use serde_json::{Value, json};
+
+    let scripted = ScriptedDaemon::new(
+        r##"
+contract = {"id": "p1", "title": "Inspect", "goal": "Inspect the project", "kind": "analysis",
+            "change_kind": "none", "deferred": True,
+            "acceptance_criteria": [{"id": "C1", "text": "verified"}]}
+if "REVIEW-S1" in argv or "independent plan reviewer" in prompt:
+    refused = "was refused" in prompt
+    severity = "bogus" if os.path.exists(hold) and not refused else None
+    if refused:
+        barrier()
+    findings = [{"severity": severity, "issue": "x", "where": "p1"}] if severity else []
+    verdict = {"approved": not findings, "findings": findings}
+    reply("REVIEW-S1", "```verdict\n" + json.dumps(verdict) + "\n```")
+elif "You are the planner" in prompt:
+    reply("PLAN-S1", "# Plan\n```plan\n" + json.dumps({"tasks": [contract]}) + "\n```")
+else:
+    reply("ORCH-S1", "noted")
+"##,
+    );
+    let state = &scripted.state;
+    let daemon = scripted.start();
+    let client = Client::at(state);
+    let store = Store::open(&state.join("core.db")).unwrap();
+    let conversation = client
+        .call(&Request::Control(ControlRequest::Start))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let asked = store
+        .add_message(&conversation, "user", "Inspect the project")
+        .unwrap();
+    store
+        .interview_summary(&conversation, "Inspect the project", asked.seq)
+        .unwrap();
+    {
+        let db = rusqlite::Connection::open(state.join("core.db")).unwrap();
+        db.execute(
+            "UPDATE session_workflow SET phase='planning' WHERE conversation_id=?1",
+            [&conversation],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT OR REPLACE INTO teams(conversation_id,team,reason,origin,version,updated_ms)
+             VALUES(?1,'no-quality-gates','direct planner test','user',1,1)",
+            [&conversation],
+        )
+        .unwrap();
+    }
+    store
+        .add_message(&conversation, REPLAN, "Plan the inspection")
+        .unwrap();
+    let resume = || {
+        client
+            .call(&Request::Conversation(ConversationRequest::Pause {
+                conversation: conversation.clone(),
+                paused: false,
+            }))
+            .unwrap();
+    };
+    let events = |kind: &str| -> Vec<Value> {
+        store
+            .events_since(&conversation, 0, 2_000)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == kind)
+            .map(|event| event.payload)
+            .collect()
+    };
+    let claimed = |kind: &str| {
+        store
+            .pending_interruption_claims(&conversation)
+            .unwrap()
+            .iter()
+            .any(|claim| claim.owner_kind == kind)
+    };
+    let held_review = |tag: &str| {
+        common::wait_until("the reviewer did not reach the barrier", || {
+            scripted.root.join(format!("entered-{tag}")).exists()
+                && store
+                    .last_turn(&conversation, "plan-reviewer")
+                    .unwrap()
+                    .is_some_and(|turn| turn.session_id.as_deref() == Some("REVIEW-S1"))
+        });
+        scripted.launches().len()
+    };
+    let restart_and_continue = |daemon, done: &dyn Fn() -> bool| {
+        scripted.force_stop(daemon);
+        scripted.release();
+        let before = scripted.launches().len();
+        let daemon = scripted.start();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(scripted.launches().len(), before, "held work must not run");
+        assert!(store.paused(&conversation).unwrap());
+        resume();
+        common::wait_until("the held review was not concluded", done);
+        let launched = scripted.launches().split_off(before);
+        let reviews: Vec<Vec<String>> = launched
+            .iter()
+            .filter(|launch| {
+                let argv = launch["argv"].to_string();
+                argv.contains("REVIEW-S1") || argv.contains("independent plan reviewer")
+            })
+            .map(|launch| serde_json::from_value(launch["argv"].clone()).unwrap())
+            .collect();
+        assert_eq!(reviews.len(), 1, "{launched:?}");
+        assert!(
+            reviews[0].iter().any(|arg| arg == "resume")
+                && reviews[0].iter().any(|arg| arg == "REVIEW-S1"),
+            "the review must continue its session: {reviews:?}"
+        );
+        assert!(
+            !launched.iter().any(|launch| launch["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("You are the planner")),
+            "nothing is planned again: {launched:?}"
+        );
+        daemon
+    };
+
+    scripted.hold("proposal");
+    resume();
+    held_review("proposal");
+    let plan = store.latest_plan(&conversation).unwrap()[0].plan_id.clone();
+    assert!(events("plan_proposed").is_empty());
+    let daemon = restart_and_continue(daemon, &|| !events("plan_proposed").is_empty());
+
+    let published = events("plan_proposed");
+    assert_eq!(published.len(), 1, "{published:?}");
+    assert_eq!(published[0]["plan"], plan.as_str());
+    assert_eq!(published[0]["review"]["approved"], true);
+    assert_eq!(store.latest_plan(&conversation).unwrap()[0].plan_id, plan);
+    assert!(events("plan_rejected").is_empty());
+    assert_eq!(store.accepted_plan(&conversation).unwrap(), None);
+    common::wait_until("the proposal claim did not settle", || !claimed("proposal"));
+    common::wait_until("the conversation did not settle", || {
+        store
+            .last_turn(&conversation, "orchestrator")
+            .unwrap()
+            .is_none_or(|turn| turn.status != TurnStatus::Running)
+    });
+
+    store.queue_plan(&conversation, &plan).unwrap();
+    scripted.hold("revision");
+    let revision_key = "6f9d2c1a-3b4e-4a7d-9c55-0d2f8a1b7e31";
+    let receipt = client
+        .call(&Request::Conversation(ConversationRequest::RevisePlan {
+            conversation: conversation.clone(),
+            operation_id: Some(revision_key.into()),
+            revision: serde_json::from_value(json!({
+                "plan": plan, "base_revision": 0, "reason": "narrow the goal", "retire": [],
+                "scope": "Inspect only storage",
+                "tasks": [{"id": "p1", "title": "Inspect", "goal": "Inspect only storage",
+                    "kind": "analysis", "change_kind": "none", "deferred": true,
+                    "acceptance_criteria": [{"id": "C1", "text": "verified"}]}],
+            }))
+            .unwrap(),
+            request_ai_review: true,
+        }))
+        .unwrap();
+    let request = receipt["request"].as_str().unwrap().to_owned();
+    held_review("revision");
+    assert_eq!(store.revision_job(&request).unwrap()["state"], "reviewing");
+    let daemon = restart_and_continue(daemon, &|| {
+        store.revision_job(&request).unwrap()["state"] != "interrupted"
+            && store.revision_job(&request).unwrap()["state"] != "reviewing"
+    });
+
+    let job = store.revision_job(&request).unwrap();
+    assert_eq!(job["state"], "awaiting_acceptance", "{job}");
+    assert_eq!(job["request_key"], revision_key);
+    assert_eq!(job["payload"]["reason"], "narrow the goal");
+    let db = rusqlite::Connection::open(state.join("core.db")).unwrap();
+    let count = |query: &str| -> i64 { db.query_row(query, [], |row| row.get(0)).unwrap() };
+    assert_eq!(count("SELECT count(*) FROM plan_revision_jobs"), 1);
+    assert_eq!(count("SELECT count(*) FROM plan_heads WHERE revision>0"), 0);
+    assert_eq!(
+        store.plan(&plan).unwrap()[0].spec["goal"],
+        "Inspect the project"
+    );
+    assert!(
+        !store
+            .messages_after(&conversation, 0)
+            .unwrap()
+            .iter()
+            .any(|message| message.text.contains("rejected"))
+    );
+    common::wait_until("the revision claim did not settle", || {
+        !claimed("revision_job")
+    });
+    scripted.force_stop(daemon);
 }

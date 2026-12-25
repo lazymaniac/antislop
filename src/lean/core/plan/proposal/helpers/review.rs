@@ -1,4 +1,14 @@
 use super::*;
+use crate::lean::core::plan::review::ReviewRecovery;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+pub(in crate::lean::core::plan::proposal) struct RetainedProposal {
+    pub(in crate::lean::core::plan::proposal) plan: String,
+    pub(in crate::lean::core::plan::proposal) specs: Vec<TaskContract>,
+    pub(in crate::lean::core::plan::proposal) text: String,
+    pub(in crate::lean::core::plan::proposal) addressed: Vec<u64>,
+}
 
 impl Core {
     #[allow(clippy::too_many_arguments)]
@@ -12,20 +22,18 @@ impl Core {
         cancel: &AtomicBool,
         text: &str,
         addressed: Option<&[u64]>,
+        recovery: Option<ReviewRecovery>,
     ) -> Result<std::result::Result<Verdict, String>> {
         record_plan_review_start(&self.store, conversation, &plan.id)?;
         let assignment = store::WorkflowAssignment {
             owner_kind: "proposal".into(),
             owner_id: plan.id.clone(),
-            payload: Some(
-                json!({
-                    "plan": plan.id,
-                    "specs": specs,
-                    "text": text,
-                    "addressed": addressed.unwrap_or_default(),
-                })
-                .to_string(),
-            ),
+            payload: Some(serde_json::to_string(&RetainedProposal {
+                plan: plan.id.clone(),
+                specs: specs.to_vec(),
+                text: text.to_owned(),
+                addressed: addressed.unwrap_or_default().to_vec(),
+            })?),
             request_key: None,
             binding: None,
         };
@@ -40,6 +48,7 @@ impl Core {
             project,
             cancel,
             Some(assignment),
+            recovery,
             |first, request, inputs| {
                 let prompt = tasks::render_candidate_review(
                     &project_text,
@@ -53,6 +62,7 @@ impl Core {
                 prompt
             },
         )
+        .map(|result| result.map(|outcome| outcome.verdict))
     }
 
     pub(in crate::lean::core::plan::proposal) fn cancel_proposed_plan(

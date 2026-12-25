@@ -282,6 +282,7 @@ impl Core {
     pub(in crate::lean) fn orchestrate(self: &Arc<Self>, conversation: &str, cancel: &AtomicBool) {
         loop {
             self.apply_committed_replies(conversation, cancel);
+            self.resume_interrupted_proposal(conversation, cancel);
             let Some(request) = self.next_orchestration_request(conversation, cancel) else {
                 return;
             };

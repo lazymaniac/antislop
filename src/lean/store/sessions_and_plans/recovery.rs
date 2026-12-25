@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::store::mail_and_events::deliver_mail_tx;
 use crate::lean::{AUDITOR, ORCHESTRATION_ROLES, PLAN_REVIEWER, task_role};
 use rusqlite::{Connection, ToSql, Transaction};
 
@@ -195,7 +196,21 @@ fn reconcile_receipts(tx: &rusqlite::Transaction<'_>) -> Result<()> {
                 "UPDATE turns SET status='done',finished_ms=?2,error=NULL WHERE id=?1",
                 params![turn, now_ms()],
             )?;
+            if [PLAN_REVIEWER, AUDITOR].contains(&details.role.as_str()) {
+                deliver_taken_mail(tx, &details.conversation, &turn)?;
+            }
         }
+    }
+    Ok(())
+}
+
+fn deliver_taken_mail(tx: &Transaction<'_>, conversation: &str, turn: &str) -> Result<()> {
+    let ids: Vec<u64> = tx
+        .prepare("SELECT id FROM mail WHERE delivered_turn=?1 AND delivered_ms IS NULL")?
+        .query_map([turn], |row| Ok(row.get::<_, i64>(0)? as u64))?
+        .collect::<std::result::Result<_, _>>()?;
+    if !ids.is_empty() {
+        deliver_mail_tx(tx, conversation, &ids, turn)?;
     }
     Ok(())
 }
@@ -267,13 +282,34 @@ fn infer_workflow_assignment(
     Ok(task_role(role).map(|(task, _)| owner("task", task)))
 }
 
+fn deliver_assignment_requests(tx: &Transaction<'_>, turn: &str) -> Result<()> {
+    let requested: Vec<(String, u64)> = tx
+        .prepare(
+            "SELECT m.conversation_id,m.id
+             FROM turn_assignments a JOIN turns t ON t.id=a.turn_id,
+                  json_each(a.payload,'$.requests') r
+             JOIN mail m ON m.id=json_extract(r.value,'$.id')
+                 AND m.conversation_id=t.conversation_id
+             WHERE a.turn_id=?1 AND m.delivered_turn IS NULL",
+        )?
+        .query_map([turn], |row| {
+            Ok((row.get(0)?, row.get::<_, i64>(1)? as u64))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    if let Some((conversation, _)) = requested.first() {
+        let ids: Vec<u64> = requested.iter().map(|(_, id)| *id).collect();
+        deliver_mail_tx(tx, conversation, &ids, turn)?;
+    }
+    Ok(())
+}
+
 fn record_completed_workflow_assignments(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     let assignments: Vec<(WorkflowAssignmentRow, i64)> = {
         let mut statement = tx.prepare(
             "SELECT a.owner_kind,a.owner_id,a.turn_id,a.payload,a.request_key,a.binding,a.event_floor
              FROM turn_assignments a JOIN turns t ON t.id=a.turn_id
              WHERE t.status='done'
-               AND a.owner_kind IN ('proposal','audit','code_review','repair')",
+               AND a.owner_kind IN ('proposal','audit','queued_review','queued_audit','code_review','manual_review','repair')",
         )?;
         statement
             .query_map([], |row| {
@@ -312,6 +348,12 @@ fn record_completed_workflow_assignments(tx: &rusqlite::Transaction<'_>) -> Resu
                 params![owner_id, floor],
                 |row| row.get(0),
             )?,
+            "queued_audit" => tx.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM plans WHERE id=?1)
+                 OR EXISTS(SELECT 1 FROM events WHERE plan_id=?1 AND kind='audit' AND seq>?2)",
+                params![owner_id, floor],
+                |row| row.get(0),
+            )?,
             "code_review" => tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM events
                  WHERE plan_id=(SELECT plan_id FROM turns WHERE id=?2)
@@ -320,9 +362,22 @@ fn record_completed_workflow_assignments(tx: &rusqlite::Transaction<'_>) -> Resu
                 params![owner_id, turn, floor],
                 |row| row.get(0),
             )?,
+            "manual_review" => !manual_review_unapplied(tx, &owner_id, &turn, floor)?,
+            "queued_review" => true,
             _ => repair_persisted(tx, &owner_id, &turn)?,
         };
         if terminal {
+            deliver_assignment_requests(tx, &turn)?;
+            if [
+                "queued_review",
+                "queued_audit",
+                "code_review",
+                "manual_review",
+            ]
+            .contains(&owner_kind.as_str())
+            {
+                settle_claims(tx, "origin_turn_id=?2 AND disposition='pending'", &[&turn])?;
+            }
             continue;
         }
         let assignment = WorkflowAssignment {
@@ -344,6 +399,23 @@ fn record_completed_workflow_assignments(tx: &rusqlite::Transaction<'_>) -> Resu
         )?;
     }
     Ok(())
+}
+
+fn manual_review_unapplied(
+    tx: &Transaction<'_>,
+    task: &str,
+    turn: &str,
+    floor: i64,
+) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tasks k JOIN turn_scopes s ON s.turn_id=?2 AND s.task_id=k.id
+             WHERE k.id=?1 AND k.round=s.round AND k.status IN ('reviewing','needs_user')
+               AND json_extract(k.feedback,'$.manual_review_round')=k.round)
+           AND NOT EXISTS(SELECT 1 FROM events WHERE kind='task_recovery' AND seq>?3
+               AND json_extract(payload,'$.task')=?1)",
+        params![task, turn, floor],
+        |row| row.get(0),
+    )?)
 }
 
 fn repair_persisted(tx: &rusqlite::Transaction<'_>, task: &str, turn: &str) -> Result<bool> {
@@ -403,6 +475,9 @@ impl Store {
         report: Option<&str>,
         was_running: bool,
     ) -> Result<()> {
+        if return_manual_review(tx, id)? {
+            return Ok(());
+        }
         let durable: Option<(String, Option<String>)> = tx.query_row("SELECT t.id,r.result FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id LEFT JOIN agent_results r ON r.turn_id=t.id WHERE s.task_id=?1 AND t.role='worker:'||?1 AND s.round=(SELECT round FROM tasks WHERE id=?1) AND x.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0) AND NOT EXISTS(SELECT 1 FROM turn_assignments a WHERE a.turn_id=t.id AND a.owner_kind='repair') ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         let (durable_turn, durable) = durable.unzip();
         let durable = durable.flatten();
@@ -438,6 +513,19 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+fn return_manual_review(tx: &Transaction<'_>, task: &str) -> Result<bool> {
+    Ok(tx.execute(
+        "UPDATE tasks SET status='needs_user',
+             feedback=json_set(feedback,'$.reason',?2,'$.current_reason',?2)
+         WHERE id=?1 AND status='reviewing'
+           AND json_extract(feedback,'$.manual_review_round')=round",
+        params![
+            task,
+            "the manual snapshot review was interrupted before it finished"
+        ],
+    )? > 0)
 }
 
 fn unsettled_review(db: &Connection, task: &str) -> Result<Option<TaskTurnResult>> {
@@ -1274,6 +1362,9 @@ impl Store {
              WHERE delivered_turn=?1 AND delivered_ms IS NULL",
             params![turn, now, applied],
         )?;
+        if applied {
+            deliver_assignment_requests(&tx, turn)?;
+        }
         tx.execute(
             "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms)
              SELECT conversation_id,id,plan_id,'turn_finished',json_object('role',role,'status','done'),?2

@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::CODE_REVIEW;
 
 #[path = "setup_and_conversations/completion_actions.rs"]
 mod completion_actions;
@@ -420,6 +421,31 @@ impl Store {
         self.content.read_image(reference)
     }
 
+    pub(in crate::lean) fn record_code_review(
+        &self,
+        conversation: &str,
+        plan: &str,
+        payload: &Value,
+        message: Option<&str>,
+    ) -> Result<()> {
+        let _content_write = self.content_write.lock().expect("content write mutex");
+        let stored_message = message.map(|text| self.content.encode(text)).transpose()?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        append_run_event(
+            &tx,
+            conversation,
+            Some(plan),
+            "code_review",
+            payload.clone(),
+        )?;
+        if let Some(text) = stored_message {
+            insert_message(&tx, conversation, CODE_REVIEW, &text)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(super) fn add_message_with_content_lock(
         &self,
         conversation: &str,
@@ -503,6 +529,7 @@ fn maybe_restart_workflow(
         append_run_event(
             tx,
             conversation,
+            None,
             "workflow",
             serde_json::json!({"phase":"interview","summary":""}),
         )?;
@@ -530,12 +557,13 @@ fn restart_completed_workflow(tx: &rusqlite::Transaction<'_>, conversation: &str
 fn append_run_event(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
+    plan: Option<&str>,
     kind: &str,
     payload: serde_json::Value,
 ) -> Result<()> {
     tx.execute(
-        "INSERT INTO events(conversation_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4)",
-        params![conversation, kind, payload.to_string(), now_ms()],
+        "INSERT INTO events(conversation_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,?3,?4,?5)",
+        params![conversation, plan, kind, payload.to_string(), now_ms()],
     )?;
     Ok(())
 }

@@ -59,22 +59,7 @@ impl Store {
             tx.commit()?;
             return Ok(());
         }
-        let now = now_ms();
-        for id in ids {
-            tx.execute(
-                "UPDATE mail SET delivered_turn=?2,delivered_ms=?3 WHERE id=?1",
-                params![*id as i64, turn, now],
-            )?;
-        }
-        let recipient: Option<String> = tx
-            .query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        tx.execute(
-            "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,(SELECT plan_id FROM turns WHERE id=?2),'mail_delivered',?3,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-            params![conversation, turn, serde_json::json!({"ids": ids, "delivered_ms": now, "state": "delivered","recipient":recipient}).to_string()],
-        )?;
+        deliver_mail_tx(&tx, conversation, ids, turn)?;
         tx.commit()?;
         Ok(())
     }
@@ -356,4 +341,29 @@ impl Store {
             created_ms,
         })
     }
+}
+
+pub(in crate::lean::store) fn deliver_mail_tx(
+    tx: &rusqlite::Transaction<'_>,
+    conversation: &str,
+    ids: &[u64],
+    turn: &str,
+) -> Result<()> {
+    let now = now_ms();
+    for id in ids {
+        tx.execute(
+            "UPDATE mail SET delivered_turn=?2,delivered_ms=?3 WHERE id=?1",
+            params![*id as i64, turn, now],
+        )?;
+    }
+    let recipient: Option<String> = tx
+        .query_row("SELECT role FROM turns WHERE id=?1", [turn], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    tx.execute(
+        "INSERT INTO events(conversation_id,turn_id,plan_id,kind,payload,created_ms) VALUES(?1,?2,(SELECT plan_id FROM turns WHERE id=?2),'mail_delivered',?3,CAST(unixepoch('subsec')*1000 AS INTEGER))",
+        params![conversation, turn, serde_json::json!({"ids": ids, "delivered_ms": now, "state": "delivered","recipient":recipient}).to_string()],
+    )?;
+    Ok(())
 }

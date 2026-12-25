@@ -1,5 +1,6 @@
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::prompt_context::SessionContext;
+use crate::lean::store::InterruptionClaim;
 use crate::lean::*;
 
 pub(in crate::lean) struct ReviewOutcome {
@@ -7,9 +8,19 @@ pub(in crate::lean) struct ReviewOutcome {
     pub verdict: Verdict,
 }
 
+#[derive(Clone)]
 pub(in crate::lean) struct ReviewRecovery {
     pub origin: String,
     pub upto_message: Option<u64>,
+}
+
+impl ReviewRecovery {
+    pub(in crate::lean) fn of(claim: &InterruptionClaim) -> Option<Self> {
+        Some(Self {
+            origin: claim.origin_turn_id.clone()?,
+            upto_message: claim.upto_message.and_then(|upto| u64::try_from(upto).ok()),
+        })
+    }
 }
 
 impl Core {
@@ -18,52 +29,6 @@ impl Core {
     /// the session's first turn and the user's messages it has not seen.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::lean) fn review_with_assignment(
-        self: &Arc<Self>,
-        conversation: &str,
-        role: &str,
-        plan_id: Option<&str>,
-        project: &Path,
-        cancel: &AtomicBool,
-        assignment: Option<store::WorkflowAssignment>,
-        prompt: impl FnMut(bool, &str, &mut TurnInputs) -> String,
-    ) -> Result<std::result::Result<Verdict, String>> {
-        self.review_with_report_assignment(
-            conversation,
-            role,
-            plan_id,
-            project,
-            cancel,
-            assignment,
-            prompt,
-        )
-        .map(|result| result.map(|outcome| outcome.verdict))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::lean) fn review_with_report_assignment(
-        self: &Arc<Self>,
-        conversation: &str,
-        role: &str,
-        plan_id: Option<&str>,
-        project: &Path,
-        cancel: &AtomicBool,
-        assignment: Option<store::WorkflowAssignment>,
-        prompt: impl FnMut(bool, &str, &mut TurnInputs) -> String,
-    ) -> Result<std::result::Result<ReviewOutcome, String>> {
-        self.review_with_recovery_assignment(
-            conversation,
-            role,
-            plan_id,
-            project,
-            cancel,
-            assignment,
-            None,
-            prompt,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::lean) fn review_with_recovery_assignment(
         self: &Arc<Self>,
         conversation: &str,
         role: &str,

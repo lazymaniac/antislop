@@ -93,6 +93,7 @@ pub(in crate::lean) struct Locks {
     /// Serializes message commits and orchestrator starts with session deletion
     /// and the final runtime handoff.
     pub(in crate::lean) session_lifecycle: Mutex<()>,
+    pub(in crate::lean) restarting: Mutex<()>,
 }
 
 fn has(map: &Mutex<HashMap<String, impl Sized>>, key: &str) -> bool {

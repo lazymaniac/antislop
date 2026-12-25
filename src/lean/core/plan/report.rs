@@ -54,6 +54,9 @@ impl Core {
         let code_review = team == tasks::Team::CodeReview;
         let results = task_results(&self.store, &tasks)?;
         if team == tasks::Team::NoQualityGates {
+            if let Some(claim) = self.pending_review_claim(conversation, "queued_audit")? {
+                self.retire_review_claim(&claim, "the selected rigor runs no quality gates")?;
+            }
             if automatic {
                 self.store
                     .settle_final_audit_interruptions(conversation, plan_id, None)?;
@@ -95,8 +98,9 @@ impl Core {
         let recovery = if input.automatic {
             self.recover_automatic_audit(input.conversation, input.plan_id, &binding)?
         } else {
-            AuditRecovery::Run(None)
+            self.recover_queued_audit(input.conversation, input.plan_id, &binding)?
         };
+        let mut recorded = None;
         let (audit, origin) = match recovery {
             AuditRecovery::Saved(event) => {
                 self.store.settle_final_audit_interruptions(
@@ -114,13 +118,52 @@ impl Core {
                 origin,
                 report,
                 verdict,
-            } => (Ok((report, verdict)), Some(origin)),
+            } => {
+                recorded = (!input.automatic).then(|| origin.clone());
+                (Ok((report, verdict)), Some(origin))
+            }
             AuditRecovery::Run(recovery) => {
                 let origin = recovery.as_ref().map(|item| item.origin.clone());
                 (self.run_report_audit(&input, &binding, recovery)?, origin)
             }
         };
-        self.record_plan_audit(&input, &binding, origin.as_deref(), audit, text)
+        let audit_ref = self.record_plan_audit(&input, &binding, origin.as_deref(), audit, text)?;
+        if let Some(origin) = recorded
+            && !self.fenced()
+        {
+            self.store.complete_committed_turn(&origin, true)?;
+        }
+        Ok(audit_ref)
+    }
+
+    fn recover_queued_audit(
+        &self,
+        conversation: &str,
+        plan_id: &str,
+        binding: &str,
+    ) -> Result<AuditRecovery> {
+        let Some(claim) = self.pending_review_claim(conversation, "queued_audit")? else {
+            return Ok(AuditRecovery::Run(None));
+        };
+        if claim.owner_id != plan_id {
+            self.retire_review_claim(&claim, "the audited plan was replaced")?;
+            return Ok(AuditRecovery::Run(None));
+        }
+        if claim.binding.as_deref() == Some(binding) {
+            let recovery = self.resume_interrupted_audit(&claim)?;
+            if matches!(recovery, AuditRecovery::Run(_))
+                && self.has_uncovered_requests(&claim, AUDITOR)?
+            {
+                self.retire_review_claim(&claim, "a new audit was requested since it started")?;
+                return Ok(AuditRecovery::Run(None));
+            }
+            return Ok(recovery);
+        }
+        self.notice(
+            conversation,
+            "Starting a new auditor session for the current valid scope: plan, scope or integrated files changed since the interrupted audit started",
+        );
+        Ok(AuditRecovery::Run(None))
     }
 
     fn recover_automatic_audit(
@@ -158,19 +201,16 @@ impl Core {
     }
 
     fn resume_interrupted_audit(&self, claim: &InterruptionClaim) -> Result<AuditRecovery> {
-        let Some(origin) = claim.origin_turn_id.clone() else {
+        let Some(recovery) = ReviewRecovery::of(claim) else {
             return Ok(AuditRecovery::Run(None));
         };
-        Ok(match self.store.turn_result(&origin)? {
+        Ok(match self.store.turn_result(&recovery.origin)? {
             Some(TurnResult::Review { report, verdict }) => AuditRecovery::Committed {
-                origin,
+                origin: recovery.origin,
                 report,
                 verdict,
             },
-            _ => AuditRecovery::Run(Some(ReviewRecovery {
-                origin,
-                upto_message: claim.upto_message.and_then(|upto| u64::try_from(upto).ok()),
-            })),
+            _ => AuditRecovery::Run(Some(recovery)),
         })
     }
 
@@ -389,6 +429,14 @@ impl Core {
             results,
             ..
         } = *input;
+        let mut payload = json!({
+            "plan": plan_id,
+            "binding": binding,
+            "results": results,
+        });
+        if !input.automatic {
+            payload["requests"] = json!(self.pending_review_requests(conversation, AUDITOR)?);
+        }
         let assignment = store::WorkflowAssignment {
             owner_kind: if input.automatic {
                 "audit"
@@ -397,14 +445,7 @@ impl Core {
             }
             .into(),
             owner_id: plan_id.to_owned(),
-            payload: Some(
-                json!({
-                    "plan": plan_id,
-                    "binding": binding,
-                    "results": results,
-                })
-                .to_string(),
-            ),
+            payload: Some(payload.to_string()),
             request_key: None,
             binding: Some(binding.to_owned()),
         };
@@ -450,7 +491,7 @@ impl Core {
                 )
             })
             .unwrap_or_default();
-        self.review_with_recovery_assignment(
+        self.review_with_assignment(
             conversation,
             AUDITOR,
             Some(plan_id),

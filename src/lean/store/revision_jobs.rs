@@ -27,6 +27,26 @@ impl Store {
         revision: &PlanRevision,
         claims: &[(u64, u64)],
     ) -> Result<(String, bool)> {
+        self.reserve_job(conversation, key, revision, claims, true)
+    }
+
+    pub(in crate::lean) fn resume_interrupted_revision_job(
+        &self,
+        conversation: &str,
+        key: &str,
+        revision: &PlanRevision,
+    ) -> Result<(String, bool)> {
+        self.reserve_job(conversation, key, revision, &[], false)
+    }
+
+    fn reserve_job(
+        &self,
+        conversation: &str,
+        key: &str,
+        revision: &PlanRevision,
+        claims: &[(u64, u64)],
+        supersede: bool,
+    ) -> Result<(String, bool)> {
         crate::require(
             !key.is_empty() && key.len() <= 128,
             "request_key must contain 1–128 bytes",
@@ -36,7 +56,7 @@ impl Store {
         let tx = db.transaction()?;
         if let Some(result) = resume_revision_job(&tx, conversation, key, &payload)? {
             Self::clear_workflow_cancellation_tx(&tx, "revision_job", &result.0)?;
-            if result.1 {
+            if result.1 && supersede {
                 self.settle_workflow_interruption_tx(&tx, "revision_job", &result.0)?;
             }
             tx.commit()?;

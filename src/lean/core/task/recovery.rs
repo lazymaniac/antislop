@@ -1,5 +1,6 @@
 use crate::lean::core::task::feedback_helpers::{event_files, land, note};
 use crate::lean::core::worktree::paths::worktree_branch;
+use crate::lean::store::InterruptionClaim;
 use crate::lean::*;
 
 mod actions;
@@ -24,6 +25,7 @@ pub(in crate::lean) struct RecoveryWork {
     pub(in crate::lean) preserved_branch: Option<String>,
     pub(in crate::lean) notice: Option<String>,
     pub(in crate::lean) cancel: Arc<AtomicBool>,
+    pub(in crate::lean) interrupted: Option<InterruptionClaim>,
 }
 
 impl Core {
@@ -31,6 +33,76 @@ impl Core {
         self: &Arc<Self>,
         req: TaskRecoveryRequest,
         actor: &str,
+    ) -> Result<TaskRecoveryResponse> {
+        self.recover_task_continuing(req, actor, None)
+    }
+
+    pub(in crate::lean) fn resume_interrupted_manual_review(
+        self: &Arc<Self>,
+        claim: &InterruptionClaim,
+    ) -> Result<()> {
+        let Some(task) = self.store.task_by_id(&claim.owner_id)? else {
+            return self.retire_review_claim(claim, "the manually reviewed task no longer exists");
+        };
+        let active = self
+            .activity
+            .operations
+            .lock()
+            .expect("operation leases")
+            .values()
+            .any(|operation| operation.task.as_deref() == Some(&task.id));
+        if active {
+            return Ok(());
+        }
+        let waiting = task.status == status::NEEDS_USER
+            && task
+                .feedback
+                .as_ref()
+                .is_some_and(|feedback| feedback["manual_review_round"] == task.round);
+        if !waiting {
+            return self.retire_review_claim(
+                claim,
+                "the task is no longer waiting for its manual snapshot review",
+            );
+        }
+        let request = TaskRecoveryRequest {
+            conversation: claim.conversation_id.clone(),
+            plan: task.plan_id.clone(),
+            task: task.spec["id"].as_str().unwrap_or_default().to_owned(),
+            action: RecoveryAction::ReviewManualSnapshot,
+            consent_files: None,
+            freshness_token: self.task_freshness_token(
+                &claim.conversation_id,
+                &task.plan_id,
+                &task.id,
+            )?,
+            message: None,
+        };
+        let claim = claim.clone();
+        let core = self.clone();
+        std::thread::spawn(move || {
+            let conversation = request.conversation.clone();
+            if let Err(error) = core.recover_task_continuing(request, "user", Some(claim.clone()))
+                && !core.fenced()
+                && let Err(error) = core.retire_review_claim(
+                    &claim,
+                    &format!("could not resume the manual snapshot review: {error}"),
+                )
+            {
+                core.notice(
+                    &conversation,
+                    &format!("could not retire the manual snapshot review: {error}"),
+                );
+            }
+        });
+        Ok(())
+    }
+
+    fn recover_task_continuing(
+        self: &Arc<Self>,
+        req: TaskRecoveryRequest,
+        actor: &str,
+        interrupted: Option<InterruptionClaim>,
     ) -> Result<TaskRecoveryResponse> {
         let operation = self.operation(&req.conversation)?;
         if matches!(
@@ -86,6 +158,7 @@ impl Core {
         )?;
         let mut work = prepare::load(self, req, actor)?;
         work.cancel = operation.cancel.clone();
+        work.interrupted = interrupted;
         operation.bind_task(&work.task.id);
         {
             let _graph = self.locks.graph();
@@ -113,6 +186,9 @@ impl Core {
             None
         };
         if let Err(error) = actions::apply(self, &mut work) {
+            if self.fenced() {
+                return Err(error);
+            }
             if work.cancel.load(Ordering::SeqCst) {
                 if let Some(mut current) = self.store.task_by_id(&work.task.id)?
                     && current.status != status::CANCELLED

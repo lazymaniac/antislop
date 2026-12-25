@@ -4,6 +4,7 @@ use crate::lean::daemon::ControlRequest;
 use std::sync::atomic::AtomicBool;
 
 mod recovery_gaps;
+mod review_resume;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ending {
@@ -33,6 +34,7 @@ fn fixture(team: crate::lean::tasks::Team) -> Fixture {
         &script,
         format!(
             r#"#!/bin/sh
+if [ "$2" = resume ]; then echo resumed; else echo fresh; fi >> '{root}/launches'
 touch '{root}/entered'
 while [ ! -f '{root}/release' ]; do sleep 0.01; done
 echo '{{"type":"thread.started","thread_id":"review"}}'
@@ -45,18 +47,9 @@ echo '{{"type":"turn.completed"}}'
     .unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     crate::lean::native::fixture::interactive(&script);
-    let config = Config::from_toml(
-        &include_str!("../../../../../examples/antislop.toml")
-            .replace(
-                "binary = \"codex\"",
-                &format!("binary = {:?}", script.to_str().unwrap()),
-            )
-            .replace("provider = \"agy\"", "provider = \"codex\""),
-    )
-    .unwrap();
     let project = root.join("project");
     std::fs::create_dir(&project).unwrap();
-    let core = Core::open(&root.join("state"), config).unwrap();
+    let core = Core::open(&root.join("state"), config(&root)).unwrap();
     let conversation = core
         .store
         .create_conversation(project.to_str().unwrap())
@@ -70,6 +63,18 @@ echo '{{"type":"turn.completed"}}'
         core,
         conversation,
     }
+}
+
+fn config(root: &Path) -> Config {
+    Config::from_toml(
+        &include_str!("../../../../../examples/antislop.toml")
+            .replace(
+                "binary = \"codex\"",
+                &format!("binary = {:?}", root.join("fake-codex").to_str().unwrap()),
+            )
+            .replace("provider = \"agy\"", "provider = \"codex\""),
+    )
+    .unwrap()
 }
 
 fn contract(goal: &str) -> Value {

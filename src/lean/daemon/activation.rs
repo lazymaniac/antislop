@@ -483,6 +483,15 @@ fn resume(core: &Arc<Core>, operation: Activation) -> Result<()> {
         if item.cancelled || core.store.paused(&item.conversation)? {
             continue;
         }
+        let restarting = core.locks.restarting.lock().expect("restart mutex");
+        if let Err(error) = core.resume_interrupted_reviews(&item.conversation) {
+            core.notice(
+                &item.conversation,
+                &format!(
+                    "runtime activation settled; interrupted reviews could not resume: {error}"
+                ),
+            );
+        }
         {
             if let Some(plan) = item.plan
                 && core.store.accepted_plan(&item.conversation)?.as_deref() == Some(&plan)
@@ -495,6 +504,7 @@ fn resume(core: &Arc<Core>, operation: Activation) -> Result<()> {
                 );
             }
         }
+        drop(restarting);
         core.wake(&item.conversation);
         if let Err(error) = core.resume_agent_reviews(&item.conversation) {
             core.notice(
@@ -633,6 +643,67 @@ pub(in crate::lean) fn cancel_conversation(core: &Core, conversation: &str) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::store::WorkflowAssignment;
+
+    #[test]
+    fn a_settled_activation_resumes_interrupted_reviews() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::from_toml(include_str!("../../../examples/antislop.toml")).unwrap();
+        let core = Core::open(&dir.path().join("state"), config).unwrap();
+        let conversation = core
+            .store
+            .create_conversation(dir.path().to_str().unwrap())
+            .unwrap()
+            .id;
+        core.store
+            .start_turn_with_assignment(
+                &conversation,
+                "code-review:gone",
+                "codex",
+                0,
+                None,
+                Some(WorkflowAssignment::for_task(
+                    "code_review",
+                    "gone",
+                    &json!({}),
+                )),
+            )
+            .unwrap();
+        core.store.interrupt_running_turns().unwrap();
+
+        resume(
+            &core,
+            Activation {
+                id: crate::id(),
+                executable: std::env::current_exe().unwrap(),
+                build: build().into(),
+                project: dir.path().into(),
+                config: dir.path().join("config"),
+                path: OsString::from("/usr/bin:/bin"),
+                task: None,
+                conversation: None,
+                resume: vec![Resume {
+                    conversation: conversation.clone(),
+                    plan: None,
+                    cancelled: false,
+                }],
+                state: ActivationState::Applied,
+                signature: String::new(),
+                generation: None,
+                config_revision: String::new(),
+                log: None,
+                diagnostic_tail: None,
+                error: None,
+            },
+        )
+        .unwrap();
+
+        let claims = core
+            .store
+            .pending_interruption_claims(&conversation)
+            .unwrap();
+        assert!(claims.is_empty(), "{claims:?}");
+    }
 
     #[test]
     fn a_settled_activation_continues_an_unfinished_final_audit() {

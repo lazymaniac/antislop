@@ -202,6 +202,14 @@ impl Store {
         Ok(true)
     }
 
+    pub(in crate::lean) fn plan_published(&self, plan: &str) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE plan_id=?1 AND kind='plan_proposed')",
+            [plan],
+            |row| row.get(0),
+        )?)
+    }
+
     pub(in crate::lean) fn publish_reviewed_plan(
         &self,
         conversation: &str,
