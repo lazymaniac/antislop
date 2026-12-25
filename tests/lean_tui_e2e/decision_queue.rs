@@ -19,6 +19,11 @@ cases! {
         "supervised-approval-queue",
         supervised_approval_queue
     );
+    ui_dq_001_enter_sends_draft_while_approval_waits => (
+        "UI-DQ-001",
+        "enter-sends-draft-while-approval-waits",
+        enter_sends_draft_while_approval_waits
+    );
     ui_dq_002_autonomous_vs_supervised_counts => (
         "UI-DQ-002",
         "autonomous-vs-supervised-counts",
@@ -97,14 +102,10 @@ fn messages_containing(fixture: &Fixture, needle: &str) -> usize {
         .count()
 }
 
-// ---------------------------------------------------------------------------
-// UI-DQ-001: Supervised approval queue, draft protection, two-step click
-// guard, and failed submit retaining queue head + draft.
-
-fn supervised_approval_queue() {
+fn live_approval_fixture() -> Fixture {
     let codex_dialog_config = include_str!("../../examples/antislop.toml")
         .replace("provider = \"agy\"", "provider = \"codex\"");
-    let mut fixture = Fixture::with_options(
+    Fixture::with_options(
         FixtureOptions {
             custom_config_toml: Some(codex_dialog_config),
             ..FixtureOptions::default()
@@ -113,7 +114,81 @@ fn supervised_approval_queue() {
             providers::install_approval_provider(root);
         },
         |_, _| {},
+    )
+}
+
+/// Trigger the orchestrator turn via the daemon client so approval-codex emits
+/// its live CLI approval dialog, and wait for it at the queue head.
+fn raise_live_approval(fixture: &mut Fixture, tui: &mut Foreground) {
+    fixture
+        .client()
+        .call(&Request::Conversation(ConversationRequest::Send {
+            conversation: fixture.conversation.clone(),
+            text: "trigger live approval".into(),
+            to: None,
+            operation_id: Some(uuid::Uuid::new_v4().to_string()),
+            images: Vec::new(),
+        }))
+        .unwrap();
+    tui.wait_text("Yes, proceed");
+    tui.wait_text("1 of 1");
+    tui.wait_text("No, and tell Codex");
+}
+
+fn enter_sends_draft_while_approval_waits() {
+    let mut fixture = live_approval_fixture();
+    let keys_log = fixture.state.parent().unwrap().join("approval-keys.log");
+    let mut relay = Relay::install(&fixture.state);
+    let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("i type");
+    let _client = relay.wait_clients(1).remove(0);
+    raise_live_approval(&mut fixture, &mut tui);
+    helpers::escape(&mut tui);
+    tui.key(b"i");
+
+    let draft = "written while an approval waits";
+    tui.paste(draft);
+    tui.wait_text(draft);
+    tui.wait_text("enter send");
+    let before_send = relay.mark();
+    tui.key(b"\r");
+    wait_durable("the draft was not sent", &fixture, &mut tui, |fixture| {
+        messages_containing(fixture, draft) == 1
+    });
+    tui.wait_text("enter confirm");
+    tui.pump_for(Duration::from_millis(300));
+    assert!(
+        !relay.snapshot()[before_send..]
+            .iter()
+            .any(|obs| obs.phase == Phase::Request && obs.op == "answer_approval"),
+        "Enter with a draft answered the approval"
     );
+    assert!(tui.display.find("Yes, proceed").is_some());
+    assert_eq!(messages_containing(&fixture, draft), 1);
+
+    let before_answer = relay.mark();
+    tui.key(b"\r");
+    relay.wait_from(before_answer, "accepted answer_approval", |obs| {
+        obs.phase == Phase::Upstream && obs.op == "answer_approval"
+    });
+    wait_file_nonempty(&keys_log, &mut tui);
+    helpers::gone(&mut tui, "Yes, proceed");
+
+    tui.key(helpers::ESC);
+    tui.key(helpers::QUIT);
+    tui.assert_restored();
+    drop(tui);
+    relay.stop();
+    fixture.stop();
+}
+
+// ---------------------------------------------------------------------------
+// UI-DQ-001: Supervised approval queue, draft protection, two-step click
+// guard, and failed submit retaining queue head + draft.
+
+fn supervised_approval_queue() {
+    let mut fixture = live_approval_fixture();
     let root = fixture.state.parent().unwrap().to_path_buf();
     let keys_log = root.join("approval-keys.log");
 
@@ -132,23 +207,8 @@ fn supervised_approval_queue() {
     tui.paste(draft);
     tui.wait_text(draft);
 
-    // Trigger the orchestrator turn via the daemon client so approval-codex
-    // emits its live Codex CLI approval dialog while the user's draft is open.
-    fixture
-        .client()
-        .call(&Request::Conversation(ConversationRequest::Send {
-            conversation: fixture.conversation.clone(),
-            text: "trigger live approval".into(),
-            to: None,
-            operation_id: Some(uuid::Uuid::new_v4().to_string()),
-            images: Vec::new(),
-        }))
-        .unwrap();
-
-    // Wait for the live CLI approval prompt to appear at the queue head.
-    tui.wait_text("Yes, proceed");
-    tui.wait_text("1 of 1");
-    tui.wait_text("No, and tell Codex");
+    // Raise the live approval while the user's draft is open.
+    raise_live_approval(&mut fixture, &mut tui);
 
     // Re-focus the composer if the arriving prompt focused the decision head,
     // and verify the non-empty draft is still intact.

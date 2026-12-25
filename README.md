@@ -220,6 +220,12 @@ CLI terminal has the keyboard) printable keys are typed. `i` opens the composer
 and `Esc` leaves text mode keeping the draft; `Ctrl+]` leaves a native terminal.
 A prompt arriving while you type does not take letters or digits.
 
+`Enter` in the composer sends your text or attached image on every terminal and
+leaves a waiting decision open. With an empty composer, `Enter` answers the
+decision's highlighted choice (a failed action takes `Alt+R` first).
+`Ctrl+Enter` (where the terminal reports it) and `Ctrl+S` also send, and
+`Alt+Enter` inserts a newline.
+
 | Key | Action | Key | Action |
 |---|---|---|---|
 | `:` | command palette | `p` | open plan |

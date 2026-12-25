@@ -12,7 +12,7 @@ use crate::support::helpers::{
 use crate::support::{Display, Fixture, FixtureOptions, Foreground, Keyboard, cases};
 use antislop::lean::store::Store;
 use antislop::lean::tui::graph::{Canvas, Graph, GroupingMode, Relations, Scope};
-use antislop::lean::tui::view::{TaskRow, View, transcript_empty_state};
+use antislop::lean::tui::view::{TaskRow, View};
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -1667,15 +1667,6 @@ fn large_dag_bounded_viewport_and_wide_glyph_clipping() {
 /// UI-CV-010 (gap): Fresh conversation with zero messages and zero plans
 /// verifying empty initial Canvas and Session Workbench Conversation empty-state rendering.
 fn empty_conversation_initial_canvas_and_workbench_empty_state() {
-    // Verify the helper in `src/lean/tui/view/header/footer.rs` directly as well.
-    let footer_lines = transcript_empty_state(80);
-    assert!(
-        footer_lines.iter().any(|line| line
-            .to_string()
-            .contains("No messages in this conversation.")),
-        "transcript_empty_state must include empty-conversation headline"
-    );
-
     let mut fixture = Fixture::with_options(
         FixtureOptions {
             git: false,

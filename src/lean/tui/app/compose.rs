@@ -6,24 +6,23 @@ use send::{AgentMessageSend, AgentMessageTarget, CommentSend, comment_text, is_r
 impl App {
     pub fn submit(&mut self) {
         if self.reject_duplicate_send()
-            || (self.input.text.trim().is_empty()
-                && self
-                    .image_drafts
-                    .get(&self.conversation)
-                    .is_none_or(Vec::is_empty))
+            || (self.input.text.trim().is_empty() && !self.has_pending_images())
         {
             return;
         }
         if self.navigation.session_delivery != crate::lean::store::Delivery::Queue
-            && self
-                .image_drafts
-                .get(&self.conversation)
-                .is_some_and(|images| !images.is_empty())
+            && self.has_pending_images()
         {
             self.notice = Some("Images use queue delivery. Choose queue with Ctrl+T; draft and attachments retained.".into());
             return;
         }
         self.begin_chat_send();
+    }
+
+    pub(in crate::lean::tui) fn has_pending_images(&self) -> bool {
+        self.image_drafts
+            .get(&self.conversation)
+            .is_some_and(|images| !images.is_empty())
     }
 
     fn reject_duplicate_send(&mut self) -> bool {

@@ -3,6 +3,7 @@ use super::contracts::*;
 use super::decision_queue::session_actions::{SessionActionReceipt, SessionActionSubmission};
 use super::render::transcript_cache::TranscriptLayout;
 use super::*;
+use std::time::Instant;
 
 mod update;
 
@@ -46,9 +47,9 @@ pub struct App {
     /// Whether the terminal answered the enhanced-keyboard query at startup, so
     /// a Ctrl+Enter reaches the frontend as its own chord. `shell::run` probes
     /// it once before the event loop reads stdin, and a terminal that does not
-    /// answer is recorded as `false`, which leaves a plain Enter as chat's send
-    /// while a draft is written. A test app starts `true`, so the degraded
-    /// rule has to be asked for rather than inherited.
+    /// answer is recorded as `false`. It only chooses which send chord the key
+    /// row names: Ctrl+Enter, or Ctrl+S on a terminal that did not answer. A
+    /// test app starts `true`, so the degraded hint has to be asked for.
     pub enhanced_keyboard: bool,
     /// Lines scrolled up from the bottom of the transcript.
     pub scroll: usize,
@@ -144,6 +145,7 @@ pub struct App {
     pub(super) brand_actions: Vec<(Rect, Command)>,
     pub(super) workbench_tabs: Vec<(Rect, WorkbenchTab)>,
     pub direction_actions: Option<(Rect, Rect)>,
+    pub(super) spent_click: Option<(Rect, Instant)>,
     pub direction_area: Rect,
     pub direction_input_area: Rect,
     pub(in crate::lean::tui) direction_choices: Vec<(Rect, super::render::direction::Action)>,
@@ -323,6 +325,7 @@ macro_rules! initial_app {
             brand_actions: Vec::new(),
             workbench_tabs: Vec::new(),
             direction_actions: None,
+            spent_click: None,
             direction_area: Rect::default(),
             direction_input_area: Rect::default(),
             direction_choices: Vec::new(),

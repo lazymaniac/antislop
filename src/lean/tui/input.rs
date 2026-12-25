@@ -273,9 +273,9 @@ impl App {
             KeyCode::Char('s') if control => self.submit(),
             // What reaches this arm is a send, because the queue head takes the
             // key it claims before the composer route gets here: Ctrl+Enter
-            // always, and a plain Enter when nothing is queued or when the
-            // terminal cannot tell the two chords apart and a draft is waiting.
-            // Alt+Enter is left to `edit_key` below, which keeps the newline.
+            // always, and a plain Enter when the head claims none, which
+            // includes every composer holding text or an image. Alt+Enter is
+            // left to `edit_key` below, which keeps the newline.
             KeyCode::Enter if !alt => self.submit(),
             KeyCode::End if alt || control => self.chat_buffer_end(),
             KeyCode::PageUp => self.scroll += 10,

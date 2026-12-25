@@ -1,5 +1,4 @@
-use super::super::{PanelFocus, dim, truncate};
-use ratatui::text::Line;
+use super::super::{PanelFocus, truncate};
 
 /// Prioritizes action hints and notices by available footer width.
 pub fn main_footer_hint(
@@ -57,18 +56,4 @@ fn graph_footer(plan: &str, width: usize) -> String {
     } else {
         "i type · : · q".into()
     }
-}
-
-/// Empty state displayed when transcript contains no messages.
-pub fn transcript_empty_state(width: usize) -> Vec<Line<'static>> {
-    vec![
-        Line::styled("No messages in this conversation.", dim()),
-        Line::styled(
-            truncate(
-                "Type a message to the orchestrator below or press : to open the command palette.",
-                width,
-            ),
-            dim(),
-        ),
-    ]
 }

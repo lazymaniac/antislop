@@ -1,6 +1,7 @@
 use super::*;
 use crate::lean::daemon::{Client, SessionActionKind, SessionActionResult, socket};
 use crate::lean::tui::{App, InputBuffer, Theme, Update, UpdateReceiver, tests::terminal_text};
+use crate::transport;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 use std::{
@@ -432,6 +433,7 @@ fn approval_refusal_during_partial_replay_allows_same_choice_retry() {
     });
     apply_page(&mut app, vec![approval]);
     assert!(frame_text(&mut app).contains(refusal));
+    dock(&mut app);
     assert!(app.key(key(KeyCode::Enter)));
     let retry = app.submission(&head);
     let Submit::Sending {
@@ -3617,57 +3619,146 @@ fn a_result_does_not_move_onto_a_completion_that_never_asked() {
     );
 }
 
-/// The degraded rule: a terminal that never answered the enhanced-keyboard
-/// query reports Ctrl+Enter as Ctrl+M, so a plain Enter keeps the draft it
-/// was given — the send has no chord of its own to go to. An empty composer
-/// leaves that Enter to the head, and the flag is the only difference
-/// between this and the enhanced rule.
+/// One rule on every keyboard: a plain Enter sends a written draft and leaves
+/// the decision waiting, and an empty composer leaves that Enter to the head.
 #[test]
 fn degraded_enter_sends_text_and_empty_enter_answers_the_head() {
     let head = QueueId::Approval("capture".into());
-    let mut app = chat_app_with_a_queued_approval();
-    app.enhanced_keyboard = false;
-    app.input = InputBuffer::with_text("a draft with no chord of its own");
-    assert!(app.key(key(KeyCode::Enter)));
-    assert_eq!(
-        app.pending_send.as_deref(),
-        Some("a draft with no chord of its own"),
-        "a degraded terminal lost the only send it has"
-    );
-    assert_eq!(
-        app.submission(&head),
-        Submit::Idle,
-        "a degraded Enter answered the head while a draft waited"
-    );
-    // Nothing written leaves the key to the head, as the dock's own row
-    // promises, and the send already in flight stays the one request chat
-    // made.
-    app.input.clear();
-    assert!(app.key(key(KeyCode::Enter)));
-    assert_eq!(
-        app.pending_send.as_deref(),
-        Some("a draft with no chord of its own"),
-        "the head's Enter made a second chat request"
-    );
-    assert!(
-        matches!(app.submission(&head), Submit::Sending { .. }),
-        "an empty Enter answered nothing"
-    );
+    for enhanced in [false, true] {
+        let mut app = chat_app_with_a_queued_approval();
+        app.enhanced_keyboard = enhanced;
+        app.input = InputBuffer::with_text("a draft for the orchestrator");
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(
+            app.pending_send.as_deref(),
+            Some("a draft for the orchestrator"),
+            "Enter did not send the draft at {enhanced}"
+        );
+        assert_eq!(
+            app.submission(&head),
+            Submit::Idle,
+            "Enter answered the head while a draft waited at {enhanced}"
+        );
+        // Nothing written leaves the key to the head, as the dock's own row
+        // promises, and the send already in flight stays the one request chat
+        // made.
+        assert!(app.input.is_empty());
+        assert!(app.key(key(KeyCode::Enter)));
+        assert_eq!(
+            app.pending_send.as_deref(),
+            Some("a draft for the orchestrator"),
+            "the head's Enter made a second chat request at {enhanced}"
+        );
+        assert!(
+            matches!(app.submission(&head), Submit::Sending { .. }),
+            "an empty Enter answered nothing at {enhanced}"
+        );
+    }
+}
 
-    // The flag is the only thing that changed: an enhanced terminal hands
-    // the same draft to Ctrl+Enter and gives the key to the head.
-    let mut enhanced = chat_app_with_a_queued_approval();
-    enhanced.input = InputBuffer::with_text("a draft with no chord of its own");
-    assert!(enhanced.key(key(KeyCode::Enter)));
-    assert!(
-        enhanced.pending_send.is_none(),
-        "the head's Enter let the draft send anyway"
-    );
-    assert!(matches!(enhanced.submission(&head), Submit::Sending { .. }));
-    assert_eq!(
-        enhanced.input.text, "a draft with no chord of its own",
-        "the head's Enter took the draft it was not given"
-    );
+#[test]
+fn a_draft_sends_over_a_failed_or_uncertain_completion_action() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum State {
+        Unarmed,
+        Armed,
+        Uncertain,
+    }
+    let alt_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT);
+    for enhanced in [false, true] {
+        for state in [State::Unarmed, State::Armed, State::Uncertain] {
+            for image in [false, true] {
+                let case = format!("{state:?}, image={image}, enhanced={enhanced}");
+                let directory = tempfile::tempdir().unwrap();
+                let listener = UnixListener::bind(socket(directory.path())).unwrap();
+                listener.set_nonblocking(true).unwrap();
+                let (mut app, updates) = replay_app_at(directory.path());
+                app.enhanced_keyboard = enhanced;
+                apply_page(&mut app, vec![session_completed(4)]);
+                assert!(app.key(key(KeyCode::Enter)));
+                let (mut stream, _) =
+                    completion_rpc(&listener, Duration::from_secs(3)).expect("no session action");
+                if state != State::Uncertain {
+                    transport::write(
+                        &mut stream,
+                        &json!({"data": {"status": "failed", "details": "refused"}}),
+                    )
+                    .unwrap();
+                }
+                drop(stream);
+                app.apply_update(dispatched(&updates));
+                if state == State::Armed {
+                    assert!(app.key(alt_r));
+                }
+
+                let theme = Theme::from_env();
+                let send_chord = if enhanced {
+                    "ctrl enter send"
+                } else {
+                    "ctrl s send"
+                };
+                let confirm_hint = theme.chrome("↵ confirm  Send");
+                let send_glyph = theme.chrome("Send ↵");
+                let frame = frame_text(&mut app);
+                assert!(frame.contains(send_chord), "{case}: {frame}");
+                assert!(!frame.contains(&send_glyph), "{case}: {frame}");
+                if state == State::Armed {
+                    assert!(frame.contains(&confirm_hint), "{case}: {frame}");
+                    assert!(frame.contains("enter confirm"), "{case}: {frame}");
+                } else {
+                    let waiting = if state == State::Unarmed {
+                        "alt+r arm retry"
+                    } else {
+                        "waiting for history"
+                    };
+                    assert!(frame.contains(waiting), "{case}: {frame}");
+                    assert!(frame.contains("Send    Cancel"), "{case}: {frame}");
+                    assert!(!frame.contains(&confirm_hint), "{case}: {frame}");
+                }
+
+                if state == State::Unarmed && !image {
+                    assert!(app.key(key(KeyCode::Enter)));
+                    assert!(
+                        completion_rpc(&listener, Duration::from_millis(150)).is_none(),
+                        "{case}: an unarmed Enter retried"
+                    );
+                }
+
+                if image {
+                    app.image_drafts
+                        .insert(app.conversation.clone(), vec!["shot.png".into()]);
+                } else {
+                    app.input = InputBuffer::with_text("2");
+                }
+                let frame = frame_text(&mut app);
+                assert!(frame.contains(&send_glyph), "{case}: {frame}");
+                assert!(frame.contains("enter send"), "{case}: {frame}");
+                assert!(!frame.contains(&confirm_hint), "{case}: {frame}");
+                assert!(app.key(key(KeyCode::Enter)));
+                assert_eq!(
+                    app.pending_send.as_deref(),
+                    Some(if image { "" } else { "2" }),
+                    "{case}: Enter did not send the draft"
+                );
+                assert!(
+                    completion_rpc(&listener, Duration::from_millis(150)).is_none(),
+                    "{case}: a draft's Enter requested a session action"
+                );
+                assert_eq!(app.decision_queue().len(), 1, "{case}");
+
+                if state != State::Uncertain && !image {
+                    assert!(app.input.is_empty());
+                    if state == State::Unarmed {
+                        assert!(app.key(alt_r));
+                    }
+                    assert!(app.key(key(KeyCode::Enter)));
+                    let (_stream, request) = completion_rpc(&listener, Duration::from_secs(3))
+                        .unwrap_or_else(|| panic!("{case}: the retry was not requested"));
+                    assert_eq!(request["action"], "continue_work", "{case}");
+                }
+            }
+        }
+    }
 }
 
 /// Ctrl+Enter is the chat send while a decision waits, on either keyboard
@@ -4014,8 +4105,9 @@ fn a_head_with_one_option_answers_no_arrow_it_cannot_move() {
         "the Down left the history recall open"
     );
 
-    // The keys that do name its option still answer it: the digit raises
-    // the lone option, and Enter posts exactly that answer.
+    // The keys that do name its option still answer it: on the focused dock
+    // the digit raises the lone option, and Enter posts exactly that answer.
+    dock(&mut app);
     assert!(app.key(key(KeyCode::Char('1'))), "the head lost '1'");
     assert!(app.key(key(KeyCode::Enter)), "the head lost Enter");
     assert!(

@@ -434,11 +434,10 @@ impl App {
         };
         // The row names the keys as they behave here and now, and it reads the
         // head's own claim so it can never promise a key the head took. Enter
-        // has three owners: the queued head answers with it while it holds the
-        // chat surface; a written draft still sends with it where the terminal
-        // cannot tell the two send chords apart, which is why the head left it
-        // alone; and wherever neither holds it, the canvas opens what it has
-        // selected. The option keys follow the head's `selection` claim.
+        // has two owners here: the queued head answers with it while it holds
+        // the chat surface, and otherwise the canvas opens what it has
+        // selected. A composer's own send is named by the composer's key row,
+        // drawn above. The option keys follow the head's `selection` claim.
         let claimed = head.map_or(HeadKeys::NONE, |head| head.claimed_keys());
         let confirm = if let Some(head) = head.filter(|_| claimed.confirm) {
             head.confirm_key

@@ -244,19 +244,18 @@ fn surface(lines: &[&str], keys: Keys) -> Vec<String> {
 fn help_chat() -> &'static [&'static str] {
     &[
         // A decision that waits for an answer owns the keys below while the
-        // composer is active, which is the exception each of these lines carries.
-        "Enter            send to the displayed recipient, or confirm a waiting decision's highlighted choice",
-        "Ctrl+Enter       send while a waiting decision holds Enter",
+        // composer is empty, which is the exception each of these lines carries.
+        "Enter            send to the displayed recipient; if empty, confirm a waiting decision's choice",
+        "Ctrl+Enter       send, where the terminal reports it",
         "Ctrl+V           attach an image from the system clipboard",
         "Alt+Backspace    remove the latest pending image",
         "@t2 text         message worker t2 (copied in chat)",
         "Alt+Enter, Ctrl+J  newline in draft",
-        "↑/↓              line in draft; sent history at edges (a waiting decision moves its choice while the draft is empty)",
+        "↑/↓              line in draft; sent history at edges (a waiting decision moves its choice while nothing is written)",
         "PgUp/PgDn        scroll conversation (a decision with a body of its own pages that body)",
-        // Named below the first page: the terminal that needs it is the one the
-        // keybar already tells about, and the first page stays the composer's
-        // own essentials.
-        "Ctrl+S           that send where a terminal cannot tell Ctrl+Enter from Enter",
+        // Named below the first page: Enter is the send the first page
+        // teaches, and this one stays for terminals without Ctrl+Enter.
+        "Ctrl+S           send, on every terminal",
         "Ctrl+R           change recipient (including broadcast)",
         "Ctrl+T           queue / steer / interrupt the running turn",
         "Ctrl+A / Ctrl+E  line start / end",

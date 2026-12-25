@@ -475,10 +475,11 @@ impl super::App {
     /// keys, for a caller that already knows a decision waits — a frame reads
     /// that off the head it built, a keystroke off the snapshot it read.
     ///
-    /// `confirm` claims plain Enter; `selection` claims the option keys. With
-    /// an enhanced-keyboard draft, the head keeps Enter and the composer keeps
-    /// Ctrl+Enter and the editing keys. An uncertain completion claims Enter
-    /// under the same draft rules and offers no options.
+    /// `confirm` claims plain Enter; `selection` claims the option keys. A
+    /// composer that holds text or an attached image keeps both, on every
+    /// terminal, so Enter sends what was written and the decision stays
+    /// waiting. An uncertain completion claims Enter under the same draft
+    /// rule and offers no options.
     pub(in crate::lean::tui) fn head_keys(&self, delivery_uncertain: bool) -> HeadKeys {
         use super::input_owner::{InputKind, InputOwner};
         let owner = self.input_owner(InputKind::Key);
@@ -491,9 +492,9 @@ impl super::App {
         let held = self.prompt_focus != PromptFocus::Dismissed
             && owner != InputOwner::DetailsInput
             && self.chat_surface_holds_keys();
-        let drafted = !self.input.is_empty();
+        let drafted = !self.input.is_empty() || self.has_pending_images();
         HeadKeys {
-            confirm: held && (!drafted || self.enhanced_keyboard),
+            confirm: held && !drafted,
             selection: held && !drafted && !delivery_uncertain,
         }
     }
@@ -530,10 +531,11 @@ impl super::App {
     /// Give one chat key to the queue head, or delegate it. `Some` is the head
     /// consuming the key, so no second surface sees it.
     ///
-    /// Enter confirms the highlighted option. Retrying a failed completion
-    /// first requires Alt+R, including on terminals that report Ctrl+Enter.
-    /// Ctrl+Enter goes to chat. Alt+Enter is delegated so that it keeps
-    /// inserting a newline and can never gain a confirm or a scroll meaning.
+    /// Enter confirms the highlighted option while the composer holds neither
+    /// text nor an image; otherwise the head leaves it to chat. Retrying a
+    /// failed completion first requires Alt+R. Ctrl+Enter goes to chat.
+    /// Alt+Enter is delegated so that it keeps inserting a newline and can
+    /// never gain a confirm or a scroll meaning.
     /// Up/Down and Tab/BackTab move the highlight and, outside the composer, a
     /// digit names one;
     /// PgUp/PgDn page the body the dock paints under this head — all only while

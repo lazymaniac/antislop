@@ -104,10 +104,7 @@ mod foreground_contract {
         tui.wait_text("Terminal too small (min. 12x5 required)");
         tui.resize(100, 25);
         tui.wait_text(DRAFT);
-        tui.wait_text(match keyboard {
-            Keyboard::Enhanced => hint,
-            Keyboard::Degraded => "enter send",
-        });
+        tui.wait_text("enter send");
         tui.key(send);
         tui.wait_for("submitted draft clears visibly", |display| {
             display.find(DRAFT).is_none()

@@ -1,3 +1,4 @@
+use super::super::input_owner::Mode;
 use super::super::*;
 use super::transcript_cache::{TranscriptLayoutEntry, fingerprint};
 
@@ -157,6 +158,11 @@ impl App {
         if history_height != 0 || !cards.is_empty() {
             return;
         }
+        let body = if self.mode() == Mode::Text {
+            "Type a message below, or use /direct <task> for zero-ceremony execution. Press Esc before : to open the palette or M to pick rigor."
+        } else {
+            "Press i to write a message, use /direct <task> for zero-ceremony execution, M to pick rigor, or : to open the palette and its commands."
+        };
         cards.extend(card(
             theme,
             CardProps {
@@ -167,7 +173,7 @@ impl App {
                     theme.title(),
                 )],
                 right: String::new(),
-                body: "Press i to write a message, use /direct <task> for zero-ceremony execution, M to pick rigor, or : to open the palette and its commands.",
+                body,
                 max_body: usize::MAX,
                 width,
             },

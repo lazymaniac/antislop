@@ -39,8 +39,8 @@ fn enhanced_keyboard() -> bool {
 /// The probe as a rule over whether a keyboard is there to be asked and what it
 /// answered, so the rule can be read without one. A keyboard that is not there,
 /// and a terminal that declines the question, record the same degraded answer:
-/// Ctrl+Enter arrives as Ctrl+M, or not at all, so a plain Enter keeps the
-/// draft it was given and the send goes to a chord of its own.
+/// Ctrl+Enter arrives as Ctrl+M, or not at all, so the key row names Ctrl+S as
+/// the send chord. A plain Enter sends a written draft either way.
 fn keyboard_enhancement(asked: bool, answer: impl FnOnce() -> bool) -> bool {
     asked && answer()
 }
@@ -206,8 +206,8 @@ mod tests {
     /// The startup probe is a rule over whether a keyboard is there to be
     /// asked and what it answers: asked once, before the event loop reads
     /// stdin, because a reply landing between two keys would change the rule
-    /// under the user's hands. Every key binding that depends on telling
-    /// Ctrl+Enter from Enter reads the answer through this one function.
+    /// under the user's hands. The send chord the key row names follows the
+    /// answer read through this one function.
     #[test]
     fn the_probe_records_degraded_where_the_enhancement_was_not_confirmed() {
         for (asked, answered, expected) in [

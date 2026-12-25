@@ -21,7 +21,7 @@ mod presentation;
 mod projection;
 mod session_time;
 pub(super) use goals::task_goal;
-pub use header::{main_footer_hint, transcript_empty_state};
+pub use header::main_footer_hint;
 pub use model::*;
 pub(super) use presentation::{
     COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
@@ -2270,12 +2270,5 @@ mod tests {
 
         let graph_narrow = main_footer_hint(PanelFocus::Graph, false, false, None, 55);
         assert!(graph_narrow.contains("i type") && graph_narrow.contains(": actions"));
-    }
-
-    #[test]
-    fn transcript_empty_state_text() {
-        let lines = transcript_empty_state(80);
-        let text = lines[0].spans[0].content.as_ref();
-        assert_eq!(text, "No messages in this conversation.");
     }
 }

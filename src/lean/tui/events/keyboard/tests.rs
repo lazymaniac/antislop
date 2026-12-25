@@ -14,35 +14,96 @@ use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 
+#[derive(Clone, Copy, Debug)]
+enum Draft {
+    Text,
+    Digit,
+    Image,
+}
+
+fn unanswered(app: &App) -> bool {
+    let queue = app.decision_queue();
+    queue.len() == 1
+        && app.submission(&queue[0].id) == decision_queue::Submit::Idle
+        && app
+            .interview_forms
+            .get(&app.conversation)
+            .is_none_or(|form| !form.sending)
+        && app.view.cards.iter().all(|card| match card {
+            view::TranscriptCard::Completion { actions, .. } => {
+                actions.iter().all(|action| action.result.is_none())
+            }
+            _ => true,
+        })
+}
+
 #[test]
 fn enter_reaches_exactly_one_consumer() {
+    let kinds = [
+        ("approval", chat_app_with_a_queued_approval as fn() -> App),
+        ("question", chat_app_with_a_queued_question),
+        ("completion", chat_app_with_a_queued_completion),
+    ];
+    for enhanced in [true, false] {
+        for (kind, waiting) in kinds {
+            for draft in [Draft::Text, Draft::Digit, Draft::Image] {
+                let case = format!("{kind}, {draft:?}, enhanced={enhanced}");
+                let drafted = || {
+                    let mut app = waiting();
+                    app.enhanced_keyboard = enhanced;
+                    match draft {
+                        Draft::Text => app.input = InputBuffer::with_text("answer this instead"),
+                        Draft::Digit => assert!(app.key(key_press(KeyCode::Char('2')))),
+                        Draft::Image => {
+                            app.image_drafts
+                                .insert(app.conversation.clone(), vec!["shot.png".into()]);
+                        }
+                    }
+                    app
+                };
+                let written = drafted().input.text.clone();
+
+                let mut app = drafted();
+                assert_eq!(
+                    app.head_keys(false),
+                    decision_queue::HeadKeys::NONE,
+                    "the head claimed a key from a draft: {case}"
+                );
+                assert!(app.key(key_press(KeyCode::Enter)));
+                assert_eq!(
+                    app.pending_send.as_deref(),
+                    Some(written.as_str()),
+                    "{case}"
+                );
+                assert!(unanswered(&app), "Enter answered the head: {case}");
+
+                let mut app = drafted();
+                assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
+                assert_eq!(
+                    app.pending_send.as_deref(),
+                    Some(written.as_str()),
+                    "{case}"
+                );
+                assert!(unanswered(&app), "Ctrl+Enter answered the head: {case}");
+
+                let mut app = drafted();
+                assert!(app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)));
+                assert_eq!(app.input.text, format!("{written}\n"), "{case}");
+                assert!(app.pending_send.is_none() && !app.sending, "{case}");
+                assert!(unanswered(&app), "Alt+Enter answered the head: {case}");
+            }
+
+            let case = format!("{kind}, empty, enhanced={enhanced}");
+            let mut app = waiting();
+            app.enhanced_keyboard = enhanced;
+            assert!(app.key(key_press(KeyCode::Enter)));
+            assert!(app.pending_send.is_none() && !app.sending, "{case}");
+            assert!(!unanswered(&app), "Enter left the head unanswered: {case}");
+        }
+    }
+
     let head = decision_queue::QueueId::Approval("capture".into());
     for enhanced in [true, false] {
-        // A written draft: the head takes Enter only where the send has a
-        // chord of its own, and never while chat is still holding the key.
-        let mut app = chat_app_with_a_queued_approval();
-        app.enhanced_keyboard = enhanced;
-        app.input = InputBuffer::with_text("answer this instead");
-        assert!(app.key(key_press(KeyCode::Enter)));
-        let sent = app.pending_send.is_some();
-        let answered = matches!(
-            app.submission(&head),
-            decision_queue::Submit::Sending { .. }
-        );
-        assert!(
-            sent ^ answered,
-            "Enter reached both chat and the head, or neither, at {enhanced}"
-        );
-        assert_eq!(
-            answered, enhanced,
-            "the head answered a draft chat was still sending at {enhanced}"
-        );
-        assert_eq!(
-            app.decision_queue().len(),
-            1,
-            "answering a head posted it out of the queue at {enhanced}"
-        );
-
         // Nothing written: the same single key belongs to the head alone.
         let mut app = chat_app_with_a_queued_approval();
         app.enhanced_keyboard = enhanced;
@@ -125,28 +186,6 @@ fn enter_reaches_exactly_one_consumer() {
         );
     }
 
-    // On a terminal that cannot tell the two chords apart, Enter stays with the
-    // composer a draft was written in: the head waits for a key the user can
-    // name rather than answering behind that draft.
-    let mut app = chat_app_with_a_queued_approval();
-    app.enhanced_keyboard = false;
-    app.navigation.focus = NavigationFocus::Composer;
-    app.input = InputBuffer::with_text("a draft with no chord of its own");
-    assert!(app.key(key_press(KeyCode::Enter)));
-    assert_eq!(
-        app.pending_send.as_deref(),
-        Some("a draft with no chord of its own"),
-        "Enter did not send the draft the composer was holding"
-    );
-    assert_eq!(
-        app.submission(&head),
-        decision_queue::Submit::Idle,
-        "the head answered a draft the composer was still sending"
-    );
-
-    // The same composer, on the terminal that tells the two chords apart
-    // and so gives the head the Enter a draft cannot use: the head answers and
-    // chat posts nothing, which is the half of the rule the composer reads.
     for focus in [NavigationFocus::Navigation, NavigationFocus::Composer] {
         let mut app = chat_app_with_a_queued_approval();
         app.navigation.focus = focus;
@@ -909,12 +948,10 @@ fn prompt_arriving_mid_typing_keeps_the_draft() {
             app.key(key_press(KeyCode::Char('x')));
             assert_eq!(app.input.text, "axb");
             app.key(key_press(KeyCode::Enter));
-            assert_eq!(answered(&app, question), enhanced);
-            if enhanced {
-                assert!(app.pending_send.is_none());
-                app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
-            }
+            assert!(!answered(&app, question), "{enhanced}");
             assert_eq!(app.pending_send.as_deref(), Some("axb"), "{enhanced}");
+            app.key(key_press(KeyCode::Enter));
+            assert!(answered(&app, question), "{enhanced}");
         }
     }
 }

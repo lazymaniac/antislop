@@ -214,7 +214,9 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.navigation.screen = Screen::Graph;
     app.set_focus(Focus::Chat);
     app.navigation.focus = NavigationFocus::Composer;
+    app.key(key(KeyCode::Esc));
     app.key(key(KeyCode::Enter));
+    app.set_focus(Focus::Chat);
     let painted = refusal.split(' ').take(2).collect::<Vec<_>>().join(" ");
     let refused_deadline = Instant::now() + Duration::from_secs(30);
     let failed = loop {
@@ -278,6 +280,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.navigation.screen = Screen::Graph;
     app.set_focus(Focus::Chat);
     app.navigation.focus = NavigationFocus::Composer;
+    app.key(key(KeyCode::Esc));
     app.key(key(KeyCode::Enter));
     wait_until("the retried answer did not resolve the approval", || {
         events(&daemon.client, &conversation_id)
@@ -845,8 +848,8 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     // A terminal that cannot tell the two chords apart leaves the frontend on
     // the degraded rule — the same field `shell::enhanced_keyboard` sets from
     // its probe, whose question/answer rule is `shell::keyboard_enhancement`,
-    // tested there over every asked/answered pair — and there a plain Enter
-    // with a draft written belongs to the composer. Back to that surface
+    // tested there over every asked/answered pair — and there, as everywhere,
+    // a plain Enter with a draft written sends it. Back to that surface
     // first: each send opens this session's workbench, whose pane holds its own
     // keys.
     on_chat_surface(&mut app);

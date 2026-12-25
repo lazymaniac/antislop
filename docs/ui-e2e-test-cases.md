@@ -12,7 +12,7 @@ Unless narrowed by a specific test case, UI E2E test suites should be runnable a
 |---|---|
 | **Viewport Geometries** | **Wide:** `160×50`, `120×40`, `120×30` · **Standard:** `80×24` · **Compact:** `40×12` · **Minimum:** `12×5` · **Below-Minimum:** `11×5`, `12×4` · **Breakpoints:** `119↔120` (inspector/sidebar), `89↔90` (diff/narrow sidebar), `29↔30` (vertical PTY split) |
 | **Visual / Accessibility Modes** | **Truecolor** (`COLORTERM=truecolor` or `ANTISLOP_TRUECOLOR=1`) · **256-Color Indexed** (no truecolor env) · **Monochrome** (`NO_COLOR=1`) · **Plain ASCII** (`ANTISLOP_ASCII=1` or non-UTF-8 locale) |
-| **Keyboard Protocol** | **Enhanced** (terminal disambiguates `Enter` vs `Ctrl+Enter`) · **Degraded / Legacy** (terminal cannot distinguish `Ctrl+Enter`, uses `Ctrl+S` to send draft when queue holds `Enter`) |
+| **Keyboard Protocol** | **Enhanced** (terminal disambiguates `Enter` vs `Ctrl+Enter`) · **Degraded / Legacy** (terminal cannot distinguish `Ctrl+Enter`, so the keybar names `Ctrl+S` as the send chord). On both, `Enter` sends a written draft and answers a queued decision only while the composer is empty |
 | **Approval Policy** | **Supervised** (default per conversation; user answers escalated CLI approvals) · **Autonomous** (orchestrator answers concurrent CLI approvals unless escalated; one-time automatic approvals in single-agent mode) · **Automatic** (runtime selects recognized one-time permissions) |
 | **Concurrency Policy** | **Unrestricted** (default; parallel agents) · **Single-Agent** (`policy.single_agent = true`; queued roles yielding for coordination) |
 | **Execution Mode / Rigor** | **Standard Rigors** (`small-change`, `feature`, `refactoring`, `security-fix`, `code-review`, `no-quality-gates`, `research`, `document`) · **Direct Execution** (`/direct`) |
@@ -169,7 +169,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   1. Observe keybar labels while switching between Canvas, Composer (with/without queued decision), Decision Focused, Workbench, and Live PTY.
   2. Left-click a rendered keybar action (e.g., `space pause`, `: actions`, `? help`), including while focused in Live PTY.
 - **Expected Design Results:**
-  1. Keybar displays only contextually valid shortcuts and reflects the active terminal's send chord (`ctrl enter send` vs `ctrl s send`).
+  1. Keybar displays only contextually valid shortcuts: `enter send` while the composer holds text or an image, and `enter confirm` with the active terminal's send chord (`ctrl enter send` vs `ctrl s send`) while it is empty and a decision waits. The composer header names the same rule (`Send ↵`, or `↵ confirm` beside `Send`).
   2. Clicking any rendered keybar label triggers its exact bound action; clicking a keybar label while in Live PTY cleanly exits native PTY focus first and executes the action.
   3. On narrow viewports, labels degrade cleanly without wrapping into a second broken line or overlapping hit targets.
 
@@ -638,7 +638,7 @@ Global keys in navigation mode: `:` palette, `?` help, `i` composer, `w` Workben
   5. Switch to another conversation (`o`) and switch back while Decision 2 is at head.
 - **Expected Design Results:**
   1. Decisions enter a single FIFO queue; only the head is rendered with position `1 of 2` and the confirmable option clearly marked; the dock expands upward without overlapping Canvas/Workbench chrome.
-  2. With a non-empty draft, `↑`/`↓`/`1`/`2` operate on the composer draft and never accidentally answer the decision; keybar displays the active terminal's send chord (`ctrl enter send` vs `ctrl s send`).
+  2. With a non-empty draft, `↑`/`↓`/`1`/`2` operate on the composer draft and never accidentally answer the decision; `Enter` sends the draft and leaves the decision open, and the keybar reads `enter send`.
   3. First click on an unhighlighted option **only highlights it**; only clicking an already-highlighted option submits it (two-step click guard).
   4. Submission failure keeps Decision 1 at head (`1 of 2`), displays the raw error visibly, and preserves the unsent composer draft.
   5. Succeeding on Decision 1 advances Decision 2 to `1 of 1` while keeping the composer draft intact.

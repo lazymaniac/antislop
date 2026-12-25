@@ -7,7 +7,7 @@ use antislop::lean::{
     tui::{
         App, CardProps, Command, Details, DiffView, Editor, Focus, Help, InputBuffer, Kind,
         NavigationFocus, Picker, Relations, Scope, Screen, Theme, TranscriptCard, Update,
-        UpdateReceiver, WorkbenchTarget, card,
+        UpdateReceiver, WorkbenchTab, WorkbenchTarget, card,
         diffview::diff_header_with_reviewer,
         draw_rows,
         editor::{
@@ -16,7 +16,7 @@ use antislop::lean::{
         in_ascii, sanitize,
         view::{
             MIN_TERM_HEIGHT, MIN_TERM_WIDTH, PanelFocus, draw_min_term_guard, main_footer_hint,
-            target_name, transcript_empty_state,
+            target_name,
         },
         without_color,
     },
@@ -573,10 +573,23 @@ fn tui_terminal_guard_and_footer_hints() {
     assert!(!triggered_ok);
 
     // Empty state
-    let empty_lines = transcript_empty_state(80);
-    assert_eq!(
-        empty_lines[0].spans[0].content.as_ref(),
-        "No messages in this conversation."
+    let mut term_empty = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut empty = App::test_app();
+    empty.open_details("conversation".into());
+    empty.navigation.update_presentation(|presentation| {
+        presentation.tab = WorkbenchTab::Conversation;
+    });
+    term_empty.draw(|frame| empty.draw(frame)).unwrap();
+    let drawn: String = term_empty
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        drawn.contains("No messages in this conversation."),
+        "{drawn}"
     );
 
     // Prioritized footer hints
@@ -2700,9 +2713,9 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
         "comment line1\ncomment line2\ncomment line3"
     );
 
-    // 5. The chat rule a waiting decision adds: it holds Enter, so the draft
-    // goes out on Ctrl+Enter, Alt+Enter keeps its newline, and the dock's own
-    // hint says so rather than promising a send the decision has taken.
+    // 5. The chat rule beside a waiting decision: a written draft keeps Enter
+    // and Ctrl+Enter as sends, and the hint names the send. The decision takes
+    // Enter only from an empty composer, where the hint says so.
     let mut queued = App::test_app();
     queued.enhanced_keyboard = true;
     queued.view.apply(&json!({
@@ -2722,19 +2735,27 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     }));
     queued.set_focus(Focus::Chat);
     queued.navigation.focus = NavigationFocus::Composer;
-    queued.input = InputBuffer::with_text("ctrl enter sends");
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-    terminal.draw(|frame| queued.draw(frame)).unwrap();
-    let hint: String = terminal
-        .backend()
-        .buffer()
-        .content()
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let hint = |queued: &mut App| -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| queued.draw(frame)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    };
+    let empty = hint(&mut queued);
     assert!(
-        hint.contains("enter confirm") && hint.contains("ctrl enter send"),
-        "the dock did not name the keys a waiting decision leaves to chat: {hint:?}"
+        empty.contains("enter confirm") && empty.contains("ctrl enter send"),
+        "the dock did not name the keys a waiting decision leaves to chat: {empty:?}"
+    );
+    queued.input = InputBuffer::with_text("ctrl enter sends");
+    let drafted = hint(&mut queued);
+    assert!(
+        drafted.contains("enter send") && !drafted.contains("enter confirm"),
+        "the hint did not give Enter back to a written draft: {drafted:?}"
     );
     assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
     assert_eq!(
@@ -2747,18 +2768,26 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
         "Ctrl+Enter opened a picker instead of sending the draft"
     );
 
-    // Enter itself is the decision's, so the draft stays exactly where it was.
+    // Plain Enter sends a written draft too, and answers nothing.
     queued.pending_send = None;
     queued.sending = false;
-    queued.input = InputBuffer::with_text("enter belongs to the decision");
+    queued.input = InputBuffer::with_text("enter sends the draft");
     assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
-    assert!(
-        queued.pending_send.is_none() && !queued.sending,
-        "Enter sent the draft a waiting decision was holding"
+    assert_eq!(
+        queued.pending_send.as_deref(),
+        Some("enter sends the draft"),
+        "Enter did not send the draft while a decision waited"
     );
-    assert_eq!(queued.input.text, "enter belongs to the decision");
+    assert!(queued.input.is_empty());
+    assert!(
+        hint(&mut queued).contains("enter confirm"),
+        "the decision did not stay open after the draft was sent"
+    );
 
     // Alt+Enter is never a confirm, on either surface.
+    queued.input = InputBuffer::with_text("enter belongs to the decision");
+    queued.pending_send = None;
+    queued.sending = false;
     assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)));
     assert_eq!(
         queued.input.text, "enter belongs to the decision\n",

@@ -725,19 +725,17 @@ pub(super) fn keybar(
         }
         keys
     } else if claim.confirm {
-        // A queued decision holds Enter, so the hint says what the keys do now
-        // rather than promising a send the head has taken. The send keeps a
-        // chord of its own only where the terminal can tell it from Enter;
-        // where it cannot, the draft goes with Ctrl+S.
+        // A queued decision holds Enter, which it does only while the composer
+        // is empty, so the hint says what the keys do now rather than
+        // promising a send. It names the send chord this terminal reports:
+        // Ctrl+Enter where that differs from Enter, else Ctrl+S.
         let send = if app.enhanced_keyboard {
             ("ctrl enter send", KeyCode::Enter, KeyModifiers::CONTROL)
         } else {
             ("ctrl s send", KeyCode::Char('s'), KeyModifiers::CONTROL)
         };
-        // The head does not hold every key while a draft is written: the keys
-        // that name or move a highlighted option stay with the composer, so the
-        // hint names the one the head really has rather than promising a Tab
-        // the composer was given.
+        // An uncertain completion offers no option to move to, so the hint
+        // names the newline rather than promise a Tab the head does not take.
         let choice = if claim.selection {
             ("tab choice", KeyCode::Tab, KeyModifiers::NONE)
         } else {
@@ -939,7 +937,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
     if meta > 0 {
         let buttons = input_area.width >= 45;
-        let reserve = if buttons { 20 } else { 0 };
+        let held = head.filter(|head| session && head.keys.confirm);
+        let confirm = held
+            .filter(|head| head.confirm_key == ENTER_CONFIRM)
+            .map(|_| theme.chrome("↵ confirm"));
+        let send_label = theme.chrome(if held.is_some() { "Send" } else { "Send ↵" });
+        let send_width = send_label.width() as u16 + 3;
+        let cancel_width = "Cancel".width() as u16 + 1;
+        let confirm_width = confirm.as_ref().map_or(0, |hint| hint.width() as u16 + 2);
+        let column = confirm_width + send_width + 1 + cancel_width + 2;
+        let reserve = if buttons { column + 1 } else { 0 };
         let label = if status.is_empty() {
             let dot = theme.glyphs().dot;
             if direct {
@@ -969,12 +976,20 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame, theme: &Theme, head: Option
             ),
         );
         if buttons {
-            let send = Rect::new(input_area.right() - 19, input_area.y, 9, 1);
-            let cancel = Rect::new(input_area.right() - 9, input_area.y, 7, 1);
-            frame.render_widget(
-                Paragraph::new(theme.chrome("Send ↵")).style(theme.accent()),
-                send,
+            let cancel = Rect::new(
+                input_area.right() - cancel_width - 2,
+                input_area.y,
+                cancel_width,
+                1,
             );
+            let send = Rect::new(cancel.x - 1 - send_width, input_area.y, send_width, 1);
+            if let Some(hint) = confirm {
+                frame.render_widget(
+                    Paragraph::new(hint).style(theme.text()),
+                    Rect::new(send.x - confirm_width, input_area.y, confirm_width, 1),
+                );
+            }
+            frame.render_widget(Paragraph::new(send_label).style(theme.accent()), send);
             frame.render_widget(Paragraph::new("Cancel").style(theme.dim()), cancel);
             if app.picker.is_none() && app.help.is_none() {
                 app.direction_actions = Some((send, cancel));

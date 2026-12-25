@@ -273,28 +273,15 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
     // The rules differ only in the keys they name, so the pairs read as
     // strings cannot tell them apart: the labels the rows carry decide, and
     // the rows are the only place any of these rules appears.
-    for (enhanced, draft, confirm, send, choice) in [
-        (true, "", true, "ctrl enter send", "tab choice"),
-        (false, "", true, "ctrl s send", "tab choice"),
-        // A draft the head may confirm because the send has a chord of its
-        // own still keeps the keys that edit it, so the hint names the
-        // newline rather than promise a Tab the composer was given.
-        (
-            true,
-            "a draft waiting for its send",
-            true,
-            "ctrl enter send",
-            "alt enter newline",
-        ),
-        // Written text is a send the head may not make, and without the
-        // enhancement it has no chord of its own: the draft keeps Enter.
-        (
-            false,
-            "a draft waiting for its send",
-            false,
-            "",
-            "alt enter newline",
-        ),
+    for (enhanced, draft, image, confirm, send, choice) in [
+        (true, "", false, true, "ctrl enter send", "tab choice"),
+        (false, "", false, true, "ctrl s send", "tab choice"),
+        // Written text or an attached image keeps Enter on every terminal, so
+        // the composer's own row and header name the send.
+        (true, "a draft", false, false, "", "alt enter newline"),
+        (false, "a draft", false, false, "", "alt enter newline"),
+        (true, "", true, false, "", "alt enter newline"),
+        (false, "", true, false, "", "alt enter newline"),
     ] {
         let mut app = app_with(&[approval(3, "run", "Run the capture check")]);
         app.enhanced_keyboard = enhanced;
@@ -302,6 +289,14 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
         app.navigation.focus = NavigationFocus::Composer;
         if !draft.is_empty() {
             app.input = InputBuffer::with_text(draft);
+        }
+        if image {
+            app.image_drafts
+                .insert(app.conversation.clone(), vec!["shot.png".into()]);
+        }
+        for width in [45, 47, 100, 160] {
+            let terminal = draw(&mut app, width, 30, &theme);
+            assert_header(&app, &terminal, &theme, confirm);
         }
         let screen = painted(&draw(&mut app, 100, 30, &theme));
         let rule = if confirm {
@@ -369,6 +364,10 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
     let mut idle = App::test_app();
     idle.set_focus(Focus::Chat);
     idle.navigation.focus = NavigationFocus::Composer;
+    for width in [45, 47, 100, 160] {
+        let terminal = draw(&mut idle, width, 30, &theme);
+        assert_header(&idle, &terminal, &theme, false);
+    }
     let screen = painted(&draw(&mut idle, 100, 30, &theme));
     assert!(
         screen.contains(&theme.chrome("enter send")),
@@ -383,6 +382,89 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
         HeadKeys::NONE,
         "a queue with nothing in it still claimed a key: {screen:?}"
     );
+}
+
+fn assert_header(app: &App, terminal: &Terminal<TestBackend>, theme: &Theme, confirm: bool) {
+    let Some((send, _)) = app.direction_actions else {
+        assert!(app.direction_area.width < 45, "{:?}", app.direction_area);
+        return;
+    };
+    let buffer = terminal.backend().buffer();
+    let row: String = (0..buffer.area.width)
+        .map(|x| buffer[(x, send.y)].symbol())
+        .collect();
+    let buttons = if confirm {
+        theme.chrome("↵ confirm  Send    Cancel")
+    } else {
+        theme.chrome("Send ↵    Cancel")
+    };
+    let (label, rest) = row
+        .split_once(&buttons)
+        .unwrap_or_else(|| panic!("the header did not read {buttons:?}: {row:?}"));
+    assert!(
+        !label.trim().is_empty() && label.ends_with("  "),
+        "the label ran into the buttons: {row:?}"
+    );
+    assert!(rest.trim().is_empty(), "{row:?}");
+}
+
+#[test]
+fn a_double_click_on_a_send_target_answers_no_decision() {
+    let theme = Theme::from_env();
+    let head = QueueId::Approval("run".into());
+    let click = |app: &mut App, column, row| {
+        app.mouse(event::MouseEvent {
+            kind: event::MouseEventKind::Down(event::MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        });
+    };
+    for draft in ["one line", "a draft\nof\nfour\nlines"] {
+        for target in ["button", "key row", "cancel"] {
+            let case = format!("{target} with {draft:?}");
+            let mut app = app_with(&[approval(3, "run", "Run the capture check")]);
+            app.set_focus(Focus::Chat);
+            app.navigation.focus = NavigationFocus::Composer;
+            app.input = InputBuffer::with_text(draft);
+            draw(&mut app, 100, 30, &theme);
+            let (send, cancel) = app.direction_actions.expect("the composer has buttons");
+            let rect = match target {
+                "button" => send,
+                "cancel" => cancel,
+                _ => {
+                    app.chrome_keys
+                        .iter()
+                        .find(|(rect, code, modifiers)| {
+                            rect.y == app.direction_area.bottom()
+                                && *code == KeyCode::Enter
+                                && modifiers.is_empty()
+                        })
+                        .expect("the key row names the send")
+                        .0
+                }
+            };
+            click(&mut app, rect.x, rect.y);
+            if target == "cancel" {
+                assert_ne!(app.navigation.focus, NavigationFocus::Composer, "{case}");
+                assert_eq!(app.input.text, draft, "{case}");
+                assert!(!app.sending, "{case}");
+            } else {
+                assert_eq!(app.pending_send.as_deref(), Some(draft), "{case}");
+            }
+            draw(&mut app, 100, 30, &theme);
+            click(&mut app, rect.x, rect.y);
+            assert_eq!(app.submission(&head), Submit::Idle, "{case}");
+        }
+    }
+    let mut app = app_with(&[approval(3, "run", "Run the capture check")]);
+    app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
+    draw(&mut app, 100, 30, &theme);
+    let (send, _) = app.direction_actions.expect("the composer has buttons");
+    click(&mut app, send.x - 5, send.y);
+    assert_eq!(app.submission(&head), Submit::Idle);
+    assert!(!app.sending);
 }
 
 /// A daemon's own words are the reason a retry is needed, so the head

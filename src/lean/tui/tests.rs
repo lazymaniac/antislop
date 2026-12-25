@@ -2216,7 +2216,7 @@ fn rigor_key_opens_the_workflow_rigor_picker_from_chat_and_graph() {
 
 #[test]
 fn ctrl_enter_sends_chat_and_m_opens_the_workflow_rigor_picker() {
-    // The dock splits confirm and send between Enter and Ctrl+Enter, so neither
+    // Enter and Ctrl+Enter both belong to chat or a waiting decision, so neither
     // may open the rigor picker; `M` does.
     let mut app = test_app();
     app.set_focus(Focus::Graph);
@@ -2988,18 +2988,32 @@ fn app_draw_transcript_empty_state() {
     app.navigation
         .update_presentation(|presentation| presentation.tab = WorkbenchTab::Conversation);
     app.set_focus(Focus::Chat);
-    app.navigation.focus = NavigationFocus::Composer;
     assert!(app.view.transcript.is_empty());
-    let backend = TestBackend::new(80, 24);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal
-        .draw(|frame| {
-            app.draw(frame);
-        })
-        .unwrap();
-    let buffer = terminal.backend().buffer();
-    let text: String = buffer.content.iter().map(|c| c.symbol()).collect();
-    assert!(text.contains("No messages in this conversation"));
+    let mut terminal = Terminal::new(TestBackend::new(220, 30)).unwrap();
+    for focus in [NavigationFocus::Composer, NavigationFocus::Navigation] {
+        app.navigation.focus = focus;
+        terminal
+            .draw(|frame| {
+                app.draw(frame);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let text: String = buffer.content.iter().map(|c| c.symbol()).collect();
+        assert!(text.contains("No messages in this conversation"));
+        if focus == NavigationFocus::Composer {
+            assert!(!text.contains("Press i"), "{text}");
+            assert!(
+                text.contains("Press Esc before : to open the palette or M to pick rigor"),
+                "{text}"
+            );
+        } else {
+            assert!(
+                text.contains("Press i to write a message")
+                    && text.contains("M to pick rigor, or : to open the palette"),
+                "{text}"
+            );
+        }
+    }
 }
 
 fn rendered_editor_viewport(app: &App, buffer: &ratatui::buffer::Buffer, comment: bool) -> Rect {
@@ -4372,29 +4386,32 @@ fn the_footer_row_names_the_keys_that_are_live() {
             && !canvas.contains(&theme.chrome("enter confirm")),
         "the row promised a confirm the canvas never gave the head: {canvas:?}"
     );
-    // Back on the chat surface with a draft written, the two terminals differ:
-    // where Ctrl+Enter exists the head keeps Enter, and where it does not the
-    // draft sends with Enter, so the row names that send instead of an inspect
+    // Back on the chat surface with a draft or an image, Enter sends on either
+    // terminal, so the row names that send instead of a confirm or an inspect
     // that would drop the draft.
     app.set_focus(Focus::Chat);
     app.navigation.focus = NavigationFocus::Composer;
-    app.input = InputBuffer::with_text("draft");
-    app.enhanced_keyboard = true;
-    let enhanced = drawn(&mut app);
-    assert!(
-        enhanced.contains(&theme.chrome("enter confirm")),
-        "a terminal with a send chord gave the head up its Enter: {enhanced:?}"
-    );
-    app.enhanced_keyboard = false;
-    let degraded = drawn(&mut app);
-    assert!(
-        degraded.contains(&theme.chrome("enter send"))
-            && !degraded.contains(&theme.chrome("enter confirm"))
-            && !degraded.contains(&theme.chrome("enter inspect")),
-        "the row hid a draft's only send behind an inspect: {degraded:?}"
-    );
+    for image in [false, true] {
+        if image {
+            app.input.clear();
+            app.image_drafts
+                .insert(app.conversation.clone(), vec!["shot.png".into()]);
+        } else {
+            app.input = InputBuffer::with_text("draft");
+        }
+        for enhanced in [true, false] {
+            app.enhanced_keyboard = enhanced;
+            let drafted = drawn(&mut app);
+            assert!(
+                drafted.contains(&theme.chrome("enter send"))
+                    && !drafted.contains(&theme.chrome("enter confirm"))
+                    && !drafted.contains(&theme.chrome("enter inspect")),
+                "the row hid a draft's send at {enhanced}, image={image}: {drafted:?}"
+            );
+        }
+    }
     // With nothing written, the head takes Enter back on the same terminal.
-    app.input.clear();
+    app.image_drafts.clear();
     let empty = drawn(&mut app);
     assert!(
         empty.contains(&theme.chrome("enter confirm")),
