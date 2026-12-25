@@ -728,7 +728,7 @@ fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_
     ])));
     let runs_server = Arc::clone(&runs);
     let server = thread::spawn(move || {
-        // Serve 6 fetches × 3 requests each (sessions, session_events, result_documents):
+        // Serve 5 fetches × 3 requests each (sessions, session_events, result_documents):
         // 1: initial open (round 1)
         // 2: ',' -> round 0
         // 3: new attempt starts while round 0 selected -> refetch round 0 with rounds [0,1,2]

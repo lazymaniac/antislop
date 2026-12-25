@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 
 /// Adds the final answers of `turn` to `builder`; the agent's report is the
 /// only session text retained for other agents to build on.
@@ -282,7 +283,7 @@ fn selected_run_snapshot(
     );
     let documents = if answered || run["error"].is_string() || stopped {
         let document = builder.finish()?;
-        std::collections::HashMap::from([
+        HashMap::from([
             ("result".into(), document.clone()),
             ("review".into(), document),
         ])

@@ -1902,7 +1902,7 @@ fn overlapping_planning_attempts_keep_the_newest_state() {
 
     // Finish A as failed: still working with B's start time and display.
     view.apply(&planning_event(
-        7,
+        8,
         3500,
         "turn-a",
         "turn_finished",
@@ -1917,7 +1917,7 @@ fn overlapping_planning_attempts_keep_the_newest_state() {
 
     // Finish B as done: finished, started_ms None, two turns, busy_ms = 2500 + 3000 = 5500.
     view.apply(&planning_event(
-        8,
+        9,
         5000,
         "turn-b",
         "turn_finished",

@@ -84,7 +84,6 @@ impl App {
         self.view.idle = idle;
         self.refetch_stale_details();
         let owner = self.workbench_terminal_owner();
-        // A family's terminal shows only its newest attempt.
         let attempt = view::is_planning_family(&owner).then(|| self.newest_attempt_role(&owner));
         let owner_changed = |event: &&Value| {
             let role = event["payload"]["role"].as_str().unwrap_or_default();

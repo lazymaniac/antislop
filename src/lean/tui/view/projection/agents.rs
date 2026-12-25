@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::COMMENT_ORCHESTRATOR;
 use serde_json::Value;
 
 pub(super) fn on_agent_final(
@@ -92,8 +93,8 @@ pub(super) fn on_turn_started(
 ) {
     let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
     let _ = (event, &key, turn, &text);
-    // An older queued attempt can start after a newer one was queued.
-    if !view.roles.contains_key(turn) {
+    let is_first_event_of_turn = !view.roles.contains_key(turn);
+    if is_first_event_of_turn {
         record_newest_attempt(view, payload, turn);
     }
     let key = view.agent_key(&text("role"));
@@ -513,10 +514,7 @@ pub(super) fn on_provider_activity(
     }
     if is_displayed && let Some(agent) = view.agents.get_mut(&key).filter(|agent| agent.running) {
         agent.activity = text.clone();
-        if matches!(
-            key.as_str(),
-            ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
-        ) {
+        if matches!(key.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
             view.activity = Some(text.clone());
         } else if let Some(row) = view.row_of(&key) {
             row.activity = text.clone();
