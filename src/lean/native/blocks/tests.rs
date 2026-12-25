@@ -57,7 +57,7 @@ fn classify(provider: ProviderKind, text: &str) -> Option<ProviderBlock> {
     }
 }
 
-fn cause(provider: ProviderKind, text: &str) -> Option<BlockCause> {
+pub(super) fn cause(provider: ProviderKind, text: &str) -> Option<BlockCause> {
     classify(provider, text).map(|block| block.cause)
 }
 

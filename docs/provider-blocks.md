@@ -3,9 +3,16 @@
 Which failures let a turn move to a fallback agent, and how each is recognised.
 The README section [Provider fallback](../README.md#provider-fallback) says how
 to configure it and what a switch does. The classifier is
-`src/lean/native/blocks.rs`; a running session calls it from
+`src/lean/native/blocks.rs` and the message shapes are in
+`src/lean/native/blocks/shapes.rs`; a running session calls it from
 `src/lean/native/session/detection.rs`. A message that no shape matches in full
 is not a block, so no switch.
+
+A message longer than 2,000 characters (`MESSAGE_LIMIT`) is not matched, so it
+is not a block. It is measured with repeated spacing collapsed: a screen message
+as joined across the rows it wraps onto, a Pi error as the message inside its
+HTTP error body when it has one. Nothing is cut to fit: when the joined rows are
+over the limit, no shorter reading that ends at a row's end is matched instead.
 
 ## When a session records a block
 
@@ -154,6 +161,10 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
 - Shapes marked `documented` may render differently on screen than assumed. Then
   nothing matches and there is no switch.
 - The screen layouts of Agy and Gemini were not verified.
+- A real message over 2,000 characters, such as a `503` with a long response
+  body, is not recognised. Neither is a shorter one followed at once by rows that
+  are joined to it and take it past 2,000 characters, which needs a terminal
+  wider than about 330 columns.
 - Only the recorded input box is understood. A box holding more than one line, a
   rule with a title in it, or any line between an error and the box means no
   switch for `unavailable`.
