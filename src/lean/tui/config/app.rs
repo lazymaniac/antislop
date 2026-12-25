@@ -7,20 +7,18 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl App {
     pub(in crate::lean::tui) fn config_key(&mut self, key: KeyEvent) -> bool {
-        if !self
-            .config_editor
-            .as_ref()
-            .is_some_and(|editor| editor.visible)
-        {
+        let Some(editor) = self.config_editor.as_ref().filter(|editor| editor.visible) else {
             return false;
-        }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
+        };
+        let app_chord =
+            editor.fallback_editor.is_none() && key.modifiers.contains(KeyModifiers::CONTROL);
+        if app_chord && key.code == KeyCode::Char('p') {
             return false;
         } else if key.code == KeyCode::F(1) {
             self.show_help(Help::Config);
-        } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
+        } else if app_chord && key.code == KeyCode::Char('r') {
             self.reload_config();
-        } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
+        } else if app_chord && key.code == KeyCode::Char('s') {
             self.save_config();
         } else if let Some(editor) = self.config_editor.as_mut() {
             // Sync the canonical owning project directory before any

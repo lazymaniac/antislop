@@ -387,6 +387,7 @@ fn help_config() -> &'static [&'static str] {
         "PgUp/PgDn, ↑/↓   scroll an open detail page; Esc back",
         "Add chooser      ↑/↓/Tab choose, Enter add, Esc cancel",
         "Model picker     ↑/↓ move, Enter pick, Esc cancel",
+        "Fallback list    Enter opens it: a add, x/Del remove, u/d or Shift+↑/↓ move, ↑/↓ select, Enter apply, Esc cancel",
         "F8               reopen/refresh: preserves a dirty draft",
         "Ctrl+P           open command palette",
         "F1               this help while editing",

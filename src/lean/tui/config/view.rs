@@ -438,9 +438,7 @@ fn field_description(section: &str, leaf: &str) -> String {
             "Optional complete command override; empty uses normal resolution."
         }
         ("profiles", "model") => "Optional model override; Ctrl+O discovers provider models.",
-        ("profiles", "fallback") => {
-            r#"JSON array of profile names to try in order, e.g. ["backup"]."#
-        }
+        ("profiles", "fallback") => "Profiles to try in order; Enter edits the list.",
         ("profiles", "effort") => "Choose low, medium, high, or xhigh; Enter cycles the choices.",
         ("routing", "executor") => {
             "Choose the profile that executes this work, or type a profile name."

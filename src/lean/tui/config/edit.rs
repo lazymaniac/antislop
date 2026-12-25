@@ -6,7 +6,7 @@ impl ConfigEditor {
     /// Mark an ordinary edit without hiding a latched preflight conflict.
     /// Refresh-created conflicts intentionally retain the historical
     /// "Unsaved changes" status until `source` restores their guidance.
-    fn mark_unsaved(&mut self) {
+    pub(super) fn mark_unsaved(&mut self) {
         self.status = if self.conflict && self.status.starts_with(CONFLICT_PREFIX) {
             conflict_status(self)
         } else {
@@ -15,7 +15,15 @@ impl ConfigEditor {
     }
 
     pub fn paste(&mut self, text: &str) {
-        if self.pending || self.adding.is_some() || self.model_picker.is_some() {
+        if self.pending
+            || self.adding.is_some()
+            || self.model_picker.is_some()
+            || self.fallback_editor.is_some()
+        {
+            return;
+        }
+        if self.selected_fallback_field() {
+            self.explain_list_editing();
             return;
         }
         if self.selected_section.is_some() {
@@ -30,6 +38,12 @@ impl ConfigEditor {
         field.error = None;
         self.selected_section = None;
         self.mark_unsaved();
+    }
+
+    fn explain_list_editing(&mut self) {
+        if !self.conflict {
+            self.status = "Enter edits the fallback list.".into();
+        }
     }
 
     fn show_addition(&mut self, section: String, choices: Vec<String>, index: usize) {
@@ -224,6 +238,8 @@ impl ConfigEditor {
                     self.addition_key(key);
                 } else if self.model_picker.is_some() {
                     self.model_picker_key(key);
+                } else if self.fallback_editor.is_some() {
+                    self.fallback_editor_key(key);
                 } else {
                     // Closing the panel is not cancellation of the request and
                     // never throws away the fields. The reply handler honors
@@ -232,6 +248,10 @@ impl ConfigEditor {
                 }
                 self.status = "Request pending; unsaved draft preserved.".into();
             }
+            return;
+        }
+        if self.fallback_editor.is_some() {
+            self.fallback_editor_key(key);
             return;
         }
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -423,6 +443,10 @@ impl ConfigEditor {
         if matches!(key.code, KeyCode::Backspace | KeyCode::Delete)
             || matches!(key.code, KeyCode::Char(_)) && !control
         {
+            if self.selected_fallback_field() {
+                self.explain_list_editing();
+                return;
+            }
             if let Some(field) = self.fields.get_mut(self.selected) {
                 field.error = None;
             }
@@ -602,6 +626,12 @@ impl ConfigEditor {
         let Some(field) = self.fields.get(self.selected) else {
             return;
         };
+        if field.is_fallback_list() {
+            if code == KeyCode::Enter {
+                self.open_fallback_editor();
+            }
+            return;
+        }
         let choices = self.choices_for(field);
         let field = self.fields.get_mut(self.selected).expect("selected field");
         if code == KeyCode::Enter && !choices.is_empty() {

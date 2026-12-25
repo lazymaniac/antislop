@@ -6452,6 +6452,40 @@ mod config_editor_acceptance {
         assert_eq!(editor.fields[index].input.text, text);
     }
 
+    fn edit_fallback(editor: &mut ConfigEditor, index: usize, wanted: &[String]) {
+        let press = |editor: &mut ConfigEditor, code| {
+            editor.key(KeyEvent::new(code, KeyModifiers::NONE));
+        };
+        editor.selected = index;
+        let owner = editor.fields[index].path[1].clone();
+        let listed: Vec<String> = serde_json::from_str(&editor.fields[index].input.text).unwrap();
+        press(editor, KeyCode::Enter);
+        for _ in listed {
+            press(editor, KeyCode::Delete);
+        }
+        let mut offered: Vec<String> = editor
+            .fields
+            .iter()
+            .filter(|field| field.path[0] == "profiles" && field.path[2] == "provider")
+            .map(|field| field.path[1].clone())
+            .filter(|name| *name != owner)
+            .collect();
+        for name in wanted {
+            let position = offered.iter().position(|offer| offer == name).unwrap();
+            press(editor, KeyCode::Char('a'));
+            for _ in 0..position {
+                press(editor, KeyCode::Down);
+            }
+            press(editor, KeyCode::Enter);
+            offered.remove(position);
+        }
+        press(editor, KeyCode::Enter);
+        assert_eq!(
+            editor.fields[index].input.text,
+            serde_json::to_string(wanted).unwrap()
+        );
+    }
+
     /// Explicit struct literals make additions fail compilation, including fields
     /// serde would otherwise omit. Populate optional values before enumerating
     /// serialized leaves independently of the editor's field construction.
@@ -6621,7 +6655,7 @@ mod config_editor_acceptance {
             let local = project.join("antislop.toml");
             let global = registry.join("antislop.toml");
             let source = format!(
-                "{SOURCE}\n[profiles.secondary]\nprovider = \"codex\"\neffort = \"medium\"\n[profiles.sink]\nprovider = \"codex\"\neffort = \"medium\"\nfallback = [\"agent\"]\n# populated risk catalog\n[review_risks]\nui_design = []\n[[review_risks.analysis]]\nid = \"R900\"\nproblem = \"Configured analysis\"\ndetect = \"Check the configured analysis\"\n"
+                "{SOURCE}\n[profiles.secondary]\nprovider = \"codex\"\neffort = \"medium\"\n[profiles.sink]\nprovider = \"codex\"\neffort = \"medium\"\nfallback = [\"agent\"] # spare quota\n# populated risk catalog\n[review_risks]\nui_design = []\n[[review_risks.analysis]]\nid = \"R900\"\nproblem = \"Configured analysis\"\ndetect = \"Check the configured analysis\"\n"
             );
             std::fs::write(&local, &source).unwrap();
             std::fs::write(&global, &source).unwrap();
@@ -6674,7 +6708,12 @@ mod config_editor_acceptance {
                     .map(str::to_owned)
                     .unwrap_or_else(|| new.to_string());
                 assert_ne!(text, old, "field must actually change: {path:?}");
-                edit(editor, index, &text, cycle);
+                if key == "fallback" {
+                    let wanted: Vec<String> = serde_json::from_value(new.clone()).unwrap();
+                    edit_fallback(editor, index, &wanted);
+                } else {
+                    edit(editor, index, &text, cycle);
+                }
                 expected_values.push((path, new));
             }
             app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
@@ -6699,12 +6738,19 @@ mod config_editor_acceptance {
                     .unwrap()
                     .contains("# Copy to your project")
             );
+            assert!(
+                std::fs::read_to_string(target)
+                    .unwrap()
+                    .contains("fallback = [] # spare quota")
+            );
             // Clearing optional overrides and argument lists must remove them from disk.
             let editor = app.config_editor.as_mut().unwrap();
             for index in 0..editor.fields.len() {
                 let field = &editor.fields[index];
                 let key = field.path.last().unwrap().as_str();
-                if matches!(key, "args" | "command" | "fallback")
+                if key == "fallback" {
+                    edit_fallback(editor, index, &[]);
+                } else if matches!(key, "args" | "command")
                     || field.path[0] == "profiles" && matches!(key, "binary" | "model")
                 {
                     edit(editor, index, "", false);

@@ -62,6 +62,7 @@ pub struct ConfigEditor {
     /// The open model picker overlay, distinct from the section `adding`
     /// overlay whose payload is section-addition specific.
     pub(in crate::lean::tui) model_picker: Option<ModelPicker>,
+    pub(super) fallback_editor: Option<FallbackEditor>,
     /// Per-editor-session cache keyed by the full resolved target
     /// (provider, binary and merged args), so a listing fetched for one
     /// command is never reused for another.
@@ -154,6 +155,15 @@ pub(in crate::lean::tui) struct ModelPicker {
     pub(in crate::lean::tui) selected: usize,
 }
 
+#[derive(Debug)]
+pub(super) struct FallbackEditor {
+    pub(super) profile: String,
+    pub(super) entries: Vec<String>,
+    pub(super) selected: usize,
+    pub(super) adding: Option<usize>,
+    pub(super) note: Option<&'static str>,
+}
+
 /// A queued discovery fetch: everything the frontend thread needs to list
 /// models and label the reply.
 #[derive(Debug, Clone)]
@@ -183,6 +193,10 @@ impl Field {
         };
         (section == "orchestrator" && leaf == "profile")
             || (section == "routing" && matches!(leaf, "executor" | "reviewer"))
+    }
+
+    pub(super) fn is_fallback_list(&self) -> bool {
+        matches!(&self.path[..], [section, _, leaf] if section == "profiles" && leaf == "fallback")
     }
 
     pub(super) fn is_boolean(&self) -> bool {
@@ -318,6 +332,7 @@ impl ConfigEditor {
             adding: None,
             discovery: None,
             model_picker: None,
+            fallback_editor: None,
             model_cache: BTreeMap::new(),
             discovery_queue: None,
             pending_discovery_retirement: false,
@@ -412,6 +427,20 @@ impl ConfigEditor {
             .collect()
     }
 
+    pub(super) fn provider_by_entry(&self) -> HashMap<&str, ProviderKind> {
+        self.fields
+            .iter()
+            .filter_map(|field| match &field.path[..] {
+                [section, name, leaf] if section == "profiles" && leaf == "provider" => {
+                    serde_json::from_value(Value::String(field.input.text.clone()))
+                        .ok()
+                        .map(|provider| (name.as_str(), provider))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     pub(super) fn draft_warnings(&self) -> Vec<ValidationIssue> {
         let leaves = |wanted: &'static str| {
             self.fields
@@ -423,13 +452,7 @@ impl ConfigEditor {
                     _ => None,
                 })
         };
-        let providers: HashMap<&str, ProviderKind> = leaves("provider")
-            .filter_map(|(name, text)| {
-                serde_json::from_value(Value::String(text.into()))
-                    .ok()
-                    .map(|provider| (name, provider))
-            })
-            .collect();
+        let providers = self.provider_by_entry();
         leaves("fallback")
             .filter_map(|(name, text)| Some((name, string_array_from_text(text)?)))
             .flat_map(|(name, fallback)| {
@@ -438,20 +461,23 @@ impl ConfigEditor {
             .collect()
     }
 
+    pub(super) fn draft_entry_names(&self) -> impl Iterator<Item = &str> {
+        self.fields
+            .iter()
+            .filter_map(|field| match &field.path[..] {
+                [section, name, leaf] if section == "profiles" && leaf == "provider" => {
+                    Some(name.as_str())
+                }
+                _ => None,
+            })
+    }
+
     /// Profile references are hybrid controls: Enter cycles configured
     /// profiles, while ordinary text editing still permits a custom reference
     /// so validation can report an unknown name without replacing the draft.
     pub(super) fn choices_for(&self, field: &Field) -> Vec<String> {
         if field.is_profile_reference() {
-            self.fields
-                .iter()
-                .filter(|candidate| {
-                    candidate.path.len() == 3
-                        && candidate.path[0] == "profiles"
-                        && candidate.path[2] == "provider"
-                })
-                .map(|candidate| candidate.path[1].clone())
-                .collect()
+            self.draft_entry_names().map(str::to_owned).collect()
         } else {
             field.choices.clone()
         }

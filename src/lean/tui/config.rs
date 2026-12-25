@@ -3,6 +3,7 @@ mod app;
 mod discovery;
 mod draft;
 mod edit;
+mod fallback;
 mod model;
 mod render;
 pub mod view;
