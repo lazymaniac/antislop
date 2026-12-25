@@ -4,6 +4,8 @@ use serde_json::json;
 
 #[path = "sessions_and_plans/carry.rs"]
 pub(in crate::lean::store) mod carry;
+#[path = "sessions_and_plans/obsolete.rs"]
+mod obsolete;
 #[path = "sessions_and_plans/recovery.rs"]
 mod recovery;
 pub use recovery::InterruptionClaim;
@@ -408,7 +410,7 @@ fn record_plan_activation(tx: &Transaction<'_>, conversation: &str, plan_id: &st
         "INSERT INTO plan_activations(plan_id,conversation_id) VALUES(?1,?2)",
         params![plan_id, conversation],
     )?;
-    Ok(())
+    obsolete::settle_replaced_plan_claims(tx, conversation, plan_id)
 }
 
 fn advance_workflow(tx: &Transaction<'_>, conversation: &str, plan_id: &str) -> Result<()> {

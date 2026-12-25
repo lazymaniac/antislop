@@ -821,7 +821,11 @@ fn newest_claim(
     Ok(query_claims(db, &newest, values)?.pop())
 }
 
-fn settle_claims(db: &Connection, condition: &str, values: &[&dyn ToSql]) -> Result<usize> {
+pub(super) fn settle_claims(
+    db: &Connection,
+    condition: &str,
+    values: &[&dyn ToSql],
+) -> Result<usize> {
     let now = now_ms();
     let mut bound: Vec<&dyn ToSql> = vec![&now];
     bound.extend_from_slice(values);
@@ -1204,18 +1208,6 @@ impl Store {
                (owner_kind='audit' AND owner_id=?3)
                OR (?4 IS NOT NULL AND origin_turn_id=?4))",
             &[&conversation, &plan, &origin],
-        )?;
-        Ok(())
-    }
-
-    pub(in crate::lean) fn settle_task_interruptions(&self, task: &str) -> Result<()> {
-        settle_claims(
-            &self.db(),
-            "disposition='pending' AND (task_id=?2
-               OR owner_kind IN ('task','repair','code_review') AND owner_id=?2
-               OR origin_turn_id IN (SELECT origin_turn_id FROM interruption_claims
-                                     WHERE owner_kind IN ('task','repair','code_review') AND owner_id=?2))",
-            &[&task],
         )?;
         Ok(())
     }

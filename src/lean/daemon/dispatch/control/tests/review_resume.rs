@@ -8,6 +8,8 @@ use crate::lean::{
 use rusqlite::params;
 
 mod failures;
+mod superseded;
+mod superseded_reviews;
 
 fn restart(fixture: Fixture) -> Fixture {
     let Fixture {
@@ -342,8 +344,7 @@ fn record_verdict_of(fixture: &Fixture, kind: &str) {
         .unwrap();
 }
 
-fn held_revision() -> (Fixture, String, String) {
-    let fixture = fixture(Team::NoQualityGates);
+fn confirm_interview(fixture: &Fixture) {
     let store = &fixture.core.store;
     let message = store
         .add_message(&fixture.conversation, "user", "Inspect the project")
@@ -352,6 +353,11 @@ fn held_revision() -> (Fixture, String, String) {
         .interview_summary(&fixture.conversation, &message.text, message.seq)
         .unwrap();
     store.confirm_scope_for_test(&fixture.conversation);
+}
+
+fn held_revision() -> (Fixture, String, String) {
+    let fixture = fixture(Team::NoQualityGates);
+    confirm_interview(&fixture);
     let cancel = Arc::new(AtomicBool::new(false));
     let mut ids = None;
     let fixture = stop_in_review(fixture, |fixture| {
