@@ -5,6 +5,9 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- Plans split code tasks that combine separate outcomes. A task with five or
+  more acceptance criteria is split or says why it cannot be, and the plan
+  reviewer checks it.
 - The model picker's built-in lists match the current CLIs, including Claude
   Opus 5.6 and Sonnet 5.6.
 - Reviewer risk checks can be replaced or disabled per work kind in
