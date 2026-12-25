@@ -219,8 +219,9 @@ fn ui_pk_002() {
     // `n` creates session C directly; it opens with a clean composer.
     escape(&mut fg);
     fg.key(b"n");
+    // The daemon creates the session; until it opens, keys still go to A.
     fg.wait_for("session C opens clean", |display| {
-        display.find("draft-A").is_none()
+        display.find("New session").is_some() && display.find("draft-A").is_none()
     });
     settle(&mut fg);
     fg.key(b"i");

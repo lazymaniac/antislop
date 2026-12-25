@@ -926,15 +926,15 @@ fn multi_frame_teardown() {
         conversations.contains(&fixture.conversation),
         "the second exchange on the connection must correlate: {conversations:?}"
     );
-    let observed = relay
-        .snapshot()
-        .iter()
-        .filter(|observation| {
+    let raw_requests = |relay: &Relay| {
+        let observations = relay.snapshot();
+        let raw = observations.iter().filter(|observation| {
             observation.phase == Phase::Request && observation.client.as_deref() == Some(RAW_CLIENT)
-        })
-        .count();
+        });
+        raw.count()
+    };
     assert_eq!(
-        observed,
+        raw_requests(&relay),
         requests.len(),
         "every frame on the reusable connection must be observed and forwarded"
     );
@@ -943,17 +943,17 @@ fn multi_frame_teardown() {
     relay.stop();
 
     // After teardown a fresh connection reaches the real daemon again and
-    // the unbound relay observes nothing more.
-    let before = relay.snapshot().len();
+    // the unbound relay does not see it. Requests the closed frontend had
+    // already sent through the relay may still finish.
     let replies = raw_exchange(&relay.socket, protocol, &[json!({"op": "identity"})]);
     assert!(
         replies[0]["error"].is_null(),
         "post-teardown identity: {replies:?}"
     );
     assert_eq!(
-        relay.snapshot().len(),
-        before,
-        "the unbound relay must observe nothing after teardown"
+        raw_requests(&relay),
+        requests.len(),
+        "the unbound relay must not observe a new connection"
     );
     fixture.stop();
     eprintln!(
