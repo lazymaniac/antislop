@@ -1,6 +1,8 @@
 use super::*;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
+use crate::lean::core::orchestration::approvals::approver;
 use crate::lean::launch;
+use crate::lean::mcp::Handler;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 use crate::lean::native::session::fallback;
 use crate::lean::store::provider_blocks::Learned;
@@ -9,6 +11,7 @@ struct PreparedAgent {
     spec: agent::Spec,
     scope: String,
     native: Arc<native::Session>,
+    block: Option<ProviderBlock>,
 }
 
 /// How one profile's run of the turn ended.
@@ -124,7 +127,6 @@ fn execute_profile(
         }
     })?;
     refusal.launched = true;
-    prepared.native.set_fallback_available(state.has_fallback());
     announce_execution_started(state, events)?;
     let mut inputs = TurnInputs::default();
     let switched = !state.blocked.is_empty();
@@ -134,16 +136,8 @@ fn execute_profile(
     events.announce("agent", json!({"type":"prompt", "text": text}));
     let inputs = Arc::new(std::sync::Mutex::new(inputs));
     let handler = tool_handler(core, state, inputs.clone());
-    let outcome = run_cli(
-        core,
-        state,
-        &mut prepared,
-        &text,
-        &handler,
-        cancel,
-        events,
-        refusal,
-    );
+    let outcome = run_cli(core, state, &mut prepared, &text, &handler, cancel, events);
+    refusal.block = prepared.block;
     *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
     outcome
 }
@@ -213,6 +207,7 @@ fn prepare_agent(
         spec,
         scope,
         native,
+        block: None,
     })
 }
 
@@ -358,7 +353,7 @@ fn tool_handler(
     core: &Core,
     state: &TurnState<'_>,
     inputs: Arc<std::sync::Mutex<TurnInputs>>,
-) -> Arc<crate::lean::mcp::Handler> {
+) -> Arc<Handler> {
     let weak = core.weak.get().expect("core weak reference").clone();
     let (conversation, role, turn) = (
         state.conversation.to_owned(),
@@ -467,30 +462,16 @@ fn record_rejected_tool(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_cli(
     core: &Core,
     state: &TurnState<'_>,
     prepared: &mut PreparedAgent,
     text: &str,
-    handler: &Arc<crate::lean::mcp::Handler>,
+    handler: &Arc<Handler>,
     cancel: &AtomicBool,
     events: &TurnEvents<'_>,
-    refusal: &mut Refusal,
 ) -> Result<agent::Outcome> {
-    prepared.native.set_tool_handler(handler.clone())?;
-    prepared
-        .native
-        .set_protocol_observer(protocol_observer(core, state))?;
-    prepared
-        .native
-        .set_approver(crate::lean::core::orchestration::approvals::approver(
-            core,
-            state.conversation,
-            &state.role,
-            &state.turn.id,
-            &prepared.spec,
-        ))?;
+    connect_native(core, state, prepared, handler)?;
     let mut attempts: u32 = 0;
     loop {
         let result = prepared
@@ -522,7 +503,7 @@ fn run_cli(
             if state.has_fallback()
                 && let Err(error) = &result
             {
-                refusal.block = prepared
+                prepared.block = prepared
                     .native
                     .take_block()
                     .or_else(|| prepared.native.start_failure(error, cancel));
@@ -547,7 +528,7 @@ fn run_cli(
         restart_native(core, state, prepared, handler).inspect_err(|error| {
             if state.has_fallback() && !cancel.load(Ordering::SeqCst) {
                 let spec = &prepared.spec;
-                refusal.block = Some(fallback::restart_block(spec.provider, &spec.binary, error));
+                prepared.block = Some(fallback::restart_block(spec.provider, &spec.binary, error));
             }
         })?;
     }
@@ -602,7 +583,7 @@ fn restart_native(
     core: &Core,
     state: &TurnState<'_>,
     prepared: &mut PreparedAgent,
-    handler: &Arc<crate::lean::mcp::Handler>,
+    handler: &Arc<Handler>,
 ) -> Result<()> {
     prepared.native = core.native.prepare_scoped(
         core,
@@ -611,20 +592,27 @@ fn restart_native(
         &prepared.spec,
         &prepared.scope,
     )?;
+    connect_native(core, state, prepared, handler)
+}
+
+fn connect_native(
+    core: &Core,
+    state: &TurnState<'_>,
+    prepared: &PreparedAgent,
+    handler: &Arc<Handler>,
+) -> Result<()> {
     prepared.native.set_fallback_available(state.has_fallback());
     prepared.native.set_tool_handler(handler.clone())?;
     prepared
         .native
         .set_protocol_observer(protocol_observer(core, state))?;
-    prepared
-        .native
-        .set_approver(crate::lean::core::orchestration::approvals::approver(
-            core,
-            state.conversation,
-            &state.role,
-            &state.turn.id,
-            &prepared.spec,
-        ))
+    prepared.native.set_approver(approver(
+        core,
+        state.conversation,
+        &state.role,
+        &state.turn.id,
+        &prepared.spec,
+    ))
 }
 
 #[cfg(test)]

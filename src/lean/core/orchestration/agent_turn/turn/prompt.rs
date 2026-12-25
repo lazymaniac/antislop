@@ -645,7 +645,7 @@ mod tests {
                                 "base",
                                 None,
                                 &[],
-                                &crate::lean::risks::default_for_task(&contract),
+                                &default_for_task(&contract),
                             ),
                             _ => "ASSIGNMENT".into(),
                         })

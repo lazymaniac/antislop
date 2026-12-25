@@ -43,9 +43,6 @@ pub(in crate::lean) struct SwitchRequest<'a> {
     pub(in crate::lean) prompt_bytes: Option<usize>,
     pub(in crate::lean) upto_message: u64,
     pub(in crate::lean) plan_id: Option<&'a str>,
-    /// Task inputs a reviewer successor must still review; the blocked turn's
-    /// own when not given.
-    pub(in crate::lean) review_generation: Option<i64>,
 }
 
 struct BlockedTurn {
@@ -258,14 +255,11 @@ impl Store {
                 blocked.plan_id.clone(),
             );
         };
-        let expected_generation = match request.review_generation {
-            Some(generation) => generation,
-            None => tx.query_row(
-                "SELECT generation FROM turn_inputs WHERE turn_id=?1",
-                [request.blocked_turn],
-                |row| row.get(0),
-            )?,
-        };
+        let reviewed_generation = tx.query_row(
+            "SELECT generation FROM turn_inputs WHERE turn_id=?1",
+            [request.blocked_turn],
+            |row| row.get(0),
+        )?;
         Self::register_review_turn_tx(
             tx,
             ReviewTurnRequest {
@@ -274,7 +268,7 @@ impl Store {
                 provider: request.to_provider,
                 upto_message: blocked.upto_message,
                 plan_id: blocked.plan_id.as_deref(),
-                expected_generation,
+                expected_generation: reviewed_generation,
             },
             ReviewPin::RequirePinned,
         )

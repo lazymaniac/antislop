@@ -10,12 +10,13 @@ use antislop::lean::{
     store::{Task, now_ms},
     tasks::Team,
 };
+use common::wait_until;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const QUOTA: &str = "⎿  You've hit your 5-hour limit · resets 4pm\n❯";
 const LOGIN: &str = "⎿  Not logged in · Please run /login\n❯";
@@ -213,17 +214,9 @@ fn task(core: &Core, conversation: &str) -> Task {
     core.store.latest_plan(conversation).unwrap().remove(0)
 }
 
-fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 /// Waits for the task to end and the conversation to go quiet.
 fn settle(core: &Core, conversation: &str) -> Task {
-    wait_for("the task never ended", || {
+    wait_until("the task never ended", || {
         core.is_idle(conversation)
             && ["approved", "waiting", "failed", "cancelled", "needs_user"]
                 .contains(&task(core, conversation).status.as_str())
@@ -551,17 +544,17 @@ fn an_approval_dialog_and_a_cancel_keep_the_profile() {
     never_switches(
         |fixture| fixture.leave("claude-primary", ".dialog.turn", DIALOG),
         |_, core, conversation| {
-            wait_for("no approval was requested", || {
+            wait_until("no approval was requested", || {
                 !events(core, conversation, "approval_requested").is_empty()
             });
             core.cancel(conversation);
-            wait_for("the cancel never settled", || core.is_idle(conversation));
+            wait_until("the cancel never settled", || core.is_idle(conversation));
         },
     );
 }
 
 fn wait_until_holding(fixture: &Fixture, name: &str) {
-    wait_for("the worker never started working", || {
+    wait_until("the worker never started working", || {
         fixture.beside(name, ".holding").exists()
     });
 }
@@ -573,7 +566,7 @@ fn a_cancelled_turn_keeps_its_profile() {
         |fixture, core, conversation| {
             wait_until_holding(fixture, "claude-primary");
             core.cancel(conversation);
-            wait_for("the cancel never settled", || core.is_idle(conversation));
+            wait_until("the cancel never settled", || core.is_idle(conversation));
         },
     );
 }
@@ -589,7 +582,7 @@ fn a_limit_reached_while_the_daemon_stops_keeps_the_profile() {
             wait_until_holding(fixture, "claude-primary");
             std::fs::write(fixture.state().join("stopped"), "").unwrap();
             fixture.take("claude-primary", ".hold");
-            wait_for("the turn never ended", || {
+            wait_until("the turn never ended", || {
                 fixture.turns("worker")[0].0 != "running" && core.is_idle(conversation)
             });
             let error = &fixture.turns("worker")[0].1;
@@ -616,7 +609,7 @@ fn a_pause_keeps_the_successor_waiting() {
         .as_i64()
         .unwrap() as libc::pid_t;
     // SAFETY: signal 0 only asks whether the process exists.
-    wait_for("the blocked CLI kept running", || unsafe {
+    wait_until("the blocked CLI kept running", || unsafe {
         libc::kill(pid, 0) != 0
     });
     assert!(switches(&core, &conversation).is_empty());
@@ -783,7 +776,7 @@ fn a_consultant_and_the_plan_reviewer_switch_to_their_fallback() {
     support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
     core.send(&conversation, "inspect the project").unwrap();
 
-    wait_for("the plan was never proposed", || {
+    wait_until("the plan was never proposed", || {
         core.is_idle(&conversation) && !events(&core, &conversation, "plan_proposed").is_empty()
     });
     let proposed = events(&core, &conversation, "plan_proposed");
@@ -888,7 +881,7 @@ fn restart_during_the_fallback(
     fixture.take("agy-backup", ".hold");
 
     // The frontend restarts the daemon, which holds the interrupted work.
-    wait_for("the daemon never came back", || {
+    wait_until("the daemon never came back", || {
         control(ControlRequest::Identity)
             .is_ok_and(|identity| identity["pid"].as_i64() != Some(i64::from(crashed)))
     });
@@ -896,7 +889,7 @@ fn restart_during_the_fallback(
         .as_str()
         .unwrap()
         .to_owned();
-    wait_for("the work was not held", || {
+    wait_until("the work was not held", || {
         client
             .call(&Request::Conversation(ConversationRequest::Pause {
                 conversation: conversation.clone(),
@@ -937,7 +930,7 @@ fn a_restarted_daemon_resumes_without_a_foreign_session() {
     let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
     let toml = routed_to_primary(&fixture.toml, &[IMPLEMENTATION]);
     let _daemon = restart_during_the_fallback(&fixture, toml, "/direct Create hello.txt");
-    wait_for("the task never ended", || {
+    wait_until("the task never ended", || {
         fixture.count("SELECT COUNT(*) FROM tasks WHERE status='approved'") == 1
     });
 
@@ -961,7 +954,7 @@ fn a_main_cli_missing_from_the_start_leaves_the_work_to_the_fallback() {
     std::fs::remove_file(fixture.path("claude-primary")).unwrap();
     let _daemon = start_daemon(&fixture, toml, "message-one", |_| {});
     let client = Client::at(&fixture.state());
-    wait_for("the orchestrator never answered", || {
+    wait_until("the orchestrator never answered", || {
         client
             .call(&Request::Control(ControlRequest::Identity))
             .is_ok()
@@ -973,7 +966,7 @@ fn a_main_cli_missing_from_the_start_leaves_the_work_to_the_fallback() {
     assert_eq!(identity["launch_error"], Value::Null, "{identity}");
 
     send(&fixture, "/direct Create hello.txt").unwrap();
-    wait_for("the task never ended", || {
+    wait_until("the task never ended", || {
         fixture.count("SELECT COUNT(*) FROM tasks WHERE status='approved'") == 1
     });
 
@@ -1102,7 +1095,7 @@ fn daemon_work(
 /// Until it answers, the daemon may not have made its database.
 fn wait_for_daemon(fixture: &Fixture) {
     let client = Client::at(&fixture.state());
-    wait_for("the daemon never answered", || {
+    wait_until("the daemon never answered", || {
         client
             .call(&Request::Control(ControlRequest::Identity))
             .is_ok()
@@ -1110,7 +1103,7 @@ fn wait_for_daemon(fixture: &Fixture) {
 }
 
 fn wait_for_tasks(fixture: &Fixture, status: &str, count: i64) {
-    wait_for("the task never ended", || {
+    wait_until("the task never ended", || {
         fixture.count(&format!(
             "SELECT COUNT(*) FROM tasks WHERE status='{status}'"
         )) == count
@@ -1150,7 +1143,7 @@ fn an_agy_without_its_bridge_leaves_the_work_to_the_fallback_until_it_is_registe
     )
     .unwrap();
     // Refused while the first plan is still being closed.
-    wait_for("the second task was never taken", || {
+    wait_until("the second task was never taken", || {
         send(&fixture, "/direct Create hello.txt again").is_ok()
     });
     wait_for_tasks(&fixture, "approved", 2);
@@ -1262,7 +1255,7 @@ fn a_lone_agy_without_its_bridge_is_refused_at_plan_start() {
         without_setup(&fixture, false),
     );
     wait_for_daemon(&fixture);
-    wait_for("the orchestrator never answered", || {
+    wait_until("the orchestrator never answered", || {
         fixture.count("SELECT COUNT(*) FROM messages WHERE author='orchestrator'") == 1
     });
 
@@ -1320,7 +1313,7 @@ fn answers(core: &Core, conversation: &str) -> usize {
 }
 
 fn wait_for_answers(core: &Core, conversation: &str, count: usize) {
-    wait_for("the orchestrator never answered", || {
+    wait_until("the orchestrator never answered", || {
         core.is_idle(conversation) && answers(core, conversation) == count
     });
 }
@@ -1373,7 +1366,7 @@ fn a_planner_turn_finishes_on_the_fallback_with_one_plan() {
     support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
     core.send(&conversation, "inspect the project").unwrap();
 
-    wait_for("the plan was never proposed", || {
+    wait_until("the plan was never proposed", || {
         core.is_idle(&conversation) && !events(&core, &conversation, "plan_proposed").is_empty()
     });
     let switches = switches(&core, &conversation);
@@ -1392,7 +1385,7 @@ fn the_fallback_and_then_the_main_agent_get_every_message_they_have_not_seen() {
     // A failed turn leaves its message unanswered, seen by the primary alone.
     fixture.leave("claude-primary", ".crash_once", "");
     core.send(&conversation, "message-one").unwrap();
-    wait_for("the first turn never failed", || {
+    wait_until("the first turn never failed", || {
         core.is_idle(&conversation)
             && fixture
                 .turns("orchestrator")
@@ -1434,7 +1427,7 @@ fn a_restart_during_a_fallback_orchestrator_turn_still_answers_the_question() {
     let (fixture, _) = Fixture::new(&["claude-primary", "agy-backup"]);
     let toml = routed_to_primary(&fixture.toml, &ORCHESTRATION);
     let _daemon = restart_during_the_fallback(&fixture, toml, "message-one");
-    wait_for("the question was never answered", || {
+    wait_until("the question was never answered", || {
         fixture.count("SELECT COUNT(*) FROM messages WHERE author='orchestrator'") == 1
     });
 
@@ -1469,7 +1462,7 @@ fn a_handoff_survives_a_block(
     let conversation = core.start(&fixture.project()).unwrap().id;
     core.send(&conversation, "Inspect the project").unwrap();
 
-    wait_for("the handoff never completed", || {
+    wait_until("the handoff never completed", || {
         core.is_idle(&conversation)
             && !events(&core, &conversation, "interview_reframing").is_empty()
             && core
@@ -1537,7 +1530,7 @@ fn an_orchestrator_with_every_profile_blocked_reports_once_and_answers_later() {
     let core = fixture.open(config);
     let conversation = core.start(&fixture.project()).unwrap().id;
     core.send(&conversation, "message-one").unwrap();
-    wait_for("the turn never ended", || {
+    wait_until("the turn never ended", || {
         core.is_idle(&conversation) && fixture.turns("orchestrator").len() == 2
     });
     // Nothing starts the refused turn again by itself.
@@ -1589,7 +1582,7 @@ fn a_returning_plan_reviewer_starts_afresh_with_what_its_fallback_answered() {
         .id;
     support::select_fixture_team(&fixture.state(), &conversation, Team::NoQualityGates);
     let proposed = |count: usize| {
-        wait_for("the plan was never proposed", || {
+        wait_until("the plan was never proposed", || {
             core.is_idle(&conversation)
                 && events(&core, &conversation, "plan_proposed").len() == count
         });
@@ -1675,7 +1668,7 @@ fn parallel_turns_do_not_launch_a_profile_known_to_be_blocked() {
     }
     // One worker runs; the others queue for the only execution slot.
     wait_until_holding(&fixture, "claude-primary");
-    wait_for("the other workers never queued", || {
+    wait_until("the other workers never queued", || {
         fixture.turns("worker").len() == 3
     });
     fixture.take("claude-primary", ".hold");

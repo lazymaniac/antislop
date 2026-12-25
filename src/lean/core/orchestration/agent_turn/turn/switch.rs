@@ -145,7 +145,6 @@ fn take_over(
         prompt_bytes: events.prompt_bytes.get(),
         upto_message: state.turn.upto_message,
         plan_id: state.turn.plan_id.as_deref(),
-        review_generation: None,
     })?;
     let successor = match outcome {
         SwitchOutcome::Switched(successor) => successor,

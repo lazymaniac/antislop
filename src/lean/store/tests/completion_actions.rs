@@ -452,7 +452,6 @@ fn completion_admission_keeps_a_pending_action_through_a_switched_turn() {
                     prompt_bytes: Some(10),
                     upto_message: action.seq,
                     plan_id: None,
-                    review_generation: None,
                 })
                 .unwrap();
             let SwitchOutcome::Switched(successor) = outcome else {

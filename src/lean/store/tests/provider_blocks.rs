@@ -168,7 +168,6 @@ fn request<'a>(turn: &'a Turn, block: &'a ProviderBlock) -> SwitchRequest<'a> {
         prompt_bytes: Some(321),
         upto_message: turn.upto_message,
         plan_id: turn.plan_id.as_deref(),
-        review_generation: None,
     }
 }
 

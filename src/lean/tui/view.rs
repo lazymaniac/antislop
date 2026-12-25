@@ -1124,7 +1124,6 @@ mod tests {
                 prompt_bytes: None,
                 upto_message: 0,
                 plan_id: None,
-                review_generation: None,
             })
             .unwrap();
         let mut view = View::default();

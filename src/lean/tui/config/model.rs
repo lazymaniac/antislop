@@ -427,33 +427,32 @@ impl ConfigEditor {
             .collect()
     }
 
-    pub(super) fn provider_by_entry(&self) -> HashMap<&str, ProviderKind> {
+    fn name_and_text_of_profile_fields(
+        &self,
+        wanted: &'static str,
+    ) -> impl Iterator<Item = (&str, &str)> {
         self.fields
             .iter()
-            .filter_map(|field| match &field.path[..] {
-                [section, name, leaf] if section == "profiles" && leaf == "provider" => {
-                    serde_json::from_value(Value::String(field.input.text.clone()))
-                        .ok()
-                        .map(|provider| (name.as_str(), provider))
+            .filter_map(move |field| match &field.path[..] {
+                [section, name, leaf] if section == "profiles" && leaf == wanted => {
+                    Some((name.as_str(), field.input.text.as_str()))
                 }
                 _ => None,
+            })
+    }
+
+    pub(super) fn provider_by_entry(&self) -> HashMap<&str, ProviderKind> {
+        self.name_and_text_of_profile_fields("provider")
+            .filter_map(|(name, text)| {
+                let provider = serde_json::from_value(Value::String(text.to_owned())).ok()?;
+                Some((name, provider))
             })
             .collect()
     }
 
     pub(super) fn draft_warnings(&self) -> Vec<ValidationIssue> {
-        let leaves = |wanted: &'static str| {
-            self.fields
-                .iter()
-                .filter_map(move |field| match &field.path[..] {
-                    [section, name, leaf] if section == "profiles" && leaf == wanted => {
-                        Some((name.as_str(), field.input.text.as_str()))
-                    }
-                    _ => None,
-                })
-        };
         let providers = self.provider_by_entry();
-        leaves("fallback")
+        self.name_and_text_of_profile_fields("fallback")
             .filter_map(|(name, text)| Some((name, string_array_from_text(text)?)))
             .flat_map(|(name, fallback)| {
                 same_provider_warnings(name, &fallback, |name| providers.get(name).copied())
@@ -462,14 +461,8 @@ impl ConfigEditor {
     }
 
     pub(super) fn draft_entry_names(&self) -> impl Iterator<Item = &str> {
-        self.fields
-            .iter()
-            .filter_map(|field| match &field.path[..] {
-                [section, name, leaf] if section == "profiles" && leaf == "provider" => {
-                    Some(name.as_str())
-                }
-                _ => None,
-            })
+        self.name_and_text_of_profile_fields("provider")
+            .map(|(name, _)| name)
     }
 
     /// Profile references are hybrid controls: Enter cycles configured
