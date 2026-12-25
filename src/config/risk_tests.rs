@@ -354,7 +354,7 @@ fn shipped_catalog_matches_the_independent_golden_digest() {
             ));
         }
     }
-    assert_eq!(canonical.matches('\n').count(), 91);
+    assert_eq!(canonical.matches('\n').count(), 93);
     assert_eq!(
         crate::hash(canonical),
         "ace483ab9be61c2804d89de015dc201ce4f5dc98a93a95058c1b277026385205"
@@ -364,7 +364,7 @@ fn shipped_catalog_matches_the_independent_golden_digest() {
         BTreeMap::from([
             ("analysis", 5),
             ("architecture", 9),
-            ("code_quality", 11),
+            ("code_quality", 12),
             ("delivery", 6),
             ("implementation", 13),
             ("options", 6),
@@ -372,7 +372,7 @@ fn shipped_catalog_matches_the_independent_golden_digest() {
             ("planning", 10),
             ("research", 6),
             ("security_performance", 13),
-            ("testing", 6),
+            ("testing", 7),
             ("ui_design", 0),
             ("writing", 3),
         ])

@@ -283,9 +283,9 @@ must name the place and a better version; otherwise it does not block.
 ### Reviewer risk catalog (`[review_risks]`)
 
 Every reviewer also checks a catalog of failure modes for the work kind it
-reviews — the "risks". The binary ships **91 checks** across the work kinds
-(implementation 13, security/performance 13, code quality 11, planning 10,
-architecture 9, delivery/options/research/testing 6 each, analysis 5,
+reviews — the "risks". The binary ships **93 checks** across the work kinds
+(implementation 13, security/performance 13, code quality 12, planning 10,
+architecture 9, testing 7, delivery/options/research 6 each, analysis 5,
 orchestration 3, writing 3; `ui_design` ships none). Each check is an `id`, a
 `problem` to rule out, and a `detect` instruction for how to check it. A
 project may override the catalog in its own `antislop.toml`; overrides change

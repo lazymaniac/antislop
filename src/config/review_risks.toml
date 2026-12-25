@@ -338,7 +338,7 @@ id = "R301"
 problem = "Task environment/permissions, dependency edges, or external prerequisites cannot deliver the goal."
 detect = "Verify permissions/artifacts, missing or needless dependencies, and how required external access or decisions are obtained."
 
-# code_quality (11 risks)
+# code_quality (12 risks)
 [[review_risks.code_quality]]
 id = "R024"
 problem = "Needed cleanup or simplification in touched code is skipped or only cosmetic."
@@ -394,6 +394,11 @@ id = "R186"
 problem = "An issue in changed code is ignored as preexisting."
 detect = "Check that findings in the code the task changed are not dismissed as preexisting."
 
+[[review_risks.code_quality]]
+id = "R331"
+problem = "After a failure the cause cannot be found: the error or log does not say what failed and on what."
+detect = "For each new or changed failure path, read the message a user or log gets and check that it names the operation, the object, and the underlying cause."
+
 # research (6 risks)
 [[review_risks.research]]
 id = "R081"
@@ -425,7 +430,7 @@ id = "R330"
 problem = "Research stops before important parts of the question have evidence or named unknowns."
 detect = "Check that each research question has evidence or an explicit unknown."
 
-# testing (6 risks)
+# testing (7 risks)
 [[review_risks.testing]]
 id = "R031"
 problem = "Review is missing or incomplete."
@@ -455,6 +460,11 @@ detect = "Compare the test changes in the diff with the original tests."
 id = "R039"
 problem = "A regression is confused with an environment failure, or a test is flaky."
 detect = "Check that the worker's record separates failures caused by the change from environment failures, with the evidence."
+
+[[review_risks.testing]]
+id = "R332"
+problem = "An existing database, configuration file, or client stops working after the change."
+detect = "Where the change touches a stored format, a setting, or an interface others call, look for a test that uses data, a file, or a call from before the change. A deliberate break must be stated in the task and give a clear error."
 
 # writing (3 risks)
 [[review_risks.writing]]
