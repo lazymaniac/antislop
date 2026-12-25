@@ -82,6 +82,10 @@ fn holds_unsent(
         || comment_drafts.values().any(|text| written(text))
 }
 
+fn may_hold_unsent_answer(form: &interview::Form) -> bool {
+    !form.sent && !form.resolved && written(&form.input.text)
+}
+
 fn shortened(text: &str, width: usize) -> String {
     let graphemes: Vec<&str> = text.graphemes(true).collect();
     if graphemes.len() <= width {
@@ -177,11 +181,7 @@ impl App {
                 .values()
                 .any(|composer| written(&composer.input.text))
             || self.image_drafts.values().any(|images| !images.is_empty())
-            // `resolved` updates only for the open conversation, so elsewhere this may ask needlessly.
-            || self
-                .interview_forms
-                .values()
-                .any(|form| !form.sent && !form.resolved && written(&form.input.text))
+            || self.interview_forms.values().any(may_hold_unsent_answer)
             || self
                 .config_editor
                 .iter()

@@ -8,6 +8,7 @@ use antislop::lean::daemon::{ConversationRequest, Request};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use uuid::Uuid;
 
 const ALT_UP: &[u8] = b"\x1b[1;3A";
 const ALT_DOWN: &[u8] = b"\x1b[1;3B";
@@ -126,7 +127,7 @@ fn raise_live_approval(fixture: &mut Fixture, tui: &mut Foreground) {
             conversation: fixture.conversation.clone(),
             text: "trigger live approval".into(),
             to: None,
-            operation_id: Some(uuid::Uuid::new_v4().to_string()),
+            operation_id: Some(Uuid::new_v4().to_string()),
             images: Vec::new(),
         }))
         .unwrap();
