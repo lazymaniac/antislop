@@ -1,0 +1,75 @@
+//! Resolves what a code review covers into one fixed commit and the list of
+//! its files, so every check reads the same content.
+
+mod pin;
+mod select;
+mod symbol;
+#[cfg(test)]
+mod tests;
+
+use crate::{Result, invalid};
+pub use pin::Pin;
+use std::fmt;
+use std::path::Path;
+
+/// What the user asked to have reviewed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Project,
+    /// Files and directories, relative to the project root.
+    Paths(Vec<String>),
+    /// The file that declares this name.
+    Symbol(String),
+    Commit(String),
+    Range {
+        from: String,
+        to: String,
+    },
+    WorkingDiff,
+}
+
+impl fmt::Display for Scope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Project => write!(f, "project"),
+            Self::Paths(paths) => write!(f, "paths [{}]", paths.join(", ")),
+            Self::Symbol(name) => write!(f, "symbol `{name}`"),
+            Self::Commit(commit) => write!(f, "commit `{commit}`"),
+            Self::Range { from, to } => write!(f, "range `{from}..{to}`"),
+            Self::WorkingDiff => write!(f, "working diff"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    /// The commit that holds the content to review.
+    pub commit: String,
+    /// What a change is compared with; `None` when the scope is not a change.
+    pub base: Option<String>,
+    pub files: Vec<ScopeFile>,
+    pub skipped: Vec<Skipped>,
+    /// Lines of all `files`.
+    pub lines: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeFile {
+    pub path: String,
+    pub bytes: u64,
+    pub lines: usize,
+}
+
+/// A file of the scope that is not reviewed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skipped {
+    pub path: String,
+    pub reason: String,
+    pub unreadable: bool,
+}
+
+/// Leaves the working tree, index, HEAD and branch as they are.
+pub fn resolve(project: &Path, scope: &Scope) -> Result<Resolved> {
+    select::resolve(project, scope)
+        .map_err(|error| invalid(format!("review scope {scope}: {error}")))
+}

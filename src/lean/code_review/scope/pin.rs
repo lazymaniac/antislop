@@ -1,0 +1,106 @@
+//! Keeps the commit of a review alive and checks it out, away from the
+//! user's working tree.
+
+use crate::lean::git;
+use crate::lean::tasks::valid_checkout_name;
+use crate::{Result, require};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The ref and checkouts of one review.
+pub struct Pin<'a> {
+    pub project: &'a Path,
+    /// The project's state directory.
+    pub state: &'a Path,
+    pub review: &'a str,
+}
+
+impl Pin<'_> {
+    /// Holds `commit` against garbage collection until [`Pin::release`].
+    pub fn keep(&self, commit: &str) -> Result<()> {
+        let reference = self.reference()?;
+        git::ok(self.project, &["update-ref", &reference, commit]).map(drop)
+    }
+
+    /// A detached worktree of `commit` called `name`. A complete one is
+    /// reused; one that is missing or half made is made again.
+    pub fn checkout(&self, name: &str, commit: &str) -> Result<PathBuf> {
+        let path = self.directory()?.join(checked(name)?);
+        if complete(&path) {
+            require(
+                git::head(&path)? == commit,
+                &format!("checkout {} holds another commit", path.display()),
+            )?;
+        } else {
+            self.add(&path, commit)?;
+        }
+        Ok(path)
+    }
+
+    /// Forced twice, so that it replaces a registration left at `path`.
+    fn add(&self, path: &Path, commit: &str) -> Result<()> {
+        if path.exists() {
+            fs::remove_dir_all(path)?;
+        }
+        fs::create_dir_all(self.directory()?)?;
+        let target = path.to_string_lossy();
+        let add = ["worktree", "add", "--quiet", "--detach"];
+        let forced = ["--force", "--force", &target, commit];
+        git::ok(self.project, &[add, forced].concat()).map(drop)
+    }
+
+    /// Removes the checkouts and the ref; what is already gone stays gone.
+    pub fn release(&self) -> Result<()> {
+        let directory = self.directory()?;
+        if directory.exists() {
+            fs::remove_dir_all(&directory)?;
+        }
+        self.unregister()?;
+        let reference = self.reference()?;
+        git::ok(self.project, &["update-ref", "-d", &reference]).map(drop)
+    }
+
+    /// Git lists a checkout until it is told, also when its directory is gone.
+    fn unregister(&self) -> Result<()> {
+        let Ok(state) = self.state.canonicalize() else {
+            return Ok(());
+        };
+        let directory = state.join("code-reviews").join(checked(self.review)?);
+        let list = ["worktree", "list", "--porcelain", "-z"];
+        let listed = git::ok(self.project, &list)?;
+        let checkouts = listed
+            .split('\0')
+            .filter_map(|field| field.strip_prefix("worktree "))
+            .filter(|path| Path::new(path).starts_with(&directory));
+        for checkout in checkouts {
+            let remove = ["worktree", "remove", "--force", "--force", checkout];
+            git::ok(self.project, &remove)?;
+        }
+        Ok(())
+    }
+
+    fn reference(&self) -> Result<String> {
+        let review = checked(self.review)?;
+        Ok(format!("refs/antislop/code-review/{review}"))
+    }
+
+    fn directory(&self) -> Result<PathBuf> {
+        Ok(self.state.join("code-reviews").join(checked(self.review)?))
+    }
+}
+
+/// Git keeps a new worktree locked until its files are all written.
+fn complete(checkout: &Path) -> bool {
+    checkout.join(".git").is_file()
+        && git::ok(checkout, &["rev-parse", "--git-path", "locked"])
+            .is_ok_and(|lock| !checkout.join(lock).exists())
+}
+
+/// A name that is safe as one path component and inside a ref.
+fn checked(name: &str) -> Result<&str> {
+    require(
+        valid_checkout_name(name),
+        &format!("invalid review checkout name: {name}"),
+    )?;
+    Ok(name)
+}

@@ -1,4 +1,4 @@
-use super::*;
+use super::{stage::stage_source, *};
 pub fn is_repository(dir: &Path) -> bool {
     git(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|output| output.status.success())
 }
@@ -207,12 +207,12 @@ pub fn remove_worktree_keep_branch(project: &Path, path: &Path) -> Result<()> {
 /// Commits everything the worker changed. Returns the new HEAD (unchanged if
 /// the worker changed nothing).
 pub fn commit_all(worktree: &Path, purpose: CommitPurpose) -> Result<String> {
-    super::snapshots::stage_source(worktree, None)?;
+    stage_source(worktree, None)?;
     commit_staged(worktree, commit_subject(purpose))
 }
 
 pub(crate) fn commit_all_with_message(worktree: &Path, message: &str) -> Result<String> {
-    super::snapshots::stage_source(worktree, None)?;
+    stage_source(worktree, None)?;
     commit_staged(worktree, message)
 }
 
@@ -324,7 +324,7 @@ fn apply_changes(
     for (base, change) in changes {
         apply_change(project, scratch, onto, base, change, outputs, file)?;
     }
-    super::snapshots::stage_source(scratch, None)?;
+    stage_source(scratch, None)?;
     // `stage_source` already staged an output this change removed, so git keeps
     // neither a file nor an index entry for it and would reject it as a
     // pathspec; `--force` is here for the outputs the worktree still holds.

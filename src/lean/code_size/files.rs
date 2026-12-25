@@ -60,11 +60,11 @@ pub(super) fn is_document(path: &str) -> bool {
     DOCUMENTS.contains(&extension(path).as_str())
 }
 
-pub(super) fn is_foreign(path: &str) -> bool {
+pub(in crate::lean) fn is_foreign(path: &str) -> bool {
     path.split('/').any(|part| FOREIGN.contains(&part)) || path.contains(".min.")
 }
 
-pub(super) fn is_generated(text: &str) -> bool {
+pub(in crate::lean) fn is_generated(text: &str) -> bool {
     text.lines().take(5).any(|line| {
         let line = line.to_ascii_lowercase();
         [

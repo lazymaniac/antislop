@@ -12,12 +12,15 @@ mod listed;
 mod mask;
 mod metrics;
 mod nesting;
+mod outline;
 mod parameters;
 mod syntax;
 #[cfg(test)]
 mod tests;
 mod text;
 
+pub(in crate::lean) use files::{is_foreign, is_generated};
+pub(in crate::lean) use outline::outline;
 pub(in crate::lean) use text::{Exception, note, refusal, with_exceptions};
 
 use crate::Result;

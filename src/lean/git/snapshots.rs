@@ -1,3 +1,4 @@
+use super::stage::stage_source;
 use super::*;
 pub fn snapshot(dir: &Path, purpose: CommitPurpose) -> Result<String> {
     snapshot_with_artifacts(dir, &[], purpose)
@@ -12,12 +13,33 @@ pub(crate) fn snapshot_with_artifacts(
 ) -> Result<String> {
     let files = super::artifacts::artifact_files(dir, outputs, false)?;
     let subject = commit_subject(purpose);
+    with_scratch_index(dir, |scratch| write_snapshot(dir, scratch, subject, &files))
+}
+
+/// Runs `work` on a copy of the index, so the user's own stays untouched.
+pub(super) fn with_scratch_index<T>(
+    dir: &Path,
+    work: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
     let index = PathBuf::from(ok(dir, &["rev-parse", "--git-path", "index"])?);
     let index = absolute_index(dir, index);
     let scratch = snapshot_index(&index);
-    let result = write_snapshot(dir, &index, &scratch, subject, &files);
+    let result = copy_index(&index, &scratch).and_then(|()| work(&scratch));
     let _ = std::fs::remove_file(scratch);
     result
+}
+
+fn copy_index(index: &Path, scratch: &Path) -> Result<()> {
+    if index.exists() {
+        std::fs::copy(index, scratch)?;
+    }
+    Ok(())
+}
+
+/// A commit on top of HEAD holding what `index` holds.
+pub(super) fn seal_index(dir: &Path, index: &Path, message: &str) -> Result<String> {
+    let tree = with_index(dir, index, &["write-tree"])?;
+    ok(dir, &["commit-tree", &tree, "-p", "HEAD", "-m", message])
 }
 
 fn absolute_index(dir: &Path, index: PathBuf) -> PathBuf {
@@ -36,24 +58,14 @@ fn snapshot_index(index: &Path) -> PathBuf {
     ))
 }
 
-fn write_snapshot(
-    dir: &Path,
-    index: &Path,
-    scratch: &Path,
-    message: &str,
-    outputs: &[String],
-) -> Result<String> {
-    if index.exists() {
-        std::fs::copy(index, scratch)?;
-    }
+fn write_snapshot(dir: &Path, scratch: &Path, message: &str, outputs: &[String]) -> Result<String> {
     stage_source(dir, Some(scratch))?;
     if !outputs.is_empty() {
         let mut args = vec!["--literal-pathspecs", "add", "--force", "--"];
         args.extend(outputs.iter().map(String::as_str));
         with_index(dir, scratch, &args)?;
     }
-    let tree = with_index(dir, scratch, &["write-tree"])?;
-    ok(dir, &["commit-tree", &tree, "-p", "HEAD", "-m", message])
+    seal_index(dir, scratch, message)
 }
 
 fn with_index(dir: &Path, index: &Path, args: &[&str]) -> Result<String> {
@@ -277,111 +289,4 @@ pub(crate) fn base_with_artifacts(
     })();
     let _ = std::fs::remove_file(scratch);
     result
-}
-
-// Update tracked files even beneath ignored directories. Enumerate only new
-// files: NUL path lists preserve literal filenames without OS argument limits.
-// Explicit artifacts are staged after this runtime exclusion.
-pub(super) fn stage_source(dir: &Path, index: Option<&Path>) -> Result<()> {
-    use std::io::Write;
-    use std::process::Stdio;
-    let command = || {
-        let mut command = super::command(dir);
-        if let Some(index) = index {
-            command.env("GIT_INDEX_FILE", index);
-        }
-        command
-    };
-    let exists = command()
-        .args(["rev-parse", "--verify", "HEAD"])
-        .output()?
-        .status
-        .success();
-    let reset = if exists {
-        vec!["reset", "-q", "HEAD", "--", ".antislop"]
-    } else {
-        vec![
-            "rm",
-            "--cached",
-            "-r",
-            "--ignore-unmatch",
-            "--",
-            ".antislop",
-        ]
-    };
-    let output = command().args(reset).output()?;
-    crate::require(
-        output.status.success(),
-        &String::from_utf8_lossy(&output.stderr),
-    )?;
-    // Explicit tracked filenames can make `add --all` reject an ignored
-    // ancestor directory. `--update` handles tracked edits and deletions
-    // without re-adding ignored paths or recursing into new ignored files.
-    let tracked = command()
-        .args([
-            "ls-files",
-            "--cached",
-            "-z",
-            "--",
-            ".",
-            ":(top,exclude).antislop",
-        ])
-        .output()?;
-    crate::require(
-        tracked.status.success(),
-        &String::from_utf8_lossy(&tracked.stderr),
-    )?;
-    // With no tracked paths (including an unborn repository), a scoped
-    // `add --update` fails instead of doing nothing.
-    if !tracked.stdout.is_empty() {
-        let output = command()
-            .args(["add", "--update", "--", ".", ":(top,exclude).antislop"])
-            .output()?;
-        crate::require(
-            output.status.success(),
-            &crate::lean::agent::clip_tail(&String::from_utf8_lossy(&output.stderr), 8000),
-        )?;
-    }
-    let paths = command()
-        .args([
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            ".",
-            ":(top,exclude).antislop",
-        ])
-        .output()?;
-    crate::require(
-        paths.status.success(),
-        &String::from_utf8_lossy(&paths.stderr),
-    )?;
-    if paths.stdout.is_empty() {
-        return Ok(());
-    }
-    let mut child = command()
-        .args([
-            "--literal-pathspecs",
-            "add",
-            "--all",
-            "--pathspec-from-file=-",
-            "--pathspec-file-nul",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let written = child
-        .stdin
-        .take()
-        .expect("piped git stdin")
-        .write_all(&paths.stdout);
-    let output = child.wait_with_output()?;
-    crate::require(
-        output.status.success(),
-        &crate::lean::agent::clip_tail(&String::from_utf8_lossy(&output.stderr), 8000),
-    )?;
-    written?;
-    Ok(())
 }

@@ -44,7 +44,12 @@ fn make_patch(dir: &Path, base: &str, rev: Option<&str>, source_only: bool) -> R
 }
 
 pub fn changed_files(dir: &Path, base: &str, result: &str) -> Result<Vec<String>> {
-    changed_paths(dir, base, result, None)
+    changed_paths(dir, base, result, false, None)
+}
+
+/// Paths below `dir` that differ between two commits, relative to it.
+pub(in crate::lean) fn changed_below(dir: &Path, base: &str, commit: &str) -> Result<Vec<String>> {
+    changed_paths(dir, base, commit, true, None)
 }
 
 /// Paths with identical content, type and mode in two snapshots. Compare
@@ -60,9 +65,8 @@ pub fn matching_paths(
     if paths.is_empty() {
         return Ok(vec![]);
     }
-    let changed: std::collections::HashSet<String> = changed_paths(dir, left, right, Some(paths))?
-        .into_iter()
-        .collect();
+    let changed = changed_paths(dir, left, right, false, Some(paths))?;
+    let changed: std::collections::HashSet<String> = changed.into_iter().collect();
     Ok(paths
         .iter()
         .filter(|path| !changed.contains(*path))
@@ -74,6 +78,7 @@ fn changed_paths(
     dir: &Path,
     left: &str,
     right: &str,
+    relative: bool,
     paths: Option<&[String]>,
 ) -> Result<Vec<String>> {
     let mut args = vec![
@@ -82,10 +87,9 @@ fn changed_paths(
         "--no-renames",
         "--name-only",
         "-z",
-        left,
-        right,
-        "--",
     ];
+    args.extend(relative.then_some("--relative"));
+    args.extend([left, right, "--"]);
     if let Some(paths) = paths {
         args.extend(paths.iter().map(String::as_str));
     }
@@ -101,7 +105,12 @@ fn parse_changed_paths(output: std::process::Output) -> Result<Vec<String>> {
             String::from_utf8_lossy(&output.stderr).trim()
         ),
     )?;
-    Ok(std::str::from_utf8(&output.stdout)
+    nul_paths(&output.stdout)
+}
+
+/// The entries of a NUL list; one that is not UTF-8 is an error, not a guess.
+pub(super) fn nul_paths(listing: &[u8]) -> Result<Vec<String>> {
+    Ok(std::str::from_utf8(listing)
         .map_err(|error| Error::Invalid(format!("git paths: {error}")))?
         .split('\0')
         .filter(|path| !path.is_empty())

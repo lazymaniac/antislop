@@ -1,3 +1,4 @@
+use super::stage::stage_source;
 use super::*;
 
 /// Only named regular documents bypass ignore rules in an isolated worktree.
@@ -27,7 +28,7 @@ fn commit_artifact_files(
     require_all: bool,
 ) -> Result<String> {
     let files = artifact_files(worktree, outputs, require_all)?;
-    super::snapshots::stage_source(worktree, None)?;
+    stage_source(worktree, None)?;
     if !files.is_empty() {
         let mut args = vec!["--literal-pathspecs", "add", "--force", "--"];
         args.extend(files.iter().map(String::as_str));
