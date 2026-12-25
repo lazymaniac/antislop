@@ -11,6 +11,9 @@ from the commits since the last tag with `packaging/changelog.sh`.
   planners name existing code to reuse, and reviewers report all defects at once.
 - The whitespace check (H002) is gone from reviews, because the runtime measures
   it. The shipped risk R022 (repeated code) is now part of H006.
+- Two checks join the final stage: a failure must say what failed and on what
+  (R331, code quality), and existing databases, configuration and clients must
+  keep working (R332, testing).
 - Deleting a session removes everything it owned: its agents, checkouts, task
   branches, working files and history references. Before, only its records went.
   Work that exists nowhere else is named and needs a second confirmation. The

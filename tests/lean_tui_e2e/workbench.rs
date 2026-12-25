@@ -1563,7 +1563,9 @@ fn session_completion_overview_and_plan_review_dock() {
                 .unwrap();
         });
         let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
-        tui.wait_text("Orchestration");
+        // The waiting decision holds the keys until Esc leaves it.
+        tui.wait_text("All deliverables verified and ready.");
+        escape(&mut tui);
         tui.key(b"w");
         tui.wait_text("Session completion");
         tui.wait_text("Final branch: antislop/session/done-branch");

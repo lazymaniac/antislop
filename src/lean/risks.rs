@@ -146,7 +146,7 @@ mod tests {
             .collect();
         let ids: BTreeSet<_> = all.iter().map(|(_, check)| check.id.as_str()).collect();
         assert_eq!(ids.len(), all.len(), "ids are unique");
-        assert_eq!(all.len(), 91, "the shipped catalog has 91 rows");
+        assert_eq!(all.len(), 93, "the shipped catalog has 93 rows");
         let shared: usize = WorkKind::ALL
             .into_iter()
             .map(|kind| default_for_kind(kind).len())
@@ -165,6 +165,22 @@ mod tests {
             .filter(|id| LIGHT_CODE_QUALITY_RISKS.contains(&id.as_str()))
             .collect();
         assert_eq!(light_ids, LIGHT_CODE_QUALITY_RISKS);
+    }
+
+    #[test]
+    fn final_stage_workers_know_the_failure_and_compatibility_checks() {
+        for (kind, id, duty) in [
+            (WorkKind::CodeQuality, "R331", "say what failed and on what"),
+            (WorkKind::Testing, "R332", "callers from before a change"),
+        ] {
+            let agent = crate::lean::tasks::PREDEFINED_AGENT_POOL
+                .iter()
+                .find(|agent| agent.kind == kind)
+                .unwrap();
+            assert!(agent.focus.contains(duty), "{}", agent.focus);
+            assert!(default_for_kind(kind).iter().any(|(known, _)| known == id));
+        }
+        assert!(!LIGHT_CODE_QUALITY_RISKS.contains(&"R331"));
     }
 
     fn config_with(extra: &str) -> Config {

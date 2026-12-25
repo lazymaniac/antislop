@@ -868,19 +868,15 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             "sequence {mode}: request={message} receipt={receipt} delivered_turn={delivered_turn}"
         );
     }
-    let provider_input = std::fs::read_to_string(run.root.join("provider-input.log")).unwrap();
-    assert!(
-        provider_input.contains("steer while the worker is active"),
-        "provider input: {provider_input:?}"
-    );
-    assert!(
-        provider_input.contains("halt active worker"),
-        "provider input: {provider_input:?}"
-    );
-    assert!(
-        provider_input.contains("ESCAPE:"),
-        "interrupt must send the terminal Escape control before its message: {provider_input:?}"
-    );
+    // The provider notes each line after it has read it. An interrupt must send
+    // the terminal Escape control before its message.
+    common::wait_until("the provider notes both messages and the Escape", || {
+        std::fs::read_to_string(run.root.join("provider-input.log")).is_ok_and(|log| {
+            log.contains("steer while the worker is active")
+                && log.contains("halt active worker")
+                && log.contains("ESCAPE:")
+        })
+    });
     let running_plan = workbench_app.view.plan.clone().unwrap();
     refresh_app_from_core(&mut workbench_app, &daemon.client, &conversation);
     assert_eq!(workbench_app.conversation, conversation);

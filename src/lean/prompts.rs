@@ -446,14 +446,13 @@ pub(crate) const CLEAN_IMPLEMENTER_FOCUS: &str =
 
 pub(crate) const CODE_QUALITY_TITLE: &str = "Code Quality & Static Analysis";
 
-pub(crate) const CODE_QUALITY_FOCUS: &str = "Behavior preserved with evidence while simplifying touched modules, removing technical debt, and achieving zero compiler or linter warnings with strict adherence to project formatting and rules";
+pub(crate) const CODE_QUALITY_FOCUS: &str = "Behavior preserved with evidence while simplifying touched modules, removing technical debt, making new errors and logs say what failed and on what, and achieving zero compiler or linter warnings with strict adherence to project formatting and rules";
 
 pub(crate) const LIGHT_CODE_QUALITY_FOCUS: &str = "Zero compiler or linter warnings and strict adherence to project formatting and rules, without structural refactoring";
 
 pub(crate) const REVIEW_TESTING_TITLE: &str = "Regression & Edge-Case Review";
 
-pub(crate) const REVIEW_TESTING_FOCUS: &str =
-    "Real code paths and edge cases exercised by automated tests with green runs observed";
+pub(crate) const REVIEW_TESTING_FOCUS: &str = "Real code paths and edge cases exercised by automated tests with green runs observed, including data, configuration and callers from before a change to them";
 
 pub(crate) const SECURITY_PERFORMANCE_AUDIT_TITLE: &str = "Security & Performance Audit";
 
