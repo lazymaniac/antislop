@@ -13,6 +13,7 @@ use crate::lean::store::parked_turns::{
 };
 use crate::lean::tasks::Team;
 use crate::lean::{AUDITOR, COMMENT_ORCHESTRATOR, PLAN_REVIEWER, PLANNER, PLANNER_DRAFT, Startup};
+use rusqlite::params;
 
 const HOUR: i64 = 3_600_000;
 
@@ -728,7 +729,7 @@ fn parked_recovery_lifecycle_delivers_orchestrator_reply_and_retained_result() {
                 .db()
                 .execute(
                     "INSERT INTO agent_results(turn_id,result) VALUES(?1,?2)",
-                    rusqlite::params![
+                    params![
                         &turn,
                         json!({"type":"report","text":"retained answer"}).to_string()
                     ],
@@ -854,7 +855,7 @@ fn reuses_recovered_task_reviewer_verdict(receipt: bool) {
         .db()
         .execute(
             "INSERT INTO agent_results(turn_id,result) VALUES(?1,?2)",
-            rusqlite::params![&worker_turn, &completed],
+            params![&worker_turn, &completed],
         )
         .unwrap();
     harness
@@ -884,7 +885,7 @@ fn reuses_recovered_task_reviewer_verdict(receipt: bool) {
         .db()
         .execute(
             "INSERT INTO agent_results(turn_id,result) VALUES(?1,?2)",
-            rusqlite::params![&turn, &verdict],
+            params![&turn, &verdict],
         )
         .unwrap();
     if receipt {
@@ -955,13 +956,13 @@ fn parked_recovery_lifecycle_ignores_failed_park_for_stale_generation() {
 
 /// What a daemon left that stopped right after `record` settled as done with
 /// `result`, before its caller stored anything.
-fn stop_after_receipt(harness: &Harness, record: &Parked, result: &serde_json::Value) -> String {
+fn stop_after_receipt(harness: &Harness, record: &Parked, result: &Value) -> String {
     let turn = harness.fabricate(record);
     settle_with(harness, &turn, result);
     turn
 }
 
-pub(super) fn settle_with(harness: &Harness, turn: &str, result: &serde_json::Value) {
+pub(super) fn settle_with(harness: &Harness, turn: &str, result: &Value) {
     let store = &harness.core.store;
     let claim = store.claim_parked(turn).unwrap().unwrap();
     store

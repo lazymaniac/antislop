@@ -5,6 +5,7 @@ use antislop::{
     config::Config,
     lean::{Core, store::TurnStatus},
 };
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn init_project(project: &std::path::Path) {
@@ -1512,11 +1513,11 @@ fn a_dead_daemons_agent_is_ended_before_its_turn_resumes() {
 }
 
 /// Kills the daemon serving `dir/state` outright, as a crash would.
-fn kill_daemon(dir: &std::path::Path) {
-    let daemon = antislop::lean::daemon::Client::at(&dir.join("state"))
-        .call(&antislop::lean::daemon::Request::Control(
-            antislop::lean::daemon::ControlRequest::Identity,
-        ))
+fn kill_daemon(dir: &Path) {
+    use antislop::lean::daemon::{Client, ControlRequest, Request};
+
+    let daemon = Client::at(&dir.join("state"))
+        .call(&Request::Control(ControlRequest::Identity))
         .unwrap()["pid"]
         .as_i64()
         .unwrap() as libc::pid_t;

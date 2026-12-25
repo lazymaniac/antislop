@@ -18,6 +18,7 @@ use crate::lean::{
 };
 use crate::require;
 use rusqlite::{Transaction, TransactionBehavior};
+use serde_json::json;
 use std::path::PathBuf;
 
 #[cfg(test)]
@@ -610,7 +611,7 @@ impl Store {
             &tx,
             (turn, &conversation, plan.as_deref()),
             "turn_parked",
-            serde_json::json!({"role": role, "reset_at_ms": request.reset_at_ms,
+            json!({"role": role, "reset_at_ms": request.reset_at_ms,
                 "raw": request.raw_line,
                 "attempts": owner.as_ref().map_or(1, |owner| owner.attempts + 1)}),
         )?;
@@ -655,7 +656,7 @@ impl Store {
             &tx,
             (turn, &owner.conversation, owner.plan.as_deref()),
             "turn_waking",
-            serde_json::json!({"role": owner.role, "reset_at_ms": reset_at_ms,
+            json!({"role": owner.role, "reset_at_ms": reset_at_ms,
                 "raw": raw, "attempts": owner.attempts}),
         )?;
         let parked = self.load_parked(&tx, turn)?;
@@ -730,7 +731,8 @@ impl Store {
             "UPDATE turns SET status=?2,error=?3,finished_ms=?4 WHERE id=?1",
             params![turn, outcome.as_str(), error, now_ms()],
         )?;
-        let mut payload = serde_json::json!({"role": owner.role, "status": outcome, "error": error, "parks": owner.attempts});
+        let mut payload =
+            json!({"role": owner.role, "status": outcome, "error": error, "parks": owner.attempts});
         if let (Some(payload), Value::Object(details)) = (payload.as_object_mut(), details) {
             payload.extend(details);
         }
@@ -842,7 +844,7 @@ impl Store {
                 &tx,
                 (turn, &owner.conversation, owner.plan.as_deref()),
                 "notice",
-                serde_json::json!({"text": format!(
+                json!({"text": format!(
                     "The {} turn had finished when it was cancelled; its result was not applied.",
                     owner.role
                 )}),

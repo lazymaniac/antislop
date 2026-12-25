@@ -3,9 +3,10 @@ use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::native::transport::SubmissionTracker;
 use serde_json::json;
 use std::sync::Arc;
+use tempfile::TempDir;
 
 struct Fixture {
-    directory: tempfile::TempDir,
+    directory: TempDir,
     store: Store,
     conversation: String,
     tasks: Vec<Task>,

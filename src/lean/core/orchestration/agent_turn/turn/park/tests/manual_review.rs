@@ -3,6 +3,7 @@
 
 use super::role_recovery::{init_git_project, stop};
 use super::*;
+use crate::Result;
 use crate::lean::status;
 use crate::lean::tasks;
 use crate::lean::{RecoveryAction, TaskRecoveryRequest, TaskRecoveryResponse};
@@ -21,7 +22,7 @@ mod stale;
 const CHANGED: &str =
     "manual recovery files changed after review; review the current working tree again";
 
-type Recovery = JoinHandle<crate::Result<TaskRecoveryResponse>>;
+type Recovery = JoinHandle<Result<TaskRecoveryResponse>>;
 
 /// A git project whose accepted plan has a task for the user's manual fix and
 /// a failed analysis task.
@@ -80,7 +81,7 @@ impl Manual {
         }
     }
 
-    fn recover(&self, action: RecoveryAction) -> crate::Result<TaskRecoveryResponse> {
+    fn recover(&self, action: RecoveryAction) -> Result<TaskRecoveryResponse> {
         let request = self.request(&self.row(), action);
         self.harness.core.recover_task(request)
     }
@@ -163,7 +164,7 @@ fn planned(harness: &Harness) -> (store::Task, store::Task) {
     (planned.remove(0), other)
 }
 
-fn join(review: Recovery) -> crate::Result<TaskRecoveryResponse> {
+fn join(review: Recovery) -> Result<TaskRecoveryResponse> {
     until("the review ends", || review.is_finished());
     review.join().unwrap()
 }

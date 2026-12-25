@@ -391,15 +391,16 @@ fn recover(wait: &Wait, parked: &ParkedTurn) -> Result<()> {
         wait.release_role();
         return continue_recovered(wait, parked, settled, false);
     }
-    let handled = apply_and_finish(core, parked, &settled, reply, cancel)?;
+    let ended = apply_and_finish(core, parked, &settled, reply, cancel)?;
     wait.release_role();
     if at_once && core.store.paused(conversation)? {
         return held::answer_new_messages(core, conversation, cancel);
     }
-    continue_recovered(wait, parked, settled, handled)
+    continue_recovered(wait, parked, settled, ended)
 }
 
-/// Applies the result and ends the continuation nothing is left to apply of.
+/// Applies the result and ends the continuation once nothing is left to apply.
+/// Returns whether it did; otherwise `continue_recovered` hands the result on.
 fn apply_and_finish(
     core: &Arc<Core>,
     parked: &ParkedTurn,
@@ -407,16 +408,16 @@ fn apply_and_finish(
     reply: Result<Option<RecoveredReply<'_>>>,
     cancel: &Arc<AtomicBool>,
 ) -> Result<bool> {
-    let handled = apply_owned(core, parked, settled, reply, cancel)?;
-    if handled
-        || matches!(
+    let reply_turn = parked.task.is_none()
+        && matches!(
             parked.continuation,
             Continuation::Orchestration | Continuation::Planning
-        )
-    {
+        );
+    let ended = apply_owned(core, parked, settled, reply, cancel)? || reply_turn;
+    if ended {
         core.store.finish_continuation(&parked.context.turn_id)?;
     }
-    Ok(handled)
+    Ok(ended)
 }
 
 fn prepare_reply<'a>(
@@ -555,44 +556,15 @@ fn continue_recovered(
     wait: &Wait,
     parked: &ParkedTurn,
     settled: Settled,
-    handled: bool,
+    ended: bool,
 ) -> Result<()> {
     let (core, cancel) = (&wait.core, &wait.cancel);
     let conversation = parked.context.conversation.as_str();
-    let turn = parked.context.turn_id.as_str();
-    let mut kept = false;
-    if settled.status != TurnStatus::Cancelled && !cancel.load(Ordering::SeqCst) {
-        let revision = match &parked.continuation {
-            Continuation::PlanReview { plan } => core.store.interrupted_revision_job(plan)?,
-            _ => None,
-        };
-        kept = if handled {
-            false
-        } else {
-            match &parked.continuation {
-                Continuation::Audit { .. } => parked.attribution.inbox.is_empty(),
-                Continuation::PlanReview { .. } => revision.is_some(),
-                _ => match &parked.task {
-                    Some(owner) => continue_task(core, parked, owner, &settled, cancel)?,
-                    None => false,
-                },
-            }
-        };
-        if kept && parked.task.is_none() {
-            core.keep_recovered_result(parked, settled.answer, cancel);
-        }
-        if !handled && !kept && !cancel.load(Ordering::SeqCst) {
-            core.store.finish_continuation(turn)?;
-        }
-        start_followups(core, parked, revision, cancel)?;
-    }
+    let kept = settled.status != TurnStatus::Cancelled
+        && !cancel.load(Ordering::SeqCst)
+        && hand_on(core, parked, settled, ended, cancel)?;
     if cancel.load(Ordering::SeqCst) {
-        core.activity
-            .recovered_results
-            .lock()
-            .expect("recovered results")
-            .retain(|_, result| result.turn != turn);
-        core.store.cancel_continuation(turn)?;
+        drop_result(core, &parked.context.turn_id)?;
         if parked.task.is_none() && kept {
             cancel_started_followups(core, conversation);
         }
@@ -601,6 +573,46 @@ fn continue_recovered(
         Some(owner) => restart_task(core, conversation, owner),
         None => Ok(()),
     }
+}
+
+/// Keeps a result for the work that takes it, or ends its continuation, and
+/// starts what follows the turn. Returns whether the result was kept.
+fn hand_on(
+    core: &Arc<Core>,
+    parked: &ParkedTurn,
+    settled: Settled,
+    ended: bool,
+    cancel: &Arc<AtomicBool>,
+) -> Result<bool> {
+    let revision = match &parked.continuation {
+        Continuation::PlanReview { plan } => core.store.interrupted_revision_job(plan)?,
+        _ => None,
+    };
+    let kept = !ended
+        && match (&parked.continuation, &parked.task) {
+            (Continuation::Audit { .. }, _) => parked.attribution.inbox.is_empty(),
+            (Continuation::PlanReview { .. }, _) => revision.is_some(),
+            (_, Some(owner)) => continue_task(core, parked, owner, &settled, cancel)?,
+            (_, None) => false,
+        };
+    if kept && parked.task.is_none() {
+        core.keep_recovered_result(parked, settled.answer, cancel);
+    }
+    if !ended && !kept && !cancel.load(Ordering::SeqCst) {
+        core.store.finish_continuation(&parked.context.turn_id)?;
+    }
+    start_followups(core, parked, revision, cancel)?;
+    Ok(kept)
+}
+
+fn drop_result(core: &Core, turn: &str) -> Result<()> {
+    core.activity
+        .recovered_results
+        .lock()
+        .expect("recovered results")
+        .retain(|_, result| result.turn != turn);
+    core.store.cancel_continuation(turn)?;
+    Ok(())
 }
 
 /// Reaches a review or revision that registered after the cancellation passed.

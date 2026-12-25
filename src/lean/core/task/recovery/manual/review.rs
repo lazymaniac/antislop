@@ -53,7 +53,7 @@ fn prepare(core: &Core, work: &mut RecoveryWork) -> Result<(Subject, PathBuf)> {
     {
         let _graph = core.locks.graph();
         let _integration = core.locks.integration();
-        super::super::ensure_current(core, work)?;
+        ensure_current(core, work)?;
         core.set_status(&work.req.conversation, &mut work.task, status::REVIEWING)?;
     }
     let reviewdir = checkout(core, work, &subject)?;

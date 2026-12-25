@@ -4,6 +4,7 @@ use helpers::PreparedPlan;
 #[path = "proposal/helpers.rs"]
 pub(in crate::lean::core) mod helpers;
 use crate::lean::core::plan::helpers::finalize_team_plan;
+use crate::lean::turn_result::TurnResult;
 use crate::lean::*;
 
 struct ProposalPublication<'a> {
@@ -264,11 +265,7 @@ impl Core {
             Some(turn) => self
                 .store
                 .turn_final_answer(conversation, &turn.id)?
-                .and_then(|answer| {
-                    turn_result::TurnResult::decode(&answer)
-                        .addressed()
-                        .map(<[u64]>::to_vec)
-                }),
+                .and_then(|answer| TurnResult::decode(&answer).addressed().map(<[u64]>::to_vec)),
             None => None,
         };
         let _graph = self.locks.graph();

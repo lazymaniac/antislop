@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 #[path = "mail/agent.rs"]
 mod agent;
@@ -44,7 +45,7 @@ impl Store {
             None,
             Some(&task.plan_id),
             "manual_review_mail",
-            &serde_json::json!({"task": task.id, "after": last}),
+            &json!({"task": task.id, "after": last}),
         )?;
         Ok(())
     }

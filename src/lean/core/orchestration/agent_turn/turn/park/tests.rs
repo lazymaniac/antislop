@@ -5,7 +5,9 @@ use crate::lean::native::reset_time::ParkTiming;
 use crate::lean::store::parked_turns::ParkStage;
 use crate::lean::{Core, ORCHESTRATOR, SessionPolicy, TurnSetup, store};
 use crate::test_resources::{TestDir, tempdir};
-use serde_json::json;
+use jiff::{Timestamp, tz::TimeZone};
+use serde_json::{Value, json};
+use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -53,7 +55,7 @@ print(json.dumps({{"type": "text", "part": {{"text": "double answer"}}}}))
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&binary, Permissions::from_mode(0o755)).unwrap();
         fixture::interactive(&binary);
         let binary = binary.canonicalize().unwrap();
         let mut config =
@@ -116,7 +118,7 @@ print(json.dumps({{"type": "text", "part": {{"text": "double answer"}}}}))
         self.lines(".prompts")
             .iter()
             .map(|line| {
-                let record: serde_json::Value = serde_json::from_str(line).unwrap();
+                let record: Value = serde_json::from_str(line).unwrap();
                 let prompt = record["prompt"].as_str().unwrap();
                 (
                     record["turn"].as_str().unwrap_or_default().to_owned(),
@@ -255,7 +257,7 @@ fn until(what: &str, done: impl Fn() -> bool) {
 
 /// A reset two hours ahead, in a zone where it is about noon now.
 fn reset_line() -> String {
-    let now = jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC);
+    let now = Timestamp::now().to_zoned(TimeZone::UTC);
     let offset = 12 - i32::from(now.hour());
     // POSIX-style `Etc` names invert the sign of the offset.
     let zone = format!("Etc/GMT{:+}", -offset);

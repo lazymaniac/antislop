@@ -167,6 +167,7 @@ fn reset_in_zone(hour: u8, minute: u8, now_ms: i64, zone: TimeZone) -> Option<i6
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::civil::date;
 
     fn ms(text: &str) -> i64 {
         text.parse::<Timestamp>().unwrap().as_millisecond()
@@ -209,7 +210,7 @@ mod tests {
         assert!(parse_reset("resets 1:10pm").is_some());
         if let Ok(zone) = TimeZone::try_system() {
             let local_now = zone
-                .to_ambiguous_zoned(jiff::civil::date(2026, 1, 15).at(10, 0, 0, 0))
+                .to_ambiguous_zoned(date(2026, 1, 15).at(10, 0, 0, 0))
                 .unambiguous()
                 .unwrap()
                 .timestamp()

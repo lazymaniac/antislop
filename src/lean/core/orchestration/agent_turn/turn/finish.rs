@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::Value;
 
 pub(super) fn finish(
     core: &Core,
@@ -33,7 +34,7 @@ fn finish_success(
             &events,
             TurnStatus::Failed,
             Some(&error.to_string()),
-            serde_json::Value::Null,
+            Value::Null,
         )?;
         return Err(error);
     }
@@ -56,7 +57,7 @@ fn settle(
     events: &TurnEvents<'_>,
     status: TurnStatus,
     error: Option<&str>,
-    details: serde_json::Value,
+    details: Value,
 ) -> Result<()> {
     let turn = &events.turn;
     if let Some(claim) = events.park_claim.borrow().as_ref() {

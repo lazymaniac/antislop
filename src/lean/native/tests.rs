@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::ProviderKind;
+use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
@@ -1200,7 +1201,7 @@ fn native_startup_quota_exited_cli_keeps_login_and_dialog_causes() {
         let core = core(dir.path());
         let binary = dir.path().join("exiting");
         std::fs::write(&binary, format!("#!/bin/sh\necho \"{line}\"\nexit 1\n")).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&binary, Permissions::from_mode(0o755)).unwrap();
         let session = core
             .native
             .prepare_scoped(

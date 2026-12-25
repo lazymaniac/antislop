@@ -1,5 +1,7 @@
 //! Provider-backed correlation of a launched CLI with the session it wrote.
 
+use serde_json::Value;
+use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -54,13 +56,13 @@ pub(super) fn codex_session(
 
 fn rollout_identity(path: &Path, cwd: &Path, turn: &str) -> Option<String> {
     let mut text = Vec::new();
-    std::fs::File::open(path)
+    File::open(path)
         .ok()?
         .take(MAX_ROLLOUT_BYTES)
         .read_to_end(&mut text)
         .ok()?;
     let text = String::from_utf8_lossy(&text);
-    let meta: serde_json::Value = serde_json::from_str(text.lines().next()?).ok()?;
+    let meta: Value = serde_json::from_str(text.lines().next()?).ok()?;
     let payload = &meta["payload"];
     let same_directory = Path::new(payload["cwd"].as_str()?)
         .canonicalize()
@@ -75,6 +77,7 @@ fn rollout_identity(path: &Path, cwd: &Path, turn: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn parked_identity_late_rollout_needs_one_session_holding_the_turn() {
@@ -84,7 +87,7 @@ mod tests {
         std::fs::create_dir_all(&cwd).unwrap();
         std::fs::create_dir_all(&sessions).unwrap();
         let write = |name: &str, id: &str, at: &Path, prompt: &str| {
-            let meta = serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":at}});
+            let meta = json!({"type":"session_meta","payload":{"id":id,"cwd":at}});
             std::fs::write(
                 sessions.join(format!("rollout-{name}.jsonl")),
                 format!("{meta}\n{prompt}\n"),

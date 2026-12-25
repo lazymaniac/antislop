@@ -1,4 +1,5 @@
 use super::*;
+use rusqlite::Transaction;
 
 pub(super) fn agent_message_signature(request: &AgentMessage) -> Result<String> {
     crate::require(
@@ -249,7 +250,7 @@ pub(super) fn update_agent_task(
 /// Whether mail sent since the task's last review mark is queued for its
 /// agents, and if so whether any of it is for its worker.
 pub(super) fn held_task_mail(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Transaction<'_>,
     conversation: &str,
     task: &str,
 ) -> Result<Option<bool>> {
@@ -263,11 +264,7 @@ pub(super) fn held_task_mail(
     )?)
 }
 
-pub(super) fn queue_agent_task(
-    tx: &rusqlite::Transaction<'_>,
-    task: &str,
-    worker: bool,
-) -> Result<()> {
+pub(super) fn queue_agent_task(tx: &Transaction<'_>, task: &str, worker: bool) -> Result<()> {
     tx.execute(
         "UPDATE tasks SET status='queued',verdict=NULL,feedback=NULL,
         base=CASE WHEN status='approved' AND ?2 THEN NULL ELSE base END,

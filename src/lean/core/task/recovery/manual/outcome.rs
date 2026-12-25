@@ -1,6 +1,8 @@
 //! What a finished review leaves on its task. The reviewer worked without
 //! locks, so the task and the reviewed files are checked again first.
 use super::*;
+use crate::lean::turn_result::TurnResult;
+use serde_json::Value;
 
 pub(super) const DISCARDED: &str =
     "manual recovery review discarded: the task no longer belongs to it";
@@ -64,9 +66,9 @@ impl Answer {
         let Some(answer) = answer else {
             return Ok(Self::Failed);
         };
-        match serde_json::from_str::<turn_result::TurnResult>(answer)? {
-            turn_result::TurnResult::Review { verdict, .. } => Ok(Self::Verdict(Box::new(verdict))),
-            turn_result::TurnResult::NeedsInput {
+        match serde_json::from_str::<TurnResult>(answer)? {
+            TurnResult::Review { verdict, .. } => Ok(Self::Verdict(Box::new(verdict))),
+            TurnResult::NeedsInput {
                 request,
                 checkpoint,
             } => Ok(Self::Question(request, checkpoint)),
@@ -106,7 +108,7 @@ pub(super) fn store(
         return discard(core, work);
     };
     work.task = task;
-    super::super::ensure_current(core, work)?;
+    ensure_current(core, work)?;
     if !unchanged {
         return changed(core, work, &subject.snapshot);
     }
@@ -125,7 +127,7 @@ fn discard(core: &Core, work: &RecoveryWork) -> Result<Stored> {
     let payload = json!({ "actor": work.actor, "task": work.task.id,
         "action": tasks::action::REVIEW_MANUAL_SNAPSHOT, "status": status,
         "detail": DISCARDED });
-    super::super::events::append(core, work, &payload)?;
+    events::append(core, work, &payload)?;
     Ok(Stored::Discarded)
 }
 
@@ -241,7 +243,7 @@ fn manual_event(
     } else {
         payload["result"] = json!(snapshot);
     }
-    super::super::events::append(core, work, &payload)
+    events::append(core, work, &payload)
 }
 
 fn update_review_state(work: &mut RecoveryWork, review: &ManualReview) -> Result<()> {
@@ -254,12 +256,7 @@ fn update_review_state(work: &mut RecoveryWork, review: &ManualReview) -> Result
     Ok(())
 }
 
-fn feedback(
-    review: &ManualReview,
-    spec: &TaskContract,
-    fixed: &[String],
-    round: u32,
-) -> serde_json::Value {
+fn feedback(review: &ManualReview, spec: &TaskContract, fixed: &[String], round: u32) -> Value {
     let (effect, effect_cut) = tasks::effect(&review.stat, fixed);
     let obligations = tasks::obligations(spec);
     json!({ "round": round, "effect": effect, "effect_cut": effect_cut,

@@ -8766,7 +8766,7 @@ fn parked_turns_keep_their_row_until_they_wake() {
         view::{TaskRow, View},
     };
     use jiff::{Timestamp, tz::TimeZone};
-    let event = |seq: u64, kind: &str, payload: serde_json::Value| json!({"seq":seq,"turn_id":"turn","kind":kind,"payload":payload,"created_ms":1_000 + seq});
+    let event = |seq: u64, kind: &str, payload: Value| json!({"seq":seq,"turn_id":"turn","kind":kind,"payload":payload,"created_ms":1_000 + seq});
     let reset = 1_800_000_000_000_i64;
     let at = Timestamp::from_millisecond(reset)
         .unwrap()

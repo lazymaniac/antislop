@@ -95,7 +95,7 @@ fn parked_manual_review_single_agent_leaves_the_slot_holder_able_to_retry() {
 }
 
 /// The slot holder's `retry_task` for the other task.
-fn retry_from(manual: &Manual, turn: String) -> serde_json::Value {
+fn retry_from(manual: &Manual, turn: String) -> Value {
     let core = manual.harness.core.clone();
     let conversation = manual.harness.conversation.clone();
     let task = manual.other.id.clone();

@@ -108,13 +108,14 @@ fn composer_boundary(provider: ProviderKind, buffer: &str) -> Option<(HistoryBou
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::Timestamp;
 
     const LIMIT: &str = "⎿  You've hit your 5-hour limit · resets 1:10pm (Europe/Warsaw)";
     const CLAUDE: ProviderKind = ProviderKind::Claude;
 
     fn now() -> i64 {
         "2026-01-15T10:00:00Z"
-            .parse::<jiff::Timestamp>()
+            .parse::<Timestamp>()
             .unwrap()
             .as_millisecond()
     }

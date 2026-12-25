@@ -14,6 +14,8 @@ use crate::lean::{
     AUDITOR, CODE_REVIEW, ORCHESTRATOR, PLAN_REVIEWER, PLANNER, PLANNER_DRAFT, Startup, TurnCaller,
     TurnSetup,
 };
+use rusqlite::params;
+use serde_json::Map;
 use std::fs;
 use std::process::Command;
 use std::thread;
@@ -34,7 +36,7 @@ pub(super) fn init_git_project(dir: &Path) -> String {
 }
 
 pub(super) fn review_verdict_for(spec: &TaskContract, approved: bool, report: &str) -> String {
-    let mut coverage = serde_json::Map::new();
+    let mut coverage = Map::new();
     for (id, _) in tasks::obligations(spec) {
         coverage.insert(id, json!({"status": "ok", "note": "checked"}));
     }
@@ -51,7 +53,7 @@ pub(super) fn review_verdict_for(spec: &TaskContract, approved: bool, report: &s
 }
 
 /// A reviewer's stored approval.
-fn approval(report: &str) -> serde_json::Value {
+fn approval(report: &str) -> Value {
     json!({"type":"review","report":report,
         "verdict":{"approved":true,"findings":[],"coverage":{}}})
 }
@@ -139,11 +141,11 @@ fn retained_input(harness: &Harness) -> Vec<ParkedInput> {
 
 /// The restored turn served its retained input and offered exactly `tools`.
 fn assert_restored(harness: &Harness, turn: &str, tools: &[&str]) {
-    let records = |suffix: &str| -> Vec<serde_json::Value> {
+    let records = |suffix: &str| -> Vec<Value> {
         harness
             .lines(suffix)
             .iter()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
             .filter(|record| record["turn"] == turn)
             .collect()
     };
@@ -164,7 +166,7 @@ fn count_turns(core: &Core, conversation: &str, role: &str) -> i64 {
         .db()
         .query_row(
             "SELECT count(*) FROM turns WHERE conversation_id=?1 AND role=?2",
-            rusqlite::params![conversation, role],
+            params![conversation, role],
             |row| row.get(0),
         )
         .unwrap()
@@ -559,7 +561,7 @@ fn park_code_review(harness: &mut Harness) -> (store::Task, String, i64) {
     (task, turn, reset_at)
 }
 
-fn notices_with(harness: &Harness, text: &str) -> Vec<serde_json::Value> {
+fn notices_with(harness: &Harness, text: &str) -> Vec<Value> {
     harness
         .core
         .store
@@ -576,7 +578,7 @@ fn notices_with(harness: &Harness, text: &str) -> Vec<serde_json::Value> {
 }
 
 /// The notices of parked turns that could not be recovered.
-pub(super) fn recovery_failures(harness: &Harness) -> Vec<serde_json::Value> {
+pub(super) fn recovery_failures(harness: &Harness) -> Vec<Value> {
     notices_with(harness, "could not recover the parked")
 }
 
@@ -1211,7 +1213,7 @@ fn parked_role_recovery_unsubmitted_startup_late_identity_and_unbound_hold() {
             .db()
             .execute(
                 "INSERT INTO turn_launches(turn_id,evidence,recorded_ms) VALUES(?1,?2,?3)",
-                rusqlite::params![
+                params![
                     &turn,
                     serde_json::to_string(&LaunchEvidence {
                         invocation: "inv-1".into(),
@@ -2075,7 +2077,7 @@ fn parked_role_recovery_task_reviewer_preserves_round_and_generation() {
         .db()
         .execute(
             "INSERT INTO agent_results(turn_id,result) VALUES(?1,?2)",
-            rusqlite::params![&worker_turn, &completed],
+            params![&worker_turn, &completed],
         )
         .unwrap();
     harness

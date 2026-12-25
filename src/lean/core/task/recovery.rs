@@ -78,7 +78,8 @@ fn load_bound(
     Ok(work)
 }
 
-/// Takes the primary tree where the action needs it, then runs the action.
+/// Takes the primary tree where the action needs it, then runs the action. The
+/// locks are held until it ends, except by a manual review.
 fn act(
     core: &Arc<Core>,
     work: &mut RecoveryWork,
@@ -90,18 +91,22 @@ fn act(
         .as_ref()
         .map(|lock| scope::hold(lock, &operation.cancel))
         .transpose()?;
-    if work.req.action == RecoveryAction::ReviewManualSnapshot {
-        manual::apply(core, work, operation, (source, primary))
-    } else {
-        apply_action(core, work)
-    }
+    let applied = match work.req.action {
+        RecoveryAction::ReviewManualSnapshot => {
+            return manual::apply(core, work, operation, (source, primary));
+        }
+        RecoveryAction::IntegrateWithConsent => integrate::apply(core, work),
+        RecoveryAction::KeepOnBranch => actions::keep_branch(core, work),
+        RecoveryAction::RetryWithGuidance => actions::retry(core, work),
+        RecoveryAction::RestartAgent => actions::restart(core, work),
+        RecoveryAction::CancelTask => actions::cancel(core, work),
+    };
+    applied.or_else(|error| settle_failure(core, work, error))
 }
 
-/// Runs an action under the locks its caller holds.
-fn apply_action(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
-    let Err(error) = actions::apply(core, work) else {
-        return Ok(());
-    };
+/// Stops the task whose action was cancelled or could not start its agent, and
+/// returns the action's error.
+fn settle_failure(core: &Core, work: &RecoveryWork, error: Error) -> Result<()> {
     if work.cancel.load(Ordering::SeqCst) {
         stop_cancelled(core, work, &error)?;
     } else if matches!(
