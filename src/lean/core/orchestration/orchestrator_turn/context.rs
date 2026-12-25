@@ -163,18 +163,21 @@ fn turn_setup<'a>(context: &OrchestrationContext<'a>) -> TurnSetup<'a> {
 }
 
 fn render_prompt(
+    core: &Core,
     context: &OrchestrationContext<'_>,
     session: SessionContext,
     inputs: &mut TurnInputs,
-) -> String {
-    let request = context.request.for_session(session);
-    orchestrator_prompt_text(
+) -> Result<String> {
+    let request = context
+        .request
+        .for_session(core, context.conversation, session)?;
+    Ok(orchestrator_prompt_text(
         PromptContext {
             project: &context.project,
             session,
             answered: context.request.answered,
             asked: request.asked,
-            retained_history: request.retained_history,
+            retained_history: &request.retained_history,
             comment_context: request.comments,
             graph: &context.graph,
             graph_json: &context.graph_json,
@@ -186,7 +189,7 @@ fn render_prompt(
             plan_report: context.plan_report.as_ref(),
         },
         inputs,
-    )
+    ))
 }
 
 pub(super) fn ask(
@@ -196,7 +199,7 @@ pub(super) fn ask(
 ) -> Result<Option<String>> {
     let setup = turn_setup(context);
     core.turn(setup, cancel, |session, inputs| {
-        render_prompt(context, session, inputs)
+        render_prompt(core, context, session, inputs)
     })
 }
 

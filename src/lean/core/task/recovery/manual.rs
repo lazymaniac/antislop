@@ -189,7 +189,7 @@ fn run_reviewer(
     let cancel = work.cancel.clone();
     let answer = core.turn(setup, &cancel, |session, inputs| {
         let fresh = session.introduce();
-        reviewer_prompt(
+        Ok(reviewer_prompt(
             &project,
             &work.spec,
             work.task.report.as_deref().unwrap_or(""),
@@ -198,7 +198,7 @@ fn run_reviewer(
             &upstream,
             &comments,
             inputs,
-        )
+        ))
     })?;
     require(!cancel.load(Ordering::SeqCst), "manual recovery cancelled")?;
     decode_answer(core, work, &answer, &cancel)

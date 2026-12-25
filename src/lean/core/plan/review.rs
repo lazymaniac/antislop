@@ -56,11 +56,11 @@ impl Core {
         let answer = self.turn(setup, cancel, |session, inputs| {
             let first = session.introduce();
             let initial = first || answered == 0 || role == AUDITOR;
-            prompt(
+            Ok(prompt(
                 initial,
                 &review_request(&visible, if initial { 0 } else { answered }),
                 inputs,
-            )
+            ))
         })?;
         self.review_outcome(conversation, role, answer)
     }
@@ -71,7 +71,7 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnMut(SessionContext, &mut TurnInputs) -> String,
+        prompt: impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
     ) -> Result<Option<String>> {
         self.turn_inner(setup, cancel, prompt)
     }

@@ -514,7 +514,12 @@ fn run_worker_turn(
 ) -> Result<Option<String>> {
     core.turn(setup, cancel, |_, inputs| {
         let spec = inputs.task_contract(spec, crate::lean::agent_tools::turn_inputs::ReadFor::Work);
-        tasks::worker_turn_prompt(project_text, &spec, continuation.as_deref(), upstream)
+        Ok(tasks::worker_turn_prompt(
+            project_text,
+            &spec,
+            continuation.as_deref(),
+            upstream,
+        ))
     })
 }
 

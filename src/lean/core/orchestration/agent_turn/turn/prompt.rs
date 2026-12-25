@@ -1,32 +1,41 @@
 use super::*;
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
+use crate::lean::prompt_context::{PromptContext, SessionContext};
 use crate::lean::prompts;
+use session::{render_prompt, session_context};
+
+#[path = "prompt_session.rs"]
+mod session;
 
 pub(super) fn prepare_prompt(
     core: &Core,
     state: &TurnState<'_>,
     spec: &agent::Spec,
-    mut prompt: impl FnMut(
-        crate::lean::prompt_context::SessionContext,
-        &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-    ) -> String,
+    mut prompt: impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
     inputs: &mut TurnInputs,
 ) -> Result<String> {
-    use crate::lean::prompt_context::{PromptContext, SessionContext, SessionStart};
-    // A resumed session that predates this daemon start gets the one-line
-    // restart notice in its Assignment instead of a full re-paste.
-    let restarted = state.resume.is_some() && role_introduction(core, state)?;
-    let session = SessionContext {
-        start: if state.resume.is_none() {
-            SessionStart::Initial
-        } else {
-            SessionStart::Resumed
-        },
-        restarted,
-    };
+    let session = session_context(core, state)?;
     let mut context = PromptContext::default();
-    let orchestrator = matches!(state.role.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR);
-    if orchestrator {
+    append_policy_sections(core, state, &mut context)?;
+    let mut assignment = prompt(session, inputs)?;
+    if session.restarted {
+        assignment.insert_str(0, prompts::ORCHESTRATOR_RESTART_GUIDANCE);
+        assignment.push_str("\n\n");
+    }
+    let findings_in_assignment = assignment.contains(prompts::EARLIER_FINDINGS_HEADING);
+    context.section(prompts::ASSIGNMENT_LABEL, assignment);
+    append_task_sections(core, state, spec, &mut context, inputs)?;
+    let handoff = continuation_text(core, state, spec, findings_in_assignment, inputs)?;
+    context.section(prompts::CONTINUATION_LABEL, handoff);
+    render_prompt(core, state, context, inputs)
+}
+
+fn append_policy_sections(
+    core: &Core,
+    state: &TurnState<'_>,
+    context: &mut PromptContext,
+) -> Result<()> {
+    if matches!(state.role.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
         if !core.store.workflow(state.conversation)?.interviewing() {
             context.section(
                 prompts::READ_ONLY_COORDINATION_LABEL,
@@ -40,30 +49,45 @@ pub(super) fn prepare_prompt(
         context.section(prompts::EXECUTION_MODE_LABEL, prompts::SINGLE_AGENT_POLICY);
     }
     if let Some(decision) = &state.decision {
-        context.section(
-            prompts::RECOVERY_LABEL,
-            match decision {
-                rounds::ResumeDecision::Reuse { .. } => prompts::RESUMED_RECOVERY,
-                rounds::ResumeDecision::Fresh { .. } => prompts::FRESH_RECOVERY,
-            },
-        );
+        context.section(prompts::RECOVERY_LABEL, recovery_text(decision));
     }
     context.section(prompts::INBOX_LABEL, inbox_text(state));
-    let mut assignment = prompt(session, inputs);
-    if session.restarted {
-        assignment.insert_str(0, prompts::ORCHESTRATOR_RESTART_GUIDANCE);
-        assignment.push_str("\n\n");
+    Ok(())
+}
+
+fn recovery_text(decision: &rounds::ResumeDecision) -> &'static str {
+    match decision {
+        rounds::ResumeDecision::Reuse { .. } => prompts::RESUMED_RECOVERY,
+        rounds::ResumeDecision::Fresh { .. } => prompts::FRESH_RECOVERY,
     }
-    let findings_in_assignment = assignment.contains(prompts::EARLIER_FINDINGS_HEADING);
-    context.section(prompts::ASSIGNMENT_LABEL, assignment);
-    if task_role(&state.role).is_some() {
-        let mut allocation = String::new();
-        append_allocation_context(state, spec, &mut allocation);
-        context.section(prompts::ALLOCATION_LABEL, allocation);
-        let mut task_context = String::new();
-        append_task_context(core, state, spec, &mut task_context, inputs)?;
-        context.section(prompts::INPUTS_AND_EVIDENCE_LABEL, task_context);
+}
+
+fn append_task_sections(
+    core: &Core,
+    state: &TurnState<'_>,
+    spec: &agent::Spec,
+    context: &mut PromptContext,
+    inputs: &mut TurnInputs,
+) -> Result<()> {
+    if task_role(&state.role).is_none() {
+        return Ok(());
     }
+    let mut allocation = String::new();
+    append_allocation_context(state, spec, &mut allocation);
+    context.section(prompts::ALLOCATION_LABEL, allocation);
+    let mut task_context = String::new();
+    append_task_context(core, state, spec, &mut task_context, inputs)?;
+    context.section(prompts::INPUTS_AND_EVIDENCE_LABEL, task_context);
+    Ok(())
+}
+
+fn continuation_text(
+    core: &Core,
+    state: &TurnState<'_>,
+    spec: &agent::Spec,
+    findings_in_assignment: bool,
+    inputs: &mut TurnInputs,
+) -> Result<String> {
     let mut handoff = String::new();
     append_round_handoff(
         core,
@@ -73,33 +97,8 @@ pub(super) fn prepare_prompt(
         &mut handoff,
         inputs,
     )?;
-    context.section(prompts::CONTINUATION_LABEL, handoff);
-    let required = inputs.required_read_instructions();
-    // Required reads gate completion, so a turn with unread inputs always
-    // shows its full prompt; only settled turns may skip repeated sections.
-    if required.is_empty()
-        && let Some(session) = state.resume.as_deref()
-        && let Some(seen) = core
-            .store
-            .prompt_section_hashes(state.conversation, session)?
-    {
-        context.retain_undelivered(&seen, &REPEATED_IDENTITY_SECTIONS);
-    }
-    context.prepend_required_inputs(required);
-    let text = context.render();
-    core.store.append_event(state.conversation, Some(&state.turn.id), state.turn.plan_id.as_deref(), "prompt_sections", &json!({"body_bytes":text.len(),"sections":context.bytes(),"section_hashes":context.section_hashes(),"measurement":"UTF-8 prompt body bytes; excludes footer, provider context and tokens"}))?;
-    Ok(text)
+    Ok(handoff)
 }
-
-/// Sections whose body is stable per conversation or task; a resumed session
-/// may skip them when it already received the identical rendering. Dynamic
-/// sections are excluded because identical bodies can encode different input.
-const REPEATED_IDENTITY_SECTIONS: [&str; 4] = [
-    prompts::REVIEW_ONLY_LABEL,
-    prompts::READ_ONLY_COORDINATION_LABEL,
-    prompts::EXECUTION_MODE_LABEL,
-    prompts::ALLOCATION_LABEL,
-];
 
 /// The roles whose prompt carries a dedicated `Review only` section. Their
 /// Assignment templates carry no boundary, so the section is the only carrier.
@@ -442,7 +441,7 @@ mod tests {
                             &spec,
                             |session, _| {
                                 assert_eq!(session.start, start);
-                                if reviewer {
+                                Ok(if reviewer {
                                     tasks::reviewer_turn_prompt(
                                         &project.to_string_lossy(),
                                         &contract,
@@ -459,7 +458,7 @@ mod tests {
                                         None,
                                         "",
                                     )
-                                }
+                                })
                             },
                             &mut TurnInputs::default(),
                         )
@@ -622,12 +621,14 @@ mod tests {
                     &core,
                     &state,
                     &spec,
-                    |_, _| match role.as_str() {
-                        AUDITOR => tasks::audit_prompt("project", "request", "results"),
-                        _ if role.starts_with("code-review:") => {
-                            tasks::code_review_prompt("project", &contract, "base", None, &[])
-                        }
-                        _ => "ASSIGNMENT".into(),
+                    |_, _| {
+                        Ok(match role.as_str() {
+                            AUDITOR => tasks::audit_prompt("project", "request", "results"),
+                            _ if role.starts_with("code-review:") => {
+                                tasks::code_review_prompt("project", &contract, "base", None, &[])
+                            }
+                            _ => "ASSIGNMENT".into(),
+                        })
                     },
                     &mut TurnInputs::default(),
                 )
@@ -758,7 +759,7 @@ mod tests {
                 &core,
                 &state,
                 &spec,
-                |_, _| "ASSIGNMENT".into(),
+                |_, _| Ok("ASSIGNMENT".into()),
                 &mut TurnInputs::default(),
             )
             .unwrap();
@@ -828,7 +829,7 @@ mod tests {
             |session, _| {
                 assert!(session.restarted);
                 assert!(!session.introduce());
-                "ASSIGNMENT".into()
+                Ok("ASSIGNMENT".into())
             },
             &mut TurnInputs::default(),
         )

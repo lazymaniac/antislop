@@ -273,7 +273,7 @@ impl<'a> Repair<'a> {
                 self.spec,
                 crate::lean::agent_tools::turn_inputs::ReadFor::Work,
             );
-            self.worker_prompt(prompt, &spec)
+            Ok(self.worker_prompt(prompt, &spec))
         })?
         else {
             return Ok(None);

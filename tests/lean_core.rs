@@ -924,6 +924,11 @@ fn a_rejected_provider_session_is_reported_and_retired_before_recovery() {
         "retired session was reused: {}",
         calls[1]
     );
+    assert!(
+        calls[1].contains("Retained conversation history") && calls[1].contains("first request"),
+        "the fresh session lost the earlier conversation: {}",
+        calls[1]
+    );
 }
 
 fn write_late_rejecting_codex(wrapper: &Path, codex: &Path, attempts: &Path) {

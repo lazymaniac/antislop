@@ -302,7 +302,9 @@ fn execute_code_review(core: &Core, work: &CodeReview) -> std::result::Result<Ve
     }
     let setup = review_turn_setup(core, work).map_err(|error| error.to_string())?;
     let answer = core
-        .turn(setup, &work.cancel, |_, inputs| review_prompt(work, inputs))
+        .turn(setup, &work.cancel, |_, inputs| {
+            Ok(review_prompt(work, inputs))
+        })
         .map_err(|error| error.to_string())?;
     match answer {
         Some(answer) => crate::lean::turn_result::TurnResult::review_verdict(&answer)

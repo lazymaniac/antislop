@@ -77,7 +77,7 @@ impl Core {
         prompt: impl FnMut(
             crate::lean::prompt_context::SessionContext,
             &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> String,
+        ) -> Result<String>,
     ) -> Result<Option<String>> {
         let lock = self.turn_lock(setup.conversation, &setup.role);
         let Some(_guard) = mail::lock_cancellable(&lock, cancel) else {

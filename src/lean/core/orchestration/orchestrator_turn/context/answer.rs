@@ -321,13 +321,15 @@ mod tests {
             let result: TurnResult = serde_json::from_value(receipt["result"].clone()).unwrap();
             let context = super::super::prepare(core, conversation, message).unwrap();
             let prompt = super::super::render_prompt(
+                core,
                 &context,
                 crate::lean::prompt_context::SessionContext {
                     start: crate::lean::prompt_context::SessionStart::Resumed,
                     restarted: false,
                 },
                 &mut Default::default(),
-            );
+            )
+            .unwrap();
             assert!(prompt.contains("Read the final auditor report with read_audit"));
             assert!(!prompt.contains("Use reported"));
             finish(

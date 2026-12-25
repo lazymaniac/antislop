@@ -1,6 +1,7 @@
 use super::*;
 use crate::config::ProviderKind;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
+use crate::lean::prompt_context::SessionContext;
 
 struct PreparedAgent {
     spec: agent::Spec,
@@ -12,52 +13,67 @@ pub(super) fn execute(
     core: &Core,
     mut state: TurnState<'_>,
     cancel: &AtomicBool,
-    prompt: impl FnMut(
-        crate::lean::prompt_context::SessionContext,
-        &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-    ) -> String,
+    mut prompt: impl FnMut(SessionContext, &mut TurnInputs) -> Result<String>,
     events: &TurnEvents<'_>,
 ) -> Result<agent::Outcome> {
     let profile = state.profile.as_ref().map_err(clone_error)?.clone();
-    execute_profile(core, &mut state, profile, cancel, prompt, events)
-}
-
-fn execute_profile(
-    core: &Core,
-    state: &mut TurnState<'_>,
-    profile: ResolvedProfile,
-    cancel: &AtomicBool,
-    mut prompt: impl FnMut(
-        crate::lean::prompt_context::SessionContext,
-        &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-    ) -> String,
-    events: &TurnEvents<'_>,
-) -> Result<agent::Outcome> {
-    let _execution = enter_execution(core, state, cancel)?;
-    check_task_inputs(core, &state.role)?;
-    check_retained_inputs(core, state)?;
-    if let Some(rounds::ResumeDecision::Fresh { reason }) = &state.decision {
-        announce_fresh_session(events, &state.role, reason);
-        core.native.retire_role(state.conversation, &state.role)?;
-    }
-    let mut prepared = prepare_agent(core, state, profile)?;
-    announce_execution_started(state, events)?;
+    let _execution = enter_execution(core, &state, cancel)?;
+    let mut prepared = launch_agent(core, &state, profile, events)?;
     loop {
         let mut inputs = TurnInputs::default();
-        let text = prompt::prepare_prompt(core, state, &prepared.spec, &mut prompt, &mut inputs)?;
-        events.prompt_bytes.set(Some(text.len()));
-        check_task_inputs(core, &state.role)?;
-        events.announce("agent", json!({"type":"prompt", "text": text}));
+        let text = prompt::prepare_prompt(core, &state, &prepared.spec, &mut prompt, &mut inputs)
+            .map_err(|error| discard_unprompted_fresh_session(core, &state, error))?;
+        announce_prompt(core, &state.role, &text, events)?;
         let inputs = Arc::new(Mutex::new(inputs));
-        let handler = tool_handler(core, state, inputs.clone());
-        let outcome = run_cli(core, state, &mut prepared, &text, &handler, cancel, events);
+        let handler = tool_handler(core, &state, inputs.clone());
+        let outcome = run_cli(core, &state, &mut prepared, &text, &handler, cancel, events);
         *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
         let resumed = state.resume.as_deref();
         let used_tools = prepared.native.used_tools();
         let Some(reason) = rejected_resume(resumed, used_tools, &outcome, cancel) else {
             return outcome;
         };
-        recover_fresh(core, state, &mut prepared, reason, events)?;
+        recover_fresh(core, &mut state, &mut prepared, reason, events)?;
+    }
+}
+
+fn launch_agent(
+    core: &Core,
+    state: &TurnState<'_>,
+    profile: ResolvedProfile,
+    events: &TurnEvents<'_>,
+) -> Result<PreparedAgent> {
+    check_task_inputs(core, &state.role)?;
+    check_retained_inputs(core, state)?;
+    if let Some(rounds::ResumeDecision::Fresh { reason }) = &state.decision {
+        announce_fresh_session(events, &state.role, reason);
+        core.native.retire_role(state.conversation, &state.role)?;
+    }
+    let prepared = prepare_agent(core, state, profile)?;
+    announce_execution_started(state, events)?;
+    Ok(prepared)
+}
+
+fn announce_prompt(core: &Core, role: &str, text: &str, events: &TurnEvents<'_>) -> Result<()> {
+    events.prompt_bytes.set(Some(text.len()));
+    check_task_inputs(core, role)?;
+    events.announce("agent", json!({"type":"prompt", "text": text}));
+    Ok(())
+}
+
+fn discard_unprompted_fresh_session(core: &Core, state: &TurnState<'_>, error: Error) -> Error {
+    if state.resume.is_some() {
+        return error;
+    }
+    let discarded = core
+        .store
+        .unbind_session(&state.turn.id)
+        .and_then(|()| core.native.retire_role(state.conversation, &state.role));
+    match discarded {
+        Ok(()) => error,
+        Err(cause) => Error::Invalid(format!(
+            "{error}; discarding the unused session also failed: {cause}"
+        )),
     }
 }
 

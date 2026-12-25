@@ -205,7 +205,7 @@ impl Core {
             announce_planner_draft(&self.store, context.conversation)?;
         }
         self.turn(setup, cancel, |session, inputs| {
-            let mut prompt = planner_prompt(context, session, inputs);
+            let mut prompt = planner_prompt(self, context, session, inputs)?;
             if !reports.is_empty() {
                 prompt.push_str(if context.replaced.is_some() {
                     crate::lean::prompts::PLANNER_REREAD_REPORTS
@@ -214,7 +214,7 @@ impl Core {
                 });
                 prompt.push_str(&reports);
             }
-            prompt
+            Ok(prompt)
         })
     }
 
@@ -333,14 +333,17 @@ fn planner_setup<'a>(context: &PlannerTurnContext<'a>) -> TurnSetup<'a> {
 }
 
 fn planner_prompt(
+    core: &Core,
     context: &PlannerTurnContext<'_>,
     session: SessionContext,
     inputs: &mut TurnInputs,
-) -> String {
-    let request = context.request.for_session(session);
+) -> Result<String> {
+    let request = context
+        .request
+        .for_session(core, context.conversation, session)?;
     let mut prompt = planner_assignment(context, &request, inputs);
     prompt.push_str(&request.comments.render(inputs));
-    prompt
+    Ok(prompt)
 }
 
 fn planner_assignment(
@@ -356,7 +359,7 @@ fn planner_assignment(
             .unwrap_or(&context.requirements);
         let scope = inputs.block("Accepted scope and sources", scope, ReadFor::ScopeChange);
         let plan = inputs.block("Accepted plan snapshot", revision, ReadFor::Plan);
-        let mut messages = format_retained_history(request.retained_history, inputs);
+        let mut messages = format_retained_history(&request.retained_history, inputs);
         let current = format_messages(&asked, inputs);
         if !messages.is_empty() && !current.is_empty() {
             messages.push_str("\n\n");
@@ -380,7 +383,7 @@ fn planner_assignment(
             requirements: &context.requirements,
             team_guidance: context.team_guidance.as_ref(),
             asked: &asked,
-            retained_history: request.retained_history,
+            retained_history: &request.retained_history,
             replaced: context.replaced.as_deref(),
             keepable: context.keepable.as_deref(),
             scope_context: context.scope_context.as_deref(),
@@ -667,13 +670,15 @@ mod tests {
         assert!(core.planner_owns_turn(&id, comment.seq).unwrap());
         let context = core.planner_turn_context(&id, upto).unwrap();
         let prompt = planner_prompt(
+            &core,
             &context,
             SessionContext {
                 start: SessionStart::Initial,
                 restarted: false,
             },
             &mut Default::default(),
-        );
+        )
+        .unwrap();
         assert!(prompt.contains("The correction needs a user decision"));
         assert!(prompt.contains("task index") && prompt.contains("read_task_contract"));
         assert!(context.replaced.as_ref().unwrap().contains("t1"));
@@ -1077,13 +1082,15 @@ mod tests {
             upto = reply.seq;
             let next = core.planner_turn_context(&id, upto).unwrap();
             let prompt = planner_prompt(
+                &core,
                 &next,
                 SessionContext {
                     start: SessionStart::Initial,
                     restarted: false,
                 },
                 &mut Default::default(),
-            );
+            )
+            .unwrap();
             assert!(
                 prompt.contains("move the action bar to the top"),
                 "the revise answer must reach the planner"

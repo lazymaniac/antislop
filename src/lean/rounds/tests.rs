@@ -301,13 +301,15 @@ echo '{"type":"turn.completed"}'
                     assignment: None,
                 };
                 assert_eq!(
-                    core.turn(setup, &AtomicBool::new(false), |_, _| "Do the task".into())
+                    core.turn(setup, &AtomicBool::new(false), |_, _| Ok(
+                        "Do the task".into()
+                    ))
+                    .unwrap()
+                    .map(|s| serde_json::from_str::<turn_result::TurnResult>(&s)
                         .unwrap()
-                        .map(|s| serde_json::from_str::<turn_result::TurnResult>(&s)
-                            .unwrap()
-                            .text()
-                            .to_owned())
-                        .as_deref(),
+                        .text()
+                        .to_owned())
+                    .as_deref(),
                     Some("complete report")
                 );
             }
@@ -607,12 +609,12 @@ fn execute(
         // Production identity markers live in the Assignment opening; the
         // fixture prompt must carry them too now that prompts name no role.
         |_, _| {
-            if reviewer {
+            Ok(if reviewer {
                 "You review the result in the project. Submit review."
             } else {
                 "You are a worker on a team."
             }
-            .into()
+            .into())
         },
     )
     .unwrap()
@@ -1128,7 +1130,7 @@ fn interrupted_session_fallback_preserves_context() {
                 assignment: Some(assignment.clone()),
             },
             &AtomicBool::new(false),
-            |_, _| "You are a worker on a team.".into(),
+            |_, _| Ok("You are a worker on a team.".into()),
         )
         .unwrap()
         .expect("recovery turn completes");

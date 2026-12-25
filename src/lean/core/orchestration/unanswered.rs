@@ -70,22 +70,6 @@ impl Core {
         Ok(None)
     }
 
-    pub(in crate::lean) fn retained_history_before(
-        &self,
-        conversation: &str,
-        answered: u64,
-    ) -> Result<Vec<Message>> {
-        if answered == 0 {
-            return Ok(Vec::new());
-        }
-        Ok(self
-            .store
-            .messages_after(conversation, 0)?
-            .into_iter()
-            .filter(|message| message.seq <= answered)
-            .collect())
-    }
-
     pub(in crate::lean) fn apply_committed_replies(
         self: &Arc<Self>,
         conversation: &str,

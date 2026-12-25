@@ -341,6 +341,11 @@ pub(in crate::lean) use plan_report_handoff::{PlanReportHandoff, ReplanReference
 mod messages_and_turns;
 #[path = "store/plan_history.rs"]
 mod plan_history;
+#[path = "store/retained_history.rs"]
+mod retained_history;
+#[cfg(test)]
+pub(in crate::lean) use retained_history::RETAINED_HISTORY_BYTES;
+pub(in crate::lean) use retained_history::RetainedHistory;
 #[path = "store/plan_tasks.rs"]
 mod plan_tasks;
 #[path = "store/sessions_and_plans.rs"]

@@ -535,7 +535,7 @@ impl Core {
         };
         let team = self.store.team(conversation)?;
         let answer = self.turn(setup, cancel, |_, turn_inputs| {
-            consultation_prompt(
+            Ok(consultation_prompt(
                 turn_inputs,
                 kind,
                 team,
@@ -549,7 +549,7 @@ impl Core {
                     "Planning consultation {} is not supported: {error}",
                     tasks::work_kind_name(kind)
                 )
-            })
+            }))
         })?;
         if answer.is_none() {
             let error = self

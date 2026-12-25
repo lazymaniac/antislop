@@ -1,13 +1,13 @@
 use super::comment_helpers::{CommentContext, comment_context};
 use super::unanswered::PendingOrchestration;
 use crate::lean::prompt_context::SessionContext;
+use crate::lean::store::RetainedHistory;
 use crate::lean::*;
 
 pub(super) struct RequestContext {
     pub answered: u64,
     pub full: AskedMessages,
     pub resumed: AskedMessages,
-    retained_history: Vec<Message>,
 }
 
 pub(super) struct AskedMessages {
@@ -18,7 +18,7 @@ pub(super) struct AskedMessages {
 pub(super) struct SessionRequest<'a> {
     pub asked: &'a [Message],
     pub comments: &'a CommentContext,
-    pub retained_history: &'a [Message],
+    pub retained_history: RetainedHistory,
 }
 
 impl RequestContext {
@@ -42,20 +42,30 @@ impl RequestContext {
                 answered,
                 request,
             )?)?,
-            retained_history: core.retained_history_before(conversation, answered)?,
         })
     }
 
-    pub(super) fn for_session(&self, session: SessionContext) -> SessionRequest<'_> {
+    pub(super) fn for_session(
+        &self,
+        core: &Core,
+        conversation: &str,
+        session: SessionContext,
+    ) -> Result<SessionRequest<'_>> {
         let (asked, retained_history) = if session.fresh() {
-            (&self.full, self.retained_history.as_slice())
+            let history = core.store.retained_history(conversation, self.answered)?;
+            (&self.full, history)
         } else {
-            (&self.resumed, &[][..])
+            (&self.resumed, RetainedHistory::default())
         };
-        SessionRequest {
+        Ok(SessionRequest {
             asked: &asked.messages,
             comments: &asked.comments,
             retained_history,
-        }
+        })
     }
 }
+
+#[cfg(test)]
+mod history_tests;
+#[cfg(test)]
+mod tests;
