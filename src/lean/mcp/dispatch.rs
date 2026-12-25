@@ -1,4 +1,5 @@
 use super::gateway::{ASK, Finish, Shared, TOOL, is_terminal, receipt_payload, terminal_result};
+use super::judged;
 use super::tools::{scoped_tools, turn_defaults_to_active};
 use crate::Result;
 use crate::invalid;
@@ -115,6 +116,7 @@ pub(super) fn dispatch(shared: &Shared, params: &Value) -> Result<Value> {
     let Prepared::Invoke(handler) = prepared else {
         return Ok(json!({"recorded":true}));
     };
+    judged::require_part(shared, name, args)?;
     let response = invoke_handler(handler, name, args);
     finish_dispatch(shared, name, &turn, args, response)
 }

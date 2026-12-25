@@ -1,3 +1,4 @@
+use super::findings;
 use super::review::task_tool_result;
 use super::types::{Alternative, Selection, TurnResult};
 use super::validation::REFRAMING_FIELDS;
@@ -98,6 +99,8 @@ pub fn tool_result(tool: &str, args: &serde_json::Value) -> Result<TurnResult> {
         "finish_turn" => report_tool(args),
         "submit_plan" => plan_tool(args),
         "ask_user" => question_tool(args),
+        "report_findings" => findings::report_tool(args),
+        "confirm_findings" => findings::confirm_tool(args),
         "submit_reframing" => reframing_tool_result(args),
         "submit_requirements" => {
             let branch = required_text(args, "branch")?.trim().to_owned();

@@ -54,7 +54,7 @@ impl Place {
         format!("{}{function}:{}", self.path, self.rule.name())
     }
 
-    fn describe(&self) -> String {
+    pub(in crate::lean) fn describe(&self) -> String {
         let (value, limit) = (self.value, self.limit);
         let measured = match self.rule {
             Rule::FunctionLines | Rule::FileLines => {

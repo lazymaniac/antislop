@@ -1,0 +1,200 @@
+use super::*;
+use crate::lean::code_review::{FindingState, Origin, Severity, Source};
+use crate::lean::code_size::{Effect, Rule};
+use crate::lean::prompt_context::reference_text_in_prompt;
+use std::fs;
+
+const CONTENT: &str = "FILE_CONTENT_SENTINEL";
+
+fn check(id: &str) -> Check {
+    Check {
+        id: id.into(),
+        source: Source::Hygiene,
+        text: format!("TEXT_OF_{id}"),
+        enabled: true,
+    }
+}
+
+fn files() -> Vec<PartFile> {
+    vec![PartFile {
+        path: "src/a.rs".into(),
+        first_line: 10,
+        last_line: 90,
+    }]
+}
+
+fn place(path: &str, line: usize) -> Place {
+    Place {
+        path: path.into(),
+        line,
+        function: Some("long_one".into()),
+        rule: Rule::FunctionLines,
+        value: 44,
+        limit: 29,
+        base: None,
+        effect: Effect::Fix,
+    }
+}
+
+fn candidate(problem: &str) -> Candidate {
+    Candidate {
+        id: "finding-1".into(),
+        finding: NewFinding {
+            check: "R001".into(),
+            origin: Origin::Judged,
+            severity: Severity::High,
+            state: FindingState::Candidate,
+            path: Some("src/a.rs".into()),
+            line: Some(12),
+            end_line: Some(13),
+            function: None,
+            problem: problem.into(),
+            evidence: "seen".into(),
+            suggestion: "fix".into(),
+        },
+    }
+}
+
+/// Both prompts for one brief over a checkout that holds the part's file.
+fn prompts_for(target: Target<'_>, checks: &[Check], places: Option<&[Place]>) -> [String; 2] {
+    let checkout = tempfile::tempdir().unwrap();
+    fs::create_dir(checkout.path().join("src")).unwrap();
+    fs::write(checkout.path().join("src/a.rs"), CONTENT).unwrap();
+    let files = files();
+    let brief = Brief {
+        dir: checkout.path().to_str().unwrap(),
+        target,
+        files: &files,
+        checks,
+        places,
+    };
+    let candidates = [candidate("CANDIDATE_PROBLEM")];
+    [
+        check_prompt(&brief),
+        confirm_prompt(&brief, &candidates, &mut TurnInputs::default()),
+    ]
+}
+
+#[test]
+fn prompts_name_files_and_checks_without_contents_and_are_read_only() {
+    for prompt in prompts_for(Target::Existing, &[check("R001")], None) {
+        assert!(prompt.contains("- src/a.rs lines 10-90"), "{prompt}");
+        assert!(prompt.contains("- R001: TEXT_OF_R001"), "{prompt}");
+        assert!(prompt.contains(tasks::READ_ONLY_REVIEW), "{prompt}");
+        assert!(!prompt.contains(CONTENT), "{prompt}");
+    }
+}
+
+#[test]
+fn existing_code_counts_existing_violations() {
+    let [check_text, confirm_text] = prompts_for(Target::Existing, &[check("R001")], None);
+    for prompt in [&check_text, &confirm_text] {
+        assert!(prompt.contains("existing violations count"), "{prompt}");
+        assert!(!prompt.contains("adds or makes worse"), "{prompt}");
+    }
+    assert!(check_text.contains("comparison of options"), "{check_text}");
+}
+
+#[test]
+fn a_change_is_judged_against_its_base() {
+    for (result, range) in [
+        (Some("new1"), "`git diff old1 new1`"),
+        (None, "`git diff old1` (the working tree is the change)"),
+    ] {
+        let target = Target::Change {
+            base: "old1",
+            result,
+        };
+        for prompt in prompts_for(target, &[check("R001")], None) {
+            assert!(prompt.contains("a change on base old1"), "{prompt}");
+            assert!(prompt.contains(range), "{prompt}");
+            assert!(prompt.contains("adds or makes worse"), "{prompt}");
+            assert!(!prompt.contains("existing violations count"), "{prompt}");
+        }
+    }
+}
+
+fn size_check() -> Check {
+    let found = tasks::hygiene_obligations()
+        .into_iter()
+        .find(|(id, _)| id == "H005");
+    let (id, text) = found.unwrap();
+    Check { text, ..check(&id) }
+}
+
+#[test]
+fn both_agents_get_the_size_places_of_the_part_over_the_h005_text() {
+    let places = [
+        place("src/a.rs", 20),
+        place("src/a.rs", 200),
+        place("src/other.rs", 20),
+    ];
+    for prompt in prompts_for(Target::Existing, &[size_check()], Some(&places)) {
+        let (text, rules) = prompt.split_once("\nH005: its text").unwrap();
+        assert!(text.contains("Without a measurement, mark this ok"));
+        assert!(rules.contains("nor its rule to mark it ok without a measurement"));
+        assert!(rules.contains("`src/a.rs:long_one:function_lines` (line 20): 44 lines"));
+        assert!(
+            !rules.contains("line 200") && !rules.contains("src/other.rs"),
+            "{rules}"
+        );
+        assert!(
+            rules.contains("cut into pieces without a purpose"),
+            "{rules}"
+        );
+        assert!(rules.contains("squeezed together"), "{rules}");
+    }
+}
+
+#[test]
+fn unmeasured_sizes_are_not_reported_as_measured() {
+    for (places, expected, absent) in [
+        (
+            Some(&[][..]),
+            prompts::NO_SIZE_PLACES,
+            prompts::SIZES_NOT_MEASURED,
+        ),
+        (None, prompts::SIZES_NOT_MEASURED, "The runtime measured"),
+    ] {
+        for prompt in prompts_for(Target::Existing, &[size_check()], places) {
+            assert!(prompt.contains(expected), "{prompt}");
+            assert!(!prompt.contains(absent), "{prompt}");
+        }
+    }
+    let places = [place("src/a.rs", 20)];
+    for prompt in prompts_for(Target::Existing, &[check("R001")], Some(&places)) {
+        assert!(
+            !prompt.contains("H005") && !prompt.contains("long_one"),
+            "{prompt}"
+        );
+    }
+}
+
+#[test]
+fn candidates_are_untrusted_data_to_reproduce() {
+    let [_, prompt] = prompts_for(Target::Existing, &[check("R001")], None);
+    let block = reference_text_in_prompt(&prompt, prompts::CANDIDATE_FINDINGS_LABEL).unwrap();
+    assert!(block.contains("finding-1") && block.contains("CANDIDATE_PROBLEM"));
+    assert_eq!(prompt.matches("CANDIDATE_PROBLEM").count(), 1);
+    assert!(prompt.contains("Reject every candidate you cannot reproduce"));
+}
+
+#[test]
+fn large_candidates_must_be_read_before_confirming() {
+    let files = files();
+    let brief = Brief {
+        dir: "/checkout",
+        target: Target::Existing,
+        files: &files,
+        checks: &[],
+        places: None,
+    };
+    let mut inputs = TurnInputs::default();
+    let problem = "long ".repeat(3000);
+    let prompt = confirm_prompt(&brief, &[candidate(&problem)], &mut inputs);
+    assert!(
+        prompt.contains("read_turn_input with input=input-1"),
+        "{prompt}"
+    );
+    assert!(inputs.require_reads("confirm_findings").is_err());
+}

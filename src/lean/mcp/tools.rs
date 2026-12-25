@@ -1,11 +1,11 @@
 use super::gateway::{
     ASK, ASK_USER, REVIEW, SUBMIT_PLAN, SUBMIT_REFRAMING, SUBMIT_REQUIREMENTS, State, TOOL, WAIT,
 };
-use super::schema;
+use super::{judged, schema};
 use crate::lean::prompts;
 use serde_json::{Value, json};
 
-type ToolSpec = (String, Value, Vec<&'static str>);
+pub(super) type ToolSpec = (String, Value, Vec<&'static str>);
 
 /// The roles that review plans, audits, or code changes without check coverage.
 fn plain_reviewer(role: &str) -> bool {
@@ -13,7 +13,7 @@ fn plain_reviewer(role: &str) -> bool {
 }
 
 pub(crate) fn allowed_tools(role: &str) -> Vec<&'static str> {
-    let mut names = role_tools(role);
+    let mut names = judged::role_tools(role).unwrap_or_else(|| role_tools(role));
     if matches!(role, "planner" | "plan-reviewer") {
         names.push("inspect_plan_witness");
     }
@@ -197,7 +197,7 @@ pub(super) fn scoped_tools(state: &State) -> Vec<&'static str> {
 
 pub(super) fn scoped_tool_list(state: &State) -> Vec<Value> {
     let names = scoped_tools(state);
-    let mut list = tool_list(&state.role);
+    let mut list = judged::tool_list(state);
     list.retain(|tool| {
         tool["name"]
             .as_str()
@@ -451,6 +451,7 @@ fn tool_contract(name: &str, role: &str, orchestrator: bool) -> ToolSpec {
             vec!["turn"],
         ),
         "submit_plan" | "revise_plan" | "preview_plan_revision" => plan_contract(name),
+        "report_findings" | "confirm_findings" => judged::contract(name),
         "answer_agent"
         | "defer_to_user"
         | "decide_approval"

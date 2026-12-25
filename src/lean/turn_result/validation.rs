@@ -200,6 +200,7 @@ impl TurnResult {
             } => format!("{report}\n\nResume when: {resume_condition}"),
             Self::NeedsInput { checkpoint, .. } => checkpoint.clone(),
             Self::Question { question } => question.transcript(),
+            Self::CheckReport { .. } | Self::Confirmation { .. } => self.judged_text(),
         }
     }
 }

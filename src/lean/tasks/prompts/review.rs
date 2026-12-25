@@ -318,7 +318,7 @@ pub fn code_review_prompt(
     )
 }
 
-fn review_range(base: &str, result: Option<&str>) -> String {
+pub(in crate::lean) fn review_range(base: &str, result: Option<&str>) -> String {
     match result {
         Some(result) => format!(
             prompts::template!(COMMIT_DIFF_RANGE),

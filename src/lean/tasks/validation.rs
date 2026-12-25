@@ -133,7 +133,7 @@ pub(super) fn risks_note(_task: &TaskContract) -> String {
     prompts::RISK_CATALOG_RULES.to_owned()
 }
 
-pub(super) fn obligations_text(obligations: &[(String, String)]) -> String {
+pub(in crate::lean) fn obligations_text(obligations: &[(String, String)]) -> String {
     obligations
         .iter()
         .map(|(id, text)| format!(prompts::template!(OBLIGATIONS_TEXT), id = id, text = text))

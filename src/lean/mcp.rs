@@ -1,6 +1,7 @@
 //! The loopback MCP gateway exposed to interactive agents.
 mod dispatch;
 mod gateway;
+mod judged;
 mod schema;
 mod tools;
 mod transport;

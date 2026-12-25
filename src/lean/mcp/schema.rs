@@ -104,6 +104,40 @@ pub(super) fn plain_review() -> Value {
     })
 }
 
+/// `report_findings`: a status per check of the part and the problems found.
+pub(super) fn report_findings() -> Value {
+    let finding = object(
+        json!({"check":{"type":"string"},"severity":{"enum":["critical","high","medium","low"]},"path":{"type":"string"},"line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1},"problem":{"type":"string"},"evidence":{"type":"string"},"suggestion":{"type":"string"}}),
+        &[
+            "check",
+            "severity",
+            "path",
+            "line",
+            "end_line",
+            "problem",
+            "evidence",
+            "suggestion",
+        ],
+    );
+    let status = object(
+        json!({"status":{"enum":["failed","passed","not_applicable"]},"note":{"type":"string","description":prompts::CHECK_STATUS_NOTE}}),
+        &["status"],
+    );
+    json!({
+        "checks":{"type":"object","additionalProperties":status},
+        "findings":{"type":"array","items":finding}
+    })
+}
+
+/// `confirm_findings`: whether each candidate finding holds.
+pub(super) fn confirm_findings() -> Value {
+    let decision = object(
+        json!({"finding":{"type":"string"},"holds":{"type":"boolean"},"reason":{"type":"string"}}),
+        &["finding", "holds", "reason"],
+    );
+    json!({"decisions":{"type":"array","items":decision}})
+}
+
 /// A task as the planner writes it; the runtime derives everything else.
 pub(super) fn planned_task() -> Value {
     object(

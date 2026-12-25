@@ -28,7 +28,7 @@ impl ReadFor {
                 Self::Plan,
                 "submit_plan" | "revise_plan" | "revise_plan scope changes"
             ) | (Self::Work, "complete" | "select")
-                | (Self::Review, "review")
+                | (Self::Review, "review" | "confirm_findings")
                 | (
                     Self::Interview,
                     "ask_user" | "submit_requirements" | "finish_turn"

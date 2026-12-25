@@ -1,0 +1,43 @@
+//! One part of a review: what a check agent and its confirm agent work on.
+
+use crate::lean::prompts;
+use std::fmt;
+
+/// Role prefix of the agent that looks for problems in a part.
+pub const CHECK_ROLE: &str = "code-check:";
+/// Role prefix of the agent that tests the findings of a part on its own.
+pub const CONFIRM_ROLE: &str = "code-confirm:";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Part {
+    pub checks: Vec<String>,
+    pub files: Vec<PartFile>,
+    /// Ids of the findings to decide; empty for a check agent.
+    pub candidates: Vec<String>,
+}
+
+/// A range of lines of one file, both ends included.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartFile {
+    pub path: String,
+    pub first_line: usize,
+    pub last_line: usize,
+}
+
+impl PartFile {
+    pub fn covers(&self, path: &str, first: usize, last: usize) -> bool {
+        self.path == path && self.first_line <= first && last <= self.last_line
+    }
+}
+
+impl fmt::Display for PartFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            prompts::template!(PART_FILE),
+            path = self.path,
+            first = self.first_line,
+            last = self.last_line
+        )
+    }
+}

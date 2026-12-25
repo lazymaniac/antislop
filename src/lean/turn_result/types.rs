@@ -1,5 +1,7 @@
 // Typed task results. Prose is evidence, never a control protocol.
+use super::findings::Decision;
 use crate::lean::{
+    code_review::{CheckResult, NewFinding},
     interview,
     tasks::{PlannedTask, Verdict},
 };
@@ -61,6 +63,15 @@ pub enum TurnResult {
     Review {
         report: String,
         verdict: Verdict,
+    },
+    /// A check agent's statuses and candidate findings from `report_findings`.
+    CheckReport {
+        checks: Vec<CheckResult>,
+        findings: Vec<NewFinding>,
+    },
+    /// A confirm agent's decisions from `confirm_findings`.
+    Confirmation {
+        decisions: Vec<Decision>,
     },
     Blocked {
         report: String,
