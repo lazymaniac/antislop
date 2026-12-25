@@ -3,17 +3,20 @@ use crate::lean::content::Content;
 use crate::lean::daemon::SessionActionKind;
 use crate::lean::interview::Choice;
 use crate::lean::store::{ApprovalRequest, Task, TurnStatus};
+use crate::lean::tasks::needs_user_action;
 use crate::lean::{
     AUDITOR, Config, Core, ORCHESTRATOR, PLAN_REVIEWER, PLANNER, RecoveryAction,
     TaskRecoveryRequest, git,
 };
 use serde_json::json;
 use std::fs;
+use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tempfile::TempDir;
 
-fn core() -> (tempfile::TempDir, Arc<Core>, String) {
+fn core() -> (TempDir, Arc<Core>, String) {
     let dir = tempfile::tempdir().unwrap();
     let config = Config::from_toml(include_str!("../../../../examples/antislop.toml")).unwrap();
     let core = Core::open(&dir.path().join("state"), config).unwrap();
@@ -280,7 +283,7 @@ fn attention_coordination_waiting_and_quiet_states() {
         Some("usage limit reached"),
     )
     .unwrap();
-    assert!(crate::lean::tasks::needs_user_action("usage limit reached"));
+    assert!(needs_user_action("usage limit reached"));
     assert_eq!(items(&core).len(), 1);
 }
 
@@ -742,7 +745,7 @@ fn attention_unreadable_conversation_is_left_out_and_reported() {
     assert_eq!(whole.items.len(), 3);
     assert!(whole.complete && whole.failures.is_empty());
 
-    let missing = std::io::Error::from_raw_os_error(libc::ENOENT).to_string();
+    let missing = io::Error::from_raw_os_error(libc::ENOENT).to_string();
     for (nth, label) in [(0, None), (1, Some("Export the report"))] {
         let (hidden, path) = hide_message(&core.store, &damaged, nth);
         let partial = core.attention().unwrap();

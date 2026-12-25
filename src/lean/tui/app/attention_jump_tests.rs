@@ -1,8 +1,9 @@
 use super::*;
-use crate::lean::daemon::Client;
+use crate::lean::daemon::{self, Client};
 use crate::lean::store::Task;
 use crate::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
 use crate::lean::tui::decision_queue::{PromptFocus, QueueId};
+use crate::lean::tui::tests::terminal_text;
 use crate::lean::tui::workspace::ProjectConn;
 use crate::lean::{COMMENT_ORCHESTRATOR, Config, Core, PLANNER};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -12,9 +13,11 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+use tempfile::TempDir;
 
 fn press(app: &mut App, code: KeyCode) {
     app.key(KeyEvent::new(code, KeyModifiers::NONE));
@@ -27,7 +30,7 @@ fn control(app: &mut App, key: char) {
 fn frame_text(app: &mut App) -> String {
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
     terminal.draw(|frame| app.draw(frame)).unwrap();
-    crate::lean::tui::tests::terminal_text(&terminal)
+    terminal_text(&terminal)
 }
 
 fn attention_snapshot(watermark: u64, items: &[Value]) -> Value {
@@ -566,7 +569,7 @@ fn attention_jump_same_id_cross_daemon_and_unregistered_linked_worktree() {
     let path_b = proj_b.canonicalize().unwrap();
 
     let (seen_a_tx, seen_a_rx) = mpsc::channel::<Value>();
-    let listener_a = UnixListener::bind(crate::lean::daemon::socket(state_a.path())).unwrap();
+    let listener_a = UnixListener::bind(daemon::socket(state_a.path())).unwrap();
     thread::spawn(move || {
         for stream in listener_a.incoming().flatten() {
             let mut reader = BufReader::new(stream);
@@ -586,7 +589,7 @@ fn attention_jump_same_id_cross_daemon_and_unregistered_linked_worktree() {
     });
 
     let (seen_b_tx, seen_b_rx) = mpsc::channel::<Value>();
-    let listener_b = UnixListener::bind(crate::lean::daemon::socket(state_b.path())).unwrap();
+    let listener_b = UnixListener::bind(daemon::socket(state_b.path())).unwrap();
     thread::spawn(move || {
         for stream in listener_b.incoming().flatten() {
             let mut reader = BufReader::new(stream);
@@ -914,7 +917,7 @@ fn attention_entries_leave_with_their_deleted_conversation() {
 
 /// A real daemon core whose plan has task "a" working after a long goal.
 struct RealTask {
-    _dir: tempfile::TempDir,
+    _dir: TempDir,
     core: Arc<Core>,
     conversation: String,
     task: Task,
@@ -932,7 +935,7 @@ impl RealTask {
             "reviewer": {"summary": "Check"}});
         let mut task = core
             .store
-            .add_plan(&conversation, std::slice::from_ref(&spec))
+            .add_plan(&conversation, slice::from_ref(&spec))
             .unwrap()
             .remove(0);
         core.store
@@ -1206,7 +1209,7 @@ fn jump_by_palette(app: &mut App, key: &AttentionKey) {
 /// "conv-a" and "conv-b" also wait on an approval, and "conv-a" has a stopped
 /// orchestrator.
 struct Landings {
-    _dir: tempfile::TempDir,
+    _dir: TempDir,
     project: PathBuf,
 }
 
@@ -1824,31 +1827,32 @@ fn attention_jump_settings_asked_for_before_the_landing_arrive_covered() {
     assert!(settings_visible(&app));
 }
 
-#[test]
-fn attention_jump_to_another_project_leaves_settings_closed_with_their_text() {
-    let (_fixture, mut app) = Landings::new();
-    replay(&mut app, false);
+/// Adds a project with a daemon of its own, whose conversation "conv-x" waits
+/// on an approval. Returns its directories and the key of that approval.
+fn other_daemon(app: &mut App) -> ([TempDir; 2], AttentionKey) {
     let state = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
     let path = elsewhere.path().canonicalize().unwrap();
     let client = Client::at(state.path());
     let scope = app.attention.register(state.path(), &path);
-    app.projects
-        .push(ProjectConn::new(path.clone(), client.clone()));
-    poll_attention(
-        &mut app,
-        &scope,
-        &[approval_item("conv-x", &path, "req", 4)],
-        4,
-    );
-    app.config_editor = Some(edited_settings());
-    let (_, _, _, text) = settings(&app);
-    let home = app.client.state_dir().to_string_lossy().into_owned();
-
+    app.projects.push(ProjectConn::new(path.clone(), client));
+    poll_attention(app, &scope, &[approval_item("conv-x", &path, "req", 4)], 4);
     let target = AttentionKey {
         conversation: ConversationKey::new(state.path(), "conv-x"),
         occurrence: Occurrence::Approval("approval:req".into()),
     };
+    ([state, elsewhere], target)
+}
+
+#[test]
+fn attention_jump_to_another_project_leaves_settings_closed_with_their_text() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let (_elsewhere, target) = other_daemon(&mut app);
+    app.config_editor = Some(edited_settings());
+    let (_, _, _, text) = settings(&app);
+    let home = app.client.state_dir().to_string_lossy().into_owned();
+
     jump_by_palette(&mut app, &target);
     assert_eq!(app.active_project, 1);
     deliver_events(
@@ -1868,8 +1872,75 @@ fn attention_jump_to_another_project_leaves_settings_closed_with_their_text() {
     assert_eq!(settings(&app).3, text);
 }
 
-/// The Diff of worker t1, loaded and moved off its first file.
-fn read_diff(app: &mut App, card: bool) -> Option<DiffView> {
+#[test]
+fn attention_jump_settings_request_does_not_follow_to_another_daemon() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let (_elsewhere, target) = other_daemon(&mut app);
+    // That daemon's settings were closed with an unsaved edit.
+    let mut draft = edited_settings();
+    draft.visible = false;
+    let other = app.projects[1].client.state_dir().to_string_lossy();
+    app.config_drafts.insert(other.into_owned(), draft);
+
+    // Asked for here and not yet answered.
+    press(&mut app, KeyCode::F(8));
+    app.switch_project(1, Some("conv-x".into()));
+    jump_by_f9(&mut app, &target);
+    deliver_events(
+        &mut app,
+        vec![approval_event(4, "req", "Elsewhere?")],
+        Some(4),
+    );
+    assert!(!app.has_pending_attention_landing());
+    press(&mut app, KeyCode::Esc);
+    assert!(!settings_visible(&app), "closed settings popped up");
+}
+
+#[test]
+fn attention_jump_second_jump_keeps_the_settings_of_the_first() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    app.config_editor = Some(edited_settings());
+    let before = settings(&app);
+    let task = Landings::task(&app, "conv-a");
+    jump_by_palette(&mut app, &task);
+    let orchestrator = Landings::orchestrator(&app);
+    jump_by_f9(&mut app, &orchestrator);
+    assert!(app.unblock.is_some() && !settings_visible(&app));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(settings(&app), before);
+}
+
+#[test]
+fn attention_jump_returns_nothing_while_the_native_cli_has_focus() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, true);
+    app.open_details("worker:t1".into());
+    app.workbench_select_tab(WorkbenchTab::Pty);
+    app.graph_filters = Some(Default::default());
+    let approval = Landings::approval(&app, "conv-a");
+    app.jump_to_attention(&approval).unwrap();
+    assert!(app.graph_filters.is_none());
+
+    // The decision keeps the keys from a CLI left in native input. Once it is
+    // resolved elsewhere, they go to the CLI.
+    app.navigation
+        .update_presentation(|presentation| presentation.native_input = true);
+    assert!(!app.native_focused());
+    deliver_events(
+        &mut app,
+        vec![json!({"seq": 5, "kind": "approval_resolved", "payload": {"request": "req"}})],
+        Some(5),
+    );
+    assert!(app.native_focused());
+    assert!(app.graph_filters.is_none(), "it would take the CLI's keys");
+    control(&mut app, ']');
+    assert!(app.graph_filters.is_some());
+}
+
+/// Opens the Diff of worker t1, still waiting for its reply.
+fn open_worker_diff(app: &mut App, card: bool) {
     if card {
         app.set_focus(Focus::Graph);
         app.selected = "worker:t1".into();
@@ -1879,6 +1950,10 @@ fn read_diff(app: &mut App, card: bool) -> Option<DiffView> {
         app.open_details("worker:t1".into());
         app.workbench_select_tab(WorkbenchTab::Diff);
     }
+}
+
+/// Answers the latest Diff request with two files.
+fn deliver_diff(app: &mut App) {
     let files = ["src/first.rs", "src/second.rs"].map(|path| {
         json!({
             "path": path, "old_path": null, "status": "modified", "binary": false,
@@ -1894,6 +1969,12 @@ fn read_diff(app: &mut App, card: bool) -> Option<DiffView> {
         task: "t1".into(),
         reply: Ok(json!({"files": files})),
     });
+}
+
+/// The Diff of worker t1, loaded and moved off its first file.
+fn read_diff(app: &mut App, card: bool) -> Option<DiffView> {
+    open_worker_diff(app, card);
+    deliver_diff(app);
     press(app, KeyCode::Char(']'));
     let target = app.diff.as_ref().expect("diff").target();
     assert_eq!(target.as_deref(), Some("diff:t1:src/second.rs:1"));
@@ -1953,5 +2034,25 @@ fn attention_jump_to_a_decision_shows_the_diff_again() {
         }
         assert_eq!(app.diff, shown, "{card} {leave}");
         assert_eq!(app.graph_expanded.is_some(), card);
+    }
+}
+
+#[test]
+fn attention_jump_keeps_a_diff_reply_that_arrives_while_covered() {
+    for card in [false, true] {
+        let (_fixture, mut app) = Landings::new();
+        replay(&mut app, false);
+        open_worker_diff(&mut app, card);
+        replay(&mut app, true);
+        let approval = Landings::approval(&app, "conv-a");
+        jump_by_f9(&mut app, &approval);
+        assert!(app.diff.is_none(), "{card}");
+        deliver_diff(&mut app);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(
+            app.diff.as_ref().and_then(DiffView::target).as_deref(),
+            Some("diff:t1:src/first.rs:1"),
+            "{card}"
+        );
     }
 }

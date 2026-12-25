@@ -2239,7 +2239,7 @@ fn attention_covers_every_linked_worktree_through_either_daemon_connection() {
     assert!(added.success());
     let codex = fake_codex(dir);
     let config = dir.join("antislop.toml");
-    std::fs::write(&config, common::fixture_config_toml(&codex, None)).unwrap();
+    fs::write(&config, common::fixture_config_toml(&codex, None)).unwrap();
     let connect = |project: &Path| {
         Client::connect(
             project,

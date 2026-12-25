@@ -263,12 +263,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::daemon::SessionActionResult;
+    use crate::lean::daemon::{self, SessionActionResult};
     use crate::lean::tui::decision_queue::{QueueId, Submit};
     use crate::lean::tui::unblock::Unblock;
     use serde_json::json;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
+    use std::sync::mpsc;
+    use std::thread;
     use std::time::Instant;
 
     #[test]
@@ -280,9 +282,9 @@ mod tests {
         let path_a = proj_a.path().canonicalize().unwrap();
         let path_b = proj_b.path().canonicalize().unwrap();
 
-        let (seen_a_tx, seen_a_rx) = std::sync::mpsc::channel::<String>();
-        let listener_a = UnixListener::bind(crate::lean::daemon::socket(state_a.path())).unwrap();
-        std::thread::spawn(move || {
+        let (seen_a_tx, seen_a_rx) = mpsc::channel::<String>();
+        let listener_a = UnixListener::bind(daemon::socket(state_a.path())).unwrap();
+        thread::spawn(move || {
             for stream in listener_a.incoming().flatten() {
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
@@ -298,9 +300,9 @@ mod tests {
             }
         });
 
-        let (seen_b_tx, seen_b_rx) = std::sync::mpsc::channel::<Value>();
-        let listener_b = UnixListener::bind(crate::lean::daemon::socket(state_b.path())).unwrap();
-        std::thread::spawn(move || {
+        let (seen_b_tx, seen_b_rx) = mpsc::channel::<Value>();
+        let listener_b = UnixListener::bind(daemon::socket(state_b.path())).unwrap();
+        thread::spawn(move || {
             for stream in listener_b.incoming().flatten() {
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();

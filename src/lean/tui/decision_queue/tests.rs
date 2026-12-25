@@ -7,10 +7,13 @@ use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 use std::{
+    env,
     io::{BufReader, ErrorKind},
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
+    process,
     sync::atomic::Ordering,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -4653,8 +4656,8 @@ fn a_jump_guard_leaves_the_recovery_panel_its_arrows_and_digits() {
     assert_sent_once(&updates, Target::Stop);
 }
 
-#[test]
-fn an_armed_retry_waits_for_a_selection_after_a_jump() {
+/// A completion whose first action failed, so that trying again must be armed.
+fn failed_completion_app() -> (App, UpdateReceiver) {
     let (mut app, updates) = attention_app(Target::Completion, false);
     app.prompt_focus = PromptFocus::Focused;
     assert!(app.key(key(KeyCode::Enter)));
@@ -4678,6 +4681,12 @@ fn an_armed_retry_waits_for_a_selection_after_a_jump() {
         },
         delivery_uncertain: false,
     });
+    (app, updates)
+}
+
+#[test]
+fn an_armed_retry_waits_for_a_selection_after_a_jump() {
+    let (mut app, updates) = failed_completion_app();
     assert!(app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT)));
     jump_by_enter(&mut app);
     many_enters(&mut app);
@@ -4725,6 +4734,16 @@ fn option_cell(app: &App, wanted: Action) -> (u16, u16) {
         .iter()
         .find_map(|(rect, action)| (*action == wanted).then_some((rect.x, rect.y)))
         .unwrap_or_else(|| panic!("{wanted:?} is not drawn: {:?}", app.direction_choices))
+}
+
+fn text_cell(rows: &[String], text: &str) -> (u16, u16) {
+    rows.iter()
+        .enumerate()
+        .find_map(|(y, row)| {
+            row.find(text)
+                .map(|at| (row[..at].chars().count() as u16, y as u16))
+        })
+        .unwrap_or_else(|| panic!("{text} is not drawn: {rows:?}"))
 }
 
 /// Whether a click on `cell` would take a recovery choice or a dock option.
@@ -4862,14 +4881,7 @@ fn the_first_click_elsewhere_only_highlights() {
         };
         let (mut app, updates) = jump_by_click(target);
         let rows = draw_at(&mut app, SIZE, &theme);
-        let cell = rows
-            .iter()
-            .enumerate()
-            .find_map(|(y, row)| {
-                row.find(button)
-                    .map(|at| (row[..at].chars().count() as u16, y as u16))
-            })
-            .unwrap_or_else(|| panic!("{button} is not drawn: {rows:?}"));
+        let cell = text_cell(&rows, button);
         click(&mut app, cell);
         assert_nothing_sent(&updates);
         click(&mut app, cell);
@@ -4891,6 +4903,24 @@ fn the_first_click_elsewhere_only_highlights() {
     let (mut app, updates) = jump_by_click(Target::Approval);
     assert!(app.key(key(KeyCode::Enter)));
     assert_sent_once(&updates, Target::Approval);
+}
+
+#[test]
+fn the_first_click_elsewhere_after_a_jump_arms_no_retry() {
+    const SIZE: (u16, u16) = (120, 40);
+    let theme = Theme::new(true, false);
+    let (mut app, updates) = failed_completion_app();
+    click_entry(&mut app, SIZE);
+    let rows = draw_at(&mut app, SIZE, &theme);
+    let hint = text_cell(&rows, "alt+r arm retry");
+    click(&mut app, hint);
+    let screen = draw_at(&mut app, SIZE, &theme).join("\n");
+    assert!(screen.contains("Alt+R then Enter to retry"), "{screen}");
+    click(&mut app, hint);
+    let screen = draw_at(&mut app, SIZE, &theme).join("\n");
+    assert!(!screen.contains("Alt+R then Enter"), "{screen}");
+    assert!(screen.contains("Enter to retry"), "{screen}");
+    assert_nothing_sent(&updates);
 }
 
 #[test]
@@ -5096,14 +5126,34 @@ fn a_history_wait_outlives_an_earlier_empty_answer_complaint() {
     assert!(screen.contains("Wait for session history"), "{screen}");
 }
 
+#[test]
+fn an_unfocused_dock_answer_keeps_saying_why_it_was_held() {
+    const SIZE: (u16, u16) = (120, 40);
+    let theme = Theme::new(true, false);
+    let (mut app, updates) = reopened_question_app();
+    assert!(app.key(key(KeyCode::Esc)));
+    draw_at(&mut app, SIZE, &theme);
+    let option = option_cell(&app, Action::Highlight(1));
+    click(&mut app, option);
+    draw_at(&mut app, SIZE, &theme);
+    let raised = option_cell(&app, Action::Answer(1));
+    click(&mut app, raised);
+    assert_nothing_sent(&updates);
+    assert_eq!(app.prompt_focus, PromptFocus::Dismissed);
+    // The shell clears the notice at the next key; the dock keeps the reason.
+    app.notice = None;
+    let screen = draw_at(&mut app, SIZE, &theme).join("\n");
+    assert!(screen.contains("Wait for session history"), "{screen}");
+}
+
 /// The panel takes its character set from the environment, so this runs again
 /// in a process of its own with ASCII chrome selected.
 #[test]
 fn the_ascii_recovery_panel_offers_the_digits_while_enter_is_held() {
     const CHILD: &str = "ANTISLOP_TEST_ASCII_RECOVERY";
-    if std::env::var_os(CHILD).is_none() {
-        let name = std::thread::current().name().unwrap().to_owned();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+    if env::var_os(CHILD).is_none() {
+        let name = thread::current().name().unwrap().to_owned();
+        let output = process::Command::new(env::current_exe().unwrap())
             .args(["--exact", &name])
             .env(CHILD, "1")
             .env("ANTISLOP_ASCII", "1")

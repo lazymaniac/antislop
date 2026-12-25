@@ -3,6 +3,7 @@ use crate::lean::tui::tests::terminal_text;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use std::slice;
 
 const LONG: &str = "raw E_BOOM 👩\u{200d}💻e\u{301} first line\nsecond line of the reason\nthird line\nfourth line TAIL";
 
@@ -189,7 +190,7 @@ fn attention_badge_counts_active_once_and_excludes_orchestrator_held_dialog() {
         "status": "waiting",
         "reason": "Active conversation question."
     });
-    poll(&mut app, 11, Ok(std::slice::from_ref(&active_decision)));
+    poll(&mut app, 11, Ok(slice::from_ref(&active_decision)));
     let screen = draw(&mut app, 120, 40, &theme);
     assert!(
         screen.contains("[F9 Attention: 1]"),

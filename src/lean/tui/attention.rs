@@ -10,6 +10,7 @@ use crate::lean::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -357,7 +358,7 @@ impl AttentionQueue {
         daemon
             .resolved
             .retain(|evidence| evidence.seq > snapshot.watermark);
-        let mut items = std::mem::take(&mut daemon.items);
+        let mut items = mem::take(&mut daemon.items);
         items.retain(|item| daemon.unread(&item.conversation).is_some());
         items.extend(
             snapshot

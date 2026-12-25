@@ -9161,15 +9161,17 @@ fn attention_jump_cross_daemon_same_id_round_trip_and_submit() {
 
 #[test]
 fn attention_jump_unregistered_linked_worktree_uses_recorded_owner_and_preserves_other_entries() {
+    use antislop::lean::paths::project_state;
     use antislop::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
+    use std::fs;
     use std::process::Command as ProcessCommand;
 
     let temp = test_tempdir();
     let repo_a = temp.path().join("repo-a");
     let wt2 = temp.path().join("repo-a-wt2");
     let repo_b = temp.path().join("repo-b");
-    std::fs::create_dir_all(&repo_a).unwrap();
-    std::fs::create_dir_all(&repo_b).unwrap();
+    fs::create_dir_all(&repo_a).unwrap();
+    fs::create_dir_all(&repo_b).unwrap();
 
     for repo in [&repo_a, &repo_b] {
         assert!(
@@ -9212,15 +9214,15 @@ fn attention_jump_unregistered_linked_worktree_uses_recorded_owner_and_preserves
     let wt2_canon = wt2.canonicalize().unwrap();
     let repo_b_canon = repo_b.canonicalize().unwrap();
 
-    let state_shared = antislop::lean::paths::project_state(&wt1_canon).unwrap();
-    let state_other = antislop::lean::paths::project_state(&repo_b_canon).unwrap();
-    std::fs::create_dir_all(&state_shared).unwrap();
-    std::fs::create_dir_all(&state_other).unwrap();
+    let state_shared = project_state(&wt1_canon).unwrap();
+    let state_other = project_state(&repo_b_canon).unwrap();
+    fs::create_dir_all(&state_shared).unwrap();
+    fs::create_dir_all(&state_other).unwrap();
     let daemon_shared = daemon_key(&state_shared);
     let daemon_other = daemon_key(&state_other);
 
-    let _ = std::fs::remove_file(daemon_socket(&daemon_shared));
-    let _ = std::fs::remove_file(daemon_socket(&daemon_other));
+    let _ = fs::remove_file(daemon_socket(&daemon_shared));
+    let _ = fs::remove_file(daemon_socket(&daemon_other));
     let wt1_srv = wt1_canon.clone();
     let wt2_srv = wt2_canon.clone();
     let (created_tx, created_rx) = mpsc::channel::<String>();

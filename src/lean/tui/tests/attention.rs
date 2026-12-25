@@ -676,17 +676,21 @@ fn late_updates_from_inactive_daemon_same_id_never_mutate_active_conversation() 
 #[test]
 fn linked_worktree_attention_switch_registers_recorded_owner_and_rejects_mismatched_or_missing_owner()
  {
-    use crate::lean::daemon::Client;
+    use crate::lean::daemon::{self, Client};
+    use crate::lean::paths::project_state;
+    use std::fs;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
     use std::process::Command;
+    use std::sync::mpsc;
+    use std::thread;
 
     let temp = tempfile::tempdir().unwrap();
     let repo_a = temp.path().join("repo-a");
     let wt2 = temp.path().join("repo-a-wt2");
     let repo_b = temp.path().join("repo-b");
-    std::fs::create_dir_all(&repo_a).unwrap();
-    std::fs::create_dir_all(&repo_b).unwrap();
+    fs::create_dir_all(&repo_a).unwrap();
+    fs::create_dir_all(&repo_b).unwrap();
 
     for repo in [&repo_a, &repo_b] {
         assert!(
@@ -729,20 +733,20 @@ fn linked_worktree_attention_switch_registers_recorded_owner_and_rejects_mismatc
     let wt2_canon = wt2.canonicalize().unwrap();
     let repo_b_canon = repo_b.canonicalize().unwrap();
 
-    let state_shared = crate::lean::paths::project_state(&wt1_canon).unwrap();
-    let state_wt2 = crate::lean::paths::project_state(&wt2_canon).unwrap();
-    let state_other = crate::lean::paths::project_state(&repo_b_canon).unwrap();
-    std::fs::create_dir_all(&state_shared).unwrap();
-    std::fs::create_dir_all(&state_other).unwrap();
+    let state_shared = project_state(&wt1_canon).unwrap();
+    let state_wt2 = project_state(&wt2_canon).unwrap();
+    let state_other = project_state(&repo_b_canon).unwrap();
+    fs::create_dir_all(&state_shared).unwrap();
+    fs::create_dir_all(&state_other).unwrap();
     let daemon_shared = daemon_key(&state_shared);
     let daemon_other = daemon_key(&state_other);
     assert_eq!(daemon_key(&state_wt2), daemon_shared);
     assert_ne!(daemon_shared, daemon_other);
 
-    let _ = std::fs::remove_file(crate::lean::daemon::socket(&daemon_shared));
-    let listener = UnixListener::bind(crate::lean::daemon::socket(&daemon_shared)).unwrap();
-    let (created_tx, created_rx) = std::sync::mpsc::channel::<String>();
-    std::thread::spawn(move || {
+    let _ = fs::remove_file(daemon::socket(&daemon_shared));
+    let listener = UnixListener::bind(daemon::socket(&daemon_shared)).unwrap();
+    let (created_tx, created_rx) = mpsc::channel::<String>();
+    thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut reader = BufReader::new(stream);
             let mut line = String::new();
@@ -871,15 +875,18 @@ fn linked_worktree_attention_switch_registers_recorded_owner_and_rejects_mismatc
 
 #[test]
 fn sent_clipboard_images_are_removed_through_a_symlinked_state_root() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
     let state = tempfile::tempdir().unwrap();
     let links = tempfile::tempdir().unwrap();
     let link = links.path().join("state");
-    std::os::unix::fs::symlink(state.path(), &link).unwrap();
+    symlink(state.path(), &link).unwrap();
     let (mut app, _updates) = App::test_app_with_client(Client::at(&link));
     let key = app.active_conversation_key();
-    std::fs::create_dir(link.join("clipboard-images")).unwrap();
+    fs::create_dir(link.join("clipboard-images")).unwrap();
     let path = link.join("clipboard-images/x.png");
-    std::fs::write(&path, b"png").unwrap();
+    fs::write(&path, b"png").unwrap();
     app.send_images.insert((key.clone(), 1), vec![path.clone()]);
     app.apply_update(Update::SendResult {
         conversation: key,
@@ -893,9 +900,11 @@ fn sent_clipboard_images_are_removed_through_a_symlinked_state_root() {
 
 #[test]
 fn composer_capture_fixtures_render_their_draft() {
+    use crate::lean::tui::capture::apply_fixture;
+
     for fixture in ["composer-broadcast", "composer-steer", "composer-interrupt"] {
         let mut app = App::test_app();
-        crate::lean::tui::capture::apply_fixture(&mut app, fixture);
+        apply_fixture(&mut app, fixture);
         let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let text: String = terminal

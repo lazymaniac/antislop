@@ -546,6 +546,7 @@ mod tests {
 
     #[test]
     fn a_long_reason_scrolls_while_the_choices_stay_in_reach() {
+        use crate::lean::tui::tests::terminal_text;
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
         let mut task = row("needs_user", true);
@@ -556,7 +557,7 @@ mod tests {
             let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
             let mut draw = |modal: &mut Unblock| {
                 term.draw(|f| modal.draw(f)).unwrap();
-                super::super::tests::terminal_text(&term)
+                terminal_text(&term)
             };
             assert!(draw(&mut modal).contains("row 0"));
             // Twelve columns split the mark over two rows, shown in turn.
