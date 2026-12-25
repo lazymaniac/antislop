@@ -8,6 +8,7 @@ mod app {
     mod address;
     mod commands;
     mod compose;
+    pub(super) mod confirm;
     mod conversation;
     mod diff;
     mod graph;
@@ -51,6 +52,7 @@ mod input;
 mod input_owner;
 mod inspection;
 pub mod interview;
+mod keymap;
 mod layout;
 mod message_inspector;
 mod native_view;

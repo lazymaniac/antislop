@@ -1,5 +1,6 @@
 use super::super::palette::Action;
 use super::super::*;
+use super::confirm::ConfirmAction;
 
 fn conversation_subject(branch: Option<&str>, goal: &str, id: &str, dot: &str) -> String {
     if let Some((_, slug)) = branch.and_then(|branch| branch.split_once('/'))
@@ -299,7 +300,15 @@ impl App {
         }
     }
 
-    pub(in crate::lean::tui) fn set_comment(&self, id: u64, status: &str) {
+    pub(in crate::lean::tui) fn set_comment(&mut self, id: u64, status: &str) {
+        if status == "deleted" {
+            self.ask_confirmation(ConfirmAction::DeleteComment(id));
+        } else {
+            self.send_comment_status(id, status);
+        }
+    }
+
+    pub(super) fn send_comment_status(&self, id: u64, status: &str) {
         self.request(
             Request::Conversation(crate::lean::daemon::ConversationRequest::CommentStatus {
                 conversation: self.conversation.clone(),

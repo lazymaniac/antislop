@@ -190,7 +190,12 @@ mod tests {
             // encode Ctrl+5 identically to Ctrl+], which is not solvable here.
             KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL),
         ];
-        for key in forwarded {
+        let letters = keymap::GLOBAL
+            .iter()
+            .map(|binding| binding.key)
+            .chain(keymap::WORKBENCH.iter().map(|(key, _)| *key))
+            .map(|key| KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
+        for key in forwarded.into_iter().chain(letters) {
             app.key(key);
             assert!(matches!(
                 received.try_recv(),
@@ -1939,7 +1944,7 @@ mod tests {
         app.details.as_mut().unwrap().resume_round = false;
         app.sync_native_views();
         assert!(app.native_views.is_empty());
-        app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::NONE));
         app.sync_native_views();
         wait_for("planning-analysis:a");
         let older = format!("{}:planning-analysis:a", app.conversation);
@@ -2157,10 +2162,7 @@ mod tests {
             KeyModifiers::CONTROL,
         ));
         assert!(!app.native_focused());
-        app.key(event::KeyEvent::new(
-            KeyCode::Char('k'),
-            KeyModifiers::CONTROL,
-        ));
+        app.key(event::KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         assert!(app.details.as_ref().unwrap().editing);
         assert_eq!(app.details.as_ref().unwrap().composer_key(), key);
         pump_app(&mut app, &receiver, &mut terminal, "composer", |_, text| {
@@ -2216,6 +2218,6 @@ mod tests {
             .map(|c| c.symbol())
             .collect::<String>();
         assert!(!text.contains("native-marker"));
-        assert!(text.contains("o resume this session"));
+        assert!(text.contains("L resume this session"));
     }
 }

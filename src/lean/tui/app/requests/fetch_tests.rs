@@ -295,7 +295,7 @@ fn conversation_picker_and_delete_return_before_daemon_reply_and_keep_new_contex
             .unwrap(),
     );
     assert_eq!(app.picker.as_ref().unwrap().query, "Other");
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     started_rx
         .recv_timeout(std::time::Duration::from_secs(5))

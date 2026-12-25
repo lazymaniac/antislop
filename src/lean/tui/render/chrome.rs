@@ -1,4 +1,5 @@
 //! Shared spacing and flat surfaces from the approved Canvas/Workbench references.
+use super::super::input_owner::Mode;
 use super::super::*;
 use unicode_width::UnicodeWidthStr;
 
@@ -195,7 +196,7 @@ pub(super) fn direction(
     );
     if width >= 24 {
         frame.render_widget(
-            Paragraph::new("ctrl k").style(theme.text()),
+            Paragraph::new("i type").style(theme.text()),
             Rect::new(area.right().saturating_sub(padding + 6), y, 6, 1),
         );
     }
@@ -208,18 +209,37 @@ pub(super) fn keybar(
     keys: &[(&str, KeyCode, KeyModifiers)],
     theme: &Theme,
 ) {
+    let area = super::clear_of_mode_badge(area, frame.area());
     let mut x = area.x;
     for (label, code, modifiers) in keys {
-        let label = theme.chrome(label);
+        let mut label = theme.chrome(label);
+        if x == area.x && label.width() > usize::from(area.width) {
+            label = theme.fit(&label, usize::from(area.width));
+        }
         let width = label.width() as u16;
         if x.saturating_add(width) > area.right() {
             break;
         }
         let hit = Rect::new(x, area.y, width, 1);
         frame.render_widget(Paragraph::new(label).style(theme.dim()), hit);
-        app.chrome_keys.push((hit, *code, *modifiers));
+        let prints = matches!(code, KeyCode::Char(_))
+            && !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if !prints || app.mode() == Mode::Navigation {
+            app.chrome_keys.push((hit, *code, *modifiers));
+        }
         x = x.saturating_add(width + 4);
     }
+}
+
+pub(super) fn notice_row(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) -> Rect {
+    let (area, row) = super::direction::reserve_head_row(area, app.notice.is_some());
+    if let Some(notice) = &app.notice {
+        frame.render_widget(
+            Paragraph::new(theme.chrome(&theme.clean(notice))).style(theme.warning()),
+            row,
+        );
+    }
+    area
 }
 
 /// Keep live and historical plans in the same application shell as Canvas.

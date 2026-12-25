@@ -1,4 +1,5 @@
-use super::super::input_owner::{InputKind, InputOwner};
+use super::super::input_owner::{InputKind, InputOwner, Mode};
+use super::super::keymap;
 use super::super::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -20,144 +21,250 @@ impl App {
             // none of those paths can replace an unsaved draft.
             editor.preserve_on_reply = true;
         }
-        if let Some(result) = self.route_native_or_history(key) {
-            return result;
-        }
-        self.sync_rigor_recommendation();
-        if self.input_owner(InputKind::Key) == InputOwner::Help
-            && let Some(result) = self.route_overlays(key)
-        {
-            return result;
-        }
-        if self.input_owner(InputKind::Key) == InputOwner::Picker {
-            if key.code == KeyCode::F(1) {
-                self.show_help(Help::Picker);
-                return true;
-            }
-            return self.route_screen(key).unwrap_or(true);
-        }
-        if let Some(result) = self.route_selection_and_config(key) {
-            return result;
-        }
-        if let Some(result) = self.route_exit(key) {
-            return result;
-        }
-        if let Some(result) = self.route_overlays(key) {
-            return result;
-        }
-        // The visible interview form owns input before navigation shortcuts and
-        // zoom handling. Its own key handler keeps Ctrl+P/Ctrl+O exceptions.
-        match self.input_owner(InputKind::Key) {
-            InputOwner::Interview => return self.route_interview(key).unwrap_or(true),
-            InputOwner::Decision => return self.route_focused_decision(key),
-            _ => {}
-        }
-        if self.details.as_ref().is_some_and(|details| details.editing) && self.editor.is_none() {
-            return self.route_screen(key).unwrap_or(true);
-        }
-        if key.code == KeyCode::Esc
-            && self
-                .details
-                .as_ref()
-                .is_some_and(|details| details.editing || details.searching)
-        {
-            self.details_key(key);
+        if self.step_agent_key(key) {
             return true;
         }
-        if key.code == KeyCode::Esc && (self.editor.is_some() || self.plan_view.is_some()) {
-            return self.route_screen(key).unwrap_or(true);
+        if self.native_focused() {
+            self.route_native_key(key);
+            return true;
+        }
+        if self.picker.is_none() {
+            self.found = None;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            return false;
+        }
+        self.sync_rigor_recommendation();
+        self.text_selection
+            .invalidate_context(&self.selection_context());
+        let owner = self.input_owner(InputKind::Key);
+        match owner {
+            InputOwner::Confirm => return self.confirm_key(key),
+            InputOwner::Help => return self.help_key(key),
+            InputOwner::Picker => return self.picker_key(key),
+            InputOwner::Config => return self.route_config(key),
+            InputOwner::History => return self.route_history(key),
+            InputOwner::Flow => {
+                self.route_flow_editor(key);
+                return true;
+            }
+            InputOwner::Filters => {
+                self.route_graph_filters(key);
+                return true;
+            }
+            InputOwner::Consent | InputOwner::Recovery => {
+                self.route_unblock(key);
+                return true;
+            }
+            _ => {}
         }
         if matches!(
-            self.input_owner(InputKind::Key),
-            InputOwner::Navigation | InputOwner::Composer
+            owner,
+            InputOwner::Navigation | InputOwner::Composer | InputOwner::Decision
         ) && self.scroll_completion_error(key)
         {
             return true;
         }
-        // The queue head owns the chat keys for as long as it waits, so that it
-        // is asked before the composer and before any navigation shortcut:
-        // every key it leaves to those surfaces keeps its meaning today, and
-        // each key reaches exactly one consumer either way.
-        if let Some(result) = self.route_head_keys(key) {
+        if owner == InputOwner::Composer
+            && let Some(result) = self.route_head_keys(key)
+        {
             return result;
         }
-        if self.navigation.focus == NavigationFocus::Composer
-            && self.editor.is_none()
-            && self.plan_view.is_none()
+        if self.mode() == Mode::Text {
+            return self.route_text(owner, key);
+        }
+        match owner {
+            InputOwner::Interview => return self.route_question_rows(key),
+            InputOwner::Decision => return self.route_focused_decision(key),
+            InputOwner::Plan => return self.route_plan_surface(key),
+            _ => {}
+        }
+        if self.route_surface_key(key) {
+            return true;
+        }
+        if let Some(binding) = keymap::global(key) {
+            return self.run_global(binding.command);
+        }
+        self.route_base_movement(key)
+    }
+
+    fn step_agent_key(&mut self, key: KeyEvent) -> bool {
+        if self.navigation.screen != Screen::Workbench
+            || self.graph_expanded.is_some()
+            || self.native_input_blocked()
+            || key.modifiers != KeyModifiers::SHIFT
+            || !matches!(key.code, KeyCode::Up | KeyCode::Down)
         {
-            if self.details.as_ref().is_some_and(|details| details.editing) {
+            return false;
+        }
+        self.workbench_step_agent(key.code == KeyCode::Down);
+        true
+    }
+
+    fn route_text(&mut self, owner: InputOwner, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.code == KeyCode::Char('y')
+            && !self.selection_blocked()
+        {
+            self.pending_clipboard = self.text_selection.text();
+            return true;
+        }
+        match owner {
+            InputOwner::Editor => self.editor_key(key),
+            InputOwner::Interview => self.route_interview(key),
+            InputOwner::DetailsInput => {
                 self.details_key(key);
-            } else if key.code == KeyCode::Esc {
+            }
+            InputOwner::Composer => return self.route_composer(key),
+            _ => {}
+        }
+        true
+    }
+
+    fn route_composer(&mut self, key: KeyEvent) -> bool {
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => {
                 if self.history_index.is_some() {
                     self.chat_escape();
                 }
-                self.navigation.focus = if self.navigation.screen == Screen::Graph {
-                    NavigationFocus::Graph
-                } else {
-                    NavigationFocus::WorkbenchContent
-                };
-                self.navigation.background_focus = if self.navigation.screen == Screen::Graph {
-                    Focus::Graph
-                } else {
-                    Focus::Chat
-                };
-            } else if key.modifiers.contains(KeyModifiers::CONTROL)
-                && key.code == KeyCode::Char('r')
-            {
-                self.picker = Some(Picker::new(Kind::Recipients));
-            } else if key.modifiers.contains(KeyModifiers::CONTROL)
-                && key.code == KeyCode::Char('m')
-            {
-                self.run_workflow(Command::OpenRigorPicker);
-            } else if key.modifiers.contains(KeyModifiers::CONTROL)
-                && key.code == KeyCode::Char('t')
-            {
+                self.leave_composer();
+            }
+            KeyCode::Char('r') if control => self.picker = Some(Picker::new(Kind::Recipients)),
+            KeyCode::Char('t') if control => {
                 use crate::lean::store::Delivery;
                 self.navigation.session_delivery = match self.navigation.session_delivery {
                     Delivery::Queue => Delivery::Steer,
                     Delivery::Steer => Delivery::Interrupt,
                     Delivery::Interrupt => Delivery::Queue,
                 };
-            } else {
-                return self.chat_key(key);
             }
+            _ => return self.chat_key(key),
+        }
+        true
+    }
+
+    fn route_question_rows(&mut self, key: KeyEvent) -> bool {
+        if let Some(command) = passes_a_prompt(key) {
+            return self.run_global(command);
+        }
+        if keymap::plain_char(key).is_some_and(|ch| !ch.is_ascii_digit()) {
             return true;
         }
-        if self.route_workbench_navigation(key)
-            || self.route_navigation_escape(key)
-            || self.route_frontend_shortcut(key)
+        self.route_interview(key);
+        true
+    }
+
+    fn route_plan_surface(&mut self, key: KeyEvent) -> bool {
+        match keymap::plain_char(key) {
+            Some(':') => self.run_global(Command::Palette),
+            Some('?') => self.run_global(Command::Help),
+            Some('y') => self.run_global(Command::Copy),
+            _ => {
+                self.route_plan_view(key);
+                true
+            }
+        }
+    }
+
+    fn route_history(&mut self, key: KeyEvent) -> bool {
+        match keymap::plain_char(key) {
+            Some(':') => return self.run_global(Command::Palette),
+            Some('?') => return self.run_global(Command::Help),
+            _ => {}
+        }
+        let Some(browser) = self.plan_history.as_mut() else {
+            return true;
+        };
+        if let Some(reason) = browser.idle_reason(key) {
+            self.notice = Some(format!("✗ {reason}"));
+        }
+        let was_loading = browser.loading;
+        if !browser.key(key) {
+            self.plan_history = None;
+        } else if !was_loading && browser.loading {
+            let offset = browser.offset;
+            self.load_plan_history(offset);
+        }
+        true
+    }
+
+    fn route_config(&mut self, key: KeyEvent) -> bool {
+        self.config_key(key);
+        true
+    }
+
+    fn route_surface_key(&mut self, key: KeyEvent) -> bool {
+        if self.route_workbench_navigation(key) || self.route_navigation_escape(key) {
+            return true;
+        }
+        if keymap::plain_char(key) == Some('u')
+            && self.navigation.screen == Screen::Workbench
+            && self.graph_expanded.is_none()
+            && self.details.is_some()
         {
-            return true;
+            return self.details_key(key);
         }
-        if self.editor.is_none()
-            && self.plan_view.is_none()
-            && !self
-                .details
-                .as_ref()
-                .is_some_and(|details| details.editing || details.searching)
-            && self.route_global_shortcut(key)
-        {
-            return true;
+        if self.embedded_diff_graph_active() {
+            if embedded_diff_graph_key(key, self.graph_tab == 3) {
+                return self.graph_key(key);
+            }
+            return self.diff_key(key);
         }
-        if let Some(result) = self.route_screen(key) {
-            return result;
+        if self.diff.is_some() {
+            return self.diff_key(key);
         }
-        self.route_base_layout(key)
+        if self.details.is_some() && self.graph_expanded.is_none() {
+            return self.details_key(key);
+        }
+        self.navigation.background_focus == Focus::Graph && self.graph_key(key)
+    }
+
+    pub(in crate::lean::tui) fn run_global(&mut self, command: Command) -> bool {
+        match command {
+            Command::Palette => self.picker = Some(Picker::new(Kind::Commands)),
+            Command::Help => self.show_help(self.help_here()),
+            Command::Compose => {
+                self.start_composer();
+            }
+            Command::ConversationDetails => {
+                self.navigation.screen = Screen::Workbench;
+                self.navigation.target = WorkbenchTarget::Session;
+                self.navigation.focus = NavigationFocus::WorkbenchContent;
+                self.open_details("conversation".into());
+            }
+            Command::Search => {
+                self.navigation.screen = Screen::Workbench;
+                self.navigation.target = WorkbenchTarget::Session;
+                self.picker = Some(Picker::new(Kind::History));
+            }
+            Command::SearchHere => self.search_here(),
+            Command::Copy => {
+                if !self.selection_blocked() {
+                    self.pending_clipboard = self.text_selection.text();
+                    if self.pending_clipboard.is_none() {
+                        self.notice = Some("✗ nothing is selected to copy".into());
+                    }
+                }
+            }
+            Command::Quit => return self.confirm_quit_if_unsent(),
+            command => self.run_workflow(command),
+        }
+        true
+    }
+
+    fn search_here(&mut self) {
+        if self.diff.is_some() || (self.details.is_some() && self.graph_expanded.is_none()) {
+            self.notice = Some("✗ there is nothing to search on this view".into());
+        } else if self.navigation.background_focus == Focus::Graph {
+            self.picker = Some(Picker::new(Kind::Agents));
+        } else {
+            self.picker = Some(Picker::new(Kind::History));
+        }
     }
 
     fn route_workbench_navigation(&mut self, key: KeyEvent) -> bool {
-        let switching_role =
-            key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('w');
-        if self.navigation.screen != Screen::Workbench
-            || self.graph_expanded.is_some()
-            || self.interview_visible()
-            || self.editor.is_some()
-            || self.plan_view.is_some()
-            || self
-                .details
-                .as_ref()
-                .is_some_and(|details| details.searching || (details.editing && !switching_role))
-        {
+        if self.navigation.screen != Screen::Workbench || self.graph_expanded.is_some() {
             return false;
         }
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -185,16 +292,9 @@ impl App {
                     return self.workbench_select_tab(tab);
                 }
             }
-            match key.code {
-                KeyCode::Char('h') => {
-                    self.run_workflow(Command::Plans);
-                    return true;
-                }
-                KeyCode::Char(' ') => {
-                    self.run_workflow(Command::PauseOrContinue);
-                    return true;
-                }
-                _ => {}
+            if key.code == KeyCode::Char('t') {
+                self.focus_native_terminal();
+                return true;
             }
         }
         if self.navigation.focus == NavigationFocus::WorkbenchList
@@ -250,7 +350,7 @@ impl App {
             }
             return true;
         }
-        if !control && !alt && key.code == KeyCode::Char('p') {
+        if !control && !alt && key.code == KeyCode::Char('P') {
             let current = match &self.navigation.target {
                 WorkbenchTarget::Agent(_) => Some(self.workbench_terminal_owner()),
                 WorkbenchTarget::Session => self
@@ -259,6 +359,16 @@ impl App {
                     .filter(|details| details.key != "conversation")
                     .map(|details| details.composer_recipient(&details.key)),
             };
+            if current.is_none()
+                && !self
+                    .navigation
+                    .presentations
+                    .values()
+                    .any(|presentation| presentation.pinned)
+            {
+                self.notice = Some("✗ there is no terminal owner to pin".into());
+                return true;
+            }
             let mut unpinned = false;
             self.navigation.update_presentation(|presentation| {
                 let pin =
@@ -289,7 +399,7 @@ impl App {
             });
             return true;
         }
-        if control && key.code == KeyCode::Char('b') {
+        if !control && !alt && key.code == KeyCode::Char('b') {
             let compact = self.terminal_area.width < 120;
             self.navigation.update_presentation(|presentation| {
                 if compact {
@@ -315,13 +425,14 @@ impl App {
         {
             return self.workbench_change_tab(if key.code == KeyCode::Right { 1 } else { -1 });
         }
-        if control && key.code == KeyCode::Char('w') {
+        if !control && !alt && key.code == KeyCode::Char('W') {
             let work = crate::lean::tui::work_units::WorkUnits::new(&self.view);
             let Some(details) = self.details.as_ref() else {
                 return false;
             };
             let Some(unit) = work.for_stage(&details.key) else {
-                return false;
+                self.notice = Some("✗ no worker or reviewer to switch between".into());
+                return true;
             };
             let at = unit
                 .stages
@@ -348,6 +459,9 @@ impl App {
                 });
                 self.fetch_task();
                 self.schedule_output_document_fetch();
+                if details_without_rounds(self.details.as_ref()) {
+                    self.notice = Some("✗ there is no other round to show".into());
+                }
                 return true;
             }
         }
@@ -421,6 +535,11 @@ impl App {
         let key = next.map_or(first, |index| &keys[index]);
         if current == Some(key) {
             return;
+        }
+        if self.navigation.focus == NavigationFocus::Composer
+            && self.details.as_ref().is_some_and(|details| details.editing)
+        {
+            self.leave_composer();
         }
         let focus = self.navigation.focus;
         self.navigation
@@ -507,57 +626,17 @@ impl App {
         true
     }
 
-    fn route_native_or_history(&mut self, key: KeyEvent) -> Option<bool> {
-        if self.navigation.screen == Screen::Workbench
-            && self.graph_expanded.is_none()
-            && !self.native_input_blocked()
-            && key.modifiers == KeyModifiers::SHIFT
-            && matches!(key.code, KeyCode::Up | KeyCode::Down)
-        {
-            self.workbench_step_agent(key.code == KeyCode::Down);
-            return Some(true);
+    fn focus_native_terminal(&mut self) {
+        self.workbench_select_tab(WorkbenchTab::Pty);
+        self.navigation.focus = NavigationFocus::WorkbenchTerminal;
+        self.navigation.update_presentation(|presentation| {
+            presentation.focus = NavigationFocus::WorkbenchTerminal;
+            presentation.native_input = true;
+        });
+        self.fetch_workbench_sessions();
+        if let Some(details) = &mut self.details {
+            details.native_focus = true;
         }
-        if self.native_focused() {
-            self.route_native_key(key);
-            return Some(true);
-        }
-        if self.navigation.screen == Screen::Workbench
-            && self.graph_expanded.is_none()
-            && !self.native_input_blocked()
-            && self.navigation.focus != NavigationFocus::Composer
-            && !self
-                .details
-                .as_ref()
-                .is_some_and(|details| details.editing || details.searching)
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            && key.code == KeyCode::Char('t')
-        {
-            self.workbench_select_tab(WorkbenchTab::Pty);
-            self.navigation.focus = NavigationFocus::WorkbenchTerminal;
-            self.navigation.update_presentation(|presentation| {
-                presentation.focus = NavigationFocus::WorkbenchTerminal;
-                presentation.native_input = true;
-            });
-            self.fetch_workbench_sessions();
-            if let Some(details) = &mut self.details {
-                details.native_focus = true;
-            }
-            return Some(true);
-        }
-        if self.input_owner(InputKind::Key) != InputOwner::History {
-            return None;
-        }
-        let browser = self.plan_history.as_mut()?;
-        let was_loading = browser.loading;
-        if !browser.key(key) {
-            self.plan_history = None;
-        } else if !was_loading && browser.loading {
-            let offset = browser.offset;
-            self.load_plan_history(offset);
-        }
-        Some(true)
     }
 
     fn route_native_key(&mut self, key: KeyEvent) {
@@ -577,73 +656,10 @@ impl App {
         }
     }
 
-    fn route_selection_and_config(&mut self, key: KeyEvent) -> Option<bool> {
-        self.text_selection
-            .invalidate_context(&self.selection_context());
-        if key.code == KeyCode::Char('y')
-            && key.modifiers.contains(KeyModifiers::CONTROL)
-            && !self.selection_blocked()
-        {
-            self.pending_clipboard = self.text_selection.text();
-            return Some(true);
-        }
-        self.config_key(key).then_some(true)
-    }
-
-    fn route_exit(&mut self, key: KeyEvent) -> Option<bool> {
-        let control = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
-        if self.picker.is_none() {
-            self.found = None;
-        }
-        if key.code == KeyCode::Char('c') && control {
-            return Some(false);
-        }
-        let editing = self.is_editing();
-        (key.code == KeyCode::Char('q') && !control && !alt && !editing && self.plan_view.is_none())
-            .then_some(false)
-    }
-
-    fn is_editing(&self) -> bool {
-        self.interview_visible()
-            || self.input_owner(InputKind::Key) == InputOwner::Decision
-            || self.unblock.is_some()
-            || self.recovery_consent.is_some()
-            || self.graph_filters.is_some()
-            || self.editor.is_some()
-            || self.flow_editor.is_some()
-            || self.graph_link_source.is_some()
-            || self.picker.is_some()
-            || self
-                .details
-                .as_ref()
-                .is_some_and(|details| details.searching)
-            || (self.navigation.background_focus == Focus::Chat
-                && self.help.is_none()
-                && self.plan_view.is_none()
-                && (self.details.is_none() || self.graph_expanded.is_some())
-                && self.diff.is_none()
-                && !self.input.is_empty())
-    }
-
-    fn route_overlays(&mut self, key: KeyEvent) -> Option<bool> {
-        if self.input_owner(InputKind::Key) == InputOwner::Help && self.help_key(key) {
-            return Some(true);
-        }
-        if key.code == KeyCode::F(1) {
-            self.show_help(self.help_here());
-            return Some(true);
-        }
-        match self.input_owner(InputKind::Key) {
-            InputOwner::Flow => self.route_flow_editor(key),
-            InputOwner::Filters => self.route_graph_filters(key),
-            InputOwner::Consent | InputOwner::Recovery => self.route_unblock(key),
-            _ => None,
-        }
-    }
-
-    fn route_flow_editor(&mut self, key: KeyEvent) -> Option<bool> {
-        let editor = self.flow_editor.as_mut()?;
+    fn route_flow_editor(&mut self, key: KeyEvent) {
+        let Some(editor) = self.flow_editor.as_mut() else {
+            return;
+        };
         let task_id = editor.id_input.text.clone();
         let task_title = editor.title_input.text.clone();
         match editor.key(key, &self.view) {
@@ -656,11 +672,12 @@ impl App {
                 self.send_flow_revision(*revision, request_ai_review, task_id, task_title);
             }
         }
-        Some(true)
     }
 
-    fn route_graph_filters(&mut self, key: KeyEvent) -> Option<bool> {
-        let menu = self.graph_filters.as_mut()?;
+    fn route_graph_filters(&mut self, key: KeyEvent) {
+        let Some(menu) = self.graph_filters.as_mut() else {
+            return;
+        };
         let providers = graph::providers(&self.view);
         let previous_scope = self.graph_scope.clone();
         let outcome = menu.key(key, &providers, &mut self.relations, &mut self.graph_scope);
@@ -670,10 +687,9 @@ impl App {
         if outcome == graph_filters::Outcome::Close {
             self.graph_filters = None;
         }
-        Some(true)
     }
 
-    fn route_unblock(&mut self, key: KeyEvent) -> Option<bool> {
+    fn route_unblock(&mut self, key: KeyEvent) {
         if let Some(modal) = self.recovery_consent.as_mut() {
             match modal.key(key) {
                 consent::Outcome::None => {}
@@ -683,9 +699,11 @@ impl App {
                     self.submit_recovery_consent(consent);
                 }
             }
-            return Some(true);
+            return;
         }
-        let modal = self.unblock.as_mut()?;
+        let Some(modal) = self.unblock.as_mut() else {
+            return;
+        };
         match modal.key(key) {
             unblock::Outcome::None => {}
             unblock::Outcome::Close => self.unblock = None,
@@ -695,7 +713,6 @@ impl App {
                 }
             }
         }
-        Some(true)
     }
 
     fn submit_recovery_consent(&self, consent: consent::RecoveryConsent) {
@@ -729,35 +746,6 @@ impl App {
         });
     }
 
-    fn route_screen(&mut self, key: KeyEvent) -> Option<bool> {
-        match self.input_owner(InputKind::Key) {
-            InputOwner::Picker => return Some(self.picker_key(key)),
-            InputOwner::Editor => {
-                self.editor_key(key);
-                return Some(true);
-            }
-            InputOwner::Interview => return self.route_interview(key),
-            InputOwner::Plan => return self.route_plan_view(key),
-            _ => {}
-        }
-        if self.embedded_diff_graph_active() {
-            if embedded_diff_graph_key(key, self.graph_tab == 3) {
-                return Some(self.graph_key(key));
-            }
-            self.diff_key(key);
-            return Some(true);
-        }
-        if self.diff.is_some() {
-            self.diff_key(key);
-            return Some(true);
-        }
-        if self.details.is_some() && self.graph_expanded.is_none() {
-            self.details_key(key);
-            return Some(true);
-        }
-        None
-    }
-
     fn embedded_diff_graph_active(&self) -> bool {
         self.diff.is_some() && self.graph_expanded.is_some()
     }
@@ -771,33 +759,25 @@ impl App {
     }
 
     fn route_focused_decision(&mut self, key: KeyEvent) -> bool {
-        if self.scroll_completion_error(key) {
-            return true;
+        if let Some(command) = passes_a_prompt(key) {
+            return self.run_global(command);
         }
         if key.code == KeyCode::Esc {
             self.prompt_focus = decision_queue::PromptFocus::Dismissed;
-        } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('o') {
-            self.open_conversation_picker();
-        } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
-            self.picker = Some(Picker::new(Kind::Commands));
         } else {
             self.route_head_keys(key);
         }
         true
     }
 
-    fn route_interview(&mut self, key: KeyEvent) -> Option<bool> {
+    fn route_interview(&mut self, key: KeyEvent) {
         if !self.interview_visible() {
-            return None;
+            return;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('o') {
-            self.open_conversation_picker();
-        } else if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
-            self.picker = Some(Picker::new(Kind::Commands));
-        } else if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+        if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
             let event = form.event;
             if key.code == KeyCode::Enter && key.kind != event::KeyEventKind::Press {
-                return Some(true);
+                return;
             }
             let answer = form.key(key);
             if key.code == KeyCode::Esc && self.prompt_focus == decision_queue::PromptFocus::Focused
@@ -816,17 +796,17 @@ impl App {
                 self.send_interview_answer(answer);
             }
         }
-        Some(true)
     }
 
-    fn route_plan_view(&mut self, key: KeyEvent) -> Option<bool> {
-        let plan = self.plan_view.as_mut()?;
+    fn route_plan_view(&mut self, key: KeyEvent) {
+        let Some(plan) = self.plan_view.as_mut() else {
+            return;
+        };
         let action = plan.key(key, &self.view);
         self.handle_plan_action(action);
-        Some(true)
     }
 
-    fn route_base_layout(&mut self, key: KeyEvent) -> bool {
+    fn route_base_movement(&mut self, key: KeyEvent) -> bool {
         if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
             if self.navigation.background_focus == Focus::Graph {
                 self.cycle_work_stage(key.code == KeyCode::BackTab);
@@ -835,10 +815,17 @@ impl App {
             }
             return true;
         }
-        if self.navigation.background_focus == Focus::Graph {
-            return self.route_graph(key);
+        if self.navigation.background_focus == Focus::Chat {
+            match key.code {
+                KeyCode::Up => self.scroll += 1,
+                KeyCode::Down => self.scroll = self.scroll.saturating_sub(1),
+                KeyCode::PageUp => self.scroll += 10,
+                KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
+                KeyCode::End => self.scroll = 0,
+                _ => {}
+            }
         }
-        self.chat_key(key)
+        true
     }
 
     fn route_navigation_escape(&mut self, key: KeyEvent) -> bool {
@@ -872,102 +859,21 @@ impl App {
         }
         false
     }
+}
 
-    fn route_frontend_shortcut(&mut self, key: KeyEvent) -> bool {
-        let control = key.modifiers.contains(KeyModifiers::CONTROL);
-        if control && key.code == KeyCode::Char('k') {
-            if self.plan_view.is_some()
-                || self.editor.is_some()
-                || self.flow_editor.is_some()
-                || self.graph_filters.is_some()
-                || self.interview_visible()
-                || self.details.as_ref().is_some_and(|details| details.editing)
-                || self
-                    .details
-                    .as_ref()
-                    .is_some_and(|details| details.searching)
-            {
-                return false;
-            }
-            if matches!(self.navigation.target, WorkbenchTarget::Agent(_))
-                && self.navigation.screen == Screen::Workbench
-                && let Some(details) = &mut self.details
-            {
-                if details.selected_round.is_some() {
-                    self.notice = Some("Select the live round to send a message.".into());
-                    return true;
-                }
-                details.editing = true;
-            }
-            self.navigation.focus = NavigationFocus::Composer;
-            self.navigation.background_focus = Focus::Chat;
-            if self.prompt_focus == decision_queue::PromptFocus::Dismissed {
-                self.prompt_focus = decision_queue::PromptFocus::Idle;
-            }
-            return true;
-        }
-        if control {
-            match key.code {
-                KeyCode::Char('p') => {
-                    self.picker = Some(Picker::new(Kind::Commands));
-                    return true;
-                }
-                KeyCode::Char('t') => {
-                    self.navigation.screen = Screen::Workbench;
-                    self.navigation.target = WorkbenchTarget::Session;
-                    self.navigation.focus = NavigationFocus::WorkbenchContent;
-                    self.open_details("conversation".into());
-                    return true;
-                }
-                KeyCode::Char('f') => {
-                    self.navigation.screen = Screen::Workbench;
-                    self.navigation.target = WorkbenchTarget::Session;
-                    self.picker = Some(Picker::new(Kind::History));
-                    return true;
-                }
-                _ => {}
-            }
-        }
-        false
-    }
+fn passes_a_prompt(key: KeyEvent) -> Option<Command> {
+    keymap::global(key)
+        .map(|binding| binding.command)
+        .filter(|command| {
+            matches!(
+                command,
+                Command::Palette | Command::Help | Command::SwitchConversation | Command::Compose
+            )
+        })
+}
 
-    fn route_global_shortcut(&mut self, key: KeyEvent) -> bool {
-        let control = key.modifiers.contains(KeyModifiers::CONTROL);
-        // Ctrl+M is the only route to the rigor picker. Ctrl+Enter belongs to
-        // chat: the queue head takes it when a decision waits, and a terminal
-        // that encodes Ctrl+Enter as Ctrl+M keeps that chord for the picker.
-        if control && key.code == KeyCode::Char('m') {
-            self.run_workflow(Command::OpenRigorPicker);
-            return true;
-        }
-        match key.code {
-            KeyCode::Char('p') if control => self.picker = Some(Picker::new(Kind::Commands)),
-            KeyCode::Char('f') if control => self.picker = Some(Picker::new(Kind::History)),
-            KeyCode::Char('n') if control => self.new_conversation(),
-            KeyCode::Char('o') if control => self.open_conversation_picker(),
-            // Ctrl+I reaches here only where the terminal tells it from Tab.
-            KeyCode::Char('t' | 'i') if control => self.open_details("conversation".into()),
-            KeyCode::Char('l') if control => self.run_workflow(Command::Plan),
-            KeyCode::F(3) => self.run_workflow(Command::InterviewQuestion),
-            KeyCode::F(4) => self.run_workflow(Command::Plans),
-            KeyCode::F(5)
-                if self.navigation.screen == Screen::Workbench
-                    && self.graph_expanded.is_none()
-                    && self.details.is_some() =>
-            {
-                self.details_key(key);
-            }
-            KeyCode::F(5) => self.run_workflow(Command::TaskActions),
-            KeyCode::F(6) => self.run_workflow(Command::PauseOrContinue),
-            KeyCode::F(7) => self.run_workflow(Command::Reject),
-            KeyCode::F(8) => self.run_workflow(Command::Config),
-            KeyCode::Char('g') if control => self.open_projects_picker(),
-            KeyCode::Char('x') if control => self.run_workflow(Command::Cancel),
-            KeyCode::Char('r') if control => self.run_workflow(Command::Resume),
-            _ => return false,
-        }
-        true
-    }
+fn details_without_rounds(details: Option<&Details>) -> bool {
+    details.is_some_and(|details| details.available_rounds.len() < 2)
 }
 
 fn embedded_diff_graph_key(key: KeyEvent, allow_selection: bool) -> bool {

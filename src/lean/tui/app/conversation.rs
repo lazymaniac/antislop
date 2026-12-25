@@ -67,10 +67,12 @@ impl App {
         self.stop_poller.store(true, Ordering::SeqCst);
         self.generation += 1;
         self.conversation = conversation;
+        self.confirm = None;
         self.workbench_sessions.clear();
         self.view = View::default();
         self.prompt_focus = decision_queue::PromptFocus::Idle;
         self.plan_history = None;
+        self.composer_autofocus_opened_at = None;
     }
 
     fn restore_conversation(&mut self, conversation: &str) {
@@ -99,6 +101,7 @@ impl App {
         self.reset_conversation_navigation();
         self.reset_conversation_requests();
         self.reset_conversation_delivery();
+        self.composer_autofocus_opened_at = Some((self.generation, self.navigation_revision));
     }
 
     fn clear_conversation_overlays(&mut self) {
@@ -108,6 +111,7 @@ impl App {
         self.editor = None;
         self.flow_editor = None;
         self.graph_link_source = None;
+        self.confirm = None;
     }
 
     fn reset_conversation_navigation(&mut self) {

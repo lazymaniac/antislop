@@ -7,7 +7,7 @@ use antislop::lean::{
     tui::{
         App, CardProps, Command, Details, DiffView, Editor, Focus, Help, InputBuffer, Kind,
         NavigationFocus, Picker, Relations, Scope, Screen, Theme, TranscriptCard, Update,
-        UpdateReceiver, WorkbenchTarget, card,
+        UpdateReceiver, WorkbenchTab, WorkbenchTarget, card,
         diffview::diff_header_with_reviewer,
         draw_rows,
         editor::{
@@ -16,7 +16,7 @@ use antislop::lean::{
         in_ascii, sanitize,
         view::{
             MIN_TERM_HEIGHT, MIN_TERM_WIDTH, PanelFocus, draw_min_term_guard, main_footer_hint,
-            target_name, transcript_empty_state,
+            target_name,
         },
         without_color,
     },
@@ -128,15 +128,15 @@ fn plan_comments_show_queue_current_id_and_raw_failure_inside_the_plan() {
         .collect();
     assert!(text.contains("#1 [failed]"));
     assert!(text.contains("already has an active writer"));
-    assert!(text.contains("o retry/reopen"));
+    assert!(text.contains("r resolve/reopen"));
     assert_eq!(
         app.plan_view.as_mut().unwrap().key(
-            KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
             &app.view
         ),
         antislop::lean::tui::PlanAction::ToggleResolveComment {
             id: 1,
-            next_status: "open".into()
+            next_status: "resolved".into()
         }
     );
     app.view.apply(&event(
@@ -328,7 +328,7 @@ fn escape_never_quits_and_q_quits_views_while_editors_keep_text() {
 #[test]
 fn large_multiline_paste_keeps_the_cursor_and_last_line_visible() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.paste(&"\n".repeat(LARGE_PASTE_BYTES));
     app.paste("finish");
     let (col, row) = app.input.visual_cursor(58);
@@ -367,7 +367,7 @@ fn full_width_drafts_show_the_cursor_after_the_last_character() {
     let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
     for text in ["a".repeat(58), "漢".repeat(29)] {
         let mut app = App::test_app();
-        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         app.input = InputBuffer::with_text(&text);
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let cursor = terminal.get_cursor_position().unwrap();
@@ -573,26 +573,38 @@ fn tui_terminal_guard_and_footer_hints() {
     assert!(!triggered_ok);
 
     // Empty state
-    let empty_lines = transcript_empty_state(80);
-    assert_eq!(
-        empty_lines[0].spans[0].content.as_ref(),
-        "No messages in this conversation."
+    let mut term_empty = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut empty = App::test_app();
+    empty.open_details("conversation".into());
+    empty.navigation.update_presentation(|presentation| {
+        presentation.tab = WorkbenchTab::Conversation;
+    });
+    term_empty.draw(|frame| empty.draw(frame)).unwrap();
+    let drawn: String = term_empty
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        drawn.contains("No messages in this conversation."),
+        "{drawn}"
     );
 
     // Prioritized footer hints
     let hint_120 = main_footer_hint(PanelFocus::Chat, false, false, None, 120);
-    assert!(hint_120.contains("Alt+Enter newline"));
+    assert!(hint_120.contains("i type") && hint_120.contains("? help"));
     let hint_75 = main_footer_hint(PanelFocus::Chat, false, false, None, 75);
-    assert!(hint_75.contains("Ctrl+P"));
+    assert!(hint_75.contains(": actions"));
     let hint_50 = main_footer_hint(PanelFocus::Chat, false, false, None, 50);
-    assert!(!hint_50.contains("Ctrl+P"));
-    assert!(hint_50.contains("Tab team"));
+    assert!(hint_50.contains("i type") && !hint_50.contains("? help"));
 }
 
 #[test]
 fn app_interaction_sequences_editing_and_paste() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     let backend = TestBackend::new(80, 24);
     let mut terminal = Terminal::new(backend).unwrap();
 
@@ -669,14 +681,13 @@ fn app_interaction_sequences_editing_and_paste() {
 }
 
 #[test]
-fn f1_help_follows_the_active_view_and_preserves_navigation() {
+fn help_key_follows_the_active_view_and_preserves_navigation() {
     for help in [
         Help::Graph,
         Help::Graph,
         Help::Details,
         Help::Diff,
         Help::Comment,
-        Help::Picker,
     ] {
         let mut app = App::test_app();
         app.input = InputBuffer::with_text("chat draft?");
@@ -684,37 +695,33 @@ fn f1_help_follows_the_active_view_and_preserves_navigation() {
             app.set_focus(Focus::Graph);
             app.selected = "worker:t1".into();
         }
-        if matches!(
-            help,
-            Help::Details | Help::Diff | Help::Comment | Help::Picker
-        ) {
+        if matches!(help, Help::Details | Help::Diff | Help::Comment) {
             let mut details = Details::new("worker:t1".into());
             details.tab = antislop::lean::tui::details::CONVERSATION;
             details.scroll = 3;
             app.details = Some(details);
         }
-        if matches!(help, Help::Diff | Help::Comment | Help::Picker) {
+        if matches!(help, Help::Diff | Help::Comment) {
             app.diff = Some(DiffView::new("t1".into()));
         }
-        if matches!(help, Help::Comment | Help::Picker) {
+        if help == Help::Comment {
             app.editor = Some(Editor {
                 diff_anchor: None,
                 target: "diff:t1:src/main.rs:3".into(),
                 input: InputBuffer::with_text("comment draft?"),
             });
         }
-        if help == Help::Picker {
-            let mut picker = Picker::new(Kind::Commands);
-            picker.query = "approvals".into();
-            picker.selected = 1;
-            app.picker = Some(picker);
-        }
 
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let details_scroll = app.details.as_ref().map(|details| details.scroll);
         let diff_target = app.diff.as_ref().and_then(DiffView::target);
-        assert!(app.key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE)));
+        let owner_types_question_mark = help == Help::Comment;
+        if owner_types_question_mark {
+            app.help = Some(help);
+        } else {
+            assert!(app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE)));
+        }
         assert_eq!(app.help, Some(help));
         terminal.draw(|frame| app.draw(frame)).unwrap();
         assert!(!terminal.backend().cursor_visible());
@@ -723,7 +730,7 @@ fn f1_help_follows_the_active_view_and_preserves_navigation() {
         assert_eq!(app.input.text, "chat draft?");
         assert_eq!(
             app.diff.is_some(),
-            matches!(help, Help::Diff | Help::Comment | Help::Picker)
+            matches!(help, Help::Diff | Help::Comment)
         );
         if let Some(details) = &app.details {
             assert_eq!(details.tab, antislop::lean::tui::details::CONVERSATION);
@@ -745,8 +752,8 @@ fn f1_help_follows_the_active_view_and_preserves_navigation() {
 fn help_blocks_typing_and_action_shortcuts_until_explicitly_dismissed() {
     let mut app = App::test_app();
     app.input = InputBuffer::with_text("draft");
-    for dismiss in [KeyCode::Esc, KeyCode::F(1), KeyCode::Char('?')] {
-        app.key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE));
+    for dismiss in [KeyCode::Esc, KeyCode::Char('?'), KeyCode::Char('?')] {
+        app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
         for ch in "accidentally typed text".chars() {
             app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }
@@ -765,7 +772,7 @@ fn help_blocks_typing_and_action_shortcuts_until_explicitly_dismissed() {
         app.key(KeyEvent::new(dismiss, KeyModifiers::NONE));
         assert!(app.help.is_none());
         assert_eq!(app.help_scroll, 0);
-        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         app.key(KeyEvent::new(KeyCode::Char('!'), KeyModifiers::NONE));
         assert_eq!(app.input.text, "draft!");
         app.input.backspace();
@@ -776,7 +783,7 @@ fn help_blocks_typing_and_action_shortcuts_until_explicitly_dismissed() {
 #[test]
 fn question_marks_remain_text_in_chat_comments_and_search() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     let question_mark = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE);
     app.key(question_mark);
     assert_eq!(app.input.text, "?");
@@ -794,6 +801,26 @@ fn question_marks_remain_text_in_chat_comments_and_search() {
     app.key(question_mark);
     assert_eq!(app.picker.as_ref().unwrap().query, "?");
     assert!(app.help.is_none());
+
+    let printable = "q7:/@ 👩\u{200d}💻";
+    let type_all = |app: &mut App| {
+        for ch in printable.chars() {
+            assert!(app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)));
+        }
+    };
+    type_all(&mut app);
+    assert_eq!(app.picker.as_ref().unwrap().query, format!("?{printable}"));
+    app.picker = None;
+    type_all(&mut app);
+    assert_eq!(
+        app.editor.as_ref().unwrap().input.text,
+        format!("?{printable}")
+    );
+    app.editor = None;
+    type_all(&mut app);
+    assert_eq!(app.input.text, format!("?{printable}"));
+    assert!(app.help.is_none());
+    assert!(app.picker.is_none());
 }
 
 #[test]
@@ -806,8 +833,12 @@ fn help_hides_the_picker_cursor_until_dismissed() {
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(terminal.backend().cursor_visible());
 
-    app.key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE));
-    assert_eq!(app.help, Some(Help::Picker));
+    app.help = Some(Help::Chat);
+    assert_eq!(
+        app.help,
+        Some(Help::Chat),
+        "the picker types `?`, so help is opened over it directly"
+    );
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(!terminal.backend().cursor_visible());
     assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
@@ -862,7 +893,7 @@ fn app_modal_ownership_and_isolation() {
     assert_eq!(app.input.text, "draft to preserve");
 
     // 2. Command picker modal ownership
-    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
     assert!(app.picker.is_some());
 
     // Typing routes to picker query, draft untouched
@@ -902,7 +933,7 @@ fn app_modal_ownership_and_isolation() {
 #[test]
 fn modal_round_trip_preserves_unicode_draft_and_grapheme_editing() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     let draft = "draft 👩‍💻e\u{0301}";
     app.input = InputBuffer::with_text(draft);
     let cursor = app.input.cursor;
@@ -943,7 +974,7 @@ fn app_fake_request_capture_through_app() {
 
     let client = Client::at(dir.path());
     let (mut app, rx_updates) = App::test_app_with_client(client);
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     let pump_until = |app: &mut App, predicate: fn(&antislop::lean::tui::Update) -> bool| {
         let start = std::time::Instant::now();
         while start.elapsed() < Duration::from_secs(5) {
@@ -970,6 +1001,7 @@ fn app_fake_request_capture_through_app() {
         matches!(u, antislop::lean::tui::Update::SendResult { .. })
     });
 
+    app.view.plan = Some("p1".into());
     // 3. Pause and continue
     app.run_workflow(Command::Pause);
     let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -983,6 +1015,7 @@ fn app_fake_request_capture_through_app() {
 
     // 4. Cancel
     app.run_workflow(Command::Cancel);
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(req["op"], "cancel");
     assert_eq!(req["conversation"], "test-conv");
@@ -1096,7 +1129,7 @@ fn chat_composer_sends_attached_images_with_text_and_confirms_success() {
     });
 
     let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.input = InputBuffer::with_text("review this image");
     app.paste(&image.to_string_lossy());
     app.submit();
@@ -1303,7 +1336,7 @@ fn app_graph_details_diff_navigation_and_search() {
             "text": "Wykryto problem ze schematem"
         }
     }));
-    app.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::NONE));
     assert!(app.picker.is_some());
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::History);
 
@@ -1933,7 +1966,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
         return;
     }
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
 
     // 1. Resizing across breakpoints
     // 120x30 (wide side-by-side)
@@ -1950,7 +1983,7 @@ fn app_resizing_cursor_bounds_picker_overlay_ascii_no_color() {
         .iter()
         .map(|c| c.symbol())
         .collect();
-    assert!(text_wide.contains("F1 help"));
+    assert!(text_wide.contains("esc back"));
 
     // 80x24 (compact stacked)
     let mut term_compact = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -2278,7 +2311,7 @@ fn tui_grapheme_cluster_editing_and_wrapping_parity() {
 #[test]
 fn tui_sent_message_history_ring_and_draft_stashing() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     assert!(app.history.is_empty());
 
     // Record 3 distinct messages into history
@@ -2346,7 +2379,7 @@ fn tui_sent_message_history_ring_and_draft_stashing() {
 #[test]
 fn test_esc_behavior_and_cleared_draft_counterexample() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.history = vec!["previous message".into()];
 
     // 1. Esc during history recall cancels history and restores draft
@@ -2361,7 +2394,7 @@ fn test_esc_behavior_and_cleared_draft_counterexample() {
     // Esc dismisses the composer without discarding the draft.
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert_eq!(app.input.text, "draft in progress");
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
     assert_eq!(app.history_index, Some(0));
     app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
@@ -2369,7 +2402,8 @@ fn test_esc_behavior_and_cleared_draft_counterexample() {
     assert_eq!(app.input.text, "draft in progress");
     // Esc on an empty draft stays in the app. Explicit quit keys detach.
     assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(!app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+    assert!(app.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+    assert!(!app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)));
     assert!(!app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
 }
 
@@ -2603,12 +2637,25 @@ fn tui_conversation_switching_preserves_isolated_drafts() {
         app.input.text, "draft in conversation 2",
         "Draft in conv-2 was restored!"
     );
+
+    app.input.cursor = 5;
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.open("conv-1".into());
+    app.open("conv-2".into());
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert_eq!(
+        app.navigation.focus,
+        NavigationFocus::Graph,
+        "Esc must leave the composer for where it was opened, also across a switch"
+    );
+    assert_eq!(app.input.text, "draft in conversation 2");
+    assert_eq!(app.input.cursor, 5);
 }
 
 #[test]
 fn tui_established_keymap_ctrl_s_and_newlines() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
 
     // 1. Chat: Alt+Enter and Ctrl+J insert newlines
     app.input = InputBuffer::with_text("line1");
@@ -2617,6 +2664,16 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
     app.input.insert_str("line3");
     assert_eq!(app.input.text, "line1\nline2\nline3");
+
+    for ch in ['m', 'x', 'p', 'o', 'f', 'n'] {
+        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
+    }
+    assert_eq!(app.input.text, "line1\nline2\nline3");
+    assert!(
+        app.picker.is_none() && app.help.is_none() && app.notice.is_none(),
+        "a replaced command chord reached an overlay from the composer"
+    );
+    assert_eq!(app.navigation.focus, NavigationFocus::Composer);
 
     // 2. Chat: Ctrl+S triggers submit
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
@@ -2656,9 +2713,9 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
         "comment line1\ncomment line2\ncomment line3"
     );
 
-    // 5. The chat rule a waiting decision adds: it holds Enter, so the draft
-    // goes out on Ctrl+Enter, Alt+Enter keeps its newline, and the dock's own
-    // hint says so rather than promising a send the decision has taken.
+    // 5. The chat rule beside a waiting decision: a written draft keeps Enter
+    // and Ctrl+Enter as sends, and the hint names the send. The decision takes
+    // Enter only from an empty composer, where the hint says so.
     let mut queued = App::test_app();
     queued.enhanced_keyboard = true;
     queued.view.apply(&json!({
@@ -2678,19 +2735,27 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     }));
     queued.set_focus(Focus::Chat);
     queued.navigation.focus = NavigationFocus::Composer;
-    queued.input = InputBuffer::with_text("ctrl enter sends");
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-    terminal.draw(|frame| queued.draw(frame)).unwrap();
-    let hint: String = terminal
-        .backend()
-        .buffer()
-        .content()
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let hint = |queued: &mut App| -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| queued.draw(frame)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    };
+    let empty = hint(&mut queued);
     assert!(
-        hint.contains("enter confirm") && hint.contains("ctrl enter send"),
-        "the dock did not name the keys a waiting decision leaves to chat: {hint:?}"
+        empty.contains("enter confirm") && empty.contains("ctrl enter send"),
+        "the dock did not name the keys a waiting decision leaves to chat: {empty:?}"
+    );
+    queued.input = InputBuffer::with_text("ctrl enter sends");
+    let drafted = hint(&mut queued);
+    assert!(
+        drafted.contains("enter send") && !drafted.contains("enter confirm"),
+        "the hint did not give Enter back to a written draft: {drafted:?}"
     );
     assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
     assert_eq!(
@@ -2703,18 +2768,26 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
         "Ctrl+Enter opened a picker instead of sending the draft"
     );
 
-    // Enter itself is the decision's, so the draft stays exactly where it was.
+    // Plain Enter sends a written draft too, and answers nothing.
     queued.pending_send = None;
     queued.sending = false;
-    queued.input = InputBuffer::with_text("enter belongs to the decision");
+    queued.input = InputBuffer::with_text("enter sends the draft");
     assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
-    assert!(
-        queued.pending_send.is_none() && !queued.sending,
-        "Enter sent the draft a waiting decision was holding"
+    assert_eq!(
+        queued.pending_send.as_deref(),
+        Some("enter sends the draft"),
+        "Enter did not send the draft while a decision waited"
     );
-    assert_eq!(queued.input.text, "enter belongs to the decision");
+    assert!(queued.input.is_empty());
+    assert!(
+        hint(&mut queued).contains("enter confirm"),
+        "the decision did not stay open after the draft was sent"
+    );
 
     // Alt+Enter is never a confirm, on either surface.
+    queued.input = InputBuffer::with_text("enter belongs to the decision");
+    queued.pending_send = None;
+    queued.sending = false;
     assert!(queued.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)));
     assert_eq!(
         queued.input.text, "enter belongs to the decision\n",
@@ -2726,6 +2799,7 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     // keys come back to the hint.
     let mut quiet = App::test_app();
     quiet.set_focus(Focus::Chat);
+    quiet.navigation.focus = NavigationFocus::Composer;
     quiet.input = InputBuffer::with_text("enter sends here");
     assert!(quiet.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
     assert_eq!(quiet.pending_send.as_deref(), Some("enter sends here"));
@@ -3300,7 +3374,7 @@ fn tui_comments_with_same_target_in_different_conversations_and_plans() {
 #[test]
 fn tui_history_recall_with_cursor_restoration() {
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
 
     app.record_history("first command");
     app.record_history("second command");
@@ -3505,6 +3579,13 @@ fn tui_cards_structural_entries_and_actual_delivery_states() {
     assert!(text.contains("First user request"));
 }
 
+fn mode_badge(buffer: &Buffer) -> String {
+    let area = buffer.area;
+    (area.right() - 3..area.right())
+        .map(|x| buffer[(x, area.bottom() - 1)].symbol())
+        .collect()
+}
+
 #[test]
 fn tui_compact_minimal_terminals_from_12x5_to_84_and_split_at_85() {
     let mut app = App::test_app();
@@ -3525,8 +3606,10 @@ fn tui_compact_minimal_terminals_from_12x5_to_84_and_split_at_85() {
             continue;
         }
         assert!(app.graph_area.is_some());
-        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        assert_eq!(mode_badge(terminal.backend().buffer()), "NAV");
+        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         terminal.draw(|frame| app.draw(frame)).unwrap();
+        assert_eq!(mode_badge(terminal.backend().buffer()), "TXT");
         let cursor = terminal.get_cursor_position().unwrap();
         assert!(cursor.x < width && cursor.y < height);
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -4009,8 +4092,8 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
     app.input.insert_str("Draft in c-initial");
     app.input.cursor = 5;
 
-    // 2. Open switcher via Ctrl+O
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    // 2. Open switcher via `o`
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
     let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(req["op"], "conversations");
     load_list(&mut app);
@@ -4047,7 +4130,7 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
     app.input.cursor = 10;
 
     // 5. Open switcher again and switch back to c-initial
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
     let _ = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     load_list(&mut app);
 
@@ -4342,9 +4425,11 @@ fn test_recipient_selection_and_broadcast() {
     let _ = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(app.input.text, "@all ");
 
-    // Typing @ on empty draft opens recipient picker
     app.input.clear();
     app.key(KeyEvent::new(KeyCode::Char('@'), KeyModifiers::NONE));
+    assert!(app.picker.is_none());
+    assert_eq!(app.input.text, "@");
+    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
     assert!(app.picker.is_some());
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Recipients);
 }
@@ -5936,7 +6021,7 @@ fn sent_history_survives_restart_and_recall_restores_the_draft() {
     let last = "abąćęł 👩‍💻\ne\u{301} second line";
     {
         let mut app = App::test_app();
-        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         app.load_history(state.path());
         app.record_history(first);
         app.input = InputBuffer::with_text(last);
@@ -5944,7 +6029,7 @@ fn sent_history_survives_restart_and_recall_restores_the_draft() {
         assert!(app.input.text.is_empty());
     }
     let mut app = App::test_app();
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.load_history(state.path());
     assert_eq!(app.history, [first, last]);
     app.record_history(last); // Consecutive duplicates stay suppressed after restart.
@@ -6095,7 +6180,7 @@ fn configuration_shortcut_is_removed_from_palette_and_profile_actions_work() {
         picker
             .items(&Default::default())
             .iter()
-            .all(|(label, _)| !label.contains("configuration live · F8"))
+            .all(|(label, _)| !label.contains("configuration live"))
     );
     let mut editor = ConfigEditor::new(
         include_str!("../examples/antislop.toml"),
@@ -6229,7 +6314,8 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
 
     let conversation = "existing-session-42";
     let (mut app, updates) = App::test_app_with_client(Client::at(dir.path()));
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.conversation = conversation.into();
     // The order the completion card offers, and the key that runs each action.
     let kinds = [
@@ -6254,11 +6340,10 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
         // the session withdraws the card it was sent on, so every key runs
         // against a session that has just completed.
         app.view.cards.push(card(index as u64 + 3));
-        app.key(KeyEvent::new(
-            KeyCode::Char(char::from(b'1' + index as u8)),
-            KeyModifiers::NONE,
-        ));
-        // The queue head owns the digit, so it raises the action shown at that
+        for _ in 0..index {
+            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        // The queue head owns the arrows of an empty draft, so they raise the action shown at that
         // position instead of posting it: the raise is visible on the card, and
         // nothing has been asked of the daemon until the confirm.
         let raised = app
@@ -6271,7 +6356,7 @@ fn completion_action_keys_send_matching_action_to_the_existing_conversation() {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(raised, index, "the digit did not raise the action");
+        assert_eq!(raised, index, "the arrows did not raise the action");
         assert!(
             matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)),
             "a raise sent a request the user had not confirmed"
@@ -7782,7 +7867,8 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
             .unwrap();
         let base = editor.base_source.clone();
         app.config_editor = Some(editor);
-        let raw = "Configuration changed externally. Reopen it (F8) or use Ctrl+R to reload; draft preserved.";
+        let raw =
+            "Configuration changed externally. Reopen it or use Ctrl+R to reload; draft preserved.";
         let project = app.client.state_dir().to_string_lossy().into_owned();
         app.apply_update(Update::Config {
             project,
@@ -8709,11 +8795,11 @@ fn inspector_round_navigation_and_role_drafts_survive_reopening() {
         details.available_rounds = vec![1, 2];
         details.task = Some(json!({"round":2,"id":uuid}));
     }
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.paste("worker 👩‍💻e\u{301}");
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
-    app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('W'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.paste("reviewer draft");
     app.details.as_mut().unwrap().available_rounds = vec![1, 2];
     app.details.as_mut().unwrap().task = Some(json!({"round":2,"id":uuid}));
@@ -9211,6 +9297,7 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
     assert_eq!(app.graph_link_source.as_deref(), Some("t1"));
     app.selected = "worker:t2".into();
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     assert!(app.graph_link_source.is_none());
 
     let req2 = requests.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -9223,6 +9310,7 @@ fn domain_cockpit_flow_editor_linking_and_direct_execution_round_trip() {
 
     // 3. Direct execution (`/direct`) sends `/direct ...` message over daemon socket
     app.set_focus(Focus::Chat);
+    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("Fix typo in config");
     app.run_workflow(Command::DirectExecute);
     let req3 = requests.recv_timeout(Duration::from_secs(2)).unwrap();

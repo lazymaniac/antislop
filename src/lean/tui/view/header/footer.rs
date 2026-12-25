@@ -1,5 +1,4 @@
-use super::super::{PanelFocus, dim, truncate};
-use ratatui::text::Line;
+use super::super::{PanelFocus, truncate};
 
 /// Prioritizes action hints and notices by available footer width.
 pub fn main_footer_hint(
@@ -23,7 +22,7 @@ fn plan_hint(proposed: bool, resumable: bool) -> &'static str {
     if proposed {
         "Plan review · "
     } else if resumable {
-        "Ctrl+R resume plan · "
+        "R resume plan · "
     } else {
         ""
     }
@@ -32,14 +31,14 @@ fn plan_hint(proposed: bool, resumable: bool) -> &'static str {
 fn chat_footer(plan: &str, width: usize) -> String {
     if width >= 115 {
         format!(
-            "Enter send (@t2 … to agent) · Alt+Enter newline · {plan}Ctrl+P commands · F1 help · Tab team · Ctrl+C/q quit"
+            "i type · ↑/↓ PgUp/PgDn scroll · {plan}: actions · ? help · Tab graph · Ctrl+C/q quit"
         )
     } else if width >= 75 {
-        format!("Enter send · Alt+Enter newline · {plan}Ctrl+P · F1 help · Tab team · Esc")
+        format!("i type · : actions · {plan}? help · Tab graph · q")
     } else if width >= 50 {
-        format!("Enter send · {plan}Tab team · Esc")
+        format!("i type · : actions · {plan}Tab")
     } else {
-        "Enter · Esc".into()
+        "i type · :".into()
     }
 }
 
@@ -48,27 +47,13 @@ fn graph_footer(plan: &str, width: usize) -> String {
     // stage's changes, `c` comments, `/` finds.
     if width >= 115 {
         format!(
-            "arrows select · PgUp/PgDn scroll text · Enter details · / find · v diff · c comment · {plan}? help · q quit"
+            "arrows select · Enter details · i type · : actions · / find · v diff · c comment · {plan}? help · q quit"
         )
     } else if width >= 75 {
-        "arrows select · PgUp/PgDn text · Enter details · / find · v diff · ? help · q".into()
+        "arrows · Enter details · i type · : actions · / find · v diff · ? help · q".into()
     } else if width >= 50 {
-        "arrows · Enter details · Tab chat · q".into()
+        "Enter details · i type · : actions · q".into()
     } else {
-        "arrows · q".into()
+        "i type · : · q".into()
     }
-}
-
-/// Empty state displayed when transcript contains no messages.
-pub fn transcript_empty_state(width: usize) -> Vec<Line<'static>> {
-    vec![
-        Line::styled("No messages in this conversation.", dim()),
-        Line::styled(
-            truncate(
-                "Type a message to the orchestrator below or press Ctrl+P to open the command palette.",
-                width,
-            ),
-            dim(),
-        ),
-    ]
 }

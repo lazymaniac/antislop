@@ -2,13 +2,14 @@
 //! completion actions (UI-DQ-001..004).
 
 use crate::faults::{Phase, Relay, Selector};
+use crate::support::helpers::leave_autofocused_composer;
 use crate::support::{Fixture, FixtureOptions, Foreground, Keyboard, cases, helpers, providers};
 use antislop::lean::daemon::{ConversationRequest, Request};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use uuid::Uuid;
 
-const F3: &[u8] = b"\x1bOR";
 const ALT_UP: &[u8] = b"\x1b[1;3A";
 const ALT_DOWN: &[u8] = b"\x1b[1;3B";
 const ALT_R: &[u8] = b"\x1br";
@@ -18,6 +19,11 @@ cases! {
         "UI-DQ-001",
         "supervised-approval-queue",
         supervised_approval_queue
+    );
+    ui_dq_001_enter_sends_draft_while_approval_waits => (
+        "UI-DQ-001",
+        "enter-sends-draft-while-approval-waits",
+        enter_sends_draft_while_approval_waits
     );
     ui_dq_002_autonomous_vs_supervised_counts => (
         "UI-DQ-002",
@@ -97,16 +103,12 @@ fn messages_containing(fixture: &Fixture, needle: &str) -> usize {
         .count()
 }
 
-// ---------------------------------------------------------------------------
-// UI-DQ-001: Supervised approval queue, draft protection, two-step click
-// guard, and failed submit retaining queue head + draft.
-
-fn supervised_approval_queue() {
+fn live_approval_fixture() -> Fixture {
     // The fixture shows a Codex dialog, so the orchestrator has to be Codex.
     let example = include_str!("../../examples/antislop.toml");
     let config = example.replace("provider = \"agy\"", "provider = \"codex\"");
     assert_ne!(config, example, "the example profile no longer names agy");
-    let mut fixture = Fixture::with_options(
+    Fixture::with_options(
         FixtureOptions {
             custom_config_toml: Some(config),
             ..FixtureOptions::default()
@@ -115,46 +117,106 @@ fn supervised_approval_queue() {
             providers::install_approval_provider(root);
         },
         |_, _| {},
-    );
-    let root = fixture.state.parent().unwrap().to_path_buf();
-    let keys_log = root.join("approval-keys.log");
+    )
+}
 
-    let mut relay = Relay::install(&fixture.state);
-    let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
-    tui.assert_active();
-    let _client = relay.wait_clients(1).remove(0);
-
-    // Focus the composer and write a non-empty Unicode draft BEFORE the live
-    // CLI approval dialog arrives.
-    tui.key(helpers::CTRL_K);
-    tui.wait_text("enter send");
-    let draft = "Fix \u{1f469}\u{200d}\u{1f4bb} caf\u{65}\u{301}";
-    tui.paste(draft);
-    tui.wait_text(draft);
-
-    // Trigger the orchestrator turn via the daemon client so approval-codex
-    // emits its live Codex CLI approval dialog while the user's draft is open.
+/// Trigger the orchestrator turn via the daemon client so approval-codex emits
+/// its live CLI approval dialog, and wait for it at the queue head.
+fn raise_live_approval(fixture: &mut Fixture, tui: &mut Foreground) {
     fixture
         .client()
         .call(&Request::Conversation(ConversationRequest::Send {
             conversation: fixture.conversation.clone(),
             text: "trigger live approval".into(),
             to: None,
-            operation_id: Some(uuid::Uuid::new_v4().to_string()),
+            operation_id: Some(Uuid::new_v4().to_string()),
             images: Vec::new(),
         }))
         .unwrap();
-
-    // Wait for the live CLI approval prompt to appear at the queue head.
     tui.wait_text("Yes, proceed");
     tui.wait_text("1 of 1");
     tui.wait_text("No, and tell Codex");
+}
+
+fn enter_sends_draft_while_approval_waits() {
+    let mut fixture = live_approval_fixture();
+    let keys_log = fixture.state.parent().unwrap().join("approval-keys.log");
+    let mut relay = Relay::install(&fixture.state);
+    let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("i type");
+    let _client = relay.wait_clients(1).remove(0);
+    raise_live_approval(&mut fixture, &mut tui);
+    helpers::escape(&mut tui);
+    tui.key(b"i");
+
+    let draft = "written while an approval waits";
+    tui.paste(draft);
+    tui.wait_text(draft);
+    tui.wait_text("enter send");
+    let before_send = relay.mark();
+    tui.key(b"\r");
+    wait_durable("the draft was not sent", &fixture, &mut tui, |fixture| {
+        messages_containing(fixture, draft) == 1
+    });
+    tui.wait_text("enter confirm");
+    tui.pump_for(Duration::from_millis(300));
+    assert!(
+        !relay.snapshot()[before_send..]
+            .iter()
+            .any(|obs| obs.phase == Phase::Request && obs.op == "answer_approval"),
+        "Enter with a draft answered the approval"
+    );
+    assert!(tui.display.find("Yes, proceed").is_some());
+    assert_eq!(messages_containing(&fixture, draft), 1);
+
+    let before_answer = relay.mark();
+    tui.key(b"\r");
+    relay.wait_from(before_answer, "accepted answer_approval", |obs| {
+        obs.phase == Phase::Upstream && obs.op == "answer_approval"
+    });
+    wait_file_nonempty(&keys_log, &mut tui);
+    helpers::gone(&mut tui, "Yes, proceed");
+
+    tui.key(helpers::ESC);
+    tui.key(helpers::QUIT);
+    tui.assert_restored();
+    drop(tui);
+    relay.stop();
+    fixture.stop();
+}
+
+// ---------------------------------------------------------------------------
+// UI-DQ-001: Supervised approval queue, draft protection, two-step click
+// guard, and failed submit retaining queue head + draft.
+
+fn supervised_approval_queue() {
+    let mut fixture = live_approval_fixture();
+    let root = fixture.state.parent().unwrap().to_path_buf();
+    let keys_log = root.join("approval-keys.log");
+
+    let mut relay = Relay::install(&fixture.state);
+    let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
+    leave_autofocused_composer(&mut tui);
+    tui.wait_text("i type");
+    tui.assert_active();
+    let _client = relay.wait_clients(1).remove(0);
+
+    // Focus the composer and write a non-empty Unicode draft BEFORE the live
+    // CLI approval dialog arrives.
+    tui.key(b"i");
+    tui.wait_text("enter send");
+    let draft = "Fix \u{1f469}\u{200d}\u{1f4bb} caf\u{65}\u{301}";
+    tui.paste(draft);
+    tui.wait_text(draft);
+
+    // Raise the live approval while the user's draft is open.
+    raise_live_approval(&mut fixture, &mut tui);
 
     // Re-focus the composer if the arriving prompt focused the decision head,
     // and verify the non-empty draft is still intact.
     helpers::escape(&mut tui);
-    tui.key(helpers::CTRL_K);
+    tui.key(b"i");
     tui.wait_text(draft);
 
     // With a non-empty composer draft, ↑/↓/1/2 must operate on the composer
@@ -298,9 +360,9 @@ fn autonomous_vs_supervised_counts() {
         "orchestrator-held approval must not appear as a user dock row"
     );
 
-    // Switch approval mode to Autonomous via Command Palette (Ctrl+P).
+    // Switch approval mode to Autonomous via Command Palette (`:`).
     helpers::escape(&mut tui);
-    tui.key(helpers::CTRL_P);
+    tui.key(b":");
     tui.wait_text("Actions");
     tui.key(b"orchestrator decides");
     tui.wait_text("Approvals: the orchestrator decides, you can overrule");
@@ -313,7 +375,7 @@ fn autonomous_vs_supervised_counts() {
     );
 
     // Automatic is also available for concurrent execution.
-    tui.key(helpers::CTRL_P);
+    tui.key(b":");
     tui.wait_text("Actions");
     tui.key(b"automatic one-time");
     tui.wait_text("Approvals: automatic one-time permissions");
@@ -325,8 +387,8 @@ fn autonomous_vs_supervised_counts() {
         |fixture| approval_mode(fixture).as_deref() == Some("automatic"),
     );
 
-    // Switch approval mode back to Supervised via Command Palette (Ctrl+P).
-    tui.key(helpers::CTRL_P);
+    // Switch approval mode back to Supervised via Command Palette (`:`).
+    tui.key(b":");
     tui.wait_text("Actions");
     tui.key(b"you decide");
     tui.wait_text("Approvals: you decide what agents may do");
@@ -348,7 +410,7 @@ fn autonomous_vs_supervised_counts() {
 // ---------------------------------------------------------------------------
 // UI-DQ-003: Interview modal: unfocused wheel scroll, empty custom-answer
 // rejection, independent custom answer draft vs dock draft, and
-// Ctrl+O / Ctrl+P passthrough.
+// `o` / `:` passthrough.
 
 fn interview_modal_isolation() {
     let long_scope: String = (1..=40)
@@ -397,7 +459,7 @@ fn interview_modal_isolation() {
     // Dismiss initial prompt focus so the scope confirmation stays visible as
     // an unfocused preview in the dock.
     helpers::escape(&mut tui);
-    tui.wait_text("ctrl k");
+    tui.wait_text("i type");
 
     // Unfocused mouse wheel scroll DOWN over the scope preview scrolls down
     // through the scope detail lines without stealing keyboard focus.
@@ -409,19 +471,19 @@ fn interview_modal_isolation() {
         display.find("Scope detail line 01").is_none()
             && display.find("Scope detail line").is_some()
     });
-    // Still unfocused: dock still advertises `ctrl k`.
-    tui.wait_text("ctrl k");
+    // Still unfocused: dock still offers `i type`.
+    tui.wait_text("i type");
 
     // Enter a Direction Dock draft and leave the composer so we can verify
     // custom interview draft isolation.
-    tui.key(helpers::CTRL_K);
+    tui.key(b"i");
     tui.wait_text("enter send");
     tui.key(b"dock draft isolated");
     tui.wait_text("dock draft isolated");
     helpers::escape(&mut tui);
 
-    // Open the interview modal via F3.
-    tui.key(F3);
+    // Open the interview modal via `I`.
+    tui.key(b"I");
     tui.wait_text("Tab choices");
 
     // Select "Other / own answer…" (option index 2) and press Enter while empty:
@@ -435,32 +497,41 @@ fn interview_modal_isolation() {
     tui.key(b"custom interview reply");
     tui.wait_text("custom interview reply");
 
-    // Ctrl+P passthrough while interview form is focused opens Command Palette
-    // and Esc returns with custom draft intact.
-    tui.key(helpers::CTRL_P);
+    // The own-answer row is a text field: command keys are part of the answer.
+    tui.key(b":o");
+    tui.wait_text("custom interview reply:o");
+    assert!(tui.display.find("Actions").is_none());
+    assert!(tui.display.find("switch conversation").is_none());
+    tui.key(b"\x7f\x7f");
+    helpers::gone(&mut tui, "custom interview reply:o");
+
+    // From an option row `:` passes through to the Command Palette, and Esc
+    // returns with the custom draft intact.
+    tui.key(helpers::UP);
+    tui.key(b":");
     tui.wait_text("Actions");
     helpers::escape(&mut tui);
     helpers::gone(&mut tui, "Actions");
     tui.wait_text("custom interview reply");
 
-    // Ctrl+O passthrough while interview form is focused opens Conversations
-    // picker and Esc returns with custom draft intact.
-    tui.key(helpers::CTRL_O);
+    // `o` passes through to the Conversations picker the same way.
+    tui.key(b"o");
     tui.wait_text("switch conversation");
     helpers::escape(&mut tui);
     helpers::gone(&mut tui, "switch conversation");
     tui.wait_text("custom interview reply");
+    tui.key(helpers::DOWN);
 
     // Esc hides the interview form; focusing the composer shows the independent
     // Direction Dock draft untouched.
     helpers::escape(&mut tui);
-    tui.key(helpers::CTRL_K);
+    tui.key(b"i");
     tui.wait_text("dock draft isolated");
     helpers::escape(&mut tui);
 
-    // Reopen interview form via F3: custom answer draft is restored; Enter
+    // Reopen interview form via `I`: custom answer draft is restored; Enter
     // submits it durably.
-    tui.key(F3);
+    tui.key(b"I");
     tui.wait_text("custom interview reply");
     tui.key(helpers::ENTER);
     wait_durable(
@@ -502,7 +573,7 @@ fn completion_actions_retry_and_uncertain() {
 
     // Focus the dock composer (with an empty draft) so the completion queue
     // head owns Enter and Alt+R.
-    tui.key(helpers::CTRL_K);
+    tui.key(b"i");
     tui.wait_text("enter confirm");
 
     // Arm a refusal on `session_action` with a multi-line raw error long enough

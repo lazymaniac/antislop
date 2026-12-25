@@ -34,11 +34,13 @@ impl PlanView {
         if bar_area.height > 1 {
             let hints = fit_hint(
                 &[
-                    "v pane",
+                    "b pane",
                     "↑/↓ select",
                     "c comment line",
-                    "d remove task",
-                    "t regime",
+                    "D remove task",
+                    "M regime",
+                    "? help",
+                    ": actions",
                     "Tab action",
                     "Esc back",
                 ],
@@ -105,9 +107,9 @@ impl PlanView {
             match button {
                 BottomButton::Accept => "a",
                 BottomButton::Reject => "x",
-                BottomButton::CommentWholePlan => "C",
-                BottomButton::Review => "R",
-                BottomButton::Regime => "t",
+                BottomButton::CommentWholePlan => "W",
+                BottomButton::Review => "V",
+                BottomButton::Regime => "M",
             }
         };
         frame.render_widget(
@@ -132,14 +134,14 @@ impl PlanView {
                 ("x reject".into(), "x reject", Tone::Failed)
             }
             BottomButton::Reject => ("x reject".into(), "x reject", Tone::Queued),
-            BottomButton::CommentWholePlan => ("C comment plan".into(), "C comment", Tone::Active),
+            BottomButton::CommentWholePlan => ("W comment plan".into(), "W comment", Tone::Active),
             BottomButton::Review if state.drafts > 0 => {
-                ("R send review".into(), "R review", Tone::Done)
+                ("V send review".into(), "V review", Tone::Done)
             }
-            BottomButton::Review => ("R no drafts".into(), "R review", Tone::Queued),
+            BottomButton::Review => ("V no drafts".into(), "V review", Tone::Queued),
             BottomButton::Regime => (
-                format!("t regime: {}", view.rigor_label()),
-                "t regime",
+                format!("M regime: {}", view.rigor_label()),
+                "M regime",
                 Tone::Active,
             ),
         }

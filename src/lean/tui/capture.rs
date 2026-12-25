@@ -325,7 +325,6 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
             "palette-agents",
             "palette-recipients",
             "palette-history",
-            "palette-slash",
             "rigor-small-change",
             "rigor-feature",
             "rigor-refactoring",
@@ -916,11 +915,6 @@ const FIXTURES: &[Fixture] = &[
         state: "ordinary",
     },
     Fixture {
-        id: "palette-slash",
-        view: "picker-slash-commands",
-        state: "ordinary",
-    },
-    Fixture {
         id: "rigor-small-change",
         view: "rigor-picker",
         state: "ordinary",
@@ -1376,11 +1370,11 @@ fn apply_office_fixture(app: &mut App, id: &str) {
             apply_office_team(app);
             app.select_node("worker:checks".into());
         }
-        // Chat focus on the graph screen shows only once there is a draft.
         "office-focus" => {
             apply_office_team(app);
             app.select_node("worker:office".into());
-            app.set_focus(Focus::Chat);
+            app.set_focus(Focus::Graph);
+            office_key(app, crossterm::event::KeyCode::Char('i'));
             for character in OFFICE_DRAFT.chars() {
                 office_key(app, crossterm::event::KeyCode::Char(character));
             }
@@ -1433,8 +1427,8 @@ fn apply_office_step(app: &mut App, id: &str, step: usize) {
     use crossterm::event::KeyCode;
     match (id, step) {
         ("office-transition", _) => apply_office_transition_step(app, step),
-        ("office-focus", 1) => office_key(app, KeyCode::Tab),
-        ("office-focus", 2) => app.set_focus(Focus::Chat),
+        ("office-focus", 1) => office_key(app, KeyCode::Esc),
+        ("office-focus", 2) => office_key(app, KeyCode::Char('i')),
         ("office-navigated", 1) => office_key(app, KeyCode::Down),
         ("office-navigated", 2 | 3) => office_key(app, KeyCode::Up),
         ("office-resize", _) => {}
@@ -1818,14 +1812,13 @@ fn apply_fixture(app: &mut App, id: &str) {
         }
         "new-session" => app.picker = Some(Picker::new(Kind::Conversations)),
         "palette-projects" | "palette-sessions" | "palette-agents" | "palette-recipients"
-        | "palette-history" | "palette-slash" => {
+        | "palette-history" => {
             let kind = match id {
                 "palette-projects" => Kind::Projects,
                 "palette-sessions" => Kind::Conversations,
                 "palette-agents" => Kind::Agents,
                 "palette-recipients" => Kind::Recipients,
-                "palette-history" => Kind::History,
-                _ => Kind::SlashCommands,
+                _ => Kind::History,
             };
             let mut picker = Picker::new(kind);
             picker.projects.push(palette::ProjectItem {
@@ -2965,7 +2958,6 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         | "palette-agents"
         | "palette-recipients"
         | "palette-history"
-        | "palette-slash"
         | "rigor-small-change"
         | "rigor-feature"
         | "rigor-refactoring"
@@ -3091,7 +3083,6 @@ fn capture(fixture: Fixture, geometry: Geometry) -> Value {
         "palette-agents" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Agents),
         "palette-recipients" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Recipients),
         "palette-history" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::History),
-        "palette-slash" => app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::SlashCommands),
         "rigor-small-change" => app.view.team == Some(crate::lean::tasks::Team::SmallChange) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "rigor-feature" => app.view.team == Some(crate::lean::tasks::Team::Feature) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
         "rigor-refactoring" => app.view.team == Some(crate::lean::tasks::Team::Refactoring) && app.picker.as_ref().is_some_and(|picker| picker.kind == Kind::Rigor),
@@ -3334,7 +3325,7 @@ fn office_reached_state(app: &App, id: &str) -> bool {
             office_task_status(app, "checks") == Some("failed") && app.selected == "worker:checks"
         }
         "office-focus" => {
-            app.navigation.focus == NavigationFocus::Chat
+            app.navigation.focus == NavigationFocus::Composer
                 && app.selected == "worker:office"
                 && app.input.text == OFFICE_DRAFT
                 && office_task_status(app, "office") == Some("working")
@@ -3474,7 +3465,7 @@ fn assert_capture_contract(record: &Value, fixture: Fixture, geometry: Geometry)
                 );
             }
             if fixture.id == "office-focus" {
-                assert_eq!(each("focus"), ["Chat", "Graph", "Chat"]);
+                assert_eq!(each("focus"), ["Composer", "Graph", "Composer"]);
                 assert_eq!(each("draft"), [OFFICE_DRAFT; 3]);
                 assert_ne!(
                     sequence[0]["cells"], sequence[1]["cells"],
@@ -3991,7 +3982,6 @@ fn expected_surface_style(fixture: Fixture, theme: &Theme) -> ratatui::style::St
         | "picker-agents"
         | "picker-recipients"
         | "picker-history"
-        | "picker-slash-commands"
         | "rigor-picker"
         | "delete-confirmation" => theme.selected(),
         "unblock" => theme.error(),
@@ -4204,7 +4194,6 @@ fn catalog_owns_fixture(catalog: usize, fixture: Fixture) -> bool {
             "picker-agents",
             "picker-recipients",
             "picker-history",
-            "picker-slash-commands",
             "rigor-picker",
         ],
         &["filters"],
@@ -4349,11 +4338,11 @@ fn office_capture_sequences_are_reproducible_and_resize() {
     }
 }
 
-/// The reversed cells of a rendered buffer as (x, y, text, modifiers).
+/// The reversed cells of a rendered buffer as (x, y, text, modifiers), without
+/// the mode badge that ends the last row.
 fn reversed_cells(cells: &Value) -> Vec<(u64, u64, &str, &str)> {
-    cells
-        .as_array()
-        .unwrap()
+    let cells = cells.as_array().unwrap();
+    cells[..cells.len() - 3]
         .iter()
         .map(|cell| {
             (

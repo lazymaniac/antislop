@@ -1,53 +1,17 @@
 use super::super::super::*;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 mod navigation;
 
 impl App {
     pub(super) fn details_primary_key(&mut self, key: KeyEvent, plain: bool) -> bool {
-        if key.code == KeyCode::F(6) {
-            self.run_workflow(Command::PauseOrContinue);
-            return true;
-        }
-        if key
-            .modifiers
-            .contains(crossterm::event::KeyModifiers::CONTROL)
-        {
-            match key.code {
-                KeyCode::Char('x') => {
-                    self.run_workflow(Command::Cancel);
-                    return true;
-                }
-                KeyCode::Char('r') => {
-                    self.run_workflow(Command::Resume);
-                    return true;
-                }
-                _ => {}
-            }
-        }
         if self.details_close_or_search(key) {
             return true;
-        }
-        if key
-            .modifiers
-            .contains(crossterm::event::KeyModifiers::CONTROL)
-        {
-            match key.code {
-                KeyCode::Char('l') => {
-                    self.run_workflow(Command::Plan);
-                    return true;
-                }
-                KeyCode::Char('p') => {
-                    self.picker = Some(Picker::new(Kind::Commands));
-                    return true;
-                }
-                _ => {}
-            }
         }
         if (plain && self.details_comment_status(key)) || self.details_overview_key(key, plain) {
             return true;
         }
-        if plain && (key.code == KeyCode::F(5) || key.code == KeyCode::Char('u')) {
+        if plain && key.code == KeyCode::Char('u') {
             let target = self.details.as_ref().map(|details| details.key.clone());
             if let Some(target) = target {
                 if target == "conversation" {
@@ -66,21 +30,23 @@ impl App {
         if self.details_completion_key(key) {
             return true;
         }
-        if plain
-            && key.code == KeyCode::Char('p')
-            && self
+        let missing = match key.code {
+            KeyCode::Char('L' | 'T' | 'm') => true,
+            KeyCode::Char('e') => !self
                 .details
                 .as_ref()
-                .is_some_and(|d| d.workbench_tab.is_none() && d.tab == details::PLAN)
-        {
-            self.run_workflow(Command::Plan);
+                .is_some_and(|details| details.dashboard_visible()),
+            KeyCode::Char('v') => self
+                .details
+                .as_ref()
+                .is_none_or(|details| !details.key.contains(':')),
+            _ => false,
+        };
+        if plain && missing {
+            self.notice = Some("✗ that is not available on this view".into());
             return true;
         }
-        if key.code == KeyCode::Char('?') {
-            self.show_help(Help::Details);
-            return true;
-        }
-        if key.code == KeyCode::Char('c') {
+        if plain && key.code == KeyCode::Char('c') {
             self.details_open_comment();
             return true;
         }
@@ -95,9 +61,9 @@ impl App {
         {
             return false;
         }
-        if !self.workbench_completion_holds_retry_keys()
-            || !matches!(key.code, KeyCode::Enter | KeyCode::Char('r'))
-        {
+        let retry = key.code == KeyCode::Enter
+            || (key.code == KeyCode::Char('r') && key.modifiers.contains(KeyModifiers::ALT));
+        if !self.workbench_completion_holds_retry_keys() || !retry {
             return false;
         }
         let Some(head) = self.decision_queue().into_iter().next() else {
@@ -107,40 +73,50 @@ impl App {
         self.route_completion_retry(&head.id, option, key)
     }
 
+    pub(in crate::lean::tui) fn close_workbench(&mut self) {
+        let tab = self.navigation.presentation().tab;
+        if let Some(details) = &mut self.details {
+            details.save_current_tab();
+            details.workbench_memory.insert(
+                (details.key.clone(), tab),
+                (details.scroll, details.query.clone()),
+            );
+            self.workbench_memory
+                .extend(details.workbench_memory.clone());
+            self.details_scroll_memory
+                .extend(details.scroll_memory.clone());
+            self.details_query_memory
+                .extend(details.query_memory.clone());
+        }
+        self.remember_workbench();
+        self.details = None;
+        self.navigation.screen = Screen::Graph;
+        self.set_focus(Focus::Graph);
+    }
+
     fn details_close_or_search(&mut self, key: KeyEvent) -> bool {
         let Some(details) = &mut self.details else {
             return false;
         };
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => {
-                let tab = self.navigation.presentation().tab;
-                details.save_current_tab();
-                details.workbench_memory.insert(
-                    (details.key.clone(), tab),
-                    (details.scroll, details.query.clone()),
-                );
-                self.workbench_memory
-                    .extend(details.workbench_memory.clone());
-                self.details_scroll_memory
-                    .extend(details.scroll_memory.clone());
-                self.details_query_memory
-                    .extend(details.query_memory.clone());
-                self.remember_workbench();
-                self.details = None;
-                self.navigation.screen = Screen::Graph;
-                self.set_focus(Focus::Graph);
+            KeyCode::Esc => {
+                self.close_workbench();
                 true
             }
             KeyCode::Char('/')
-                if details.on_tab(WorkbenchTab::Conversation)
-                    || !details.overview()
-                    || details.is_workbench_summary()
-                    || details.dashboard_visible() =>
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                    && (details.on_tab(WorkbenchTab::Conversation)
+                        || !details.overview()
+                        || details.is_workbench_summary()
+                        || details.dashboard_visible()) =>
             {
                 details.searching = true;
                 details.follow = false;
                 details.query.clear();
                 details.scroll = 0;
+                self.release_question();
                 true
             }
             _ => false,
@@ -148,9 +124,6 @@ impl App {
     }
 
     fn details_overview_key(&mut self, key: KeyEvent, plain: bool) -> bool {
-        if self.details_native_focus_key(key, plain) {
-            return true;
-        }
         self.details_resume_round(key, plain)
             || self.details_retry_native(key, plain)
             || self.details_start_composer(key, plain)
@@ -161,14 +134,14 @@ impl App {
         let Some(details) = &mut self.details else {
             return false;
         };
-        if key.code != KeyCode::Char('o')
-            || !details.overview()
-            || !plain
-            || details.selected_round.is_none()
-        {
+        if key.code != KeyCode::Char('L') || !details.overview() || !plain {
             return false;
         }
-        details.resume_round = true;
+        if details.selected_round.is_none() {
+            self.notice = Some("✗ select an earlier round with , before resuming it".into());
+        } else {
+            details.resume_round = true;
+        }
         true
     }
 
@@ -176,7 +149,7 @@ impl App {
         let Some(details) = &self.details else {
             return false;
         };
-        if key.code != KeyCode::Char('r') || !details.overview() || !plain {
+        if key.code != KeyCode::Char('T') || !details.overview() || !plain {
             return false;
         }
         self.native_retry();
@@ -187,16 +160,20 @@ impl App {
         let Some(details) = &mut self.details else {
             return false;
         };
-        if !matches!(key.code, KeyCode::Char('i' | 'a')) || !details.overview() || !plain {
+        if key.code != KeyCode::Char('i') || !details.overview() || !plain {
             return false;
         }
-        if details.selected_round.is_none()
-            && (details.task_id().is_none() || details.task_uuid.is_some())
+        if details.key == "conversation"
+            || details.selected_round.is_some()
+            || (details.task_id().is_some() && details.task_uuid.is_none())
         {
-            details.editing = true;
-            let key = details.composer_key();
-            details.drafts.borrow_mut().entry(key).or_default();
+            return false;
         }
+        details.editing = true;
+        let key = details.composer_key();
+        details.drafts.borrow_mut().entry(key).or_default();
+        self.enter_composer();
+        self.rearm_dismissed_decision();
         true
     }
 
@@ -221,30 +198,6 @@ impl App {
         true
     }
 
-    fn details_native_focus_key(&mut self, key: KeyEvent, plain: bool) -> bool {
-        let Some(details) = &mut self.details else {
-            return false;
-        };
-        if key.code != KeyCode::Char('i') || !details.overview() || !plain {
-            return false;
-        }
-        let ready = details
-            .native
-            .get(&details.session_keys()[details.active_panel])
-            .is_some_and(|s| {
-                s.error.is_none()
-                    && s.screen
-                        .as_ref()
-                        .is_some_and(|screen| screen.error.is_none())
-            });
-        if !ready {
-            return false;
-        }
-        details.native_focus = true;
-        details.editing = false;
-        true
-    }
-
     fn details_open_comment(&mut self) {
         if let Some(details) = &self.details {
             let target = match (details.selected_check(), details.task_id()) {
@@ -256,19 +209,25 @@ impl App {
     }
 
     fn details_comment_status(&mut self, key: KeyEvent) -> bool {
+        let KeyCode::Char(ch @ ('r' | 'd')) = key.code else {
+            return false;
+        };
         let Some(details) = &self.details else {
             return false;
         };
         let Some(comment) = details.selected_comment(&self.view) else {
-            return false;
+            self.notice = Some("✗ no comment is selected".into());
+            return true;
         };
-        let KeyCode::Char(ch @ ('r' | 'o' | 'x')) = key.code else {
-            return false;
-        };
+        let open = self
+            .view
+            .comments
+            .get(&comment)
+            .is_some_and(|item| item.status == "open");
         let status = match ch {
-            'r' => "resolved",
-            'o' => "open",
-            _ => "deleted",
+            'd' => "deleted",
+            _ if open => "resolved",
+            _ => "open",
         };
         self.set_comment(comment, status);
         true

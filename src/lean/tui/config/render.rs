@@ -1,6 +1,7 @@
 use super::super::{palette::wrap_hint, visual_text_lines};
 use super::model::DetailPage;
 use super::*;
+use crate::lean::tui::render::clear_of_mode_badge;
 use ratatui::{layout::Rect, text::Line};
 use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation;
@@ -62,27 +63,25 @@ const FOOTER_ACTIONS: [&str; 8] = [
     "Ctrl+R reload: discards dirty on success",
     "Ctrl+O models",
     "Esc close",
-    "F1 help",
+    "Ctrl+N add",
     "Ctrl+D delete",
     "F2 detail",
     "Shift+Left/Right section",
 ];
 
-const COMPACT_ACTIONS: [&str; 7] = [
+const COMPACT_ACTIONS: [&str; 6] = [
     "Ctrl+S save",
     "Ctrl+R reload",
     "Ctrl+O models",
     "Ctrl+D delete",
-    "F1 help",
     "F2 detail",
     "Esc close",
 ];
 const COMPACT_NAVIGATION: [&str; 2] = ["Shift+←/→ sections", "↑/↓ fields"];
-const COMPACT_PRIORITY: [&str; 9] = [
-    "F1 help",
+const COMPACT_PRIORITY: [&str; 8] = [
+    "F2 detail",
     "Esc close",
     "Ctrl+S save",
-    "F2 detail",
     "Ctrl+R reload",
     "Ctrl+O models",
     "Ctrl+D delete",
@@ -91,7 +90,7 @@ const COMPACT_PRIORITY: [&str; 9] = [
 ];
 const DETAIL_ACTIONS: [&str; 7] = [
     "Esc back",
-    "F1 help",
+    "? help",
     "F2 next",
     "↑/↓ scroll",
     "PgUp/PgDn page",
@@ -99,9 +98,9 @@ const DETAIL_ACTIONS: [&str; 7] = [
     "Ctrl+R reload",
 ];
 const ADDITION_ACTIONS: [&str; 3] = ["Up/Down/Tab choose", "Enter add", "Esc cancel"];
-const ADDITION_PRIORITY: [&str; 4] = ["F1 help", "Esc cancel", "Enter add", "↑/↓ choose"];
+const ADDITION_PRIORITY: [&str; 4] = ["? help", "Esc cancel", "Enter add", "↑/↓ choose"];
 const PICKER_ACTIONS: [&str; 3] = ["Up/Down move", "Enter pick", "Esc cancel"];
-const PICKER_PRIORITY: [&str; 4] = ["F1 help", "Esc cancel", "Enter pick", "↑/↓ move"];
+const PICKER_PRIORITY: [&str; 4] = ["? help", "Esc cancel", "Enter pick", "↑/↓ move"];
 
 fn hint_rows(
     theme: &Theme,
@@ -127,6 +126,14 @@ fn hint_rows(
     let mut rows = action_rows(&chrome(priority), width);
     rows.truncate(room);
     rows
+}
+
+fn overlay_hint_width(area: Rect, inset: usize) -> usize {
+    if inset == 0 {
+        clear_of_mode_badge(area, area).width.into()
+    } else {
+        usize::from(area.width).saturating_sub(inset)
+    }
 }
 
 fn fit_status(theme: &Theme, status: &str, width: usize) -> String {
@@ -255,7 +262,7 @@ impl ConfigEditor {
                 .iter()
                 .map(|action| theme.chrome(action))
                 .collect::<Vec<_>>(),
-            usize::from(panel_area.width),
+            usize::from(clear_of_mode_badge(panel_area, area).width),
         );
         let footer_y = panel_area
             .bottom()
@@ -380,7 +387,11 @@ impl ConfigEditor {
             .map(|row| Line::styled(row, theme.accent()))
             .collect();
         footer.push(Line::styled(
-            fit_status(theme, &self.status_line(), usize::from(panel_area.width)),
+            fit_status(
+                theme,
+                &self.status_line(),
+                usize::from(clear_of_mode_badge(panel_area, area).width),
+            ),
             theme.dim(),
         ));
         frame.render_widget(
@@ -762,7 +773,7 @@ impl ConfigEditor {
                     }
                     Origin::Unknown => "Unknown origin: path is not absolute.".into(),
                 },
-                "F8 reopen refreshes and preserves a dirty draft.".into(),
+                "Closing and reopening refreshes and preserves a dirty draft.".into(),
                 "Ctrl+R reloads explicitly and discards a dirty draft on success.".into(),
                 "A failed reload preserves the draft and shows the raw error.".into(),
                 "Esc during a request preserves the draft.".into(),
@@ -770,14 +781,14 @@ impl ConfigEditor {
             DetailPage::Actions => vec![
                 "Ctrl+S save/apply".into(),
                 "Ctrl+R reload: discards dirty draft on success; failure keeps it".into(),
-                "F8 reopen: refresh, keeps dirty draft".into(),
+                "Reopen: refresh, keeps dirty draft".into(),
                 "Ctrl+N add provider/profile/route".into(),
                 "Ctrl+D delete selected entry".into(),
                 "Ctrl+O discover models on a model field".into(),
                 "F2 next page: Diagnostics, Source, Actions".into(),
                 "↑/↓ fields; PgUp/PgDn scroll an open detail page".into(),
                 "Shift+←/→ switch section".into(),
-                "F1 full help".into(),
+                "? full help on this page".into(),
                 "Esc close; draft kept".into(),
             ],
         };
@@ -811,7 +822,7 @@ impl ConfigEditor {
             theme,
             &ADDITION_ACTIONS,
             &ADDITION_PRIORITY,
-            usize::from(area.width).saturating_sub(inset),
+            overlay_hint_width(area, inset),
             (room / 2).max(1),
         );
         let visible = room.saturating_sub(hints.len()).max(1);
@@ -898,7 +909,7 @@ impl ConfigEditor {
                 theme,
                 &PICKER_ACTIONS,
                 &PICKER_PRIORITY,
-                usize::from(area.width).saturating_sub(inset),
+                overlay_hint_width(area, inset),
                 (room / 2).max(1),
             )
         };
@@ -1072,10 +1083,11 @@ impl ConfigEditor {
             .div_ceil(2)
             .min(rows.saturating_sub(1 + error_lines))
             .max(1);
+        let hint_width = usize::from(clear_of_mode_badge(area, area).width);
         let hints = if self.pager_detail.is_some() {
-            hint_rows(theme, &DETAIL_ACTIONS, &DETAIL_ACTIONS, width, room)
+            hint_rows(theme, &DETAIL_ACTIONS, &DETAIL_ACTIONS, hint_width, room)
         } else {
-            hint_rows(theme, &actions, &COMPACT_PRIORITY, width, room)
+            hint_rows(theme, &actions, &COMPACT_PRIORITY, hint_width, room)
         };
         let hints_y = area.bottom() - hints.len() as u16;
         let status_y = hints_y - 1;

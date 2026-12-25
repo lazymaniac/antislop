@@ -1,4 +1,5 @@
 use super::super::*;
+use super::confirm::{ConfirmAction, linked};
 
 mod recovery;
 
@@ -12,7 +13,11 @@ impl App {
             Command::Plan => self.open_current_plan(),
             Command::Reject => self.open_plan_rejection(),
             Command::Resume => self.resume_plan(),
-            Command::Cancel => self.request_cancel(),
+            Command::Cancel if self.has_work() => self.request_cancel(),
+            Command::Cancel => self.notice = Some("✗ there is nothing to cancel".into()),
+            Command::Pause | Command::Continue | Command::PauseOrContinue if !self.has_work() => {
+                self.notice = Some("✗ there is nothing to pause".into());
+            }
             Command::Pause => self.set_paused(true),
             Command::Continue => self.set_paused(false),
             Command::PauseOrContinue => self.set_paused(!self.view.paused),
@@ -47,6 +52,14 @@ impl App {
         }
     }
 
+    fn has_work(&self) -> bool {
+        self.view.plan.is_some()
+            || !self.view.tasks.is_empty()
+            || self.view.paused
+            || (self.view.after > 0 && !self.view.idle)
+            || self.view.agents.values().any(|agent| agent.running)
+    }
+
     /// Switches the graph cards between the classic look and the office look.
     pub fn toggle_office_view(&mut self) {
         self.office_view = !self.office_view;
@@ -63,8 +76,7 @@ impl App {
         let trimmed = self.input.text.trim().to_owned();
         if trimmed.is_empty() {
             self.input = InputBuffer::with_text("/direct ");
-            self.navigation.focus = NavigationFocus::Composer;
-            self.navigation.background_focus = Focus::Chat;
+            self.enter_composer();
             self.notice = Some("Enter a command after /direct and press Enter".into());
         } else if trimmed.starts_with("/direct") {
             self.submit();
@@ -84,10 +96,17 @@ impl App {
                 self.notice = Some("Dependency linking cancelled (same task selected).".into());
                 return;
             }
+            if !linked(&self.view, &source_id, &target.id) {
+                self.send_link_toggle(&source_id, &target.id);
+                return;
+            }
             match flow_editor::toggle_dependency_edge_revision(&self.view, &source_id, &target.id) {
-                Ok((revision, message)) => {
-                    self.notice = Some(format!("✓ {message}"));
-                    self.send_flow_revision(revision, false, target.id, target.title);
+                Ok(_) => {
+                    self.graph_link_source = Some(source_id.clone());
+                    self.ask_confirmation(ConfirmAction::UnlinkDependency {
+                        source: source_id,
+                        target: target.id,
+                    });
                 }
                 Err(error) => self.notice = Some(format!("✗ {error}")),
             }
@@ -101,6 +120,32 @@ impl App {
         }
     }
 
+    pub(super) fn unlink_dependency(&mut self, source: &str, target: &str) {
+        self.graph_link_source = None;
+        if linked(&self.view, source, target) {
+            self.send_link_toggle(source, target);
+        } else {
+            self.notice = Some("✗ that dependency is already gone".into());
+        }
+    }
+
+    fn send_link_toggle(&mut self, source: &str, target: &str) {
+        match flow_editor::toggle_dependency_edge_revision(&self.view, source, target) {
+            Ok((revision, message)) => {
+                let title = self
+                    .view
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == target)
+                    .map(|task| task.title.clone())
+                    .unwrap_or_default();
+                self.notice = Some(format!("✓ {message}"));
+                self.send_flow_revision(revision, false, target.to_owned(), title);
+            }
+            Err(error) => self.notice = Some(format!("✗ {error}")),
+        }
+    }
+
     pub(in crate::lean::tui) fn sync_rigor_recommendation(&mut self) {
         if self.view.team_recommended
             && !self.observer
@@ -110,7 +155,7 @@ impl App {
             && self.notice.is_none()
         {
             self.notice = Some(format!(
-                "Rigor recommendation: {} · {} · Ctrl+P rigor to review",
+                "Rigor recommendation: {} · {} · M to review rigor",
                 self.view.team.map_or("feature", |team| team.name()),
                 self.view.team_reason
             ));
@@ -210,12 +255,21 @@ impl App {
             self.selected_work_stage()
                 .unwrap_or_else(|| ORCHESTRATOR.into())
         };
+        let origin = if self.navigation.screen == Screen::Graph {
+            (NavigationFocus::Graph, Focus::Graph)
+        } else {
+            (self.navigation.focus, self.navigation.background_focus)
+        };
         self.graph_expanded = None;
         self.open_details(key);
         if let Some(details) = &mut self.details {
             details.editing = true;
             let composer_key = details.composer_key();
             details.drafts.borrow_mut().entry(composer_key).or_default();
+            self.enter_composer();
+            if origin.0 != NavigationFocus::Composer {
+                self.navigation.composer_return = Some(origin);
+            }
         }
     }
 
@@ -257,12 +311,18 @@ impl App {
 
     fn open_interview_answer(&mut self) {
         self.sync_interview();
+        let showable = self
+            .live_question()
+            .is_some_and(|form| self.question_at_head(form.event));
         if let Some(form) = self
             .interview_forms
             .get_mut(&self.conversation)
             .filter(|form| !form.sent)
         {
             form.visible = true;
+            if showable {
+                form.summon();
+            }
             self.plan_view = None;
             self.diff = None;
             self.details = None;
@@ -341,6 +401,10 @@ impl App {
     }
 
     fn request_cancel(&mut self) {
+        self.ask_confirmation(ConfirmAction::CancelWork);
+    }
+
+    pub(super) fn send_cancel(&mut self) {
         self.send_command(Some("cancelled"), |conversation| {
             Request::Conversation(crate::lean::daemon::ConversationRequest::Cancel {
                 conversation,

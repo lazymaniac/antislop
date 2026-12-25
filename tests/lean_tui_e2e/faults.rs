@@ -28,6 +28,7 @@
 //! out-of-lease changes, so the relay only observes, forwards, holds, drops
 //! and injects refusals in the daemon's `Response { error }` shape.
 
+use crate::support::helpers::leave_autofocused_composer;
 use crate::support::{Fixture, Foreground, Keyboard, cases};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -530,12 +531,12 @@ fn read_message(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
 /// Launch one real frontend and wait for it to attach visibly.
 pub(crate) fn attach(fixture: &mut Fixture) -> Foreground {
     let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
-    tui.wait_text("ctrl k");
+    leave_autofocused_composer(&mut tui);
     tui
 }
 
 pub(crate) fn focus_composer(tui: &mut Foreground) {
-    let (x, y) = tui.wait_text("ctrl k");
+    let (x, y) = tui.wait_text("i type");
     tui.click(x, y);
 }
 

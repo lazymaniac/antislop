@@ -32,6 +32,7 @@ impl Form {
     fn key_global(&mut self, key: KeyEvent) -> bool {
         if key.code == KeyCode::Esc {
             self.visible = false;
+            self.summoned = false;
             return true;
         }
         if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {

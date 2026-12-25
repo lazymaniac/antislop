@@ -1,4 +1,5 @@
 use super::super::decision_queue::HeadKeys;
+use super::super::input_owner::Mode;
 use super::super::*;
 use ratatui::layout::Alignment;
 
@@ -31,6 +32,7 @@ fn draw_plan(
         super::chrome::branded_area(app, frame, theme),
         head.is_some(),
     );
+    let area = super::chrome::notice_row(app, frame, area, theme);
     let plan = app.plan_view.as_mut().unwrap();
     // PlanView::draw and its presentation helpers remain pending ownership transfer
     // to tui-specialized-screens; this coordinator only dispatches and syncs viewport state.
@@ -204,15 +206,18 @@ fn draw_workbench(
         }
     }
     if let Some(notice) = &app.notice {
-        frame.render_widget(
-            Paragraph::new(theme.clean(notice)).style(theme.warning()),
-            Rect::new(
-                areas.footer.x,
-                areas.footer.bottom().saturating_sub(1),
-                areas.footer.width,
-                1,
-            ),
+        let row = Rect::new(
+            areas.footer.x,
+            areas.footer.bottom().saturating_sub(1),
+            areas.footer.width,
+            1,
         );
+        frame.render_widget(Clear, row);
+        frame.render_widget(
+            Paragraph::new(theme.clean(notice)).style(theme.card().patch(theme.warning())),
+            row,
+        );
+        app.chrome_keys.retain(|(hit, _, _)| !hit.intersects(row));
     }
     app.sync_native_views();
     true
@@ -236,21 +241,35 @@ fn draw_workbench_dock(
     if super::direction::keybar(app, frame, keys, theme, head) {
         return;
     }
+    if app.mode() == Mode::Pty {
+        super::chrome::keybar(
+            app,
+            frame,
+            keys,
+            &[
+                ("ctrl ] release", KeyCode::Char(']'), KeyModifiers::CONTROL),
+                ("shift ↑/↓ agent", KeyCode::Down, KeyModifiers::SHIFT),
+            ],
+            theme,
+        );
+        return;
+    }
     super::chrome::keybar(
         app,
         frame,
         keys,
         &[
-            ("ctrl b tasks", KeyCode::Char('b'), KeyModifiers::CONTROL),
+            (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
+            ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
+            ("b tasks", KeyCode::Char('b'), KeyModifiers::NONE),
             ("shift ← tabs", KeyCode::Left, KeyModifiers::SHIFT),
             ("shift →", KeyCode::Right, KeyModifiers::SHIFT),
             ("tab panes", KeyCode::Tab, KeyModifiers::NONE),
             ("t terminal", KeyCode::Char('t'), KeyModifiers::NONE),
-            ("p pin", KeyCode::Char('p'), KeyModifiers::NONE),
+            ("P pin", KeyCode::Char('P'), KeyModifiers::NONE),
             ("z expand", KeyCode::Char('z'), KeyModifiers::NONE),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
-            ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
+            ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
         ],
         theme,
     );
@@ -391,7 +410,7 @@ fn draw_workbench_list(
             Rect::new(area.x, area.bottom() - 3, area.width, 1),
         );
         frame.render_widget(
-            Paragraph::new(theme.chrome("p · pin this terminal")).style(theme.dim()),
+            Paragraph::new(theme.chrome("P · pin this terminal")).style(theme.dim()),
             Rect::new(area.x, area.bottom() - 1, area.width, 1),
         );
     }
@@ -415,50 +434,42 @@ impl App {
         };
         // The row names the keys as they behave here and now, and it reads the
         // head's own claim so it can never promise a key the head took. Enter
-        // has three owners: the queued head answers with it while it holds the
-        // chat surface; a written draft still sends with it where the terminal
-        // cannot tell the two send chords apart, which is why the head left it
-        // alone; and wherever neither holds it, the canvas opens what it has
-        // selected. The option keys follow the head's `selection` claim.
+        // has two owners here: the queued head answers with it while it holds
+        // the chat surface, and otherwise the canvas opens what it has
+        // selected. A composer's own send is named by the composer's key row,
+        // drawn above. The option keys follow the head's `selection` claim.
         let claimed = head.map_or(HeadKeys::NONE, |head| head.claimed_keys());
         let confirm = if let Some(head) = head.filter(|_| claimed.confirm) {
             head.confirm_key
-        } else if self.navigation.background_focus == Focus::Chat && !self.input.is_empty() {
-            ("enter send", KeyCode::Enter, KeyModifiers::NONE)
         } else {
             ("enter inspect", KeyCode::Enter, KeyModifiers::NONE)
         };
-        super::chrome::keybar(
-            self,
-            frame,
-            footer,
-            &[
-                (
-                    if self.navigation.compact_secondary {
-                        "canvas"
-                    } else {
-                        "inspector"
-                    },
-                    KeyCode::Char('b'),
-                    KeyModifiers::CONTROL,
-                ),
-                (
-                    if claimed.selection {
-                        "↑ ↓ choice"
-                    } else {
-                        "↑ ↓ focus"
-                    },
-                    KeyCode::Down,
-                    KeyModifiers::NONE,
-                ),
-                confirm,
-                (pause, KeyCode::Char(' '), KeyModifiers::NONE),
-                ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
-                ("ctrl p actions", KeyCode::Char('p'), KeyModifiers::CONTROL),
-                ("F1 help", KeyCode::F(1), KeyModifiers::NONE),
-            ],
-            theme,
-        );
+        let inspector = if self.navigation.compact_secondary {
+            "b canvas"
+        } else {
+            "b inspector"
+        };
+        let mut hints = vec![
+            (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
+            ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
+            ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
+            ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
+            (
+                if claimed.selection {
+                    "↑ ↓ choice"
+                } else {
+                    "↑ ↓ focus"
+                },
+                KeyCode::Down,
+                KeyModifiers::NONE,
+            ),
+            confirm,
+            (pause, KeyCode::Char(' '), KeyModifiers::NONE),
+        ];
+        if self.navigation.background_focus == Focus::Graph && self.diff.is_none() {
+            hints.insert(1, (inspector, KeyCode::Char('b'), KeyModifiers::NONE));
+        }
+        super::chrome::keybar(self, frame, footer, &hints, theme);
     }
 
     pub(super) fn draw_main(

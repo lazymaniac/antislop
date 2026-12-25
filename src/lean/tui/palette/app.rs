@@ -1,15 +1,17 @@
 use super::super::{App, Focus};
 use super::{Action, Command, Help, Kind, Picker};
-use crate::lean::tui::{InputBuffer, NavigationFocus};
+use crate::lean::tui::{InputBuffer, NavigationFocus, Screen, WorkbenchTab};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use unicode_segmentation::UnicodeSegmentation;
 
 impl App {
     pub(in crate::lean::tui) fn help_here(&self) -> Help {
-        if self.picker.is_some() {
-            Help::Picker
-        } else if self.editor.is_some() {
+        if self.editor.is_some() {
             Help::Comment
+        } else if self.plan_history.is_some() {
+            Help::History
+        } else if self.plan_view.is_some() {
+            Help::Plan
         } else if self.diff.is_some() {
             Help::Diff
         } else if self.details.is_some() {
@@ -38,15 +40,9 @@ impl App {
             }
             KeyCode::PageUp => self.help_scroll = self.help_scroll.saturating_sub(5),
             KeyCode::PageDown => self.help_scroll = (self.help_scroll + 5).min(max_scroll),
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.help_scroll = self.help_scroll.saturating_sub(3)
-            }
-            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.help_scroll = (self.help_scroll + 3).min(max_scroll)
-            }
             KeyCode::Home => self.help_scroll = 0,
             KeyCode::End => self.help_scroll = max_scroll,
-            KeyCode::Esc | KeyCode::F(1) | KeyCode::Char('?') => {
+            KeyCode::Esc | KeyCode::Char('?') => {
                 self.help = None;
                 self.help_scroll = 0;
                 return true;
@@ -75,7 +71,7 @@ impl App {
         }
         match key.code {
             KeyCode::Esc => self.picker = None,
-            KeyCode::Char('x') if picker.kind == Kind::Conversations => {
+            KeyCode::Delete if picker.kind == Kind::Conversations => {
                 picker.delete_target =
                     picker
                         .items(&self.view)
@@ -257,6 +253,10 @@ impl App {
                 self.conversation_states.remove(&selected.id);
                 self.history_bounds.remove(&selected.id);
                 self.conversation_drafts.remove(&selected.id);
+                self.image_drafts.remove(&selected.id);
+                self.agent_drafts
+                    .borrow_mut()
+                    .retain(|(owner, _), _| owner != &selected.id);
                 self.interview_forms.remove(&selected.id);
                 self.conversation_projects.remove(&selected.id);
                 self.decision_submissions
@@ -304,15 +304,8 @@ impl App {
     }
 
     fn pick_selected(&mut self) -> bool {
-        let is_slash = self
-            .picker
-            .as_ref()
-            .is_some_and(|p| p.kind == Kind::SlashCommands);
-        let fallback_query = self.picker.as_ref().map(|p| p.query.clone());
         // Guard against a stale out-of-range index (e.g. after a refresh
         // shrank the filtered list): only an in-bounds selection dispatches.
-        // A missing action keeps the SlashCommands fallback below, which
-        // fires for an empty match as before.
         let action = self.picker.as_ref().and_then(|picker| {
             picker
                 .items(&self.view)
@@ -320,13 +313,6 @@ impl App {
                 .map(|(_, action)| action.clone())
         });
         self.picker = None;
-        if action.is_none()
-            && is_slash
-            && let Some(query) = fallback_query
-        {
-            self.input.insert_str(&format!("/{query}"));
-            return true;
-        }
         self.picker_action(action)
     }
 
@@ -366,11 +352,10 @@ impl App {
     fn show_picker_entry(&mut self, entry: usize) {
         self.close_picker_views();
         self.open_details("conversation".into());
-        self.navigation.update_presentation(|presentation| {
-            presentation.tab = crate::lean::tui::WorkbenchTab::Conversation
-        });
+        self.navigation
+            .update_presentation(|presentation| presentation.tab = WorkbenchTab::Conversation);
         if let Some(details) = &mut self.details {
-            details.prepare_workbench_details(None, crate::lean::tui::WorkbenchTab::Conversation);
+            details.prepare_workbench_details(None, WorkbenchTab::Conversation);
         }
         self.set_focus(Focus::Chat);
         self.found = Some(entry);
@@ -379,7 +364,7 @@ impl App {
 
     fn close_picker_views(&mut self) {
         self.remember_workbench();
-        self.navigation.screen = crate::lean::tui::Screen::Graph;
+        self.navigation.screen = Screen::Graph;
         self.details = None;
         self.diff = None;
         self.plan_view = None;
@@ -425,10 +410,11 @@ impl App {
             if let Some(details) = &mut self.details {
                 details.editing = true;
             }
-            self.navigation.focus = NavigationFocus::Composer;
+            self.enter_composer();
             return;
         }
         if self.navigation.focus == NavigationFocus::Composer {
+            self.release_question();
             let text = self
                 .input
                 .text
@@ -443,8 +429,14 @@ impl App {
             });
             return;
         }
+        let origin = (self.navigation.screen == Screen::Workbench && self.details.is_some())
+            .then_some((self.navigation.focus, self.navigation.background_focus));
         self.close_picker_views();
-        self.set_focus(Focus::Chat);
+        self.set_focus(Focus::Graph);
+        self.enter_composer();
+        if let Some(origin) = origin {
+            self.navigation.composer_return = Some(origin);
+        }
         let formatted = format!("@{recipient} ");
         let text = self.input.text.trim_end();
         if text.is_empty() {
@@ -464,6 +456,9 @@ impl App {
         match command {
             Command::Quit => false,
             command => {
+                if command != Command::Help {
+                    self.plan_history = None;
+                }
                 self.run_command(command);
                 true
             }

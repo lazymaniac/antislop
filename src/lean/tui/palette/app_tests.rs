@@ -222,7 +222,7 @@ fn plan_review_opens_regime_picker_and_keeps_plan_review_open_after_selection() 
     app.view.team = Some(Team::Feature);
     app.plan_view = Some(PlanView::new("p1".into()));
 
-    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('M'), KeyModifiers::NONE));
     assert_eq!(
         app.picker.as_ref().map(|picker| picker.kind),
         Some(Kind::Rigor)
@@ -292,10 +292,10 @@ fn plan_review_removes_selected_task_via_retire_confirmation_and_keeps_plan_revi
     plan_view.graph_selected = 1;
     app.plan_view = Some(plan_view);
 
-    app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE));
     assert!(
         app.flow_editor.is_some(),
-        "d in plan review opens the retire confirmation dialog"
+        "D in plan review opens the retire confirmation dialog"
     );
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
@@ -505,13 +505,13 @@ fn picker_refresh_keeps_selected_conversation_or_clamps() {
 }
 
 #[test]
-fn picker_enter_guards_stale_index_and_slash_empty_match_keeps_fallback() {
+fn picker_enter_guards_stale_index_and_keeps_the_draft() {
     use super::super::App;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     let mut app = App::test_app();
     app.input.insert_str("draft");
-    // Stale Enter on a non-slash picker closes without dispatching.
+    // Stale Enter closes without dispatching.
     app.picker = Some(Picker::new(Kind::Commands));
     app.picker.as_mut().unwrap().selected = 999;
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -522,16 +522,6 @@ fn picker_enter_guards_stale_index_and_slash_empty_match_keeps_fallback() {
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(app.picker.is_none());
     assert_eq!(app.input.text, "draft");
-    // Empty SlashCommands match falls back to inserting "/<query>".
-    app.input.clear();
-    let mut slash = Picker::new(Kind::SlashCommands);
-    slash.query = "no-such-command-xyz".into();
-    slash.selected = 99;
-    app.picker = Some(slash);
-    assert!(app.picker.as_ref().unwrap().items(&app.view).is_empty());
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(app.picker.is_none());
-    assert_eq!(app.input.text, "/no-such-command-xyz");
 }
 
 #[test]
@@ -555,7 +545,7 @@ fn picker_delete_confirmation_consumes_navigation_until_y_n_or_esc() {
         },
     ]);
     app.picker = Some(picker);
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
     assert!(app.picker.as_ref().unwrap().confirm_delete);
     // Navigation and typing are consumed while armed.
     for code in [
@@ -575,12 +565,12 @@ fn picker_delete_confirmation_consumes_navigation_until_y_n_or_esc() {
     assert!(!app.picker.as_ref().unwrap().confirm_delete);
     assert!(app.picker.as_ref().unwrap().delete_target.is_none());
     // Esc cancels a re-armed confirmation.
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
     assert!(app.picker.as_ref().unwrap().confirm_delete);
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(!app.picker.as_ref().unwrap().confirm_delete);
     // y confirms for the armed target (the current session stays locked).
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     assert!(!app.picker.as_ref().unwrap().confirm_delete);
     assert!(app.notice.as_deref().unwrap().contains("Stop this session"));
@@ -626,15 +616,17 @@ fn click_label(app: &mut App, label: &str) {
 }
 
 #[test]
-fn mouse_picks_the_painted_item_of_commands_slash_history_and_scrolled_lists() {
+fn mouse_picks_the_painted_item_of_commands_history_and_scrolled_lists() {
     let mut app = App::test_app();
     app.picker = Some(Picker::new(Kind::Commands));
     click_label(&mut app, "Graph style");
     assert!(app.picker.is_none());
     assert!(app.office_view, "toggled exactly once");
 
-    app.picker = Some(Picker::new(Kind::SlashCommands));
-    click_label(&mut app, "/rigor");
+    let mut picker = Picker::new(Kind::Commands);
+    picker.query = "ceremony".into();
+    app.picker = Some(picker);
+    click_label(&mut app, "Rigor / ceremony level");
     assert_eq!(app.picker.as_ref().unwrap().kind, Kind::Rigor);
 
     for text in ["older entry", "newer entry"] {
@@ -919,7 +911,7 @@ fn mouse_wheel_moves_one_entry_inside_the_picker_only() {
     );
 
     app.picker.as_mut().unwrap().query = "Session".into();
-    app.show_help(Help::Picker);
+    app.show_help(Help::Chat);
     drawn_app(&mut app, 80, 8);
     send_mouse(&mut app, MouseEventKind::ScrollDown, inside);
     send_mouse(&mut app, PRESS, inside);
@@ -1004,8 +996,39 @@ fn mouse_release_after_a_pick_does_not_reach_the_native_terminal() {
 }
 
 #[test]
+fn delete_asks_before_deleting_and_dismissing_changes_nothing() {
+    let press = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    for dismiss in [KeyCode::Char('n'), KeyCode::Esc] {
+        let mut app = App::test_app();
+        let mut picker = Picker::new(Kind::Conversations);
+        picker.conversations.push(ConversationItem {
+            id: "other".into(),
+            project: app.project.clone(),
+            title: "Other work".into(),
+        });
+        app.picker = Some(picker);
+
+        press(&mut app, KeyCode::Char('x'));
+        let picker = app.picker.as_ref().unwrap();
+        assert_eq!(picker.query, "x");
+        assert!(!picker.confirm_delete);
+        press(&mut app, KeyCode::Backspace);
+
+        press(&mut app, KeyCode::Delete);
+        assert!(app.picker.as_ref().unwrap().confirm_delete);
+        press(&mut app, dismiss);
+
+        let picker = app.picker.as_ref().unwrap();
+        assert!(!picker.confirm_delete);
+        assert!(picker.delete_target.is_none());
+        assert_eq!(picker.conversations.len(), 1);
+        assert!(app.conversation_deletions.is_empty());
+        assert!(app.notice.is_none());
+    }
+}
+
+#[test]
 fn unsaved_work_asks_again_before_the_session_is_deleted() {
-    use super::super::App;
     let mut app = App::test_app();
     let target = ConversationItem {
         id: "old-session".into(),

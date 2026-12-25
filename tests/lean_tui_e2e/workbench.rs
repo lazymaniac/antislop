@@ -1,11 +1,12 @@
 //! Workbench, Task Sidebar, Tabs, Split PTY, Rounds, Session Overview & TaskInfo E2E cases
 //! (`UI-WB-001`..`UI-WB-009` plus gap cases `UI-WB-010`, `UI-WB-011`).
 
+use crate::support::helpers::leave_autofocused_composer;
 use crate::support::{
     Fixture, FixtureOptions, Foreground, Keyboard, cases,
     helpers::{
-        self, ALT_ENTER, BACKSPACE, CTRL_C, CTRL_K, CTRL_O, CTRL_P, CTRL_T, CTRL_W, CTRL_X, ENTER,
-        ESC, F5, F6, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone, open_writable, quit, settle,
+        self, ALT_ENTER, BACKSPACE, CTRL_C, ENTER, ESC, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone,
+        open_writable, quit, settle, wait_for_prompt_read,
     },
     providers::install_interactive_pty_provider,
 };
@@ -84,9 +85,6 @@ cases! {
     );
 }
 
-const CTRL_B: &[u8] = b"\x02";
-const CTRL_D: &[u8] = b"\x04";
-const CTRL_U: &[u8] = b"\x15";
 // The enhanced-keyboard encoding: a bare 0x1d decodes as Ctrl+5, which native
 // input forwards to the CLI.
 const CTRL_RBRACKET: &[u8] = b"\x1b[93;5u";
@@ -299,8 +297,8 @@ fn entry_role_and_session_workbench() {
     tui.wait_text("Gamma Report / reviewer");
     escape(&mut tui);
 
-    // 5. Ctrl+T opens Session Workbench (conversation target).
-    tui.key(CTRL_T);
+    // 5. `w` opens Session Workbench (conversation target).
+    tui.key(b"w");
     tui.wait_text("SESSION TASKS");
     tui.wait_text("Session / orchestrator");
 
@@ -352,10 +350,10 @@ fn sidebar_navigation_overlay_and_stepping() {
     tui.wait_text("SESSION TASKS");
     tui.wait_text("Unit One / worker");
 
-    // Ctrl+W cycles Worker <-> Reviewer within the same work unit (never jumping to Unit Two).
-    tui.key(CTRL_W);
+    // `W` cycles Worker <-> Reviewer within the same work unit (never jumping to Unit Two).
+    tui.key(b"W");
     tui.wait_text("Unit One / reviewer");
-    tui.key(CTRL_W);
+    tui.key(b"W");
     tui.wait_text("Unit One / worker");
 
     // Shift+Down steps to the next stage (reviewer of Unit One), then to Unit Two.
@@ -372,10 +370,10 @@ fn sidebar_navigation_overlay_and_stepping() {
     tui.click(ux, uy + 2);
     tui.wait_text("Unit Two / worker");
 
-    // Ctrl+B hides sidebar at >= 120 cols, Ctrl+B restores it.
-    tui.key(CTRL_B);
+    // `b` hides sidebar at >= 120 cols, `b` restores it.
+    tui.key(b"b");
     gone(&mut tui, "SESSION TASKS");
-    tui.key(CTRL_B);
+    tui.key(b"b");
     tui.wait_text("SESSION TASKS");
 
     // Resize to narrow (< 90 cols): sidebar auto-collapses.
@@ -383,15 +381,15 @@ fn sidebar_navigation_overlay_and_stepping() {
     gone(&mut tui, "SESSION TASKS");
     tui.wait_text("Goal for Unit Two");
 
-    // Ctrl+B opens full-width sidebar overlay; Enter selects and auto-collapses overlay.
-    tui.key(CTRL_B);
+    // `b` opens full-width sidebar overlay; Enter selects and auto-collapses overlay.
+    tui.key(b"b");
     tui.wait_text("SESSION TASKS");
     tui.key(UP);
     tui.key(ENTER);
     gone(&mut tui, "SESSION TASKS");
 
     // Open overlay again and press Esc to dismiss cleanly back to content.
-    tui.key(CTRL_B);
+    tui.key(b"b");
     tui.wait_text("SESSION TASKS");
     escape(&mut tui);
     gone(&mut tui, "SESSION TASKS");
@@ -499,8 +497,8 @@ fn summary_worker_reviewer_and_dashboard_folding() {
     tui.wait_text("No torn writes on crash");
     tui.wait_text("Directory fsync after rename");
 
-    // Switch to Worker 1 Summary via Ctrl+W: shows goal & provider/metrics in tab strip.
-    tui.key(CTRL_W);
+    // Switch to Worker 1 Summary via `W`: shows goal & provider/metrics in tab strip.
+    tui.key(b"W");
     tui.wait_text("Make storage writes atomic across crashes");
     tui.wait_text("codex");
 
@@ -726,18 +724,6 @@ fn summary_worker_reviewer_and_dashboard_folding() {
     );
 }
 
-/// Wait until the interactive provider has read the turn prompt naming
-/// `request`. Its log is durable, and input typed before this point can reach
-/// the PTY ahead of raw mode and be echoed instead of recorded.
-fn wait_for_prompt_read(tui: &mut Foreground, log: &std::path::Path, request: &str) {
-    tui.wait_for(&format!("provider read {request:?}"), |_| {
-        std::fs::read_to_string(log).is_ok_and(|log| {
-            log.lines()
-                .any(|line| line.starts_with("PASTE:") && line.contains(request))
-        })
-    });
-}
-
 fn live_pty_key_isolation_pin_and_zoom() {
     let root_dir = std::cell::RefCell::new(std::path::PathBuf::new());
     let mut fixture = Fixture::with_options(
@@ -775,15 +761,15 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.wait_text("Other Task Summary");
 
     // Start the interactive PTY provider on orchestrator by sending a message.
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.key(b"start pty");
     tui.key(ENTER);
-    // Exit composer before pressing Ctrl+T so Ctrl+T opens Session Workbench rather than cycling delivery mode.
+    // Exit composer before pressing `w` so it opens Session Workbench instead of being typed.
     escape(&mut tui);
     // A quiet frame does not prove Escape was handled on a loaded host; an
-    // unread Escape would also merge with Ctrl+T into one chord.
+    // unread Escape would also merge with `w` into one chord.
     gone(&mut tui, "enter send");
-    tui.key(CTRL_T);
+    tui.key(b"w");
     tui.wait_text("2 PTY");
     tui.key(b"2");
     tui.wait_text("TERMINAL FOLLOWS");
@@ -807,7 +793,8 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.paste("pty-live-marker");
     tui.wait_text("PASTE:pty-live-marker");
 
-    // Every key (normal chars, Esc, Ctrl+C, F5, F6, Ctrl+P, Ctrl+X, bracketed paste)
+    // Every key (normal chars, command keys, Esc, Ctrl+C and
+    // other chords, bracketed paste)
     // must be forwarded exclusively to the CLI — never intercepted by TUI shortcuts.
     // One key per provider read: a loaded host would otherwise batch them.
     for key in ["h", "e", "l", "l", "o"] {
@@ -827,10 +814,13 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.wait_text("KEY:ESC");
     tui.key(CTRL_C);
     tui.wait_text("KEY:CTRL_C");
-    tui.key(F5);
-    tui.key(F6);
-    tui.key(CTRL_P);
-    tui.key(CTRL_X);
+    tui.key(b"u");
+    tui.key(b" ");
+    tui.key(b":");
+    tui.key(b"X");
+    for retired_chord in [b"\x1b[15~".as_slice(), b"\x1b[17~", b"\x10", b"\x18"] {
+        tui.key(retired_chord);
+    }
     tui.paste("pasted-pty-marker");
     tui.wait_text("PASTE:pasted-pty-marker");
 
@@ -869,8 +859,8 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(SHIFT_DOWN);
     // Exits native input and steps to Orchestrator / Plan reviewer -> step to Other Task Summary.
     tui.wait_text("1 Summary");
-    // 4. Pin the orchestrator terminal with `p`, then switch to Other Task Summary.
-    tui.key(b"p");
+    // 4. Pin the orchestrator terminal with `P`, then switch to Other Task Summary.
+    tui.key(b"P");
     settle(&mut tui);
     let (ox, oy) = tui.wait_text("Other Task Summary");
     tui.click(ox, oy + 2);
@@ -986,7 +976,7 @@ fn split_ratio_clamping_and_dynamic_dock() {
     // Alt+Up / Alt+Down and dynamic Direction Dock expansion with multi-line composer.
     tui.key(ALT_UP);
     tui.key(ALT_DOWN);
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.key(b"line one");
     tui.key(ALT_ENTER);
     tui.key(b"line two");
@@ -1142,12 +1132,10 @@ fn conversation_feed_search_comments_and_documents() {
     tui.key(b"3");
     tui.wait_text("Chronological message number");
 
-    // Scrolling: gg (top), Ctrl+D, PgDn, Ctrl+U, PgUp, G / End (bottom).
+    // Scrolling: gg (top), PgDn, PgUp, G / End (bottom).
     tui.key(b"gg");
     settle(&mut tui);
-    tui.key(CTRL_D);
     tui.key(PAGE_DOWN);
-    tui.key(CTRL_U);
     tui.key(PAGE_UP);
     tui.key(END);
     tui.key(b"G");
@@ -1186,7 +1174,7 @@ fn conversation_feed_search_comments_and_documents() {
     tui.click(cx, cy);
     settle(&mut tui);
 
-    // Comment mutations: `r` (resolve), `o` (reopen), `x` (delete) persisting durably in DB.
+    // Comment mutations: `r` (resolve), `r` (reopen), `d` (delete) persisting durably in DB.
     let cid = *comment_id.borrow() as i64;
     let db_status = |fixture: &Fixture| -> String {
         fixture
@@ -1200,9 +1188,12 @@ fn conversation_feed_search_comments_and_documents() {
     tui.wait_for("comment resolved in DB", |_| {
         db_status(&fixture) == "resolved"
     });
-    tui.key(b"o");
+    tui.wait_text("t1 worker · resolved");
+    tui.key(b"r");
     tui.wait_for("comment reopened in DB", |_| db_status(&fixture) == "open");
-    tui.key(b"x");
+    tui.key(b"d");
+    tui.wait_text("y confirm");
+    tui.key(b"y");
     tui.wait_for("comment deleted in DB", |_| {
         db_status(&fixture) == "deleted"
     });
@@ -1277,8 +1268,8 @@ fn historical_rounds_readonly_and_pty_guards() {
     tui.key(b"2");
     tui.wait_text("Historical PTY is read-only; no retained terminal snapshot is available.");
 
-    // Attempt to send a message on historical Round 1 via `a` -> must NOT open agent composer or send.
-    tui.key(b"a");
+    // Attempt to send a message on historical Round 1 via `i` -> must NOT open agent composer or send.
+    tui.key(b"i");
     settle(&mut tui);
     assert_eq!(fixture.sent_count("should not send"), 0);
 
@@ -1306,14 +1297,15 @@ fn native_input_rejected_recovery_and_retry() {
     );
 
     let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
+    leave_autofocused_composer(&mut tui);
     tui.wait_text("Orchestrator");
 
     // Start the interactive PTY provider on orchestrator.
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.key(b"start pty");
     tui.key(ENTER);
     escape(&mut tui);
-    tui.key(CTRL_T);
+    tui.key(b"w");
     tui.wait_text("2 PTY");
     tui.key(b"2");
     tui.wait_text("TERMINAL FOLLOWS");
@@ -1369,19 +1361,19 @@ fn native_input_rejected_recovery_and_retry() {
     // Ctrl+] leaves the terminal; the manual retry stays quiet as well.
     tui.key(CTRL_RBRACKET);
     settle(&mut tui);
-    tui.key(b"r");
+    tui.key(b"T");
     settle(&mut tui);
     silent(&tui, "manual retry");
 
     // The next orchestrator turn starts a fresh CLI and the view attaches to
     // it. The recovered text is never replayed into it.
     let restarted = "restart pty";
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.key(restarted.as_bytes());
     tui.key(ENTER);
     escape(&mut tui);
     wait_for_prompt_read(&mut tui, &exit_log, restarted);
-    tui.key(b"r");
+    tui.key(b"T");
     settle(&mut tui);
     tui.key(b"t");
     settle(&mut tui);
@@ -1394,7 +1386,7 @@ fn native_input_rejected_recovery_and_retry() {
     // The orchestrator's explicit composer holds the text, unsent.
     tui.key(SHIFT_DOWN);
     settle(&mut tui);
-    tui.key(CTRL_K);
+    tui.key(b"i");
     tui.wait_text("recovered-pty-draft");
     let log = std::fs::read_to_string(&exit_log).unwrap();
     assert!(
@@ -1508,8 +1500,7 @@ fn per_target_and_conversation_state_isolation() {
     tui.key(ENTER);
     tui.wait_text("Filter: alpha-search-token");
 
-    // Switch to Task Beta One via Shift+Down (steps through reviewer:t-a then worker:t-b).
-    tui.key(SHIFT_DOWN);
+    // Switch to Task Beta One via Shift+Down; the reviewers have no sidebar row yet, so it is one step.
     tui.key(SHIFT_DOWN);
     tui.wait_text("Task Beta One / worker");
     tui.key(b"3");
@@ -1521,11 +1512,10 @@ fn per_target_and_conversation_state_isolation() {
         tui.display.text()
     );
 
-    // Switch to Session 2 via Ctrl+O picker (type filter + Enter).
-    tui.key(CTRL_O);
-    // The picker titles a session by its branch, which slugs the scope.
+    // Switch to Session 2 via `o` picker (type filter + Enter).
+    tui.key(b"o");
     tui.wait_text("second session scope");
-    tui.key(b"Second Session");
+    tui.key(b"second session");
     tui.key(ENTER);
     tui.wait_text(second_title);
     assert!(
@@ -1533,8 +1523,8 @@ fn per_target_and_conversation_state_isolation() {
         "Session 1 query bled into Session 2"
     );
 
-    // Switch back to Session 1 via Ctrl+O picker.
-    tui.key(CTRL_O);
+    // Switch back to Session 1 via `o` picker.
+    tui.key(b"o");
     tui.wait_text("workbench e2e scope");
     tui.key(b"workbench e2e");
     tui.key(ENTER);
@@ -1574,7 +1564,7 @@ fn session_completion_overview_and_plan_review_dock() {
         });
         let mut tui = fixture.foreground(140, 40, Keyboard::Enhanced);
         tui.wait_text("Orchestration");
-        tui.key(CTRL_T);
+        tui.key(b"w");
         tui.wait_text("Session completion");
         tui.wait_text("Final branch: antislop/session/done-branch");
         tui.wait_text("Create PR");
@@ -1618,12 +1608,12 @@ fn session_completion_overview_and_plan_review_dock() {
         // Close the auto-opened Plan View to return to the Workbench.
         escape(&mut tui);
         gone(&mut tui, "Plan CTA Witness");
-        // Open Session Workbench (Ctrl+T) and switch to Conversation (`3`).
-        tui.key(CTRL_T);
+        // Open Session Workbench (`w`) and switch to Conversation (`3`).
+        tui.key(b"w");
         tui.wait_text("3 Conversation");
         tui.key(b"3");
         settle(&mut tui);
-        let (bx, by) = tui.wait_text("Review plan · Ctrl+L");
+        let (bx, by) = tui.wait_text("Review plan · p");
         gone(&mut tui, "Review & accept proposed plan");
         gone(&mut tui, "Attachments · drop or paste image");
         tui.click(bx, by);

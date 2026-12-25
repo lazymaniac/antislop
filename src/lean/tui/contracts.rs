@@ -247,7 +247,7 @@ impl WorkbenchTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NavigationFocus {
     #[default]
-    Chat,
+    Navigation,
     Graph,
     WorkbenchList,
     WorkbenchContent,
@@ -304,6 +304,7 @@ pub struct NavigationState {
     pub target: WorkbenchTarget,
     pub focus: NavigationFocus,
     pub presentations: std::collections::HashMap<WorkbenchTarget, WorkbenchPresentation>,
+    pub composer_return: Option<(NavigationFocus, Focus)>,
     pub session_delivery: crate::lean::store::Delivery,
     pub compact_secondary: bool,
     pub work_selection: Option<super::work_units::WorkSelection>,
@@ -315,7 +316,7 @@ impl NavigationState {
     pub fn set_surface_focus(&mut self, focus: Focus) {
         self.background_focus = focus;
         self.focus = match focus {
-            Focus::Chat => NavigationFocus::Chat,
+            Focus::Chat => NavigationFocus::Navigation,
             Focus::Graph => NavigationFocus::Graph,
         };
     }

@@ -128,8 +128,11 @@ impl Poller {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::daemon::{SessionActionKind, SessionActionResult};
-    use serde_json::json;
+    use crate::lean::daemon::{SessionActionKind, SessionActionResult, socket};
+    use crate::lean::tui::{NavigationFocus, Screen, decision_queue::PromptFocus, update_channel};
+    use serde_json::{json, to_writer};
+    use std::os::unix::net::UnixListener;
+    use std::thread;
 
     #[test]
     fn replay_waits_for_unseen_completion_before_allowing_a_retry() {
@@ -152,6 +155,7 @@ mod tests {
             app.apply_update(replay.event_update(reply, cursor));
         };
         let confirm = |app: &mut App| {
+            app.prompt_focus = PromptFocus::Focused;
             for code in [event::KeyCode::Char('2'), event::KeyCode::Enter] {
                 assert!(app.key(event::KeyEvent::new(code, event::KeyModifiers::NONE)));
             }
@@ -188,7 +192,7 @@ mod tests {
             &mut old_cursor,
         );
         assert!(initial.stop.load(Ordering::SeqCst));
-        let (sender, receiver) = crate::lean::tui::update_channel(2);
+        let (sender, receiver) = update_channel(2);
         let initial = Poller {
             updates: sender,
             ..initial
@@ -306,5 +310,105 @@ mod tests {
             app.session_action_submissions[&conversation][&7][0].action,
             SessionActionKind::CreatePr
         );
+    }
+
+    fn replay(app: &mut App, events: Value) {
+        app.apply_update(Update::Events {
+            conversation: app.conversation.clone(),
+            generation: app.generation,
+            events: events.as_array().unwrap().clone(),
+            idle: true,
+            observer: false,
+        });
+    }
+
+    #[test]
+    fn an_empty_session_delivers_its_initial_load() {
+        use std::io::{BufRead, BufReader, Write};
+        let state = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(socket(state.path())).unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut request)
+                .unwrap();
+            to_writer(&mut stream, &json!({"data":{"events":[]},"error":null})).unwrap();
+            stream.write_all(b"\n").unwrap();
+        });
+        let (sender, receiver) = update_channel(4);
+        let poller = Poller {
+            client: Client::at(state.path()),
+            updates: sender,
+            conversation: "empty".into(),
+            generation: 1,
+            stop: Default::default(),
+            history_bound: Default::default(),
+        };
+        assert!(poller.poll_once(&mut HistoryCursor::default()));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(Update::Events { events, .. }) if events.is_empty()
+        ));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn only_an_untouched_empty_session_opens_in_the_composer() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let mut app = App::test_app();
+        app.open("empty".into());
+        assert_ne!(app.navigation.focus, NavigationFocus::Composer);
+        replay(&mut app, json!([]));
+        assert_eq!(app.navigation.focus, NavigationFocus::Composer);
+
+        app.open("history".into());
+        replay(
+            &mut app,
+            json!([{"seq":1,"kind":"message","payload":{"author":"user","text":"Earlier"}}]),
+        );
+        assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+        replay(&mut app, json!([]));
+        assert_eq!(
+            app.navigation.focus,
+            NavigationFocus::Graph,
+            "a later empty batch moved the focus decided by the first one"
+        );
+
+        app.open("navigated".into());
+        app.key(KeyEvent::from(KeyCode::Char(':')));
+        app.key(KeyEvent::from(KeyCode::Esc));
+        replay(&mut app, json!([]));
+        assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+
+        app.open("prompted".into());
+        replay(
+            &mut app,
+            json!([{"seq":1,"kind":"approval_requested","payload":{
+                "request":"run","role":"worker:t1","provider":"codex","summary":"Run?",
+                "decider":"user","options":[{"id":"allow","label":"Allow","decision":"allow"}]}}]),
+        );
+        assert_ne!(app.navigation.focus, NavigationFocus::Composer);
+
+        app.open("history".into());
+        replay(&mut app, json!([]));
+        assert_eq!(
+            app.navigation.focus,
+            NavigationFocus::Graph,
+            "a revisited conversation must be restored as it was left"
+        );
+
+        app.apply_update(Update::ConversationCreated {
+            project: Default::default(),
+            state_dir: app.client.state_dir().to_path_buf(),
+            request_id: app.new_conversation_request_id,
+            generation: app.generation,
+            result: Ok("created".into()),
+        });
+        assert_eq!(app.navigation.focus, NavigationFocus::Composer);
+        replay(&mut app, json!([]));
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+        assert_eq!(app.navigation.screen, Screen::Graph);
     }
 }

@@ -87,7 +87,8 @@ impl App {
             return true;
         }
         match self.input_owner(InputKind::Paste) {
-            InputOwner::History
+            InputOwner::Confirm
+            | InputOwner::History
             | InputOwner::Help
             | InputOwner::Flow
             | InputOwner::Filters

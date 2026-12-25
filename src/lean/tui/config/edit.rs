@@ -3,6 +3,15 @@ use super::model::{DetailPage, PresentationStop};
 use super::*;
 
 impl ConfigEditor {
+    pub(in crate::lean::tui) fn accepts_text(&self) -> bool {
+        !self.pending
+            && self.adding.is_none()
+            && self.model_picker.is_none()
+            && self.pager_detail.is_none()
+            && self.selected_section.is_none()
+            && !self.fields.is_empty()
+    }
+
     /// Mark an ordinary edit without hiding a latched preflight conflict.
     /// Refresh-created conflicts intentionally retain the historical
     /// "Unsaved changes" status until `source` restores their guidance.
