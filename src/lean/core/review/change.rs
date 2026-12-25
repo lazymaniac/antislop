@@ -77,7 +77,15 @@ impl Core {
         // Keep the review-to-orchestrator handoff atomic to idle observers
         // and cancellation, using the same outer lock as plan completion.
         let _plans = self.activity.plans.lock().expect("plans mutex");
-        let _ = publish_code_review(&self, &work, &review);
+        if let Err(error) = publish_code_review(&self, &work, &review, (false, false)) {
+            self.notice(
+                &work.conversation,
+                &format!(
+                    "could not store the code review of task {}: {error}",
+                    work.spec.id
+                ),
+            );
+        }
         self.finish_recovered(
             &work.conversation,
             &format!("{CODE_REVIEW}:{}", work.task_id),
@@ -92,6 +100,8 @@ impl Core {
             .remove(&work.conversation);
     }
 
+    /// Publishes a recovered code review, unless it already was. False when a
+    /// cancellation came first.
     pub(in crate::lean) fn recover_code_review(
         self: &Arc<Self>,
         conversation: &str,
@@ -100,31 +110,26 @@ impl Core {
         turn_id: &str,
         answer: Option<String>,
         cancel: &AtomicBool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let task = self.task_unscoped(plan, task_id)?;
         let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
-        let (recorded, posted) =
+        let published =
             self.store
                 .code_review_published(turn_id, &spec.id, &review_heading(&spec))?;
-        if posted {
-            return self.store.finish_continuation(turn_id);
+        if published == (true, true) {
+            return Ok(true);
         }
         let work = self.load_code_review(conversation, plan, task)?;
         let review = review_outcome(self, &work, answer);
         let _plans = self.activity.plans.lock().expect("plans mutex");
         if cancel.load(Ordering::SeqCst) {
-            return Ok(());
+            return Ok(false);
         }
-        if !recorded {
-            publish_code_review(self, &work, &review)?;
-        } else if let Ok(verdict) = &review {
-            publish_review_message(self, &work, verdict)?;
-        }
-        self.store.finish_continuation(turn_id)?;
+        let stored = publish_code_review(self, &work, &review, published);
         if !cancel.load(Ordering::SeqCst) {
             self.wake(conversation);
         }
-        Ok(())
+        stored.map(|()| true)
     }
 
     /// Open comments targeting the plan document or whole plan `plan_id`.
@@ -308,7 +313,27 @@ fn review_failure(core: &Core, work: &CodeReview) -> String {
         .unwrap_or_else(|| "no reason recorded".into())
 }
 
+/// Stores the review's event and message, except those already stored. A
+/// failure of one does not keep the other from being stored.
 fn publish_code_review(
+    core: &Core,
+    work: &CodeReview,
+    review: &std::result::Result<Verdict, String>,
+    (recorded, posted): (bool, bool),
+) -> Result<()> {
+    let event = if recorded {
+        Ok(())
+    } else {
+        record_code_review(core, work, review)
+    };
+    let message = match review {
+        Ok(verdict) if !posted => publish_review_message(core, work, verdict),
+        _ => Ok(()),
+    };
+    event.and(message)
+}
+
+fn record_code_review(
     core: &Core,
     work: &CodeReview,
     review: &std::result::Result<Verdict, String>,
@@ -323,9 +348,6 @@ fn publish_code_review(
         "code_review",
         &payload,
     )?;
-    if let Ok(verdict) = review {
-        publish_review_message(core, work, verdict)?;
-    }
     Ok(())
 }
 

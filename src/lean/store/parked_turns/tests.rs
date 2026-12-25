@@ -2,6 +2,7 @@ use super::*;
 use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::native::transport::SubmissionTracker;
 use serde_json::json;
+use std::sync::Arc;
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -628,10 +629,9 @@ fn parked_submission_state_refuses_a_second_write_of_the_original_prompt() {
     let turn = fixture.turn("orchestrator");
     let tracker = || {
         // Each tracker gets a fresh Store connection, as after a daemon crash.
-        let store =
-            std::sync::Arc::new(Store::open(&fixture.directory.path().join("core.db")).unwrap());
+        let store = Arc::new(Store::open(&fixture.directory.path().join("core.db")).unwrap());
         let mut tracker = SubmissionTracker::new(&turn, PromptOrigin::Original);
-        tracker.set_durable_hook(Some(std::sync::Arc::new(move |record| {
+        tracker.set_durable_hook(Some(Arc::new(move |record| {
             store.record_submission(&record)
         })));
         tracker

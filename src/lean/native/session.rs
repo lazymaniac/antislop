@@ -1,4 +1,6 @@
 use super::*;
+use crate::config::ProviderKind;
+
 impl Session {
     pub(super) fn start(
         core: &Core,
@@ -154,8 +156,6 @@ impl Session {
                     agent::name(self.spec.provider)
                 ))
             });
-        // A process that exited cannot be parked: its quota line reports the
-        // exit. Login and dialog causes keep their own marker.
         let record = self.submission_record()?;
         // A limit printed after the terminal result does not undo that result.
         let completed = record.state == agent::SubmissionState::Completed;
@@ -173,6 +173,8 @@ impl Session {
                 })
                 .flatten();
             drop(baseline);
+            // A process that exited cannot be parked: its quota line reports
+            // the exit. Login and dialog causes keep their own marker.
             if let Some(cause) = stop
                 && cause != StopCause::ProviderLimit
                 && !(cause == StopCause::UnexpectedDialog && self.approval().is_some())
@@ -242,7 +244,7 @@ impl Session {
         evidence: Vec<String>,
     ) -> Result<agent::ParkedBlock> {
         let record = self.submission_record()?;
-        let timing = reset_time::ParkTiming::current();
+        let timing = reset_time::ParkTiming::from_env();
         let mut submission_evidence = record.evidence;
         submission_evidence.push(format!(
             "park timing: grace={}s poll={}s",
@@ -500,16 +502,10 @@ impl Session {
             }
             Err(error) => return Err(error),
         };
-        // A failed/cancelled turn must never spawn provider history queries.
-        // A parked turn may still have learned its identity through the
-        // gateway, so that path learns it too before returning.
-        if (result.is_err() || matches!(result, Ok(agent::RunOutcome::Parked(_))))
-            && let Some(id) = self.gateway.session()
-        {
-            // Do not launch provider history/discovery commands on a failed
-            // or cancelled turn.  The gateway identity is already verified;
-            // get_or_insert keeps a late identity immutable.
-            self.identity.lock().map_err(invalid)?.get_or_insert(id);
+        // A turn that did not complete never spawns provider history queries,
+        // but the gateway may already have named its session.
+        if !matches!(result, Ok(agent::RunOutcome::Completed(_))) {
+            self.remember_identity(self.gateway.session());
         }
         self.executing.store(false, Ordering::SeqCst);
         self.hold_on_pause.store(false, Ordering::SeqCst);
@@ -700,24 +696,16 @@ impl Session {
                     return None;
                 }
                 match self.spec.provider {
-                    crate::config::ProviderKind::Opencode => {
+                    ProviderKind::Opencode => {
                         self.opencode_session(&registry.claimed(), Some(cancel))
                     }
-                    crate::config::ProviderKind::Codex => discovery::codex_session(
-                        &registry.codex_home()?,
-                        &self.spec.cwd,
-                        turn,
-                        self.started_ms,
-                        &registry.claimed(),
-                    ),
+                    ProviderKind::Codex => {
+                        registry.codex_rollout(&self.spec.cwd, turn, self.started_ms)
+                    }
                     _ => None,
                 }
             });
-            if let Some(id) = found
-                && let Ok(mut identity) = self.identity.lock()
-            {
-                identity.get_or_insert(id);
-            }
+            self.remember_identity(found);
         }
         self.verified_identity()
     }
@@ -740,7 +728,7 @@ impl Session {
         Ok(self.submission.lock().map_err(invalid)?.record())
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by the parking task"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests read it"))]
     /// Report a verified identity or an explicitly unbound one, with the
     /// independent evidence sources that led to that state.
     pub(crate) fn identity_discovery(&self) -> Result<transport::IdentityDiscovery> {
@@ -765,11 +753,7 @@ impl Session {
     ) -> Result<agent::RunOutcome> {
         match self.execute_inner(registry, turn, prompt, cancel) {
             Ok(outcome) => Ok(agent::RunOutcome::Completed(outcome)),
-            Err(error)
-                if error
-                    .to_string()
-                    .starts_with(&format!("[{}]", StopCause::ProviderLimit.marker())) =>
-            {
+            Err(error) if is_limit_stop(&error) => {
                 match self.limit_block.lock().map_err(invalid)?.clone() {
                     Some(block) => Ok(agent::RunOutcome::Parked(block)),
                     None => Err(error),
@@ -808,9 +792,7 @@ impl Session {
 
     fn submit_turn(&self, turn: &str, prompt: &str, cancel: &AtomicBool) -> Result<bool> {
         self.wait_ready(cancel).inspect_err(|error| {
-            if error.to_string() != mcp::CANCELLED
-                && !error.to_string().contains("[provider_limit]")
-            {
+            if error.to_string() != mcp::CANCELLED && !is_limit_stop(error) {
                 self.startup_failed.store(true, Ordering::SeqCst);
             }
         })?;
@@ -1058,10 +1040,15 @@ impl Session {
             return;
         }
         let found = self.gateway.session().or_else(|| {
-            (self.spec.provider == crate::config::ProviderKind::Opencode)
+            (self.spec.provider == ProviderKind::Opencode)
                 .then(|| self.opencode_session(&registry.claimed(), None))
                 .flatten()
         });
+        self.remember_identity(found);
+    }
+
+    /// Keeps the first identity learned: a later one never replaces it.
+    fn remember_identity(&self, found: Option<String>) {
         if let Some(id) = found
             && let Ok(mut identity) = self.identity.lock()
         {
@@ -1131,6 +1118,14 @@ impl Session {
             .then(|| first["id"].as_str().map(str::to_owned))
             .flatten()
     }
+}
+
+/// Whether the wait loops stopped on a provider limit, as
+/// `check_alive_for_wait` reports it.
+fn is_limit_stop(error: &Error) -> bool {
+    error
+        .to_string()
+        .starts_with(&format!("[{}]", StopCause::ProviderLimit.marker()))
 }
 
 fn configure_tool_phase(core: &Core, conversation: &str, gateway: &mcp::Gateway) -> Result<()> {

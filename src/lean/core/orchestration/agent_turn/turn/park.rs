@@ -5,10 +5,13 @@
 
 use super::*;
 use crate::lean::agent::PromptOrigin;
+use crate::lean::core::orchestration::approvals::approver;
+use crate::lean::mcp::{self, CANCELLED};
 use crate::lean::native::transport::DurableSubmitHook;
 use crate::lean::store::parked_turns::{
     Attribution, Continuation, LaunchAuthority, LaunchEvidence, ParkPolicy, ParkRequest, ParkedSpec,
 };
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub(super) const TICK: Duration = Duration::from_millis(100);
@@ -73,8 +76,8 @@ impl Send {
 pub(super) struct ParkedRun<'a> {
     pub(super) core: &'a Core,
     pub(super) state: &'a TurnState<'a>,
-    pub(super) inputs: &'a Arc<std::sync::Mutex<TurnInputs>>,
-    pub(super) handler: &'a Arc<crate::lean::mcp::Handler>,
+    pub(super) inputs: &'a Arc<Mutex<TurnInputs>>,
+    pub(super) handler: &'a Arc<mcp::Handler>,
     pub(super) cancel: &'a AtomicBool,
     pub(super) events: &'a TurnEvents<'a>,
     pub(super) prompt: &'a str,
@@ -88,7 +91,7 @@ impl ParkedRun<'_> {
         let native = &prepared.native;
         native.set_tool_handler(self.handler.clone())?;
         native.set_protocol_observer(protocol_observer(self.core, self.state))?;
-        native.set_approver(crate::lean::core::orchestration::approvals::approver(
+        native.set_approver(approver(
             self.core,
             self.state.conversation,
             &self.state.role,
@@ -169,10 +172,7 @@ impl ParkedRun<'_> {
     }
 
     pub(super) fn require_live(&self) -> Result<()> {
-        crate::require(
-            !self.cancel.load(Ordering::SeqCst),
-            crate::lean::mcp::CANCELLED,
-        )?;
+        require(!self.cancel.load(Ordering::SeqCst), CANCELLED)?;
         check_task_inputs(self.core, &self.state.role)
     }
 

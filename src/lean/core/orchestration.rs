@@ -9,5 +9,7 @@ pub(in crate::lean) mod planning_context;
 pub(in crate::lean) mod prompt_helpers;
 pub(in crate::lean) mod unanswered;
 
-pub(in crate::lean) type RecoveredReply<'a> =
-    Box<dyn FnOnce(&str, &std::sync::atomic::AtomicBool) -> crate::Result<()> + 'a>;
+use crate::Result;
+use std::sync::atomic::AtomicBool;
+
+pub(in crate::lean) type RecoveredReply<'a> = Box<dyn FnOnce(&str, &AtomicBool) -> Result<()> + 'a>;

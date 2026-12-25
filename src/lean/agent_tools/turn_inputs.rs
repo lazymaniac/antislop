@@ -54,6 +54,23 @@ pub(crate) struct ParkedInput<B = String> {
     pub complete: bool,
 }
 
+impl<B> ParkedInput<B> {
+    pub(crate) fn with_body<C>(
+        &self,
+        convert: impl FnOnce(&B) -> Result<C>,
+    ) -> Result<ParkedInput<C>> {
+        Ok(ParkedInput {
+            id: self.id.clone(),
+            label: self.label.clone(),
+            body: convert(&self.body)?,
+            required: self.required,
+            next: self.next.clone(),
+            served: self.served.clone(),
+            complete: self.complete,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct TurnInputs {
     entries: BTreeMap<String, Entry>,

@@ -1,8 +1,7 @@
 //! Typed transport evidence shared by native sessions and the park context.
 //!
-//! This module intentionally has no database dependency.  The durable hook is
-//! supplied by the caller: t1 records the state transitions and fixture
-//! tests observe them, while t2 can persist the same records.
+//! This module intentionally has no database dependency: the caller supplies
+//! the durable hook that persists each state transition.
 
 use crate::lean::agent::{PromptOrigin, SubmissionState};
 use crate::{Result, invalid};
@@ -155,7 +154,7 @@ impl SubmissionTracker {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "read by the parking task"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests read it"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum IdentityEvidence {
     Launch(String),
@@ -163,21 +162,21 @@ pub(crate) enum IdentityEvidence {
     ProviderMetadata(String),
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "read by the parking task"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests read it"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum IdentityState {
     Unbound,
     Verified(String),
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "read by the parking task"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests read it"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IdentityDiscovery {
     pub state: IdentityState,
     pub evidence: Vec<IdentityEvidence>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "read by the parking task"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests read it"))]
 impl IdentityDiscovery {
     pub(crate) fn verified_id(&self) -> Option<&str> {
         match &self.state {
@@ -187,7 +186,7 @@ impl IdentityDiscovery {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "read by the parking task"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests read it"))]
 /// Convert the session's verified identity and its independent evidence
 /// sources into the public discovery shape.  A late gateway identity is added
 /// only by the session's immutable `get_or_insert` path.
@@ -231,7 +230,7 @@ mod tests {
         let mut pty = Vec::new();
         let result: Result<()> = tracker.write("before first paste", || {
             pty.extend_from_slice(b"partial");
-            Err(crate::invalid("injected PTY failure"))
+            Err(invalid("injected PTY failure"))
         });
         assert!(result.is_err());
         assert_eq!(tracker.state(), SubmissionState::PossiblySubmitted);

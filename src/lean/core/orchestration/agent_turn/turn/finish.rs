@@ -49,7 +49,8 @@ fn finish_success(
 }
 
 /// The one durable end of a turn. A turn that parked ends through its park,
-/// which records the status, event and receipt together.
+/// which records the status, event and receipt together. Without a park the
+/// caller announces a turn that did not succeed, after its mail is settled.
 fn settle(
     core: &Core,
     events: &TurnEvents<'_>,
@@ -85,22 +86,8 @@ fn finish_failure(
         TurnStatus::Failed
     };
     let error = agent::persisted_error(&error.to_string());
-    let parked = events.park_claim.borrow().clone();
-    match &parked {
-        Some(claim) => {
-            let details = json!({"prompt_bytes": events.prompt_bytes.get()});
-            core.store.finish_parked_with(
-                &events.turn.id,
-                claim.as_deref(),
-                status,
-                Some(&error),
-                details,
-            )?;
-        }
-        None => core
-            .store
-            .finish_turn(&events.turn.id, status, Some(&error))?,
-    }
+    let measured = json!({"prompt_bytes": events.prompt_bytes.get()});
+    settle(core, &events, status, Some(&error), measured)?;
     record_failed_mail(&events, &error);
     let steered = core.store.requeue_steered(&events.turn.id)?;
     if !steered.is_empty() {
@@ -114,7 +101,7 @@ fn finish_failure(
             }),
         );
     }
-    if parked.is_none() {
+    if events.park_claim.borrow().is_none() {
         events.announce(
             "turn_finished",
             json!({
@@ -173,9 +160,9 @@ mod tests {
             conversation: conversation.clone(),
             turn: turn.clone(),
             inbox: vec![],
-            persistence_error: std::cell::RefCell::new(None),
-            prompt_bytes: std::cell::Cell::new(None),
-            park_claim: std::cell::RefCell::new(None),
+            persistence_error: RefCell::new(None),
+            prompt_bytes: Cell::new(None),
+            park_claim: RefCell::new(None),
         };
         assert!(
             finish(

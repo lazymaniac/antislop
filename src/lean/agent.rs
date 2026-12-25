@@ -9,6 +9,7 @@ use errors::redact_error;
 pub use errors::{OUTPUT, clip, clip_tail};
 
 use crate::config::ProviderKind;
+use crate::{Result, invalid};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
@@ -64,21 +65,11 @@ pub struct ParkedBlock {
     pub raw_line: String,
     pub raw_screen: String,
     /// The transport state at the refusal, including whether any PTY write
-    /// was attempted.  This is evidence for the next park-context stage; t1
-    /// does not persist it itself.
+    /// was attempted. What a wake may type is decided by the durable
+    /// submission record, not by this copy.
     pub submission_state: SubmissionState,
     pub submission_evidence: Vec<String>,
     pub prompt_origin: PromptOrigin,
-}
-
-impl ParkedBlock {
-    pub fn submission_state(&self) -> SubmissionState {
-        self.submission_state
-    }
-
-    pub fn submission_evidence(&self) -> &[String] {
-        &self.submission_evidence
-    }
 }
 
 /// What one `Session::run` produced: a completed turn, or a fresh
@@ -181,11 +172,31 @@ pub fn name(provider: ProviderKind) -> &'static str {
     }
 }
 
+pub(crate) fn provider(name: &str) -> Result<ProviderKind> {
+    serde_json::from_value(name.into()).map_err(|_| invalid(format!("unknown provider {name}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::process::CommandExt;
     use std::process::Command;
+
+    #[test]
+    fn a_recorded_provider_name_reads_back_as_its_provider() {
+        for kind in [
+            ProviderKind::Agy,
+            ProviderKind::Codex,
+            ProviderKind::Claude,
+            ProviderKind::Gemini,
+            ProviderKind::Opencode,
+            ProviderKind::Pi,
+        ] {
+            assert_eq!(provider(name(kind)).unwrap(), kind);
+        }
+        let error = provider("nobody").unwrap_err().to_string();
+        assert!(error.contains("unknown provider nobody"), "{error}");
+    }
 
     #[test]
     fn persisted_diagnostics_keep_causes_and_redact_credentials() {

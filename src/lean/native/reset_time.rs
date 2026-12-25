@@ -36,10 +36,6 @@ impl ParkTiming {
         }
     }
 
-    pub fn current() -> Self {
-        Self::from_env()
-    }
-
     pub fn grace_secs(&self) -> u64 {
         self.grace.as_secs()
     }

@@ -13,12 +13,13 @@ use crate::lean::{
     AUDITOR, CODE_REVIEW, ORCHESTRATOR, PLAN_REVIEWER, PLANNER, PLANNER_DRAFT, Startup, TurnCaller,
     TurnSetup,
 };
+use std::process::Command;
 
 const HOUR: i64 = 3_600_000;
 
 fn init_git_project(dir: &Path) -> String {
     assert!(
-        std::process::Command::new("git")
+        Command::new("git")
             .args(["init", "-q", "-b", "main"])
             .current_dir(dir)
             .status()
@@ -488,8 +489,8 @@ sys.exit(0)
     stop(&harness);
 }
 
-/// An independent code review of an approved change, parked until the reset.
-fn park_code_review(harness: &mut Harness) -> (store::Task, String, i64) {
+/// An approved writer change in a project of its own, and that project.
+fn approved_change(harness: &mut Harness) -> (store::Task, PathBuf) {
     let project = harness.directory.path().join("repo");
     std::fs::create_dir(&project).unwrap();
     let base = init_git_project(&project);
@@ -517,7 +518,12 @@ fn park_code_review(harness: &mut Harness) -> (store::Task, String, i64) {
     task.result = Some(base);
     task.status = status::APPROVED.into();
     harness.core.store.update_task(&task).unwrap();
+    (task, project)
+}
 
+/// An independent code review of an approved change, parked until the reset.
+fn park_code_review(harness: &mut Harness) -> (store::Task, String, i64) {
+    let (task, project) = approved_change(harness);
     let reset_at = store::now_ms() + HOUR;
     let turn = park_turn(
         harness,
@@ -537,8 +543,7 @@ fn park_code_review(harness: &mut Harness) -> (store::Task, String, i64) {
     (task, turn, reset_at)
 }
 
-/// The notices of parked turns that could not be recovered.
-fn recovery_failures(harness: &Harness) -> Vec<serde_json::Value> {
+fn notices_with(harness: &Harness, text: &str) -> Vec<serde_json::Value> {
     harness
         .core
         .store
@@ -546,48 +551,119 @@ fn recovery_failures(harness: &Harness) -> Vec<serde_json::Value> {
         .unwrap()
         .into_iter()
         .map(|event| event.payload)
-        .filter(|payload| payload.to_string().contains("could not recover the parked"))
+        .filter(|payload| {
+            payload["text"]
+                .as_str()
+                .is_some_and(|line| line.contains(text))
+        })
         .collect()
+}
+
+/// The notices of parked turns that could not be recovered.
+fn recovery_failures(harness: &Harness) -> Vec<serde_json::Value> {
+    notices_with(harness, "could not recover the parked")
+}
+
+fn code_review_messages(harness: &Harness) -> usize {
+    harness
+        .core
+        .store
+        .messages_by(&harness.conversation, CODE_REVIEW, 0)
+        .unwrap()
+        .len()
+}
+
+fn finished_code_reviews(harness: &Harness) -> usize {
+    harness
+        .core
+        .store
+        .events_since(&harness.conversation, 0, 500)
+        .unwrap()
+        .iter()
+        .filter(|event| event.kind == "code_review" && event.payload["status"] == "done")
+        .count()
+}
+
+/// Refuses one of the two writes that publish a code review. With it, how
+/// many finished events and messages can still be stored.
+const REFUSED_REVIEW_WRITES: [(&str, usize, usize); 2] = [
+    (
+        "CREATE TRIGGER refuse BEFORE INSERT ON messages WHEN NEW.author='code-review'
+           BEGIN SELECT RAISE(ABORT,'disk full'); END",
+        1,
+        0,
+    ),
+    (
+        "CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind='code_review'
+           AND json_extract(NEW.payload,'$.status')='done'
+           BEGIN SELECT RAISE(ABORT,'disk full'); END",
+        0,
+        1,
+    ),
+];
+
+fn execute_sql(harness: &Harness, statement: &str) {
+    harness.core.store.db().execute_batch(statement).unwrap();
 }
 
 #[test]
 fn parked_role_recovery_keeps_an_unpublished_code_review_for_the_next_start() {
-    let mut harness = Harness::new(ProviderKind::Claude);
-    let (_, turn, _) = park_code_review(&mut harness);
-    settle_with(&harness, &turn, &approval("passed"));
-    let sql = |harness: &Harness, statement: &str| {
-        harness.core.store.db().execute_batch(statement).unwrap();
-    };
-    sql(
-        &harness,
-        "CREATE TRIGGER full_disk BEFORE INSERT ON messages WHEN NEW.author='code-review'
-           BEGIN SELECT RAISE(ABORT,'disk full'); END",
-    );
-    harness.reopen(Startup::Resume);
-    until("the failed publish is reported", || {
-        !recovery_failures(&harness).is_empty()
-    });
-    until("idle", || !harness.core.busy());
-    assert_eq!(harness.owed(), 1);
+    for (refuse, events, messages) in REFUSED_REVIEW_WRITES {
+        let mut harness = Harness::new(ProviderKind::Claude);
+        let (_, turn, _) = park_code_review(&mut harness);
+        settle_with(&harness, &turn, &approval("passed"));
+        execute_sql(&harness, refuse);
+        harness.reopen(Startup::Resume);
+        until("the failed publish is reported", || {
+            recovery_failures(&harness).len() == 1
+        });
+        until("idle", || !harness.core.busy());
+        assert_eq!(harness.owed(), 1);
+        assert_eq!(finished_code_reviews(&harness), events);
+        assert_eq!(code_review_messages(&harness), messages);
 
-    sql(&harness, "DROP TRIGGER full_disk");
-    harness.reopen(Startup::Resume);
-    until("the review is published", || harness.owed() == 0);
-    let messages = harness
-        .core
-        .store
-        .messages_by(&harness.conversation, CODE_REVIEW, 0)
-        .unwrap();
-    assert_eq!(messages.len(), 1);
-    assert_eq!(harness.count("code_review"), 1);
-    stop(&harness);
+        execute_sql(&harness, "DROP TRIGGER refuse");
+        harness.reopen(Startup::Resume);
+        until("the review is published", || harness.owed() == 0);
+        assert_eq!(finished_code_reviews(&harness), 1);
+        assert_eq!(code_review_messages(&harness), 1);
+        stop(&harness);
+    }
+}
+
+#[test]
+fn a_code_review_stores_what_it_can_and_reports_the_rest() {
+    for (refuse, events, messages) in REFUSED_REVIEW_WRITES {
+        let mut harness = Harness::with(
+            ProviderKind::Claude,
+            false,
+            r#"
+print(json.dumps({"type": "text", "part": {"text": json.dumps({"approved": True, "findings": []})}}))
+sys.exit(0)
+"#,
+        );
+        let (task, _) = approved_change(&mut harness);
+        execute_sql(&harness, refuse);
+        harness
+            .core
+            .review_change(&harness.conversation, &task.plan_id, &task.id)
+            .unwrap();
+        until("the failed write is reported", || {
+            notices_with(&harness, "could not store the code review of task t1").len() == 1
+        });
+        assert_eq!(notices_with(&harness, "disk full").len(), 1);
+        assert_eq!(finished_code_reviews(&harness), events);
+        assert_eq!(code_review_messages(&harness), messages);
+        stop(&harness);
+    }
 }
 
 /// C2: Real restart fixture for independent code-review (`SessionPolicy::Independent`)
 /// proving verified native resume identity, exact scope, single publication, no generic wake.
 #[test]
 fn parked_role_recovery_independent_code_review_resumes_same_session_and_publishes_once() {
-    for stopped_mid_publish in [false, true] {
+    // How many of the review's two writes an earlier daemon had stored.
+    for stored in 0..=2 {
         let mut harness = Harness::with(
             ProviderKind::Claude,
             false,
@@ -599,7 +675,7 @@ sys.exit(0)
         let (task, turn, reset_at) = park_code_review(&mut harness);
         let role = format!("{CODE_REVIEW}:{}", task.id);
 
-        if stopped_mid_publish {
+        if stored > 0 {
             settle_with(&harness, &turn, &approval("passed"));
             harness
                 .core
@@ -612,6 +688,17 @@ sys.exit(0)
                     &json!({"id": "t1", "status": "done"}),
                 )
                 .unwrap();
+            if stored == 2 {
+                harness
+                    .core
+                    .store
+                    .add_message(
+                        &harness.conversation,
+                        CODE_REVIEW,
+                        "[code review of task t1 \"Task 1\", requested by the user]\nNo findings.",
+                    )
+                    .unwrap();
+            }
             harness.reopen(Startup::Resume);
         } else {
             harness.reopen(Startup::Resume);
@@ -629,12 +716,7 @@ sys.exit(0)
             harness.advance_to(reset_at + 500);
         }
         until("code review message published", || {
-            !harness
-                .core
-                .store
-                .messages_by(&harness.conversation, CODE_REVIEW, 0)
-                .unwrap()
-                .is_empty()
+            code_review_messages(&harness) > 0
         });
         until("continuation finished", || harness.owed() == 0);
 
@@ -645,45 +727,21 @@ sys.exit(0)
         );
         assert_eq!(
             launched_resumes(&harness.core, &turn).contains(&"code-review-session-1".to_owned()),
-            !stopped_mid_publish,
+            stored == 0,
             "{:?}",
             launched_resumes(&harness.core, &turn)
         );
-        assert_eq!(
-            harness
-                .core
-                .store
-                .messages_by(&harness.conversation, CODE_REVIEW, 0)
-                .unwrap()
-                .len(),
-            1
-        );
-        let done_events = harness
-            .core
-            .store
-            .events_since(&harness.conversation, 0, 500)
-            .unwrap()
-            .into_iter()
-            .filter(|e| e.kind == "code_review" && e.payload["status"] == "done")
-            .count();
-        assert_eq!(done_events, 1);
+        assert_eq!(code_review_messages(&harness), 1);
+        assert_eq!(finished_code_reviews(&harness), 1);
 
-        if !stopped_mid_publish {
+        if stored == 0 {
             assert_restored(&harness, &turn, REVIEWER_TOOLS);
         }
 
         harness.reopen(Startup::Resume);
         std::thread::sleep(Duration::from_millis(400));
         assert_eq!(harness.count("code_review"), 1);
-        assert_eq!(
-            harness
-                .core
-                .store
-                .messages_by(&harness.conversation, CODE_REVIEW, 0)
-                .unwrap()
-                .len(),
-            1
-        );
+        assert_eq!(code_review_messages(&harness), 1);
         stop(&harness);
     }
 }

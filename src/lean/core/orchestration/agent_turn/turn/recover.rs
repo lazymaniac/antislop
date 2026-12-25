@@ -1,6 +1,5 @@
 use super::super::finish::finish;
 use super::*;
-use crate::lean::agent_tools::turn_inputs::ParkedInput;
 use crate::lean::core::execution::Lease;
 use crate::lean::core::orchestration::RecoveredReply;
 use crate::lean::core::state::{RecoveredResult, ScopedOperation};
@@ -10,6 +9,7 @@ use crate::lean::store::parked_turns::{
 };
 use crate::lean::turn_result::TurnResult;
 use std::collections::BTreeSet;
+use std::sync::Mutex;
 
 pub(super) struct Wait {
     core: Arc<Core>,
@@ -60,9 +60,7 @@ impl Wait {
             cancel,
         })
     }
-}
 
-impl Wait {
     /// Lets the owner's role and task start turns again. The wait stays
     /// registered as an operation, so a cancellation still reaches it.
     fn release_role(&self) {
@@ -101,37 +99,30 @@ fn operation_id(turn: &str) -> String {
 }
 
 impl Core {
-    pub(in crate::lean) fn park_recovering(&self, conversation: &str, role: &str) -> bool {
+    fn any_recovering(&self, matches: impl Fn(&str, &str) -> bool) -> bool {
         self.activity
             .recovered
             .lock()
             .expect("recovered parks")
             .values()
-            .any(|(owner, parked)| owner == conversation && parked == role)
+            .any(|(conversation, role)| matches(conversation, role))
+    }
+
+    pub(in crate::lean) fn park_recovering(&self, conversation: &str, role: &str) -> bool {
+        self.any_recovering(|owner, parked| owner == conversation && parked == role)
     }
 
     pub(in crate::lean) fn task_park_recovering(&self, task: &str) -> bool {
-        self.activity
-            .recovered
-            .lock()
-            .expect("recovered parks")
-            .values()
-            .any(|(_, role)| task_role(role).is_some_and(|(id, _)| id == task))
+        self.any_recovering(|_, role| task_role(role).is_some_and(|(id, _)| id == task))
     }
 
     pub(in crate::lean) fn recovered_park_holds_orchestration(&self, conversation: &str) -> bool {
-        self.activity
-            .recovered
-            .lock()
-            .expect("recovered parks")
-            .values()
-            .any(|(owner, role)| {
-                owner == conversation
-                    && (ORCHESTRATION_ROLES.contains(&role.as_str())
-                        || role == PLAN_REVIEWER
-                        || role == REVISION_REVIEWER
-                        || role.starts_with("planning-"))
-            })
+        self.any_recovering(|owner, role| {
+            owner == conversation
+                && (ORCHESTRATION_ROLES.contains(&role)
+                    || role == PLAN_REVIEWER
+                    || role.starts_with("planning-"))
+        })
     }
 
     pub(in crate::lean::core::orchestration::agent_turn) fn take_recovered_result(
@@ -392,10 +383,12 @@ fn recover(wait: &Wait, parked: &ParkedTurn) -> Result<()> {
     }
     if settled.status != TurnStatus::Cancelled && !cancel.load(Ordering::SeqCst) {
         let handled = apply_owned(core, parked, &settled, reply, cancel)?;
-        if matches!(
-            parked.continuation,
-            Continuation::Orchestration | Continuation::Planning
-        ) {
+        if handled
+            || matches!(
+                parked.continuation,
+                Continuation::Orchestration | Continuation::Planning
+            )
+        {
             core.store.finish_continuation(&parked.context.turn_id)?;
         }
         wait.release_role();
@@ -421,6 +414,8 @@ fn prepare_reply<'a>(
     })
 }
 
+/// Applies the result where its own caller would have. False when that is left
+/// to the work `continue_recovered` starts.
 fn apply_owned(
     core: &Arc<Core>,
     parked: &ParkedTurn,
@@ -435,21 +430,19 @@ fn apply_owned(
         && core.store.interrupted_revision_job(plan)?.is_none()
     {
         core.resume_proposal_review(conversation, plan, settled.answer.clone(), cancel)?;
-        core.store.finish_continuation(turn)?;
         return Ok(true);
     }
     if let Continuation::CodeReview { plan } = &parked.continuation
         && let Some((_, task_id)) = parked.context.role.split_once(':')
     {
-        core.recover_code_review(
+        return core.recover_code_review(
             conversation,
             plan,
             task_id,
             turn,
             settled.answer.clone(),
             cancel,
-        )?;
-        return Ok(true);
+        );
     }
     if let Continuation::Audit { .. } = parked.continuation
         && !parked.attribution.inbox.is_empty()
@@ -459,7 +452,6 @@ fn apply_owned(
             core.keep_recovered_result(parked, settled.answer.clone(), cancel);
             core.plan_report(conversation, plan, cancel)?;
         }
-        core.store.finish_continuation(turn)?;
         return Ok(true);
     }
     if let Some(owner) = &parked.task {
@@ -493,41 +485,30 @@ fn apply_owned_task(
             .filter(|task| task.input_generation == owner.generation)
     };
     let Some(mut task) = current else {
-        core.store.finish_continuation(turn)?;
         return Ok(true);
     };
-    if matches!(
-        parked.continuation,
-        Continuation::IntegrationRepair { .. } | Continuation::ManualReview { .. }
-    ) {
-        if task.status == status::APPROVED {
-            core.store.finish_continuation(turn)?;
+    let approved = task.status == status::APPROVED;
+    let done = settled.status == TurnStatus::Done;
+    let answer = settled.answer.clone().filter(|_| done);
+    match parked.continuation {
+        Continuation::IntegrationRepair { .. } | Continuation::ManualReview { .. } if approved => {
             return Ok(true);
         }
-        let answer = (settled.status == TurnStatus::Done)
-            .then(|| settled.answer.clone())
-            .flatten();
-        match parked.continuation {
-            Continuation::IntegrationRepair { .. } => {
-                core.recover_integration_repair(conversation, &mut task, turn, answer, cancel)?;
-            }
-            Continuation::ManualReview { .. } => {
-                core.recover_manual_review(conversation, &mut task, answer, cancel)?;
-            }
-            _ => {}
+        Continuation::IntegrationRepair { .. } => {
+            core.recover_integration_repair(conversation, &mut task, turn, answer, cancel)?;
+            return Ok(true);
         }
-        core.store.finish_continuation(turn)?;
-        return Ok(true);
-    }
-    if settled.status != TurnStatus::Done {
-        let _graph = core.locks.graph();
-        core.stop_task(conversation, &mut task, &parked.context.role, cancel)?;
-        core.store.finish_continuation(turn)?;
-        return Ok(true);
-    }
-    if task.status == status::APPROVED {
-        core.store.finish_continuation(turn)?;
-        return Ok(true);
+        Continuation::ManualReview { .. } => {
+            core.recover_manual_review(conversation, &mut task, answer, cancel)?;
+            return Ok(true);
+        }
+        _ if !done => {
+            let _graph = core.locks.graph();
+            core.stop_task(conversation, &mut task, &parked.context.role, cancel)?;
+            return Ok(true);
+        }
+        _ if approved => return Ok(true),
+        _ => {}
     }
     let accepted =
         core.store.accepted_plan(conversation)?.as_deref() == Some(task.plan_id.as_str());
@@ -538,10 +519,9 @@ fn apply_owned_task(
             parked.continuation,
             Continuation::TaskWorker { .. } | Continuation::TaskReview { .. }
         )
-        && let Some(answer) = settled.answer.clone()
+        && let Some(answer) = answer
     {
         core.recover_task_execution(conversation, &mut task, parked, answer, cancel)?;
-        core.store.finish_continuation(turn)?;
         return Ok(true);
     }
     Ok(false)
@@ -579,7 +559,7 @@ fn continue_recovered(
         if kept && parked.task.is_none() {
             core.keep_recovered_result(parked, settled.answer, cancel);
         }
-        if !kept && !cancel.load(Ordering::SeqCst) {
+        if !handled && !kept && !cancel.load(Ordering::SeqCst) {
             core.store.finish_continuation(turn)?;
         }
         start_followups(core, parked, revision, cancel)?;
@@ -748,16 +728,9 @@ fn settle(core: &Arc<Core>, parked: &ParkedTurn, cancel: &AtomicBool) -> Result<
         .into_iter()
         .filter(|mail| parked.attribution.inbox.contains(&mail.id))
         .collect::<Vec<_>>();
-    let state = restored_state(parked, turn.clone(), inbox.clone());
-    let events = TurnEvents {
-        store: &core.store,
-        conversation: conversation.into(),
-        turn,
-        inbox,
-        persistence_error: std::cell::RefCell::new(None),
-        prompt_bytes: std::cell::Cell::new(None),
-        park_claim: std::cell::RefCell::new(Some(None)),
-    };
+    let state = restored_state(parked, turn, inbox);
+    let events = TurnEvents::new(core, &state);
+    *events.park_claim.borrow_mut() = Some(None);
     let outcome = resume(core, parked, &state, &events, cancel).and_then(|outcome| {
         require(!cancel.load(Ordering::SeqCst), CANCELLED)?;
         Ok(outcome)
@@ -812,19 +785,9 @@ fn resume(
     let restored = parked
         .inputs
         .iter()
-        .map(|input| {
-            Ok(ParkedInput {
-                id: input.id.clone(),
-                label: input.label.clone(),
-                body: core.store.content.read(&input.body)?,
-                required: input.required,
-                next: input.next.clone(),
-                served: input.served.clone(),
-                complete: input.complete,
-            })
-        })
+        .map(|input| input.with_body(|body| core.store.content.read(body)))
         .collect::<Result<Vec<_>>>()?;
-    let inputs = Arc::new(std::sync::Mutex::new(TurnInputs::restore(restored)));
+    let inputs = Arc::new(Mutex::new(TurnInputs::restore(restored)));
     let handler = tool_handler(core, state, inputs.clone());
     let prompt = core.store.content.read(&parked.original.prompt)?;
     let run = park::ParkedRun {
@@ -874,18 +837,7 @@ fn resume(
 }
 
 fn restored_spec(parked: &ParkedTurn, resume: Option<String>) -> Result<agent::Spec> {
-    use crate::config::ProviderKind as Kind;
-    let provider = [
-        Kind::Agy,
-        Kind::Codex,
-        Kind::Claude,
-        Kind::Gemini,
-        Kind::Opencode,
-        Kind::Pi,
-    ]
-    .into_iter()
-    .find(|kind| agent::name(*kind) == parked.context.provider)
-    .ok_or_else(|| Error::Invalid(format!("unknown provider {}", parked.context.provider)))?;
+    let provider = agent::provider(&parked.context.provider)?;
     let spec = &parked.spec;
     Ok(agent::Spec {
         provider,

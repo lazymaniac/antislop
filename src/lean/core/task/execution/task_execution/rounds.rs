@@ -2,6 +2,7 @@ use super::{Execution, RoundState};
 use super::{review, worker};
 use crate::lean::daemon::activation::gate_approval;
 use crate::lean::*;
+use std::time::SystemTime;
 
 struct FinishedWorker {
     report: String,
@@ -26,8 +27,12 @@ impl Execution<'_> {
         if !next {
             return Ok(());
         }
-        for round in (round + 1).. {
-            if !self.run_round(round, &mut state)? {
+        self.run_rounds(round + 1, &mut state)
+    }
+
+    pub(super) fn run_rounds(&mut self, first: u32, state: &mut RoundState) -> Result<()> {
+        for round in first.. {
+            if !self.run_round(round, state)? {
                 return Ok(());
             }
         }
@@ -42,19 +47,7 @@ impl Execution<'_> {
     ) -> Result<bool> {
         self.task.round = round;
         self.task.verdict = None;
-        let started = std::time::SystemTime::now();
-        let Some(finished) = self.finish_worker_report(round, answer)? else {
-            return Ok(false);
-        };
-        if gate_approval(self.core, self.task)? {
-            return Ok(false);
-        }
-        let Some(verdict) =
-            self.review_round(round, state, &finished.report, finished.changes.as_deref())?
-        else {
-            return Ok(false);
-        };
-        self.settle_round(state, verdict, finished, started)
+        self.check_report(round, state, answer, SystemTime::now())
     }
 
     fn recover_reviewer_round(
@@ -76,7 +69,7 @@ impl Execution<'_> {
             self.approve_round()?;
             return Ok(false);
         }
-        let started = std::time::SystemTime::now();
+        let started = SystemTime::now();
         let raw = self
             .core
             .store
@@ -101,11 +94,22 @@ impl Execution<'_> {
     pub(super) fn run_round(&mut self, round: u32, state: &mut RoundState) -> Result<bool> {
         self.task.round = round;
         self.task.verdict = None;
-        let started = std::time::SystemTime::now();
+        let started = SystemTime::now();
         let recheck = self.prepare_round(state)?;
         let Some(report) = self.worker_or_stop(round, state, recheck)? else {
             return Ok(false);
         };
+        self.check_report(round, state, report, started)
+    }
+
+    /// Returns whether another round follows.
+    fn check_report(
+        &mut self,
+        round: u32,
+        state: &mut RoundState,
+        report: String,
+        started: SystemTime,
+    ) -> Result<bool> {
         let Some(finished) = self.finish_worker_report(round, report)? else {
             return Ok(false);
         };
@@ -258,7 +262,7 @@ impl Execution<'_> {
         state: &mut RoundState,
         mut verdict: Verdict,
         finished: FinishedWorker,
-        started: std::time::SystemTime,
+        started: SystemTime,
     ) -> Result<bool> {
         let obligations = tasks::obligations(&self.spec);
         let incomplete = !tasks::unaccounted(&verdict, &obligations).is_empty();
@@ -296,7 +300,7 @@ impl Execution<'_> {
 
     /// Removes runtime entries the settled round no longer cites. A sweep
     /// failure is reported and never stops the task.
-    fn sweep_runtime(&self, report: &str, verdict: &Verdict, started: std::time::SystemTime) {
+    fn sweep_runtime(&self, report: &str, verdict: &Verdict, started: SystemTime) {
         use crate::lean::core::task::runtime;
         let swept = serde_json::to_string(verdict)
             .map_err(Error::from)

@@ -1,6 +1,7 @@
 use super::*;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::prompt_context::SessionContext;
+use std::cell::{Cell, RefCell};
 
 #[path = "turn/execute.rs"]
 mod execute;
@@ -31,12 +32,12 @@ pub(super) struct TurnEvents<'a> {
     conversation: String,
     turn: store::Turn,
     inbox: Vec<store::Mail>,
-    pub(super) persistence_error: std::cell::RefCell<Option<Error>>,
+    pub(super) persistence_error: RefCell<Option<Error>>,
     /// Size of the prompt sent, once it was built: frontends estimate cost
     /// from it when the CLI reports none.
-    pub(super) prompt_bytes: std::cell::Cell<Option<usize>>,
+    pub(super) prompt_bytes: Cell<Option<usize>>,
     /// Set once the turn parked: its park settles it, under this claim.
-    pub(super) park_claim: std::cell::RefCell<Option<Option<String>>>,
+    pub(super) park_claim: RefCell<Option<Option<String>>>,
 }
 
 impl<'a> TurnEvents<'a> {
@@ -46,9 +47,9 @@ impl<'a> TurnEvents<'a> {
             conversation: state.conversation.into(),
             turn: state.turn.clone(),
             inbox: state.inbox.clone(),
-            persistence_error: std::cell::RefCell::new(None),
-            prompt_bytes: std::cell::Cell::new(None),
-            park_claim: std::cell::RefCell::new(None),
+            persistence_error: RefCell::new(None),
+            prompt_bytes: Cell::new(None),
+            park_claim: RefCell::new(None),
         }
     }
 

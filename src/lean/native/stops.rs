@@ -1,7 +1,7 @@
 use crate::config::ProviderKind;
 use std::collections::HashMap;
 
-use super::reset_time;
+use super::{reset_time, store};
 
 /// A provider-limit line, with its reset when that is a known future instant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,8 +99,7 @@ pub(crate) fn fresh_stop(
     })
 }
 
-/// Whether the tail shows a provider-limit line at all, without the
-/// freshness baseline: used to poll whether a parked limit still shows.
+/// Whether the tail shows a provider-limit line at all, fresh or not.
 /// Agent prose and quoted reports do not count, as in `line_stop`.
 pub(crate) fn limit_showing(provider: ProviderKind, tail: &str) -> bool {
     limits(provider, tail).next().is_some()
@@ -120,13 +119,7 @@ pub(crate) fn fresh_limit(
     if !limit_showing(provider, tail) {
         return None;
     }
-    limit_beyond(
-        provider,
-        tail,
-        &buffer(),
-        baseline,
-        crate::lean::store::now_ms(),
-    )
+    limit_beyond(provider, tail, &buffer(), baseline, store::now_ms())
 }
 
 /// The first limit line in `tail` that `buffer` holds more copies of than
@@ -256,6 +249,7 @@ pub(crate) fn live_limit<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::{Timestamp, ToSpan, tz::TimeZone};
     #[test]
     fn operational_limits_are_distinct_from_agent_prose() {
         assert_eq!(
@@ -320,7 +314,7 @@ mod tests {
     #[test]
     fn fresh_limit_returns_the_raw_line_and_parsed_reset_only_when_fresh() {
         let claude = ProviderKind::Claude;
-        let now = crate::lean::store::now_ms();
+        let now = store::now_ms();
         // A named-zone line retains its raw text and is parsed in that zone.
         let history = format!("> earlier prompt\n{OLD}");
         const OLD: &str =
@@ -368,24 +362,11 @@ mod tests {
     fn future_time(now_ms: i64) -> Option<String> {
         // The next minute today, formatted as the CLIs show it; `None`
         // in the last minute of the day, when nothing today is future.
-        let sec = now_ms.div_euclid(1000) as libc::time_t;
-        let mut cal = std::mem::MaybeUninit::<libc::tm>::uninit();
-        // SAFETY: localtime_r writes to a valid tm buffer.
-        assert!(!unsafe { libc::localtime_r(&sec, cal.as_mut_ptr()) }.is_null());
-        // SAFETY: a successful localtime_r initialized the structure.
-        let cal = unsafe { cal.assume_init() };
-        let total = cal.tm_hour as u32 * 60 + cal.tm_min as u32 + 1;
-        if total >= 24 * 60 {
-            return None;
-        }
-        let hour24 = total / 60;
-        let (hour, meridiem) = match hour24 {
-            0 => (12, "am"),
-            12 => (12, "pm"),
-            1..=11 => (hour24, "am"),
-            h => (h - 12, "pm"),
-        };
-        Some(format!("{hour}:{:02}{meridiem}", total % 60))
+        let now = Timestamp::from_millisecond(now_ms)
+            .unwrap()
+            .to_zoned(TimeZone::system());
+        let next = now.checked_add(1.minute()).unwrap();
+        (next.date() == now.date()).then(|| next.strftime("%-I:%M%P").to_string())
     }
 
     #[test]

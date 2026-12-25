@@ -399,7 +399,7 @@ impl App {
         Some(fetch)
     }
 
-    fn latest_round_for_key(&self, key: &str) -> u64 {
+    pub(super) fn latest_round_for_key(&self, key: &str) -> u64 {
         self.view
             .agents
             .get(key)

@@ -1,5 +1,6 @@
 //! User-selected serial execution across every role and conversation in a daemon.
 //! A turn yields only while coordinating through MCP or awaiting a CLI approval.
+use crate::lean::mcp::CANCELLED;
 use crate::{Result, invalid, require};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -105,7 +106,7 @@ impl Execution {
         let mut state = self.state.lock().map_err(invalid)?;
         loop {
             if cancelled() || !state.turns.contains_key(turn) {
-                return Err(invalid(crate::lean::mcp::CANCELLED));
+                return Err(invalid(CANCELLED));
             }
             if state.turns[turn].active {
                 return Ok(());
@@ -158,13 +159,13 @@ impl Execution {
         loop {
             let suspension = self.suspend(turn);
             while !ready()? {
-                require(!cancelled(), crate::lean::mcp::CANCELLED)?;
+                require(!cancelled(), CANCELLED)?;
                 std::thread::sleep(tick);
             }
             if let Some(suspension) = suspension {
                 suspension.resume(&cancelled)?;
             }
-            require(!cancelled(), crate::lean::mcp::CANCELLED)?;
+            require(!cancelled(), CANCELLED)?;
             if ready()? {
                 return Ok(());
             }

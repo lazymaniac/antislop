@@ -2,6 +2,7 @@
 
 use std::io::Read;
 use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 const MAX_ROLLOUT_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -34,7 +35,7 @@ pub(super) fn codex_session(
             let name = entry.file_name();
             let name = name.to_string_lossy();
             let recent = metadata.modified().is_ok_and(|at| {
-                at.duration_since(std::time::UNIX_EPOCH)
+                at.duration_since(UNIX_EPOCH)
                     .is_ok_and(|at| at.as_millis() as i64 >= since_ms - 1_000)
             });
             if name.starts_with("rollout-")

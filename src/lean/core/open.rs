@@ -254,12 +254,8 @@ fn hold_interrupted_work(
             .map(|(conversation, _)| conversation.clone()),
     );
     held.extend(core.store.pending_mail_conversations()?);
-    for turn in core.store.unsettled_parks(None, None, None)? {
-        if let Some(parked) = core.store.parked_turn(&turn)? {
-            held.insert(parked.context.conversation);
-        }
-    }
-    for turn in core.unapplied_parks()? {
+    let unsettled = core.store.unsettled_parks(None, None, None)?;
+    for turn in unsettled.into_iter().chain(core.unapplied_parks()?) {
         if let Some(parked) = core.store.parked_turn(&turn)? {
             held.insert(parked.context.conversation);
         }

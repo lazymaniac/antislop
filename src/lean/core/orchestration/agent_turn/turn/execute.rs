@@ -1,5 +1,4 @@
 use super::*;
-use crate::lean::agent_tools::turn_inputs::TurnInputs;
 
 #[path = "park.rs"]
 mod park;
@@ -17,10 +16,7 @@ pub(super) fn execute(
     core: &Core,
     state: TurnState<'_>,
     cancel: &AtomicBool,
-    prompt: impl FnOnce(
-        crate::lean::prompt_context::SessionContext,
-        &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-    ) -> String,
+    prompt: impl FnOnce(SessionContext, &mut TurnInputs) -> String,
     events: &TurnEvents<'_>,
     caller: TurnCaller,
 ) -> Result<agent::Outcome> {
@@ -33,10 +29,7 @@ fn execute_profile(
     state: &TurnState<'_>,
     profile: ResolvedProfile,
     cancel: &AtomicBool,
-    prompt: impl FnOnce(
-        crate::lean::prompt_context::SessionContext,
-        &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-    ) -> String,
+    prompt: impl FnOnce(SessionContext, &mut TurnInputs) -> String,
     events: &TurnEvents<'_>,
     caller: TurnCaller,
 ) -> Result<agent::Outcome> {

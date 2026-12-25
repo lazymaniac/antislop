@@ -216,12 +216,7 @@ impl<'a> Execution<'a> {
             return self.integrate_approved();
         }
         let mut state = self.round_state()?;
-        for round in state.first_round.. {
-            if !self.run_round(round, &mut state)? {
-                return Ok(());
-            }
-        }
-        self.exhausted()
+        self.run_rounds(state.first_round, &mut state)
     }
 
     fn run_batch_integration(&mut self) -> Result<()> {

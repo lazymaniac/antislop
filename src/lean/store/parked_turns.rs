@@ -9,12 +9,15 @@
 use super::*;
 use crate::lean::agent::{PromptOrigin, SubmissionState};
 use crate::lean::agent_tools::turn_inputs::ParkedInput;
-use crate::lean::content::Reference;
+use crate::lean::content::{Content, Reference};
 use crate::lean::native::transport::SubmissionRecord;
 use crate::lean::tasks::status;
 use crate::lean::turn_result::TurnResult;
-use crate::lean::{ORCHESTRATION_ROLES, ORCHESTRATOR, PLAN_LINT, PLAN_REVIEWER, PLANNER};
-use rusqlite::Transaction;
+use crate::lean::{
+    CODE_REVIEW, ORCHESTRATION_ROLES, ORCHESTRATOR, PLAN_LINT, PLAN_REVIEWER, PLANNER,
+};
+use crate::require;
+use rusqlite::{Transaction, TransactionBehavior};
 use std::path::PathBuf;
 
 #[cfg(test)]
@@ -37,7 +40,6 @@ pub(in crate::lean) enum Continuation {
     Planning,
     Consultation { consultation: String },
     PlanReview { plan: String },
-    RevisionReview { job: String },
     Audit { plan: String },
     CodeReview { plan: String },
     TaskWorker { task: String, round: u32 },
@@ -227,7 +229,7 @@ fn read_owner(db: &Connection, turn: &str) -> Result<Option<Owner>> {
 /// an error while a park still owns it.
 pub(super) fn settled_or_unowned(tx: &Transaction<'_>, turn: &str) -> Result<bool> {
     let stage = read_owner(tx, turn)?.map(|owner| owner.stage);
-    crate::require(
+    require(
         matches!(stage, None | Some(ParkStage::Settled)),
         "a park owns this turn; finish it through its park record",
     )?;
@@ -281,7 +283,7 @@ fn require_running(tx: &Transaction<'_>, turn: &str, message: &str) -> Result<()
         [turn],
         |row| row.get(0),
     )?;
-    crate::require(running, message)
+    require(running, message)
 }
 
 fn phase(state: SubmissionState) -> u8 {
@@ -327,7 +329,7 @@ impl Store {
             [turn],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        crate::require(latest.is_some(), "turn has no original submission")?;
+        require(latest.is_some(), "turn has no original submission")?;
         let attempt = if attempt > 0 && latest == Some(0) {
             attempt
         } else {
@@ -353,7 +355,7 @@ impl Store {
              WHERE phase=0",
             params![turn, attempt, self.content.encode(prompt)?, now_ms()],
         )?;
-        crate::require(changed == 1, "the prompt may already have been written")
+        require(changed == 1, "the prompt may already have been written")
     }
 
     /// The transport's durable hook. Phases advance one step at a time and
@@ -365,8 +367,8 @@ impl Store {
     /// about a write already made are still kept.
     pub(in crate::lean) fn record_submission(&self, record: &SubmissionRecord) -> Result<()> {
         let mut db = self.db();
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        crate::require(
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require(
             (record.origin == PromptOrigin::Original) == (record.attempt == 0),
             "a submission record must name its prompt's attempt",
         )?;
@@ -380,19 +382,19 @@ impl Store {
             .ok_or_else(|| Error::Invalid("persist the prompt before writing it".into()))?;
         let next = phase(record.state);
         if next == current {
-            return crate::require(
+            return require(
                 record.state != SubmissionState::PossiblySubmitted,
                 "the prompt may already have been written",
             );
         }
-        crate::require(
+        require(
             next == current + 1,
             "submission phase must advance one step",
         )?;
         if record.state == SubmissionState::PossiblySubmitted {
             require_running(&tx, &record.turn, "only a running turn may write a prompt")?;
         }
-        crate::require(
+        require(
             record.state != SubmissionState::Completed || record.completion_receipt.is_some(),
             "a completed submission needs its receipt",
         )?;
@@ -423,15 +425,15 @@ impl Store {
     /// Binds the turn's verified provider session once. Repeating it is
     /// harmless; another identity is refused.
     pub(in crate::lean) fn bind_turn_identity(&self, turn: &str, identity: &str) -> Result<()> {
-        crate::require(!identity.is_empty(), "provider session id is empty")?;
+        require(!identity.is_empty(), "provider session id is empty")?;
         let mut db = self.db();
         // Serialize the check and the immutable binding across connections.
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let bound: Option<String> =
             tx.query_row("SELECT session_id FROM turns WHERE id=?1", [turn], |row| {
                 row.get(0)
             })?;
-        crate::require(
+        require(
             bound.as_deref().is_none_or(|bound| bound == identity),
             "run is already bound to another provider session",
         )?;
@@ -456,7 +458,7 @@ impl Store {
         let mut db = self.db();
         // Serialize the authority check and its correlation evidence across
         // independent Store connections.
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let allowed = match launch_authority(&tx, turn)? {
             // Another session could never bind to this turn.
             LaunchAuthority::OriginalPrompt { identity } => {
@@ -467,13 +469,13 @@ impl Store {
             }
             LaunchAuthority::Blocked | LaunchAuthority::Settled => false,
         };
-        crate::require(allowed, "this turn does not authorize that launch")?;
+        require(allowed, "this turn does not authorize that launch")?;
         require_running(&tx, turn, "only a running turn may launch")?;
-        crate::require(
+        require(
             !evidence.invocation.is_empty(),
             "launch needs an invocation",
         )?;
-        crate::require(
+        require(
             find_launch(&tx, turn, &evidence.invocation)?.is_none(),
             "this invocation already names a launched process",
         )?;
@@ -494,10 +496,10 @@ impl Store {
         evidence: &LaunchEvidence,
     ) -> Result<()> {
         let mut db = self.db();
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (row, mut known) = find_launch(&tx, turn, &evidence.invocation)?
             .ok_or_else(|| Error::Invalid("no launch was recorded for this invocation".into()))?;
-        crate::require(
+        require(
             known.started_ms == evidence.started_ms
                 && known.resume == evidence.resume
                 && known.pid.is_none_or(|pid| evidence.pid == Some(pid)),
@@ -528,17 +530,7 @@ impl Store {
         let inputs = request
             .inputs
             .iter()
-            .map(|input| {
-                Ok(ParkedInput {
-                    id: input.id.clone(),
-                    label: input.label.clone(),
-                    body: self.content.write(&input.body)?,
-                    required: input.required,
-                    next: input.next.clone(),
-                    served: input.served.clone(),
-                    complete: input.complete,
-                })
-            })
+            .map(|input| input.with_body(|body| self.content.write(body)))
             .collect::<Result<Vec<_>>>()?;
         let saved = serde_json::to_string(&Saved {
             policy: request.policy.clone(),
@@ -555,13 +547,13 @@ impl Store {
         let owner = read_owner(&tx, turn)?;
         let stage = owner.as_ref().map(|owner| owner.stage);
         match stage {
-            Some(ParkStage::Settled) => crate::require(false, "the parked turn already settled")?,
-            Some(ParkStage::Claimed) => crate::require(
+            Some(ParkStage::Settled) => require(false, "the parked turn already settled")?,
+            Some(ParkStage::Claimed) => require(
                 owner.as_ref().and_then(|owner| owner.claim.as_ref()) == request.claim.as_ref(),
                 "another claim owns this parked turn",
             )?,
             Some(ParkStage::Parked) | None => {
-                crate::require(request.claim.is_none(), "this claim is no longer held")?
+                require(request.claim.is_none(), "this claim is no longer held")?
             }
         }
         if stage == Some(ParkStage::Parked) {
@@ -630,7 +622,7 @@ impl Store {
     /// status. `None` when nothing waits: already claimed, settled or unknown.
     pub(in crate::lean) fn claim_parked(&self, turn: &str) -> Result<Option<Claim>> {
         let mut db = self.db();
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(owner) = read_owner(&tx, turn)? else {
             return Ok(None);
         };
@@ -643,7 +635,7 @@ impl Store {
                    AND coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)=?3",
                 params![task, owner.prior, owner.generation],
             )?;
-            crate::require(
+            require(
                 restored == 1,
                 "the task changed while its turn was parked; cancel the parked turn",
             )?;
@@ -701,24 +693,24 @@ impl Store {
         details: Value,
     ) -> Result<ParkReceipt> {
         let mut db = self.db();
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let owner =
             read_owner(&tx, turn)?.ok_or_else(|| Error::Invalid("turn was never parked".into()))?;
         if let Some(receipt) = &owner.receipt {
             return Ok(serde_json::from_str(receipt)?);
         }
-        crate::require(
+        require(
             !matches!(outcome, TurnStatus::Running | TurnStatus::Parked),
             "a parked turn finishes with a terminal status",
         )?;
         if outcome != TurnStatus::Cancelled {
             if owner.stage == ParkStage::Claimed {
-                crate::require(
+                require(
                     owner.claim.as_deref() == claim,
                     "another claim owns this parked turn",
                 )?;
             } else {
-                crate::require(
+                require(
                     claim.is_none() && outcome == TurnStatus::Failed,
                     "claim the parked turn before finishing it",
                 )?;
@@ -842,7 +834,7 @@ impl Store {
     /// its result is never applied. False when nothing was owed any more.
     pub(in crate::lean) fn cancel_continuation(&self, turn: &str) -> Result<bool> {
         let mut db = self.db();
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let owed = tx.execute("DELETE FROM parked_continuations WHERE turn_id=?1", [turn])? == 1;
         if owed && let Some(owner) = read_owner(&tx, turn)? {
             cancel_owned_work(&tx, turn, &owner, true)?;
@@ -975,29 +967,29 @@ impl Store {
         let Some(receipt) = self.park_receipt(turn)? else {
             return Ok((false, false));
         };
+        let since = receipt.event as i64;
         let db = self.db();
-        let exists = |condition: &str, value: &str| {
-            db.query_row(
-                &format!(
-                    "SELECT EXISTS(SELECT 1 FROM events e JOIN turns t
-                       ON t.conversation_id=e.conversation_id
-                       WHERE t.id=?1 AND e.seq>?2 AND {condition})"
-                ),
-                params![turn, receipt.event as i64, value],
-                |row| row.get::<_, bool>(0),
-            )
-        };
-        Ok((
-            exists(
-                "e.kind='code_review' AND json_extract(e.payload,'$.status')='done'
-                   AND json_extract(e.payload,'$.id')=?3",
-                task,
-            )?,
-            exists(
-                "e.kind='message' AND instr(json_extract(e.payload,'$.text'),?3)=1",
-                heading,
-            )?,
-        ))
+        let recorded = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events e JOIN turns t ON t.conversation_id=e.conversation_id
+               WHERE t.id=?1 AND e.seq>?2 AND e.kind='code_review'
+                 AND json_extract(e.payload,'$.status')='done'
+                 AND json_extract(e.payload,'$.id')=?3)",
+            params![turn, since, task],
+            |row| row.get(0),
+        )?;
+        // The event holds a reference to the text, so the message is read.
+        let mut statement = db.prepare(
+            "SELECT m.text FROM events e JOIN turns t ON t.conversation_id=e.conversation_id
+               JOIN messages m ON m.seq=json_extract(e.payload,'$.seq')
+               WHERE t.id=?1 AND e.seq>?2 AND e.kind='message' AND m.author=?3",
+        )?;
+        let messages = statement
+            .query_map(params![turn, since, CODE_REVIEW], |row| {
+                self.content.sql_text(row, 0)
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let posted = messages.iter().any(|text| text.starts_with(heading));
+        Ok((recorded, posted))
     }
 
     /// The newest message orchestration turns before `turn` answered or
@@ -1174,7 +1166,7 @@ impl Store {
             inputs: saved.inputs,
             reset_at_ms,
             raw_line,
-            raw_screen: crate::lean::content::Content::reference(&raw_screen)?,
+            raw_screen: Content::reference(&raw_screen)?,
             attempts: owner.attempts,
             identity,
             original,
@@ -1235,7 +1227,7 @@ fn park_task(tx: &Transaction<'_>, turn: &str) -> Result<Option<ParkedTask>> {
     let Some((task, generation)) = task else {
         return Ok(None);
     };
-    crate::require(
+    require(
         task.generation == generation && !status::finished(&task.prior_status),
         "the task no longer accepts this turn",
     )?;
@@ -1284,7 +1276,7 @@ fn read_submission(db: &Connection, turn: &str, original: bool) -> Result<Option
         Ok(Submission {
             attempt,
             state: state_of(phase),
-            prompt: crate::lean::content::Content::reference(&prompt)?,
+            prompt: Content::reference(&prompt)?,
             evidence: serde_json::from_str(&evidence)?,
             receipt,
         })

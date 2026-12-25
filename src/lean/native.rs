@@ -72,7 +72,7 @@ impl Registry {
             .lock()
             .ok()
             .and_then(|timing| *timing)
-            .unwrap_or_else(reset_time::ParkTiming::current)
+            .unwrap_or_else(reset_time::ParkTiming::from_env)
     }
 
     pub(in crate::lean) fn park_now_ms(&self) -> i64 {
@@ -116,8 +116,8 @@ pub struct Session {
     screen: Arc<Mutex<State>>,
     /// The CLI's own session identifier, once known.
     identity: Mutex<Option<String>>,
-    /// The identity supplied by launch configuration, retained as evidence
-    /// rather than used to overwrite a later verified identity.
+    /// The identity allocated at launch. Until a prompt was typed it names no
+    /// conversation the provider could resume.
     launch_identity: Option<String>,
     started_ms: i64,
     stop: AtomicBool,

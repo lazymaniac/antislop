@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::ProviderKind;
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
@@ -935,7 +936,6 @@ fn native_startup_quota_same_limit_after_prompt_reparks() {
 #[test]
 #[ignore = "requires installed authenticated provider CLI and may consume provider quota"]
 fn real_cli_permission_policy_smoke() {
-    use crate::config::ProviderKind;
     let provider = match std::env::var("ANTISLOP_REAL_CLI_PROVIDER")
         .expect("set ANTISLOP_REAL_CLI_PROVIDER")
         .as_str()
@@ -1012,7 +1012,7 @@ fn real_cli_permission_policy_smoke() {
 
 #[test]
 fn a_provider_limit_parks_without_blocking_later_launches_or_restart() {
-    use crate::config::{ProviderConfig, ProviderKind, RoleKind, WorkKind};
+    use crate::config::{ProviderConfig, RoleKind, WorkKind};
     let directory = test_tempdir();
     let binary = claude_double(
         directory.path(),
@@ -1289,7 +1289,7 @@ fn native_submission_state_durable_hook_precedes_pty_write() {
     let dir = test_tempdir();
     let core = core(dir.path());
     let spec = agent::Spec {
-        provider: crate::config::ProviderKind::Opencode,
+        provider: ProviderKind::Opencode,
         binary: opencode(dir.path()),
         args: vec![],
         model: None,
@@ -1345,7 +1345,7 @@ fn native_submission_state_session_identity_is_verified_once() {
     let core = core(dir.path());
     let binary = claude_double(dir.path(), Some("error: quota exceeded · resets 4pm"), None);
     let mut spec = claude_spec(&core, dir.path(), binary);
-    spec.provider = crate::config::ProviderKind::Opencode;
+    spec.provider = ProviderKind::Opencode;
     let session = core
         .native
         .prepare_scoped(&core, "identity-quota", "orchestrator", &spec, "")
@@ -1629,7 +1629,6 @@ fn a_dialog_nobody_is_set_to_answer_fails_loudly_with_the_screen() {
 #[test]
 #[ignore = "requires installed authenticated provider CLI and may consume provider quota"]
 fn real_cli_approval_dialogs_are_recognized_and_answered() {
-    use crate::config::ProviderKind;
     let provider = match std::env::var("ANTISLOP_REAL_CLI_PROVIDER")
         .expect("set ANTISLOP_REAL_CLI_PROVIDER")
         .as_str()

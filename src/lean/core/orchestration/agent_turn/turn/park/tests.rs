@@ -1,8 +1,10 @@
 use crate::config::{Config, ProviderConfig, ProviderKind, RoleKind, WorkKind};
+use crate::lean::agent::{self, SubmissionState};
 use crate::lean::native::fixture;
 use crate::lean::native::reset_time::ParkTiming;
 use crate::lean::store::parked_turns::ParkStage;
 use crate::lean::{Core, ORCHESTRATOR, SessionPolicy, TurnSetup, store};
+use crate::test_resources::{TestDir, tempdir};
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -14,7 +16,7 @@ use std::time::{Duration, Instant};
 const LIMIT: &str = "You've hit your 5-hour limit";
 
 struct Harness {
-    directory: crate::test_resources::TestDir,
+    directory: TestDir,
     binary: PathBuf,
     config: Config,
     core: Arc<Core>,
@@ -33,8 +35,8 @@ impl Harness {
 
     /// A CLI double of `provider`; `body` runs before it answers.
     fn with(provider: ProviderKind, single_agent: bool, body: &str) -> Self {
-        let directory = crate::test_resources::tempdir();
-        let name = crate::lean::agent::name(provider);
+        let directory = tempdir();
+        let name = agent::name(provider);
         let binary = directory.path().join(format!("{name}-double"));
         std::fs::write(
             &binary,
@@ -459,10 +461,7 @@ fn parked_startup_quota_sends_the_original_prompt_once_and_binds_later() {
     let turn = harness.wait_parked(ORCHESTRATOR);
     let parked = harness.core.store.parked_turn(&turn).unwrap().unwrap();
     assert_eq!(parked.identity, None);
-    assert_eq!(
-        parked.original.state,
-        crate::lean::agent::SubmissionState::ProvenUnsubmitted
-    );
+    assert_eq!(parked.original.state, SubmissionState::ProvenUnsubmitted);
     assert!(harness.prompts().is_empty());
 
     // Another agent runs in serial mode without ending the unbound session.
@@ -473,7 +472,7 @@ fn parked_startup_quota_sends_the_original_prompt_once_and_binds_later() {
         .get(&harness.conversation, ORCHESTRATOR)
         .unwrap()
         .unwrap();
-    let spec = crate::lean::agent::Spec {
+    let spec = agent::Spec {
         provider: ProviderKind::Claude,
         binary: other.binary.clone(),
         args: vec![],
@@ -618,10 +617,7 @@ fn parked_startup_fresh_claude_never_resumes_an_unused_session_id() {
     let turn = harness.wait_parked(ORCHESTRATOR);
     let parked = harness.core.store.parked_turn(&turn).unwrap().unwrap();
     assert_eq!(parked.identity, None);
-    assert_eq!(
-        parked.original.state,
-        crate::lean::agent::SubmissionState::ProvenUnsubmitted
-    );
+    assert_eq!(parked.original.state, SubmissionState::ProvenUnsubmitted);
     assert!(harness.prompts().is_empty());
 
     harness.put(".release", "");
