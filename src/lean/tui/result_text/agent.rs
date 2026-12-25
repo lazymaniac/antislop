@@ -30,6 +30,15 @@ pub(in crate::lean::tui) fn agent_result(raw: &str) -> String {
         } => {
             format!("Input needed\n{request}\n\nCheckpoint\n{checkpoint}")
         }
+        TurnResult::Reframing {
+            expert_contrast,
+            rawest_material,
+            methods_and_tools,
+            independent_evidence,
+            reframed_request,
+        } => format!(
+            "Reframed request\n{reframed_request}\n\nExpert contrast\n{expert_contrast}\n\nRawest material\n{rawest_material}\n\nMethods and tools\n{methods_and_tools}\n\nIndependent evidence\n{independent_evidence}"
+        ),
     }
 }
 

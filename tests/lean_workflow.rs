@@ -77,11 +77,20 @@ fn guided_session_source(dir: &std::path::Path) -> String {
 import json, sys, os, re
 prompt = sys.argv[-1]
 plan = '```plan\n' + json.dumps({'tasks':[{'id':'t1','title':'Inspect','goal':'Inspect the project','kind':'analysis','change_kind':'none','reviewer':{'summary':'Check the observations'}}]}) + '\n```'
-if 'SESSION PHASE: INTERVIEW.' in prompt:
+if 'Then call submit_reframing' in prompt:
+    open(os.path.abspath(sys.argv[0]) + '.reframed', 'a').close()
+    if 'information only' in prompt:
+        answer = 'It is a fixture project.'
+    else:
+        answer = '```reframing\n' + json.dumps({'expert_contrast':'An expert would measure first','rawest_material':'Inspected: the repository; no logs','methods_and_tools':'Read the sources with rg','independent_evidence':'No independent evidence is available','reframed_request':'REWRITTEN: inspect the project and report verifiable observations'}) + '\n```'
+elif 'SESSION PHASE: INTERVIEW.' in prompt:
     # A premature plan from an agent must never bypass the interview gate.
     users = re.findall(r'\[user\]\n([^\n]+)', prompt)
     if 'Answer: Confirm scope' in prompt:
         answer = 'The scope is confirmed; planning may begin.'
+    elif 'no open decisions' in prompt:
+        assert 'Reframed request (authoritative)' in prompt
+        answer = '```requirements\nGoal: inspect the project.\nAcceptance: report observations.\n```\n' + plan
     elif users and users[-1].startswith('Interview answer ('):
         answer = '```requirements\nGoal: inspect the project.\nScope: read only.\nAcceptance: report observations.\n```\n' + plan
     else:
@@ -106,7 +115,9 @@ if 'Address the comments supplied for this turn' in prompt:
     ids = sorted(set(int(i) for i in re.findall(r'\[user comment #(\d+)', prompt)))
     answer += '\n```comments\n' + json.dumps({'addressed':[{'id':i,'how':'Clarified inspection scope'} for i in ids]}) + '\n```'
 if os.path.basename(sys.argv[0]) == 'codex':
-    print(json.dumps({'type':'thread.started','thread_id':'workflow'}))
+    # Every new CLI process has its own thread, as the real one does.
+    thread = sys.argv[-2] if 'resume' in sys.argv else 'workflow-%d' % os.getppid()
+    print(json.dumps({'type':'thread.started','thread_id':thread}))
     print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':answer}}))
     print(json.dumps({'type':'turn.completed'}))
 else:
@@ -133,15 +144,30 @@ fn restart_resumes_scope_interview_and_starts_planning_after_confirmation() {
     let waiting = core.start(dir.path()).unwrap();
     let message = core
         .store
-        .add_message(&waiting.id, "user", "Inspect the project")
-        .unwrap();
-    core.store
-        .interview_summary(
+        .add_message(
             &waiting.id,
-            "Goal: inspect the project. Acceptance: report observations.",
-            message.seq,
+            "user",
+            "Inspect the project; no open decisions",
         )
         .unwrap();
+    let origin = core
+        .store
+        .start_turn(&waiting.id, "orchestrator", "codex", message.seq, None)
+        .unwrap();
+    record_reframing(&core, &waiting.id, &origin.id);
+    drop(core);
+    let core = guided(dir.path(), &source);
+    idle(&core, &waiting.id);
+    assert_fresh_handoff(dir.path());
+    assert!(
+        core.store
+            .pending_interview_reframings(&waiting.id)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(events_of(&core, &waiting.id, "interview_question").is_empty());
+    assert_eq!(core.store.workflow(&waiting.id).unwrap().phase, "interview");
+    assert!(core.store.latest_plan(&waiting.id).unwrap().is_empty());
     drop(core);
     let core = Core::open(
         &dir.path().join("state"),
@@ -190,6 +216,10 @@ fn restart_resumes_scope_interview_and_starts_planning_after_confirmation() {
             .unwrap()
             .len(),
         2
+    );
+    assert_eq!(
+        events_of(&core, &waiting.id, "interview_reframing").len(),
+        1
     );
 }
 
@@ -387,6 +417,32 @@ fn check_plan_acceptance(single_agent: bool) {
         proposed["scope"]["summary"],
         core.store.workflow(&conversation.id).unwrap().summary
     );
+    if !single_agent {
+        check_later_entry_reframes_once(dir.path(), &core, &conversation.id);
+    }
+}
+
+/// New work after a completed goal reframes again: the live session that
+/// cannot reframe is relaunched with the tool, then replaced by a fresh one.
+fn check_later_entry_reframes_once(dir: &std::path::Path, core: &std::sync::Arc<Core>, id: &str) {
+    assert_eq!(events_of(core, id, "interview_reframing").len(), 1);
+    let before = shim_records(dir, ".launches").len();
+    let previous = orchestrator_turn(core, id).session_id.unwrap();
+    core.send(id, "Now inspect the documentation").unwrap();
+    idle(core, id);
+    assert_eq!(events_of(core, id, "interview_reframing").len(), 2);
+    let launches = shim_records(dir, ".launches");
+    let added = &launches[before..];
+    assert_eq!(added.len(), 2, "{launches:?}");
+    assert_eq!(added[0]["resume"], previous.as_str(), "{launches:?}");
+    assert!(added[0]["tools"].to_string().contains("submit_reframing"));
+    assert_fresh_handoff(dir);
+    assert!(
+        core.store
+            .pending_interview_reframings(id)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -466,4 +522,256 @@ print(json.dumps({'type':'turn.completed'}))
             .iter()
             .any(|message| message.text == "Decision received; existing gates remain unchanged.")
     );
+}
+
+fn guided(dir: &std::path::Path, source: &str) -> std::sync::Arc<Core> {
+    Core::open(&dir.join("state"), Config::from_toml(source).unwrap()).unwrap()
+}
+
+/// JSON lines the CLI shim left next to the orchestrator fixture.
+fn shim_records(dir: &std::path::Path, suffix: &str) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(dir.join(format!("codex{suffix}")))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn events_of(core: &Core, conversation: &str, kind: &str) -> Vec<serde_json::Value> {
+    core.store
+        .events_since(conversation, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == kind)
+        .map(|event| event.payload)
+        .collect()
+}
+
+fn orchestrator_turn(core: &Core, conversation: &str) -> antislop::lean::store::Turn {
+    core.store
+        .last_turn(conversation, "orchestrator")
+        .unwrap()
+        .unwrap()
+}
+
+/// The fresh CLI took the stored rewrite and resumed nothing.
+fn assert_fresh_handoff(dir: &std::path::Path) {
+    let launches = shim_records(dir, ".launches");
+    let fresh = launches.last().unwrap();
+    assert_eq!(fresh["resume"], serde_json::Value::Null, "{launches:?}");
+    assert!(!fresh["tools"].to_string().contains("submit_reframing"));
+    let prompts = shim_records(dir, ".prompts");
+    let prompt = prompts.last().unwrap()["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("Reframed request (authoritative)"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("REWRITTEN: inspect the project"),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn a_recorded_reframing_continues_in_a_fresh_session_and_reframes_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = guided_session_source(dir.path());
+    let core = guided(dir.path(), &source);
+    let conversation = core.start(dir.path()).unwrap();
+    let id = &conversation.id;
+
+    core.send(id, "information only: what is this project?")
+        .unwrap();
+    idle(&core, id);
+    assert!(events_of(&core, id, "interview_reframing").is_empty());
+    assert_eq!(shim_records(dir.path(), ".launches").len(), 1);
+
+    let request = format!(
+        "Inspect the project. {} END-OF-REQUEST",
+        "detail ".repeat(3000)
+    );
+    core.send(id, &request).unwrap();
+    idle(&core, id);
+    let events = events_of(&core, id, "interview_reframing");
+    assert_eq!(events.len(), 1);
+    assert!(
+        events[0]["source_messages"]
+            .to_string()
+            .contains("END-OF-REQUEST")
+    );
+    let launches = shim_records(dir.path(), ".launches");
+    assert_eq!(launches.len(), 2, "{launches:?}");
+    let first = launches[0]["tools"].to_string();
+    assert!(first.contains("submit_reframing"), "{first}");
+    assert!(!first.contains("ask_user") && !first.contains("submit_requirements"));
+    assert_ne!(launches[0]["pid"], launches[1]["pid"]);
+    assert_fresh_handoff(dir.path());
+    let inputs = std::fs::read_to_string(dir.path().join("codex.inputs")).unwrap();
+    assert!(
+        inputs.contains("END-OF-REQUEST"),
+        "original input was not served"
+    );
+    let fresh = orchestrator_turn(&core, id);
+    assert!(events_of(&core, id, "interview_question").len() == 1);
+    assert!(events_of(&core, id, "scope_confirmation_requested").is_empty());
+    assert!(
+        core.store
+            .pending_interview_reframings(id)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(core.store.conversations().unwrap().len(), 1);
+    assert!(
+        core.store
+            .last_turn(id, antislop::lean::PLANNER)
+            .unwrap()
+            .is_none()
+    );
+
+    let question = events_of(&core, id, "interview_question")[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    core.send(
+        id,
+        &format!("Interview answer ({question})\nAnswer: Source code"),
+    )
+    .unwrap();
+    idle(&core, id);
+    assert_eq!(shim_records(dir.path(), ".launches").len(), 2);
+    assert_eq!(orchestrator_turn(&core, id).session_id, fresh.session_id);
+    assert_eq!(events_of(&core, id, "interview_reframing").len(), 1);
+    assert_eq!(
+        events_of(&core, id, "scope_confirmation_requested").len(),
+        1
+    );
+    assert!(core.store.latest_plan(id).unwrap().is_empty());
+}
+
+#[test]
+fn a_failed_fresh_launch_keeps_the_handoff_for_an_explicit_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = guided_session_source(dir.path());
+    let failure = dir.path().join("codex.fail_fresh");
+    std::fs::write(&failure, "boom-launch-failure\n").unwrap();
+    let core = guided(dir.path(), &source);
+    let conversation = core.start(dir.path()).unwrap();
+    let id = &conversation.id;
+    core.send(id, "Inspect the project").unwrap();
+    idle(&core, id);
+    std::thread::sleep(Duration::from_millis(500));
+    idle(&core, id);
+
+    let failed = orchestrator_turn(&core, id);
+    let error = failed.error.unwrap_or_default();
+    assert!(error.contains("boom-launch-failure"), "{error}");
+    assert_eq!(events_of(&core, id, "interview_reframing").len(), 1);
+    assert_eq!(
+        core.store.pending_interview_reframings(id).unwrap().len(),
+        1
+    );
+    assert!(events_of(&core, id, "interview_question").is_empty());
+    assert!(events_of(&core, id, "scope_confirmation_requested").is_empty());
+    let turns = events_of(&core, id, "turn_started").len();
+    assert_eq!(turns, 2, "the failed handoff must not spin");
+
+    std::fs::remove_file(&failure).unwrap();
+    core.send(id, "please retry").unwrap();
+    idle(&core, id);
+    assert_fresh_handoff(dir.path());
+    let prompts = shim_records(dir.path(), ".prompts");
+    assert!(prompts.last().unwrap().to_string().contains("please retry"));
+    assert_eq!(events_of(&core, id, "interview_reframing").len(), 1);
+    assert_eq!(events_of(&core, id, "interview_question").len(), 1);
+    assert!(
+        core.store
+            .pending_interview_reframings(id)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// Leaves the store as a reframing turn that ended normally does.
+fn record_reframing(core: &Core, conversation: &str, turn: &str) {
+    core.store.set_session(turn, "reframing-session").unwrap();
+    let result = antislop::lean::turn_result::tool_result(
+        "submit_reframing",
+        &serde_json::json!({"expert_contrast":"e","rawest_material":"r","methods_and_tools":"m",
+            "independent_evidence":"i","reframed_request":"REWRITTEN: inspect the project"}),
+    )
+    .unwrap();
+    core.store
+        .record_interview_reframing(conversation, turn, &result)
+        .unwrap();
+    core.store
+        .finish_turn(turn, antislop::lean::store::TurnStatus::Done, None)
+        .unwrap();
+}
+
+/// Where the daemon stopped: each case leaves the store as that moment would.
+#[derive(Debug, PartialEq)]
+enum Stopped {
+    BeforeRecording,
+    BeforeHandoffTurn,
+    DuringHandoffStart,
+}
+
+#[test]
+fn restart_reframes_only_unrecorded_work_and_resumes_no_old_session() {
+    for stopped in [
+        Stopped::BeforeRecording,
+        Stopped::BeforeHandoffTurn,
+        Stopped::DuringHandoffStart,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = guided_session_source(dir.path());
+        let core = guided(dir.path(), &source);
+        let conversation = core.start(dir.path()).unwrap();
+        let id = conversation.id.clone();
+        let message = core
+            .store
+            .add_message(&id, "user", "Inspect the project")
+            .unwrap();
+        let origin = core
+            .store
+            .start_turn(&id, "orchestrator", "codex", message.seq, None)
+            .unwrap();
+        // Cut off before recording, the CLI had not reported its session yet.
+        if stopped != Stopped::BeforeRecording {
+            record_reframing(&core, &id, &origin.id);
+        }
+        if stopped == Stopped::DuringHandoffStart {
+            core.store
+                .start_turn(&id, "orchestrator", "codex", message.seq, None)
+                .unwrap();
+        }
+        drop(core);
+
+        let core = guided(dir.path(), &source);
+        idle(&core, &id);
+        assert_eq!(
+            events_of(&core, &id, "interview_reframing").len(),
+            1,
+            "{stopped:?}"
+        );
+        assert_eq!(
+            events_of(&core, &id, "interview_question").len(),
+            1,
+            "{stopped:?}"
+        );
+        let launches = shim_records(dir.path(), ".launches");
+        assert!(
+            launches
+                .iter()
+                .all(|launch| launch["resume"] != "reframing-session"),
+            "{stopped:?}: {launches:?}"
+        );
+        assert_fresh_handoff(dir.path());
+        assert!(
+            core.store
+                .pending_interview_reframings(&id)
+                .unwrap()
+                .is_empty()
+        );
+    }
 }

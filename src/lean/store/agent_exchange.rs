@@ -138,6 +138,14 @@ impl Store {
         if let Some(previous) = previous {
             crate::require(previous == encoded, "turn already has a different result")?;
         } else {
+            // Its history event and handoff must commit with the result.
+            crate::require(
+                !matches!(
+                    result,
+                    super::super::turn_result::TurnResult::Reframing { .. }
+                ),
+                "a reframing is saved only through record_interview_reframing",
+            )?;
             tx.execute(
                 "INSERT INTO agent_results(turn_id,result) VALUES(?1,?2)",
                 params![turn, encoded],

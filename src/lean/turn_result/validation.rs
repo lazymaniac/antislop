@@ -1,10 +1,52 @@
 use super::tool_results::SubmittedPlan;
 use super::types::{Selection, TurnResult};
 use crate::lean::tasks::{TaskContract, Verdict};
-use crate::{Result, require};
+use crate::{Error, Result, require};
 use std::collections::{HashMap, HashSet};
 
+/// The fields of a reframing, in the order `validated_reframing_fields` returns them.
+pub(crate) const REFRAMING_FIELDS: [&str; 5] = [
+    "expert_contrast",
+    "rawest_material",
+    "methods_and_tools",
+    "independent_evidence",
+    "reframed_request",
+];
+
 impl TurnResult {
+    /// Every reframing field is required and nonblank; rawest material and
+    /// independent evidence may explicitly state that evidence is unavailable.
+    pub fn validate_reframing(&self) -> Result<()> {
+        self.validated_reframing_fields().map(|_| ())
+    }
+
+    pub(crate) fn validated_reframing_fields(&self) -> Result<[&str; 5]> {
+        let Self::Reframing {
+            expert_contrast,
+            rawest_material,
+            methods_and_tools,
+            independent_evidence,
+            reframed_request,
+        } = self
+        else {
+            return Err(Error::Invalid(
+                "reframing validation applies only to submit_reframing results".into(),
+            ));
+        };
+        let values = [
+            expert_contrast,
+            rawest_material,
+            methods_and_tools,
+            independent_evidence,
+            reframed_request,
+        ]
+        .map(String::as_str);
+        for (field, value) in REFRAMING_FIELDS.iter().zip(values) {
+            require(!value.trim().is_empty(), &format!("{field}: required"))?;
+        }
+        Ok(values)
+    }
+
     /// How the gateway hands a result over: a plain report as its bare
     /// text, every other result as JSON.
     pub fn encode(&self) -> Result<String> {
@@ -148,6 +190,9 @@ impl TurnResult {
             Self::Report { text, .. }
             | Self::Plan { document: text, .. }
             | Self::Requirements { markdown: text, .. } => text.clone(),
+            Self::Reframing {
+                reframed_request, ..
+            } => reframed_request.clone(),
             Self::Completed { report, .. } | Self::Review { report, .. } => report.clone(),
             Self::Blocked {
                 report,
@@ -172,10 +217,10 @@ fn validate_completion(
     )?;
     match (spec.kind == crate::config::WorkKind::Options, selection) {
         (true, Some(selection)) => selection.validate(),
-        (true, None) => Err(crate::Error::Invalid(
+        (true, None) => Err(Error::Invalid(
             "an options task ends with select, naming the alternatives and the chosen one".into(),
         )),
-        (false, Some(_)) => Err(crate::Error::Invalid(
+        (false, Some(_)) => Err(Error::Invalid(
             "select is only for options tasks; end this task with complete".into(),
         )),
         (false, None) => {
@@ -191,7 +236,7 @@ fn validate_completion(
 pub(crate) fn validate_worker_commit_subject(message: &str) -> Result<()> {
     let line = message.trim();
     let Some((header, summary)) = line.split_once(": ") else {
-        return Err(crate::Error::Invalid(
+        return Err(Error::Invalid(
             "commit_message: expected one Conventional Commits header line".into(),
         ));
     };
@@ -239,7 +284,7 @@ pub(crate) fn validate_worker_commit_subject(message: &str) -> Result<()> {
 pub(crate) fn validate_session_branch_name(branch: &str) -> Result<()> {
     let trimmed = branch.trim();
     let Some((kind, slug)) = trimmed.split_once('/') else {
-        return Err(crate::Error::Invalid(
+        return Err(Error::Invalid(
             "branch: expected conventional branch name in type/short-kebab-slug format (e.g. feat/ui-design-specialist)".into(),
         ));
     };
@@ -390,7 +435,7 @@ fn required_finding_id(finding: &serde_json::Value) -> Result<&str> {
     finding["id"]
         .as_str()
         .filter(|id| !id.is_empty())
-        .ok_or_else(|| crate::Error::Invalid("findings: stable id required".into()))
+        .ok_or_else(|| Error::Invalid("findings: stable id required".into()))
 }
 
 fn validate_finding_fields(finding: &serde_json::Value) -> Result<()> {
@@ -421,7 +466,7 @@ fn invalid_task_result(reviewer: bool) -> Result<()> {
     } else {
         "a worker ends its turn with complete (select for an options task), report_blocker or wait_for_answer"
     };
-    Err(crate::Error::Invalid(message.into()))
+    Err(Error::Invalid(message.into()))
 }
 
 fn validate_complete_coverage(verdict: &Verdict, obligations: &[(String, String)]) -> Result<()> {

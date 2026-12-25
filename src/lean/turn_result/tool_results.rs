@@ -1,5 +1,6 @@
 use super::review::task_tool_result;
 use super::types::{Alternative, Selection, TurnResult};
+use super::validation::REFRAMING_FIELDS;
 use crate::lean::tasks::PlannedTask;
 use crate::{Result, require};
 use serde::Deserialize;
@@ -97,6 +98,7 @@ pub fn tool_result(tool: &str, args: &serde_json::Value) -> Result<TurnResult> {
         "finish_turn" => report_tool(args),
         "submit_plan" => plan_tool(args),
         "ask_user" => question_tool(args),
+        "submit_reframing" => reframing_tool_result(args),
         "submit_requirements" => {
             let branch = required_text(args, "branch")?.trim().to_owned();
             super::validation::validate_session_branch_name(&branch)?;
@@ -108,6 +110,31 @@ pub fn tool_result(tool: &str, args: &serde_json::Value) -> Result<TurnResult> {
         }
         _ => task_tool_result(tool, args),
     }
+}
+
+fn reframing_tool_result(args: &serde_json::Value) -> Result<TurnResult> {
+    let object = args
+        .as_object()
+        .ok_or_else(|| crate::Error::Invalid("submit_reframing: expected an object".into()))?;
+    for field in object.keys() {
+        require(
+            field == "turn" || REFRAMING_FIELDS.contains(&field.as_str()),
+            &format!("submit_reframing: unknown field {field}"),
+        )?;
+    }
+    if let Some(turn) = object.get("turn") {
+        require(
+            turn.as_str().is_some_and(|turn| !turn.trim().is_empty()),
+            "turn: required",
+        )?;
+    }
+    Ok(TurnResult::Reframing {
+        expert_contrast: required_text(args, "expert_contrast")?,
+        rawest_material: required_text(args, "rawest_material")?,
+        methods_and_tools: required_text(args, "methods_and_tools")?,
+        independent_evidence: required_text(args, "independent_evidence")?,
+        reframed_request: required_text(args, "reframed_request")?,
+    })
 }
 
 pub(crate) fn required_text(args: &serde_json::Value, field: &str) -> Result<String> {

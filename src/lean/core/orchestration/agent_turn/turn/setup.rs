@@ -38,6 +38,8 @@ struct TurnStart<'a> {
     provider: String,
     resume: Option<String>,
     review_generation: Option<i64>,
+    handoff: bool,
+    replace_session: bool,
 }
 
 /// Register reviewer turns against the generation pinned by the caller.
@@ -76,7 +78,11 @@ impl<'a> TurnStart<'a> {
     fn new(core: &Core, setup: TurnSetup<'a>) -> Result<Self> {
         let parts = SetupParts::from_setup(setup);
         let provider = profile_provider(&parts.profile);
-        let resume = resume_session(core, &parts, &provider)?;
+        let (resume, handoff, replace_session) = core.interview_session(
+            parts.conversation,
+            &parts.role,
+            resume_session(core, &parts, &provider)?,
+        )?;
         Ok(Self {
             session_policy: parts.session_policy,
             conversation: parts.conversation,
@@ -90,6 +96,8 @@ impl<'a> TurnStart<'a> {
             provider,
             resume,
             review_generation: parts.review_generation,
+            handoff,
+            replace_session,
         })
     }
 
@@ -110,6 +118,8 @@ impl<'a> TurnStart<'a> {
 
             provider: self.provider,
             resume: self.resume,
+            handoff: self.handoff,
+            replace_session: self.replace_session,
             inbox,
             history_mail,
             comments,

@@ -61,6 +61,7 @@ impl Session {
         }
         gateway.set_capability_inputs(planning_reports, images)?;
         configure_tool_phase(core, &conversation, &gateway)?;
+        let reframing = core.reframing_eligible(&conversation)?;
         if let Some((id, reviewer)) = super::super::task_role(role)
             && let Some(task) = core.store.task_by_id(id)?
         {
@@ -97,6 +98,7 @@ impl Session {
             core: weak,
             spec,
             signature,
+            reframing,
             gateway,
             terminal: Mutex::new(terminal),
             screen,
@@ -455,6 +457,14 @@ impl Session {
         ));
         terminal::Session::submit(&self.screen, &transmitted)?;
         self.primed.store(true, Ordering::SeqCst);
+        // The fresh CLI now holds the recorded reframing; a restart from here
+        // may resume it.
+        if recorded
+            && let Some(core) = self.core.upgrade()
+            && let Some(identity) = self.identity()
+        {
+            core.bind_reframing_handoff(&self.conversation, turn, Some(&identity))?;
+        }
         Ok(recorded)
     }
 
@@ -721,6 +731,7 @@ fn configure_tool_phase(core: &Core, conversation: &str, gateway: &mcp::Gateway)
     let planner_revision = core.revisions.view(conversation).is_some();
     let plan_running = core.activity.plan_running(conversation);
     gateway.set_tool_phase(interviewing, planner_revision, plan_running)?;
+    gateway.set_reframing_mode(core.reframing_eligible(conversation)?)?;
     gateway
         .set_planner_planning_reports(core.store.team(conversation)?.planning_consultations())?;
     gateway.set_session_actions(core.store.has_finished_goal(conversation)?)

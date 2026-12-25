@@ -109,6 +109,21 @@ pub(crate) const INTERVIEW_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n
     - If an unresolved choice would change the outcome, scope, constraints, or acceptance criteria, use ask_user. Ask one question in the user's language. Give brief context and 2–6 distinct options with their consequences. Put the recommended option first.\n\
     - Otherwise, use submit_requirements. Provide a short title, a dedicated conventional Git branch name (type/short-kebab-slug, e.g. feat/ui-design-specialist or fix/login-timeout), and a Markdown scope with the goal, scope boundaries, constraints, decisions, assumptions, and observable acceptance criteria. Include edge and failure cases where they affect the outcome. Leave implementation and task breakdown to planning.\n";
 
+/// The first turn of a work entry: deepen the request, record it, stop.
+pub(crate) const REFRAMING_INSTRUCTIONS: &str = "\nSESSION PHASE: INTERVIEW.\n\n\
+    If the user only wants information and there is no work request, answer with finish_turn now. Do not reframe.\n\n\
+    For a work request, before any question or requirements, check:\n\
+    1. What would a top professional in this field do that the user did not mention?\n\
+    2. What is the rawest primary material (code, logs, data, specifications, sources)? Read it where you can, and name what you inspected and what is missing.\n\
+    3. Which concrete methods, tools and commands should the work use?\n\
+    4. Which independent evidence, tests, or reproducible or falsifying checks would show the result is right? State the gaps explicitly.\n\n\
+    Then call submit_reframing. Write reframed_request as the user's request, in their language, rewritten to ask for that deepened result: keep their intent and every target they named, mark expert additions as assumptions or proposals, and do not widen the scope silently. Do not ask the user anything in this turn; the interview continues from your record.\n";
+
+pub(crate) const REFRAMING_HANDOFF_INSTRUCTIONS: &str = "\nThe request below was already reframed; continue the interview from it and do not reframe again. The reframed request is authoritative for the work. The original input is provenance: it shows what the user actually said. Its expert additions are proposals, not decisions of the user. Any user message outside these blocks arrived later and clarifies or overrides them.\n";
+pub(crate) const REFRAMED_REQUEST_LABEL: &str = "Reframed request (authoritative)";
+pub(crate) const REFRAMING_CHECKS_LABEL: &str = "Recorded checks";
+pub(crate) const ORIGINAL_INPUT_LABEL: &str = "Original user input (provenance)";
+
 // core/orchestration/planner_turn/prompt.rs
 pub(crate) const PLANNING_REPORT_INDEX_LABEL: &str = "Completed planning report references";
 pub(crate) const PLANNER_READ_REPORTS: &str = "\nRead the supplied planning reports below with read_planning_result before drafting (follow each cursor until complete=true).\n";
@@ -156,7 +171,7 @@ pub(crate) const COORDINATION_GUIDANCE: &str = "\nCoordinate execution of the ac
 pub(crate) const ORCHESTRATOR_EXECUTION_RULES: &str = "Inspect project files read-only, except in a conflict checkout that merge_session_with_main gives you. Coordinate through MCP.";
 
 /// Added to the interview of a session whose finished branch can be merged.
-pub(crate) const FINISHED_SESSION_REQUESTS: &str = "\nThe earlier work of this session is finished on its own branch. If the user only asks to merge it into main, call merge_session_with_main now, and for a pull request call create_session_pr. Then report the result with finish_turn. Do not use submit_requirements or ask for confirmation for this: it needs no scope, plan or tasks.\n";
+pub(crate) const FINISHED_SESSION_REQUESTS: &str = "\nThe earlier work of this session is finished on its own branch. If the user only asks to merge it into main, call merge_session_with_main now, and for a pull request call create_session_pr. Then report the result with finish_turn. Do not use submit_requirements or ask for confirmation for this: it needs no reframing, scope, plan or tasks.\n";
 
 pub(crate) const RESOLVE_MERGE_CONFLICTS: &str = "main has not moved. Resolve the listed files in `checkout`, a separate checkout that is yours to edit: keep the intent of both sides and leave no conflict markers. Read both histories when the intent is unclear, and use ask_user only if the two sides want different behavior. Stage each file there with `git add` or `git rm`, but do not commit. Then call merge_session_with_main again. Do not edit the user's checkout and do not plan tasks for this.";
 
@@ -321,6 +336,20 @@ pub(crate) const PLANNER_FINISH_RESUME_CONDITION: &str =
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_MARKDOWN: &str = "The summary in Markdown";
 
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_TITLE: &str = "Short title of the confirmed scope";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_EXPERT_CONTRAST: &str =
+    "What an expert would see or do differently from the request as phrased";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_RAWEST_MATERIAL: &str =
+    "The rawest material behind the request; state explicitly if none is available";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_METHODS_AND_TOOLS: &str =
+    "The methods and tools the reframed work should use";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_INDEPENDENT_EVIDENCE: &str =
+    "Evidence independent of the request itself; state explicitly if unavailable";
+
+pub(crate) const TOOL_SUBMIT_REFRAMING_REFRAMED_REQUEST: &str = "The reframed request, in Markdown";
 
 pub(crate) const TOOL_SUBMIT_REQUIREMENTS_BRANCH: &str = "Dedicated conventional Git branch name for this session in type/short-kebab-slug format (e.g. feat/ui-design-specialist, fix/login-timeout). Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Use concise lowercase ASCII kebab-case (1-60 chars after the slash), no session IDs or antislop/ prefixes.";
 
@@ -767,6 +796,7 @@ macro_rules! template {
     (FINISH_TURN) => { "End the turn with your answer. {RETRY}" };
     (TOOL_ASK_USER) => { "Ask the user one question with 2–6 choices; this ends your turn and the answer arrives as the user's next message. {RETRY}" };
     (TOOL_SUBMIT_REQUIREMENTS) => { "Interview only: submit the goal, scope boundaries, constraints, decisions, and observable acceptance criteria for user confirmation once material questions about the outcome are resolved. {RETRY}" };
+    (TOOL_SUBMIT_REFRAMING) => { "Interview only, once per interview entry: reframe the user's original request. State the expert contrast, the rawest material, the methods and tools, independent evidence (or explicitly that it is unavailable), and the reframed request. The runtime derives the conversation, turn, source boundary and entry identity; do not claim them. This ends your turn. {RETRY}" };
     (TOOL_COMPLETE) => { "Finish your task once its whole goal is done, not after a part of it; this ends your turn. {RETRY}" };
     (TOOL_SELECT) => { "Rank 1–4 feasible alternatives, name the decisive criterion, and submit the selected approach with rationale and user_summary. Justify a single feasible option or a selection below first place. This ends your turn. {RETRY}" };
     (PLAIN_REVIEW_TOOL) => { "Record your review; this ends your turn. The runtime approves when no finding is critical, high, or medium." };

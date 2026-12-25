@@ -461,6 +461,25 @@ mod tests {
     }
 
     #[test]
+    fn reframing_round_trips_five_fields_and_rejects_blank_or_malformed() {
+        let args = json!({"expert_contrast":"Experts measure first", "rawest_material":"Raw logs only", "methods_and_tools":"Benchmark and trace", "independent_evidence":"None available", "reframed_request":"Measure, then decide"});
+        let result = tool_result("submit_reframing", &args).unwrap();
+        result.validate_reframing().unwrap();
+        assert_eq!(result.text(), "Measure, then decide");
+        let encoded = result.encode().unwrap();
+        assert_eq!(TurnResult::decode(&encoded), result);
+        let raw = serde_json::to_value(&result).unwrap();
+        assert_eq!(raw["type"], "reframing");
+        for field in ["expert_contrast", "rawest_material", "methods_and_tools", "independent_evidence", "reframed_request"] {
+            let mut bad = args.clone(); bad[field] = json!("  ");
+            assert!(tool_result("submit_reframing", &bad).is_err(), "blank {field}");
+            let mut missing = args.clone(); missing.as_object_mut().unwrap().remove(field);
+            assert!(tool_result("submit_reframing", &missing).is_err(), "missing {field}");
+        }
+        assert!(tool_result("submit_reframing", &json!({"expert_contrast": 1})).is_err());
+    }
+
+    #[test]
     fn review_reports_survive_verdict_parsing_for_result_presentation() {
         let encoded = tool_result(
             "review",

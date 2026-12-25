@@ -25,6 +25,10 @@ pub(super) struct PromptContext<'a> {
     pub(super) decision: Option<&'a ExecutionDecision>,
     pub(super) pending_questions: &'a [serde_json::Value],
     pub(super) plan_report: Option<&'a PlanReportContext>,
+    /// The turn must reframe a work request before anything else.
+    pub(super) reframing: bool,
+    /// The stored reframing this fresh session continues from.
+    pub(super) handoff: Option<&'a serde_json::Value>,
 }
 
 pub(super) fn orchestrator_prompt_text(
@@ -39,10 +43,19 @@ pub(super) fn orchestrator_prompt_text(
     );
     prompt.push_str(&context.comment_context.render(inputs));
     if context.interviewing {
-        if context.finished_session {
-            prompt.insert_str(0, prompts::FINISHED_SESSION_REQUESTS);
+        let mut instructions = if context.reframing {
+            prompts::REFRAMING_INSTRUCTIONS
+        } else {
+            prompts::INTERVIEW_INSTRUCTIONS
         }
-        prompt.insert_str(0, INTERVIEW_INSTRUCTIONS);
+        .to_owned();
+        if context.finished_session {
+            instructions.push_str(prompts::FINISHED_SESSION_REQUESTS);
+        }
+        if let Some(record) = context.handoff {
+            append_handoff(&mut instructions, record, inputs);
+        }
+        prompt.insert_str(0, &instructions);
     } else {
         let coordinating = context.workflow.phase == "implementation"
             || context
@@ -290,11 +303,80 @@ fn append_graph(prompt: &mut String, context: &PromptContext<'_>, inputs: &mut T
     ));
 }
 
-const INTERVIEW_INSTRUCTIONS: &str = prompts::INTERVIEW_INSTRUCTIONS;
+/// The stored rewrite, its checks and the original input it came from. A fresh
+/// session has nothing else to go on, so nothing here relies on history floors.
+fn append_handoff(prompt: &mut String, record: &serde_json::Value, inputs: &mut TurnInputs) {
+    let field = |name: &str| record[name].as_str().unwrap_or_default();
+    prompt.push_str(prompts::REFRAMING_HANDOFF_INSTRUCTIONS);
+    let request = field("reframed_request");
+    prompt.push('\n');
+    match inputs.offload(prompts::REFRAMED_REQUEST_LABEL, request, ReadFor::Interview) {
+        Some(reference) => prompt.push_str(&reference),
+        None => prompt.push_str(&format!("{}:\n{request}", prompts::REFRAMED_REQUEST_LABEL)),
+    }
+    let checks = [
+        "expert_contrast",
+        "rawest_material",
+        "methods_and_tools",
+        "independent_evidence",
+    ]
+    .map(|name| format!("{name}:\n{}", field(name)))
+    .join("\n\n");
+    prompt.push_str("\n\n");
+    prompt.push_str(&inputs.block(prompts::REFRAMING_CHECKS_LABEL, &checks, ReadFor::Interview));
+    let original = record["source_messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|message| {
+            let images = message["images"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|image| image["name"].as_str())
+                .collect::<Vec<_>>();
+            let attached = if images.is_empty() {
+                String::new()
+            } else {
+                format!(" (attached images: {})", images.join(", "))
+            };
+            format!(
+                "Message {}{attached}: {}",
+                message["seq"],
+                message["text"].as_str().unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    prompt.push('\n');
+    prompt.push_str(&inputs.block(prompts::ORIGINAL_INPUT_LABEL, &original, ReadFor::Interview));
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interview_work_entry_prompt_demands_four_checks_and_a_faithful_rewrite() {
+        for required in [
+            "top professional",
+            "rawest primary material",
+            "methods, tools and commands",
+            "independent evidence",
+            "falsifying checks",
+            "State the gaps",
+            "keep their intent and every target",
+            "assumptions or proposals",
+            "do not widen the scope silently",
+            "information and there is no work request, answer with finish_turn",
+        ] {
+            assert!(
+                prompts::REFRAMING_INSTRUCTIONS.contains(required),
+                "{required}"
+            );
+        }
+        assert!(!prompts::INTERVIEW_INSTRUCTIONS.contains("submit_reframing"));
+    }
 
     #[test]
     fn coordination_focuses_on_the_current_event_and_indexes_the_complete_plan() {
@@ -367,6 +449,8 @@ mod tests {
                     decision: Some(&decision),
                     pending_questions: &pending_questions,
                     plan_report: None,
+                    reframing: false,
+                    handoff: None,
                 },
                 &mut inputs,
             );
@@ -492,6 +576,8 @@ mod tests {
                 decision: None,
                 pending_questions: &[],
                 plan_report: None,
+                reframing: false,
+                handoff: None,
             },
             &mut inputs,
         );
@@ -543,6 +629,8 @@ mod tests {
                             decision,
                             pending_questions: &[],
                             plan_report: None,
+                            reframing: false,
+                            handoff: None,
                         },
                         &mut TurnInputs::default(),
                     );
@@ -581,7 +669,9 @@ mod tests {
             summary: String::new(),
             upto_message: 0,
         };
-        for finished_session in [false, true] {
+        for (finished_session, reframing) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
             let prompt = orchestrator_prompt_text(
                 PromptContext {
                     project: Path::new("project"),
@@ -601,6 +691,8 @@ mod tests {
                     decision: None,
                     pending_questions: &[],
                     plan_report: None,
+                    reframing,
+                    handoff: None,
                 },
                 &mut TurnInputs::default(),
             );

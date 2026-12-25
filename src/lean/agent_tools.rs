@@ -75,6 +75,7 @@ impl Core {
             "ask_user" | "submit_requirements" => {
                 self.interview_tool(conversation, role, turn, tool, args)
             }
+            "submit_reframing" => self.reframing_tool(conversation, role, turn, args),
             "answer_agent" | "defer_to_user" | "decide_approval" | "retry_task" | "resume_task" => {
                 self.orchestrator_tool(conversation, role, turn, tool, args)
             }

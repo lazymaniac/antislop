@@ -13,7 +13,7 @@ mod run_context;
 mod workflow;
 pub use history::{AgentMessage, ContentOwner, Delivery, HistoryScope};
 pub use run_context::RunContext;
-pub use workflow::Workflow;
+pub use workflow::{InterviewReframingRecord, Workflow};
 
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};

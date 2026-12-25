@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::turn_result::REFRAMING_FIELDS;
 
 #[path = "history_queries/plan_pages.rs"]
 mod plan_pages;
@@ -36,6 +37,21 @@ impl Store {
         for field in ["text", "delta", "report"] {
             if let Some(text) = payload[field].as_str() {
                 payload[field] = self.content.decode(text)?.into();
+            }
+        }
+        if kind == "interview_reframing" {
+            for field in REFRAMING_FIELDS.into_iter().chain(["source_text"]) {
+                if let Some(text) = payload[field].as_str() {
+                    payload[field] = self.content.decode(text)?.into();
+                }
+            }
+            if let Some(messages) = payload["source_messages"].as_array_mut() {
+                for message in messages {
+                    if let Some(text) = message["text"].as_str() {
+                        let decoded = self.content.decode(text)?;
+                        message["text"] = decoded.into();
+                    }
+                }
             }
         }
         if kind == "agent" || kind == "agent_final" {

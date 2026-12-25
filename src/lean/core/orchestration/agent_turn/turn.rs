@@ -17,6 +17,10 @@ pub(super) struct TurnState<'a> {
 
     pub(super) provider: String,
     pub(super) resume: Option<String>,
+    /// This turn continues a recorded reframing in a new or its own session.
+    pub(super) handoff: bool,
+    /// The live CLI must not take this turn: its session is not resumed.
+    pub(super) replace_session: bool,
     pub(super) inbox: Vec<store::Mail>,
     pub(super) history_mail: std::collections::HashSet<u64>,
     pub(super) comments: Vec<u64>,

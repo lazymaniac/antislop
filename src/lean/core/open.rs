@@ -209,10 +209,14 @@ fn restore_startup(core: &Arc<Core>, interrupted: InterruptedWork, startup: Star
     if accepting && startup == Startup::Hold {
         hold_interrupted_work(core, &interrupted, &runnable)?;
     }
-    wake_planning(core)?;
+    wake_where(core, awaits_planning)?;
     if accepting {
         resume_cut_off(core, &interrupted.cut_off)?;
         resume_interrupted(core, &runnable)?;
+        // The fresh session a recorded reframing still waits for.
+        wake_where(core, |core, conversation| {
+            Ok(core.reframing_handoff_due(conversation)?.is_some())
+        })?;
         answer_pending_mail(core)?;
         core.replay_delivered_answers()?;
     }
@@ -252,7 +256,9 @@ fn hold_interrupted_work(
     );
     held.extend(core.store.pending_mail_conversations()?);
     for conversation in core.store.conversations()? {
-        if core.delivered_answers_pending(&conversation.id)? {
+        if core.reframing_handoff_due(&conversation.id)?.is_some()
+            || core.delivered_answers_pending(&conversation.id)?
+        {
             held.insert(conversation.id);
         }
     }
@@ -266,9 +272,10 @@ fn hold_interrupted_work(
     Ok(())
 }
 
-fn wake_planning(core: &Arc<Core>) -> Result<()> {
+/// Wakes every conversation `due` selects, unless the user paused it.
+fn wake_where(core: &Arc<Core>, due: impl Fn(&Arc<Core>, &str) -> Result<bool>) -> Result<()> {
     for conversation in core.store.conversations()? {
-        let pending = awaits_planning(core, &conversation.id)
+        let pending = due(core, &conversation.id)
             .and_then(|pending| Ok(pending && !core.store.paused(&conversation.id)?));
         match pending {
             Ok(true) => core.wake(&conversation.id),
