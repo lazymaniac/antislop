@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::thread;
 use std::time::Duration;
 
 const QUOTA: &str = "⎿  You've hit your 5-hour limit · resets 4pm\n❯";
@@ -23,6 +24,16 @@ const LOGIN: &str = "⎿  Not logged in · Please run /login\n❯";
 const OVERLOAD: &str = "⎿  API Error: Repeated 529 Overloaded errors. The API is at capacity — \
 this is usually temporary. Try again in a moment. If it persists, check https://status.claude.com.\n❯";
 const DIALOG: &str = include_str!("fixtures/approvals/claude/bash_live.txt");
+const BOXED_OVERLOADS: [(&str, &str); 2] = [
+    (
+        "claude-primary",
+        include_str!("fixtures/provider_blocks/claude/unavailable-real-overloaded-screen.txt"),
+    ),
+    (
+        "codex-primary",
+        include_str!("fixtures/provider_blocks/codex/unavailable-real-503-screen.txt"),
+    ),
+];
 
 /// Every fixture CLI: it answers each role well enough to finish its turn.
 const AGENT: &str = r#"#!/usr/bin/env python3
@@ -254,8 +265,16 @@ fn pass_remembered_blocks(core: &Core) {
 /// One worker turn whose primary is refused as `prepare` sets it up, finishing
 /// on the fallback.
 fn finishes_on_fallback(prepare: impl FnOnce(&Fixture), cause: &str) -> Fixture {
-    let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
-    route_worker(&mut config, "claude-primary");
+    finishes_on_fallback_from("claude-primary", prepare, cause)
+}
+
+fn finishes_on_fallback_from(
+    primary: &str,
+    prepare: impl FnOnce(&Fixture),
+    cause: &str,
+) -> Fixture {
+    let (fixture, mut config) = Fixture::new(&[primary, "agy-backup"]);
+    route_worker(&mut config, primary);
     prepare(&fixture);
     let core = fixture.open(config);
     let conversation = conversation(&fixture, &core);
@@ -266,17 +285,17 @@ fn finishes_on_fallback(prepare: impl FnOnce(&Fixture), cause: &str) -> Fixture 
     let switches = switches(&core, &conversation);
     assert_eq!(switches.len(), 1, "{switches:?}");
     assert_eq!(switches[0]["cause"], cause, "{switches:?}");
-    assert_eq!(switches[0]["from_profile"], "claude-primary");
+    assert_eq!(switches[0]["from_profile"], primary);
     assert_eq!(switches[0]["to_profile"], "agy-backup");
     assert_eq!(fixture.launches("agy-backup"), 1);
     assert_eq!(fixture.results("worker"), 1);
-    assert!(fixture.records("claude-primary", ".reminders").is_empty());
+    assert!(fixture.records(primary, ".reminders").is_empty());
     let queued: Vec<Value> = events(&core, &conversation, "turn_queued")
         .into_iter()
         .filter(|event| event["role"].as_str().unwrap().starts_with("worker"))
         .map(|event| event["profile"].clone())
         .collect();
-    assert_eq!(queued, [json!("claude-primary"), json!("agy-backup")]);
+    assert_eq!(queued, [json!(primary), json!("agy-backup")]);
     fixture
 }
 
@@ -303,6 +322,42 @@ fn a_worker_whose_provider_stays_overloaded_finishes_on_the_fallback() {
         "unavailable",
     );
     assert_eq!(fixture.prompts("claude-primary").len(), 1);
+}
+
+#[test]
+fn an_overload_shown_above_an_input_box_moves_the_worker_to_the_fallback() {
+    for (primary, screen) in BOXED_OVERLOADS {
+        let fixture = finishes_on_fallback_from(
+            primary,
+            |fixture| fixture.leave(primary, ".after_prompt", screen),
+            "unavailable",
+        );
+        assert_eq!(fixture.prompts(primary).len(), 1, "{primary}");
+    }
+}
+
+#[test]
+fn an_overload_from_before_the_prompt_keeps_the_profile() {
+    for (primary, screen) in BOXED_OVERLOADS {
+        let (fixture, mut config) = Fixture::new(&[primary, "agy-backup"]);
+        route_worker(&mut config, primary);
+        let (history, input_box) = screen.split_at(screen.find('─').unwrap());
+        fixture.leave(primary, ".history", history);
+        fixture.leave(primary, ".after_prompt", input_box);
+        let core = fixture.open(config);
+        let conversation = conversation(&fixture, &core);
+        execute(&core, &conversation);
+
+        wait_until("the worker never got its prompt", || {
+            !fixture.prompts(primary).is_empty()
+        });
+        thread::sleep(Duration::from_secs(2));
+        assert_eq!(task(&core, &conversation).status, "working", "{primary}");
+        assert!(switches(&core, &conversation).is_empty(), "{primary}");
+        assert_eq!(fixture.launches("agy-backup"), 0, "{primary}");
+        core.cancel(&conversation);
+        wait_until("the cancel never settled", || core.is_idle(&conversation));
+    }
 }
 
 #[test]

@@ -1,0 +1,13 @@
+  >_ OpenAI Codex (v0.180.0)
+     ~/project
+
+› say hi
+
+■ unexpected status 503 Service Unavailable: Zebra fixture body, unrelated to the screen wording., url:
+http://127.0.0.1:19604/v1/responses, cf-ray: 8f1e2d3c4b5a6978-WAW, request id: req_0123456789abcdef0123456789abcdef
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 default · ~/project · say hi
+  ← for agents · ? for shortcuts                                                               ⚠ 1 warning · f2 to view

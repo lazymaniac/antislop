@@ -91,18 +91,24 @@ const CLAUDE: &[Rule] = &[
     Rule(
         Unavailable,
         &[
-            "⎿ API Error: Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary. Try again in a moment. If it persists, check https://status.claude.com.",
+            "{error_mark} API Error: Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary. Try again in a moment. If it persists, check {status_page}.",
         ],
     ),
     Rule(
         Unavailable,
         &[
-            "⎿ API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment. If it persists, check https://status.claude.com.",
+            "{error_mark} API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment. If it persists, check {status_page}.",
         ],
     ),
     Rule(
         Unavailable,
-        &["⎿ API Error: Server is temporarily limiting requests (not your usage limit)"],
+        &[
+            "{error_mark} API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment. If it persists, check {status_page}.",
+        ],
+    ),
+    Rule(
+        Unavailable,
+        &["{error_mark} API Error: Server is temporarily limiting requests (not your usage limit)"],
     ),
 ];
 
@@ -158,6 +164,16 @@ const CODEX: &[Rule] = &[
     Rule(
         Unavailable,
         &["■ exceeded retry limit, last status: 503 Service Unavailable<, request id: {name}>"],
+    ),
+    Rule(
+        Unavailable,
+        &[
+            "■ unexpected status 503 Service Unavailable: {text}, url: {name}<, cf-ray: {name}><, request id: {name}>",
+        ],
+    ),
+    Rule(
+        Unavailable,
+        &["■ We're currently experiencing high demand, which may cause temporary errors."],
     ),
 ];
 
@@ -341,12 +357,11 @@ fn wrapped_readings_longest_first(provider: ProviderKind, lines: &[&str]) -> Vec
         return Vec::new();
     };
     let mut readings = vec![text(first)];
-    if readings[0].starts_with(['⎿', '■']) {
+    if readings[0].starts_with(['⎿', '■', '∷']) {
+        let unindented = provider == ProviderKind::Codex;
         for line in lines.iter().skip(1).take(5) {
             let next = text(line);
-            if !line.starts_with(char::is_whitespace)
-                || next.is_empty()
-                || next.starts_with(['⎿', '■', '⏺', '∷', '⚠', '•', '❯', '›', '✻', '>'])
+            if !(unindented || line.starts_with(char::is_whitespace)) || ends_wrapped_message(&next)
             {
                 break;
             }
@@ -355,6 +370,13 @@ fn wrapped_readings_longest_first(provider: ProviderKind, lines: &[&str]) -> Vec
     }
     readings.reverse();
     readings
+}
+
+fn ends_wrapped_message(line: &str) -> bool {
+    line.is_empty()
+        || line.starts_with([
+            '⎿', '■', '⏺', '∷', '⚠', '•', '◦', '└', '─', '❯', '›', '✻', '>',
+        ])
 }
 
 fn collapse_spacing_and_apostrophes(message: &str) -> String {
@@ -394,6 +416,8 @@ fn matches_whole_shape(shape: &str, text: &str) -> bool {
 fn hole_accepts(kind: &str, value: &str) -> bool {
     let only = |allowed: fn(char) -> bool| !value.is_empty() && value.chars().all(allowed);
     match kind {
+        "error_mark" => ["⎿", "∷"].contains(&value),
+        "status_page" => names_status_page_or_gateway(value),
         "optional_window_name" => [
             "", "5-hour ", "session ", "weekly ", "usage ", "Opus ", "Sonnet ",
         ]
@@ -416,6 +440,14 @@ fn hole_accepts(kind: &str, value: &str) -> bool {
         "text" => !value.is_empty(),
         _ => false,
     }
+}
+
+fn names_status_page_or_gateway(value: &str) -> bool {
+    value == "https://status.claude.com"
+        || value
+            .strip_prefix("your inference gateway (")
+            .and_then(|gateway| gateway.strip_suffix(')'))
+            .is_some_and(|host| hole_accepts("name", host))
 }
 
 fn clock_with_optional_date(value: &str) -> bool {

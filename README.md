@@ -230,15 +230,17 @@ Without a `fallback` list nothing changes.
 - the CLI's executable is missing, or the CLI fails to start (after one restart);
 - the provider is overloaded or failing, and the CLI has stopped retrying. Only
   these messages count:
-  - Claude: repeated 529 overloaded errors, a 500 server error, or server-side
-    throttling;
-  - Codex: the model is at capacity, or 429 or 503 after its retries;
+  - Claude: a 529 overloaded or 500 server error, or server-side throttling;
+  - Codex: the model is at capacity, a high-demand or 503 error, or 429 or 503
+    after its retries;
   - Agy: high traffic;
   - Gemini: high demand;
 - with Pi, after it stops retrying: a lost connection to the model server, a busy
   or unloading model, or a local model running out of memory.
 
-OpenCode and Pi have no overload or server-error message that switches.
+OpenCode and Pi have no overload or server-error message that switches. The
+screen layouts of Claude Code and Codex were recorded; those of Agy and Gemini
+are not verified.
 
 An agent whose one-time setup is missing (`antislop setup agy`,
 `sudo antislop setup gemini`) is replaced by its fallback too. The setup is

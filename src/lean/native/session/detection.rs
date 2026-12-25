@@ -40,7 +40,11 @@ impl Session {
     }
 
     pub(super) fn redacted_tail(&self) -> String {
-        terminal::tail(&self.screen, SCREEN_LINES).replace(self.gateway.token(), "[REDACTED]")
+        self.redacted_rows(SCREEN_LINES)
+    }
+
+    fn redacted_rows(&self, count: usize) -> String {
+        terminal::tail(&self.screen, count).replace(self.gateway.token(), "[REDACTED]")
     }
 
     /// The lines printed since the prompt was typed, without the copies the
@@ -61,25 +65,31 @@ impl Session {
         Some(fresh.join("\n").replace(self.gateway.token(), "[REDACTED]"))
     }
 
-    /// The block `screen` shows once the CLI has given up: it is not working,
-    /// and for an unavailable provider it is back at its ready prompt with the
-    /// error as its last output. With `last_only` every cause must be the last
-    /// output. Before the prompt only a login screen counts, as any other
-    /// message there is replayed history.
-    fn screen_block(&self, screen: &str, last_only: bool, exited: bool) -> Option<ProviderBlock> {
+    /// The block the screen shows once the CLI has given up: it is not
+    /// working, and for an unavailable provider it is back at its ready prompt
+    /// with the error as its last output. With `last_only` every cause must be
+    /// the last output. Before the prompt only a login screen counts, as any
+    /// other message there is replayed history.
+    fn screen_block(&self, last_only: bool, exited: bool) -> Option<ProviderBlock> {
         let provider = self.spec.provider;
-        let state = readiness::classify(provider, screen);
+        let visible = self.redacted_rows(usize::MAX);
+        let Judged {
+            output,
+            screen_end,
+            state,
+        } = judge(provider, &visible);
         if !exited && state == ScreenState::Working {
             return None;
         }
-        let last = last_messages(provider, screen);
+        let mut last = last_messages(provider, &output);
+        last.extend(last_messages(provider, &screen_end));
         if last_only && last.is_empty() {
             return None;
         }
         let fresh = self.fresh_output();
         let submitted = fresh.is_some();
-        let retrying = screen.lines().any(readiness::is_retry_status);
-        blocks::screen_blocks(provider, fresh.as_deref().unwrap_or(screen))
+        let retrying = output.lines().any(readiness::is_retry_status);
+        blocks::screen_blocks(provider, fresh.as_deref().unwrap_or(&output))
             .map(|(block, _)| block)
             .find(|block| {
                 let is_last = last.contains(&block.reason);
@@ -124,8 +134,11 @@ impl Session {
         if !self.detects_blocks() {
             return Ok(());
         }
-        match self.screen_block(screen, true, false) {
-            Some(block) => self.give_up(block, screen),
+        match self.screen_block(true, false) {
+            Some(block) => {
+                let detail = format!("{}\n{screen}", block.reason);
+                self.give_up(block, &detail)
+            }
             None => Ok(()),
         }
     }
@@ -234,7 +247,7 @@ impl Session {
             let block = if self.pi.is_some() {
                 self.pi_block()
             } else {
-                self.screen_block(&self.redacted_tail(), false, exited)
+                self.screen_block(false, exited)
             };
             if self.halted(cancel) {
                 return None;
@@ -265,6 +278,59 @@ fn never_a_block(error: &str) -> bool {
         || stopped_by(error, StopCause::UnexpectedDialog)
         || stopped_by(error, StopCause::Cancelled)
         || error.starts_with("Pi MCP transport")
+}
+
+struct Judged {
+    output: String,
+    screen_end: String,
+    state: ScreenState,
+}
+
+fn judge(provider: ProviderKind, screen: &str) -> Judged {
+    let lines: Vec<&str> = screen.lines().collect();
+    let last_lines = |lines: &[&str]| lines[lines.len().saturating_sub(SCREEN_LINES)..].join("\n");
+    let screen_end = last_lines(&lines);
+    let Some(top) = input_box(provider, &lines) else {
+        return Judged {
+            state: readiness::classify(provider, &screen_end),
+            output: screen_end.clone(),
+            screen_end,
+        };
+    };
+    let output = last_lines(&lines[..top]);
+    let interruptible = lines[top + 3..]
+        .iter()
+        .any(|line| line.to_ascii_lowercase().contains("esc to interrupt"));
+    let above = output.lines().next_back().unwrap_or_default();
+    let state = if interruptible || readiness::classify(provider, above) == ScreenState::Working {
+        ScreenState::Working
+    } else {
+        ScreenState::Ready
+    };
+    Judged {
+        output,
+        screen_end,
+        state,
+    }
+}
+
+fn input_box(provider: ProviderKind, lines: &[&str]) -> Option<usize> {
+    let glyph = match provider {
+        ProviderKind::Claude => '❯',
+        ProviderKind::Codex => '›',
+        _ => return None,
+    };
+    let is_rule = |line: &str| !line.is_empty() && line.chars().all(|c| c == '─');
+    let is_prompt = |line: &str| {
+        line.strip_prefix(glyph).is_some_and(|text| {
+            text.trim_start().split_once('.').is_none_or(|(number, _)| {
+                number.is_empty() || !number.chars().all(|c| c.is_ascii_digit())
+            })
+        })
+    };
+    lines
+        .windows(3)
+        .rposition(|rows| is_rule(rows[0]) && is_prompt(rows[1]) && is_rule(rows[2]))
 }
 
 /// The messages that end the screen's output, ignoring the empty input box and

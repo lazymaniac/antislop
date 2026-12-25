@@ -277,6 +277,76 @@ fn a_gemini_dialog_names_one_model_or_all_pro_models() {
     }
 }
 
+const DEMAND: &str =
+    "■ We’re currently experiencing high demand, which may cause temporary errors.";
+
+#[test]
+fn a_claude_api_error_has_either_mark_and_either_ending() {
+    for failure in [
+        "Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary. Try again in a moment.",
+        "529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.",
+        "500 Internal server error. This is a server-side issue, usually temporary — try again in a moment.",
+    ] {
+        for mark in ["⎿ ", "∷"] {
+            for place in [
+                "https://status.claude.com",
+                "your inference gateway (127.0.0.1:8080)",
+                "your inference gateway (gateway.example.com)",
+            ] {
+                let message = format!("{mark} API Error: {failure} If it persists, check {place}.");
+                assert_eq!(
+                    cause(ProviderKind::Claude, &message),
+                    Some(BlockCause::Unavailable),
+                    "{message}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn quoted_or_continued_overload_errors_are_not_blocks() {
+    let error = "API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:8080).";
+    assert_unrecognized(&[
+        error,
+        &format!("⏺ {error}"),
+        &format!("∷ \"{error}\""),
+        &format!("∷ `{error}`"),
+        &format!("∷ The gateway answered {error}"),
+        &format!("∷ {error} That is what the old client printed."),
+        "∷ API Error: 529 Overloaded.",
+        "∷ API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway ().",
+        "■ unexpected status 503 Service Unavailable: busy, url: http://127.0.0.1/v1 is what the log said",
+        "■ unexpected status 503 Service Unavailable: busy",
+        "■ unexpected status 500 Internal Server Error: busy, url: http://127.0.0.1/v1",
+        "• We’re currently experiencing high demand, which may cause temporary errors.",
+        &format!("{DEMAND} So the client backs off."),
+        "■ stream disconnected before completion: stream closed before response.completed",
+    ]);
+}
+
+#[test]
+fn a_codex_error_is_joined_across_the_unindented_lines_it_wraps_onto() {
+    let narrow = "■ unexpected status 503 Service Unavailable: The server is busy, please come\n\
+                  back later., url: http://127.0.0.1:19604/v1/responses, cf-ray:\n\
+                  8f1e2d3c4b5a6978-WAW, request id: req_0123456789abcdef0123456789abcdef";
+    let framed = format!("{narrow}\n────────\n› Ask Codex to do anything");
+    for screen in [narrow, &framed] {
+        let block = classify_screen(ProviderKind::Codex, screen).unwrap();
+        assert_eq!(block.cause, BlockCause::Unavailable);
+        assert!(
+            block.reason.contains("request id: req_"),
+            "{}",
+            block.reason
+        );
+        assert!(!block.reason.contains('─'), "{}", block.reason);
+    }
+    assert_eq!(cause(ProviderKind::Claude, narrow), None);
+    let indented_only = "∷ API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment. If it\n\
+                         persists, check https://status.claude.com.";
+    assert_eq!(cause(ProviderKind::Claude, indented_only), None);
+}
+
 #[test]
 fn pi_is_never_classified_from_its_screen() {
     for sample in samples() {

@@ -1,0 +1,12 @@
+  >_ OpenAI Codex (v0.180.0)
+     ~/project
+
+› say hi
+
+■ We’re currently experiencing high demand, which may cause temporary errors.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 default · ~/project · say hi
+  ← for agents · ? for shortcuts                                                               ⚠ 1 warning · f2 to view

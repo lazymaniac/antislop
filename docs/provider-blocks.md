@@ -19,9 +19,15 @@ chain, the last one included. While on:
 - A running turn also ends when a matching message is the last output of a CLI
   that is not working, before a reminder would be typed. A login screen shown
   before the CLI connected to the gateway ends it too.
-- `unavailable` further needs the ready prompt, the message as the last output
-  and no visible retry status line. That is a line that ends with the attempt or
-  the wait it counts and is a CLI's status row: it has an interrupt key hint,
+- Claude Code and Codex draw an input box over their footer: a rule, the line
+  with the prompt glyph and its placeholder, and a rule. When the screen has one,
+  what the CLI's last output is is judged from above it. The CLI counts as
+  working when the line right above the box is a work signal or the footer has
+  its `esc to interrupt` hint; the footer, which may hold the user's status
+  line, says nothing else. A dialog's numbered choice is not an input box.
+- `unavailable` further needs the ready prompt or input box, the message as the
+  last output and no visible retry status line. That is a line that ends with the
+  attempt or the wait it counts and is a CLI's status row: it has an interrupt key hint,
   starts with a braille or OpenCode `■⬝` spinner, is a `⎿ API Error` line, or
   starts at the left edge without the mark of a message, tool output or box.
   Wrapped messages and tool output that mention a retry therefore do not count.
@@ -45,11 +51,15 @@ chain, the last one included. While on:
 - **Recognition** quotes the message shapes. `…` stands for a variable part.
   A leading `⎿`, `∷`, `⚠` or `■` is part of the shape: the same words without it,
   quoted, or after other text do not match. Spacing and the form of the
-  apostrophe are ignored, and a message the CLI wrapped below its `⎿` or `■` is
-  joined first.
+  apostrophe are ignored, and a message the CLI wrapped below its `⎿`, `∷` or
+  `■` is joined first: indented lines, and for Codex, which does not indent them,
+  unindented ones too.
 - **Sample** says where the text comes from. Files are under
   `tests/fixtures/provider_blocks/`.
-  - `real`: recorded by antislop.
+  - `real`: recorded by antislop. In the `…-screen.txt` samples the layout is the
+    CLI's own and the provider response came from a local fake API, so they show
+    how a CLI renders an error, not what a provider sends. Paths and status lines
+    are redacted.
   - `documented`: the message is from the CLI's documentation or installed
     source, cited after `source:`. The screen layout around it was not recorded.
   - `synthetic`: built for the test, not observed as a whole.
@@ -75,6 +85,7 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | quota | OpenCode | `Free usage exceeded, subscribe to Go [retrying … attempt #…]` | May switch; no reset time | documented: `opencode/quota-documented-free-tier.txt` (source: opencode binary) |
 | quota | Pi | adapter error `You have hit your ChatGPT usage limit (… plan). Try again in ~… min.` | May switch; a relative wait gives no time | documented: `pi/quota-documented-chatgpt.txt` (source: pi-ai `openai-codex-responses.js`) |
 | login | Claude | `⎿ Not logged in · Please run /login`, `⎿ Login expired · Please run /login`, `⎿ OAuth token revoked · Please run /login`, `⎿ Invalid API key · Fix external API key` | May switch | documented: `claude/login-documented-not-logged-in.txt`, `claude/login-documented-expired.txt`, `claude/login-documented-token-revoked.txt`, `claude/login-documented-invalid-key.txt` (source: errors page, "Authentication errors") |
+| login | Claude | `⎿ Not logged in · Please run /login` above the input box | May switch | real: `claude/login-real-not-logged-in-screen.txt` |
 | login | Claude | `Select login method:` together with `1. Claude account with subscription…` | May switch | documented: `claude/login-documented-select-method.txt` (source: Claude Code binary) |
 | login | Codex | `■ Your access token could not be refreshed. Please log out and sign in again.` (and the signed-out variant); the two-line onboarding `Sign in with ChatGPT to use Codex …` | May switch | documented: `codex/login-documented-token.txt`, `codex/login-documented-onboarding.txt` (source: codex-cli binary) |
 | login | Agy | `Welcome to the Antigravity CLI. You are currently not signed in.` (or `Welcome back! …`) | May switch | real: `agy/login-real-select-method.txt` |
@@ -93,8 +104,10 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | start_failed | Gemini | as for Claude, from the session's state; also a launch refused because `sudo antislop setup gemini` was not run, which is checked on every turn and not remembered | May switch | no sample |
 | start_failed | OpenCode | as for Claude, from the session's state | May switch | no sample |
 | start_failed | Pi | as for Claude, from the session's state | May switch | no sample |
-| unavailable | Claude | `⎿ API Error: Repeated 529 Overloaded errors. …`, `⎿ API Error: 500 Internal server error. …`, `⎿ API Error: Server is temporarily limiting requests (not your usage limit)` | May switch | documented: `claude/unavailable-documented-overloaded.txt`, `claude/unavailable-documented-internal.txt`, `claude/unavailable-documented-throttled.txt` (source: errors page, "Server errors") |
+| unavailable | Claude | `⎿` or `∷`, then `API Error: …` for `Repeated 529 Overloaded errors. …`, `529 Overloaded. …` or `500 Internal server error. …`, ending `check https://status.claude.com.` or `check your inference gateway (…).`; `API Error: Server is temporarily limiting requests (not your usage limit)` | May switch | documented: `claude/unavailable-documented-overloaded.txt`, `claude/unavailable-documented-internal.txt`, `claude/unavailable-documented-throttled.txt` (source: errors page, "Server errors") |
+| unavailable | Claude | the `∷` form with the gateway ending, above the input box | May switch | real: `claude/unavailable-real-internal-screen.txt`, `claude/unavailable-real-overloaded-screen.txt`, `claude/unavailable-real-repeated-overloaded-screen.txt` |
 | unavailable | Codex | `■ Selected model is at capacity. Please try a different model.`; `■ exceeded retry limit, last status: 429 …` or `503 …` | May switch | documented: `codex/unavailable-documented-capacity.txt`, `codex/unavailable-documented-retry-limit.txt` (source: codex-cli binary) |
+| unavailable | Codex | `■ Selected model is at capacity. …`; `■ unexpected status 503 Service Unavailable: …, url: …`, optionally with `cf-ray` and `request id`; `■ We're currently experiencing high demand, which may cause temporary errors.` (HTTP 500) | May switch | real: `codex/unavailable-real-capacity-screen.txt`, `codex/unavailable-real-503-screen.txt`, `codex/unavailable-real-500-screen.txt` |
 | unavailable | Agy | `Our servers are experiencing high traffic right now, please try again in a minute.` | May switch | documented: `agy/unavailable-documented-traffic.txt` (source: agy binary) |
 | unavailable | Gemini | `We are currently experiencing high demand….` (alone, for a model name, or for `all Pro models`) together with `/model to switch models.` | May switch | documented: `gemini/unavailable-documented-demand.txt`, `gemini/unavailable-documented-demand-pro.txt` (source: gemini-cli bundle) |
 | unavailable | OpenCode | `Provider is overloaded [retrying … attempt #…]` | No switch: the line is a retry status | documented: `opencode/unavailable-documented-overloaded.txt` (source: opencode binary) |
@@ -112,6 +125,7 @@ decision. To reverse it, remove `PI_LOCAL_MEMORY` and its samples.
 | --- | --- |
 | Failed or rejected task result | It is not a provider message; no shape matches it |
 | Approval dialog | No shape matches a dialog; checked against every recorded one in `tests/fixtures/approvals/` |
+| CLI still working or retrying | `esc to interrupt` in the footer, a work signal right above the input box or a retry status line; recorded in `claude/none-real-working-screen.txt`, `claude/none-real-retrying-screen.txt` and `codex/none-real-reconnecting-screen.txt` |
 | User cancel or pause | No shape matches the runtime's or the CLI's cancellation text |
 | Daemon stop, restart or runtime switch | These are the runtime's own states, never classified |
 | Agent text or code mentioning quota or login | Only complete messages with their mark match; for example `pi/none-real-screen-prose.txt`. Pi's screen is never read |
@@ -139,6 +153,14 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
   `⎿` does not match.
 - Shapes marked `documented` may render differently on screen than assumed. Then
   nothing matches and there is no switch.
+- The screen layouts of Agy and Gemini were not verified.
+- Only the recorded input box is understood. A box holding more than one line, a
+  rule with a title in it, or any line between an error and the box means no
+  switch for `unavailable`.
+- Codex's `■ stream disconnected before completion: …` is not recognised, nor is
+  an `unexpected status` other than 503.
+- Readiness reminders still look for a bare prompt as the last line, so under
+  these layouts none is typed.
 - Agy, Gemini and OpenCode messages and the login screens have no leading mark,
   so agent text that puts such a whole message (both lines, where two are
   required) alone on a line would match.
