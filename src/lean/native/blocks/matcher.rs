@@ -86,16 +86,13 @@ fn hole_accepts(kind: &str, value: &str) -> bool {
         .contains(&value),
         "clock" => parse_leading_clock(value).is_some_and(|(_, _, rest)| rest.is_empty()),
         "possibly_dated_time" => clock_with_optional_date(value),
-        "retry_advice" => {
-            value == "try again later."
-                || value
-                    .strip_prefix("try again at ")
-                    .and_then(|time| time.strip_suffix('.'))
-                    .is_some_and(clock_with_optional_date)
-        }
+        "retry_advice" => is_retry_advice(value),
         "zone" => only(|c| c.is_ascii_alphanumeric() || "_/+-".contains(c)),
         "name" => only(|c| !c.is_whitespace() && !"'\"`".contains(c)),
         "code" => only(|c| c.is_ascii_alphanumeric() || c == '_'),
+        "server_status" => is_server_status(value),
+        "whole_number" => only(|c| c.is_ascii_digit()),
+        "timeout_limit" => is_timeout_limit(value),
         "gemini_model" => value == "all Pro models" || hole_accepts("name", value),
         "num" => only(|c| c.is_ascii_digit() || c == '.'),
         "wait" => only(|c| c.is_ascii_digit() || " dhms".contains(c)),
@@ -103,6 +100,26 @@ fn hole_accepts(kind: &str, value: &str) -> bool {
         "text" => !value.is_empty(),
         _ => claude_quota::accepts(kind, value),
     }
+}
+
+fn is_retry_advice(value: &str) -> bool {
+    value == "try again later."
+        || value
+            .strip_prefix("try again at ")
+            .and_then(|time| time.strip_suffix('.'))
+            .is_some_and(clock_with_optional_date)
+}
+
+fn is_server_status(value: &str) -> bool {
+    value.len() == 3 && value.starts_with('5') && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn is_timeout_limit(value: &str) -> bool {
+    let number = value
+        .strip_prefix("the limit in force (")
+        .and_then(|limit| limit.strip_suffix(" by default)"))
+        .unwrap_or(value);
+    hole_accepts("whole_number", number)
 }
 
 fn names_status_page_or_gateway(value: &str) -> bool {

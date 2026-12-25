@@ -639,6 +639,116 @@ fn the_recorded_expired_login_is_one_message_wrapped_over_two_lines() {
     );
 }
 
+const CLOSING: &str =
+    "This is a server-side issue, usually temporary — try again in a moment. If it persists, check";
+const DROPPED: &str =
+    "Connection dropped (ECONNRESET). Check the gateway set in ANTHROPIC_BASE_URL, then try again.";
+const SLOW_ANSWER: &str = "Request timed out. If the API is slow to answer, or a proxy or gateway holds responses, set API_TIMEOUT_MS above";
+const NO_DATA: &str = "Request timed out. No data arrived for more than 5 minutes. If a proxy or gateway on your network holds responses until they complete, set CLAUDE_STREAM_IDLE_TIMEOUT_MS above the limit in force (300000 by default, up to 1800000), and API_TIMEOUT_MS at least as high.";
+
+fn gateway_server_errors() -> Vec<String> {
+    let answers = [
+        "500 Internal server error",
+        "502 Bad Gateway",
+        "503 no healthy upstream",
+        "503 The model backend is restarting",
+        "504 upstream request timeout",
+        "599 x",
+    ];
+    let places = [
+        "https://status.claude.com",
+        "your inference gateway (127.0.0.1:8080)",
+    ];
+    answers
+        .iter()
+        .flat_map(|answer| places.map(|place| format!("API Error: {answer}. {CLOSING} {place}.")))
+        .collect()
+}
+
+fn gateway_messages() -> Vec<String> {
+    let limits = ["1", "4000", "the limit in force (600000 by default)"];
+    let timeouts = limits.map(|limit| format!("∷ {SLOW_ANSWER} {limit}."));
+    gateway_server_errors()
+        .into_iter()
+        .chain([format!("API Error: {DROPPED}")])
+        .flat_map(|error| ["⎿  ", "∷ "].map(|mark| format!("{mark}{error}")))
+        .chain(timeouts)
+        .chain([format!("∷ {NO_DATA}")])
+        .collect()
+}
+
+#[test]
+fn a_claude_message_behind_a_gateway_is_unavailable() {
+    for message in gateway_messages() {
+        assert_eq!(
+            cause(ProviderKind::Claude, &message),
+            Some(BlockCause::Unavailable),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn an_unmarked_quoted_or_continued_gateway_message_is_not_a_block() {
+    for message in gateway_messages() {
+        let (mark, text) = message.split_once(' ').unwrap();
+        let text = text.trim_start();
+        assert_unrecognized(&[
+            text,
+            &format!("⏺ {text}"),
+            &format!("● {text}"),
+            &format!("> {message}"),
+            &format!("{mark} \"{text}\""),
+            &format!("{mark} `{text}`"),
+            &format!("{mark} The log said {text}"),
+            &format!("{message} That is what the old client printed."),
+        ]);
+    }
+}
+
+#[test]
+fn a_gateway_timeout_needs_its_mark_its_number_and_its_sentence() {
+    assert_unrecognized(&[
+        "  ⎿  Request timed out",
+        &format!("  ⎿  {SLOW_ANSWER} 4000."),
+        &format!("  ⎿  {NO_DATA}"),
+        &format!("∷ {SLOW_ANSWER}."),
+        &format!("∷ {SLOW_ANSWER} N."),
+        &format!("∷ {SLOW_ANSWER} 4000ms."),
+        &format!("∷ {SLOW_ANSWER} 4.5."),
+        &format!("∷ {SLOW_ANSWER} a larger value."),
+        &format!("∷ {SLOW_ANSWER} the limit in force."),
+        &format!("∷ {SLOW_ANSWER} the limit in force (some by default)."),
+        &format!("∷ {SLOW_ANSWER} the limit in force (600000."),
+        &format!("  ⎿  {SLOW_ANSWER} the limit in force (600000 by default)."),
+        &format!("∷ {}", NO_DATA.replace("5 minutes", "a few minutes")),
+        &format!("∷ {}", NO_DATA.replace("300000", "the default")),
+        "∷ Request timed out. No data arrived for more than 5 minutes.",
+    ]);
+}
+
+#[test]
+fn a_server_error_needs_a_5xx_code_a_message_and_the_closing_sentence() {
+    let ending = format!("{CLOSING} https://status.claude.com.");
+    let changed = ending.replace("usually temporary", "often temporary");
+    for mark in ["⎿ ", "∷"] {
+        assert_unrecognized(&[
+            &format!("{mark} API Error: 502 Bad Gateway"),
+            &format!("{mark} API Error: 502 Bad Gateway. {changed}"),
+            &format!("{mark} API Error: 404 Not Found. {ending}"),
+            &format!("{mark} API Error: 429 Too Many Requests. {ending}"),
+            &format!("{mark} API Error: 600 Unknown. {ending}"),
+            &format!("{mark} API Error: 5020 Bad Gateway. {ending}"),
+            &format!("{mark} API Error: 502. {ending}"),
+            &format!("{mark} API Error: 502 . {ending}"),
+            &format!(
+                "{mark} API Error: {}",
+                DROPPED.replace("try again", "retry")
+            ),
+        ]);
+    }
+}
+
 #[test]
 fn block_table_covers_every_provider_and_marks_sources() {
     let table = fs::read_to_string(repository().join("docs/provider-blocks.md")).unwrap();

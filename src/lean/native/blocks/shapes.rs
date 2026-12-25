@@ -74,13 +74,7 @@ const CLAUDE: &[Rule] = &[
     Rule(
         Unavailable,
         &[
-            "{error_mark} API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment. If it persists, check {status_page}.",
-        ],
-    ),
-    Rule(
-        Unavailable,
-        &[
-            "{error_mark} API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment. If it persists, check {status_page}.",
+            "{error_mark} API Error: {server_status} {text}. This is a server-side issue, usually temporary — try again in a moment. If it persists, check {status_page}.",
         ],
     ),
     Rule(
@@ -119,12 +113,26 @@ const CLAUDE: &[Rule] = &[
     ),
     Rule(
         Unavailable,
-        &["{error_mark} API Error: Connection dropped ({code})"],
+        &[
+            "{error_mark} API Error: Connection dropped ({code})<. Check the gateway set in ANTHROPIC_BASE_URL, then try again.>",
+        ],
     ),
     Rule(
         Unavailable,
         &[
             "{error_mark} API Error: Request timed out<. Check your internet connection and proxy settings>",
+        ],
+    ),
+    Rule(
+        Unavailable,
+        &[
+            "∷ Request timed out. If the API is slow to answer, or a proxy or gateway holds responses, set API_TIMEOUT_MS above {timeout_limit}.",
+        ],
+    ),
+    Rule(
+        Unavailable,
+        &[
+            "∷ Request timed out. No data arrived for more than {whole_number} minutes. If a proxy or gateway on your network holds responses until they complete, set CLAUDE_STREAM_IDLE_TIMEOUT_MS above the limit in force ({whole_number} by default, up to {whole_number}), and API_TIMEOUT_MS at least as high.",
         ],
     ),
     Rule(

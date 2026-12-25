@@ -3312,6 +3312,109 @@ fn a_followed_unprefixed_or_single_profile_network_failure_is_not_a_block() {
     ]);
 }
 
+const BAD_GATEWAY: &str = "∷ API Error: 502 Bad Gateway. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:8080).";
+const SLOW_ANSWER: &str = "∷ Request timed out. If the API is slow to answer, or a proxy or gateway holds responses, set API_TIMEOUT_MS above 4000.";
+
+const GATEWAY_SCREENS: [(&str, &str, &str); 7] = [
+    (
+        "dropped",
+        captured!("claude/unavailable-real-gateway-dropped"),
+        "∷ API Error: Connection dropped",
+    ),
+    (
+        "timed-out",
+        captured!("claude/unavailable-real-request-timed-out"),
+        "∷ Request timed out. If the API is slow",
+    ),
+    (
+        "default-limit",
+        captured!("claude/unavailable-real-timed-out-default-limit"),
+        "∷ Request timed out. If the API is slow",
+    ),
+    (
+        "no-data",
+        captured!("claude/unavailable-real-no-data-arrived"),
+        "∷ Request timed out. No data arrived",
+    ),
+    (
+        "bad-gateway",
+        captured!("claude/unavailable-real-bad-gateway"),
+        "∷ API Error: 502",
+    ),
+    (
+        "no-upstream",
+        captured!("claude/unavailable-real-no-healthy-upstream"),
+        "∷ API Error: 503",
+    ),
+    (
+        "upstream-timeout",
+        captured!("claude/unavailable-real-upstream-timeout"),
+        "∷ API Error: 504",
+    ),
+];
+
+#[test]
+fn a_recorded_gateway_failure_above_the_input_box_is_a_block() {
+    let claude = ProviderKind::Claude;
+    let cases = GATEWAY_SCREENS.map(|(name, screen, reason)| {
+        let cause = blocks::BlockCause::Unavailable;
+        (name, claude, screen, cause, reason)
+    });
+    assert_blocks(&cases);
+}
+
+#[test]
+fn a_gateway_failure_claude_is_still_retrying_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let gateway = captured!("claude/none-real-retrying-bad-gateway");
+    let slow = captured!("claude/none-real-retrying-timed-out");
+    let gateway_above = with_error_above_box(gateway, BAD_GATEWAY);
+    let slow_above = with_error_above_box(slow, SLOW_ANSWER);
+    assert_no_blocks(&[
+        ("5xx", Shown::new(claude, gateway)),
+        ("timeout", Shown::new(claude, slow)),
+        ("5xx-above", Shown::new(claude, &gateway_above)),
+        ("timeout-above", Shown::new(claude, &slow_above)),
+    ]);
+}
+
+#[test]
+fn a_replayed_followed_or_tool_gateway_failure_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let followed = |error| boxed(&format!("{error}\n⏺ Connected again."), "❯", FOOTER);
+    let (gateway, slow) = (followed(BAD_GATEWAY), followed(SLOW_ANSWER));
+    let tool = SLOW_ANSWER.replacen('∷', "  ⎿ ", 1);
+    let tool = boxed(&tool, "❯", FOOTER);
+    let replayed = |screen: &'static str| {
+        let (history, input_box) = screen.split_at(screen.find('─').unwrap());
+        Shown {
+            history: Some(history),
+            ..Shown::new(claude, input_box)
+        }
+    };
+    let gateway_screen = captured!("claude/unavailable-real-bad-gateway");
+    let slow_screen = captured!("claude/unavailable-real-request-timed-out");
+    assert_no_blocks(&[
+        ("5xx-followed", Shown::new(claude, &gateway)),
+        ("timeout-followed", Shown::new(claude, &slow)),
+        ("tool-timeout", Shown::new(claude, &tool)),
+        ("5xx-replayed", replayed(gateway_screen)),
+        ("timeout-replayed", replayed(slow_screen)),
+    ]);
+}
+
+#[test]
+fn a_single_profile_gateway_failure_is_not_a_block() {
+    let cases = GATEWAY_SCREENS.map(|(name, screen, _)| {
+        let off = Shown {
+            detect: false,
+            ..Shown::new(ProviderKind::Claude, screen)
+        };
+        (name, off)
+    });
+    assert_no_blocks(&cases);
+}
+
 const EXPIRED_LOGIN: &str = "∷ Please run /login · API Error: 401 OAuth access token has expired. Obtain a new token or refresh your existing\n  token.";
 
 #[test]

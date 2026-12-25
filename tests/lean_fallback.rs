@@ -60,6 +60,18 @@ const NETWORK_FAILURES: [&str; 2] = [
     include_str!("fixtures/provider_blocks/claude/unavailable-real-rate-limit-screen.txt"),
 ];
 
+const GATEWAY_FAILURES: [&str; 7] = [
+    include_str!("fixtures/provider_blocks/claude/unavailable-real-gateway-dropped-screen.txt"),
+    include_str!("fixtures/provider_blocks/claude/unavailable-real-request-timed-out-screen.txt"),
+    include_str!("fixtures/provider_blocks/claude/unavailable-real-no-data-arrived-screen.txt"),
+    include_str!(
+        "fixtures/provider_blocks/claude/unavailable-real-timed-out-default-limit-screen.txt"
+    ),
+    include_str!("fixtures/provider_blocks/claude/unavailable-real-bad-gateway-screen.txt"),
+    include_str!("fixtures/provider_blocks/claude/unavailable-real-no-healthy-upstream-screen.txt"),
+    include_str!("fixtures/provider_blocks/claude/unavailable-real-upstream-timeout-screen.txt"),
+];
+
 const OUT_OF_CREDITS: [&str; 2] = [
     include_str!("fixtures/provider_blocks/claude/quota-real-spend-limit-screen.txt"),
     include_str!("fixtures/provider_blocks/claude/quota-real-credit-balance-screen.txt"),
@@ -419,6 +431,17 @@ fn a_refused_connection_or_a_capacity_429_moves_the_worker_to_the_fallback() {
 }
 
 #[test]
+fn a_failure_behind_a_gateway_moves_the_worker_to_the_fallback() {
+    for screen in GATEWAY_FAILURES {
+        let fixture = finishes_on_fallback(
+            |fixture| fixture.leave("claude-primary", ".after_prompt", screen),
+            "unavailable",
+        );
+        assert_eq!(fixture.prompts("claude-primary").len(), 1, "{screen}");
+    }
+}
+
+#[test]
 fn an_expired_login_moves_the_worker_to_the_fallback() {
     let fixture = finishes_on_fallback(
         |fixture| fixture.leave("claude-primary", ".after_prompt", EXPIRED_LOGIN),
@@ -465,6 +488,11 @@ fn a_network_failure_leaves_a_single_profile_running() {
 #[test]
 fn a_spend_limit_or_an_empty_credit_balance_leaves_a_single_profile_running() {
     OUT_OF_CREDITS.into_iter().for_each(keeps_running_alone);
+}
+
+#[test]
+fn a_failure_behind_a_gateway_leaves_a_single_profile_running() {
+    GATEWAY_FAILURES.into_iter().for_each(keeps_running_alone);
 }
 
 #[test]
