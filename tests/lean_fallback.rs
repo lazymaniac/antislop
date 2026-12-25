@@ -35,6 +35,9 @@ const BOXED_OVERLOADS: [(&str, &str); 2] = [
     ),
 ];
 
+const EXPIRED_LOGIN: &str =
+    include_str!("fixtures/provider_blocks/claude/login-real-expired-screen.txt");
+
 const NETWORK_FAILURES: [&str; 2] = [
     include_str!("fixtures/provider_blocks/claude/unavailable-real-connection-refused-screen.txt"),
     include_str!("fixtures/provider_blocks/claude/unavailable-real-rate-limit-screen.txt"),
@@ -370,25 +373,42 @@ fn a_refused_connection_or_a_capacity_429_moves_the_worker_to_the_fallback() {
 }
 
 #[test]
-fn a_network_failure_leaves_a_single_profile_running() {
-    for screen in NETWORK_FAILURES {
-        let (fixture, mut config) = Fixture::new(&["claude-primary"]);
-        route_worker(&mut config, "claude-primary");
-        fixture.leave("claude-primary", ".after_prompt", screen);
-        let core = fixture.open(config);
-        let conversation = conversation(&fixture, &core);
-        execute(&core, &conversation);
+fn an_expired_login_moves_the_worker_to_the_fallback() {
+    let fixture = finishes_on_fallback(
+        |fixture| fixture.leave("claude-primary", ".after_prompt", EXPIRED_LOGIN),
+        "login",
+    );
+    assert_eq!(fixture.prompts("claude-primary").len(), 1);
+}
 
-        wait_until("the worker never got its prompt", || {
-            !fixture.prompts("claude-primary").is_empty()
-        });
-        thread::sleep(Duration::from_secs(2));
-        assert_eq!(task(&core, &conversation).status, "working", "{screen}");
-        assert!(switches(&core, &conversation).is_empty(), "{screen}");
-        assert_eq!(fixture.turns("worker")[0].0, "running", "{screen}");
-        core.cancel(&conversation);
-        wait_until("the cancel never settled", || core.is_idle(&conversation));
-    }
+/// A worker without a fallback is shown `screen` and keeps running.
+fn keeps_running_alone(screen: &str) {
+    let (fixture, mut config) = Fixture::new(&["claude-primary"]);
+    route_worker(&mut config, "claude-primary");
+    fixture.leave("claude-primary", ".after_prompt", screen);
+    let core = fixture.open(config);
+    let conversation = conversation(&fixture, &core);
+    execute(&core, &conversation);
+
+    wait_until("the worker never got its prompt", || {
+        !fixture.prompts("claude-primary").is_empty()
+    });
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(task(&core, &conversation).status, "working", "{screen}");
+    assert!(switches(&core, &conversation).is_empty(), "{screen}");
+    assert_eq!(fixture.turns("worker")[0].0, "running", "{screen}");
+    core.cancel(&conversation);
+    wait_until("the cancel never settled", || core.is_idle(&conversation));
+}
+
+#[test]
+fn a_network_failure_leaves_a_single_profile_running() {
+    NETWORK_FAILURES.into_iter().for_each(keeps_running_alone);
+}
+
+#[test]
+fn an_expired_login_leaves_a_single_profile_running() {
+    keeps_running_alone(EXPIRED_LOGIN);
 }
 
 #[test]

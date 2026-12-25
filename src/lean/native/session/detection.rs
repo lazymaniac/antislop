@@ -157,15 +157,15 @@ impl Session {
     }
 
     /// Fails a CLI that shows a login screen before it ever connected, where it
-    /// would wait for a person. A marked message line is left to `stops`: a
-    /// resumed session replays it.
+    /// would wait for a person. A marked message line is left to the later
+    /// checks: a resumed session replays it.
     pub(super) fn end_at_login_screen(&self) -> Result<()> {
         if !self.detects_blocks() || self.gateway.connected() {
             return Ok(());
         }
         let screen = self.redacted_tail();
         let login = blocks::screen_blocks(self.spec.provider, &screen).any(|(block, _)| {
-            block.cause == BlockCause::Login && !block.reason.starts_with(['⎿', '■'])
+            block.cause == BlockCause::Login && !block.reason.starts_with(['⎿', '■', '∷'])
         });
         if login && readiness::classify(self.spec.provider, &screen) != ScreenState::Working {
             return Err(StopCause::LoginRequired.diagnostic(screen));

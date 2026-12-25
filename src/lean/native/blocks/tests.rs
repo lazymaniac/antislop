@@ -567,6 +567,58 @@ fn a_network_failure_needs_its_prefix_its_code_and_its_own_wording() {
     ]);
 }
 
+const CLAUDE_LOGIN_FAILURES: [&str; 6] = [
+    "Not logged in · Please run /login",
+    "Login expired · Please run /login",
+    "OAuth token revoked · Please run /login",
+    "Please run /login · API Error: 401 OAuth access token has expired.",
+    "Please run /login · API Error: 401 OAuth access token has expired. Obtain a new token or refresh your existing token.",
+    "Please run /login · API Error: 401 Invalid authentication credentials",
+];
+
+#[test]
+fn a_claude_login_failure_is_login_with_either_mark() {
+    for failure in CLAUDE_LOGIN_FAILURES {
+        for mark in ["⎿  ", "∷ "] {
+            let message = format!("{mark}{failure}");
+            assert_eq!(
+                cause(ProviderKind::Claude, &message),
+                Some(BlockCause::Login),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unmarked_quoted_or_continued_login_failure_is_not_a_block() {
+    for failure in CLAUDE_LOGIN_FAILURES {
+        assert_unrecognized(&[
+            failure,
+            &format!("⏺ {failure}"),
+            &format!("● {failure}"),
+            &format!("> ∷ {failure}"),
+            &format!("∷ \"{failure}\""),
+            &format!("∷ `{failure}`"),
+            &format!("∷ The log said {failure}"),
+            &format!("∷ {failure} That is what the old client printed."),
+        ]);
+    }
+}
+
+#[test]
+fn the_recorded_expired_login_is_one_message_wrapped_over_two_lines() {
+    let screen = include_str!(
+        "../../../../tests/fixtures/provider_blocks/claude/login-real-expired-screen.txt"
+    );
+    let block = classify_screen(ProviderKind::Claude, screen).unwrap();
+    assert_eq!(block.cause, BlockCause::Login);
+    assert_eq!(
+        block.reason,
+        "∷ Please run /login · API Error: 401 OAuth access token has expired. Obtain a new token or refresh your existing token."
+    );
+}
+
 #[test]
 fn block_table_covers_every_provider_and_marks_sources() {
     let table = fs::read_to_string(repository().join("docs/provider-blocks.md")).unwrap();

@@ -29,9 +29,22 @@ const CLAUDE: &[Rule] = &[
         Quota,
         &["⚠ Usage limit reached · limit resets {clock}< · /upgrade for higher limits>"],
     ),
-    Rule(Login, &["⎿ Not logged in · Please run /login"]),
-    Rule(Login, &["⎿ Login expired · Please run /login"]),
-    Rule(Login, &["⎿ OAuth token revoked · Please run /login"]),
+    Rule(Login, &["{error_mark} Not logged in · Please run /login"]),
+    Rule(Login, &["{error_mark} Login expired · Please run /login"]),
+    Rule(
+        Login,
+        &["{error_mark} OAuth token revoked · Please run /login"],
+    ),
+    Rule(
+        Login,
+        &[
+            "{error_mark} Please run /login · API Error: 401 OAuth access token has expired.< Obtain a new token or refresh your existing token.>",
+        ],
+    ),
+    Rule(
+        Login,
+        &["{error_mark} Please run /login · API Error: 401 Invalid authentication credentials"],
+    ),
     Rule(Login, &["⎿ Invalid API key · Fix external API key"]),
     Rule(
         Login,

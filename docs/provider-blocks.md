@@ -25,7 +25,8 @@ chain, the last one included. While on:
   session watches for at most 2 s. Before the prompt only a login screen counts.
 - A running turn also ends when a matching message is the last output of a CLI
   that is not working, before a reminder would be typed. A login screen shown
-  before the CLI connected to the gateway ends it too.
+  before the CLI connected to the gateway ends it too. A message behind `⎿`,
+  `∷` or `■` is no login screen there, as a resumed session replays it.
 - Claude Code and Codex draw an input box over their footer: a rule, the line
   with the prompt glyph and its placeholder, and a rule. When the screen has one,
   what the CLI's last output is is judged from above it. The CLI counts as
@@ -92,8 +93,9 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | quota | Gemini | `Usage limit reached for ….` (a model name, or `all Pro models`) together with `/model to switch models.` | May switch; no reset time (the dialog states it on another line) | documented: `gemini/quota-documented-dialog.txt` (source: gemini-cli bundle) |
 | quota | OpenCode | `Free usage exceeded, subscribe to Go [retrying … attempt #…]` | May switch; no reset time | documented: `opencode/quota-documented-free-tier.txt` (source: opencode binary) |
 | quota | Pi | adapter error `You have hit your ChatGPT usage limit (… plan). Try again in ~… min.` | May switch; a relative wait gives no time | documented: `pi/quota-documented-chatgpt.txt` (source: pi-ai `openai-codex-responses.js`) |
-| login | Claude | `⎿ Not logged in · Please run /login`, `⎿ Login expired · Please run /login`, `⎿ OAuth token revoked · Please run /login`, `⎿ Invalid API key · Fix external API key` | May switch | documented: `claude/login-documented-not-logged-in.txt`, `claude/login-documented-expired.txt`, `claude/login-documented-token-revoked.txt`, `claude/login-documented-invalid-key.txt` (source: errors page, "Authentication errors") |
+| login | Claude | `⎿` or `∷`, then `Not logged in · Please run /login`, `Login expired · Please run /login` or `OAuth token revoked · Please run /login`; `⎿ Invalid API key · Fix external API key` | May switch | documented: `claude/login-documented-not-logged-in.txt`, `claude/login-documented-expired.txt`, `claude/login-documented-token-revoked.txt`, `claude/login-documented-invalid-key.txt` (source: errors page, "Authentication errors"; it shows no mark, so `∷` is assumed from the recorded screens) |
 | login | Claude | `⎿ Not logged in · Please run /login` above the input box | May switch | real: `claude/login-real-not-logged-in-screen.txt` |
+| login | Claude | `⎿` or `∷`, then `Please run /login · API Error: 401 OAuth access token has expired.`, optionally `Obtain a new token or refresh your existing token.`; or `Please run /login · API Error: 401 Invalid authentication credentials` (both on the errors page, "OAuth token revoked or expired" and "API Error: 401 Invalid authentication credentials") | May switch | real: `claude/login-real-expired-screen.txt`, `claude/login-real-invalid-credentials-screen.txt` (the `401` and the message after it came from a local fake API, with a fake OAuth token; the wrapping, the `∷` mark, the text before `401` and the rest of the screen are Claude's own) |
 | login | Claude | `Select login method:` together with `1. Claude account with subscription…` | May switch | documented: `claude/login-documented-select-method.txt` (source: Claude Code binary) |
 | login | Codex | `■ Your access token could not be refreshed. Please log out and sign in again.` (and the signed-out variant); the two-line onboarding `Sign in with ChatGPT to use Codex …` | May switch | documented: `codex/login-documented-token.txt`, `codex/login-documented-onboarding.txt` (source: codex-cli binary) |
 | login | Agy | `Welcome to the Antigravity CLI. You are currently not signed in.` (or `Welcome back! …`) | May switch | real: `agy/login-real-select-method.txt` |
@@ -168,6 +170,8 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
 - Claude's `… The response above may be incomplete.` messages are not
   recognised: they report one answer cut off midway.
 - Claude's certificate errors are not recognised.
+- Claude's `Please run /login · API Error: …` is recognised only with the two
+  `401` messages above. A gateway's own message there is not.
 - A Claude `429` is recognised only with the capacity sentence. One that carries
   a proxy's own page title is not, nor is one that shows the response's own
   message or body, such as `API Error: Request rejected (429) · rate limited`.

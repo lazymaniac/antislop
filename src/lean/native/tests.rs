@@ -3271,6 +3271,91 @@ fn a_followed_unprefixed_or_single_profile_network_failure_is_not_a_block() {
     ]);
 }
 
+const EXPIRED_LOGIN: &str = "∷ Please run /login · API Error: 401 OAuth access token has expired. Obtain a new token or refresh your existing\n  token.";
+
+#[test]
+fn a_recorded_expired_or_rejected_login_ends_the_turn() {
+    use blocks::BlockCause::Login;
+    let claude = ProviderKind::Claude;
+    let expired = captured!("claude/login-real-expired");
+    let invalid = captured!("claude/login-real-invalid-credentials");
+    let reason = "∷ Please run /login · API Error: 401";
+    assert_blocks(&[
+        ("expired", claude, expired, Login, reason),
+        ("invalid", claude, invalid, Login, reason),
+    ]);
+}
+
+#[test]
+fn a_replayed_followed_or_single_profile_login_failure_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let expired = captured!("claude/login-real-expired");
+    let (history, input_box) = expired.split_at(expired.find('─').unwrap());
+    let replayed = Shown {
+        history: Some(history),
+        ..Shown::new(claude, input_box)
+    };
+    let below = |line| boxed(&format!("{EXPIRED_LOGIN}\n{line}"), "❯", FOOTER);
+    let (continued, followed) = (below("  is what it printed"), below("⏺ Signed in."));
+    let off = |screen| Shown {
+        detect: false,
+        ..Shown::new(claude, screen)
+    };
+    assert_no_blocks(&[
+        ("replayed", replayed),
+        ("continued", Shown::new(claude, &continued)),
+        ("followed", Shown::new(claude, &followed)),
+        ("off-expired", off(expired)),
+        (
+            "off-invalid",
+            off(captured!("claude/login-real-invalid-credentials")),
+        ),
+    ]);
+}
+
+#[test]
+fn an_unmarked_or_quoted_login_failure_is_not_a_block() {
+    let claude = ProviderKind::Claude;
+    let message = "Please run /login · API Error: 401 Invalid authentication credentials";
+    let shown = |line: String| boxed(&line, "❯", FOOTER);
+    let unmarked = shown(message.into());
+    let tool = shown(format!("⏺ {message}"));
+    let dot = shown(format!("● {message}"));
+    let quoted = shown(format!("∷ \"{message}\""));
+    assert_no_blocks(&[
+        ("unmarked", Shown::new(claude, &unmarked)),
+        ("tool", Shown::new(claude, &tool)),
+        ("dot", Shown::new(claude, &dot)),
+        ("quoted", Shown::new(claude, &quoted)),
+    ]);
+}
+
+/// Runs a turn of a CLI that never connects and cancels it a second after
+/// `screen` is drawn.
+fn cancel_unconnected(core: &Arc<Core>, root: &Path, name: &str, screen: &str) -> Ended {
+    let session = unconnected(core, root, ProviderKind::Claude, name, screen, None);
+    session.set_fallback_available(true);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let watcher = cancel_once_drawn(session.clone(), screen, cancel.clone());
+    let result = session.run(&core.native, "turn-1", "Report", &cancel);
+    watcher.join().unwrap();
+    retire_double(core, name, &session, result, 0)
+}
+
+#[test]
+fn a_login_failure_replayed_before_the_cli_connects_does_not_end_the_turn() {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    let marked = "∷ Login expired · Please run /login";
+    for (name, screen) in [("expired", EXPIRED_LOGIN), ("marked", marked)] {
+        let screen = format!("> earlier prompt\n{screen}");
+        let ended = cancel_unconnected(&core, dir.path(), name, &screen);
+        assert_eq!(ended.error(), mcp::CANCELLED, "{name}");
+        assert_eq!(ended.block, None, "{name}");
+    }
+    core.native.shutdown().unwrap();
+}
+
 #[test]
 fn replayed_limits_and_unrecognized_exits_are_not_blocks() {
     let dir = test_tempdir();
