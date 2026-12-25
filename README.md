@@ -262,15 +262,29 @@ of antislop without this feature reject a file that contains it.
 
 ### What every code review checks
 
-Besides the task's goal and acceptance criteria, five checks apply to written
-code and cannot be turned off: imports (H001), whitespace (H002), no leftover
-files (H003), code that is clear without comments (H004) and size (H005).
+Besides the task's goal and acceptance criteria, nine checks apply to written
+code and cannot be turned off:
+
+| Check | What it asks |
+|---|---|
+| H001 | Imports are minimal. |
+| H003 | No leftover files. |
+| H004 | Code is clear without comments; a comment only says why code is unusual. |
+| H005 | The measured size is within limits or has a good reason. |
+| H006 | Nothing repeats code or a rule that already exists. |
+| H007 | Each function does one thing. |
+| H008 | The code is hard to misuse. |
+| H009 | There is no clearly simpler solution. |
+| H010 | Names, layout and error handling follow the project. |
+
+They cover what the change adds or makes worse. For H004 and H006–H010 an issue
+must name the place and a better version; otherwise it does not block.
 
 ### Reviewer risk catalog (`[review_risks]`)
 
 Every reviewer also checks a catalog of failure modes for the work kind it
-reviews — the "risks". The binary ships **92 checks** across the work kinds
-(implementation 14, security/performance 13, code quality 11, planning 10,
+reviews — the "risks". The binary ships **91 checks** across the work kinds
+(implementation 13, security/performance 13, code quality 11, planning 10,
 architecture 9, delivery/options/research/testing 6 each, analysis 5,
 orchestration 3, writing 3; `ui_design` ships none). Each check is an `id`, a
 `problem` to rule out, and a `detect` instruction for how to check it. A

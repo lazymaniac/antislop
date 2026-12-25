@@ -633,13 +633,13 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     });
     let review = list.iter().find(|entry| entry["name"] == "review").unwrap();
     let schema = &review["inputSchema"]["properties"]["checks"];
-    assert_eq!(schema["required"], json!(["goal", "C1", "R9001", "R086", "H001", "H002", "H003", "H004", "H005"]));
+    assert_eq!(schema["required"], json!(["goal", "C1", "R9001", "R086", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010"]));
     assert!(schema["properties"]["R9001"].is_object());
     assert!(schema["properties"]["R086"].is_object());
     assert!(schema["properties"].get("R001").is_none());
     assert_eq!(
         review["inputSchema"]["properties"]["findings"]["items"]["properties"]["check"]["enum"],
-        json!(["goal", "C1", "R9001", "R086", "H001", "H002", "H003", "H004", "H005"])
+        json!(["goal", "C1", "R9001", "R086", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010"])
     );
     // An explicit empty pin requires only goal and authored criteria.
     let list = scoped_tool_list(&State {
@@ -651,7 +651,7 @@ fn task_schema_exposes_only_its_completion_and_actual_checks() {
     let review = list.iter().find(|entry| entry["name"] == "review").unwrap();
     assert_eq!(
         review["inputSchema"]["properties"]["checks"]["required"],
-        json!(["goal", "C1", "H001", "H002", "H003", "H004", "H005"])
+        json!(["goal", "C1", "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010"])
     );
 }
 

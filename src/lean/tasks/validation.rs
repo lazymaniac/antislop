@@ -8,17 +8,16 @@ pub const GOAL_CHECK: &str = "goal";
 
 /// Stable ids for the hygiene obligations appended to independent code
 /// reviews. Reserved in authored acceptance criteria so a verdict cannot
-/// have two different obligations under one coverage key.
-pub const HYGIENE_OBLIGATION_IDS: [&str; 5] = ["H001", "H002", "H003", "H004", "H005"];
+/// have two different obligations under one coverage key. H002 is retired:
+/// the runtime measures whitespace itself.
+pub const HYGIENE_OBLIGATION_IDS: [&str; 9] = [
+    "H001", "H003", "H004", "H005", "H006", "H007", "H008", "H009", "H010",
+];
 
-const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 5] = [
+const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 9] = [
     (
         "H001",
         "Minimal imports: inspect the actual imports and diff, not just the worker's report; flag an unnecessary fully qualified import and allow one only for a genuine naming conflict or ambiguity; preserving existing style and avoiding unrelated import rewrites do not excuse a style-only qualified import",
-    ),
-    (
-        "H002",
-        "Clean whitespace: inspect added or changed text lines for space/tab-only blank lines and trailing spaces or tabs; exclude binary files and unrelated pre-existing violations",
     ),
     (
         "H003",
@@ -26,11 +25,31 @@ const HYGIENE_OBLIGATION_TEXT: [(&str, &str); 5] = [
     ),
     (
         "H004",
-        "Clarity: new implementation code must be self-explanatory and must not depend on explanatory comments; do not add or require explanatory comments, and do not delete unrelated existing comments",
+        "Comments: new code must be clear without them. Flag a new comment that says what the code does. Allow a short one that says why the code is unusual: an outside constraint, a workaround, an order that matters. Documentation the project requires is no violation, and unrelated existing comments stay",
     ),
     (
         "H005",
-        "Size: the runtime measured this change and its result is given with the changes; do not count again. For each place it lists as over a limit, judge the worker's reason: it is an issue when there is no reason or when a split would make the code clearer. Also flag a function cut into pieces that have no purpose of their own, or lines squeezed together to pass. Without a measurement, mark this ok",
+        "Size: the runtime measured this change and its result is given with the changes; do not count again. For each place it lists as over a limit, judge the worker's reason: it is an issue when there is no reason or when a split would make the code clearer. Also flag a function cut into pieces that have no purpose of their own, or lines squeezed together to pass. Without a measurement, only check the added lines of source for spaces or tabs at the end",
+    ),
+    (
+        "H006",
+        "Reuse: a new function, type, constant or rule must not repeat one that exists in the repository or elsewhere in this change. Search for it by behavior as well as by name, and say in the note what you searched for. The same rule in two places is an issue; code that only looks alike is not",
+    ),
+    (
+        "H007",
+        "Structure: each new or changed function does one thing at one level of detail. Logic stays apart from storage, network and screen code where the rest of the project keeps them apart",
+    ),
+    (
+        "H008",
+        "Hard to misuse: invalid state is ruled out by a type or checked on entry, and only what others need is visible outside. Several adjacent boolean parameters, or calls that work only in an order nothing enforces, are an issue",
+    ),
+    (
+        "H009",
+        "Simplicity: no abstraction with a single hypothetical use, no unreachable path, no old version left beside the new one, and no clearly shorter solution with the same behavior",
+    ),
+    (
+        "H010",
+        "Readability: names say what the code does in the project's own terms. Layout and error handling follow the neighbouring code; when flagging a departure, name the existing pattern",
     ),
 ];
 
@@ -63,7 +82,7 @@ pub fn task_review_applies(task: &TaskContract, role: &str) -> bool {
 }
 
 /// Obligations for a task-review turn: the authored goal, criteria and
-/// risks in their existing order, plus exactly H001–H005 when the review
+/// risks in their existing order, plus the hygiene checks when the review
 /// applies. An authored criterion colliding with a reserved H id is an
 /// error rather than a silent rename or overwrite.
 pub fn task_review_obligations(
@@ -96,6 +115,20 @@ pub fn review_obligations(
 ) -> Vec<(String, String)> {
     task_review_obligations(task, &format!("reviewer:{}", task.id), selected_risks)
         .unwrap_or_else(|_| obligations_for(task, selected_risks))
+}
+
+/// The obligations of a task's own reviewer as its prompt lists them, with the
+/// rule for judging code quality where the hygiene checks apply.
+pub(super) fn review_checks_text(
+    task: &TaskContract,
+    selected_risks: &[(String, String)],
+) -> String {
+    let obligations = obligations_text(&review_obligations(task, selected_risks));
+    if task_review_applies(task, &format!("reviewer:{}", task.id)) {
+        format!("{obligations}\n{}", prompts::QUALITY_CHECK_RULES)
+    } else {
+        obligations
+    }
 }
 
 /// What a task's reviewer must account for in its verdict, with ids: the

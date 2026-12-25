@@ -5,6 +5,12 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- Code reviews check quality directly: reuse of existing code (H006), structure
+  (H007), misuse (H008), simplicity (H009) and readability (H010). Each issue
+  must name a better version. Workers get the same rules before they start,
+  planners name existing code to reuse, and reviewers report all defects at once.
+- The whitespace check (H002) is gone from reviews, because the runtime measures
+  it. The shipped risk R022 (repeated code) is now part of H006.
 - Deleting a session removes everything it owned: its agents, checkouts, task
   branches, working files and history references. Before, only its records went.
   Work that exists nowhere else is named and needs a second confirmation. The

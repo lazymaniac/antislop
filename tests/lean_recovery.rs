@@ -130,7 +130,7 @@ if os.path.exists(os.path.join(here, "hygiene-issue")) and "independent Task Rev
     head, body = answer.rsplit("```verdict", 1)
     data = json.loads(body.split("```")[0])
     data["approved"] = False
-    data.setdefault("coverage", {})["H002"] = {"status": "issue", "note": "hello.txt:1 ends with a trailing space"}
+    data.setdefault("coverage", {})["H005"] = {"status": "issue", "note": "hello.txt:1 ends with a trailing space"}
     answer = head + "```verdict\n" + json.dumps(data) + "\n```"
 if "Task: Write file" in prompt and os.path.exists(os.path.join(here, "stop-write-review")):
     if "independent Task Reviewer" in prompt:
@@ -1043,7 +1043,7 @@ fn a_manual_snapshot_review_holds_the_change_on_a_hygiene_issue() {
     assert_eq!(verdict["approved"], false, "{verdict}");
     let findings = verdict["findings"].to_string();
     assert!(
-        findings.contains("H002") && findings.contains("hello.txt:1 ends with a trailing space"),
+        findings.contains("H005") && findings.contains("hello.txt:1 ends with a trailing space"),
         "{verdict}"
     );
     let spec: antislop::lean::tasks::TaskContract = serde_json::from_value(updated.spec).unwrap();

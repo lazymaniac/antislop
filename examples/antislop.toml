@@ -139,7 +139,7 @@ reviewer = "agent"
 executor = "agent"
 reviewer = "agent"
 
-# Reviewer risk catalog overrides (optional). The binary ships 92 checks
+# Reviewer risk catalog overrides (optional). The binary ships 91 checks
 # across the work kinds; omit a kind here and it inherits its shipped
 # checks. Naming a kind replaces that kind's whole list with exactly the
 # entries below, so copy any shipped entries you want to keep. An explicit

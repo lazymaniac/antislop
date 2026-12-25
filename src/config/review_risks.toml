@@ -108,12 +108,7 @@ id = "R263"
 problem = "Open issues are listed without consequences or next steps."
 detect = "For each material issue, check its impact, next action, and any decision or missing input needed to proceed."
 
-# implementation (14 risks)
-[[review_risks.implementation]]
-id = "R022"
-problem = "Repetitive or semantically duplicated code remains in the diff."
-detect = "Look for repeated blocks or duplicated rules/transformations in the diff that one cohesive helper would serve."
-
+# implementation (13 risks)
 [[review_risks.implementation]]
 id = "R026"
 problem = "Stubs, TODOs, debug code, or hardcoded values replace or accompany the requested behavior."
