@@ -1,0 +1,166 @@
+//! Measures how large and how nested the code of a change is, in any
+//! programming language. It reads the structure of the text (comments, text
+//! literals, brackets and indentation) instead of a grammar per language.
+
+mod change;
+mod compare;
+mod extent;
+mod files;
+mod header;
+mod languages;
+mod listed;
+mod mask;
+mod metrics;
+mod nesting;
+mod parameters;
+mod syntax;
+#[cfg(test)]
+mod tests;
+
+use crate::Result;
+use std::path::Path;
+
+/// The largest values that need no attention.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub function_lines: usize,
+    pub file_lines: usize,
+    pub nesting: usize,
+    pub parameters: usize,
+    /// Globs from the repository root that are not measured.
+    pub exclude: Vec<String>,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            function_lines: 29,
+            file_lines: 299,
+            nesting: 3,
+            parameters: 5,
+            exclude: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    FunctionLines,
+    FileLines,
+    Nesting,
+    Parameters,
+    TrailingSpaces,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// The change brought this over the limit.
+    Fix,
+    /// Test code, or code that was over the limit before and grew.
+    Note,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub path: String,
+    pub line: usize,
+    pub function: Option<String>,
+    pub rule: Rule,
+    pub value: usize,
+    pub limit: usize,
+    /// The value before the change; `None` for new code.
+    pub base: Option<usize>,
+    pub effect: Effect,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unmeasured {
+    pub path: String,
+    pub reason: &'static str,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    pub places: Vec<Place>,
+    /// Source files whose functions could not be read; a reviewer judges them.
+    pub unmeasured: Vec<Unmeasured>,
+}
+
+/// Measures the change between two commits or trees of the repository `dir`.
+pub fn measure(dir: &Path, base: &str, result: &str, limits: &Limits) -> Result<Report> {
+    let mut report = Report::default();
+    let mut measured = Vec::new();
+    for file in change::read(dir, base, result, limits)? {
+        let path = file.after.as_ref().or(file.before.as_ref());
+        let Some(path) = path.map(|side| side.path.clone()) else {
+            continue;
+        };
+        let after = file.after.as_ref().and_then(read);
+        let before = file.before.as_ref().and_then(read);
+        let reason = after.as_ref().and_then(|read| read.reason);
+        let reason = reason.or(before.as_ref().and_then(|read| read.reason));
+        let unread = after.is_some().then_some(reason).flatten();
+        report.unmeasured.extend(unread.map(|reason| Unmeasured {
+            path: path.clone(),
+            reason,
+        }));
+        measured.push(compare::Measured {
+            test: files::is_test(&path),
+            path,
+            before: before.map(|read| read.metrics(reason)),
+            after: after.map(|read| read.metrics(reason)),
+        });
+    }
+    report.places = compare::places(&measured, limits);
+    let spaces = change::trailing_spaces(dir, base, result, limits)?;
+    report.places.extend(spaces.into_iter().map(space));
+    Ok(report)
+}
+
+fn space((path, line): (String, usize)) -> Place {
+    Place {
+        path,
+        line,
+        function: None,
+        rule: Rule::TrailingSpaces,
+        value: 1,
+        limit: 0,
+        base: None,
+        effect: Effect::Fix,
+    }
+}
+
+struct Read {
+    metrics: metrics::Metrics,
+    reason: Option<&'static str>,
+}
+
+impl Read {
+    /// Both sides lose their functions when one side is unreadable, since a
+    /// missing counterpart would make old code look new.
+    fn metrics(mut self, reason: Option<&'static str>) -> metrics::Metrics {
+        if reason.is_some() {
+            self.metrics.functions.clear();
+        }
+        self.metrics
+    }
+}
+
+fn read(side: &change::Side) -> Option<Read> {
+    let text = side.text.as_deref()?;
+    if files::is_foreign(&side.path) || files::is_generated(text) {
+        return None;
+    }
+    let syntax = files::syntax_of(&side.path, text)?;
+    let source = mask::mask(text, &syntax);
+    let metrics = metrics::measure(&source, &syntax);
+    let unknown = syntax.shape == syntax::Shape::Unknown;
+    let reason = if !source.complete {
+        Some("a text literal never ends")
+    } else if unknown && metrics.functions.is_empty() && metrics.lines > 0 {
+        Some("no functions recognized in this language")
+    } else {
+        None
+    };
+    Some(Read { metrics, reason })
+}
