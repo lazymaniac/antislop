@@ -491,7 +491,6 @@ fn ui_pk_004() {
     fg.wait_text("Open /");
     fg.key(ENTER);
     settle(&mut fg);
-    // The new project's empty conversation focuses the composer.
     leave_autofocused_composer(&mut fg);
     fg.key(b"O");
     fg.wait_text("projects · Enter open · type a path");

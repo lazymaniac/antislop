@@ -1,10 +1,10 @@
 //! Input ownership is derived, never stored alongside navigation or drafts.
 //! The order preserves keyboard priority: an active text field ranks above a
-//! waiting decision. Event adapters explicitly delegate
-//! supported actions; an unsupported event belongs to the same layer and stops.
-//! An arriving question or approval focuses the decision dock, which takes keys
-//! once no text field is active, until the user dismisses it or answers the waiting prompts. Application
-//! exit keeps its position in the keyboard adapter. Native key
+//! waiting decision. Event adapters explicitly delegate supported actions; an
+//! unsupported event belongs to the same layer and stops. An arriving question
+//! or approval focuses the decision dock, which takes keys once no text field is
+//! active, until the user dismisses it or answers the waiting prompts.
+//! Application exit keeps its position in the keyboard adapter. Native key
 //! releases are still admitted only by shell's native_focused gate; other
 //! terminal events remain ignored there. No owner is cached across actions or
 //! conversation swaps.
@@ -73,6 +73,7 @@ impl App {
     }
 
     pub(super) fn input_owner(&self, kind: InputKind) -> InputOwner {
+        let composer_covers_search = self.navigation.focus == NavigationFocus::Composer;
         use InputOwner::*;
         if self.confirm.is_some() {
             Confirm
@@ -110,8 +111,7 @@ impl App {
             Plan
         } else if self.details.as_ref().is_some_and(|details| details.editing) {
             DetailsInput
-        } else if self.navigation.focus == NavigationFocus::Composer {
-            // A search can remain open behind the session composer.
+        } else if composer_covers_search {
             Composer
         } else if self
             .details

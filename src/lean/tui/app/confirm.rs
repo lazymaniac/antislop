@@ -37,6 +37,17 @@ impl ConfirmAction {
             Self::Quit => ("Quit, lose drafts?".into(), "Unsent drafts are discarded."),
         }
     }
+
+    fn question_lines(&self, columns: usize, rows: usize) -> Vec<String> {
+        let lines = wrap(&self.question_and_effect().0, columns);
+        match self {
+            Self::UnlinkDependency { source, target } if lines.len() > rows => vec![
+                format!("Unlink {}", shortened(source, columns.saturating_sub(7))),
+                format!("from {}?", shortened(target, columns.saturating_sub(6))),
+            ],
+            _ => lines,
+        }
+    }
 }
 
 pub(super) fn linked(view: &View, first: &str, second: &str) -> bool {
@@ -81,19 +92,6 @@ fn shortened(text: &str, width: usize) -> String {
     let head = graphemes[..kept.div_ceil(2)].concat();
     let tail = graphemes[graphemes.len() - kept / 2..].concat();
     format!("{head}~{tail}")
-}
-
-impl ConfirmAction {
-    fn question_lines(&self, columns: usize, rows: usize) -> Vec<String> {
-        let lines = wrap(&self.question_and_effect().0, columns);
-        match self {
-            Self::UnlinkDependency { source, target } if lines.len() > rows => vec![
-                format!("Unlink {}", shortened(source, columns.saturating_sub(7))),
-                format!("from {}?", shortened(target, columns.saturating_sub(6))),
-            ],
-            _ => lines,
-        }
-    }
 }
 
 impl App {

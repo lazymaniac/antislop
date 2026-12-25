@@ -1,11 +1,17 @@
 use super::*;
-use crate::lean::daemon::Client;
+use crate::lean::daemon::{Client, socket};
+use crate::lean::diff;
+use crate::lean::store::PlansPage;
 use crate::lean::tui::palette::{Command, Help, Kind, Picker};
-use crate::lean::tui::view::TaskRow;
+use crate::lean::tui::planview::PlanView;
+use crate::lean::tui::view::{TaskRow, View};
 use crate::lean::tui::{keymap, planhistory};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-use ratatui::{Terminal, backend::TestBackend, layout::Rect};
+use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, layout::Rect, style::Style};
+use serde_json::{from_value, json};
 use std::os::unix::net::UnixListener;
+use std::thread;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Surface {
@@ -82,8 +88,8 @@ fn drag(app: &mut App, column: u16, row: u16) {
     }
 }
 
-fn history_page() -> crate::lean::store::PlansPage {
-    serde_json::from_value(serde_json::json!({
+fn history_page() -> PlansPage {
+    from_value(json!({
         "plans": [{
             "scope_id": null, "id": "p0", "conversation_id": "c", "created_ms": 0,
             "status": "done", "is_active": false, "agents": [], "turns": [], "reports": [],
@@ -110,7 +116,7 @@ fn on(surface: Surface, app: &mut App) {
     app.selected = "worker:t1".into();
     match surface {
         Surface::Chat => {
-            app.view.apply(&serde_json::json!({
+            app.view.apply(&json!({
                 "seq": 1, "kind": "message",
                 "payload": {"author": "user", "text": "Continue the work", "seq": 1}
             }));
@@ -120,16 +126,14 @@ fn on(surface: Surface, app: &mut App) {
         Surface::Workbench => app.open_details("worker:t1".into()),
         Surface::Diff => {
             app.open_diff("worker:t1");
-            let files = crate::lean::diff::parse(
+            let files = diff::parse(
                 "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+b\n\
                  diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-c\n+d\n",
             );
             let diff = app.diff.as_mut().unwrap();
-            diff.load(Ok(serde_json::json!({ "files": files })));
+            diff.load(Ok(json!({ "files": files })));
         }
-        Surface::Plan => {
-            app.plan_view = Some(crate::lean::tui::planview::PlanView::new("p1".into()))
-        }
+        Surface::Plan => app.plan_view = Some(PlanView::new("p1".into())),
         Surface::History => {
             let mut browser = planhistory::Browser::new();
             browser.loaded(history_page());
@@ -177,8 +181,7 @@ fn advertised_keys_act_on_every_surface() {
                 "{surface:?} gives {key:?} two meanings"
             );
             let directory = tempfile::tempdir().unwrap();
-            let listener =
-                UnixListener::bind(crate::lean::daemon::socket(directory.path())).unwrap();
+            let listener = UnixListener::bind(socket(directory.path())).unwrap();
             listener.set_nonblocking(true).unwrap();
             let (mut app, _updates) = App::test_app_with_client(Client::at(directory.path()));
             on(surface, &mut app);
@@ -204,7 +207,7 @@ fn advertised_keys_act_on_every_surface() {
                 plan.graph_focused = false;
             }
             app.notice = None;
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            thread::sleep(Duration::from_millis(20));
             while listener.accept().is_ok() {}
             let before = observe(&mut app);
             if surface == Surface::Workbench && matches!(key, 'g' | 'G') {
@@ -219,7 +222,7 @@ fn advertised_keys_act_on_every_surface() {
             }
             let kept = app.key(key_press(KeyCode::Char(*key)));
             let changed = observe(&mut app) != before;
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            thread::sleep(Duration::from_millis(20));
             if kept && !changed && listener.accept().is_err() {
                 silent.push((surface, *key));
             }
@@ -238,7 +241,7 @@ fn advertised_keys_act_on_every_surface() {
 #[test]
 fn keys_without_a_target_send_no_request() {
     let directory = tempfile::tempdir().unwrap();
-    let listener = UnixListener::bind(crate::lean::daemon::socket(directory.path())).unwrap();
+    let listener = UnixListener::bind(socket(directory.path())).unwrap();
     listener.set_nonblocking(true).unwrap();
     for key in "XxuRpIeASDlvc ".chars() {
         let (mut app, _updates) = App::test_app_with_client(Client::at(directory.path()));
@@ -249,7 +252,7 @@ fn keys_without_a_target_send_no_request() {
             app.notice.is_some() || app.unblock.is_some() || app.editor.is_some(),
             "{key:?} said nothing"
         );
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(50));
         assert!(listener.accept().is_err(), "{key:?} sent a request");
     }
 }
@@ -266,8 +269,7 @@ fn keys_without_a_target_on_a_surface_say_so() {
     for (surface, keys) in cases {
         for key in keys.chars() {
             let directory = tempfile::tempdir().unwrap();
-            let listener =
-                UnixListener::bind(crate::lean::daemon::socket(directory.path())).unwrap();
+            let listener = UnixListener::bind(socket(directory.path())).unwrap();
             listener.set_nonblocking(true).unwrap();
             let (mut app, _updates) = App::test_app_with_client(Client::at(directory.path()));
             match surface {
@@ -277,11 +279,9 @@ fn keys_without_a_target_on_a_surface_say_so() {
                 Surface::Diff => {
                     app.open_diff("worker:t1");
                     let diff = app.diff.as_mut().unwrap();
-                    diff.load(Ok(serde_json::json!({ "files": [] })));
+                    diff.load(Ok(json!({ "files": [] })));
                 }
-                Surface::Plan => {
-                    app.plan_view = Some(crate::lean::tui::planview::PlanView::new("p1".into()))
-                }
+                Surface::Plan => app.plan_view = Some(PlanView::new("p1".into())),
                 Surface::History => {
                     let mut browser = planhistory::Browser::new();
                     browser.loading = false;
@@ -289,7 +289,7 @@ fn keys_without_a_target_on_a_surface_say_so() {
                 }
             }
             draw(&mut app, 160, 50);
-            std::thread::sleep(std::time::Duration::from_millis(30));
+            thread::sleep(Duration::from_millis(30));
             while listener.accept().is_ok() {}
             app.notice = None;
             app.key(key_press(KeyCode::Char(key)));
@@ -299,7 +299,7 @@ fn keys_without_a_target_on_a_surface_say_so() {
                 draw(&mut app, 160, 50).contains(notice.trim_start_matches("✗ ")),
                 "{surface:?} {key:?} hides {notice:?}"
             );
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(50));
             assert!(
                 listener.accept().is_err(),
                 "{surface:?} {key:?} sent a request"
@@ -355,8 +355,8 @@ fn y_copies_the_selection_wherever_copy_is_listed() {
         }
         let selected = if surface == Surface::Graph {
             let area = Rect::new(0, 0, 20, 1);
-            let mut buffer = ratatui::buffer::Buffer::empty(area);
-            buffer.set_string(0, 0, "canvas text", ratatui::style::Style::default());
+            let mut buffer = Buffer::empty(area);
+            buffer.set_string(0, 0, "canvas text", Style::default());
             let context = app.selection_context();
             app.text_selection
                 .draw_scrolled(&mut buffer, Some(area), context, 0);
@@ -420,7 +420,7 @@ fn hints_match_keymap() {
     ] {
         named(&help.lines_for_width(200).join("\n"), "help");
     }
-    let view = crate::lean::tui::view::View::default();
+    let view = View::default();
     for (label, _) in Picker::new(Kind::Commands).items(&view) {
         named(&label, "palette");
     }

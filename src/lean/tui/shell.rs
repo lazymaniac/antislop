@@ -243,8 +243,8 @@ mod tests {
         assert!(App::test_app().enhanced_keyboard);
     }
 
-    /// Run inside a PTY and send Ctrl+Right, Tab, Shift+Tab, Ctrl+Left,
-    /// Ctrl+K, Esc, Tab, waiting for each STEP before sending the next key.
+    /// Run inside a PTY and send Right, Tab, b, Shift+Tab, Left, i, Esc,
+    /// waiting for READY and then for each STEP before sending the next key.
     #[test]
     #[ignore = "requires a controlling PTY and real terminal input"]
     fn real_terminal_workbench_navigation() {
@@ -264,22 +264,13 @@ mod tests {
         }
         let _raw = RawMode;
         let states = [
-            (
-                WorkbenchTab::Conversation,
-                NavigationFocus::WorkbenchContent,
-            ),
-            (
-                WorkbenchTab::Conversation,
-                NavigationFocus::WorkbenchTerminal,
-            ),
-            (
-                WorkbenchTab::Conversation,
-                NavigationFocus::WorkbenchContent,
-            ),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchContent),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchTerminal),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchList),
+            (WorkbenchTab::Pty, NavigationFocus::WorkbenchTerminal),
             (WorkbenchTab::Summary, NavigationFocus::WorkbenchContent),
             (WorkbenchTab::Summary, NavigationFocus::Composer),
             (WorkbenchTab::Summary, NavigationFocus::WorkbenchContent),
-            (WorkbenchTab::Summary, NavigationFocus::WorkbenchTerminal),
         ];
         println!("READY");
         std::io::stdout().flush().unwrap();

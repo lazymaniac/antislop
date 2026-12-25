@@ -1,5 +1,6 @@
 //! Owner-level regressions through App::draw; each environment runs in a fresh process.
 use super::*;
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 use serde_json::json;
 
@@ -480,13 +481,9 @@ fn assert_mode_badges(theme: &Theme) {
 
     let mut terminal_app = app();
     terminal_app.open_details("worker:t1".into());
-    terminal_app.key(crossterm::event::KeyEvent::from(
-        crossterm::event::KeyCode::Tab,
-    ));
+    terminal_app.key(KeyEvent::from(KeyCode::Tab));
     let _commands = terminal_app.bind_native_input_for_test();
-    terminal_app.key(crossterm::event::KeyEvent::from(
-        crossterm::event::KeyCode::Char('t'),
-    ));
+    terminal_app.key(KeyEvent::from(KeyCode::Char('t')));
     assert!(terminal_app.native_focused());
     badge(&mut terminal_app, (100, 30), "PTY", "attached CLI");
 }

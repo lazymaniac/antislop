@@ -9,7 +9,7 @@ use crate::support::helpers::{
     DOWN, ENTER, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, TAB, UP, escape, gone,
     leave_autofocused_composer, open_writable, quit, settle,
 };
-use crate::support::{Fixture, FixtureOptions, Foreground, Keyboard, cases};
+use crate::support::{Display, Fixture, FixtureOptions, Foreground, Keyboard, cases};
 use antislop::lean::store::Store;
 use antislop::lean::tui::graph::{Canvas, Graph, GroupingMode, Relations, Scope};
 use antislop::lean::tui::view::{TaskRow, View, transcript_empty_state};
@@ -17,7 +17,7 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::Duration;
-use wezterm_term::Intensity;
+use wezterm_term::{CellAttributes, Intensity};
 
 cases! {
     ui_cv_001_grouped_work_units_and_options_folding => (
@@ -488,6 +488,20 @@ fn grouped_work_units_and_options_folding() {
     quit(tui_ascii, &mut fixture);
 }
 
+fn active_stage_marking_styles(display: &Display) -> Vec<CellAttributes> {
+    let cells = display.cells();
+    ["Options ·", "Worker ·", "Reviewer ·"]
+        .into_iter()
+        .map(|label| {
+            let (x, y) = display.find(label).unwrap();
+            let cell = cells
+                .iter()
+                .find(|cell| (cell.x, cell.y) == (usize::from(x), usize::from(y)));
+            cell.unwrap().style.clone()
+        })
+        .collect()
+}
+
 /// UI-CV-002: Spatial navigation (arrows), Tab stage cycling, z fold/unfold,
 /// vertical/horizontal panning, and off-screen selection indicators (BOLD | REVERSED).
 fn spatial_navigation_panning_folding_and_markers() {
@@ -568,7 +582,7 @@ fn spatial_navigation_panning_folding_and_markers() {
     tui.wait_text("Reviewer");
 
     // Cycle stages with Tab within t-0-0 without losing focus on the card.
-    let before_tab = tui.display.text();
+    let before_tab = active_stage_marking_styles(&tui.display);
     tui.key(TAB);
     settle(&mut tui);
     tui.key(TAB);
@@ -579,7 +593,8 @@ fn spatial_navigation_panning_folding_and_markers() {
         "Tab stage cycling must stay on Node C0R0:\n{after_tab}"
     );
     assert_ne!(
-        before_tab, after_tab,
+        before_tab,
+        active_stage_marking_styles(&tui.display),
         "Tab must advance the active stage highlight in the Inspector"
     );
 
@@ -1507,7 +1522,6 @@ fn dependency_linking_cancel_vs_toggle() {
     tui.key(b"l");
     tui.wait_text("LINKING FROM task-a");
     click_text(&mut tui, "Beta Target");
-    // Unlinking asks first; nothing changes until it is confirmed.
     tui.wait_text("y confirm");
     assert!(
         read_depends_on(&fixture, "task-b")

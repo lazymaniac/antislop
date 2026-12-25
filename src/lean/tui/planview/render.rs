@@ -222,7 +222,7 @@ impl PlanView {
                 format!(
                     " {}",
                     theme.chrome(&fit_hint(
-                        &["V review drafts", "d delete draft", "r resolve/reopen",],
+                        &["V review drafts", "d delete draft", "r resolve/reopen"],
                         usize::from(width.saturating_sub(1)),
                         true,
                     ))

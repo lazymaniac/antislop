@@ -1,4 +1,5 @@
 use super::*;
+use std::mem;
 
 #[derive(Clone, Copy)]
 struct KeyState {
@@ -18,7 +19,7 @@ impl PlanView {
         {
             return PlanAction::None;
         }
-        let second_g = std::mem::replace(&mut self.pending_g, false);
+        let second_g = mem::replace(&mut self.pending_g, false);
         if key.code == KeyCode::Char('g') {
             if second_g {
                 if self.graph_focused {

@@ -102,7 +102,7 @@ fn ctrl_t_cycles_delivery_while_details_composer_is_editing() {
 }
 
 #[test]
-fn ctrl_k_opens_the_shared_composer_without_changing_its_session_draft() {
+fn compose_key_opens_the_shared_composer_without_changing_its_session_draft() {
     let mut app = test_app();
     app.input = InputBuffer::with_text("keep this draft 👩‍💻");
 
@@ -2194,7 +2194,7 @@ fn a_decision_nobody_answered_stays_queued_and_enter_answers_it() {
 }
 
 #[test]
-fn ctrl_m_opens_workflow_rigor_picker_from_chat_and_graph() {
+fn rigor_key_opens_the_workflow_rigor_picker_from_chat_and_graph() {
     let mut app = test_app();
     app.input = InputBuffer::with_text("draft stays here");
     assert!(app.key(key_press(KeyCode::Char('M'))));
@@ -2215,10 +2215,9 @@ fn ctrl_m_opens_workflow_rigor_picker_from_chat_and_graph() {
 }
 
 #[test]
-fn ctrl_enter_sends_chat_where_ctrl_m_keeps_the_workflow_rigor_picker() {
-    // The dock splits confirm and send between Enter and Ctrl+Enter, so the
-    // chord that opens the rigor picker has to be the one the keyboard
-    // distinction cannot take: Ctrl+M, which no terminal reports as Enter.
+fn ctrl_enter_sends_chat_and_m_opens_the_workflow_rigor_picker() {
+    // The dock splits confirm and send between Enter and Ctrl+Enter, so neither
+    // may open the rigor picker; `M` does.
     let mut app = test_app();
     app.set_focus(Focus::Graph);
     let enter = event::KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
@@ -2227,7 +2226,6 @@ fn ctrl_enter_sends_chat_where_ctrl_m_keeps_the_workflow_rigor_picker() {
     assert!(app.picker.is_none(), "Ctrl+Enter still opened a picker");
 
     app.set_focus(Focus::Chat);
-    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("send this, do not open a picker");
     assert!(app.key(enter));
@@ -2238,8 +2236,6 @@ fn ctrl_enter_sends_chat_where_ctrl_m_keeps_the_workflow_rigor_picker() {
     );
     assert!(app.graph_expanded.is_none());
 
-    // Ctrl+M answers for every terminal, including the composer that owns the
-    // draft the send above took.
     app.navigation.focus = NavigationFocus::Navigation;
     assert!(app.key(key_press(KeyCode::Char('M'))));
     assert!(matches!(
@@ -3407,12 +3403,9 @@ fn the_plan_opens_from_every_panel_and_rejecting_asks_for_a_reason() {
         ..view::TaskRow::default()
     }];
     app.key(key_press(KeyCode::Char('p')));
-    assert!(
-        app.plan_view.is_some(),
-        "Ctrl+L opens the plan from the chat"
-    );
+    assert!(app.plan_view.is_some(), "p opens the plan");
     app.plan_view = None;
-    // Even with the cursor in the draft, the shortcut does not type.
+    // A retained draft does not take the shortcut outside the composer.
     app.input.insert_char('x');
     app.key(key_press(KeyCode::Char('p')));
     assert!(app.plan_view.is_some());
@@ -5154,7 +5147,6 @@ fn modal_input_help_precedes_background_composer_buttons() {
     let mut app = test_app();
     app.set_focus(Focus::Chat);
     app.navigation.focus = NavigationFocus::Composer;
-    app.navigation.focus = NavigationFocus::Composer;
     app.input = InputBuffer::with_text("unsent 👩‍💻 é");
     let focus = app.navigation.clone();
     let send = Rect::new(1, 1, 6, 1);
@@ -5596,7 +5588,6 @@ fn modal_input_preserves_event_specific_form_and_composer_exceptions() {
     let mut app = test_app();
     app.open_details("conversation".into());
     app.set_focus(Focus::Chat);
-    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.focus = NavigationFocus::Composer;
     app.details.as_mut().unwrap().searching = true;
     app.details.as_mut().unwrap().query = "kept search".into();

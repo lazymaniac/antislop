@@ -120,8 +120,6 @@ impl MultiProjectFixture {
     }
 
     pub fn unopened_state_dir(&self) -> PathBuf {
-        // Nothing seeded this project, so the daemon gives it a readable
-        // directory name instead of the hash-keyed one `state_in_root` seeds.
         self.state_root.join("projects").join(
             self.unopened_dir
                 .file_name()

@@ -10,6 +10,7 @@ use crate::lean::tui::tests::{
     chat_app_with_a_queued_approval, chat_app_with_a_queued_completion,
     chat_app_with_a_queued_question, interview_question_event, key_press, raised, test_app,
 };
+use serde_json::{Value, json};
 
 #[test]
 fn enter_reaches_exactly_one_consumer() {
@@ -266,7 +267,7 @@ fn a_digit_behind_the_head_is_text_and_not_an_action() {
     let mut app = chat_app_with_a_queued_completion();
     let completion = decision_queue::QueueId::Completion(9);
     // A dialog queued ahead of it, which is what makes the completion second.
-    app.view.apply(&serde_json::json!({
+    app.view.apply(&json!({
         "seq": 3,
         "kind": "approval_requested",
         "payload": {
@@ -552,7 +553,6 @@ fn composer_returns_to_previous_surface() {
     assert_eq!(app.mode(), Mode::Navigation);
     assert_eq!(app.input, draft);
 
-    // The return target belongs to its conversation.
     app.key(ctrl_k);
     app.open("elsewhere".into());
     app.open("returning".into());
@@ -561,7 +561,6 @@ fn composer_returns_to_previous_surface() {
     assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchList);
     assert_eq!(app.input, draft);
 
-    // The agent message composer returns the same way and keeps its draft.
     app.open_details("worker:t1".into());
     app.details.as_mut().unwrap().task_uuid = Some("uuid".into());
     app.navigation.focus = NavigationFocus::WorkbenchList;
@@ -580,7 +579,6 @@ fn composer_returns_to_previous_surface() {
         "x"
     );
 
-    // A historical round opens no composer.
     app.details.as_mut().unwrap().selected_round = Some(1);
     app.key(key_press(KeyCode::Char('i')));
     app.key(ctrl_k);
@@ -600,7 +598,6 @@ fn composer_returns_to_the_surface_the_entry_point_left() {
     app.navigation.screen = Screen::Graph;
     app.navigation.focus = NavigationFocus::Graph;
 
-    // Steering from the graph opens a Workbench; Esc goes back to the graph.
     app.open_live_steer();
     assert_eq!(app.navigation.focus, NavigationFocus::Composer);
     app.key(key_press(KeyCode::Esc));
@@ -608,7 +605,6 @@ fn composer_returns_to_the_surface_the_entry_point_left() {
     assert_eq!(app.navigation.screen, Screen::Graph);
     assert!(app.details.is_none());
 
-    // Addressing from an agent's Workbench closes it; Esc reopens it.
     app.open_details("worker:t1".into());
     app.navigation.focus = NavigationFocus::WorkbenchList;
     app.picker = Some(Picker::new(Kind::Recipients));
@@ -730,7 +726,7 @@ fn text_owners_insert_every_printable() {
     assert!(app.help.is_none() && app.picker.is_none());
 }
 
-fn arrive(app: &mut App, event: serde_json::Value) {
+fn arrive(app: &mut App, event: Value) {
     app.apply_update(Update::Events {
         conversation: app.conversation.clone(),
         generation: app.generation,
@@ -740,8 +736,8 @@ fn arrive(app: &mut App, event: serde_json::Value) {
     });
 }
 
-fn approval_event() -> serde_json::Value {
-    serde_json::json!({"seq": 3, "kind": "approval_requested", "payload": {
+fn approval_event() -> Value {
+    json!({"seq": 3, "kind": "approval_requested", "payload": {
     "request": "capture", "role": "worker:t1", "provider": "codex",
     "summary": "Run the capture check", "decider": "user",
     "options": [
@@ -875,7 +871,7 @@ fn a_question_summoned_behind_an_approval_leaves_the_composer_its_keys() {
     app.key(key_press(KeyCode::Char('a')));
     arrive(
         &mut app,
-        serde_json::json!({"seq": 6, "kind": "approval_resolved",
+        json!({"seq": 6, "kind": "approval_resolved",
             "payload": {"request": "capture", "decider": "orchestrator"}}),
     );
     for ch in "b2c".chars() {

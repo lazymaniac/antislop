@@ -528,7 +528,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
     )
     .unwrap();
 
-    // F5 opens the actual recovery overlay for the naturally failed writer.
+    // `u` opens the actual recovery overlay for the naturally failed writer.
     app.selected = format!("worker:{task_id}");
     app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
     let screen = capture(&mut app);
@@ -594,7 +594,7 @@ fn real_tui_failed_recovery_keeps_raw_error_and_rejects_stale_freshness_token() 
         "keep this user change\n"
     );
 
-    // Open the consent form through F5 and choose only the reviewed manual fix.
+    // Open the consent form through `u` and choose only the reviewed manual fix.
     app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));

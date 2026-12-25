@@ -5,6 +5,7 @@
 //! controlling PTY against a live fixture daemon, asserting both visible
 //! terminal frames and durable SQLite state.
 
+use crate::common::wait_until;
 use crate::faults::{Phase, Relay, Selector};
 use crate::support::helpers::leave_autofocused_composer;
 use crate::support::{
@@ -408,9 +409,9 @@ fn pl_002_comments_and_accept_guard() {
 
     // Switch back to the original conversation.
     tui.key(b"o");
-    // The switcher names a session after its branch.
-    tui.wait_text("plan fixture scope");
-    tui.paste("plan fixture scope");
+    let session_branch_title = "plan fixture scope";
+    tui.wait_text(session_branch_title);
+    tui.paste(session_branch_title);
     tui.key(ENTER);
     tui.wait_text("Commentable Plan");
 
@@ -425,7 +426,7 @@ fn pl_002_comments_and_accept_guard() {
     tui.wait_text("1 draft comment(s)");
 
     // Verify durable comment in SQLite has quoted line cleanly truncated to <= 200 graphemes.
-    crate::common::wait_until("line comment stored in sqlite", || {
+    wait_until("line comment stored in sqlite", || {
         all_comments(&fixture)
             .iter()
             .any(|(_, target, _, _)| target.contains(":line:"))
@@ -496,21 +497,21 @@ fn pl_002_comments_and_accept_guard() {
     helpers::settle(&mut tui);
     tui.key(b"r");
     helpers::gone(&mut tui, "1 unresolved comment(s)");
-    crate::common::wait_until("seeded open comment resolved", || {
+    wait_until("seeded open comment resolved", || {
         all_comments(&fixture)
             .iter()
             .any(|(_, _, text, status)| text == "Seeded open plan critique" && status == "resolved")
     });
     tui.key(b"r");
     tui.wait_text("1 unresolved comment(s)");
-    crate::common::wait_until("seeded open comment reopened", || {
+    wait_until("seeded open comment reopened", || {
         all_comments(&fixture)
             .iter()
             .any(|(_, _, text, status)| text == "Seeded open plan critique" && status == "open")
     });
     tui.key(b"r");
     tui.wait_text("review before execution");
-    crate::common::wait_until("seeded open comment resolved again", || {
+    wait_until("seeded open comment resolved again", || {
         all_comments(&fixture)
             .iter()
             .any(|(_, _, text, status)| text == "Seeded open plan critique" && status == "resolved")
@@ -519,7 +520,7 @@ fn pl_002_comments_and_accept_guard() {
     // Now that all open/draft comments are resolved/deleted, `a` MUST accept the plan!
     tui.key(b"a");
     helpers::gone(&mut tui, "Commentable Plan");
-    crate::common::wait_until("plan accepted after clearing comments", || {
+    wait_until("plan accepted after clearing comments", || {
         plan_statuses(&fixture, &plan_id)
             .iter()
             .all(|status| status != "proposed")
@@ -638,7 +639,7 @@ else:
 
     // Wait for the revised plan to arrive visibly and durably.
     tui.wait_text("Revised Storage Design");
-    crate::common::wait_until("revised plan persisted in sqlite", || {
+    wait_until("revised plan persisted in sqlite", || {
         latest_plan_id(&fixture).is_some_and(|id| id != initial_plan)
     });
     let revised_plan_id = latest_plan_id(&fixture).unwrap();
@@ -648,7 +649,7 @@ else:
     // Accept the revised plan with `a` and verify execution starts cleanly.
     tui.key(b"a");
     helpers::gone(&mut tui, "review before execution");
-    crate::common::wait_until("revised plan accepted and executing/approved", || {
+    wait_until("revised plan accepted and executing/approved", || {
         let statuses = plan_statuses(&fixture, &revised_plan_id);
         !statuses.is_empty() && statuses.iter().all(|s| s != "proposed")
     });
@@ -708,20 +709,20 @@ fn pl_004_rejection_cancel_vs_submit() {
     helpers::gone(&mut tui, "Rejectable Plan");
 
     // Verify rejection persisted in SQLite with the user's reason (`cancelled` status).
-    crate::common::wait_until("plan rejected in sqlite", || {
+    wait_until("plan rejected in sqlite", || {
         plan_statuses(&fixture, &plan_id) == vec!["cancelled"]
     });
     let db = fixture.db();
-    let reason_recorded: bool = db
-        .query_row(
+    wait_until(
+        "plan_rejected event, appended after the status change, with the user's reason",
+        || {
+            db.query_row(
             "SELECT COUNT(*) > 0 FROM events WHERE conversation_id = ?1 AND kind = 'plan_rejected' AND payload LIKE '%Do not use this approach%'",
             [&fixture.conversation],
             |row| row.get(0),
         )
-        .unwrap();
-    assert!(
-        reason_recorded,
-        "plan_rejected event must record the user's rejection reason"
+        .unwrap()
+        },
     );
 
     helpers::quit(tui, &mut fixture);

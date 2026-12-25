@@ -1363,7 +1363,7 @@ fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
 mod tests {
     use super::*;
     use crate::lean::tasks::Team;
-    use crate::lean::tui::{App, Command, Focus};
+    use crate::lean::tui::{App, Command, Focus, NavigationFocus};
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
 
@@ -1422,7 +1422,7 @@ mod tests {
     fn slash_and_at_in_empty_chat_are_inserted_literally() {
         let mut app = App::test_app();
         app.set_focus(Focus::Chat);
-        app.navigation.focus = crate::lean::tui::NavigationFocus::Composer;
+        app.navigation.focus = NavigationFocus::Composer;
         for ch in "/tmp/path @".chars() {
             app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }

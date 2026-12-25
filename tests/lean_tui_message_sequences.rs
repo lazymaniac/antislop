@@ -12,7 +12,7 @@ use antislop::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::Value;
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -131,7 +131,7 @@ impl Proxy {
                             );
                         });
                     }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(5));
                     }
                     Err(_) => break,
@@ -191,6 +191,10 @@ impl Drop for Proxy {
     }
 }
 
+fn clear_inherited_nonblocking(accepted: &UnixStream) -> io::Result<()> {
+    accepted.set_nonblocking(false)
+}
+
 fn proxy_one(
     mut downstream: UnixStream,
     upstream_path: &Path,
@@ -198,7 +202,8 @@ fn proxy_one(
     hold_reply: &AtomicBool,
     release_reply: &AtomicBool,
     received: &mpsc::Sender<Value>,
-) -> std::io::Result<()> {
+) -> io::Result<()> {
+    clear_inherited_nonblocking(&downstream)?;
     let mut request_reader = BufReader::new(downstream.try_clone()?);
     let request_bytes = read_transport_message(&mut request_reader)?;
     let request = serde_json::from_slice::<Value>(&request_bytes)
@@ -233,7 +238,7 @@ fn proxy_one(
     downstream.flush()
 }
 
-fn read_transport_message(reader: &mut impl BufRead) -> std::io::Result<Vec<u8>> {
+fn read_transport_message(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
     let mut message = Vec::new();
     loop {
         let mut frame = Vec::new();

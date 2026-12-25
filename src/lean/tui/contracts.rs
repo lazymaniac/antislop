@@ -297,7 +297,6 @@ pub struct NavigationState {
     pub target: WorkbenchTarget,
     pub focus: NavigationFocus,
     pub presentations: std::collections::HashMap<WorkbenchTarget, WorkbenchPresentation>,
-    /// Surface and focus the open composer returns to on Esc.
     pub composer_return: Option<(NavigationFocus, Focus)>,
     pub session_delivery: crate::lean::store::Delivery,
     pub compact_secondary: bool,

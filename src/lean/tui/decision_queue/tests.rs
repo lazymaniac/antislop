@@ -199,11 +199,13 @@ fn dock_rows(app: &mut App, terminal: &mut Terminal<TestBackend>, theme: &Theme)
         .take(usize::from(app.direction_area.height))
         .enumerate()
         .map(|(index, row)| {
-            // The frame's last row ends in the mode indicator, which is not
-            // part of the dock.
-            let last =
+            let holds_mode_indicator =
                 usize::from(app.direction_area.y) + index + 1 == usize::from(buffer.area.height);
-            let dock = if last { row.len() - 3 } else { row.len() };
+            let dock = if holds_mode_indicator {
+                row.len() - 3
+            } else {
+                row.len()
+            };
             row[..dock].iter().map(|cell| cell.symbol()).collect()
         })
         .collect()
@@ -1009,9 +1011,8 @@ fn compact_uncertain_completion_exposes_timeout_and_decode_diagnostics() {
                     current = next;
                 }
                 assert_eq!(read, expected, "{width}x{height} lost diagnostic text");
-                // At 12 columns the mode indicator leaves no room for a
-                // shortcut beside the seven-column grapheme.
-                if malformed && (13..=14).contains(&width) {
+                let fits_shortcut_beside_grapheme = (13..=14).contains(&width);
+                if malformed && fits_shortcut_beside_grapheme {
                     assert!(saw_conjunct_with_hint, "{width}x{height} lost the shortcut");
                 }
                 if malformed && (width, height) == (40, 8) {
@@ -3671,7 +3672,7 @@ fn degraded_enter_sends_text_and_empty_enter_answers_the_head() {
 
 /// Ctrl+Enter is the chat send while a decision waits, on either keyboard
 /// rule, at either chat focus. It never answers the head and never opens
-/// the rigor picker, which Ctrl+M still does.
+/// the rigor picker.
 #[test]
 fn ctrl_enter_sends_chat_while_a_decision_is_queued() {
     let head = QueueId::Approval("capture".into());

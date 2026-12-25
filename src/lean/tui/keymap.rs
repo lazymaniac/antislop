@@ -153,15 +153,3 @@ pub(super) fn key_of(command: Command) -> Option<String> {
         .find(|binding| binding.command == command)
         .map(|binding| name(binding.key))
 }
-
-pub(super) fn entry(command: Command, short: &str) -> (String, KeyCode, KeyModifiers) {
-    let key = GLOBAL
-        .iter()
-        .find(|binding| binding.command == command)
-        .map_or(' ', |binding| binding.key);
-    (
-        format!("{} {short}", name(key)),
-        KeyCode::Char(key),
-        KeyModifiers::NONE,
-    )
-}

@@ -193,7 +193,7 @@ mod tests {
             KeyModifiers::CONTROL,
         ));
         app.input = InputBuffer::with_text("Retained draft 👩‍💻é");
-        app.navigation.focus = crate::lean::tui::NavigationFocus::Composer;
+        app.navigation.focus = NavigationFocus::Composer;
         app.view.idle = false;
         app.view.activity = Some("Orchestrator is working".into());
         app.view.apply(
@@ -223,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn workbench_f5_targets_the_visible_agent_before_graph_and_audit() {
+    fn retry_key_targets_the_visible_agent_before_graph_and_audit() {
         for diff in [false, true] {
             for audit_retryable in [false, true] {
                 let mut app = App::test_app();
@@ -257,16 +257,16 @@ mod tests {
                     KeyCode::Char('u'),
                     event::KeyModifiers::NONE,
                 ));
-                let f5 = app.unblock.take();
+                let unblock = app.unblock.take();
                 let notice = app.notice.take();
                 if audit_retryable {
-                    assert!(f5.is_none(), "approved task has no recovery action");
+                    assert!(unblock.is_none(), "approved task has no recovery action");
                     assert_eq!(
                         notice.as_deref(),
                         Some("✗ no step is stopped; nothing to unblock")
                     );
                 } else {
-                    assert_eq!(f5.as_ref().unwrap().task, "t1");
+                    assert_eq!(unblock.as_ref().unwrap().task, "t1");
                 }
                 // Compare with the existing explicit Details action on the same target.
                 app.diff = None;
@@ -274,7 +274,7 @@ mod tests {
                     KeyCode::Char('u'),
                     event::KeyModifiers::NONE,
                 ));
-                assert_eq!(app.unblock, f5);
+                assert_eq!(app.unblock, unblock);
                 assert_eq!(app.notice, notice);
                 assert_eq!(app.input.text, "draft 👩‍💻 é");
             }
@@ -578,7 +578,7 @@ mod tests {
                         .all(|(_, code, _)| *code != KeyCode::Char('?'))
                 );
                 let send = app.direction_actions.unwrap().0;
-                app.show_help(crate::lean::tui::palette::Help::Chat);
+                app.show_help(Help::Chat);
                 assert!(app.help.is_some());
                 app.mouse(event::MouseEvent {
                     kind: event::MouseEventKind::Down(event::MouseButton::Left),

@@ -128,8 +128,11 @@ impl Poller {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lean::daemon::{SessionActionKind, SessionActionResult};
-    use serde_json::json;
+    use crate::lean::daemon::{SessionActionKind, SessionActionResult, socket};
+    use crate::lean::tui::{NavigationFocus, Screen, decision_queue::PromptFocus, update_channel};
+    use serde_json::{json, to_writer};
+    use std::os::unix::net::UnixListener;
+    use std::thread;
 
     #[test]
     fn replay_waits_for_unseen_completion_before_allowing_a_retry() {
@@ -152,7 +155,7 @@ mod tests {
             app.apply_update(replay.event_update(reply, cursor));
         };
         let confirm = |app: &mut App| {
-            app.prompt_focus = crate::lean::tui::decision_queue::PromptFocus::Focused;
+            app.prompt_focus = PromptFocus::Focused;
             for code in [event::KeyCode::Char('2'), event::KeyCode::Enter] {
                 assert!(app.key(event::KeyEvent::new(code, event::KeyModifiers::NONE)));
             }
@@ -189,7 +192,7 @@ mod tests {
             &mut old_cursor,
         );
         assert!(initial.stop.load(Ordering::SeqCst));
-        let (sender, receiver) = crate::lean::tui::update_channel(2);
+        let (sender, receiver) = update_channel(2);
         let initial = Poller {
             updates: sender,
             ..initial
@@ -323,20 +326,17 @@ mod tests {
     fn an_empty_session_delivers_its_initial_load() {
         use std::io::{BufRead, BufReader, Write};
         let state = tempfile::tempdir().unwrap();
-        let listener =
-            std::os::unix::net::UnixListener::bind(crate::lean::daemon::socket(state.path()))
-                .unwrap();
-        let server = std::thread::spawn(move || {
+        let listener = UnixListener::bind(socket(state.path())).unwrap();
+        let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = String::new();
             BufReader::new(stream.try_clone().unwrap())
                 .read_line(&mut request)
                 .unwrap();
-            serde_json::to_writer(&mut stream, &json!({"data":{"events":[]},"error":null}))
-                .unwrap();
+            to_writer(&mut stream, &json!({"data":{"events":[]},"error":null})).unwrap();
             stream.write_all(b"\n").unwrap();
         });
-        let (sender, receiver) = crate::lean::tui::update_channel(4);
+        let (sender, receiver) = update_channel(4);
         let poller = Poller {
             client: Client::at(state.path()),
             updates: sender,
@@ -355,7 +355,6 @@ mod tests {
 
     #[test]
     fn only_an_untouched_empty_session_opens_in_the_composer() {
-        use crate::lean::tui::NavigationFocus;
         use crossterm::event::{KeyCode, KeyEvent};
         let mut app = App::test_app();
         app.open("empty".into());
@@ -369,9 +368,12 @@ mod tests {
             json!([{"seq":1,"kind":"message","payload":{"author":"user","text":"Earlier"}}]),
         );
         assert_eq!(app.navigation.focus, NavigationFocus::Graph);
-        // Decided once: a later empty batch changes nothing.
         replay(&mut app, json!([]));
-        assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+        assert_eq!(
+            app.navigation.focus,
+            NavigationFocus::Graph,
+            "a later empty batch moved the focus decided by the first one"
+        );
 
         app.open("navigated".into());
         app.key(KeyEvent::from(KeyCode::Char(':')));
@@ -388,10 +390,13 @@ mod tests {
         );
         assert_ne!(app.navigation.focus, NavigationFocus::Composer);
 
-        // Coming back to a seen conversation restores it as it was left.
         app.open("history".into());
         replay(&mut app, json!([]));
-        assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+        assert_eq!(
+            app.navigation.focus,
+            NavigationFocus::Graph,
+            "a revisited conversation must be restored as it was left"
+        );
 
         app.apply_update(Update::ConversationCreated {
             project: Default::default(),
@@ -404,6 +409,6 @@ mod tests {
         replay(&mut app, json!([]));
         app.key(KeyEvent::from(KeyCode::Esc));
         assert_eq!(app.navigation.focus, NavigationFocus::Graph);
-        assert_eq!(app.navigation.screen, crate::lean::tui::Screen::Graph);
+        assert_eq!(app.navigation.screen, Screen::Graph);
     }
 }

@@ -166,8 +166,8 @@ fn branch_and_clock() {
     }
     fixture.restart_daemon();
     clear_stopped_sentinel(&fixture);
-    // Wide enough for the full session branch beside the session title.
-    let mut tui = fixture.foreground(220, 26, Keyboard::Enhanced);
+    let columns_fitting_full_branch = 220;
+    let mut tui = fixture.foreground(columns_fitting_full_branch, 26, Keyboard::Enhanced);
     tui.wait_for("project branch and unioned 00:10 clock in header", |d| {
         let text = d.text();
         let first_line = text.lines().next().unwrap_or("");
@@ -368,9 +368,8 @@ fn min_viewport_guard() {
     tui.key(b"w");
     tui.wait_text("Summary");
     tui.key(b"3");
-    // The header repeats the first message as the title, so anchor on the
-    // transcript row.
-    let (ox, oy) = tui.wait_text("▌ guard-select-witness");
+    let transcript_row_not_title = "▌ guard-select-witness";
+    let (ox, oy) = tui.wait_text(transcript_row_not_title);
     let ox = ox + 2;
     // SGR tracking reports movement under a held button as a fresh press.
     tui.mouse(0, ox, oy, true);
@@ -851,6 +850,8 @@ fn keybar_chords_and_click() {
     // t enters native terminal input inside the Pty tab: the CLI itself
     // receives the pasted word and echoes it back as PASTE:ping, which only
     // the native PTY path can produce.
+    let events = pty_root.path().join("pty-events.log");
+    helpers::wait_for_prompt_read(&mut pty_tui, &events, "hello pty");
     pty_tui.key(b"t");
     pty_tui.paste("ping");
     pty_tui.wait_text("PASTE:ping");

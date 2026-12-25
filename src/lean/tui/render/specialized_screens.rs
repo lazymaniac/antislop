@@ -1,6 +1,5 @@
 use super::super::decision_queue::HeadKeys;
 use super::super::input_owner::Mode;
-use super::super::keymap;
 use super::super::*;
 use ratatui::layout::Alignment;
 
@@ -252,16 +251,13 @@ fn draw_workbench_dock(
         );
         return;
     }
-    let actions = keymap::entry(Command::Palette, "actions");
-    let typing = keymap::entry(Command::Compose, "type");
-    let help = keymap::entry(Command::Help, "help");
     super::chrome::keybar(
         app,
         frame,
         keys,
         &[
-            (actions.0.as_str(), actions.1, actions.2),
-            (typing.0.as_str(), typing.1, typing.2),
+            (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
+            ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
             ("b tasks", KeyCode::Char('b'), KeyModifiers::NONE),
             ("shift ← tabs", KeyCode::Left, KeyModifiers::SHIFT),
             ("shift →", KeyCode::Right, KeyModifiers::SHIFT),
@@ -270,7 +266,7 @@ fn draw_workbench_dock(
             ("P pin", KeyCode::Char('P'), KeyModifiers::NONE),
             ("z expand", KeyCode::Char('z'), KeyModifiers::NONE),
             ("esc back", KeyCode::Esc, KeyModifiers::NONE),
-            (help.0.as_str(), help.1, help.2),
+            ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
         ],
         theme,
     );
@@ -446,20 +442,16 @@ impl App {
         } else {
             ("enter inspect", KeyCode::Enter, KeyModifiers::NONE)
         };
-        let actions = keymap::entry(Command::Palette, "actions");
-        let typing = keymap::entry(Command::Compose, "type");
-        let history = keymap::entry(Command::Plans, "history");
-        let help = keymap::entry(Command::Help, "help");
         let inspector = if self.navigation.compact_secondary {
             "b canvas"
         } else {
             "b inspector"
         };
         let mut hints = vec![
-            (actions.0.as_str(), actions.1, actions.2),
-            (typing.0.as_str(), typing.1, typing.2),
-            (history.0.as_str(), history.1, history.2),
-            (help.0.as_str(), help.1, help.2),
+            (": actions", KeyCode::Char(':'), KeyModifiers::NONE),
+            ("i type", KeyCode::Char('i'), KeyModifiers::NONE),
+            ("h history", KeyCode::Char('h'), KeyModifiers::NONE),
+            ("? help", KeyCode::Char('?'), KeyModifiers::NONE),
             (
                 if claimed.selection {
                     "↑ ↓ choice"

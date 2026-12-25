@@ -703,8 +703,8 @@ fn help_key_follows_the_active_view_and_preserves_navigation() {
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let details_scroll = app.details.as_ref().map(|details| details.scroll);
         let diff_target = app.diff.as_ref().and_then(DiffView::target);
-        if help == Help::Comment {
-            // Text owners type `?`; their help is opened directly.
+        let owner_types_question_mark = help == Help::Comment;
+        if owner_types_question_mark {
             app.help = Some(help);
         } else {
             assert!(app.key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE)));
@@ -820,9 +820,12 @@ fn help_hides_the_picker_cursor_until_dismissed() {
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(terminal.backend().cursor_visible());
 
-    // The picker types `?`, so help is opened over it directly.
     app.help = Some(Help::Chat);
-    assert_eq!(app.help, Some(Help::Chat));
+    assert_eq!(
+        app.help,
+        Some(Help::Chat),
+        "the picker types `?`, so help is opened over it directly"
+    );
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert!(!terminal.backend().cursor_visible());
     assert!(app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
@@ -2622,14 +2625,16 @@ fn tui_conversation_switching_preserves_isolated_drafts() {
         "Draft in conv-2 was restored!"
     );
 
-    // Esc leaves the composer for where it was opened and keeps draft and
-    // cursor, also across a switch.
     app.input.cursor = 5;
     app.key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     app.open("conv-1".into());
     app.open("conv-2".into());
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    assert_eq!(app.navigation.focus, NavigationFocus::Graph);
+    assert_eq!(
+        app.navigation.focus,
+        NavigationFocus::Graph,
+        "Esc must leave the composer for where it was opened, also across a switch"
+    );
     assert_eq!(app.input.text, "draft in conversation 2");
     assert_eq!(app.input.cursor, 5);
 }
@@ -2647,13 +2652,14 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
     app.input.insert_str("line3");
     assert_eq!(app.input.text, "line1\nline2\nline3");
 
-    // The composer's replaced command chords leave the draft and every overlay
-    // alone.
     for ch in ['m', 'x', 'p', 'o', 'f', 'n'] {
         app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
     }
     assert_eq!(app.input.text, "line1\nline2\nline3");
-    assert!(app.picker.is_none() && app.help.is_none() && app.notice.is_none());
+    assert!(
+        app.picker.is_none() && app.help.is_none() && app.notice.is_none(),
+        "a replaced command chord reached an overlay from the composer"
+    );
     assert_eq!(app.navigation.focus, NavigationFocus::Composer);
 
     // 2. Chat: Ctrl+S triggers submit
@@ -2715,7 +2721,6 @@ fn tui_established_keymap_ctrl_s_and_newlines() {
         }
     }));
     queued.set_focus(Focus::Chat);
-    queued.navigation.focus = NavigationFocus::Composer;
     queued.navigation.focus = NavigationFocus::Composer;
     queued.input = InputBuffer::with_text("ctrl enter sends");
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
@@ -4058,7 +4063,7 @@ fn test_searchable_conversation_switcher_with_project_filtering_and_draft_retent
     app.input.insert_str("Draft in c-initial");
     app.input.cursor = 5;
 
-    // 2. Open switcher via Ctrl+O
+    // 2. Open switcher via `o`
     app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
     let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(req["op"], "conversations");
@@ -6146,7 +6151,7 @@ fn configuration_shortcut_is_removed_from_palette_and_profile_actions_work() {
         picker
             .items(&Default::default())
             .iter()
-            .all(|(label, _)| !label.contains("configuration live · F8"))
+            .all(|(label, _)| !label.contains("configuration live"))
     );
     let mut editor = ConfigEditor::new(
         include_str!("../examples/antislop.toml"),

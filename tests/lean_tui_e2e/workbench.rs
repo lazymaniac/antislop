@@ -6,7 +6,7 @@ use crate::support::{
     Fixture, FixtureOptions, Foreground, Keyboard, cases,
     helpers::{
         ALT_ENTER, BACKSPACE, CTRL_C, ENTER, ESC, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone,
-        open_writable, quit, settle,
+        open_writable, quit, settle, wait_for_prompt_read,
     },
     providers::install_interactive_pty_provider,
 };
@@ -724,18 +724,6 @@ fn summary_worker_reviewer_and_dashboard_folding() {
     );
 }
 
-/// Wait until the interactive provider has read the turn prompt naming
-/// `request`. Its log is durable, and input typed before this point can reach
-/// the PTY ahead of raw mode and be echoed instead of recorded.
-fn wait_for_prompt_read(tui: &mut Foreground, log: &std::path::Path, request: &str) {
-    tui.wait_for(&format!("provider read {request:?}"), |_| {
-        std::fs::read_to_string(log).is_ok_and(|log| {
-            log.lines()
-                .any(|line| line.starts_with("PASTE:") && line.contains(request))
-        })
-    });
-}
-
 fn live_pty_key_isolation_pin_and_zoom() {
     let root_dir = std::cell::RefCell::new(std::path::PathBuf::new());
     let mut fixture = Fixture::with_options(
@@ -830,9 +818,8 @@ fn live_pty_key_isolation_pin_and_zoom() {
     tui.key(b" ");
     tui.key(b":");
     tui.key(b"X");
-    // The retired chords still belong to the CLI: F5, F6, Ctrl+P, Ctrl+X.
-    for chord in [b"\x1b[15~".as_slice(), b"\x1b[17~", b"\x10", b"\x18"] {
-        tui.key(chord);
+    for retired_chord in [b"\x1b[15~".as_slice(), b"\x1b[17~", b"\x10", b"\x18"] {
+        tui.key(retired_chord);
     }
     tui.paste("pasted-pty-marker");
     tui.wait_text("PASTE:pasted-pty-marker");
@@ -1201,7 +1188,6 @@ fn conversation_feed_search_comments_and_documents() {
     tui.wait_for("comment resolved in DB", |_| {
         db_status(&fixture) == "resolved"
     });
-    // `r` toggles by the status on screen, so wait for it to catch up.
     tui.wait_text("t1 worker · resolved");
     tui.key(b"r");
     tui.wait_for("comment reopened in DB", |_| db_status(&fixture) == "open");

@@ -153,9 +153,13 @@ impl Foreground {
     }
 
     pub fn assert_active(&mut self) {
-        self.wait_for("first frame finishes with the cursor hidden", |display| {
-            contains_bytes(&display.raw, b"\x1b[?25l")
-        });
+        self.wait_for(
+            "first frame ends by hiding the cursor, or showing it in a text field",
+            |display| {
+                contains_bytes(&display.raw, b"\x1b[?25l")
+                    || contains_bytes(&display.raw, b"\x1b[?25h")
+            },
+        );
         assert!(
             self.response_sent,
             "frontend did not request keyboard negotiation"
@@ -178,7 +182,6 @@ impl Foreground {
             self.assert_output(format!("\x1b[?{mode}h").as_bytes());
         }
         self.assert_output(b"\x1b[>1u");
-        self.assert_output(b"\x1b[?25l");
     }
 
     pub fn assert_restored(&mut self) {

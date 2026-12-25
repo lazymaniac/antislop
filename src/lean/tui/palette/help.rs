@@ -1,5 +1,6 @@
 use super::super::keymap::{self, Keys};
 use super::*;
+use std::iter;
 /// Where the help was opened, for the keys it lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Help {
@@ -31,7 +32,7 @@ impl Help {
             Help::Diff => &['/', 'y'],
             Help::Comment | Help::Plan | Help::History => return Vec::new(),
         };
-        std::iter::once("Global keys (while not writing)".to_owned())
+        iter::once("Global keys (while not writing)".to_owned())
             .chain(
                 keymap::GLOBAL
                     .iter()

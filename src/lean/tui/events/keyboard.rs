@@ -33,10 +33,17 @@ impl App {
             InputOwner::Picker => return self.picker_key(key),
             InputOwner::Config => return self.route_config(key),
             InputOwner::History => return self.route_history(key),
-            InputOwner::Flow => return self.route_flow_editor(key).unwrap_or(true),
-            InputOwner::Filters => return self.route_graph_filters(key).unwrap_or(true),
+            InputOwner::Flow => {
+                self.route_flow_editor(key);
+                return true;
+            }
+            InputOwner::Filters => {
+                self.route_graph_filters(key);
+                return true;
+            }
             InputOwner::Consent | InputOwner::Recovery => {
-                return self.route_unblock(key).unwrap_or(true);
+                self.route_unblock(key);
+                return true;
             }
             _ => {}
         }
@@ -95,7 +102,7 @@ impl App {
         }
         match owner {
             InputOwner::Editor => self.editor_key(key),
-            InputOwner::Interview => return self.route_interview(key).unwrap_or(true),
+            InputOwner::Interview => self.route_interview(key),
             InputOwner::DetailsInput => {
                 self.details_key(key);
             }
@@ -135,7 +142,8 @@ impl App {
         if keymap::plain_char(key).is_some_and(|ch| !ch.is_ascii_digit()) {
             return true;
         }
-        self.route_interview(key).unwrap_or(true)
+        self.route_interview(key);
+        true
     }
 
     fn route_plan_surface(&mut self, key: KeyEvent) -> bool {
@@ -143,7 +151,10 @@ impl App {
             Some(':') => self.run_global(Command::Palette),
             Some('?') => self.run_global(Command::Help),
             Some('y') => self.run_global(Command::Copy),
-            _ => self.route_plan_view(key).unwrap_or(true),
+            _ => {
+                self.route_plan_view(key);
+                true
+            }
         }
     }
 
@@ -636,8 +647,10 @@ impl App {
         }
     }
 
-    fn route_flow_editor(&mut self, key: KeyEvent) -> Option<bool> {
-        let editor = self.flow_editor.as_mut()?;
+    fn route_flow_editor(&mut self, key: KeyEvent) {
+        let Some(editor) = self.flow_editor.as_mut() else {
+            return;
+        };
         let task_id = editor.id_input.text.clone();
         let task_title = editor.title_input.text.clone();
         match editor.key(key, &self.view) {
@@ -650,11 +663,12 @@ impl App {
                 self.send_flow_revision(*revision, request_ai_review, task_id, task_title);
             }
         }
-        Some(true)
     }
 
-    fn route_graph_filters(&mut self, key: KeyEvent) -> Option<bool> {
-        let menu = self.graph_filters.as_mut()?;
+    fn route_graph_filters(&mut self, key: KeyEvent) {
+        let Some(menu) = self.graph_filters.as_mut() else {
+            return;
+        };
         let providers = graph::providers(&self.view);
         let previous_scope = self.graph_scope.clone();
         let outcome = menu.key(key, &providers, &mut self.relations, &mut self.graph_scope);
@@ -664,10 +678,9 @@ impl App {
         if outcome == graph_filters::Outcome::Close {
             self.graph_filters = None;
         }
-        Some(true)
     }
 
-    fn route_unblock(&mut self, key: KeyEvent) -> Option<bool> {
+    fn route_unblock(&mut self, key: KeyEvent) {
         if let Some(modal) = self.recovery_consent.as_mut() {
             match modal.key(key) {
                 consent::Outcome::None => {}
@@ -677,9 +690,11 @@ impl App {
                     self.submit_recovery_consent(consent);
                 }
             }
-            return Some(true);
+            return;
         }
-        let modal = self.unblock.as_mut()?;
+        let Some(modal) = self.unblock.as_mut() else {
+            return;
+        };
         match modal.key(key) {
             unblock::Outcome::None => {}
             unblock::Outcome::Close => self.unblock = None,
@@ -689,7 +704,6 @@ impl App {
                 }
             }
         }
-        Some(true)
     }
 
     fn submit_recovery_consent(&self, consent: consent::RecoveryConsent) {
@@ -739,14 +753,14 @@ impl App {
         true
     }
 
-    fn route_interview(&mut self, key: KeyEvent) -> Option<bool> {
+    fn route_interview(&mut self, key: KeyEvent) {
         if !self.interview_visible() {
-            return None;
+            return;
         }
         if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
             let event = form.event;
             if key.code == KeyCode::Enter && key.kind != event::KeyEventKind::Press {
-                return Some(true);
+                return;
             }
             let answer = form.key(key);
             if key.code == KeyCode::Esc && self.prompt_focus == decision_queue::PromptFocus::Focused
@@ -765,14 +779,14 @@ impl App {
                 self.send_interview_answer(answer);
             }
         }
-        Some(true)
     }
 
-    fn route_plan_view(&mut self, key: KeyEvent) -> Option<bool> {
-        let plan = self.plan_view.as_mut()?;
+    fn route_plan_view(&mut self, key: KeyEvent) {
+        let Some(plan) = self.plan_view.as_mut() else {
+            return;
+        };
         let action = plan.key(key, &self.view);
         self.handle_plan_action(action);
-        Some(true)
     }
 
     fn route_base_movement(&mut self, key: KeyEvent) -> bool {

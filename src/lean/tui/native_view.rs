@@ -184,14 +184,10 @@ mod tests {
             // encode Ctrl+5 identically to Ctrl+], which is not solvable here.
             KeyEvent::new(KeyCode::Char('5'), KeyModifiers::CONTROL),
         ];
-        let letters = crate::lean::tui::keymap::GLOBAL
+        let letters = keymap::GLOBAL
             .iter()
             .map(|binding| binding.key)
-            .chain(
-                crate::lean::tui::keymap::WORKBENCH
-                    .iter()
-                    .map(|(key, _)| *key),
-            )
+            .chain(keymap::WORKBENCH.iter().map(|(key, _)| *key))
             .map(|key| KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
         for key in forwarded.into_iter().chain(letters) {
             app.key(key);

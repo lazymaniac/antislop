@@ -8,7 +8,7 @@ use antislop::{
         daemon::{Client, ControlRequest, HistoryRequest, Request},
         tui::{
             App, Focus, NavigationFocus, PlanAction, Screen, Update, UpdateReceiver, WorkbenchTab,
-            planview::BottomButton,
+            palette::Command, planview::BottomButton,
         },
     },
 };
@@ -213,7 +213,6 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.details = None;
     app.navigation.screen = Screen::Graph;
     app.set_focus(Focus::Chat);
-    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.focus = NavigationFocus::Composer;
     app.key(key(KeyCode::Enter));
     let painted = refusal.split(' ').take(2).collect::<Vec<_>>().join(" ");
@@ -728,7 +727,6 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         Focus::Chat,
         "leaving the composer for the pane moved the background surface off chat"
     );
-    // Writing gave the decision its rows back, so set it aside again.
     app.key(key(KeyCode::Esc));
     let tab = app.navigation.presentation().tab;
     app.key(key(KeyCode::Char('2')));
@@ -837,14 +835,10 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         "the send chord did not put its draft on the wire"
     );
 
-    // Ctrl+M is the only route to the rigor picker, and it stays that way with
-    // a decision waiting.
+    // `M` opens the rigor picker even with a decision waiting.
     app.key(key(KeyCode::Esc));
     app.key(KeyEvent::new(KeyCode::Char('M'), KeyModifiers::NONE));
-    assert!(
-        app.picker.is_some(),
-        "Ctrl+M stopped reaching the rigor picker"
-    );
+    assert!(app.picker.is_some(), "M stopped reaching the rigor picker");
     assert_no_answer_for(&mut app, &updates, &request, "the picker key");
     app.picker = None;
 
@@ -917,11 +911,10 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
     // decision queued behind it is untouched.
     on_chat_surface(&mut app);
     app.input.clear();
-    // A waiting decision's rows keep `p`, so the plan is opened by command.
-    app.run_workflow(antislop::lean::tui::palette::Command::Plan);
+    app.run_workflow(Command::Plan);
     assert!(
         app.plan_view.is_some(),
-        "the plan review did not open with a decision queued"
+        "the plan review did not open by command while a waiting decision keeps `p`"
     );
     for _ in 0..4 {
         if app.plan_view.as_ref().unwrap().button == BottomButton::CommentWholePlan {
@@ -962,8 +955,6 @@ fn a_queued_decision_takes_the_chat_keys_and_no_other_surface() {
         "the comment editor's Enter did not put its comment on the wire"
     );
     assert_no_answer_for(&mut app, &updates, &second, "the comment editor's Enter");
-    // Close the review, leave the composer, then set the waiting decision aside
-    // so the canvas has its Enter.
     for _ in 0..3 {
         app.key(key(KeyCode::Esc));
     }

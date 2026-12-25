@@ -1,6 +1,6 @@
 use super::super::{App, Focus};
 use super::{Action, Command, Help, Kind, Picker};
-use crate::lean::tui::{InputBuffer, NavigationFocus};
+use crate::lean::tui::{InputBuffer, NavigationFocus, Screen, WorkbenchTab};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -300,11 +300,10 @@ impl App {
     fn show_picker_entry(&mut self, entry: usize) {
         self.close_picker_views();
         self.open_details("conversation".into());
-        self.navigation.update_presentation(|presentation| {
-            presentation.tab = crate::lean::tui::WorkbenchTab::Conversation
-        });
+        self.navigation
+            .update_presentation(|presentation| presentation.tab = WorkbenchTab::Conversation);
         if let Some(details) = &mut self.details {
-            details.prepare_workbench_details(None, crate::lean::tui::WorkbenchTab::Conversation);
+            details.prepare_workbench_details(None, WorkbenchTab::Conversation);
         }
         self.set_focus(Focus::Chat);
         self.found = Some(entry);
@@ -313,7 +312,7 @@ impl App {
 
     fn close_picker_views(&mut self) {
         self.remember_workbench();
-        self.navigation.screen = crate::lean::tui::Screen::Graph;
+        self.navigation.screen = Screen::Graph;
         self.details = None;
         self.diff = None;
         self.plan_view = None;
@@ -378,9 +377,8 @@ impl App {
             });
             return;
         }
-        let origin = (self.navigation.screen == crate::lean::tui::Screen::Workbench
-            && self.details.is_some())
-        .then_some((self.navigation.focus, self.navigation.background_focus));
+        let origin = (self.navigation.screen == Screen::Workbench && self.details.is_some())
+            .then_some((self.navigation.focus, self.navigation.background_focus));
         self.close_picker_views();
         self.set_focus(Focus::Graph);
         self.enter_composer();

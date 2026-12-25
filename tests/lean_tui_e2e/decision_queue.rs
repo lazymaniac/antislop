@@ -102,13 +102,11 @@ fn messages_containing(fixture: &Fixture, needle: &str) -> usize {
 // guard, and failed submit retaining queue head + draft.
 
 fn supervised_approval_queue() {
-    // The approval dialog is Codex's, so the profile must run Codex.
+    let codex_dialog_config = include_str!("../../examples/antislop.toml")
+        .replace("provider = \"agy\"", "provider = \"codex\"");
     let mut fixture = Fixture::with_options(
         FixtureOptions {
-            custom_config_toml: Some(
-                include_str!("../../examples/antislop.toml")
-                    .replace("provider = \"agy\"", "provider = \"codex\""),
-            ),
+            custom_config_toml: Some(codex_dialog_config),
             ..FixtureOptions::default()
         },
         |root, _| {

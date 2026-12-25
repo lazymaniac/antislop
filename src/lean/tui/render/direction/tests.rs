@@ -300,7 +300,6 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
         app.enhanced_keyboard = enhanced;
         app.set_focus(Focus::Chat);
         app.navigation.focus = NavigationFocus::Composer;
-        app.navigation.focus = NavigationFocus::Composer;
         if !draft.is_empty() {
             app.input = InputBuffer::with_text(draft);
         }
@@ -370,7 +369,6 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
     let mut idle = App::test_app();
     idle.set_focus(Focus::Chat);
     idle.navigation.focus = NavigationFocus::Composer;
-    idle.navigation.focus = NavigationFocus::Composer;
     let screen = painted(&draw(&mut idle, 100, 30, &theme));
     assert!(
         screen.contains(&theme.chrome("enter send")),
@@ -394,7 +392,6 @@ fn the_key_hint_names_the_rule_the_gate_applies() {
 fn a_failed_answer_reaches_the_status_line_as_the_daemon_wrote_it() {
     let mut app = app_with(&[approval(3, "run", "Run the capture check")]);
     app.set_focus(Focus::Chat);
-    app.navigation.focus = NavigationFocus::Composer;
     app.navigation.focus = NavigationFocus::Composer;
     let dialog = QueueId::Approval("run".into());
     assert_eq!(app.decision_queue()[0].id, dialog);
@@ -713,12 +710,11 @@ fn the_queue_is_still_indicated_while_the_flow_editor_owns_the_frame() {
         // The head line is painted on the frame's last row, which is the
         // one the keybar owns and the editor has to leave free.
         let last = row(&terminal, 4, 12);
-        // The row stops at the mode indicator, so the head takes its short form.
         let head = theme.chrome("? 1/1");
         assert!(
             last.contains(&head),
-            "the queued head is on the last row at 12x5, not covered by the \
-             editor: {last:?} in {screen:?}"
+            "the queued head is on the last row at 12x5 in its short form, stopping at the \
+             mode indicator and not covered by the editor: {last:?} in {screen:?}"
         );
     }
 }

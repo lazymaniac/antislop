@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use super::{Fixture, Foreground};
+use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -54,8 +55,6 @@ pub fn escape(tui: &mut Foreground) {
     settle(tui);
 }
 
-/// A conversation without history focuses the composer by itself; hand the
-/// keys back to navigation before pressing a command key.
 pub fn leave_autofocused_composer(tui: &mut Foreground) {
     tui.wait_text("TXT");
     escape(tui);
@@ -83,4 +82,13 @@ pub fn open_writable(db: &Path) -> rusqlite::Connection {
     let connection = rusqlite::Connection::open(db).unwrap();
     connection.busy_timeout(Duration::from_secs(5)).unwrap();
     connection
+}
+
+pub fn wait_for_prompt_read(tui: &mut Foreground, log: &Path, request: &str) {
+    tui.wait_for(&format!("provider read {request:?}"), |_| {
+        fs::read_to_string(log).is_ok_and(|log| {
+            log.lines()
+                .any(|line| line.starts_with("PASTE:") && line.contains(request))
+        })
+    });
 }

@@ -6,10 +6,11 @@ use crate::lean::tui::view::Comment;
 use crate::lean::tui::{Kind, WorkbenchTab};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
-use serde_json::{Value, json};
+use serde_json::{Value, from_str, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::sync::mpsc::{Receiver, channel};
+use std::thread;
 use std::time::Duration;
 
 fn press(app: &mut App, code: KeyCode) -> bool {
@@ -24,14 +25,14 @@ fn daemon_app() -> (App, Receiver<Value>, tempfile::TempDir) {
     let directory = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(socket(directory.path())).unwrap();
     let (sent, requests) = channel();
-    std::thread::spawn(move || {
+    thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let mut line = String::new();
             BufReader::new(stream.try_clone().unwrap())
                 .read_line(&mut line)
                 .unwrap();
-            let request: Value = serde_json::from_str(&line).unwrap();
+            let request: Value = from_str(&line).unwrap();
             let _ = sent.send(request["request"].clone());
             let _ = stream.write_all(b"{\"data\":null,\"error\":null}\n");
         }

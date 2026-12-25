@@ -1,4 +1,4 @@
-//! Direction dock, composer editing, slash commands, rigor selection,
+//! Direction dock, composer editing, literal slash text, rigor selection,
 //! paste, history recall and clipboard scenarios (UI-ED-001, 002, 003, 004,
 //! 005, 007).
 
@@ -215,11 +215,10 @@ fn row_text(display: &Display, row: usize) -> String {
 
 fn reversed_cells(display: &Display) -> Vec<(usize, usize, String)> {
     let cells = display.cells();
-    // The bottom row holds the reversed mode badge, which is not a selection.
-    let badge_row = cells.iter().map(|cell| cell.y).max().unwrap_or(0);
+    let mode_badge_row = cells.iter().map(|cell| cell.y).max().unwrap_or(0);
     cells
         .into_iter()
-        .filter(|cell| cell.y != badge_row)
+        .filter(|cell| cell.y != mode_badge_row)
         .filter(|cell| cell.continuation_of.is_none() && cell.style.reverse())
         .map(|cell| (cell.x, cell.y, cell.text.clone()))
         .collect()
@@ -593,7 +592,7 @@ fn steered_mail_count(fixture: &Fixture, text: &str) -> usize {
 }
 
 // ---------------------------------------------------------------------------
-// UI-ED-003: Slash Commands & Rigor / Direct Execution Selection
+// UI-ED-003: Rigor / Direct Execution Selection
 
 fn latest_team_selected(fixture: &Fixture) -> Option<String> {
     let db = fixture.db();
@@ -975,9 +974,7 @@ fn open_conversation_workbench(tui: &mut Foreground) {
     tui.wait_text("1 Summary");
 }
 
-/// The position of a message body in the transcript. The header repeats a
-/// conversation's first message as its title, which is not selectable.
-fn wait_transcript_text(tui: &mut Foreground, text: &str) -> (u16, u16) {
+fn wait_body_below_header_title(tui: &mut Foreground, text: &str) -> (u16, u16) {
     let (x, y) = wait_stable_text(tui, &format!("▌ {text}"));
     (x + 2, y)
 }
@@ -1084,7 +1081,7 @@ fn copy_isolation() {
     let mut tui = fixture.foreground(120, 30, Keyboard::Enhanced);
     tui.wait_text("i type");
     open_conversation_workbench(&mut tui);
-    let (x, y) = wait_transcript_text(&mut tui, "isolated selection witness");
+    let (x, y) = wait_body_below_header_title(&mut tui, "isolated selection witness");
 
     // Shrink or switch context invalidates the selection: a smaller viewport
     // must clear the highlight and stop y from copying.
@@ -1102,7 +1099,7 @@ fn copy_isolation() {
 
     // Re-select, then open the Help modal: y is blocked while the modal
     // isolates input, and the blocked copy never reaches the wire.
-    let (_, y) = wait_transcript_text(&mut tui, "isolated selection witness");
+    let (_, y) = wait_body_below_header_title(&mut tui, "isolated selection witness");
     drag_select(&mut tui, (x, y), (x + 12, y));
     tui.wait_for("re-selected witness highlighted", |display| {
         !reversed_cells(display).is_empty()
@@ -1144,7 +1141,7 @@ fn fallback_diagnostic() {
     });
     tui.wait_text("i type");
     open_conversation_workbench(&mut tui);
-    let (x, y) = wait_transcript_text(&mut tui, "fallback clipboard witness");
+    let (x, y) = wait_body_below_header_title(&mut tui, "fallback clipboard witness");
     drag_select(&mut tui, (x, y), (x + 40, y));
     tui.wait_for("drag highlighted the fallback witness", |display| {
         !reversed_cells(display).is_empty()
@@ -1211,7 +1208,7 @@ fn osc52_size_guard() {
     let mut tui = fixture.foreground(120, 30, Keyboard::Enhanced);
     tui.wait_text("i type");
     open_conversation_workbench(&mut tui);
-    let (x, y) = wait_transcript_text(&mut tui, "bounded copy witness");
+    let (x, y) = wait_body_below_header_title(&mut tui, "bounded copy witness");
     drag_select(&mut tui, (x, y), (x + 20, y));
     tui.wait_for("drag highlighted the bounded witness", |display| {
         !reversed_cells(display).is_empty()

@@ -103,6 +103,10 @@ fn escape(tui: &mut Foreground) {
     settle(tui);
 }
 
+fn settle_config_reload(tui: &mut Foreground) {
+    settle(tui);
+}
+
 fn gone(tui: &mut Foreground, needle: &str) {
     tui.wait_for(&format!("{needle} gone"), |display| {
         display.find(needle).is_none()
@@ -374,8 +378,8 @@ fn help_ownership() {
     tui.key(b"i");
     tui.paste(DRAFT);
     tui.wait_text(DRAFT);
-    // `?` is text in the composer; leave it to open Help.
     escape(&mut tui);
+    tui.wait_text("NAV");
     let anchor = background_anchor(&tui);
 
     tui.key(b"?");
@@ -487,8 +491,7 @@ fn stacked_unwind() {
     tui.key(b"C");
     tui.wait_text(CONFIG_MARKER);
     tui.wait_text("agentX:?");
-    // The editor drops keys while it reloads; let the reply land first.
-    settle(&mut tui);
+    settle_config_reload(&mut tui);
     escape(&mut tui);
     gone(&mut tui, CONFIG_MARKER);
     quit(tui, &mut fixture);

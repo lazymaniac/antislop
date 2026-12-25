@@ -72,7 +72,7 @@ impl App {
         self.view = View::default();
         self.prompt_focus = decision_queue::PromptFocus::Idle;
         self.plan_history = None;
-        self.composer_autofocus = None;
+        self.composer_autofocus_opened_at = None;
     }
 
     fn restore_conversation(&mut self, conversation: &str) {
@@ -101,7 +101,7 @@ impl App {
         self.reset_conversation_navigation();
         self.reset_conversation_requests();
         self.reset_conversation_delivery();
-        self.composer_autofocus = Some((self.generation, self.navigation_revision));
+        self.composer_autofocus_opened_at = Some((self.generation, self.navigation_revision));
     }
 
     fn clear_conversation_overlays(&mut self) {

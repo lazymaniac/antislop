@@ -61,9 +61,7 @@ pub struct App {
     /// Frontend screen, workbench target, focus and per-target presentation.
     pub navigation: NavigationState,
     pub navigation_revision: u64,
-    /// Generation and navigation revision at which a conversation was first
-    /// opened; an empty one takes the composer while both still hold.
-    pub(super) composer_autofocus: Option<(u64, u64)>,
+    pub(super) composer_autofocus_opened_at: Option<(u64, u64)>,
     pub(super) composer_opener: Option<Rect>,
     pub send_navigation: std::collections::HashMap<(String, u64), (u64, u64)>,
     /// The selected graph node, by key, so it survives new events.
@@ -254,7 +252,7 @@ macro_rules! initial_app {
                 ..Default::default()
             },
             navigation_revision: 0,
-            composer_autofocus: None,
+            composer_autofocus_opened_at: None,
             composer_opener: None,
             send_navigation: Default::default(),
             selected: ORCHESTRATOR.into(),
