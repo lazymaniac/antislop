@@ -5,6 +5,7 @@
 
 mod buffer;
 mod app {
+    mod address;
     mod commands;
     mod compose;
     mod conversation;

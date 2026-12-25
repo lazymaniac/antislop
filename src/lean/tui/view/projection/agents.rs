@@ -17,7 +17,23 @@ pub(super) fn on_agent_final(
     }
 }
 
+fn record_newest_attempt(view: &mut View, payload: &Value, turn: &str) {
+    if let Some((family, attempt)) = planning_attempt(payload, turn) {
+        view.planning_attempts.insert(family, attempt);
+    }
+}
+
+fn planning_attempt(payload: &Value, turn: &str) -> Option<(String, PlanningAttempt)> {
+    let role = payload["role"].as_str()?;
+    let attempt = PlanningAttempt {
+        role: role.to_owned(),
+        turn: turn.to_owned(),
+    };
+    Some((planning_family(role)?.to_owned(), attempt))
+}
+
 pub(super) fn on_turn_queued(view: &mut View, _: &Value, payload: &Value, _: String, turn: &str) {
+    record_newest_attempt(view, payload, turn);
     let key = view.agent_key(payload["role"].as_str().unwrap_or_default());
     let agent = view.agents.entry(key.clone()).or_default();
     agent.running = false;
@@ -44,6 +60,10 @@ pub(super) fn on_turn_started(
 ) {
     let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
     let _ = (event, &key, turn, &text);
+    // An older queued attempt can start after a newer one was queued.
+    if !view.roles.contains_key(turn) {
+        record_newest_attempt(view, payload, turn);
+    }
     let key = view.agent_key(&text("role"));
     let provider = text("provider");
     if matches!(
@@ -260,6 +280,9 @@ pub(super) fn on_turn_finished(
 ) {
     let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
     let _ = (event, &key, turn, &text);
+    if let Some((family, attempt)) = planning_attempt(payload, turn) {
+        view.planning_attempts.entry(family).or_insert(attempt);
+    }
     let failed = payload["status"] != "done";
     finish_session_action_turn(view, payload, &key, turn);
     if key == AUDITOR && failed {

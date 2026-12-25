@@ -10,6 +10,17 @@ impl App {
         }
     }
 
+    /// Where an unsent draft is kept: attempts of a planning specialist share
+    /// one slot. Operation ids keep using `comment_key` with the exact target.
+    pub(super) fn comment_draft_key(
+        conversation: &str,
+        plan: Option<&str>,
+        target: &str,
+    ) -> String {
+        let owner = view::planning_family(target).unwrap_or(target);
+        Self::comment_key(conversation, plan, owner)
+    }
+
     pub fn get_comment_draft(&mut self, target: &str) -> InputBuffer {
         self.restore_comment_draft(target).0
     }
@@ -18,9 +29,10 @@ impl App {
         &mut self,
         target: &str,
     ) -> (InputBuffer, Option<DiffCommentAnchor>) {
-        let key = Self::comment_key(&self.conversation, self.view.plan.as_deref(), target);
+        let key = Self::comment_draft_key(&self.conversation, self.view.plan.as_deref(), target);
+        let fallback_key = Self::comment_draft_key(&self.conversation, None, target);
         self.take_comment_draft(&key)
-            .or_else(|| self.take_comment_draft(&format!("{}::{target}", self.conversation)))
+            .or_else(|| self.take_comment_draft(&fallback_key))
             .unwrap_or_default()
     }
 
@@ -45,13 +57,14 @@ impl App {
         });
     }
 
-    pub(super) fn save_comment_editor(&mut self, editor: Editor) {
+    pub(super) fn save_comment_editor(&mut self, mut editor: Editor) {
         let plan = editor
             .diff_anchor
             .as_ref()
             .map(|anchor| anchor.plan.as_str())
             .or(self.view.plan.as_deref());
-        let key = Self::comment_key(&self.conversation, plan, &editor.target);
+        let key = Self::comment_draft_key(&self.conversation, plan, &editor.target);
+        keep_stored_attempt_draft(self.comment_drafts.get(&key), &mut editor);
         self.comment_draft_cursors.insert(
             key.clone(),
             (editor.input.cursor, editor.input.preferred_col),
@@ -64,17 +77,15 @@ impl App {
         self.comment_drafts.insert(key, editor.input.text);
     }
 
-    pub fn remove_comment_draft(&mut self, target: &str) {
-        let key = Self::comment_key(&self.conversation, self.view.plan.as_deref(), target);
-        self.remove_draft(&key);
-        let fallback_key = format!("{}::{target}", self.conversation);
-        self.remove_draft(&fallback_key);
-    }
-
-    fn remove_draft(&mut self, key: &str) {
-        self.comment_drafts.remove(key);
-        self.comment_draft_cursors.remove(key);
-        self.comment_draft_anchors.remove(key);
+    pub(super) fn remove_sent_comment_draft(&mut self, sent: &Editor) {
+        for plan in [self.view.plan.as_deref(), None] {
+            let key = Self::comment_draft_key(&self.conversation, plan, &sent.target);
+            if sent_draft_is_disposable(self.comment_drafts.get(&key), sent) {
+                self.comment_drafts.remove(&key);
+                self.comment_draft_cursors.remove(&key);
+                self.comment_draft_anchors.remove(&key);
+            }
+        }
     }
 
     pub fn recall_history(&mut self, older: bool) {
@@ -336,6 +347,26 @@ impl App {
             _ => editor.input.edit_key(key),
         }
     }
+}
+
+/// Another attempt's draft may have been written while `sent` was in flight.
+pub(super) fn sent_draft_is_disposable(stored: Option<&String>, sent: &Editor) -> bool {
+    view::planning_family(&sent.target).is_none() || stored == Some(&sent.input.text)
+}
+
+/// Attempts share a draft slot, so saving one must keep different text already
+/// stored there by another: the saved text follows it.
+pub(super) fn keep_stored_attempt_draft(stored: Option<&String>, editor: &mut Editor) {
+    let Some(stored) = stored.filter(|stored| {
+        view::planning_family(&editor.target).is_some()
+            && !stored.is_empty()
+            && **stored != editor.input.text
+    }) else {
+        return;
+    };
+    let kept = format!("{stored}\n\n");
+    editor.input.cursor += kept.len();
+    editor.input.text.insert_str(0, &kept);
 }
 
 fn restored_buffer(text: String, cursor: usize, preferred_col: Option<u16>) -> InputBuffer {

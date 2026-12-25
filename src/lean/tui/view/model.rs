@@ -1,5 +1,12 @@
 use std::time::Instant;
 
+/// One run of a planning specialist, by the exact role the daemon knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanningAttempt {
+    pub role: String,
+    pub turn: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Agent {
     /// Actual branch in the latest turn's working directory.
