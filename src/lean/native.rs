@@ -11,7 +11,7 @@ use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) mod approvals;
@@ -49,6 +49,8 @@ pub struct Registry {
     sessions: Mutex<HashMap<(String, String), Arc<Session>>>,
     generation: AtomicU64,
     serial_launch: Mutex<()>,
+    /// Replaces `LOOKUP_INTERVAL`, so a test need not wait through it.
+    lookup_interval: OnceLock<Duration>,
 }
 
 pub struct Session {

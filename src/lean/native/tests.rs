@@ -1,7 +1,11 @@
 use super::*;
 use crate::config::ProviderKind;
+use crate::test_resources::TestDir;
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
 
 #[test]
 fn turn_text_keeps_the_current_turn_and_gateway_completion_scope() {
@@ -2433,6 +2437,217 @@ fn ambiguous_provider_discovery_binds_no_session() {
     let outcome = run_turn(&core, &session).unwrap();
     assert_eq!(outcome.session, None);
     assert_eq!(session.identity(), None);
+}
+
+struct LookupTurn {
+    core: Arc<Core>,
+    session: Arc<Session>,
+    conversation: String,
+    cancel: Arc<AtomicBool>,
+    ended: Receiver<Result<agent::Outcome>>,
+    script: PathBuf,
+    _dir_dropped_last: TestDir,
+}
+
+fn recording_opencode(dir: &Path, listing: &str, turn: &str) -> PathBuf {
+    let script = opencode(dir);
+    let source = std::fs::read_to_string(&script).unwrap();
+    let list = "\"list\" in sys.argv[1:]:\n";
+    let answer = "print(json.dumps({\"type\": \"text\"";
+    assert!(source.contains(list) && source.contains(answer));
+    let record = "    print(os.getpid(), file=open(__file__ + \".lookups\", \"a\"))\n";
+    let source = source
+        .replace(list, &format!("{list}{record}{listing}"))
+        .replace(answer, &format!("{turn}{answer}"));
+    std::fs::write(&script, source).unwrap();
+    script
+}
+
+fn lookup_turn(listing: &str, turn_script: &str) -> LookupTurn {
+    let dir = test_tempdir();
+    let core = core(dir.path());
+    core.native
+        .lookup_interval
+        .set(Duration::from_millis(50))
+        .unwrap();
+    let script = recording_opencode(dir.path(), listing, turn_script);
+    start_lookup_turn(dir, core, script)
+}
+
+fn start_lookup_turn(dir: TestDir, core: Arc<Core>, script: PathBuf) -> LookupTurn {
+    let conversation = core
+        .store
+        .create_conversation(dir.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let turn = core
+        .store
+        .start_turn(&conversation, "worker:task", "opencode", 0, None)
+        .unwrap();
+    let session = lookup_session(&core, &conversation, dir.path(), &script);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (send, ended) = channel();
+    let (worker, registry, stop) = (session.clone(), core.clone(), cancel.clone());
+    std::thread::spawn(move || {
+        let _ = send.send(worker.run(&registry.native, &turn.id, "work", &stop));
+    });
+    LookupTurn {
+        core,
+        session,
+        conversation,
+        cancel,
+        ended,
+        script,
+        _dir_dropped_last: dir,
+    }
+}
+
+fn lookup_session(core: &Arc<Core>, conversation: &str, cwd: &Path, script: &Path) -> Arc<Session> {
+    let spec = agent::Spec {
+        provider: ProviderKind::Opencode,
+        binary: script.into(),
+        args: vec![],
+        model: None,
+        effort: None,
+        cwd: cwd.into(),
+        runtime: core.state.clone(),
+        add_dirs: vec![],
+        resume: None,
+    };
+    let session = core
+        .native
+        .prepare_scoped(core, conversation, "worker:task", &spec, "")
+        .unwrap();
+    session
+        .set_tool_handler(Arc::new(|_, _| Ok(json!({"recorded":true}))))
+        .unwrap();
+    session
+}
+
+impl LookupTurn {
+    fn beside_script(&self, suffix: &str) -> PathBuf {
+        let mut path = self.script.as_os_str().to_owned();
+        path.push(suffix);
+        path.into()
+    }
+
+    fn lookup_pids(&self) -> Vec<String> {
+        std::fs::read_to_string(self.beside_script(".lookups"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn first_lookup(&self) -> String {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(pid) = self.lookup_pids().into_iter().next() {
+                return pid;
+            }
+            assert!(Instant::now() < deadline, "no session lookup ran");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn release(&self) {
+        std::fs::write(self.beside_script(".release"), "").unwrap();
+    }
+
+    fn outcome(&self) -> Result<agent::Outcome> {
+        self.ended
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the turn must end")
+    }
+
+    fn stored(&self) -> store::Turn {
+        self.core
+            .store
+            .last_turn(&self.conversation, "worker:task")
+            .unwrap()
+            .unwrap()
+    }
+
+    fn cancel_hanging_lookup(&self) -> Result<agent::Outcome> {
+        let pid = self.first_lookup();
+        let cancelled = Instant::now();
+        self.cancel.store(true, Ordering::SeqCst);
+        let outcome = self.outcome();
+        let waited = cancelled.elapsed();
+        assert!(waited < Duration::from_millis(2500), "{waited:?}");
+        let alive = Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!alive.success(), "lookup {pid} still runs");
+        outcome
+    }
+}
+
+const CALL_TOOL_AND_AWAIT_RELEASE: &str = r#"import urllib.request
+body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+    "name": "record_evidence",
+    "arguments": {"turn": os.environ["FIXTURE_TURN"], "label": "l", "text": "t"}}}
+urllib.request.urlopen(urllib.request.Request(
+    os.environ["ANTISLOP_MCP_URL"], json.dumps(body).encode(),
+    {"Authorization": "Bearer " + os.environ["ANTISLOP_MCP_TOKEN"],
+     "Content-Type": "application/json"}), timeout=30).read()
+while not os.path.exists(__file__ + ".release"):
+    time.sleep(0.02)
+"#;
+
+const HANGING_LIST: &str = "    time.sleep(60)\n";
+
+#[test]
+fn an_ambiguous_lookup_is_not_repeated_while_the_turn_runs() {
+    let two = r#"    print(json.dumps([{"id": id, "created": int(time.time() * 1000),
+                       "directory": os.getcwd()} for id in ("ses_one", "ses_two")]))
+    sys.exit(0)
+"#;
+    let turn = lookup_turn(two, CALL_TOOL_AND_AWAIT_RELEASE);
+    turn.first_lookup();
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(turn.lookup_pids().len(), 1, "during the turn");
+    turn.release();
+    assert_eq!(turn.outcome().unwrap().session, None);
+    assert_eq!(turn.lookup_pids().len(), 2, "one more after the result");
+    assert_eq!(turn.session.identity(), None);
+    assert_eq!(turn.stored().session_id, None);
+}
+
+#[test]
+fn a_session_listed_late_is_bound_during_the_turn() {
+    let late = r#"    if len(open(__file__ + ".lookups").readlines()) == 1:
+        print("[]")
+        sys.exit(0)
+"#;
+    let turn = lookup_turn(late, CALL_TOOL_AND_AWAIT_RELEASE);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while turn.stored().session_id.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(turn.stored().session_id.as_deref(), Some("ses_found"));
+    assert_eq!(turn.stored().status, store::TurnStatus::Running);
+    assert_eq!(turn.lookup_pids().len(), 2);
+    turn.release();
+    assert_eq!(
+        turn.outcome().unwrap().session.as_deref(),
+        Some("ses_found")
+    );
+}
+
+#[test]
+fn cancelling_ends_a_hanging_lookup_and_the_turn() {
+    let turn = lookup_turn(HANGING_LIST, CALL_TOOL_AND_AWAIT_RELEASE);
+    let error = turn.cancel_hanging_lookup().unwrap_err();
+    assert_eq!(error.to_string(), mcp::CANCELLED);
+}
+
+#[test]
+fn cancelling_the_lookup_after_the_result_still_returns_the_result() {
+    let turn = lookup_turn(HANGING_LIST, "");
+    assert_eq!(turn.cancel_hanging_lookup().unwrap().session, None);
 }
 
 #[test]
