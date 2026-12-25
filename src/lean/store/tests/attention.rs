@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::content::Content;
 use crate::lean::daemon::SessionActionKind;
 use crate::lean::interview::Choice;
 use crate::lean::store::{ApprovalRequest, Task, TurnStatus};
@@ -8,6 +9,8 @@ use crate::lean::{
 };
 use serde_json::json;
 use std::fs;
+use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 fn core() -> (tempfile::TempDir, Arc<Core>, String) {
@@ -700,6 +703,137 @@ fn attention_planner_blocker_is_a_session_stop() {
     assert_eq!(stop[0].status, "blocked");
     ended_turn(&core.store, &conversation, ORCHESTRATOR, TurnStatus::Done);
     assert!(items(&core).is_empty());
+}
+
+fn hide_message(store: &Store, conversation: &str, nth: u32) -> (PathBuf, PathBuf) {
+    let stored: String = store
+        .db()
+        .query_row(
+            "SELECT text FROM messages WHERE conversation_id=?1 AND author='user'
+             ORDER BY seq LIMIT 1 OFFSET ?2",
+            params![conversation, nth],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let reference = Content::reference(&stored).unwrap();
+    let path = store.content.path(&reference).unwrap();
+    let hidden = path.with_extension("hidden");
+    fs::rename(&path, &hidden).unwrap();
+    (hidden, path)
+}
+
+#[test]
+fn attention_unreadable_conversation_is_left_out_and_reported() {
+    let (_dir, core, damaged) = core();
+    let healthy = core.store.create_conversation("/worktree-b").unwrap().id;
+    ended_turn(&core.store, &healthy, ORCHESTRATOR, TurnStatus::Failed);
+    let stop = items(&core);
+    assert_eq!(stop.len(), 1);
+    approval(&core.store, &damaged, "user");
+    let say = |text: &str| {
+        core.store.add_message(&damaged, "user", text).unwrap();
+    };
+    say("Export the report");
+    core.store
+        .ask_interview_question(&damaged, &question("q1"))
+        .unwrap();
+    say("and keep the header");
+    let whole = core.attention().unwrap();
+    assert_eq!(whole.items.len(), 3);
+    assert!(whole.complete && whole.failures.is_empty());
+
+    let missing = std::io::Error::from_raw_os_error(libc::ENOENT).to_string();
+    for (nth, label) in [(0, None), (1, Some("Export the report"))] {
+        let (hidden, path) = hide_message(&core.store, &damaged, nth);
+        let partial = core.attention().unwrap();
+        assert_eq!(partial.items, stop);
+        assert!(!partial.complete);
+        let [failure] = &partial.failures[..] else {
+            panic!("{:?}", partial.failures);
+        };
+        assert_eq!(failure.conversation, damaged);
+        assert_eq!(failure.project, "/worktree-a");
+        assert_eq!(failure.label.as_deref(), label);
+        assert!(failure.error.contains(&missing), "{}", failure.error);
+        fs::rename(hidden, path).unwrap();
+        assert_eq!(core.attention().unwrap(), whole);
+    }
+
+    core.store
+        .db()
+        .execute(
+            "UPDATE events SET payload='{' WHERE kind='approval_requested'",
+            [],
+        )
+        .unwrap();
+    let partial = core.attention().unwrap();
+    assert_eq!(partial.items, stop);
+    assert_eq!(partial.failures[0].conversation, damaged);
+    assert_eq!(partial.failures[0].error, "malformed JSON");
+}
+
+#[test]
+fn attention_engine_error_fails_the_whole_snapshot() {
+    use rusqlite::{ErrorCode, ffi};
+
+    let (dir, core, conversation) = core();
+    ended_turn(&core.store, &conversation, ORCHESTRATOR, TurnStatus::Failed);
+    let (page, size): (u64, u64) = {
+        let db = core.store.db();
+        db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+        db.query_row(
+            "SELECT rootpage,(SELECT page_size FROM pragma_page_size)
+             FROM sqlite_schema WHERE name='sqlite_autoindex_pauses_1'",
+            [],
+            |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
+        )
+        .unwrap()
+    };
+    let path = dir.path().join("state/core.db");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .write_all_at(&vec![0xff; size as usize], (page - 1) * size)
+        .unwrap();
+    let error = Store::open(&path)
+        .unwrap()
+        .attention_snapshot()
+        .unwrap_err();
+    assert!(
+        matches!(&error, Error::Sql(rusqlite::Error::SqliteFailure(cause, _))
+            if cause.code == ErrorCode::DatabaseCorrupt),
+        "{error:?}"
+    );
+
+    for code in [
+        ffi::SQLITE_BUSY,
+        ffi::SQLITE_LOCKED,
+        ffi::SQLITE_IOERR,
+        ffi::SQLITE_CANTOPEN,
+        ffi::SQLITE_ERROR,
+    ] {
+        let cause = rusqlite::Error::SqliteFailure(ffi::Error::new(code), None);
+        assert!(!is_record_failure(&Error::Sql(cause)), "{code}");
+    }
+}
+
+#[test]
+fn attention_without_a_question_never_loads_user_messages() {
+    let (_dir, core, conversation) = core();
+    core.store
+        .add_message(&conversation, "user", "Export the report")
+        .unwrap();
+    core.store
+        .db()
+        .execute(
+            "INSERT INTO session_titles(conversation,title) VALUES(?1,'Export')",
+            [&conversation],
+        )
+        .unwrap();
+    hide_message(&core.store, &conversation, 0);
+    let snapshot = core.attention().unwrap();
+    assert!(snapshot.complete, "{:?}", snapshot.failures);
 }
 
 #[test]

@@ -7,8 +7,8 @@
 use super::*;
 use crate::lean::interview::Question;
 use crate::lean::{
-    AUDITOR, AttentionItem, AttentionKind, AttentionSnapshot, ORCHESTRATION_ROLES, PLAN_REVIEWER,
-    PLANNER, PLANNER_BLOCKER, tasks::status,
+    AUDITOR, AttentionFailure, AttentionItem, AttentionKind, AttentionSnapshot,
+    ORCHESTRATION_ROLES, PLAN_REVIEWER, PLANNER, PLANNER_BLOCKER, tasks::status,
 };
 use rusqlite::{Transaction, params};
 
@@ -101,8 +101,8 @@ impl Scope<'_> {
 }
 
 impl Store {
-    /// Complete read-only snapshot of every conversation in this database.
-    /// Liveness in memory is the caller's to apply.
+    /// Read-only snapshot of every conversation in this database, naming
+    /// those it could not read. Liveness in memory is the caller's to apply.
     pub(in crate::lean) fn attention_snapshot(&self) -> Result<AttentionSnapshot> {
         let mut connection = self.db();
         let db = connection.transaction()?;
@@ -117,27 +117,29 @@ impl Store {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let mut items = Vec::new();
+        let mut failures = Vec::new();
         for conversation in &conversations {
-            let scope = Scope {
-                db: &db,
-                conversation,
-                label: self.attention_label(&db, &conversation.id)?,
-            };
-            attention_approvals(&scope, &mut items)?;
-            let plan = latest_plan_id(&scope)?;
-            attention_agent_questions(&scope, plan.as_deref(), &mut items)?;
-            self.attention_question(&scope, &mut items)?;
-            self.attention_completion(&scope, &mut items)?;
-            let paused: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pauses WHERE conversation_id=?1)",
-                [&conversation.id],
-                |row| row.get(0),
-            )?;
-            if !paused {
-                if let Some(plan) = &plan {
-                    attention_tasks(&scope, plan, &mut items)?;
+            let (label, read) = match self.attention_label(&db, &conversation.id) {
+                Ok(label) => {
+                    let scope = Scope {
+                        db: &db,
+                        conversation,
+                        label,
+                    };
+                    let read = self.conversation_attention(&scope);
+                    (Some(scope.label), read)
                 }
-                self.attention_sessions(&scope, plan.as_deref(), &mut items)?;
+                Err(error) => (None, Err(error)),
+            };
+            match read {
+                Ok(found) => items.extend(found),
+                Err(error) if is_record_failure(&error) => failures.push(AttentionFailure {
+                    conversation: conversation.id.clone(),
+                    project: conversation.project.clone(),
+                    label,
+                    error: error.to_string(),
+                }),
+                Err(error) => return Err(error),
             }
         }
         // The last sequence ever assigned: deleting a conversation removes
@@ -151,8 +153,30 @@ impl Store {
         Ok(AttentionSnapshot {
             items,
             watermark: watermark.max(0) as u64,
-            complete: true,
+            complete: failures.is_empty(),
+            failures,
         })
+    }
+
+    fn conversation_attention(&self, scope: &Scope<'_>) -> Result<Vec<AttentionItem>> {
+        let mut items = Vec::new();
+        attention_approvals(scope, &mut items)?;
+        let plan = latest_plan_id(scope)?;
+        attention_agent_questions(scope, plan.as_deref(), &mut items)?;
+        self.attention_question(scope, &mut items)?;
+        self.attention_completion(scope, &mut items)?;
+        let paused: bool = scope.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pauses WHERE conversation_id=?1)",
+            [&scope.conversation.id],
+            |row| row.get(0),
+        )?;
+        if !paused {
+            if let Some(plan) = &plan {
+                attention_tasks(scope, plan, &mut items)?;
+            }
+            self.attention_sessions(scope, plan.as_deref(), &mut items)?;
+        }
+        Ok(items)
     }
 
     fn attention_label(&self, db: &Connection, id: &str) -> Result<String> {
@@ -184,18 +208,25 @@ impl Store {
     /// or, for an interview question, the workflow leaves the interview. Free
     /// text answers nothing.
     fn attention_question(&self, scope: &Scope<'_>, items: &mut Vec<AttentionItem>) -> Result<()> {
+        let asked: Option<i64> = scope.db.query_row(
+            "SELECT MAX(seq) FROM events WHERE conversation_id=?1
+             AND kind IN ('user_decision_requested','interview_question')",
+            [&scope.conversation.id],
+            |row| row.get(0),
+        )?;
+        let Some(asked) = asked else {
+            return Ok(());
+        };
         let mut statement = scope.db.prepare(
             "SELECT seq,kind,payload,created_ms FROM events
-             WHERE conversation_id=?1
-               AND seq>=COALESCE((SELECT MAX(seq) FROM events WHERE conversation_id=?1
-                     AND kind IN ('user_decision_requested','interview_question')),0)
+             WHERE conversation_id=?1 AND seq>=?2
                AND (kind IN ('user_decision_requested','interview_question',
                              'scope_confirmation_requested','workflow')
                  OR (kind='message' AND json_extract(payload,'$.author')='user'
                      AND COALESCE(json_type(payload,'$.internal'),'null')<>'true'))
              ORDER BY seq",
         )?;
-        let mut rows = statement.query([&scope.conversation.id])?;
+        let mut rows = statement.query(params![scope.conversation.id, asked])?;
         let mut open: Option<(AttentionKind, Arrival, Question)> = None;
         while let Some(row) = rows.next()? {
             let at = Arrival {
@@ -291,6 +322,20 @@ impl Store {
         item.plan = plan;
         items.push(item);
         Ok(())
+    }
+}
+
+fn is_record_failure(error: &Error) -> bool {
+    match error {
+        Error::Io(_) | Error::Json(_) | Error::Invalid(_) => true,
+        Error::Sql(error) => match error {
+            rusqlite::Error::FromSqlConversionFailure(..)
+            | rusqlite::Error::IntegralValueOutOfRange(..)
+            | rusqlite::Error::InvalidColumnType(..)
+            | rusqlite::Error::Utf8Error(..) => true,
+            rusqlite::Error::SqliteFailure(_, Some(message)) => message == "malformed JSON",
+            _ => false,
+        },
     }
 }
 

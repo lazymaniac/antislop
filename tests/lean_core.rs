@@ -2220,6 +2220,7 @@ fn single_agent_serializes_conversations_before_starting_another_cli_turn() {
 fn attention_covers_every_linked_worktree_through_either_daemon_connection() {
     use antislop::lean::daemon::{Client, ControlRequest, Request};
     use antislop::lean::{AttentionKind, AttentionSnapshot, store::Store};
+    use std::fs;
     use std::{path::Path, process::Command};
 
     let dir = common::tempdir();
@@ -2313,9 +2314,31 @@ fn attention_covers_every_linked_worktree_through_either_daemon_connection() {
         assert!(item.arrival_seq > 0 && item.arrival_seq <= snapshot.watermark);
     }
 
+    store
+        .add_message(&conversations[1], "user", "Export the report")
+        .unwrap();
+    let content = state.join("session-content");
+    let hidden = state.join("session-content.hidden");
+    fs::rename(&content, &hidden).unwrap();
+    let partial = read(&primary);
+    assert!(!partial.complete);
+    assert_eq!(partial.items, snapshot.items[..1]);
+    let [failure] = &partial.failures[..] else {
+        panic!("{:?}", partial.failures);
+    };
+    assert_eq!(failure.conversation, conversations[1]);
+    assert_eq!(failure.project, snapshot.items[1].project);
+    assert_eq!(failure.label, None);
+    assert!(failure.error.contains("No such file"), "{}", failure.error);
+    fs::rename(&hidden, &content).unwrap();
+
     tasks[0].status = "queued".into();
     store.update_task(&tasks[0]).unwrap();
-    assert_eq!(read(&secondary).items, snapshot.items[1..]);
+    let restored = read(&secondary);
+    assert!(restored.complete && restored.failures.is_empty());
+    assert_eq!(restored.items.len(), 1);
+    assert_eq!(restored.items[0].identity, snapshot.items[1].identity);
+    assert_eq!(restored.items[0].label, "Export the report");
     common::stop_daemon(&primary);
 }
 

@@ -133,14 +133,28 @@ impl AttentionItem {
     }
 }
 
-/// A complete, read-only snapshot of every conversation the daemon serves.
-/// `watermark` is the daemon-wide event high-water sequence from the same
-/// read view as `items`, so a caller can reconcile against later events.
+/// A conversation whose records could not be read; the snapshot holds none
+/// of its items.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttentionFailure {
+    pub conversation: String,
+    pub project: String,
+    /// Absent when the label itself could not be read.
+    pub label: Option<String>,
+    pub error: String,
+}
+
+/// A read-only snapshot of every conversation the daemon serves. `watermark`
+/// is the daemon-wide event high-water sequence from the same read view as
+/// `items`, so a caller can reconcile against later events. It is `complete`
+/// unless `failures` names conversations it had to leave out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AttentionSnapshot {
     pub items: Vec<AttentionItem>,
     pub watermark: u64,
     pub complete: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<AttentionFailure>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
