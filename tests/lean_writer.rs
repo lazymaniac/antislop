@@ -1544,7 +1544,7 @@ fn the_user_reads_a_change_comments_a_line_and_asks_for_a_review() {
         .map(|entry| entry["id"].as_str().unwrap().to_owned())
         .collect();
     assert!(!pinned_ids.contains(&"R9001".to_owned()), "{pinned_ids:?}");
-    assert!(pinned_ids.contains(&"R022".to_owned()), "{pinned_ids:?}");
+    assert!(pinned_ids.contains(&"R026".to_owned()), "{pinned_ids:?}");
     assert_eq!(after.status, before.status);
     assert_eq!(after.base, before.base);
     assert_eq!(after.result, before.result);
@@ -1998,7 +1998,7 @@ fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
     let script = script.replace(
         covered,
         &format!(
-            "if \"H002\" in ids and not os.path.exists({first_review:?}):\n        open({first_review:?}, \"a\").close()\n        data[\"coverage\"][\"H002\"] = {{\"status\": \"issue\", \"note\": \"hello.txt:1 ends with a trailing space\"}}\n        data[\"approved\"] = False\n    {covered}"
+            "if \"H005\" in ids and not os.path.exists({first_review:?}):\n        open({first_review:?}, \"a\").close()\n        data[\"coverage\"][\"H005\"] = {{\"status\": \"issue\", \"note\": \"hello.txt:1 ends with a trailing space\"}}\n        data[\"approved\"] = False\n    {covered}"
         ),
     );
     std::fs::write(&agy, script).unwrap();
@@ -2008,7 +2008,7 @@ fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
     let task = original_tasks(&core, &conversation)[0].clone();
 
     assert_eq!(task.status, "approved", "{:?}", task.report);
-    assert_eq!(task.round, 2, "the H002 issue caused a repair round");
+    assert_eq!(task.round, 2, "the H005 issue caused a repair round");
     let status = |round: u32, id: &str| {
         core.store
             .checks(&task.id, round)
@@ -2018,12 +2018,12 @@ fn a_hygiene_issue_returns_the_change_to_the_writer_and_stays_on_the_card() {
             .unwrap_or_else(|| panic!("no {id} check in round {round}"))["status"]
             .clone()
     };
-    assert_eq!(status(1, "H002"), "issue");
+    assert_eq!(status(1, "H005"), "issue");
     let first = core.store.task_round(&task.id, 1).unwrap();
     let findings = first["verdict"]["findings"].to_string();
     assert!(
-        findings.contains("H002") && findings.contains("hello.txt:1 ends with a trailing space"),
-        "the writer's repair findings name H002: {first}"
+        findings.contains("H005") && findings.contains("hello.txt:1 ends with a trailing space"),
+        "the writer's repair findings name H005: {first}"
     );
     for id in antislop::lean::tasks::HYGIENE_OBLIGATION_IDS {
         assert_eq!(status(2, id), "ok", "{id}");
