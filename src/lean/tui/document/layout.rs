@@ -4,7 +4,7 @@ use super::search::range_matches;
 use super::wrap::wrap_range;
 use crate::Result;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 
 impl Document {
@@ -94,7 +94,7 @@ impl Document {
         let LayoutKey { width, query } = key;
         let text = self.files.0.join("text");
         let path = self.files.0.join(format!("layout-{}", crate::id()));
-        let mut output = private_file(&path)?;
+        let mut output = BufWriter::new(private_file(&path)?);
         let mut lines = 0;
         for &(start, end) in self.ranges.iter() {
             if !range_matches(&text, start, end, query, &self.alive)? {

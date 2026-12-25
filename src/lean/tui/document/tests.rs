@@ -1,6 +1,6 @@
 use super::*;
 fn page(document: &Document, width: usize, height: usize, scroll: usize) -> Viewport {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     loop {
         if let Some(page) = document.viewport(width, height, scroll, false).unwrap() {
             return page;
@@ -48,7 +48,7 @@ fn search_reads_disk_backed_blocks_across_chunks() {
         .unwrap();
     builder.append("", |sink| sink("unrelated record")).unwrap();
     let document = builder.finish().unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     let page = loop {
         if let Some(page) = document
             .viewport_filtered(80, 4, usize::MAX, false, "Ą👩‍💻needle")

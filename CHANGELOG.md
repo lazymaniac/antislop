@@ -5,6 +5,10 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- An agent CLI that dies before its first prompt is always started again; on a
+  busy machine the turn could fail instead.
+- Opening a project waits up to a minute for a daemon that is still starting.
+- Long documents in the TUI are laid out with far fewer disk writes.
 - antislop can run a project's own checks on every committed code result:
   `[verification] commands = [...]` in `antislop.toml`. Failures go back to the
   worker in the same round, before any review; the reviewer gets the results for
