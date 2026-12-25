@@ -506,7 +506,10 @@ impl App {
                 outcome_row,
             );
         }
-        self.draw_graph(frame, canvas, theme);
+        // A header taller than one row ends in a spacer, blank but for the
+        // decision count at its right end; an outcome row comes after it.
+        let spacer_above = identity.height > 1 && !has_outcome;
+        self.draw_graph(frame, canvas, spacer_above, theme);
         self.now_area = status_area;
 
         let (direction, keys) = super::direction::dock_areas(dock, head);

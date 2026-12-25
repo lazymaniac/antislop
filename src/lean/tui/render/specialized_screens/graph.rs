@@ -3,7 +3,15 @@ use super::super::super::*;
 mod inspector;
 
 impl App {
-    pub(super) fn draw_graph(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
+    /// `spacer_above` says that the row directly above `area` is the header's
+    /// blank spacer, so the upper scroll marker may use it.
+    pub(super) fn draw_graph(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        spacer_above: bool,
+        theme: &Theme,
+    ) {
         let theme = &theme.with_office(self.office_view);
         // Keys and the pointer lay the graph out for the theme on screen.
         self.graph_theme = Some(*theme);
@@ -46,7 +54,13 @@ impl App {
         if step < graph::FULL_STEP {
             self.center_animated_card(&graph, step);
         }
-        self.draw_graph_position_markers(frame, inner, &graph, theme);
+        // Markers only go in rows the graph owns or was lent: the rows next to
+        // `area` hold the header, an outcome or the dock.
+        let margins = (
+            inner.y > area.y || spacer_above,
+            inner.bottom() < area.bottom(),
+        );
+        self.draw_graph_position_markers(frame, inner, margins, &graph, theme);
         let mut canvas =
             Canvas::new_window(self.offset.0, self.offset.1, inner.width, inner.height);
         graph.render_with(
@@ -174,16 +188,15 @@ impl App {
         &self,
         frame: &mut Frame,
         viewport: Rect,
+        (has_top_margin, has_bottom_margin): (bool, bool),
         graph: &Graph,
         theme: &Theme,
     ) {
-        let Some((_, height)) = self.graph_viewport else {
+        if viewport.is_empty() {
             return;
-        };
-        let has_top_margin = viewport.y > 0;
-        let bottom_y = viewport.y.saturating_add(viewport.height);
-        let has_bottom_margin = bottom_y < frame.area().bottom();
-        let (above, below) = graph_vertical_markers(graph, self.offset.1, height);
+        }
+        let bottom_y = viewport.bottom();
+        let (above, below) = graph_vertical_markers(graph, self.offset.1, viewport.height);
         if !above && !below {
             return;
         }

@@ -4338,6 +4338,108 @@ fn office_capture_sequences_are_reproducible_and_resize() {
     }
 }
 
+/// The reversed cells of a rendered buffer as (x, y, text, modifiers).
+fn reversed_cells(cells: &Value) -> Vec<(u64, u64, &str, &str)> {
+    cells
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|cell| {
+            (
+                cell["x"].as_u64().unwrap(),
+                cell["y"].as_u64().unwrap(),
+                cell["text"].as_str().unwrap(),
+                cell["modifiers"].as_str().unwrap(),
+            )
+        })
+        .filter(|(.., modifiers)| modifiers.contains("REVERSED"))
+        .collect()
+}
+
+#[test]
+fn graph_scroll_markers_stay_out_of_the_dock_at_minimum_size() {
+    let sample = |id: &str| {
+        let fixture = *FIXTURES.iter().find(|fixture| fixture.id == id).unwrap();
+        capture(fixture, GEOMETRIES[0])
+    };
+    let focus = sample("office-focus");
+    let frames = focus["sequence"].as_array().unwrap();
+    // The draft and the approval leave the graph no margin row; the graph
+    // focus between the draft frames does, and keeps its marker there.
+    let marker = vec![(6, 2, "↓", "BOLD | REVERSED")];
+    for (frame, expected) in frames.iter().zip([vec![], marker, vec![]]) {
+        assert_eq!(
+            reversed_cells(&frame["cells"]),
+            expected,
+            "office-focus {}",
+            frame["state"]
+        );
+    }
+    assert_eq!(reversed_cells(&sample("office-blocked")["cells"]), []);
+}
+
+#[test]
+fn graph_scroll_markers_stay_out_of_header_outcome_and_hidden_graph() {
+    // (case, width, height, outcome row, full-width inspector, upper marker)
+    for (case, width, height, outcome, inspector, upper) in [
+        ("one-row header", 120, 16, false, false, false),
+        ("outcome row", 80, 24, true, false, false),
+        ("outcome under a tall header", 120, 40, true, false, false),
+        ("full-width inspector", 80, 24, false, true, false),
+        ("blank spacer", 80, 24, false, false, true),
+        ("two-row header", 120, 40, false, false, true),
+    ] {
+        let _environment = OfficeEnvironment::new("office-crowded");
+        let mut app = App::test_app();
+        apply_fixture(&mut app, "office-crowded");
+        if outcome {
+            app.view.apply(
+                &json!({"seq": 7, "kind": "session_action_result", "payload": {
+                    "action": "create_pr",
+                    "result": {"status": "succeeded", "summary": "x".repeat(120)}}}),
+            );
+            assert!(app.view.session_action_outcome().is_some(), "{case}");
+        }
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut draw = |app: &mut App| {
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            buffer_cells(terminal.backend().buffer(), width, height)
+        };
+        draw(&mut app);
+        app.offset.1 = 0;
+        let top = draw(&mut app);
+        let area = app.graph_area.unwrap();
+        app.navigation.compact_secondary = inspector;
+        // A few rows down hide the top of the graph and keep its end below.
+        app.offset.1 = 9;
+        let scrolled = draw(&mut app);
+        let marker_x = u64::from(area.x + area.width / 2);
+        let (above, below) = (u64::from(area.y - 1), u64::from(area.bottom()));
+        let reversed = Value::from(scrolled.clone());
+        let reversed = reversed_cells(&reversed);
+        if inspector {
+            assert!(app.graph_area.unwrap().is_empty(), "{case}");
+            assert_eq!(reversed, [], "{case}");
+        } else {
+            assert_eq!(app.offset.1, 9, "{case} did not scroll");
+            let mut expected = vec![(marker_x, below, "↓", "BOLD | REVERSED")];
+            if upper {
+                expected.insert(0, (marker_x, above, "↑", "BOLD | REVERSED"));
+            }
+            assert_eq!(reversed, expected, "{case}");
+        }
+        // Scrolling changes nothing above the graph but the marker's cell.
+        let rows_above = usize::from(width) * usize::from(area.y);
+        for (before, after) in top.iter().zip(&scrolled).take(rows_above) {
+            if !(upper && after["x"] == marker_x && after["y"] == above) {
+                assert_eq!(before, after, "{case}");
+            } else {
+                assert_eq!(before["text"], " ", "{case} marker replaced text");
+            }
+        }
+    }
+}
+
 #[test]
 fn office_modes_reach_the_painted_cells_and_are_released() {
     let sample = |id: &str| {
