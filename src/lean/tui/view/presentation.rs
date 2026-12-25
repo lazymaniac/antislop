@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::code_review::{CHECK_ROLE, CONFIRM_ROLE};
 use crate::lean::tasks::{FEATURE_SPECIALISTS, PredefinedAgent, work_kind_name};
 use serde_json::Value;
 
@@ -73,10 +74,27 @@ pub(in crate::lean::tui) fn role_belongs_to(role: &str, key: &str) -> bool {
         || planning_family(role).is_some_and(|family| family == planning_family(key).unwrap_or(key))
 }
 
+pub(in crate::lean::tui) const CODE_CHECKS: &str = "code-checks";
+
+fn check_part(role: &str) -> Option<(&'static str, &str)> {
+    let check = role.strip_prefix(CHECK_ROLE);
+    check.map(|part| ("code check", part)).or_else(|| {
+        role.strip_prefix(CONFIRM_ROLE)
+            .map(|part| ("confirm", part))
+    })
+}
+
+pub(in crate::lean::tui) fn is_check_role(role: &str) -> bool {
+    check_part(role).is_some()
+}
+
 /// A human name for an agent key.
 pub fn agent_name(key: &str) -> String {
     if let Some(specialist) = planning_specialist(key) {
         return specialist.title.into();
+    }
+    if let Some((words, part)) = check_part(key) {
+        return format!("{words} {part}");
     }
     match key.split_once(':') {
         Some(("worker", id)) => format!("{id} worker"),
@@ -85,6 +103,7 @@ pub fn agent_name(key: &str) -> String {
             ORCHESTRATOR => "orchestrator".into(),
             PLAN_REVIEWER => "plan reviewer".into(),
             AUDITOR => "auditor".into(),
+            CODE_CHECKS => "code checks".into(),
             "conversation" => "conversation".into(),
             other => other.into(),
         },

@@ -24,8 +24,9 @@ pub(super) use goals::task_goal;
 pub use header::{main_footer_hint, transcript_empty_state};
 pub use model::*;
 pub(super) use presentation::{
-    COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage, bounded_landing,
-    is_planning_family, planning_family, planning_specialist, role_belongs_to,
+    CODE_CHECKS, COMPLETION_DELIVERY_WAIT, COMPLETION_RETRY_RISK, bounded_coverage,
+    bounded_landing, is_check_role, is_planning_family, planning_family, planning_specialist,
+    role_belongs_to,
 };
 pub(in crate::lean) use presentation::{REFRAMING_HEADING, reframing_text};
 pub use presentation::{

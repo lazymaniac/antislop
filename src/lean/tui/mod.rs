@@ -10,6 +10,7 @@ mod app {
     mod compose;
     mod conversation;
     mod diff;
+    mod ended_checks;
     mod graph;
     mod interview;
     mod picker;

@@ -212,7 +212,9 @@ impl App {
         };
         self.graph_expanded = None;
         self.open_details(key);
-        if let Some(details) = &mut self.details {
+        if self.prepare_message_editor()
+            && let Some(details) = &mut self.details
+        {
             details.editing = true;
             let composer_key = details.composer_key();
             details.drafts.borrow_mut().entry(composer_key).or_default();

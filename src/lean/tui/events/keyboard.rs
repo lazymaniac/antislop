@@ -2,6 +2,7 @@ use super::super::input_owner::{InputKind, InputOwner};
 use super::super::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+mod compose;
 mod graph_keys;
 #[cfg(test)]
 mod tests;
@@ -876,35 +877,7 @@ impl App {
     fn route_frontend_shortcut(&mut self, key: KeyEvent) -> bool {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         if control && key.code == KeyCode::Char('k') {
-            if self.plan_view.is_some()
-                || self.editor.is_some()
-                || self.flow_editor.is_some()
-                || self.graph_filters.is_some()
-                || self.interview_visible()
-                || self.details.as_ref().is_some_and(|details| details.editing)
-                || self
-                    .details
-                    .as_ref()
-                    .is_some_and(|details| details.searching)
-            {
-                return false;
-            }
-            if matches!(self.navigation.target, WorkbenchTarget::Agent(_))
-                && self.navigation.screen == Screen::Workbench
-                && let Some(details) = &mut self.details
-            {
-                if details.selected_round.is_some() {
-                    self.notice = Some("Select the live round to send a message.".into());
-                    return true;
-                }
-                details.editing = true;
-            }
-            self.navigation.focus = NavigationFocus::Composer;
-            self.navigation.background_focus = Focus::Chat;
-            if self.prompt_focus == decision_queue::PromptFocus::Dismissed {
-                self.prompt_focus = decision_queue::PromptFocus::Idle;
-            }
-            return true;
+            return self.route_compose_shortcut();
         }
         if control {
             match key.code {

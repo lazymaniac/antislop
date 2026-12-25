@@ -1,6 +1,7 @@
 use super::catalog::{COMMANDS, DrawnItems};
 use super::picker_layout::{HeaderSpec, PickerLayout};
 use super::*;
+use crate::lean::task_role;
 use crate::lean::tui::theme::Theme;
 use ratatui::layout::Position;
 
@@ -293,7 +294,8 @@ fn agent_items(view: &View, dot: &str) -> Vec<(String, Action)> {
         .into_iter()
         .flat_map(|unit| {
             unit.stages.into_iter().map(move |stage| {
-                let label = if let Some((role, id)) = stage.id.0.split_once(':') {
+                let task_key = task_role(&stage.id.0).and(stage.id.0.split_once(':'));
+                let label = if let Some((role, id)) = task_key {
                     let title = view
                         .tasks
                         .iter()

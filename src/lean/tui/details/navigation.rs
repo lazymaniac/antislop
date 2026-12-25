@@ -1,4 +1,4 @@
-use super::super::view::planning_family;
+use super::super::view::{CODE_CHECKS, planning_family};
 use super::*;
 
 impl Details {
@@ -144,6 +144,11 @@ impl Details {
 
     pub(in crate::lean::tui) fn draft_owner(&self, key: &str) -> String {
         let recipient = self.composer_recipient(key);
+        if recipient == CODE_CHECKS
+            && let Some(ended) = &self.kept_draft_role
+        {
+            return ended.clone();
+        }
         planning_family(&recipient)
             .map(str::to_owned)
             .unwrap_or(recipient)

@@ -136,6 +136,9 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn submit_agent_message(&mut self) {
+        if self.refuse_collected_send() {
+            return;
+        }
         let Some(target) = self.agent_message_target() else {
             if let Some(key) = self.details.as_ref().map(|details| details.key.clone())
                 && view::planning_specialist(&key).is_some()

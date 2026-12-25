@@ -184,13 +184,13 @@ impl App {
     }
 
     fn details_start_composer(&mut self, key: KeyEvent, plain: bool) -> bool {
-        let Some(details) = &mut self.details else {
-            return false;
-        };
-        if !matches!(key.code, KeyCode::Char('i' | 'a')) || !details.overview() || !plain {
+        let overview = self.details.as_ref().is_some_and(Details::overview);
+        if !matches!(key.code, KeyCode::Char('i' | 'a')) || !overview || !plain {
             return false;
         }
-        if details.selected_round.is_none()
+        if self.prepare_message_editor()
+            && let Some(details) = &mut self.details
+            && details.selected_round.is_none()
             && (details.task_id().is_none() || details.task_uuid.is_some())
         {
             details.editing = true;

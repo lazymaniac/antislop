@@ -1,4 +1,6 @@
+use super::super::view::CODE_CHECKS;
 use super::super::*;
+use ratatui::layout::Margin;
 
 impl Details {
     pub(super) fn draw_workbench_terminal_for(
@@ -15,48 +17,26 @@ impl Details {
         let content_area = self.text_area;
         let content_scroll = self.scroll;
         frame.render_widget(Block::default().style(theme.terminal()), area);
-        let [inner, footer] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-        let inner = inner.inner(ratatui::layout::Margin::new(
-            u16::from(area.width >= 30) * 2,
-            0,
-        ));
+        let (inner, footer) = terminal_areas(area);
         self.native_areas[0] = inner;
         let editing = std::mem::replace(&mut self.editing, false);
         let rendered = self.draw_native_panel(frame, key, 0, true, inner, theme);
-        let error = self.native.get(key).and_then(|snapshot| {
-            snapshot.error.as_deref().or_else(|| {
-                snapshot
-                    .screen
-                    .as_ref()
-                    .and_then(|screen| screen.error.as_deref())
-            })
-        });
+        let error = self.terminal_error(key);
         if !rendered {
-            let status =
-                match error {
-                    Some(error) => Paragraph::new(theme.clean(error)).style(theme.warning()),
-                    None => Paragraph::new(theme.chrome(
-                        "native session has not started · t input/retry · Ctrl+K direction",
-                    ))
-                    .style(theme.dim()),
-                };
-            frame.render_widget(status, inner);
+            frame.render_widget(absent_terminal(key, error, theme), inner);
         }
-        let footer_text = match error {
-            Some(error) if rendered || inner.is_empty() => {
-                Paragraph::new(theme.clean(error)).style(theme.warning())
-            }
-            _ => Paragraph::new(
-                theme.chrome("  t focus terminal    PgUp scrollback    Ctrl+] return"),
-            )
-            .style(theme.dim()),
-        };
-        frame.render_widget(footer_text, footer);
+        let error = error.filter(|_| rendered || inner.is_empty());
+        frame.render_widget(terminal_footer(error, theme), footer);
         self.editing = editing;
         self.text_area = content_area;
         self.scroll = content_scroll;
         self.native_areas[1] = Rect::default();
+    }
+
+    fn terminal_error(&self, key: &str) -> Option<&str> {
+        let snapshot = self.native.get(key)?;
+        let screen_error = || snapshot.screen.as_ref()?.error.as_deref();
+        snapshot.error.as_deref().or_else(screen_error)
     }
 
     pub(super) fn draw_overview(
@@ -239,6 +219,35 @@ fn session_round_label(round: Option<u64>, running: bool) -> String {
         (None, true) => "LIVE".into(),
         (None, false) => "idle".into(),
     }
+}
+
+fn terminal_areas(area: Rect) -> (Rect, Rect) {
+    let [inner, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let margin = Margin::new(u16::from(area.width >= 30) * 2, 0);
+    (inner.inner(margin), footer)
+}
+
+fn absent_terminal(key: &str, error: Option<&str>, theme: &Theme) -> Paragraph<'static> {
+    if let Some(error) = error {
+        return Paragraph::new(theme.clean(error).to_string()).style(theme.warning());
+    }
+    let status = if key == CODE_CHECKS {
+        "no terminal: ended check agents are collected here · Ctrl+] return"
+    } else {
+        "native session has not started · t input/retry · Ctrl+K direction"
+    };
+    Paragraph::new(theme.chrome(status).to_string()).style(theme.dim())
+}
+
+fn terminal_footer(error: Option<&str>, theme: &Theme) -> Paragraph<'static> {
+    let (text, style) = match error {
+        Some(error) => (theme.clean(error).to_string(), theme.warning()),
+        None => {
+            let keys = "  t focus terminal    PgUp scrollback    Ctrl+] return";
+            (theme.chrome(keys).to_string(), theme.dim())
+        }
+    };
+    Paragraph::new(text).style(style)
 }
 
 fn native_status(

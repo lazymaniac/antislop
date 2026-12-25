@@ -218,6 +218,7 @@ pub struct Details {
     pub task_uuid: Option<String>,
     pub conversation: String,
     pub drafts: Drafts,
+    pub(in crate::lean::tui) kept_draft_role: Option<String>,
     pub editing: bool,
     pub input_width: [usize; 2],
     pub key: String,
