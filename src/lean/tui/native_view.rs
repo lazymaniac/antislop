@@ -75,9 +75,15 @@ pub(super) fn capture_fixture_state(view: &View) -> (bool, bool, bool) {
 mod tests {
     use super::session::call_input;
     use super::*;
+    use crate::lean::daemon::{TerminalRequest, socket};
+    use crate::lean::store::SessionInfo;
+    use crate::test_resources::tempdir;
+    use crossterm::event::KeyEvent;
     use ratatui::{Terminal, backend::TestBackend};
-    use serde_json::json;
+    use serde_json::{json, to_value};
+    use std::os::unix::net::UnixListener;
     use std::sync::Mutex;
+    use std::thread::{sleep, spawn};
     use std::time::Instant;
 
     #[test]
@@ -1843,6 +1849,140 @@ mod tests {
             "round text"
         );
         assert!(app.notice.is_none());
+    }
+
+    fn planning_session(attempt: &str, session: Option<&str>) -> SessionInfo {
+        SessionInfo {
+            turn_id: format!("turn-{attempt}"),
+            plan_id: None,
+            role: format!("planning-analysis:{attempt}"),
+            provider: "codex".into(),
+            session_id: session.map(str::to_owned),
+            status: "running".into(),
+            error: None,
+            upto_message: 0,
+            started_ms: 1,
+            finished_ms: None,
+            pid: None,
+        }
+    }
+
+    fn planning_run(attempt: &str, round: u64) -> Value {
+        json!({
+            "round": round, "_run": format!("turn-{attempt}"),
+            "turns": [{"turn_id": format!("turn-{attempt}"),
+                "role": format!("planning-analysis:{attempt}"), "session_id": "displayed"}],
+        })
+    }
+
+    #[test]
+    fn planning_terminal_requests_use_the_displayed_runs_exact_role() {
+        const FAMILY: &str = "planning-analysis";
+        let directory = tempdir();
+        let listener = UnixListener::bind(socket(directory.path())).unwrap();
+        let requested = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorded = requested.clone();
+        spawn(move || {
+            serve_socket(listener, Arc::default(), move |_, request| match request {
+                Request::Terminal(TerminalRequest::TerminalOpen { role, .. }) => {
+                    recorded.lock().unwrap().push(role);
+                    ServerReply::Data(to_value(screen_for("h", "x", None)).unwrap())
+                }
+                _ => ServerReply::Data(Value::Null),
+            });
+        });
+        let wait_for = |role: &str| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !requested.lock().unwrap().iter().any(|seen| seen == role) {
+                assert!(Instant::now() < deadline, "{role} was not requested");
+                sleep(Duration::from_millis(5));
+            }
+        };
+        let (mut app, _updates) = App::test_app_with_client(Client::at(directory.path()));
+        app.navigation.screen = crate::lean::tui::Screen::Workbench;
+        app.navigation.target = WorkbenchTarget::Agent(FAMILY.into());
+        let mut details = Details::new(FAMILY.into());
+        details.native_areas[0] = Rect::new(1, 1, 40, 10);
+        app.details = Some(details);
+
+        app.sync_native_views();
+        assert!(app.native_views.is_empty(), "nothing has run yet");
+        assert_eq!(app.workbench_terminal_view_role(), FAMILY);
+
+        // The sessions and the loaded details still know only the older attempt.
+        app.workbench_sessions = vec![planning_session("a", Some("cli-a"))];
+        app.details.as_mut().unwrap().task = Some(planning_run("a", 0));
+        app.view
+            .apply(&json!({"seq":1,"turn_id":"turn-b","kind":"turn_queued",
+            "payload":{"role":"planning-analysis:b","provider":"codex"}}));
+        app.sync_native_views();
+        wait_for("planning-analysis:b");
+        let live = format!("{}:planning-analysis:b", app.conversation);
+        assert_eq!(app.native_views.len(), 1);
+        assert_eq!(app.native_views[&live].identity, "waiting:");
+        assert_eq!(app.workbench_terminal_owner(), FAMILY);
+        app.workbench_sessions
+            .push(planning_session("b", Some("cli-b")));
+        app.sync_native_views();
+        assert_eq!(app.native_views[&live].identity, "cli-b:run:0");
+
+        // An older run is read-only until it is resumed, and while it loads.
+        let details = app.details.as_mut().unwrap();
+        details.selected_round = Some(0);
+        details.task = None;
+        app.sync_native_views();
+        assert!(app.native_views.is_empty());
+        app.details.as_mut().unwrap().resume_round = true;
+        app.sync_native_views();
+        assert!(app.native_views.is_empty());
+        app.details.as_mut().unwrap().task = Some(planning_run("a", 0));
+        app.details.as_mut().unwrap().resume_round = false;
+        app.sync_native_views();
+        assert!(app.native_views.is_empty());
+        app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+        app.sync_native_views();
+        wait_for("planning-analysis:a");
+        let older = format!("{}:planning-analysis:a", app.conversation);
+        assert_eq!(app.native_views.len(), 1);
+        assert_eq!(app.native_views[&older].identity, "run:turn-a");
+        assert!(
+            requested
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|role| role != FAMILY && !role.contains("#r"))
+        );
+    }
+
+    #[test]
+    fn text_rejected_by_a_planning_attempt_appears_in_the_family_composer() {
+        let mut app = App::test_app();
+        app.navigation.screen = crate::lean::tui::Screen::Workbench;
+        app.navigation.target = WorkbenchTarget::Agent("planning-analysis".into());
+        let mut details = Details::new("planning-analysis".into());
+        details.conversation = app.conversation.clone();
+        details.drafts = app.agent_drafts.clone();
+        details.editing = true;
+        app.details = Some(details);
+        app.navigation.focus = NavigationFocus::Composer;
+        app.apply_update(Update::NativeInputRejected {
+            conversation: app.conversation.clone(),
+            role: "planning-analysis:a".into(),
+            input: Input::Paste {
+                text: "held 👩‍💻 e\u{301}".into(),
+            },
+            error: "the daemon disconnected".into(),
+        });
+        let key = app.details.as_ref().unwrap().composer_key();
+        assert_eq!(key.1, "planning-analysis");
+        assert_eq!(
+            app.agent_drafts.borrow()[&key].input.text,
+            "held 👩‍💻 e\u{301}"
+        );
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let cells = &terminal.backend().buffer().content;
+        assert!(cells.iter().any(|cell| cell.symbol() == "👩‍💻"));
     }
 
     /// Runs the frontend's own cycle (updates, attachments, frame) until `done`.

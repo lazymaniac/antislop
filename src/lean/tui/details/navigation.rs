@@ -1,3 +1,4 @@
+use super::super::view::planning_family;
 use super::*;
 
 impl Details {
@@ -138,7 +139,18 @@ impl Details {
     pub fn composer_key(&self) -> (String, String) {
         let keys = self.session_keys();
         let key = keys.get(self.active_panel).unwrap_or(&self.key);
-        (self.conversation.clone(), self.composer_recipient(key))
+        (self.conversation.clone(), self.draft_owner(key))
+    }
+
+    pub(in crate::lean::tui) fn draft_owner(&self, key: &str) -> String {
+        let recipient = self.composer_recipient(key);
+        planning_family(&recipient)
+            .map(str::to_owned)
+            .unwrap_or(recipient)
+    }
+
+    pub(in crate::lean::tui) fn displayed_run_role(&self) -> Option<&str> {
+        self.task.as_ref()?["turns"][0]["role"].as_str()
     }
 
     pub fn change_round(&mut self, view: &View, direction: isize) {
@@ -146,7 +158,13 @@ impl Details {
             .task_id()
             .and_then(|id| view.tasks.iter().find(|task| task.id == id))
             .map_or_else(
-                || self.available_rounds.last().copied().unwrap_or(0),
+                || {
+                    self.available_rounds
+                        .last()
+                        .copied()
+                        .unwrap_or(0)
+                        .max(view.latest_family_round(&self.key))
+                },
                 |task| task.round,
             );
         let mut rounds = self.available_rounds.clone();

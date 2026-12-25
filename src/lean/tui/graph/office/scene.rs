@@ -495,12 +495,19 @@ pub(super) fn wall(stage: &mut Stage, width: i32, rows: i32, tick: u64) {
     let margin = (width % EVERY + 40) / 2;
     for window in 0..width / EVERY {
         let x = margin + window * EVERY;
-        stage.behind((x, 3), &[(0, 0, 64, 18, MID), (1, 1, 62, 16, LOW)]);
+        stage.behind(
+            (x, 3),
+            &[
+                (0, 0, 64, 18, MID),
+                (1, 1, 62, 16, LOW),
+                (0, 18, 64, 2, HIGH),
+            ],
+        );
         for (index, tower) in (0..).zip(TOWERS) {
             let left = x + 2 + index * 9;
             stage.behind((left, 20 - tower), &[(0, 0, 7, tower, FLOOR)]);
             if (index as u64 + tick / 150 + window as u64).is_multiple_of(3) {
-                stage.behind((left + 2, 22 - tower), &[(0, 0, 2, 1, LAMP)]);
+                stage.behind((left + 2, 22 - tower), &[(0, 0, 2, 2, LAMP)]);
             }
         }
         stage.behind((x, 3), &[(31, 0, 2, 18, MID)]);

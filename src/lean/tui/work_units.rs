@@ -188,7 +188,7 @@ impl WorkUnit {
                 view.agents
                     .get(&stage.id.0)
                     .is_some_and(|agent| agent.running)
-                    && !view.execution_queue.contains_key(&stage.id.0)
+                    && view.queued_position(&stage.id.0).is_none()
             })
             .or_else(|| {
                 self.stages
@@ -198,11 +198,7 @@ impl WorkUnit {
             .or_else(|| {
                 self.stages
                     .iter()
-                    .filter_map(|stage| {
-                        view.execution_queue
-                            .get(&stage.id.0)
-                            .map(|pos| (pos, stage))
-                    })
+                    .filter_map(|stage| view.queued_position(&stage.id.0).map(|pos| (pos, stage)))
                     .min_by_key(|(pos, _)| *pos)
                     .map(|(_, stage)| stage)
             })

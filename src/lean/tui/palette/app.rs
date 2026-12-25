@@ -461,19 +461,10 @@ impl App {
             Command::ConversationDetails => self.open_details("conversation".into()),
             Command::AddressMessage => self.picker = Some(Picker::new(Kind::Recipients)),
             Command::Diff => self.open_diff(&selected),
-            Command::Comment => self.open_comment(selected),
+            Command::Comment => self.open_agent_comment(&selected),
             Command::Filter => self.open_graph_filters(),
             Command::Help => self.show_help(self.help_here()),
             command => self.run_workflow(command),
         }
-    }
-
-    fn open_comment(&mut self, target: String) {
-        let input = self.get_comment_draft(&target);
-        self.editor = Some(super::super::Editor {
-            target,
-            input,
-            diff_anchor: None,
-        });
     }
 }
