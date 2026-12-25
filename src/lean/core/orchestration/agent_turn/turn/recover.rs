@@ -391,16 +391,18 @@ fn recover(wait: &Wait, parked: &ParkedTurn) -> Result<()> {
         std::thread::sleep(park::TICK);
     }
     if settled.status != TurnStatus::Cancelled && !cancel.load(Ordering::SeqCst) {
-        apply_owned(core, parked, &settled, reply, cancel)?;
+        let handled = apply_owned(core, parked, &settled, reply, cancel)?;
         if matches!(
             parked.continuation,
             Continuation::Orchestration | Continuation::Planning
         ) {
             core.store.finish_continuation(&parked.context.turn_id)?;
         }
+        wait.release_role();
+        return continue_recovered(wait, parked, settled, handled);
     }
     wait.release_role();
-    continue_recovered(wait, parked, settled)
+    continue_recovered(wait, parked, settled, false)
 }
 
 fn prepare_reply<'a>(
@@ -424,32 +426,135 @@ fn apply_owned(
     parked: &ParkedTurn,
     settled: &Settled,
     reply: Result<Option<RecoveredReply<'_>>>,
-    cancel: &AtomicBool,
-) -> Result<()> {
+    cancel: &Arc<AtomicBool>,
+) -> Result<bool> {
+    let conversation = parked.context.conversation.as_str();
+    let turn = parked.context.turn_id.as_str();
     if let Continuation::PlanReview { plan } = &parked.continuation
         && parked.attribution.inbox.is_empty()
         && core.store.interrupted_revision_job(plan)?.is_none()
     {
-        core.resume_proposal_review(
-            &parked.context.conversation,
+        core.resume_proposal_review(conversation, plan, settled.answer.clone(), cancel)?;
+        core.store.finish_continuation(turn)?;
+        return Ok(true);
+    }
+    if let Continuation::CodeReview { plan } = &parked.continuation
+        && let Some((_, task_id)) = parked.context.role.split_once(':')
+    {
+        core.recover_code_review(
+            conversation,
             plan,
+            task_id,
+            turn,
             settled.answer.clone(),
             cancel,
         )?;
-        return core.store.finish_continuation(&parked.context.turn_id);
+        return Ok(true);
+    }
+    if let Continuation::Audit { .. } = parked.continuation
+        && !parked.attribution.inbox.is_empty()
+        && let Some(plan) = &parked.plan_id
+    {
+        if !core.store.recorded_since_settling(turn, "audit", None)? {
+            core.keep_recovered_result(parked, settled.answer.clone(), cancel);
+            core.plan_report(conversation, plan, cancel)?;
+        }
+        core.store.finish_continuation(turn)?;
+        return Ok(true);
+    }
+    if let Some(owner) = &parked.task {
+        return apply_owned_task(core, parked, owner, settled, cancel);
     }
     if settled.status != TurnStatus::Done {
-        return Ok(());
+        return Ok(false);
     }
     match (reply?, &settled.answer) {
-        (Some(reply), Some(answer)) => reply(answer, cancel),
-        _ => Ok(()),
+        (Some(reply), Some(answer)) => {
+            reply(answer, cancel)?;
+            Ok(true)
+        }
+        _ => Ok(false),
     }
+}
+
+fn apply_owned_task(
+    core: &Arc<Core>,
+    parked: &ParkedTurn,
+    owner: &ParkedTask,
+    settled: &Settled,
+    cancel: &Arc<AtomicBool>,
+) -> Result<bool> {
+    let conversation = parked.context.conversation.as_str();
+    let turn = parked.context.turn_id.as_str();
+    let current = {
+        let _graph = core.locks.graph();
+        core.store
+            .task_by_id(&owner.id)?
+            .filter(|task| task.input_generation == owner.generation)
+    };
+    let Some(mut task) = current else {
+        core.store.finish_continuation(turn)?;
+        return Ok(true);
+    };
+    if matches!(
+        parked.continuation,
+        Continuation::IntegrationRepair { .. } | Continuation::ManualReview { .. }
+    ) {
+        if task.status == status::APPROVED {
+            core.store.finish_continuation(turn)?;
+            return Ok(true);
+        }
+        let answer = (settled.status == TurnStatus::Done)
+            .then(|| settled.answer.clone())
+            .flatten();
+        match parked.continuation {
+            Continuation::IntegrationRepair { .. } => {
+                core.recover_integration_repair(conversation, &mut task, turn, answer, cancel)?;
+            }
+            Continuation::ManualReview { .. } => {
+                core.recover_manual_review(conversation, &mut task, answer, cancel)?;
+            }
+            _ => {}
+        }
+        core.store.finish_continuation(turn)?;
+        return Ok(true);
+    }
+    if settled.status != TurnStatus::Done {
+        let _graph = core.locks.graph();
+        core.stop_task(conversation, &mut task, &parked.context.role, cancel)?;
+        core.store.finish_continuation(turn)?;
+        return Ok(true);
+    }
+    if task.status == status::APPROVED {
+        core.store.finish_continuation(turn)?;
+        return Ok(true);
+    }
+    let accepted =
+        core.store.accepted_plan(conversation)?.as_deref() == Some(task.plan_id.as_str());
+    if accepted
+        && owner.round > 0
+        && task.round == owner.round
+        && matches!(
+            parked.continuation,
+            Continuation::TaskWorker { .. } | Continuation::TaskReview { .. }
+        )
+        && let Some(answer) = settled.answer.clone()
+    {
+        core.recover_task_execution(conversation, &mut task, parked, answer, cancel)?;
+        core.store.finish_continuation(turn)?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Hands the settled turn on. A cancellation that comes first drops what the
 /// turn still owed; one that comes later reaches the work started here.
-fn continue_recovered(wait: &Wait, parked: &ParkedTurn, settled: Settled) -> Result<()> {
+fn continue_recovered(
+    wait: &Wait,
+    parked: &ParkedTurn,
+    settled: Settled,
+    handled: bool,
+) -> Result<()> {
     let (core, cancel) = (&wait.core, &wait.cancel);
     let conversation = parked.context.conversation.as_str();
     let turn = parked.context.turn_id.as_str();
@@ -459,14 +564,17 @@ fn continue_recovered(wait: &Wait, parked: &ParkedTurn, settled: Settled) -> Res
             Continuation::PlanReview { plan } => core.store.interrupted_revision_job(plan)?,
             _ => None,
         };
-        kept = match &parked.continuation {
-            Continuation::Audit { .. } => parked.attribution.inbox.is_empty(),
-            Continuation::CodeReview { .. } => true,
-            Continuation::PlanReview { .. } => revision.is_some(),
-            _ => match &parked.task {
-                Some(owner) => continue_task(core, parked, owner, &settled, cancel)?,
-                None => false,
-            },
+        kept = if handled {
+            false
+        } else {
+            match &parked.continuation {
+                Continuation::Audit { .. } => parked.attribution.inbox.is_empty(),
+                Continuation::PlanReview { .. } => revision.is_some(),
+                _ => match &parked.task {
+                    Some(owner) => continue_task(core, parked, owner, &settled, cancel)?,
+                    None => false,
+                },
+            }
         };
         if kept && parked.task.is_none() {
             core.keep_recovered_result(parked, settled.answer, cancel);
@@ -508,16 +616,10 @@ fn start_followups(
     if cancel.load(Ordering::SeqCst) {
         return Ok(());
     }
-    match &parked.continuation {
-        Continuation::Audit { plan } if parked.attribution.inbox.is_empty() => {
-            core.continue_plan_unless(conversation, plan, cancel)?;
-        }
-        Continuation::CodeReview { plan } => {
-            if let Some((_, task)) = parked.context.role.split_once(':') {
-                core.review_change(conversation, plan, task)?;
-            }
-        }
-        _ => {}
+    if let Continuation::Audit { plan } = &parked.continuation
+        && parked.attribution.inbox.is_empty()
+    {
+        core.continue_plan_unless(conversation, plan, cancel)?;
     }
     if let Some((request_key, revision)) = revision {
         let from_planner = core
@@ -527,7 +629,8 @@ fn start_followups(
         core.submit_revision(conversation, &request_key, revision, &[], from_planner)?;
     }
     if let Some(plan) = core.store.accepted_plan(conversation)?
-        && core.has_runnable_dependents(&plan)?
+        && (core.has_runnable_dependents(&plan)?
+            || (parked.task.is_some() && plan_ready_for_audit(core, &plan)?))
     {
         core.continue_plan_unless(conversation, &plan, cancel)?;
     }
@@ -732,6 +835,7 @@ fn resume(
         cancel,
         events,
         prompt: &prompt,
+        caller: caller_for(&parked.continuation),
     };
     let _execution = wait_until_due(&run, parked)?;
     let claim = core
@@ -858,4 +962,21 @@ fn recorded_identity(core: &Core, parked: &ParkedTurn) -> Result<Option<String>>
     Ok(since
         .filter(|_| parked.context.provider == "codex")
         .and_then(|since| core.native.codex_rollout(&parked.context.cwd, id, since)))
+}
+
+fn caller_for(continuation: &Continuation) -> TurnCaller {
+    match continuation {
+        Continuation::IntegrationRepair { .. } => TurnCaller::IntegrationRepair,
+        Continuation::ManualReview { .. } => TurnCaller::ManualReview,
+        _ => TurnCaller::Role,
+    }
+}
+
+fn plan_ready_for_audit(core: &Core, plan: &str) -> Result<bool> {
+    let tasks = core.store.plan(plan)?;
+    let active = tasks
+        .iter()
+        .filter(|task| task.spec["deferred"] != true)
+        .collect::<Vec<_>>();
+    Ok(!active.is_empty() && active.iter().all(|task| task.status == status::APPROVED))
 }

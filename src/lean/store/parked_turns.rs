@@ -42,6 +42,8 @@ pub(in crate::lean) enum Continuation {
     CodeReview { plan: String },
     TaskWorker { task: String, round: u32 },
     TaskReview { task: String, round: u32 },
+    IntegrationRepair { task: String, round: u32 },
+    ManualReview { task: String, round: u32 },
 }
 
 /// The resolved launch settings. Provider, profile, working directory and
@@ -871,10 +873,16 @@ impl Store {
             parked.continuation,
             Continuation::Orchestration | Continuation::Planning
         );
-        let roles = serde_json::to_string(&if reply {
-            ORCHESTRATION_ROLES.to_vec()
-        } else {
-            vec![role]
+        let owners = parked.task.as_ref().map(|task| {
+            [
+                format!("worker:{}", task.id),
+                format!("reviewer:{}", task.id),
+            ]
+        });
+        let roles = serde_json::to_string(&match &owners {
+            _ if reply => ORCHESTRATION_ROLES.to_vec(),
+            Some(owners) => owners.iter().map(String::as_str).collect(),
+            None => vec![role],
         })?;
         let db = self.db();
         let replaced: bool = db.query_row(
@@ -889,7 +897,8 @@ impl Store {
         }
         if let Some(task) = &parked.task {
             let open: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND round=?2 AND status='queued'
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND round=?2
+                   AND status IN ('waiting','queued','working','reviewing','interrupted')
                    AND coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0)=?3)",
                 params![task.id, task.round, task.generation],
                 |row| row.get(0),
@@ -953,6 +962,42 @@ impl Store {
             params![turn, receipt.event as i64, kind, author],
             |row| row.get(0),
         )?)
+    }
+
+    /// Whether the code review `turn` settled with already recorded its
+    /// event, and posted the message starting with `heading`.
+    pub(in crate::lean) fn code_review_published(
+        &self,
+        turn: &str,
+        task: &str,
+        heading: &str,
+    ) -> Result<(bool, bool)> {
+        let Some(receipt) = self.park_receipt(turn)? else {
+            return Ok((false, false));
+        };
+        let db = self.db();
+        let exists = |condition: &str, value: &str| {
+            db.query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM events e JOIN turns t
+                       ON t.conversation_id=e.conversation_id
+                       WHERE t.id=?1 AND e.seq>?2 AND {condition})"
+                ),
+                params![turn, receipt.event as i64, value],
+                |row| row.get::<_, bool>(0),
+            )
+        };
+        Ok((
+            exists(
+                "e.kind='code_review' AND json_extract(e.payload,'$.status')='done'
+                   AND json_extract(e.payload,'$.id')=?3",
+                task,
+            )?,
+            exists(
+                "e.kind='message' AND instr(json_extract(e.payload,'$.text'),?3)=1",
+                heading,
+            )?,
+        ))
     }
 
     /// The newest message orchestration turns before `turn` answered or

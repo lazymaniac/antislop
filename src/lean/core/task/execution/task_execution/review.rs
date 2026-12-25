@@ -116,7 +116,7 @@ fn run_review_turn(input: ReviewTurn<'_>) -> Result<Option<String>> {
         })
 }
 
-fn parse_verdict(
+pub(super) fn parse_verdict(
     core: &Core,
     conversation: &str,
     task: &mut Task,

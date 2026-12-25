@@ -78,6 +78,7 @@ pub(super) struct ParkedRun<'a> {
     pub(super) cancel: &'a AtomicBool,
     pub(super) events: &'a TurnEvents<'a>,
     pub(super) prompt: &'a str,
+    pub(super) caller: TurnCaller,
 }
 
 impl ParkedRun<'_> {
@@ -278,10 +279,11 @@ impl ParkedRun<'_> {
                 |row| row.get(0),
             )?;
             let (task, round) = (task.to_owned(), round.unwrap_or_default());
-            return Ok(if reviewer {
-                Continuation::TaskReview { task, round }
-            } else {
-                Continuation::TaskWorker { task, round }
+            return Ok(match self.caller {
+                TurnCaller::IntegrationRepair => Continuation::IntegrationRepair { task, round },
+                TurnCaller::ManualReview => Continuation::ManualReview { task, round },
+                TurnCaller::Role if reviewer => Continuation::TaskReview { task, round },
+                TurnCaller::Role => Continuation::TaskWorker { task, round },
             });
         }
         Ok(match role {

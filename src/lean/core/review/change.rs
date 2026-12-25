@@ -1,4 +1,6 @@
+use crate::lean::agent_tools::turn_inputs::{ReadFor, TurnInputs};
 use crate::lean::core::task::feedback_helpers::review_json;
+use crate::lean::turn_result::TurnResult;
 use crate::lean::*;
 
 impl Core {
@@ -37,12 +39,17 @@ impl Core {
 
     fn prepare_code_review(&self, conversation: &str, plan: &str, id: &str) -> Result<CodeReview> {
         let task = self.task_unscoped(plan, id)?;
-        let spec = serde_json::from_value(task.spec.clone())?;
+        let mut work = self.load_code_review(conversation, plan, task)?;
+        work.cancel = self.reserve_review(conversation)?;
+        Ok(work)
+    }
+
+    fn load_code_review(&self, conversation: &str, plan: &str, task: Task) -> Result<CodeReview> {
+        let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
         let (dir, base, result) = self.change(conversation, &task)?;
-        let comments = review_comments(&self.store, conversation, plan, id)?;
-        let cancel = self.reserve_review(conversation)?;
+        let comments = review_comments(&self.store, conversation, plan, &spec.id)?;
         Ok(CodeReview {
-            cancel,
+            cancel: Arc::default(),
             conversation: conversation.to_owned(),
             plan: plan.to_owned(),
             task_id: task.id,
@@ -70,7 +77,7 @@ impl Core {
         // Keep the review-to-orchestrator handoff atomic to idle observers
         // and cancellation, using the same outer lock as plan completion.
         let _plans = self.activity.plans.lock().expect("plans mutex");
-        publish_code_review(&self, &work, &review);
+        let _ = publish_code_review(&self, &work, &review);
         self.finish_recovered(
             &work.conversation,
             &format!("{CODE_REVIEW}:{}", work.task_id),
@@ -83,6 +90,41 @@ impl Core {
             .lock()
             .expect("reviews mutex")
             .remove(&work.conversation);
+    }
+
+    pub(in crate::lean) fn recover_code_review(
+        self: &Arc<Self>,
+        conversation: &str,
+        plan: &str,
+        task_id: &str,
+        turn_id: &str,
+        answer: Option<String>,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let task = self.task_unscoped(plan, task_id)?;
+        let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
+        let (recorded, posted) =
+            self.store
+                .code_review_published(turn_id, &spec.id, &review_heading(&spec))?;
+        if posted {
+            return self.store.finish_continuation(turn_id);
+        }
+        let work = self.load_code_review(conversation, plan, task)?;
+        let review = review_outcome(self, &work, answer);
+        let _plans = self.activity.plans.lock().expect("plans mutex");
+        if cancel.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if !recorded {
+            publish_code_review(self, &work, &review)?;
+        } else if let Ok(verdict) = &review {
+            publish_review_message(self, &work, verdict)?;
+        }
+        self.store.finish_continuation(turn_id)?;
+        if !cancel.load(Ordering::SeqCst) {
+            self.wake(conversation);
+        }
+        Ok(())
     }
 
     /// Open comments targeting the plan document or whole plan `plan_id`.
@@ -212,8 +254,16 @@ fn execute_code_review(core: &Core, work: &CodeReview) -> std::result::Result<Ve
     let answer = core
         .turn(setup, &work.cancel, |_, inputs| review_prompt(work, inputs))
         .map_err(|error| error.to_string())?;
+    review_outcome(core, work, answer)
+}
+
+fn review_outcome(
+    core: &Core,
+    work: &CodeReview,
+    answer: Option<String>,
+) -> std::result::Result<Verdict, String> {
     match answer {
-        Some(answer) => crate::lean::turn_result::TurnResult::review_verdict(&answer)
+        Some(answer) => TurnResult::review_verdict(&answer)
             .ok_or_else(|| "the code review ended without a review".to_owned()),
         None => Err(review_failure(core, work)),
     }
@@ -237,14 +287,8 @@ fn review_turn_setup<'a>(core: &Core, work: &'a CodeReview) -> TurnSetup<'a> {
     }
 }
 
-fn review_prompt(
-    work: &CodeReview,
-    inputs: &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-) -> String {
-    let spec = inputs.task_contract(
-        &work.spec,
-        crate::lean::agent_tools::turn_inputs::ReadFor::Review,
-    );
+fn review_prompt(work: &CodeReview, inputs: &mut TurnInputs) -> String {
+    let spec = inputs.task_contract(&work.spec, ReadFor::Review);
     tasks::code_review_prompt(
         &work.dir.to_string_lossy(),
         &spec,
@@ -268,35 +312,40 @@ fn publish_code_review(
     core: &Core,
     work: &CodeReview,
     review: &std::result::Result<Verdict, String>,
-) {
+) -> Result<()> {
     let mut payload = review_json(review);
     payload["id"] = json!(work.spec.id);
     payload["status"] = json!("done");
-    let _ = core.store.append_event(
+    core.store.append_event(
         &work.conversation,
         None,
         Some(&work.plan),
         "code_review",
         &payload,
-    );
+    )?;
     if let Ok(verdict) = review {
-        publish_review_message(core, work, verdict);
+        publish_review_message(core, work, verdict)?;
     }
+    Ok(())
 }
 
-fn publish_review_message(core: &Core, work: &CodeReview, verdict: &Verdict) {
+fn review_heading(spec: &TaskContract) -> String {
+    format!(
+        "{CODE_REVIEW_PREFIX} of task {} \"{}\", requested by the user]",
+        spec.id, spec.title
+    )
+}
+
+fn publish_review_message(core: &Core, work: &CodeReview, verdict: &Verdict) -> Result<()> {
     let findings = if verdict.findings.is_empty() {
         "No findings.".to_owned()
     } else {
         tasks::findings_text(&verdict.findings)
     };
-    let text = format!(
-        "{CODE_REVIEW_PREFIX} of task {} \"{}\", requested by the user]\n{findings}",
-        work.spec.id, work.spec.title
-    );
-    let _ = core
-        .store
-        .add_message(&work.conversation, CODE_REVIEW, &text);
+    let text = format!("{}\n{findings}", review_heading(&work.spec));
+    core.store
+        .add_message(&work.conversation, CODE_REVIEW, &text)?;
+    Ok(())
 }
 
 #[cfg(test)]

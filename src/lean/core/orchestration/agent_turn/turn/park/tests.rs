@@ -231,6 +231,8 @@ impl Running {
 
 #[path = "tests/recovery.rs"]
 mod recovery;
+#[path = "tests/role_recovery.rs"]
+mod role_recovery;
 
 fn new_conversation(core: &Core, directory: &Path) -> String {
     core.store

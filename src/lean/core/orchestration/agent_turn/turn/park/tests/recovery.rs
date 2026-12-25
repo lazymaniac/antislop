@@ -4,6 +4,7 @@
 use super::super::super::recover::Wait;
 use super::*;
 use crate::lean::agent::{self, PromptOrigin, SubmissionState};
+use crate::lean::agent_tools::turn_inputs::ParkedInput;
 use crate::lean::core::state::RecoveredResult;
 use crate::lean::native::transport::SubmissionRecord;
 use crate::lean::store::RunContext;
@@ -16,18 +17,21 @@ use crate::lean::{AUDITOR, COMMENT_ORCHESTRATOR, PLAN_REVIEWER, PLANNER, PLANNER
 const HOUR: i64 = 3_600_000;
 
 /// What the earlier daemon had recorded when it stopped.
-struct Parked {
-    role: String,
-    provider: ProviderKind,
-    reset_at_ms: Option<i64>,
-    state: SubmissionState,
-    session: Option<String>,
-    inbox: Vec<u64>,
-    upto_message: u64,
-    continuation: Continuation,
+pub(super) struct Parked {
+    pub(super) role: String,
+    pub(super) provider: ProviderKind,
+    pub(super) reset_at_ms: Option<i64>,
+    pub(super) state: SubmissionState,
+    pub(super) session: Option<String>,
+    pub(super) inbox: Vec<u64>,
+    pub(super) upto_message: u64,
+    pub(super) continuation: Continuation,
+    pub(super) policy: ParkPolicy,
+    pub(super) cwd: Option<PathBuf>,
+    pub(super) inputs: Vec<ParkedInput>,
 }
 
-fn parked(role: &str) -> Parked {
+pub(super) fn parked(role: &str) -> Parked {
     Parked {
         role: role.into(),
         provider: ProviderKind::Claude,
@@ -37,11 +41,14 @@ fn parked(role: &str) -> Parked {
         inbox: vec![],
         upto_message: 0,
         continuation: Continuation::Orchestration,
+        policy: ParkPolicy::Role,
+        cwd: None,
+        inputs: vec![],
     }
 }
 
 impl Harness {
-    fn running(&self, record: &Parked, plan: Option<&str>) -> String {
+    pub(super) fn running(&self, record: &Parked, plan: Option<&str>) -> String {
         let store = &self.core.store;
         let provider = agent::name(record.provider);
         let turn = store
@@ -61,7 +68,10 @@ impl Harness {
                 role: record.role.clone(),
                 provider: provider.into(),
                 profile: "agent".into(),
-                cwd: self.directory.path().into(),
+                cwd: record
+                    .cwd
+                    .clone()
+                    .unwrap_or_else(|| self.directory.path().into()),
                 add_dirs: vec![],
                 provider_thread_id: None,
                 provider_session_id: record.session.clone(),
@@ -88,13 +98,13 @@ impl Harness {
         turn
     }
 
-    fn park_record(&self, record: &Parked, turn: &str, claim: Option<String>) {
+    pub(super) fn park_record(&self, record: &Parked, turn: &str, claim: Option<String>) {
         self.core
             .store
             .park(&ParkRequest {
                 turn: turn.into(),
                 claim,
-                policy: ParkPolicy::Role,
+                policy: record.policy.clone(),
                 session_scope: String::new(),
                 spec: ParkedSpec {
                     signature: "signature".into(),
@@ -111,7 +121,7 @@ impl Harness {
                     ..Attribution::default()
                 },
                 continuation: record.continuation.clone(),
-                inputs: vec![],
+                inputs: record.inputs.clone(),
                 reset_at_ms: record.reset_at_ms,
                 raw_line: LIMIT.into(),
                 raw_screen: format!("{LIMIT} raw screen"),
@@ -119,14 +129,14 @@ impl Harness {
             .unwrap();
     }
 
-    fn fabricate(&self, record: &Parked) -> String {
+    pub(super) fn fabricate(&self, record: &Parked) -> String {
         let turn = self.running(record, None);
         self.park_record(record, &turn, None);
         turn
     }
 
     /// Stops this daemon and starts another on the same state.
-    fn reopen(&mut self, startup: Startup) {
+    pub(super) fn reopen(&mut self, startup: Startup) {
         let other = Core::open(&self.directory.path().join("other"), self.config.clone()).unwrap();
         let old = std::mem::replace(&mut self.core, other);
         let weak = Arc::downgrade(&old);
@@ -144,7 +154,7 @@ impl Harness {
         ));
     }
 
-    fn advance_to(&self, at_ms: i64) {
+    pub(super) fn advance_to(&self, at_ms: i64) {
         self.core
             .native
             .park
@@ -507,7 +517,7 @@ fn parked_recovery_identity_recovers_only_an_unambiguous_recorded_session() {
 }
 
 impl Harness {
-    fn queue_mail(&self, role: &str) -> u64 {
+    pub(super) fn queue_mail(&self, role: &str) -> u64 {
         let mail = store::Mail {
             id: 0,
             created_ms: 0,
@@ -954,7 +964,7 @@ fn stop_after_receipt(harness: &Harness, record: &Parked, result: &serde_json::V
     turn
 }
 
-fn settle_with(harness: &Harness, turn: &str, result: &serde_json::Value) {
+pub(super) fn settle_with(harness: &Harness, turn: &str, result: &serde_json::Value) {
     let store = &harness.core.store;
     let claim = store.claim_parked(turn).unwrap().unwrap();
     store
@@ -971,7 +981,7 @@ fn settle_with(harness: &Harness, turn: &str, result: &serde_json::Value) {
 
 impl Harness {
     /// The only task of an accepted plan in execution.
-    fn accepted_task(&self) -> store::Task {
+    pub(super) fn accepted_task(&self) -> store::Task {
         let store = &self.core.store;
         let task = store
             .add_plan(
@@ -987,6 +997,13 @@ impl Harness {
             )
             .unwrap()
             .remove(0);
+        self.accept(&task.plan_id);
+        task
+    }
+
+    /// Puts `plan` of this conversation into execution.
+    pub(super) fn accept(&self, plan: &str) {
+        let store = &self.core.store;
         store
             .interview_summary(&self.conversation, "summary", 0)
             .unwrap();
@@ -999,10 +1016,9 @@ impl Harness {
             .unwrap();
         let scope = store.create_scope(&self.conversation, "scope").unwrap();
         store
-            .bind_plan_scope(&self.conversation, &task.plan_id, &scope.id)
+            .bind_plan_scope(&self.conversation, plan, &scope.id)
             .unwrap();
-        store.queue_plan(&self.conversation, &task.plan_id).unwrap();
-        task
+        store.queue_plan(&self.conversation, plan).unwrap();
     }
 
     /// An audit of an approved plan that settled before anyone applied it.
@@ -1070,7 +1086,7 @@ impl Harness {
         });
     }
 
-    fn owed(&self) -> i64 {
+    pub(super) fn owed(&self) -> i64 {
         self.core
             .store
             .db()

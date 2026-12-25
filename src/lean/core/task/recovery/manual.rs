@@ -10,15 +10,98 @@ struct ManualReview {
     verdict: Verdict,
 }
 
+impl ManualReview {
+    fn settled(
+        spec: &TaskContract,
+        snapshot: String,
+        base: String,
+        stat: String,
+        mut verdict: Verdict,
+    ) -> Self {
+        let obligations = tasks::obligations(spec);
+        tasks::settle(&mut verdict, &obligations, !spec.change_kind.has_delivery());
+        Self {
+            snapshot,
+            base,
+            stat,
+            verdict,
+        }
+    }
+}
+
+/// A verdict, or why the reviewer gave none after the task was updated for it.
+type Reviewed = std::result::Result<Verdict, &'static str>;
+
 pub(super) fn apply(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     let review = prepare_review(core, work)?;
-    update_review_state(work, &review)?;
+    conclude(core, work, &review)
+}
+
+fn conclude(core: &Arc<Core>, work: &mut RecoveryWork, review: &ManualReview) -> Result<()> {
+    update_review_state(work, review)?;
     let fixed = git::changed_files(&work.project, &review.base, &review.snapshot)?;
-    work.task.feedback = Some(feedback(&review, &work.spec, &fixed, work.task.round));
+    work.task.feedback = Some(feedback(review, &work.spec, &fixed, work.task.round));
     if review.verdict.approved {
-        finish::approve(core, work, &review, &fixed)
+        finish::approve(core, work, review, &fixed)
     } else {
-        finish::reject(core, work, &review, &fixed)
+        finish::reject(core, work, review, &fixed)
+    }
+}
+
+impl Core {
+    pub(in crate::lean) fn recover_manual_review(
+        self: &Arc<Self>,
+        conversation: &str,
+        task: &mut Task,
+        answer: Option<String>,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<()> {
+        let project = PathBuf::from(self.store.conversation(conversation)?.project);
+        let spec: TaskContract = serde_json::from_value(task.spec.clone())?;
+        let base = task
+            .base
+            .clone()
+            .ok_or_else(|| Error::Invalid("manual recovery review has no recorded base".into()))?;
+        let snapshot = task.result.clone().ok_or_else(|| {
+            Error::Invalid("manual recovery review has no recorded snapshot".into())
+        })?;
+        let applied = task.status == status::NEEDS_USER
+            && task
+                .verdict
+                .as_ref()
+                .is_some_and(|verdict| verdict["result"] == snapshot.as_str());
+        if applied {
+            return Ok(());
+        }
+        let token = self.task_freshness_token(conversation, &task.plan_id, &task.id)?;
+        let mut work = RecoveryWork {
+            req: TaskRecoveryRequest {
+                conversation: conversation.to_owned(),
+                plan: task.plan_id.clone(),
+                task: task.id.clone(),
+                action: RecoveryAction::ReviewManualSnapshot,
+                freshness_token: token.clone(),
+                message: None,
+                consent_files: None,
+            },
+            actor: "user".into(),
+            project: project.clone(),
+            config: self.config_snapshot(),
+            spec,
+            task: task.clone(),
+            token,
+            integrated_files: Vec::new(),
+            preserved_branch: None,
+            notice: None,
+            cancel: cancel.clone(),
+        };
+        if let Ok(verdict) = decode_answer(self, &mut work, &answer, cancel)? {
+            let stat = git::diff_stat(&project, &base, &snapshot)?;
+            let review = ManualReview::settled(&work.spec, snapshot, base, stat, verdict);
+            conclude(self, &mut work, &review)?;
+        }
+        *task = work.task;
+        Ok(())
     }
 }
 
@@ -96,19 +179,9 @@ fn prepare_review(core: &Core, work: &mut RecoveryWork) -> Result<ManualReview> 
         core.set_status(&work.req.conversation, &mut work.task, status::REVIEWING)?;
     }
     let verdict = run_reviewer(core, work, &snapshot, &changes)?;
-    let obligations = tasks::obligations(&work.spec);
-    let mut verdict = verdict;
-    tasks::settle(
-        &mut verdict,
-        &obligations,
-        !work.spec.change_kind.has_delivery(),
-    );
-    Ok(ManualReview {
-        snapshot,
-        base,
-        stat,
-        verdict,
-    })
+    Ok(ManualReview::settled(
+        &work.spec, snapshot, base, stat, verdict,
+    ))
 }
 
 fn run_reviewer(
@@ -133,21 +206,26 @@ fn run_reviewer(
     // same untrusted inputs block as the normal task review path.
     let comments = core.check_comments(&work.req.conversation, &work.task.plan_id, &work.spec.id);
     let cancel = work.cancel.clone();
-    let answer = core.turn(setup, &cancel, |session, inputs| {
-        let fresh = session.introduce();
-        reviewer_prompt(
-            &project,
-            &work.spec,
-            work.task.report.as_deref().unwrap_or(""),
-            changes,
-            fresh,
-            &upstream,
-            &comments,
-            inputs,
-        )
-    })?;
+    let answer = core.turn_as(
+        TurnCaller::ManualReview,
+        setup,
+        &cancel,
+        |session, inputs| {
+            let fresh = session.introduce();
+            reviewer_prompt(
+                &project,
+                &work.spec,
+                work.task.report.as_deref().unwrap_or(""),
+                changes,
+                fresh,
+                &upstream,
+                &comments,
+                inputs,
+            )
+        },
+    )?;
     require(!cancel.load(Ordering::SeqCst), "manual recovery cancelled")?;
-    decode_answer(core, work, &answer, &cancel)
+    decode_answer(core, work, &answer, &cancel)?.map_err(|reason| Error::Invalid(reason.into()))
 }
 
 fn reviewer_setup<'a>(
@@ -622,12 +700,12 @@ fn decode_answer(
     work: &mut RecoveryWork,
     answer: &Option<String>,
     cancel: &AtomicBool,
-) -> Result<Verdict> {
+) -> Result<Reviewed> {
     let Some(answer) = answer else {
         return failed_reviewer(core, work, cancel);
     };
     match serde_json::from_str::<turn_result::TurnResult>(answer)? {
-        turn_result::TurnResult::Review { verdict, .. } => Ok(verdict),
+        turn_result::TurnResult::Review { verdict, .. } => Ok(Ok(verdict)),
         turn_result::TurnResult::NeedsInput {
             request,
             checkpoint,
@@ -638,14 +716,14 @@ fn decode_answer(
     }
 }
 
-fn failed_reviewer(core: &Core, work: &mut RecoveryWork, cancel: &AtomicBool) -> Result<Verdict> {
+fn failed_reviewer(core: &Core, work: &mut RecoveryWork, cancel: &AtomicBool) -> Result<Reviewed> {
     let _graph = core.locks.graph();
     let _integration = core.locks.integration();
     super::ensure_current(core, work)?;
     let reviewer = format!("reviewer:{}", work.task.id);
     core.stop_task(&work.req.conversation, &mut work.task, &reviewer, cancel)?;
-    Err(Error::Invalid(
-        "manual snapshot reviewer failed; inspect its raw turn error".into(),
+    Ok(Err(
+        "manual snapshot reviewer failed; inspect its raw turn error",
     ))
 }
 
@@ -654,15 +732,13 @@ fn awaiting_answer(
     work: &mut RecoveryWork,
     request: &str,
     checkpoint: String,
-) -> Result<Verdict> {
+) -> Result<Reviewed> {
     let _graph = core.locks.graph();
     let _integration = core.locks.integration();
     super::ensure_current(core, work)?;
     work.task.report = Some(checkpoint);
     core.wait_for_question(&work.req.conversation, &mut work.task, request, true)?;
-    Err(Error::Invalid(
-        "manual snapshot awaits orchestrator answer".into(),
-    ))
+    Ok(Err("manual snapshot awaits orchestrator answer"))
 }
 
 fn update_review_state(work: &mut RecoveryWork, review: &ManualReview) -> Result<()> {

@@ -1,4 +1,6 @@
 use super::*;
+use crate::lean::agent_tools::turn_inputs::TurnInputs;
+use crate::lean::prompt_context::SessionContext;
 
 #[path = "turn/execute.rs"]
 mod execute;
@@ -68,10 +70,17 @@ impl Core {
         &self,
         setup: TurnSetup<'_>,
         cancel: &AtomicBool,
-        prompt: impl FnOnce(
-            crate::lean::prompt_context::SessionContext,
-            &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
-        ) -> String,
+        prompt: impl FnOnce(SessionContext, &mut TurnInputs) -> String,
+    ) -> Result<Option<String>> {
+        self.turn_as(TurnCaller::Role, setup, cancel, prompt)
+    }
+
+    pub(in crate::lean) fn turn_as(
+        &self,
+        caller: TurnCaller,
+        setup: TurnSetup<'_>,
+        cancel: &AtomicBool,
+        prompt: impl FnOnce(SessionContext, &mut TurnInputs) -> String,
     ) -> Result<Option<String>> {
         if let Some(answer) = self.take_recovered_result(&setup)? {
             return Ok(answer);
@@ -95,7 +104,7 @@ impl Core {
             json!({"role":state.role,"provider":state.provider}),
         );
         let (turn, role) = (state.turn.id.clone(), state.role.clone());
-        let outcome = execute::execute(self, state, cancel, prompt, &events);
+        let outcome = execute::execute(self, state, cancel, prompt, &events, caller);
         let answer = finish::finish(self, outcome, events, cancel)?;
         if answer.is_none() || !reply_owed_until_stored(&role) {
             self.store.finish_continuation(&turn)?;

@@ -22,9 +22,10 @@ pub(super) fn execute(
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
     ) -> String,
     events: &TurnEvents<'_>,
+    caller: TurnCaller,
 ) -> Result<agent::Outcome> {
     let profile = state.profile.as_ref().map_err(clone_error)?.clone();
-    execute_profile(core, &state, profile, cancel, prompt, events)
+    execute_profile(core, &state, profile, cancel, prompt, events, caller)
 }
 
 fn execute_profile(
@@ -37,6 +38,7 @@ fn execute_profile(
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
     ) -> String,
     events: &TurnEvents<'_>,
+    caller: TurnCaller,
 ) -> Result<agent::Outcome> {
     let _execution = enter_execution(core, state, cancel)?;
     check_task_inputs(core, &state.role)?;
@@ -58,6 +60,7 @@ fn execute_profile(
         cancel,
         events,
         prompt: &text,
+        caller,
     };
     let outcome = run_cli(&turn, &mut prepared);
     *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();

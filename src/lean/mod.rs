@@ -281,6 +281,15 @@ struct PlanProposal<'a> {
     specs: &'a [TaskContract],
 }
 
+/// Who runs a turn, where the role alone does not say how to go on with its
+/// result: repair and manual review reuse the task's worker and reviewer roles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::lean) enum TurnCaller {
+    Role,
+    IntegrationRepair,
+    ManualReview,
+}
+
 #[derive(Clone, Debug)]
 enum SessionPolicy {
     Role,

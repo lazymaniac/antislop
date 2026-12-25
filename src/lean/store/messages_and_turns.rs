@@ -136,6 +136,23 @@ impl Store {
         Ok(turn)
     }
 
+    /// The position of the newest turn of `conversation`; later turns follow it.
+    pub(in crate::lean) fn newest_turn_position(&self, conversation: &str) -> Result<i64> {
+        Ok(self.db().query_row(
+            "SELECT coalesce(max(rowid),0) FROM turns WHERE conversation_id=?1",
+            [conversation],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(in crate::lean) fn turn_started_after(&self, turn: &str, position: i64) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT rowid>?2 FROM turns WHERE id=?1",
+            params![turn, position],
+            |row| row.get(0),
+        )?)
+    }
+
     fn resolve_turn_plan(
         tx: &rusqlite::Transaction<'_>,
         role: &str,

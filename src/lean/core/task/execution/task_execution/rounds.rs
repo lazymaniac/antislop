@@ -1,5 +1,6 @@
 use super::{Execution, RoundState};
 use super::{review, worker};
+use crate::lean::daemon::activation::gate_approval;
 use crate::lean::*;
 
 struct FinishedWorker {
@@ -9,6 +10,94 @@ struct FinishedWorker {
 }
 
 impl Execution<'_> {
+    pub(super) fn recover(mut self, round: u32, answer: String, reviewer: bool) -> Result<()> {
+        if self.spec.integration_batch {
+            return self.run_batch_integration();
+        }
+        if self.resume_approved_writer()? {
+            return self.integrate_approved();
+        }
+        let mut state = self.round_state()?;
+        let next = if reviewer {
+            self.recover_reviewer_round(round, &mut state, answer)?
+        } else {
+            self.recover_worker_round(round, &mut state, answer)?
+        };
+        if !next {
+            return Ok(());
+        }
+        for round in (round + 1).. {
+            if !self.run_round(round, &mut state)? {
+                return Ok(());
+            }
+        }
+        self.exhausted()
+    }
+
+    fn recover_worker_round(
+        &mut self,
+        round: u32,
+        state: &mut RoundState,
+        answer: String,
+    ) -> Result<bool> {
+        self.task.round = round;
+        self.task.verdict = None;
+        let started = std::time::SystemTime::now();
+        let Some(finished) = self.finish_worker_report(round, answer)? else {
+            return Ok(false);
+        };
+        if gate_approval(self.core, self.task)? {
+            return Ok(false);
+        }
+        let Some(verdict) =
+            self.review_round(round, state, &finished.report, finished.changes.as_deref())?
+        else {
+            return Ok(false);
+        };
+        self.settle_round(state, verdict, finished, started)
+    }
+
+    fn recover_reviewer_round(
+        &mut self,
+        round: u32,
+        state: &mut RoundState,
+        answer: String,
+    ) -> Result<bool> {
+        self.task.round = round;
+        if let Some(verdict) = self
+            .task
+            .verdict
+            .as_ref()
+            .filter(|verdict| verdict["round"] == round)
+        {
+            if verdict["approved"] != true {
+                return Ok(true);
+            }
+            self.approve_round()?;
+            return Ok(false);
+        }
+        let started = std::time::SystemTime::now();
+        let raw = self
+            .core
+            .store
+            .completed_task_output(self.task)?
+            .to_string();
+        let Some(finished) = self.finish_worker_report(round, raw)? else {
+            return Ok(false);
+        };
+        let Some(verdict) = review::parse_verdict(
+            self.core,
+            self.conversation,
+            self.task,
+            answer,
+            &finished.report,
+        )?
+        else {
+            return Ok(false);
+        };
+        self.settle_round(state, verdict, finished, started)
+    }
+
     pub(super) fn run_round(&mut self, round: u32, state: &mut RoundState) -> Result<bool> {
         self.task.round = round;
         self.task.verdict = None;
@@ -20,7 +109,7 @@ impl Execution<'_> {
         let Some(finished) = self.finish_worker_report(round, report)? else {
             return Ok(false);
         };
-        if crate::lean::daemon::activation::gate_approval(self.core, self.task)? {
+        if gate_approval(self.core, self.task)? {
             return Ok(false);
         }
         let Some(verdict) =

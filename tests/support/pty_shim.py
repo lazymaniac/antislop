@@ -617,7 +617,13 @@ def main():
         dialog("turn", fd)
         prompt = pasted.rsplit("\n\n---\n", 1)[0]
         with open(here + ".prompts", "a") as record:
-            record.write(json.dumps({"turn": turn, "prompt": prompt}) + "\n")
+            record.write(json.dumps({"turn": turn, "prompt": prompt, "tools": sorted(tools)}) + "\n")
+        if os.path.exists(here + ".read_input"):
+            with open(here + ".read_input") as wanted:
+                arguments = {"turn": turn, "input": wanted.read()}
+            response = rpc("tools/call", {"name": "read_turn_input", "arguments": arguments}, 44)
+            with open(here + ".inputs_read", "a") as record:
+                record.write(json.dumps({"turn": turn, "response": response}) + "\n")
         active_session = resume or session_id_arg
         if active_session:
             with open(here + ".used_sessions", "a") as record:
