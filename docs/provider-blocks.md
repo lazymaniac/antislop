@@ -1,14 +1,17 @@
 # Provider blocks
 
 Which failures let a turn move to a fallback agent, and how each is recognised.
-The classifier is `src/lean/native/blocks.rs`; a running session calls it from
+The README section [Provider fallback](../README.md#provider-fallback) says how
+to configure it and what a switch does. The classifier is
+`src/lean/native/blocks.rs`; a running session calls it from
 `src/lean/native/session/detection.rs`. A message that no shape matches in full
 is not a block, so no switch.
 
 ## When a session records a block
 
-Detection is off unless the turn has another profile to move to
-(`Session::set_fallback_available`). While on:
+Detection is off unless the turn's profile has a fallback chain
+(`Session::set_fallback_available`); it then stays on for every profile of the
+chain, the last one included. While on:
 
 - A stop that `stops.rs` reports, or a CLI that exits, is a block only if a shape
   matches output printed since the prompt and the CLI is no longer working. The
@@ -23,7 +26,8 @@ Detection is off unless the turn has another profile to move to
   starts at the left edge without the mark of a message, tool output or box.
   Wrapped messages and tool output that mention a retry therefore do not count.
   OpenCode's overload line is itself a retry line, so it records no block.
-- `start_failed` is a CLI that exited before it took the prompt. It is also an
+- `start_failed` is a CLI that exited, or never connected, before it took the
+  prompt. It is restarted once before the turn switches. It is also an
   Agy or Gemini launch that antislop refused because the CLI's one-time setup
   (`antislop setup agy`, `sudo antislop setup gemini`) is missing. No CLI runs
   then, so there is no startup restart. The setup is checked on every turn and
@@ -50,7 +54,7 @@ Detection is off unless the turn has another profile to move to
     source, cited after `source:`. The screen layout around it was not recorded.
   - `synthetic`: built for the test, not observed as a whole.
   - `no sample`: no trustworthy message exists, so nothing is matched.
-- **Action** is what the classifier allows; the switch itself is a later task.
+- **Action** says whether the block lets the turn switch.
 
 Sources cited below (versions installed on 2026-12-25):
 Claude Code errors page <https://code.claude.com/docs/en/errors>; Claude Code
@@ -93,7 +97,7 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | unavailable | Codex | `■ Selected model is at capacity. Please try a different model.`; `■ exceeded retry limit, last status: 429 …` or `503 …` | May switch | documented: `codex/unavailable-documented-capacity.txt`, `codex/unavailable-documented-retry-limit.txt` (source: codex-cli binary) |
 | unavailable | Agy | `Our servers are experiencing high traffic right now, please try again in a minute.` | May switch | documented: `agy/unavailable-documented-traffic.txt` (source: agy binary) |
 | unavailable | Gemini | `We are currently experiencing high demand….` (alone, for a model name, or for `all Pro models`) together with `/model to switch models.` | May switch | documented: `gemini/unavailable-documented-demand.txt`, `gemini/unavailable-documented-demand-pro.txt` (source: gemini-cli bundle) |
-| unavailable | OpenCode | `Provider is overloaded [retrying … attempt #…]` | May switch | documented: `opencode/unavailable-documented-overloaded.txt` (source: opencode binary) |
+| unavailable | OpenCode | `Provider is overloaded [retrying … attempt #…]` | No switch: the line is a retry status | documented: `opencode/unavailable-documented-overloaded.txt` (source: opencode binary) |
 | unavailable | Pi | adapter errors: connection refused, `terminated: other side closed (UND_ERR_SOCKET)`, `409` model busy while unload is pending, model being unloaded | May switch | real: `pi/unavailable-real-connection-refused.txt`, `pi/unavailable-real-socket-closed.txt`, `pi/unavailable-real-model-busy.txt`, `pi/unavailable-real-model-unloading.txt` |
 | unavailable | Pi | **Local-model memory** (separate entry `PI_LOCAL_MEMORY`): Metal out of memory, oMLX prefill guard, oMLX mid-prefill abort | May switch | real: `pi/unavailable-real-metal-memory.txt`, `pi/unavailable-real-prefill-guard.txt`, `pi/unavailable-real-mid-prefill.txt` (the last two are excerpts) |
 | unavailable | Pi | **Local-model memory**: the oMLX prefill guard inside `400: {"message": …}` | May switch | synthetic: `pi/unavailable-synthetic-prefill-guard-http.txt` |
@@ -123,6 +127,9 @@ other form, nor for a 5-hour limit whose next occurrence is more than 5 h 10 min
 away: its reset has just passed. A 5-hour limit is one named `5-hour limit` or
 `session limit`, or shown by Claude's `Usage limit reached ·` or
 `Usage limit reached again ·` lines.
+
+A blocked profile is remembered until its reset time, or for 5 minutes when
+there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
 
 ## Known limits
 

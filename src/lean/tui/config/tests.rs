@@ -3256,7 +3256,8 @@ fn saving_keeps_fallback_lists_and_comments_and_warns_about_a_shared_provider() 
     assert_eq!(config.profiles["agent"].fallback, ["backup"]);
     assert_eq!(config.profiles["backup"].fallback, ["last"]);
     assert!(config.profiles["last"].fallback.is_empty());
-    assert_eq!(saved.matches("fallback = ").count(), 2, "{saved}");
+    let keys = saved.lines().filter(|line| line.starts_with("fallback = "));
+    assert_eq!(keys.count(), 2, "{saved}");
     assert!(saved.contains("fallback = [\"last\"] # then this one\n"));
     assert!(saved.contains("# The first backup."));
     assert!(saved.contains("# Copy to your project"));

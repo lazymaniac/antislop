@@ -132,8 +132,9 @@ antislop doctor    # checks the configuration and that every profile's CLI launc
 antislop           # opens the TUI
 ```
 
-`antislop init` routes all work to the CLIs it finds. A plan never starts while
-a CLI it needs cannot be launched: the refusal names the profiles that would.
+`antislop init` routes all work to the CLIs it finds. A plan does not start while
+a route has no profile that can be launched, counting its
+[fallbacks](#provider-fallback): the refusal names what was tried.
 
 Then just type what you want:
 
@@ -197,6 +198,99 @@ keyboard-reachable (Shift+←/→ sections, ↑/↓ fields, Ctrl+S save, Ctrl+R
 refresh, Ctrl+O model discovery, Ctrl+N/Ctrl+D add/delete, F1 help) and
 pointer use is optional. Terminals below 12×5 show a minimum-size guard
 instead of the panel.
+
+### Provider fallback
+
+A profile can name other profiles to continue with when its provider stops it:
+
+```toml
+[profiles.planner]
+provider = "claude"
+effort = "high"
+fallback = ["planner-backup"]
+
+[profiles.planner-backup]
+provider = "codex"
+effort = "high"
+```
+
+`fallback` works wherever the profile is routed: orchestrator, planner, workers
+and reviewers. Each backup needs its `[providers.*]` table. Use a separate
+profile such as `planner-backup`: a profile cannot name itself, and circular
+fallbacks (`a` → `b` → `a`) are rejected, as are unknown or repeated names.
+
+Order is depth-first. With `a.fallback = ["b", "c"]` and `b.fallback = ["d"]`,
+the order is `a`, `b`, `d`, `c`. Each profile is tried at most once per turn.
+Without a `fallback` list nothing changes.
+
+**What causes a switch:**
+
+- the usage quota is used up;
+- the CLI is logged out or asks you to log in;
+- the CLI's executable is missing, or the CLI fails to start (after one restart);
+- the provider is overloaded or failing, and the CLI has stopped retrying. Only
+  these messages count:
+  - Claude: repeated 529 overloaded errors, a 500 server error, or server-side
+    throttling;
+  - Codex: the model is at capacity, or 429 or 503 after its retries;
+  - Agy: high traffic;
+  - Gemini: high demand;
+- with Pi, after it stops retrying: a lost connection to the model server, a busy
+  or unloading model, or a local model running out of memory.
+
+OpenCode and Pi have no overload or server-error message that switches.
+
+An agent whose one-time setup is missing (`antislop setup agy`,
+`sudo antislop setup gemini`) is replaced by its fallback too. The setup is
+checked on every turn instead of being remembered for 5 minutes, so the agent is
+used again as soon as the setup is done.
+
+**What does not:** a failed or rejected task result, an approval dialog, your own
+cancel or pause, stopping or restarting the daemon, a crash in mid-work without a
+recognised provider message, and agent text or code that only mentions a quota or
+login.
+
+**After a switch** the blocked CLI is stopped and the fallback starts a fresh
+session. Edits in the worktree stay, and the fallback is told to inspect them
+before going on. Pending messages and comments move to it. The transcript shows
+the switch.
+
+**Blocked profiles are remembered** per project: until the reset time the
+provider announced, when antislop can read it (a clock time in your local zone),
+otherwise for 5 minutes. Meanwhile new turns start with a fallback that is not
+blocked. When every profile is blocked, the turn fails with
+`[all_profiles_blocked]` and each profile's reason, and a task waits for you.
+Retrying tries the providers again.
+
+A fallback on the same provider is allowed, but it may share the same quota or
+login, so it can be blocked too.
+
+**In the TUI** configuration editor, press `Enter` on a profile's `fallback`
+field: `a` adds, `x` or `Del` removes, `u`/`d` or `Shift+↑/↓` reorders, `Enter`
+applies and `Esc` cancels. Then save with `Ctrl+S`.
+
+**`antislop doctor`** checks that every profile's CLI launches, fallbacks
+included, and shows which profiles each one backs up. A missing CLI is a failure
+even when a fallback covers it. A same-provider fallback gets a warning. It also
+checks Agy's setup, but not Gemini's, and it cannot tell whether you are logged
+in or have quota left.
+
+**Limits:**
+
+- Switching depends on recognising the provider's message. Only part of them
+  come from real recordings: some Claude usage-limit lines, the Agy and Gemini
+  sign-in screens, and Pi's connection, model and memory errors. The rest are
+  taken from CLI documentation, source or binaries, or are synthetic, and may
+  look different on screen.
+- An unrecognised message does not switch; the error is reported raw.
+- OpenCode's login errors are not recognised.
+- Output that repeats a whole message can be mistaken for the CLI's own: with its
+  leading mark (such as `⎿` or `■`) for Claude and Codex, or alone on its line
+  for Agy, Gemini, OpenCode and the login screens.
+- Older antislop versions reject a configuration file that uses `fallback`.
+
+[docs/provider-blocks.md](docs/provider-blocks.md) lists every recognised message
+and where it comes from.
 
 ### Reviewer risk catalog (`[review_risks]`)
 
