@@ -492,6 +492,8 @@ fn native_cli_keeps_its_cells(theme: &Theme) {
             started_ms: 0,
             finished_ms: None,
             pid: None,
+            profile: None,
+            switched_to: None,
         });
     let screen = crate::lean::terminal::Screen {
         handle: "theme-test".into(),

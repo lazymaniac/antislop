@@ -1,3 +1,4 @@
+use super::provider_blocks;
 use super::*;
 
 impl Store {
@@ -63,7 +64,8 @@ fn plan_history_sessions(
     plan_id: &str,
     tasks: &[Task],
 ) -> Result<(Vec<SessionInfo>, Vec<PlanAgentInfo>)> {
-    let turns = plan_history_turn_rows(db, conversation, plan_id, tasks)?;
+    let mut turns = plan_history_turn_rows(db, conversation, plan_id, tasks)?;
+    provider_blocks::name_switched_turns(db, conversation, &mut turns)?;
     let agents = plan_history_agents(&turns, tasks);
     Ok((turns, agents))
 }
@@ -81,10 +83,12 @@ fn plan_history_turn_rows(
             .collect::<Vec<_>>(),
     )?;
     let mut turn_stmt = db.prepare(
-        "SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid, rowid AS sort_rowid
+        "SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid, rowid AS sort_rowid,
+                (SELECT profile FROM run_contexts WHERE turn_id=turns.id) AS profile
          FROM turns WHERE conversation_id=?1 AND plan_id=?2
          UNION ALL
-         SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid, rowid AS sort_rowid
+         SELECT id, plan_id, role, provider, session_id, status, error, upto_message, started_ms, finished_ms, pid, rowid AS sort_rowid,
+                (SELECT profile FROM run_contexts WHERE turn_id=turns.id) AS profile
          FROM turns WHERE conversation_id=?1 AND (plan_id IS NULL OR plan_id<>?2)
            AND role IN (
              SELECT 'worker:' || value FROM json_each(?3)
@@ -107,6 +111,8 @@ fn plan_history_turn_rows(
                 started_ms: row.get(8)?,
                 finished_ms: row.get(9)?,
                 pid: row.get(10)?,
+                profile: row.get(12)?,
+                switched_to: None,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?)
@@ -156,6 +162,7 @@ fn plan_history_agents(turns: &[SessionInfo], tasks: &[Task]) -> Vec<PlanAgentIn
         agent.turns_count += 1;
         agent.status.clone_from(&turn.status);
         agent.provider.clone_from(&turn.provider);
+        agent.profile.clone_from(&turn.profile);
     }
     agents.into_values().collect()
 }
@@ -172,6 +179,7 @@ fn plan_agent_for_turn(turn: &SessionInfo, tasks: &[Task]) -> PlanAgentInfo {
     PlanAgentInfo {
         role: turn.role.clone(),
         provider: turn.provider.clone(),
+        profile: turn.profile.clone(),
         model: None,
         task_id: task_id.map(str::to_owned),
         task_label,

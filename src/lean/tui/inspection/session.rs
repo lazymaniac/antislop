@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::same_task_agent;
 
 /// Adds the final answers of `turn` to `builder`; the agent's report is the
 /// only session text retained for other agents to build on.
@@ -44,17 +45,13 @@ pub(in crate::lean::tui) fn load_prompts(
     key: &str,
     task: &mut Value,
 ) -> Result<()> {
-    let task_role = crate::lean::task_role(key).map(|(_, reviewer)| reviewer);
     let planning = view::planning_specialist(key).is_some();
     let mut prompts = Vec::new();
     for run in task["turns"].as_array().into_iter().flatten() {
-        let matches_role = run["role"].as_str().is_some_and(|role| {
-            role == key
-                || task_role.is_some_and(|reviewer| {
-                    crate::lean::task_role(role).is_some_and(|(_, stored)| reviewer == stored)
-                })
-        });
-        if !matches_role {
+        if !run["role"]
+            .as_str()
+            .is_some_and(|role| same_task_agent(role, key))
+        {
             continue;
         }
         let Some(turn) = run["turn_id"].as_str() else {
@@ -249,6 +246,7 @@ fn selected_run_index(runs: &[Value], selected: Option<u64>) -> usize {
 fn session_metadata(runs: &[Value], index: usize) -> Value {
     let mut task = serde_json::json!({
         "round": index,
+        "_runs": runs,
         "_rounds": runs.iter().enumerate().map(|(round, run)| {
             serde_json::json!({"round": round, "turn_id": run["turn_id"]})
         }).collect::<Vec<_>>()
@@ -357,13 +355,26 @@ fn append_result_document_header(
 }
 
 fn append_run_status(builder: &mut document::Builder, run: &Value) -> Result<()> {
+    let agent = view::profile_label(
+        run["profile"].as_str(),
+        run["provider"].as_str().unwrap_or_default(),
+    );
+    let switched = run["switched_to"].is_string();
     builder.append("", |sink| {
+        if !agent.is_empty() {
+            sink(&format!("Agent: {agent}\n"))?;
+        }
         sink(&format!(
             "Status: {}\n",
-            run["status"].as_str().unwrap_or("unknown")
+            if switched {
+                "switched to another agent"
+            } else {
+                run["status"].as_str().unwrap_or("unknown")
+            }
         ))?;
         if let Some(error) = run["error"].as_str() {
-            sink(&format!("Error: {error}\n"))?;
+            let heading = if switched { "Reason" } else { "Error" };
+            sink(&format!("{heading}: {error}\n"))?;
         }
         Ok(())
     })
@@ -574,6 +585,45 @@ mod tests {
             !text.contains("Internal activity") && !text.contains("\"type\":"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn run_history_names_the_profile_and_marks_a_switched_attempt() {
+        use std::thread::sleep;
+        use std::time::{Duration, Instant};
+
+        let state = tempfile::tempdir().unwrap();
+        for (run, expected) in [
+            (
+                json!({"status":"failed","error":"claude: command not found","profile":"opus",
+                    "provider":"claude","switched_to":"next"}),
+                "Agent: opus (claude)\nStatus: switched to another agent\nReason: claude: command not found",
+            ),
+            (
+                json!({"status":"failed","error":"login required","provider":"claude"}),
+                "Agent: claude\nStatus: failed\nError: login required",
+            ),
+            (json!({"status":"done"}), "Status: done"),
+        ] {
+            let mut builder = document::Builder::new(state.path()).unwrap();
+            append_run_status(&mut builder, &run).unwrap();
+            let document = builder.finish().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let page = loop {
+                if let Some(page) = document.viewport(100, 100, 0, false).unwrap() {
+                    break page;
+                }
+                assert!(Instant::now() < deadline);
+                sleep(Duration::from_millis(5));
+            };
+            let text = page
+                .lines
+                .into_iter()
+                .map(|(_, line)| line)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert_eq!(text.trim_end(), expected);
+        }
     }
 
     #[test]

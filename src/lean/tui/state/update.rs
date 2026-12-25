@@ -175,6 +175,8 @@ mod tests {
             started_ms: 0,
             finished_ms: None,
             pid: None,
+            profile: None,
+            switched_to: None,
         }
     }
 

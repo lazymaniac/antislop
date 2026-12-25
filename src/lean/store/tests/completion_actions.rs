@@ -405,3 +405,94 @@ fn comments_and_internal_messages_leave_completion_actions_available() {
         .queue_completion_action(&conversation, completion, ContinueWork, &crate::id())
         .unwrap();
 }
+
+#[test]
+fn completion_admission_keeps_a_pending_action_through_a_switched_turn() {
+    use crate::id;
+    use crate::lean::ORCHESTRATOR;
+    use crate::lean::native::blocks::{BlockCause, ProviderBlock};
+    use crate::lean::store::provider_blocks::{SwitchOutcome, SwitchRequest};
+    use serde_json::Value;
+
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(&temp.path().join("core.db")).unwrap();
+    for switched in [true, false] {
+        let conversation = store.create_conversation("project").unwrap().id;
+        completed(&store, &conversation);
+        let action = store
+            .add_message(&conversation, "user", ContinueWork.request_text())
+            .unwrap();
+        let blocked = store
+            .start_turn(&conversation, ORCHESTRATOR, "claude", action.seq, None)
+            .unwrap();
+        let captured = json!({"role": ORCHESTRATOR, "action_messages": [action.seq]});
+        let append = |turn: &str, kind: &str, payload: &Value| {
+            store
+                .append_event(&conversation, Some(turn), None, kind, payload)
+                .unwrap();
+        };
+        append(&blocked.id, "turn_queued", &captured);
+        let successor = if switched {
+            let block = ProviderBlock {
+                cause: BlockCause::Quota,
+                reason: "usage limit reached".into(),
+                resets_at_ms: None,
+            };
+            let outcome = store
+                .switch_turn(SwitchRequest {
+                    blocked_turn: &blocked.id,
+                    role: ORCHESTRATOR,
+                    from_profile: "primary",
+                    from_provider: "claude",
+                    to_profile: "backup",
+                    to_provider: "codex",
+                    block: &block,
+                    launched: true,
+                    prompt_bytes: Some(10),
+                    upto_message: action.seq,
+                    plan_id: None,
+                    review_generation: None,
+                })
+                .unwrap();
+            let SwitchOutcome::Switched(successor) = outcome else {
+                panic!("expected a switch, got {outcome:?}");
+            };
+            successor
+        } else {
+            store
+                .finish_turn(&blocked.id, TurnStatus::Failed, Some("failed"))
+                .unwrap();
+            append(
+                &blocked.id,
+                "turn_finished",
+                &json!({"role": ORCHESTRATOR, "status": "failed"}),
+            );
+            store
+                .start_turn(&conversation, ORCHESTRATOR, "codex", action.seq, None)
+                .unwrap()
+        };
+        let latest = completed(&store, &conversation);
+        append(&successor.id, "turn_started", &captured);
+        append(
+            &successor.id,
+            "session_action_result",
+            &json!({"action": "continue_work", "result": {"status": "succeeded", "summary": "Continued"}}),
+        );
+        store
+            .finish_turn(&successor.id, TurnStatus::Done, None)
+            .unwrap();
+        append(
+            &successor.id,
+            "turn_finished",
+            &json!({"role": ORCHESTRATOR, "status": "done"}),
+        );
+
+        let enqueue = store.queue_completion_action(&conversation, latest, CreatePr, &id());
+        if switched {
+            assert!(enqueue.is_ok(), "{enqueue:?}");
+        } else {
+            let error = enqueue.unwrap_err();
+            assert!(error.to_string().contains("already continued"), "{error}");
+        }
+    }
+}

@@ -148,12 +148,18 @@ pub struct SessionInfo {
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
     pub pid: Option<u32>,
+    #[serde(default)]
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub switched_to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanAgentInfo {
     pub role: String,
     pub provider: String,
+    #[serde(default)]
+    pub profile: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]

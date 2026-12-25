@@ -1,5 +1,6 @@
 const LARGE_PASTE_BYTES: usize = 64 * 1024;
 mod common;
+use antislop::lean::tui::WorkbenchTab;
 use antislop::lean::{
     comment_label,
     daemon::{Client, Request, socket as daemon_socket},
@@ -9590,6 +9591,49 @@ fn observer_badge_respects_no_color_and_ascii_modes() {
                 symbol.is_ascii(),
                 "ANTISLOP_ASCII compact chrome cell at x={x} must be 7-bit ASCII, got {symbol:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn agent_switch_card_renders_narrow_in_ascii_with_a_long_unicode_reason() {
+    let reason = "Limit 👨‍👩‍👧‍👦 e\u{301} 漢字 \u{1b}[31m".repeat(80);
+    let mut app = App::test_app();
+    app.view.apply(
+        &json!({"seq":1,"created_ms":1_700_000_000_000_i64,"kind":"agent_switched","payload":{
+            "role":"orchestrator","from_profile":"opus","from_provider":"claude",
+            "to_profile":"sonnet","to_provider":"codex","cause":"quota","reason":reason,
+            "resets_at_ms":1_700_003_600_000_i64,"launched":true
+        }}),
+    );
+    let Some(TranscriptCard::System { text, .. }) = app.view.cards.last() else {
+        panic!("a switch adds a transcript card");
+    };
+    assert_eq!(text.matches("👨‍👩‍👧‍👦 e\u{301} 漢字").count(), 80);
+    assert!(!text.contains('\u{1b}'));
+
+    app.open_details("conversation".into());
+    app.navigation
+        .update_presentation(|p| p.tab = WorkbenchTab::Conversation);
+
+    for (width, height) in [(12, 5), (24, 16), (60, 200)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let mut buffer = terminal.backend().buffer().clone();
+        in_ascii(&mut buffer);
+        without_color(&mut buffer);
+        assert!(buffer.content.iter().all(|cell| cell.symbol().is_ascii()));
+        if height == 200 {
+            let screen: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+            for expected in [
+                "Agent switched",
+                "opus (claude) > sonnet (codex)",
+                "Cause: usage limit reached",
+                "Resets: ",
+                "Reason: Limit",
+            ] {
+                assert!(screen.contains(expected), "{expected:?} missing: {screen}");
+            }
         }
     }
 }

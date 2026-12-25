@@ -108,6 +108,7 @@ fn announce_execution_started(state: &TurnState<'_>, events: &TurnEvents<'_>) ->
         json!({
             "role": state.role,
             "provider": state.provider,
+            "profile": profile.map(|profile| profile.profile.clone()),
             "model": profile.and_then(|profile| profile.model.clone()),
             "effort": profile.and_then(|profile| profile.native_effort.clone()),
             "comments": state.comments,

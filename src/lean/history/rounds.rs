@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::store::provider_blocks::switched_turns;
 
 impl Store {
     pub fn task_rounds(&self, task: &str) -> Result<Vec<Value>> {
@@ -312,11 +313,29 @@ type HandoffRound = (u32, String, bool, bool);
 
 fn load_round_turns(db: &rusqlite::Connection, task: &str, round: u32) -> Result<Vec<Value>> {
     let mut statement = db.prepare(
-        "SELECT t.id,t.role,t.status,t.session_id,t.finished_ms FROM turns t JOIN turn_scopes s ON s.turn_id=t.id WHERE s.task_id=?1 AND s.round=?2 ORDER BY t.started_ms,t.rowid",
+        "SELECT t.id,t.role,t.status,t.session_id,t.finished_ms,t.provider,(SELECT profile FROM run_contexts WHERE turn_id=t.id),t.conversation_id FROM turns t JOIN turn_scopes s ON s.turn_id=t.id WHERE s.task_id=?1 AND s.round=?2 ORDER BY t.started_ms,t.rowid",
     )?;
-    statement.query_map(params![task, round], |row| Ok(serde_json::json!({
-        "turn_id":row.get::<_,String>(0)?,"role":row.get::<_,String>(1)?,"status":row.get::<_,String>(2)?,"session_id":row.get::<_,Option<String>>(3)?,"finished_ms":row.get::<_,Option<i64>>(4)?
-    })))?.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+    let rows = statement.query_map(params![task, round], |row| Ok((row.get::<_,String>(7)?, serde_json::json!({
+        "turn_id":row.get::<_,String>(0)?,"role":row.get::<_,String>(1)?,"status":row.get::<_,String>(2)?,"session_id":row.get::<_,Option<String>>(3)?,"finished_ms":row.get::<_,Option<i64>>(4)?,
+        "provider":row.get::<_,String>(5)?,"profile":row.get::<_,Option<String>>(6)?
+    }))))?.collect::<std::result::Result<Vec<_>, _>>()?;
+    let Some((conversation, _)) = rows.first() else {
+        return Ok(Vec::new());
+    };
+    let mut switched = switched_turns(db, conversation)?;
+    Ok(rows
+        .into_iter()
+        .map(|(_, mut turn)| {
+            if let Some(found) = turn["turn_id"].as_str().and_then(|id| switched.remove(id)) {
+                let mut profile = turn["profile"].as_str().map(str::to_owned);
+                let mut switched_to = None;
+                found.name(&mut profile, &mut switched_to);
+                turn["profile"] = profile.into();
+                turn["switched_to"] = switched_to.into();
+            }
+            turn
+        })
+        .collect())
 }
 
 fn load_native_sessions(db: &rusqlite::Connection, task: &str, round: u32) -> Result<Vec<Value>> {

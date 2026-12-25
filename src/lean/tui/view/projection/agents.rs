@@ -1,4 +1,6 @@
 use super::*;
+use crate::lean::COMMENT_ORCHESTRATOR;
+use crate::lean::tui::theme::Tone;
 use serde_json::Value;
 
 pub(super) fn on_agent_final(
@@ -24,6 +26,7 @@ pub(super) fn on_turn_queued(view: &mut View, _: &Value, payload: &Value, _: Str
     agent.started_ms = None;
     agent.last_provider_progress_ms = None;
     agent.provider = payload["provider"].as_str().unwrap_or_default().to_owned();
+    agent.profile = turn_profile(&view.successor_profiles, payload, turn);
     agent.activity = "waiting for execution".into();
     view.roles.insert(turn.to_owned(), key.clone());
     if matches!(
@@ -239,7 +242,9 @@ fn record_agent_start(
     payload: &Value,
     turn: &str,
 ) {
+    let profile = turn_profile(&view.successor_profiles, payload, turn);
     let agent = view.agents.entry(key.to_owned()).or_default();
+    agent.profile = profile;
     agent.branch = payload["branch"].as_str().map(clean_line);
     agent.provider = provider.to_owned();
     agent.model = payload["model"].as_str().map(str::to_owned);
@@ -251,6 +256,52 @@ fn record_agent_start(
     view.roles.insert(turn.to_owned(), key.to_owned());
 }
 
+fn turn_profile(
+    successors: &HashMap<String, String>,
+    payload: &Value,
+    turn: &str,
+) -> Option<String> {
+    successors
+        .get(turn)
+        .cloned()
+        .or_else(|| payload["profile"].as_str().map(clean_line))
+}
+
+pub(super) fn on_agent_switched(
+    view: &mut View,
+    event: &Value,
+    payload: &Value,
+    _: String,
+    _: &str,
+) {
+    let text = |name: &str| payload[name].as_str().unwrap_or_default();
+    let key = view.agent_key(text("role"));
+    let switch = AgentSwitch::read(payload);
+    view.system_card(
+        "Agent switched",
+        switch.card(&agent_name(&key)),
+        Tone::Waiting,
+    );
+    let line = bound(&switch.line(event["created_ms"].as_i64()), DETAIL_LIMIT);
+    let profile = clean_line(text("to_profile"));
+    if let Some(successor) = payload["to_turn"].as_str() {
+        view.roles.insert(successor.to_owned(), key.clone());
+        view.successor_profiles
+            .insert(successor.to_owned(), profile.clone());
+    }
+    let agent = view.agents.entry(key.clone()).or_default();
+    agent.provider = clean_line(text("to_provider"));
+    agent.profile = Some(profile);
+    agent.model = None;
+    agent.effort = None;
+    agent.activity = line.clone();
+    if matches!(key.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
+        view.activity = Some(line);
+    } else if let Some(row) = view.row_of(&key) {
+        row.activity = line;
+    }
+}
+
 pub(super) fn on_turn_finished(
     view: &mut View,
     event: &Value,
@@ -260,8 +311,18 @@ pub(super) fn on_turn_finished(
 ) {
     let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
     let _ = (event, &key, turn, &text);
-    let failed = payload["status"] != "done";
     finish_session_action_turn(view, payload, &key, turn);
+    if let Some(successor) = payload["switched_to"].as_str() {
+        if let Some(comments) = view.comment_turns.remove(turn) {
+            view.comment_turns.insert(successor.to_owned(), comments);
+        }
+        if matches!(key.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
+            view.activity = None;
+        }
+        finish_agent_turn(view, &key, event, payload, false);
+        return;
+    }
+    let failed = payload["status"] != "done";
     if key == AUDITOR && failed {
         view.audit_error = Some(
             payload["error"]
@@ -290,6 +351,10 @@ pub(super) fn on_turn_finished(
     finish_agent_turn(view, &key, event, payload, failed);
 }
 
+fn switched(payload: &Value) -> bool {
+    payload["switched_to"].is_string()
+}
+
 fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn: &str) {
     let status = payload["status"].as_str();
     if status == Some("interrupted") {
@@ -302,7 +367,7 @@ fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn:
     if exited_before_prompt {
         view.untagged_pr_turns.remove(turn);
     }
-    if !matches!(key, ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR) {
+    if switched(payload) || !matches!(key, ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
         return;
     }
     let Some(work) = view.session_action_turns.get_mut(turn) else {
@@ -451,7 +516,9 @@ fn finish_agent_turn(view: &mut View, key: &str, event: &Value, payload: &Value,
 }
 
 fn turn_outcome(payload: &Value, failed: bool) -> String {
-    if failed {
+    if switched(payload) {
+        "switched to another agent".into()
+    } else if failed {
         format!(
             "✗ {}: {}",
             payload["status"].as_str().unwrap_or_default(),

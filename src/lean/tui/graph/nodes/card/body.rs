@@ -50,7 +50,7 @@ impl Card<'_> {
         match tab {
             0 => {
                 if let Some(agent) = agent {
-                    rows.push(format!("CLI: {}", nonempty(&agent.provider)));
+                    rows.push(format!("CLI: {}", nonempty(&agent.profiled_provider())));
                     rows.push(format!(
                         "Model: {}",
                         agent.model.as_deref().unwrap_or("unknown")

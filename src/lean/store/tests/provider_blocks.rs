@@ -2,7 +2,8 @@ use super::*;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 use crate::lean::store::provider_blocks::{SwitchOutcome, SwitchRequest};
 use crate::lean::store::{
-    ApprovalRequest, ReviewRiskBinding, ReviewRiskSelection, ReviewTurnRequest,
+    ApprovalRequest, ReviewRiskBinding, ReviewRiskSelection, ReviewTurnRequest, RunContext,
+    SessionInfo,
 };
 use crate::lean::turn_result::TurnResult;
 use serde_json::json;
@@ -472,4 +473,82 @@ fn a_request_that_does_not_match_the_blocked_turn_changes_nothing() {
         assert!(error.to_string().contains("does not match"), "{error}");
     }
     assert_eq!(fixture.snapshot(), before);
+}
+
+#[test]
+fn turn_history_names_the_profile_that_ran_even_when_its_cli_never_launched() {
+    let fixture = fixture();
+    let task = fixture.task();
+    let role = format!("worker:{}", task.id);
+    let first = fixture.turn(&role, Some(&task.plan_id));
+    let block = quota();
+    let mut never_launched = request(&first, &block);
+    never_launched.launched = false;
+    let SwitchOutcome::Switched(second) = fixture.store.switch_turn(never_launched).unwrap() else {
+        panic!("expected a switch");
+    };
+    let mut again = request(&second, &block);
+    (again.from_profile, again.from_provider) = ("backup", "codex");
+    (again.to_profile, again.to_provider) = ("last", "gemini");
+    let SwitchOutcome::Switched(third) = fixture.store.switch_turn(again).unwrap() else {
+        panic!("expected a switch");
+    };
+    fixture
+        .store
+        .record_run_context(&RunContext {
+            turn_id: third.id.clone(),
+            conversation: fixture.conversation.clone(),
+            role: role.clone(),
+            provider: "gemini".into(),
+            profile: "last-as-launched".into(),
+            cwd: fixture.dir.path().to_path_buf(),
+            add_dirs: Vec::new(),
+            provider_thread_id: None,
+            provider_session_id: None,
+        })
+        .unwrap();
+
+    let named = |turns: &[SessionInfo]| -> Vec<_> {
+        turns
+            .iter()
+            .map(|turn| {
+                (
+                    turn.profile.clone().unwrap(),
+                    turn.provider.clone(),
+                    turn.switched_to.clone(),
+                )
+            })
+            .collect()
+    };
+    let expected = [
+        ("primary".into(), "claude".into(), Some(second.id.clone())),
+        ("backup".into(), "codex".into(), Some(third.id.clone())),
+        ("last-as-launched".into(), "gemini".into(), None),
+    ];
+    let sessions = fixture.store.sessions(&fixture.conversation).unwrap();
+    assert_eq!(named(&sessions), expected);
+    let history = fixture
+        .store
+        .plan_history(&fixture.conversation, &task.plan_id)
+        .unwrap();
+    assert_eq!(named(&history.turns), expected);
+    assert_eq!(
+        history.agents[0].profile.as_deref(),
+        Some("last-as-launched")
+    );
+    assert_eq!(history.agents[0].provider, "gemini");
+
+    let round = fixture.store.task_round(&task.id, task.round).unwrap();
+    let turn = &round["turns"][0];
+    assert_eq!(turn["turn_id"], first.id.as_str());
+    assert_eq!(turn["profile"], "primary");
+    assert_eq!(turn["provider"], "claude");
+    assert_eq!(turn["switched_to"], second.id.as_str());
+
+    let older: SessionInfo = serde_json::from_value(json!({
+        "turn_id":"t","role":"orchestrator","provider":"claude","session_id":null,
+        "status":"done","error":null,"upto_message":1,"started_ms":1,"finished_ms":2,"pid":null
+    }))
+    .unwrap();
+    assert_eq!((older.profile, older.switched_to), (None, None));
 }

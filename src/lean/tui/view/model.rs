@@ -5,6 +5,7 @@ pub struct Agent {
     /// Actual branch in the latest turn's working directory.
     pub branch: Option<String>,
     pub provider: String,
+    pub profile: Option<String>,
     /// The model and native effort of its latest turn, when configured.
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -126,6 +127,10 @@ pub fn compact(n: u64) -> String {
 }
 
 impl Agent {
+    pub fn profiled_provider(&self) -> String {
+        super::profile_label(self.profile.as_deref(), &self.provider)
+    }
+
     /// What this agent's turns cost, as reported or else as estimated.
     pub fn usage(&self) -> Usage {
         if self.reported > 0 {

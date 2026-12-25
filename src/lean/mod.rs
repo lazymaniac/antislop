@@ -64,6 +64,13 @@ pub(crate) fn task_role(key: &str) -> Option<(&str, bool)> {
         .or_else(|| key.strip_prefix("worker:").map(|id| (id, false)))
 }
 
+pub(crate) fn same_task_agent(role: &str, key: &str) -> bool {
+    role == key
+        || task_role(key)
+            .zip(task_role(role))
+            .is_some_and(|((_, wanted), (_, stored))| wanted == stored)
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ConversationSummary {
     pub id: String,

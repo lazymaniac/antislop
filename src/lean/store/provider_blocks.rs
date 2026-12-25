@@ -9,6 +9,7 @@ use crate::lean::task_role;
 use crate::require;
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::json;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::lean) enum SwitchOutcome {
@@ -181,6 +182,61 @@ impl Store {
             ReviewPin::RequirePinned,
         )
     }
+}
+
+#[derive(Default)]
+pub(in crate::lean) struct SwitchedTurn {
+    profile: Option<String>,
+    switched_to: Option<String>,
+}
+
+impl SwitchedTurn {
+    pub(in crate::lean) fn name(
+        self,
+        profile: &mut Option<String>,
+        switched_to: &mut Option<String>,
+    ) {
+        *profile = profile.take().or(self.profile);
+        *switched_to = self.switched_to;
+    }
+}
+
+pub(in crate::lean) fn switched_turns(
+    db: &Connection,
+    conversation: &str,
+) -> Result<HashMap<String, SwitchedTurn>> {
+    let mut statement = db.prepare(
+        "SELECT payload FROM events WHERE conversation_id=?1 AND kind='agent_switched' ORDER BY seq",
+    )?;
+    let mut rows = statement.query([conversation])?;
+    let mut turns = HashMap::<String, SwitchedTurn>::new();
+    while let Some(row) = rows.next()? {
+        let payload: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        let text = |field: &str| payload[field].as_str().map(str::to_owned);
+        if let Some(from) = text("from_turn") {
+            let turn = turns.entry(from).or_default();
+            turn.profile = text("from_profile");
+            turn.switched_to = text("to_turn");
+        }
+        if let Some(to) = text("to_turn") {
+            turns.entry(to).or_default().profile = text("to_profile");
+        }
+    }
+    Ok(turns)
+}
+
+pub(super) fn name_switched_turns(
+    db: &Connection,
+    conversation: &str,
+    sessions: &mut [SessionInfo],
+) -> Result<()> {
+    let mut switched = switched_turns(db, conversation)?;
+    for session in sessions {
+        if let Some(turn) = switched.remove(&session.turn_id) {
+            turn.name(&mut session.profile, &mut session.switched_to);
+        }
+    }
+    Ok(())
 }
 
 fn blocked_turn_tx(tx: &Transaction<'_>, request: &SwitchRequest<'_>) -> Result<BlockedTurn> {

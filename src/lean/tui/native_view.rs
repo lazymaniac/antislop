@@ -229,6 +229,8 @@ mod tests {
             started_ms: 1,
             finished_ms: Some(2),
             pid: None,
+            profile: None,
+            switched_to: None,
         }];
         app.workbench_sessions_after = 5;
         let key = format!("{}:worker:t1", app.conversation);
@@ -292,6 +294,8 @@ mod tests {
                 started_ms: 0,
                 finished_ms: None,
                 pid: None,
+                profile: None,
+                switched_to: None,
             },
             crate::lean::store::SessionInfo {
                 turn_id: "turn-1".into(),
@@ -305,6 +309,8 @@ mod tests {
                 started_ms: 1,
                 finished_ms: None,
                 pid: None,
+                profile: None,
+                switched_to: None,
             },
         ];
         let mut details = Details::new("conversation".into());

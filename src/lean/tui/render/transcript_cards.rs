@@ -418,6 +418,45 @@ mod tests {
     }
 
     #[test]
+    fn switch_card_wraps_a_long_unicode_reason_on_grapheme_boundaries() {
+        use unicode_segmentation::UnicodeSegmentation;
+
+        let cluster = "👨‍👩‍👧‍👦e\u{301}";
+        let reason = cluster.repeat(60);
+        let mut app = App::test_app();
+        app.view.apply(
+            &json!({"seq":1,"created_ms":1_700_000_000_000_i64,"kind":"agent_switched","payload":{
+                "role":"planner","from_profile":"opus","from_provider":"claude",
+                "to_profile":"sonnet","to_provider":"codex","cause":"login","reason":reason
+            }}),
+        );
+        let card = app.view.cards.last().unwrap();
+        for width in [12, 24, 80] {
+            let rows = app.transcript_card_rows(card, false, width, &Theme::new(false, true));
+            let text: Vec<String> = rows
+                .iter()
+                .map(|row| {
+                    row.line
+                        .spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect()
+                })
+                .collect();
+            assert!(
+                text.iter().all(|line| line.width() <= usize::from(width)),
+                "{width}: {text:?}"
+            );
+            let kept = text
+                .iter()
+                .flat_map(|line| line.graphemes(true))
+                .filter(|grapheme| ["👨‍👩‍👧‍👦", "e\u{301}"].contains(grapheme))
+                .count();
+            assert_eq!(kept, 120, "{width}: {text:?}");
+        }
+    }
+
+    #[test]
     fn narrow_headers_keep_graphemes_and_event_time_in_rightmost_cells() {
         use ratatui::{buffer::Buffer, layout::Rect};
         use unicode_segmentation::UnicodeSegmentation;
