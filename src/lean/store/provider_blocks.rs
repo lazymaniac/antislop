@@ -72,8 +72,12 @@ fn has_switch_tx(db: &Connection, turn: &str, linked_by: &str) -> Result<bool> {
     )?)
 }
 
-#[cfg_attr(not(test), expect(dead_code))] // Task switch-loop removes this.
 impl Store {
+    /// The encoded result `turn` recorded through its tool, if it did.
+    pub(in crate::lean) fn recorded_turn_result(&self, turn: &str) -> Result<Option<String>> {
+        turn_result_tx(&self.db(), turn)
+    }
+
     pub(in crate::lean) fn switch_turn(&self, request: SwitchRequest<'_>) -> Result<SwitchOutcome> {
         let mut db = self.db();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -142,6 +146,7 @@ impl Store {
         Ok(SwitchOutcome::Switched(successor))
     }
 
+    #[cfg_attr(not(test), expect(dead_code))] // No caller needs it yet.
     pub(in crate::lean) fn is_switch_successor(&self, turn: &str) -> Result<bool> {
         has_switch_tx(&self.db(), turn, "json_extract(payload,'$.to_turn')=?1")
     }

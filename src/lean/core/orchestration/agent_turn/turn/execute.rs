@@ -1,5 +1,7 @@
 use super::*;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
+use crate::lean::native::blocks::ProviderBlock;
+use crate::lean::native::session::fallback;
 
 struct PreparedAgent {
     spec: agent::Spec,
@@ -7,19 +9,45 @@ struct PreparedAgent {
     native: Arc<native::Session>,
 }
 
+/// How one profile's run of the turn ended.
+pub(super) struct Attempt {
+    pub(super) outcome: Result<agent::Outcome>,
+    /// Why the provider refused the profile; only for a turn that has others.
+    pub(super) block: Option<ProviderBlock>,
+    /// Whether a CLI was started.
+    pub(super) launched: bool,
+}
+
+#[derive(Default)]
+struct Refusal {
+    block: Option<ProviderBlock>,
+    launched: bool,
+}
+
 pub(super) fn execute(
     core: &Core,
-    state: TurnState<'_>,
+    state: &TurnState<'_>,
     cancel: &AtomicBool,
-    prompt: impl Fn(
+    prompt: &impl Fn(
         crate::lean::prompt_context::SessionContext,
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
     ) -> Result<String>,
     events: &TurnEvents<'_>,
-) -> Result<agent::Outcome> {
-    let chain = state.profile.as_ref().map_err(clone_error)?;
-    let profile = chain.primary.clone();
-    execute_profile(core, &state, profile, cancel, prompt, events)
+) -> Attempt {
+    let mut refusal = Refusal::default();
+    let outcome = state
+        .profile
+        .as_ref()
+        .map_err(clone_error)
+        .and_then(|chain| {
+            let profile = chain.primary.clone();
+            execute_profile(core, state, profile, cancel, prompt, events, &mut refusal)
+        });
+    Attempt {
+        outcome,
+        block: refusal.block,
+        launched: refusal.launched,
+    }
 }
 
 fn execute_profile(
@@ -27,25 +55,43 @@ fn execute_profile(
     state: &TurnState<'_>,
     profile: ResolvedProfile,
     cancel: &AtomicBool,
-    prompt: impl Fn(
+    prompt: &impl Fn(
         crate::lean::prompt_context::SessionContext,
         &mut crate::lean::agent_tools::turn_inputs::TurnInputs,
     ) -> Result<String>,
     events: &TurnEvents<'_>,
+    refusal: &mut Refusal,
 ) -> Result<agent::Outcome> {
     let _execution = enter_execution(core, state, cancel)?;
     check_task_inputs(core, &state.role)?;
     check_retained_inputs(core, state)?;
-    let mut prepared = prepare_agent(core, state, profile)?;
+    let binary = profile.binary.clone();
+    let mut prepared = prepare_agent(core, state, profile).inspect_err(|error| {
+        if state.has_fallback() {
+            refusal.block = fallback::spawn_block(&binary, error);
+        }
+    })?;
+    refusal.launched = true;
+    prepared.native.set_fallback_available(state.has_fallback());
     announce_execution_started(state, events)?;
     let mut inputs = TurnInputs::default();
-    let text = prompt::prepare_prompt(core, state, &prepared.spec, false, prompt, &mut inputs)?;
+    let switched = !state.blocked.is_empty();
+    let text = prompt::prepare_prompt(core, state, &prepared.spec, switched, prompt, &mut inputs)?;
     events.prompt_bytes.set(Some(text.len()));
     check_task_inputs(core, &state.role)?;
     events.announce("agent", json!({"type":"prompt", "text": text}));
     let inputs = Arc::new(std::sync::Mutex::new(inputs));
     let handler = tool_handler(core, state, inputs.clone());
-    let outcome = run_cli(core, state, &mut prepared, &text, &handler, cancel, events);
+    let outcome = run_cli(
+        core,
+        state,
+        &mut prepared,
+        &text,
+        &handler,
+        cancel,
+        events,
+        refusal,
+    );
     *inputs.lock().expect("turn inputs mutex") = TurnInputs::default();
     outcome
 }
@@ -369,6 +415,7 @@ fn record_rejected_tool(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_cli(
     core: &Core,
     state: &TurnState<'_>,
@@ -377,6 +424,7 @@ fn run_cli(
     handler: &Arc<crate::lean::mcp::Handler>,
     cancel: &AtomicBool,
     events: &TurnEvents<'_>,
+    refusal: &mut Refusal,
 ) -> Result<agent::Outcome> {
     prepared.native.set_tool_handler(handler.clone())?;
     prepared
@@ -413,8 +461,20 @@ fn run_cli(
                 core.store.set_session(&state.turn.id, &identity)?;
             }
         }
-        // A failed handoff stays pending; it is retried only on request.
-        if state.handoff || !should_retry(&prepared.native, &result, cancel) {
+        // A failed handoff stays pending; it is retried only on request. With
+        // another profile to move to, one restart is enough.
+        if state.handoff
+            || !should_retry(&prepared.native, &result, cancel)
+            || state.has_fallback() && attempts > 0
+        {
+            if state.has_fallback()
+                && let Err(error) = &result
+            {
+                refusal.block = prepared
+                    .native
+                    .take_block()
+                    .or_else(|| prepared.native.start_failure(error, cancel));
+            }
             // The result is recorded, so the CLI would only keep generating
             // a closing message. Workers and reviewers start each round on a
             // fresh conversation, so end the process now; the provider
@@ -432,7 +492,11 @@ fn run_cli(
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        restart_native(core, state, prepared, handler)?;
+        restart_native(core, state, prepared, handler).inspect_err(|error| {
+            if state.has_fallback() && !cancel.load(Ordering::SeqCst) {
+                refusal.block = Some(fallback::restart_block(&prepared.spec.binary, error));
+            }
+        })?;
     }
 }
 
@@ -494,6 +558,7 @@ fn restart_native(
         &prepared.spec,
         &prepared.scope,
     )?;
+    prepared.native.set_fallback_available(state.has_fallback());
     prepared.native.set_tool_handler(handler.clone())?;
     prepared
         .native

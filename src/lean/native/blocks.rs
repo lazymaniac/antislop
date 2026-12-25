@@ -23,7 +23,6 @@ impl BlockCause {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn parse(name: &str) -> Option<Self> {
         [
             Self::Quota,

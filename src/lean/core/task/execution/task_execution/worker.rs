@@ -499,8 +499,7 @@ fn worker_setup<'a>(input: &WorkerRound<'a>) -> TurnSetup<'a> {
         profile: input
             .core
             .config_snapshot()
-            .resolve(input.spec.kind, RoleKind::Executor)
-            .map(ProfileChain::from),
+            .resolve_chain(input.spec.kind, RoleKind::Executor),
         cwd: input.workdir.to_path_buf(),
         add_dirs: worker_dirs(input.spec, input.add_dirs),
         upto_message: 0,

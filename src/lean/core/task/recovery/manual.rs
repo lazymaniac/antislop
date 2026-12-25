@@ -222,8 +222,7 @@ fn reviewer_setup<'a>(
         &work.task,
         reviewer,
         work.config
-            .resolve(work.spec.kind, RoleKind::Reviewer)
-            .map(ProfileChain::from),
+            .resolve_chain(work.spec.kind, RoleKind::Reviewer),
         &reviewdir,
         vec![],
     );

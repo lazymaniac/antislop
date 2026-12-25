@@ -176,8 +176,7 @@ impl<'a> Repair<'a> {
             profile: self
                 .core
                 .config_snapshot()
-                .resolve(self.spec.kind, RoleKind::Executor)
-                .map(ProfileChain::from),
+                .resolve_chain(self.spec.kind, RoleKind::Executor),
             cwd: self.worktree.to_path_buf(),
             add_dirs: vec![],
 

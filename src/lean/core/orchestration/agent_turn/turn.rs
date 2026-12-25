@@ -6,6 +6,8 @@ mod execute;
 mod finish;
 #[path = "turn/setup.rs"]
 mod setup;
+#[path = "turn/switch.rs"]
+mod switch;
 
 pub(super) struct TurnState<'a> {
     pub(super) session_policy: SessionPolicy,
@@ -24,7 +26,29 @@ pub(super) struct TurnState<'a> {
     pub(super) inbox: Vec<store::Mail>,
     pub(super) history_mail: std::collections::HashSet<u64>,
     pub(super) comments: Vec<u64>,
+    /// The profiles of the chain that their providers already refused, in the
+    /// order tried; `profile` starts with the one trying now.
+    pub(super) blocked: Vec<switch::BlockedProfile>,
     pub(super) turn: store::Turn,
+}
+
+impl TurnState<'_> {
+    fn profile_name(&self) -> Option<&str> {
+        self.profile
+            .as_ref()
+            .ok()
+            .map(|chain| chain.primary.profile.as_str())
+    }
+
+    /// Whether the chain has more than one profile, the one trying now
+    /// included even when it is the last.
+    fn has_fallback(&self) -> bool {
+        !self.blocked.is_empty()
+            || self
+                .profile
+                .as_ref()
+                .is_ok_and(|chain| !chain.fallbacks.is_empty())
+    }
 }
 
 pub(super) struct TurnEvents<'a> {
@@ -77,16 +101,35 @@ impl Core {
         let Some(_guard) = mail::lock_cancellable(&lock, cancel) else {
             return Ok(None);
         };
-        let Some(state) = TurnState::begin(self, setup, cancel)? else {
+        let Some(mut state) = TurnState::begin(self, setup, cancel)? else {
             return Ok(None);
         };
-        let events = TurnEvents::new(self, &state);
-        events.announce(
-            "turn_queued",
-            json!({"role":state.role,"provider":state.provider}),
-        );
-        let outcome = execute::execute(self, state, cancel, prompt, &events);
-        finish::finish(self, outcome, events, cancel)
+        loop {
+            // A successor takes over the blocked turn's mail and comments.
+            let taken_over = if state.blocked.is_empty() {
+                Ok(())
+            } else {
+                setup::take_over_pending(self, &mut state)
+            };
+            let events = TurnEvents::new(self, &state);
+            if let Err(error) = taken_over {
+                return finish::finish(self, Err(error), events, cancel);
+            }
+            events.announce(
+                "turn_queued",
+                json!({"role":state.role,"provider":state.provider,"profile":state.profile_name()}),
+            );
+            let attempt = execute::execute(self, &state, cancel, &prompt, &events);
+            match switch::settle(self, &mut state, attempt, &events, cancel) {
+                switch::Next::Attempt => {}
+                switch::Next::Finish(outcome) => {
+                    return finish::finish(self, outcome, events, cancel);
+                }
+                switch::Next::AllBlocked(error) => {
+                    return finish::fail(self, &error, events, cancel);
+                }
+            }
+        }
     }
 }
 

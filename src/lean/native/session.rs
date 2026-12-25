@@ -1,10 +1,6 @@
 use super::*;
 mod detection;
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "unused until task switch-loop calls it")
-)]
 pub(crate) mod fallback {
     use super::*;
     use crate::lean::doctor;
@@ -33,6 +29,12 @@ pub(crate) mod fallback {
         doctor::find_executable(binary)
             .is_none()
             .then(|| ProviderBlock::new(BlockCause::CliMissing, &error.to_string()))
+    }
+
+    /// Why a CLI that failed at startup could not be started a second time.
+    pub(crate) fn restart_block(binary: &Path, error: &Error) -> ProviderBlock {
+        spawn_block(binary, error)
+            .unwrap_or_else(|| ProviderBlock::new(BlockCause::StartFailed, &error.to_string()))
     }
 }
 

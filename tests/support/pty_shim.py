@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import termios
+import threading
 import time
 import tty
 import urllib.request
@@ -540,6 +541,86 @@ def show(suffix):
     return True
 
 
+def behaviour(suffix):
+    """The JSON a test left next to the fixture, or None."""
+    path = here + suffix
+    if not os.path.exists(path):
+        return None
+    with open(path) as left:
+        return json.load(left)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def watched():
+    """The processes still running among the launches a test names in
+    `.watch`, one launch record path per line."""
+    path = here + ".watch"
+    if not os.path.exists(path):
+        return []
+    running = []
+    for record in open(path).read().split():
+        if os.path.exists(record):
+            pids = [json.loads(line)["pid"] for line in open(record)]
+            running += [pid for pid in pids if pid != os.getpid() and alive(pid)]
+    return running
+
+
+def exit_at_startup():
+    """Whether this launch is one of the first N a test wants to end before
+    the CLI connects (`.exit_at_startup` holds N)."""
+    path = here + ".exit_at_startup"
+    if not os.path.exists(path):
+        return False
+    remaining = int(open(path).read())
+    if remaining == 0:
+        return False
+    with open(path, "w") as record:
+        record.write(str(remaining - 1))
+    with open(here + ".startup_exits", "a") as record:
+        record.write("%d\n" % os.getpid())
+    sys.stdout.write("fatal: the CLI could not initialise\r\n")
+    sys.stdout.flush()
+    return True
+
+
+def lines(text):
+    sys.stdout.write("\r\n" + text.replace("\n", "\r\n") + "\r\n")
+    sys.stdout.flush()
+
+
+class Working:
+    """Keeps the terminal busy, so the daemon does not take it for idle
+    before the text that follows the block is printed."""
+
+    def __enter__(self):
+        self.done = threading.Event()
+
+        def spin():
+            sys.stdout.write("\r\u280b Working")
+            sys.stdout.flush()
+
+        def draw():
+            while not self.done.wait(0.05):
+                spin()
+
+        # On screen, and read by the daemon, before the block runs.
+        spin()
+        time.sleep(0.2)
+        self.thread = threading.Thread(target=draw, daemon=True)
+        self.thread.start()
+
+    def __exit__(self, *_):
+        self.done.set()
+        self.thread.join()
+
+
 def main():
     global resume
     # The terminal is set up before connecting, as the real CLIs draw their
@@ -554,6 +635,8 @@ def main():
     # A test can refuse the launch that follows a recorded reframing.
     if os.path.exists(here + ".reframed") and show(".fail_fresh"):
         return 1
+    if exit_at_startup():
+        return 1
     # A resumed CLI first replays its earlier conversation (`.history`).
     show(".history")
     # Like the real CLIs, connect to the gateway while starting.
@@ -562,7 +645,8 @@ def main():
     listed = rpc("tools/list", None, 2)
     tools.update(tool["name"] for tool in listed["result"]["tools"])
     with open(here + ".launches", "a") as record:
-        record.write(json.dumps({"pid": os.getpid(), "resume": resume, "tools": sorted(tools)}) + "\n")
+        record.write(json.dumps({"pid": os.getpid(), "resume": resume, "tools": sorted(tools),
+                                 "argv": sys.argv[2:], "watched_alive": watched()}) + "\n")
     buffer = b""
     while True:
         chunk = os.read(fd, 65536)
@@ -586,6 +670,21 @@ def main():
         if turn is None:
             # Typed into a running turn (steering): the CLI takes it in as
             # more input for the work in progress.
+            continue
+        # `.edit_then_limit`: the agent changes a file, then is cut off.
+        cut_off = behaviour(".edit_then_limit")
+        if cut_off is not None:
+            with open(cut_off["file"], "w") as edited:
+                edited.write(cut_off["text"])
+            lines(cut_off["screen"])
+            continue
+        # `.hold`: the agent works until the test removes the file.
+        while os.path.exists(here + ".hold"):
+            sys.stdout.write("\x1b[2J\x1b[H\u280b Working (esc to interrupt)\r\n")
+            sys.stdout.flush()
+            open(here + ".holding", "w").close()
+            time.sleep(0.05)
+        if show(".after_hold"):
             continue
         if "PLANNING CONSULTATION:" in prompt:
             kind = re.search(r"PLANNING CONSULTATION: ([a-z_]+)", prompt)[1]
@@ -612,7 +711,19 @@ def main():
             wait_for_readiness_reminder(fd)
         # Like the real CLIs, the next prompt continues this session.
         resume = seen or resume
-        refused = finish(turn, text, seen, prompt)
+        show(".before_finish")
+        # `.result_then_limit`: the result is recorded, then the CLI is cut off.
+        limit = here + ".result_then_limit"
+        if os.path.exists(limit):
+            with Working():
+                refused = finish(turn, text, seen, prompt)
+            if refused is None:
+                # On its own line, as a CLI shows it, not after the spinner.
+                with open(limit) as left:
+                    lines(left.read())
+                continue
+        else:
+            refused = finish(turn, text, seen, prompt)
         while refused is not None:
             # First, since fixtures may cut the prompt at appended runtime context.
             retry = "%s was refused: %s\n\n%s" % (refused[0], refused[1], prompt)

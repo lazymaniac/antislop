@@ -87,8 +87,7 @@ fn request_review(
         input
             .core
             .config_snapshot()
-            .resolve(input.spec.kind, RoleKind::Reviewer)
-            .map(ProfileChain::from),
+            .resolve_chain(input.spec.kind, RoleKind::Reviewer),
         input.workdir,
         input.add_dirs.to_vec(),
     );

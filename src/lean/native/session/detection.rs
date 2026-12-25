@@ -175,8 +175,7 @@ impl Session {
     }
 
     /// Records why the provider blocked the run that failed with `error`, if it
-    /// did. Dialogs, cancellation, a stopped daemon and Pi's connection to the
-    /// gateway are never the provider's block.
+    /// did.
     pub(super) fn record_block(&self, error: &Error, cancel: &AtomicBool) {
         if !self.detects_blocks()
             || self.halted(cancel)
@@ -186,12 +185,7 @@ impl Session {
             return;
         }
         let error = error.to_string();
-        let stopped_by = |cause: StopCause| error.starts_with(&format!("[{}]", cause.marker()));
-        if error == mcp::CANCELLED
-            || stopped_by(StopCause::UnexpectedDialog)
-            || stopped_by(StopCause::Cancelled)
-            || error.starts_with("Pi MCP transport")
-        {
+        if never_a_block(&error) {
             return;
         }
         let gave_up = [
@@ -200,19 +194,37 @@ impl Session {
             StopCause::ProcessExit,
         ]
         .into_iter()
-        .any(stopped_by);
+        .any(|cause| stopped_by(&error, cause));
         let shown = gave_up.then(|| self.await_block(cancel)).flatten();
         let block = shown.or_else(|| {
-            (self.failed_before_start() && self.exited()).then(|| {
-                ProviderBlock::new(
-                    BlockCause::StartFailed,
-                    &error.replace(self.gateway.token(), "[REDACTED]"),
-                )
-            })
+            (self.failed_before_start() && self.exited()).then(|| self.start_failed(&error))
         });
         if let Some(block) = block.filter(|_| !self.halted(cancel)) {
             self.store_block(block);
         }
+    }
+
+    fn start_failed(&self, error: &str) -> ProviderBlock {
+        ProviderBlock::new(
+            BlockCause::StartFailed,
+            &error.replace(self.gateway.token(), "[REDACTED]"),
+        )
+    }
+
+    /// The block of a run the caller will not restart again: it never got its
+    /// prompt, and no dialog or cancellation explains why.
+    pub(crate) fn start_failure(
+        &self,
+        error: &Error,
+        cancel: &AtomicBool,
+    ) -> Option<ProviderBlock> {
+        let error = error.to_string();
+        let error = error.strip_prefix(EXECUTION_FAILED).unwrap_or(&error);
+        (self.failed_before_start()
+            && !cancel.load(Ordering::SeqCst)
+            && self.approval().is_none()
+            && !never_a_block(error))
+        .then(|| self.start_failed(error))
     }
 
     fn await_block(&self, cancel: &AtomicBool) -> Option<ProviderBlock> {
@@ -240,6 +252,19 @@ impl Session {
             .lock()
             .is_ok_and(|mut terminal| terminal.exited().is_some())
     }
+}
+
+fn stopped_by(error: &str, cause: StopCause) -> bool {
+    error.starts_with(&format!("[{}]", cause.marker()))
+}
+
+/// Cancellation, a dialog, a stopped session and Pi's connection to the
+/// gateway are never the provider's block.
+fn never_a_block(error: &str) -> bool {
+    error == mcp::CANCELLED
+        || stopped_by(error, StopCause::UnexpectedDialog)
+        || stopped_by(error, StopCause::Cancelled)
+        || error.starts_with("Pi MCP transport")
 }
 
 /// The messages that end the screen's output, ignoring the empty input box and

@@ -115,9 +115,7 @@ fn review_setup<'a>(
         conversation,
         plan_id: plan_id.map(str::to_string),
         role: role.into(),
-        profile: config
-            .resolve(WorkKind::Orchestration, RoleKind::Reviewer)
-            .map(ProfileChain::from),
+        profile: config.resolve_chain(WorkKind::Orchestration, RoleKind::Reviewer),
         cwd: project.to_path_buf(),
         add_dirs: vec![],
 

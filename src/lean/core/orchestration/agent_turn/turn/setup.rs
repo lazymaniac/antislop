@@ -123,9 +123,22 @@ impl<'a> TurnStart<'a> {
             inbox,
             history_mail,
             comments,
+            blocked: Vec::new(),
             turn,
         }
     }
+}
+
+/// Reads the pending mail and comments again for a successor turn, so that
+/// each item is in the prompt that succeeds once and is delivered once.
+pub(super) fn take_over_pending(core: &Core, state: &mut TurnState<'_>) -> Result<()> {
+    let upto = state.turn.upto_message;
+    let (inbox, history_mail) = pending_inbox(core, state.conversation, &state.role, upto)?;
+    state.comments = pending_comments(core, state.conversation, &state.role, upto)?;
+    attribute_inbox(core, state.conversation, &inbox, &state.turn.id)?;
+    state.inbox = inbox;
+    state.history_mail = history_mail;
+    Ok(())
 }
 
 fn pending_inbox(

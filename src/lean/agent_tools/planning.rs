@@ -526,9 +526,7 @@ impl Core {
             conversation,
             plan_id: None,
             role: role.into(),
-            profile: config
-                .resolve(kind, RoleKind::Executor)
-                .map(ProfileChain::from),
+            profile: config.resolve_chain(kind, RoleKind::Executor),
             cwd: project,
             add_dirs: vec![],
             upto_message,
