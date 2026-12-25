@@ -1,0 +1,145 @@
+//! What the store takes and returns for a code review.
+
+use crate::lean::code_review::{
+    Check, CheckResult, FindingState, NewFinding, Origin, Outcome, PartFile, Scope, Severity,
+    Skipped,
+};
+use crate::lean::code_size::Limits;
+use crate::lean::content::Reference;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewState {
+    Running,
+    Stopped,
+    Interrupted,
+    Complete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartKind {
+    Size,
+    Command,
+    Gate,
+    Judged,
+    Summary,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartState {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Interrupted,
+}
+
+#[derive(Clone, Debug)]
+pub struct NewCodeReview {
+    pub scope: Scope,
+    pub snapshot: String,
+    pub base: Option<String>,
+    pub inventory: Vec<Check>,
+    pub limits: Limits,
+    /// In the order they run; a part is addressed by its index here.
+    pub parts: Vec<NewReviewPart>,
+    pub skipped: Vec<Skipped>,
+}
+
+#[derive(Clone, Debug)]
+pub struct NewReviewPart {
+    pub kind: PartKind,
+    pub files: Vec<PartFile>,
+    pub checks: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodeReview {
+    pub id: String,
+    pub conversation: String,
+    pub scope: Scope,
+    pub snapshot: String,
+    pub base: Option<String>,
+    pub state: ReviewState,
+    pub reason: Option<String>,
+    pub inventory: Vec<Check>,
+    pub limits: Limits,
+    pub revision: u64,
+    pub created_ms: i64,
+    pub updated_ms: i64,
+    pub parts: Vec<ReviewPart>,
+    /// One result per check, joined over every part that lists it.
+    pub results: Vec<CheckResult>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviewPart {
+    pub position: u32,
+    pub kind: PartKind,
+    pub files: Vec<PartFile>,
+    pub checks: Vec<String>,
+    pub state: PartState,
+    pub turn: Option<String>,
+    pub reason: Option<String>,
+    /// The text result, used by the summary.
+    pub text: Option<Reference>,
+    pub revision: u64,
+}
+
+/// A new state of a part that has not finished.
+#[derive(Clone, Debug)]
+pub struct PartChange {
+    pub state: PartState,
+    /// `None` keeps the turn recorded before.
+    pub turn: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// Everything a finished part records at once.
+#[derive(Clone, Debug, Default)]
+pub struct PartDone {
+    pub results: Vec<CheckResult>,
+    pub findings: Vec<NewFinding>,
+    pub text: Option<String>,
+}
+
+/// A finding without its long text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewFinding {
+    pub id: String,
+    /// Counts from 1 within the review; shown as F1, F2.
+    pub number: u32,
+    pub part: u32,
+    pub check: String,
+    pub origin: Origin,
+    pub severity: Severity,
+    pub state: FindingState,
+    pub path: Option<String>,
+    pub line: Option<usize>,
+    pub end_line: Option<usize>,
+    pub function: Option<String>,
+    /// Cut to a short length; [`FindingText::problem`] is whole.
+    pub problem: String,
+    pub marked: bool,
+    pub outcome: Option<Outcome>,
+    /// Cut to a short length; [`FindingDetail::outcome_note`] is whole.
+    pub outcome_note: String,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingText {
+    pub problem: String,
+    pub evidence: String,
+    pub suggestion: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FindingDetail {
+    pub finding: ReviewFinding,
+    pub text: FindingText,
+    pub outcome_note: String,
+}

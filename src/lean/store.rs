@@ -31,6 +31,9 @@ mod result_documents;
 pub use result_documents::ResultDocument;
 #[path = "store/checkpoints.rs"]
 mod checkpoints;
+#[path = "store/code_reviews.rs"]
+mod code_reviews;
+pub use code_reviews::*;
 #[path = "store/continuations.rs"]
 mod continuations;
 #[path = "store/dependency_results.rs"]

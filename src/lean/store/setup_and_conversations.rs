@@ -22,6 +22,7 @@ impl Store {
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         migration.execute_batch(include_str!("review_risks.sql"))?;
         migration.execute_batch(include_str!("carry_indexes.sql"))?;
+        migration.execute_batch(include_str!("code_reviews.sql"))?;
         let approval_modes_schema: String = migration.query_row(
             "SELECT sql FROM sqlite_schema WHERE name='approval_modes' AND type='table'",
             [],

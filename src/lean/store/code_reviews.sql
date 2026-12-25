@@ -1,0 +1,69 @@
+-- Additive code-review state, installed on fresh and existing schema-17
+-- databases. Rows hold locations and references; long text is in the content
+-- store. Everything cascades from the conversation that holds the review.
+CREATE TABLE IF NOT EXISTS code_reviews(
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
+    scope TEXT NOT NULL CHECK (json_valid(scope)),
+    snapshot TEXT NOT NULL,
+    base TEXT,
+    state TEXT NOT NULL CHECK (state IN ('running','stopped','interrupted','complete')),
+    reason TEXT,
+    inventory TEXT NOT NULL CHECK (json_valid(inventory)),
+    limits TEXT NOT NULL CHECK (json_valid(limits)),
+    revision INTEGER NOT NULL,
+    created_ms INTEGER NOT NULL,
+    updated_ms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS code_review_skipped(
+    review TEXT NOT NULL REFERENCES code_reviews(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    unreadable INTEGER NOT NULL,
+    PRIMARY KEY(review, path));
+CREATE TABLE IF NOT EXISTS code_review_parts(
+    review TEXT NOT NULL REFERENCES code_reviews(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('size','command','gate','judged','summary')),
+    files TEXT NOT NULL CHECK (json_valid(files)),
+    checks TEXT NOT NULL CHECK (json_valid(checks)),
+    state TEXT NOT NULL CHECK (state IN ('pending','running','done','failed','interrupted')),
+    turn_id TEXT,
+    reason TEXT,
+    content_ref TEXT CHECK (content_ref IS NULL OR json_valid(content_ref)),
+    revision INTEGER NOT NULL,
+    PRIMARY KEY(review, position));
+CREATE TABLE IF NOT EXISTS code_review_results(
+    review TEXT NOT NULL,
+    part INTEGER NOT NULL,
+    check_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    note TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    PRIMARY KEY(review, part, check_id),
+    FOREIGN KEY(review, part) REFERENCES code_review_parts(review, position) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS code_review_findings(
+    id TEXT PRIMARY KEY,
+    review TEXT NOT NULL REFERENCES code_reviews(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL,
+    part INTEGER NOT NULL,
+    check_id TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    state TEXT NOT NULL,
+    path TEXT,
+    line INTEGER,
+    end_line INTEGER,
+    function_name TEXT,
+    problem TEXT NOT NULL,
+    content_ref TEXT CHECK (content_ref IS NULL OR json_valid(content_ref)),
+    marked INTEGER NOT NULL DEFAULT 0,
+    outcome TEXT,
+    outcome_note TEXT NOT NULL DEFAULT '',
+    outcome_note_ref TEXT CHECK (outcome_note_ref IS NULL OR json_valid(outcome_note_ref)),
+    revision INTEGER NOT NULL,
+    UNIQUE(review, number),
+    FOREIGN KEY(review, part) REFERENCES code_review_parts(review, position) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS code_review_findings_by_revision
+    ON code_review_findings(review, revision, number);
+CREATE INDEX IF NOT EXISTS code_review_findings_by_part
+    ON code_review_findings(review, part);

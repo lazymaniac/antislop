@@ -1,6 +1,7 @@
 //! One part of a review: what a check agent and its confirm agent work on.
 
 use crate::lean::prompts;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Role prefix of the agent that looks for problems in a part.
@@ -17,7 +18,7 @@ pub struct Part {
 }
 
 /// A range of lines of one file, both ends included.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartFile {
     pub path: String,
     pub first_line: usize,

@@ -1,0 +1,138 @@
+use super::*;
+use crate::lean::code_review::{
+    Check, CheckResult, CheckStatus, FindingState, NewFinding, Origin, PartFile, Scope, Severity,
+    Skipped, Source,
+};
+use crate::lean::code_size::Limits;
+use std::path::PathBuf;
+
+#[path = "tests/marks.rs"]
+mod marks;
+#[path = "tests/storage.rs"]
+mod storage;
+
+/// A store with one conversation in a directory that outlives reopening.
+struct Fixture {
+    directory: tempfile::TempDir,
+    store: Store,
+    conversation: String,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(&directory.path().join("core.db")).unwrap();
+        let conversation = store.create_conversation("/p").unwrap().id;
+        Self {
+            directory,
+            store,
+            conversation,
+        }
+    }
+
+    fn database(&self) -> PathBuf {
+        self.directory.path().join("core.db")
+    }
+
+    fn reopen(self) -> Self {
+        let database = self.database();
+        drop(self.store);
+        Self {
+            store: Store::open(&database).unwrap(),
+            ..self
+        }
+    }
+
+    fn review(&self) -> String {
+        let created = self
+            .store
+            .create_code_review(&self.conversation, &new_review());
+        created.unwrap()
+    }
+
+    fn read(&self) -> CodeReview {
+        self.store.code_review(&self.conversation).unwrap().unwrap()
+    }
+
+    /// Finishes part 0 of `review` with these findings and returns them.
+    fn findings(&self, review: &str, findings: Vec<NewFinding>) -> Vec<ReviewFinding> {
+        let done = PartDone {
+            findings,
+            ..PartDone::default()
+        };
+        self.store
+            .finish_code_review_part(review, 0, &done)
+            .unwrap();
+        self.page(review, (0, 0), usize::MAX >> 1)
+    }
+
+    fn page(&self, review: &str, after: (u64, u32), limit: usize) -> Vec<ReviewFinding> {
+        let page = self.store.code_review_findings(review, after, limit);
+        page.unwrap()
+    }
+}
+
+fn new_review() -> NewCodeReview {
+    let part = |kind, check: &str| NewReviewPart {
+        kind,
+        files: vec![PartFile {
+            path: "src/lib.rs".into(),
+            first_line: 1,
+            last_line: 40,
+        }],
+        checks: vec![check.into()],
+    };
+    NewCodeReview {
+        scope: Scope::Range {
+            from: "a".into(),
+            to: "b".into(),
+        },
+        snapshot: "abc123".into(),
+        base: Some("def456".into()),
+        inventory: vec![Check {
+            id: "R001".into(),
+            source: Source::Hygiene,
+            text: "No handle leaks".into(),
+            enabled: true,
+        }],
+        limits: Limits::default(),
+        parts: vec![
+            part(PartKind::Judged, "R001"),
+            part(PartKind::Judged, "R001"),
+            part(PartKind::Summary, "R002"),
+        ],
+        skipped: ["b.bin", "a.lock", "c.key"].map(skipped).into(),
+    }
+}
+
+fn skipped(path: &str) -> Skipped {
+    Skipped {
+        path: path.into(),
+        reason: format!("{path}: permission denied"),
+        unreadable: path == "c.key",
+    }
+}
+
+fn finding(state: FindingState) -> NewFinding {
+    NewFinding {
+        check: "R001".into(),
+        origin: Origin::Judged,
+        severity: Severity::High,
+        state,
+        path: Some("src/lib.rs".into()),
+        line: Some(3),
+        end_line: Some(5),
+        function: Some("open".into()),
+        problem: "Leaks a handle".into(),
+        evidence: String::new(),
+        suggestion: String::new(),
+    }
+}
+
+fn result(status: CheckStatus, note: &str) -> CheckResult {
+    CheckResult {
+        check: "R001".into(),
+        status,
+        note: note.into(),
+    }
+}

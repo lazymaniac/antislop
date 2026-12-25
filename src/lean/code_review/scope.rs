@@ -9,11 +9,13 @@ pub(super) mod tests;
 
 use crate::{Result, invalid};
 pub use pin::Pin;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::Path;
 
 /// What the user asked to have reviewed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Scope {
     Project,
     /// Files and directories, relative to the project root.
