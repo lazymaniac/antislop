@@ -3,8 +3,18 @@ use super::super::super::*;
 mod inspector;
 
 impl App {
-    pub(super) fn draw_graph(&mut self, frame: &mut Frame, area: Rect, theme: &Theme) {
+    /// `spacer_above` says that the row directly above `area` is the header's
+    /// blank spacer, so the upper scroll marker may use it.
+    pub(super) fn draw_graph(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        spacer_above: bool,
+        theme: &Theme,
+    ) {
         let theme = &theme.with_office(self.office_view);
+        // Keys and the pointer lay the graph out for the theme on screen.
+        self.graph_theme = Some(*theme);
         let (inner, now_area, progress, inspector) = self.graph_areas(frame, area, theme);
         self.now_area = now_area;
         if self.graph_anim.is_some() {
@@ -44,7 +54,13 @@ impl App {
         if step < graph::FULL_STEP {
             self.center_animated_card(&graph, step);
         }
-        self.draw_graph_position_markers(frame, inner, &graph, theme);
+        // Markers only go in rows the graph owns or was lent: the rows next to
+        // `area` hold the header, an outcome or the dock.
+        let margins = (
+            inner.y > area.y || spacer_above,
+            inner.bottom() < area.bottom(),
+        );
+        self.draw_graph_position_markers(frame, inner, margins, &graph, theme);
         let mut canvas =
             Canvas::new_window(self.offset.0, self.offset.1, inner.width, inner.height);
         graph.render_with(
@@ -172,16 +188,15 @@ impl App {
         &self,
         frame: &mut Frame,
         viewport: Rect,
+        (has_top_margin, has_bottom_margin): (bool, bool),
         graph: &Graph,
         theme: &Theme,
     ) {
-        let Some((_, height)) = self.graph_viewport else {
+        if viewport.is_empty() {
             return;
-        };
-        let has_top_margin = viewport.y > 0;
-        let bottom_y = viewport.y.saturating_add(viewport.height);
-        let has_bottom_margin = bottom_y < frame.area().bottom();
-        let (above, below) = graph_vertical_markers(graph, self.offset.1, height);
+        }
+        let bottom_y = viewport.bottom();
+        let (above, below) = graph_vertical_markers(graph, self.offset.1, viewport.height);
         if !above && !below {
             return;
         }
@@ -356,13 +371,11 @@ impl App {
                 graph_area.height
             },
         );
-        if self
+        if let Some(viewport) = self
             .graph_viewport
-            .is_some_and(|viewport| viewport != (inner.width, inner.height))
+            .filter(|viewport| *viewport != (inner.width, inner.height))
         {
-            // Re-run the reveal against the layout rebuilt for this viewport,
-            // even when the selected key has not changed.
-            self.graph_revealed = None;
+            self.anchor_resized_view(viewport, (inner.width, inner.height));
         }
         self.graph_viewport = Some((inner.width, inner.height));
         self.graph_area = Some(inner);
@@ -377,6 +390,7 @@ impl App {
         theme: &Theme,
     ) {
         use crate::lean::tui::work_units::InspectorAction;
+        use crate::lean::{task_role, tasks::status::NEEDS_USER};
         frame.render_widget(Block::default().style(theme.card()), area);
         let Some(unit) = graph.work.for_stage(&self.selected) else {
             return;
@@ -399,7 +413,7 @@ impl App {
         let available = usize::from(content.height);
         let mut lines = Vec::new();
         let mut hits = Vec::new();
-        let active_task = crate::lean::task_role(&selected)
+        let active_task = task_role(&selected)
             .and_then(|(id, _)| self.view.tasks.iter().find(|task| task.id == id));
         let task = active_task.or_else(|| {
             unit.task
@@ -407,7 +421,22 @@ impl App {
                 .and_then(|id| self.view.tasks.iter().find(|task| task.id == id))
         });
         for stage in &unit.stages {
-            let state = graph::health(&self.view, &stage.id.0);
+            let health = graph::health(&self.view, &stage.id.0);
+            let stage_task = task_role(&stage.id.0)
+                .and_then(|(id, _)| self.view.tasks.iter().find(|t| t.id == id));
+            let needs_decision = health == graph::Health::Problem
+                && (stage_task.is_some_and(|t| t.status == NEEDS_USER)
+                    || unit
+                        .approvals_awaiting_user(&self.view)
+                        .any(|a| self.view.agent_key(&a.role) == stage.id.0));
+            let (glyph, state) = if self.view.paused && health == graph::Health::Working {
+                (theme.glyphs().paused.into(), "paused")
+            } else if needs_decision {
+                ("!".into(), "needs decision")
+            } else {
+                let glyph = graph::stage_glyph(&self.view, &stage.id.0, theme);
+                (glyph, health.name())
+            };
             let style = if stage.id.0 == selected {
                 theme.selected()
             } else {
@@ -415,13 +444,7 @@ impl App {
             };
             hits.push((lines.len(), InspectorAction::Stage(stage.id.0.clone())));
             lines.push(Line::styled(
-                format!(
-                    "{} {} {} {}",
-                    graph::stage_glyph(&self.view, &stage.id.0, theme),
-                    stage.label,
-                    theme.glyphs().dot,
-                    state.name(),
-                ),
+                format!("{glyph} {} {} {state}", stage.label, theme.glyphs().dot),
                 style,
             ));
         }
@@ -454,7 +477,7 @@ impl App {
             )
         });
         for member in &unit.stages {
-            if let Some((id, _)) = crate::lean::task_role(&member.id.0)
+            if let Some((id, _)) = task_role(&member.id.0)
                 && let Some(member_task) = self.view.tasks.iter().find(|task| task.id == id)
                 && task.is_none_or(|selected| selected.id != member_task.id)
                 && let Some(reason) = &member_task.reason
@@ -670,8 +693,30 @@ impl App {
         inner
     }
 
+    /// A smaller viewport has to scroll further to the selection, so coming
+    /// back to an earlier size first returns to the scroll it had there. The
+    /// selection is then revealed in the layout rebuilt for this viewport,
+    /// which moves nothing if it is already in sight.
+    fn anchor_resized_view(&mut self, from: (u16, u16), to: (u16, u16)) {
+        self.follow_resize_anchors();
+        let earlier = self
+            .graph_resize_anchors
+            .change_views((from, self.offset), to);
+        self.offset = earlier.unwrap_or(self.offset);
+        self.graph_revealed = None;
+    }
+
+    fn follow_resize_anchors(&mut self) {
+        let mut anchors = std::mem::take(&mut self.graph_resize_anchors);
+        anchors.follow(self);
+        self.graph_resize_anchors = anchors;
+    }
+
     fn keep_graph_selection_visible(&mut self, graph: &Graph) {
         self.repair_graph_selection(graph);
+        // Every frame, so that returning to a card or layout later does not
+        // bring back a scroll from before it was left.
+        self.follow_resize_anchors();
         self.fit_graph_offset(graph);
         // The view follows the selection only when it moves, so the user
         // can scroll away from it.
@@ -1027,10 +1072,12 @@ fn reveal_axis(offset: &mut u16, start: u16, size: u16, viewport: u16, margin: u
     if start < *offset {
         *offset = start.saturating_sub(margin);
     } else if start.saturating_add(size).saturating_add(margin) > offset.saturating_add(viewport) {
+        // A card wider than the viewport shows its left, where its text starts.
         *offset = start
             .saturating_add(size)
             .saturating_add(margin)
-            .saturating_sub(viewport);
+            .saturating_sub(viewport)
+            .min(start);
     }
 }
 
@@ -1049,7 +1096,7 @@ fn reveal_tall_axis(offset: &mut u16, start: u16, size: u16, viewport: u16) {
 
 #[cfg(test)]
 mod tests {
-    use super::{graph_position_marker_glyph, graph_title, graph_vertical_markers};
+    use super::{graph_position_marker_glyph, graph_title, graph_vertical_markers, reveal_axis};
     use crate::lean::tui::{graph::Graph, view::View};
     use ratatui::style::{Modifier, Style};
 
@@ -1080,6 +1127,18 @@ mod tests {
         assert_eq!(graph_vertical_markers(&graph, 0, 7), (false, true));
         assert_eq!(graph_vertical_markers(&graph, 8, 1), (true, false));
         assert_eq!(graph_vertical_markers(&graph, 0, 0), (false, true));
+    }
+
+    #[test]
+    fn a_card_wider_than_the_viewport_is_revealed_from_its_left() {
+        let revealed = |start, size, viewport| {
+            let mut offset = 0;
+            reveal_axis(&mut offset, start, size, viewport, 3);
+            offset
+        };
+        assert_eq!(revealed(20, 16, 12), 20);
+        assert_eq!(revealed(20, 16, 18), 20);
+        assert_eq!(revealed(20, 16, 30), 9);
     }
 
     #[test]

@@ -50,8 +50,7 @@ impl App {
     /// Switches the graph cards between the classic look and the office look.
     pub fn toggle_office_view(&mut self) {
         self.office_view = !self.office_view;
-        let theme = Theme::from_env().with_office(self.office_view);
-        self.notice = Some(match (self.office_view, theme.office_cards()) {
+        self.notice = Some(match (self.office_view, self.office_layout()) {
             (false, _) => "Graph style: classic".into(),
             (true, true) => "Graph style: office".into(),
             (true, false) => {

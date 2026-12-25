@@ -42,14 +42,8 @@ impl App {
         else {
             return false;
         };
-        let scope = self.graph_scope_with_exception();
-        let graph = Graph::new_with_viewport(
-            &self.view,
-            &scope,
-            &self.graph_collapsed,
-            self.graph_grouping,
-            self.graph_viewport,
-        );
+        // The layout on screen, an expanded card included.
+        let graph = self.graph_for_key();
         let x = col.saturating_sub(inner.x).saturating_add(self.offset.0);
         let y = row.saturating_sub(inner.y).saturating_add(self.offset.1);
         if let Some(node) = graph.nodes.iter().find(|node| {

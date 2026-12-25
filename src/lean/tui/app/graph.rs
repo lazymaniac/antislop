@@ -14,9 +14,10 @@ impl App {
     }
 
     /// Whether the graph is laid out, and so clicked and steered, as the
-    /// office; the same rule its painter applies.
-    fn office_layout(&self) -> bool {
-        Theme::from_env()
+    /// office; the same rule, and theme, its painter applied last.
+    pub(super) fn office_layout(&self) -> bool {
+        self.graph_theme
+            .unwrap_or_else(Theme::from_env)
             .with_office(self.office_view)
             .office_cards()
     }
@@ -41,6 +42,8 @@ impl App {
         amount: u16,
         sideways: bool,
     ) {
+        // The user moved the view: there is nothing to return to.
+        self.graph_resize_anchors.forget();
         let (width, height) = self.graph_viewport.unwrap_or((40, 10));
         let (offset, max) = if sideways {
             (&mut self.offset.0, graph.width.saturating_sub(width))

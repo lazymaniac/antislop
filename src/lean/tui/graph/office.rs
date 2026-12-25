@@ -6,8 +6,11 @@
 //! speak, shine or cover anything.
 
 use super::*;
-use crate::lean::native::Doing;
+use crate::lean::tasks::status;
+use crate::lean::tui::theme::rendering_variable;
+use crate::lean::tui::view::{TaskRow, status_label};
 use crate::lean::tui::work_units::WorkUnit;
+use crate::lean::{native::Doing, task_role};
 
 mod colors;
 mod desk;
@@ -30,6 +33,9 @@ use stage::Stage;
 
 /// Where a bubble starts: right of the head, in columns from the desk's edge.
 const BUBBLE_X: i32 = 28;
+/// The column of a desk where the lines of dependencies meet it: right of
+/// the head and left of the bubble.
+pub(super) const PORT_X: u16 = BUBBLE_X as u16 - 3;
 /// A desk in cells: whoever sits behind it, then two rows of text.
 pub(super) const DESK_HEIGHT: u16 = 10;
 /// A finished task keeps its desk, but only the desk.
@@ -81,7 +87,7 @@ fn seed(key: &str) -> u64 {
 
 /// The office position of a stage: its role, and for a task the work's kind.
 fn job(view: &View, stage: &str) -> Job {
-    if let Some((id, reviewer)) = crate::lean::task_role(stage) {
+    if let Some((id, reviewer)) = task_role(stage) {
         if reviewer {
             return Job::QualityInspector;
         }
@@ -123,12 +129,56 @@ fn mood(view: &View, unit: &WorkUnit, stage: &str) -> Mood {
         return Mood::Asking;
     }
     match unit.health(view) {
+        Health::Problem => Mood::Trouble,
+        Health::Done => Mood::Done,
+        _ if held(view, unit) => Mood::Queued,
         Health::Working if view.paused || view.execution_queue.contains_key(stage) => Mood::Queued,
         Health::Working => Mood::Working,
-        Health::Problem => Mood::Trouble,
         Health::Waiting => Mood::Queued,
         Health::Idle => Mood::Idle,
-        Health::Done => Mood::Done,
+    }
+}
+
+/// The user holds this unit's task back.
+fn held(view: &View, unit: &WorkUnit) -> bool {
+    unit.task
+        .as_deref()
+        .and_then(|id| view.task_meta.get(id))
+        .is_some_and(|meta| meta.deferred)
+}
+
+/// The task row behind a worker's or reviewer's stage.
+fn task_of<'a>(view: &'a View, stage: &str) -> Option<&'a TaskRow> {
+    let (id, _) = task_role(stage)?;
+    view.tasks.iter().find(|task| task.id == id)
+}
+
+/// Why a unit in trouble stopped, the most urgent first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stop {
+    /// Only the user can move it on.
+    NeedsUser,
+    Failed,
+    /// The orchestrator is working out what to do.
+    Coordinating,
+}
+
+fn stop(view: &View, unit: &WorkUnit) -> Stop {
+    unit.stages
+        .iter()
+        .filter_map(|stage| task_of(view, &stage.id.0))
+        .filter_map(stop_of)
+        .min()
+        // An agent that reports an error before its task does.
+        .unwrap_or(Stop::Failed)
+}
+
+fn stop_of(task: &TaskRow) -> Option<Stop> {
+    match task.status.as_str() {
+        status::NEEDS_USER => Some(Stop::NeedsUser),
+        status::FAILED => Some(Stop::Failed),
+        status::COORDINATING => Some(Stop::Coordinating),
+        _ => None,
     }
 }
 
@@ -238,7 +288,7 @@ impl<'a> Room<'a> {
     /// perhaps an expanded card, on it.
     pub(super) fn draw(&self, canvas: &mut Canvas) {
         let lights = self.lights();
-        let pixels = Pixels::detect(|name| std::env::var(name).ok());
+        let pixels = Pixels::detect(|name| rendering_variable(name)?.into_string().ok());
         self.stage(canvas)
             .show(canvas, |x, y| floor(&lights, x, y), pixels);
     }
@@ -408,7 +458,7 @@ fn free_spots(
 /// The floor at a pixel: dark tiles, and the light around live desks in
 /// three flat steps.
 fn floor(lights: &[Light], x: i32, y: i32) -> Rgb {
-    const REACH: (i32, i32) = (100, 34);
+    const REACH: (i32, i32) = (74, 24);
     let nearest = lights
         .iter()
         .map(|light| {
@@ -418,8 +468,8 @@ fn floor(lights: &[Light], x: i32, y: i32) -> Rgb {
         })
         .min_by_key(|(distance, _)| *distance);
     match nearest {
-        Some((0..42, light)) => light.colors[0],
-        Some((42..70, light)) => light.colors[1],
+        Some((0..40, light)) => light.colors[0],
+        Some((40..70, light)) => light.colors[1],
         Some((70..100, light)) => light.colors[2],
         _ if (x.div_euclid(16) + y.div_euclid(16)) % 2 == 0 => colors::FLOOR,
         _ => colors::TILE,
