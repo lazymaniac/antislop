@@ -4,8 +4,8 @@
 use crate::support::{
     Fixture, FixtureOptions, Foreground, Keyboard, cases,
     helpers::{
-        ALT_ENTER, BACKSPACE, CTRL_C, CTRL_K, CTRL_O, CTRL_P, CTRL_T, CTRL_W, CTRL_X, ENTER, ESC,
-        F5, F6, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone, open_writable, quit, settle,
+        self, ALT_ENTER, BACKSPACE, CTRL_C, CTRL_K, CTRL_O, CTRL_P, CTRL_T, CTRL_W, CTRL_X, ENTER,
+        ESC, F5, F6, PAGE_DOWN, PAGE_UP, TAB, UP, escape, gone, open_writable, quit, settle,
     },
     providers::install_interactive_pty_provider,
 };
@@ -1326,6 +1326,7 @@ fn native_input_rejected_recovery_and_retry() {
     // PTY handle is live before killing it.
     let exit_log = root_dir.borrow().join("pty-events.log");
     wait_for_prompt_read(&mut tui, &exit_log, "start pty");
+    helpers::wait_for_submits(&mut tui, &fixture.state, 1);
     tui.paste("recovery-probe");
     tui.wait_text("PASTE:recovery-probe");
 

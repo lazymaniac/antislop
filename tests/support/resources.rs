@@ -152,12 +152,20 @@ impl Drop for TestDir {
             );
             return;
         }
-        let path = dir.path().to_path_buf();
-        if let Err(error) = dir.close() {
-            cleanup_failure(format!(
-                "fixture cleanup failed at {}: {error}",
-                path.display()
-            ));
+        // A process that is just exiting can still add a file meanwhile.
+        let path = dir.keep();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while let Err(error) = std::fs::remove_dir_all(&path) {
+            if error.kind() != std::io::ErrorKind::DirectoryNotEmpty
+                || std::time::Instant::now() >= deadline
+            {
+                cleanup_failure(format!(
+                    "fixture cleanup failed at {}: {error}",
+                    path.display()
+                ));
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
 }

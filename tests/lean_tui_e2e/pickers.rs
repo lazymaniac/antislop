@@ -453,13 +453,15 @@ fn ui_pk_004() {
     // Switch to the second live daemon by typing its path.
     fg.key(b"/p1");
     fg.key(ENTER);
-    settle(&mut fg);
+    fg.wait_text("antislop  p1");
     fg.wait_for("p1 composer is clean", |display| {
         display.find("p0-draft").is_none()
     });
+    // Its proposed plan opens by itself once the session has loaded.
+    fg.wait_text("Tasks (v)");
     escape(&mut fg);
     fg.key(CTRL_K);
-    settle(&mut fg);
+    fg.wait_text("enter send");
     fg.key(b"p1-draft");
     fg.wait_text("p1-draft");
 
@@ -476,6 +478,7 @@ fn ui_pk_004() {
     // Switching back restores project 0 and its own draft.
     fg.key(b"/p0");
     fg.key(ENTER);
+    fg.wait_text("antislop  p0");
     settle(&mut fg);
     fg.key(CTRL_K);
     fg.wait_text("p0-draft");
@@ -488,6 +491,7 @@ fn ui_pk_004() {
     fg.key(unopened.as_bytes());
     fg.wait_text("Open /");
     fg.key(ENTER);
+    fg.wait_text("antislop  unopened");
     settle(&mut fg);
     fg.key(CTRL_G);
     fg.wait_text("projects · Enter open · type a path");
@@ -638,6 +642,11 @@ fn ui_pk_007() {
     });
     let mut fg = fixture.foreground(160, 50, Keyboard::Degraded);
     fg.assert_active();
+
+    // The proposed plan opens by itself once the session has loaded, over
+    // whatever is open by then.
+    fg.wait_text("Palette plan witness");
+    escape(&mut fg);
 
     // Select the seeded task on the Canvas so the task-scoped actions have
     // a target.

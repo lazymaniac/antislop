@@ -63,7 +63,17 @@ impl Drop for DaemonStateGuard {
 pub fn stop_daemon(client: &antislop::lean::daemon::Client) {
     use std::os::unix::fs::FileTypeExt;
     let stopped = antislop::lean::daemon::Client::stop(client.state_dir(), true);
-    let released = resources::daemon_lock_released(client.state_dir());
+    // A process forked just before the stop can hold a copy of the lock for a
+    // moment longer.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let released = loop {
+        match resources::daemon_lock_released(client.state_dir()) {
+            Err(_) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            released => break released,
+        }
+    };
     if let Err(error) = stopped.map(|_| ()).map_err(|e| e.to_string()).and(released) {
         let message = format!(
             "stop owned daemon {}: {error}",

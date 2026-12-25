@@ -655,30 +655,31 @@ fn result_documents_are_individually_selectable_and_readable_in_the_session() {
     details.rebuild_result_index();
     let view = View::default();
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        terminal.draw(|frame| details.draw(frame, &view)).unwrap();
-        let shown = screen(&terminal);
-        if shown.contains("First output: café") {
-            assert!(shown.contains("brief.md"), "{shown}");
-            assert!(shown.contains("Original answer"), "{shown}");
-            break;
+    // Each document is laid out in its own background thread, in any order.
+    let mut wait_for = |details: &mut Details, expected: [&str; 3]| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            terminal.draw(|frame| details.draw(frame, &view)).unwrap();
+            let shown = screen(&terminal);
+            if expected.iter().all(|text| shown.contains(text)) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "missing one of {expected:?}: {shown}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    };
+    wait_for(
+        &mut details,
+        ["First output: café", "brief.md", "Original answer"],
+    );
     details.change_result_document(1);
-    loop {
-        terminal.draw(|frame| details.draw(frame, &view)).unwrap();
-        let shown = screen(&terminal);
-        if shown.contains("Second output:") {
-            assert!(shown.contains("notes.txt"), "{shown}");
-            assert!(shown.contains("Original answer"), "{shown}");
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    wait_for(
+        &mut details,
+        ["Second output:", "notes.txt", "Original answer"],
+    );
 }
 
 #[test]

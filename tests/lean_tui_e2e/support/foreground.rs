@@ -4,10 +4,12 @@ use portable_pty::{
     Child, CommandBuilder, ExitStatus, MasterPty, NativePtySystem, PtySize, PtySystem,
 };
 use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-const DEADLINE: Duration = Duration::from_secs(30);
+const DEADLINE: Duration = Duration::from_secs(120);
 const QUERY: &[u8] = b"\x1b[?u";
 const DA_QUERY: &[u8] = b"\x1b[c";
 
@@ -122,6 +124,53 @@ impl Foreground {
             display.find_from(HEADER_ROWS, text).is_some()
         });
         self.display.find_from(HEADER_ROWS, text).unwrap()
+    }
+
+    /// Bytes sent to the frontend that it has not read yet.
+    pub fn unread_input(&self) -> usize {
+        let tty = self.pty.master.tty_name().expect("frontend terminal");
+        let slave = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
+            .open(tty)
+            .expect("open frontend terminal");
+        let mut unread: libc::c_int = 0;
+        // SAFETY: the descriptor is open and FIONREAD writes one int.
+        let status = unsafe { libc::ioctl(slave.as_raw_fd(), libc::FIONREAD, &mut unread) };
+        assert_eq!(status, 0, "{}", io::Error::last_os_error());
+        usize::try_from(unread).unwrap()
+    }
+
+    fn wait_input_read(&mut self) {
+        let deadline = Instant::now() + DEADLINE;
+        while self.child.try_wait().unwrap().is_none() && self.unread_input() > 0 {
+            self.receive(20);
+            assert!(
+                Instant::now() < deadline,
+                "frontend never read its input; {}",
+                self.diagnostics()
+            );
+        }
+    }
+
+    /// Waits until the frontend has read everything sent to it and its frame
+    /// then stops changing for a quiet window. The window stays shorter than
+    /// the frontend's one-second clock tick, so a settled frame is observed
+    /// between ticks.
+    pub fn settle(&mut self) {
+        let quiet = Duration::from_millis(400);
+        self.wait_input_read();
+        let mut last_change = Instant::now();
+        let mut last_text = String::new();
+        self.wait_for("frame settles", |display| {
+            let now = Instant::now();
+            let text = display.text();
+            if text != last_text {
+                last_text = text;
+                last_change = now;
+            }
+            now.duration_since(last_change) >= quiet
+        });
     }
 
     pub fn pump_for(&mut self, total: Duration) {

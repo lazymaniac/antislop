@@ -1392,7 +1392,10 @@ fn expanded_task_card_details_and_historical_diff_guardrail() {
     // Return to Canvas, open report-only task card, and verify Diff tab is NOT exposed.
     escape(&mut tui);
     tui.wait_text("Report Only Task");
+    settle(&mut tui);
     click_text(&mut tui, "Report Only Task");
+    tui.wait_text("Analyze architecture");
+    settle(&mut tui);
     tui.key(ENTER);
     tui.wait_text("1 Summary");
     tui.wait_text("2 PTY");
