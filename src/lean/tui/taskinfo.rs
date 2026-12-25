@@ -60,7 +60,7 @@ pub fn worker_status(row: &TaskRow) -> String {
     let round = round_shown(row.round).map_or_default(|round| format!(" {round}"));
     match row.status.as_str() {
         status::REVIEWING => format!("awaiting verdict{round}"),
-        other => format!("{}{round}", status_label(other)),
+        _ => format!("{}{round}", state_label(row)),
     }
 }
 
@@ -70,6 +70,7 @@ pub fn reviewer_status(row: &TaskRow) -> String {
     match row.status.as_str() {
         status::REVIEWING => format!("checking{round}"),
         status::FAILED | status::NEEDS_USER => format!("rejected{round}"),
+        status::WORKING if row.check.is_some() => format!("waits for project checks{round}"),
         status::PROPOSED | status::QUEUED | status::WORKING => format!("waits for worker{round}"),
         other => format!("{}{round}", status_label(other)),
     }
@@ -105,6 +106,9 @@ pub fn task_activity(view: &View, row: &TaskRow) -> Option<String> {
 /// stopped with. Independent of the state word and the provider, and
 /// `None` when there is nothing of the sort to say.
 pub fn worker_activity(view: &View, row: &TaskRow) -> Option<String> {
+    if let Some(check) = check_activity(row) {
+        return Some(check);
+    }
     if row.status == status::WORKING
         && let Some(doing) = doing(view, &format!("worker:{}", row.id))
     {
@@ -136,10 +140,12 @@ pub fn reviewer_activity(view: &View, row: &TaskRow) -> Option<String> {
 
 /// The one wording for a finished round that stated no effect.
 mod effects;
+mod project_check;
 pub use effects::{
     coverage_full, coverage_short, effect_front, effect_line, integration_detail,
     integration_label, integration_line, settled_total,
 };
+pub use project_check::{check_activity, check_log, state_label, terminal_notice};
 
 /// The bottom line of a task card: the reviewer shows the coverage it
 /// accounts for, both roles show how the result landed, concrete
@@ -207,6 +213,9 @@ pub fn next_step(view: &View, row: &TaskRow) -> String {
             } else {
                 format!("next: waits for {}", waiting.join(", "))
             }
+        }
+        status::WORKING if row.check.is_some() => {
+            "next: the worker has finished; the review starts after the project checks".to_owned()
         }
         status::WORKING => "next: the worker is running; Enter opens its details".to_owned(),
         status::REVIEWING => "next: the reviewer is checking; Enter opens its details".to_owned(),

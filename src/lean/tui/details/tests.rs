@@ -20,6 +20,7 @@ fn a_panel_without_a_terminal_says_what_it_waits_for() {
     details.native.insert(
         "worker:t1".into(),
         super::super::native_view::Snapshot {
+            absent: None,
             screen: None,
             error: Some("claude exited (exit status: 1): login required".into()),
         },
@@ -45,6 +46,7 @@ fn an_attached_terminal_fills_the_session_panel() {
     details.native.insert(
         "worker:t1".into(),
         super::super::native_view::Snapshot {
+            absent: None,
             screen: Some(crate::lean::terminal::Screen {
                 handle: "h".into(),
                 revision: 1,

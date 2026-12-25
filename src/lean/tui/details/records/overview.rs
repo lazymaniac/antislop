@@ -277,12 +277,15 @@ fn task_summary_lines(view: &View, task: &TaskRow) -> Vec<(Style, String)> {
     );
     let mut lines = vec![plain(format!(
         "Task status: {}{round}",
-        status_label(&task.status)
+        taskinfo::state_label(task)
     ))];
     if let Some(reason) = &task.reason {
         lines.push(plain(format!("Reason: {reason}")));
     } else if let Some(why) = taskinfo::cause(task) {
         lines.push(plain(format!("Reason: {why}")));
+    }
+    if let Some(check) = taskinfo::check_activity(task) {
+        lines.push(plain(format!("Now: {check}")));
     }
     append_task_status(&mut lines, view, task);
     lines

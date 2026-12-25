@@ -124,6 +124,7 @@ fn proposed_task(task: &Value, peers: &Value) -> TaskRow {
         status: "proposed".into(),
         round: 0,
         activity: proposed_activity(task["change_kind"] != "none"),
+        check: None,
         reason: None,
         revision_token: optional("revision_token"),
         effect: None,

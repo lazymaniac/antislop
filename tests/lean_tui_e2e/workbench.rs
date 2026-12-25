@@ -889,7 +889,7 @@ fn live_pty_key_isolation_pin_and_zoom() {
     });
     // The cleared view keeps native-input mode, so Ctrl+] still owns the exit
     // and must come before the frontend's own quit key.
-    tui.wait_text("native session has not started");
+    tui.wait_text("this session has ended");
     tui.key(CTRL_RBRACKET);
     settle(&mut tui);
 
@@ -1331,7 +1331,7 @@ fn native_input_rejected_recovery_and_retry() {
     });
     // The worker clears the unusable attachment and exposes its empty,
     // error-free waiting state.
-    tui.wait_text("native session has not started");
+    tui.wait_text("this session has ended");
 
     // Stale scrolling and text typed into the ended terminal change nothing on
     // screen: no notice, no error and no composer taking over the terminal.
@@ -1351,12 +1351,12 @@ fn native_input_rejected_recovery_and_retry() {
             );
         }
     };
-    let (px, py) = tui.wait_text("native session has not started");
+    let (px, py) = tui.wait_text("this session has ended");
     tui.mouse(65, px, py, true);
     tui.paste("recovered-pty-draft");
     tui.pump_for(Duration::from_millis(500));
     silent(&tui, "rejected input");
-    tui.wait_text("native session has not started");
+    tui.wait_text("this session has ended");
 
     // Ctrl+] leaves the terminal; the manual retry stays quiet as well.
     tui.key(CTRL_RBRACKET);

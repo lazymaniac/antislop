@@ -31,6 +31,49 @@ impl Check {
     }
 }
 
+/// What the runtime is doing with a result, for the user to see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::lean) enum Step<'a> {
+    /// The checks of another task run first.
+    Waiting,
+    Running {
+        command: &'a str,
+        position: usize,
+        total: usize,
+        /// The command failed and now runs on the code before the task.
+        at_base: bool,
+        /// Receives the output while the command runs.
+        log: &'a Path,
+    },
+    Finished,
+}
+
+impl Step<'_> {
+    pub(in crate::lean) fn payload(&self, id: &str, task: &str) -> serde_json::Value {
+        match self {
+            Self::Waiting => json!({"id": id, "task": task, "state": "waiting"}),
+            Self::Running {
+                command,
+                position,
+                total,
+                at_base,
+                log,
+            } => json!({"id": id, "task": task, "state": "running", "command": command,
+                "position": position, "total": total, "at_base": at_base, "log": log}),
+            Self::Finished => json!({"id": id, "task": task, "state": "finished"}),
+        }
+    }
+}
+
+/// The commit to check and where it is checked out.
+#[derive(Clone, Copy)]
+pub(in crate::lean) struct Subject<'a> {
+    pub project: &'a Path,
+    pub worktree: &'a Path,
+    pub base: &'a str,
+    pub result: &'a str,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::lean) struct Report {
     pub tree: String,
@@ -111,17 +154,34 @@ pub(in crate::lean) fn announced_checks(commands: &[String]) -> String {
 }
 
 impl Core {
-    /// Runs the configured checks on the committed `result` checked out in
-    /// `worktree`. `None` means the task was cancelled meanwhile.
+    /// Runs the configured checks on a committed result and tells `observe`
+    /// about every step. `None` means the task was cancelled meanwhile.
     pub(in crate::lean) fn verify_result(
         &self,
         commands: &[String],
-        project: &Path,
-        worktree: &Path,
-        base: &str,
-        result: &str,
+        subject: Subject<'_>,
         cancel: &AtomicBool,
+        observe: &dyn Fn(Step<'_>),
     ) -> Result<Option<Report>> {
+        observe(Step::Waiting);
+        let report = self.run_checks(commands, subject, cancel, observe);
+        observe(Step::Finished);
+        report
+    }
+
+    fn run_checks(
+        &self,
+        commands: &[String],
+        subject: Subject<'_>,
+        cancel: &AtomicBool,
+        observe: &dyn Fn(Step<'_>),
+    ) -> Result<Option<Report>> {
+        let Subject {
+            project,
+            worktree,
+            base,
+            result,
+        } = subject;
         // Checks load the whole machine; two at once only slow each other and
         // disturb timing-sensitive tests.
         let Some(_running) = mail::lock_cancellable(&self.locks.verifying, cancel) else {
@@ -130,18 +190,31 @@ impl Core {
         let tree = git::tree_identity(worktree, result)?;
         let base_tree = git::tree_identity(worktree, base)?;
         let mut checks = Vec::new();
-        for command in commands {
+        for (index, command) in commands.iter().enumerate() {
+            let announce = |at_base, tree: &str| {
+                observe(Step::Running {
+                    command,
+                    position: index + 1,
+                    total: commands.len(),
+                    at_base,
+                    log: &self.check_log(tree, command),
+                });
+            };
             let mut check = match self.recorded_check(&tree, command)? {
                 Some(check) if check.passed() => check,
-                _ => match self.run_check(&tree, command, worktree, cancel)? {
-                    Some(check) => check,
-                    None => return Ok(None),
-                },
+                _ => {
+                    announce(false, &tree);
+                    match self.run_check(&tree, command, worktree, cancel)? {
+                        Some(check) => check,
+                        None => return Ok(None),
+                    }
+                }
             };
             if !check.passed() {
                 let at_base = match self.recorded_check(&base_tree, command)? {
                     Some(check) => check,
                     None => {
+                        announce(true, &base_tree);
                         let checkout = self.baseline_checkout(project, base)?;
                         match self.run_check(&base_tree, command, &checkout, cancel)? {
                             Some(check) => check,
@@ -194,6 +267,15 @@ impl Core {
             .optional()?)
     }
 
+    fn check_log(&self, tree: &str, command: &str) -> PathBuf {
+        let name = format!("{}.log", &crate::hash(command.as_bytes())[..16]);
+        self.state
+            .join("verification")
+            .join("logs")
+            .join(tree)
+            .join(name)
+    }
+
     fn run_check(
         &self,
         tree: &str,
@@ -201,9 +283,8 @@ impl Core {
         cwd: &Path,
         cancel: &AtomicBool,
     ) -> Result<Option<Check>> {
-        let logs = self.state.join("verification").join("logs").join(tree);
-        std::fs::create_dir_all(&logs)?;
-        let log = logs.join(format!("{}.log", &crate::hash(command.as_bytes())[..16]));
+        let log = self.check_log(tree, command);
+        std::fs::create_dir_all(log.parent().expect("a log has a directory"))?;
         let output = std::fs::File::create(&log)?;
         let marker = process_tree::marker(&self.state);
         let mut child = std::process::Command::new("sh")

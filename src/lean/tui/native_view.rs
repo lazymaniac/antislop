@@ -6,12 +6,18 @@ use std::sync::mpsc::{self, SyncSender};
 pub struct Snapshot {
     pub screen: Option<Screen>,
     pub error: Option<String>,
+    /// Why there is no screen, when that is an ordinary state and no error.
+    pub absent: Option<String>,
 }
 pub(super) enum Command {
     Input(Input),
     Resize(u16, u16),
     Retry,
 }
+
+/// Placeholders of an empty terminal.
+pub(super) const ENDED: &str = "this session has ended";
+pub(super) const UNREPORTED: &str = "the agent has not reported a session yet";
 
 mod app;
 mod render;
@@ -34,6 +40,7 @@ pub(super) fn capture_fixture_view(
     let (commands, _receiver) = mpsc::sync_channel(8);
     View {
         state: Arc::new(std::sync::Mutex::new(Snapshot {
+            absent: None,
             screen: Some(screen.clone()),
             error,
         })),
@@ -327,6 +334,7 @@ mod tests {
         let (commands, _received) = mpsc::sync_channel(8);
         let view = View {
             state: Arc::new(std::sync::Mutex::new(Snapshot {
+                absent: None,
                 screen: Some(screen("pinned worker output")),
                 error: None,
             })),
@@ -485,6 +493,7 @@ mod tests {
         app.details = Some(details);
         let (commands, _received) = mpsc::sync_channel(8);
         let state = Arc::new(std::sync::Mutex::new(Snapshot {
+            absent: None,
             screen: Some(screen("old-screen")),
             error: None,
         }));
@@ -637,6 +646,7 @@ mod tests {
                 key.clone(),
                 View {
                     state: Arc::new(std::sync::Mutex::new(Snapshot {
+                        absent: None,
                         screen: Some(screen(&marker)),
                         error: None,
                     })),
@@ -927,11 +937,17 @@ mod tests {
         }
     }
 
+    /// Nothing to show and no error; the reason for that may be known.
+    fn is_blank(view: &View) -> bool {
+        let snapshot = view.state.lock().unwrap();
+        snapshot.screen.is_none() && snapshot.error.is_none()
+    }
+
     fn wait_for_snapshot_default(view: &View, shared: &Arc<Mutex<SocketFixture>>) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let opened_retry = shared.lock().unwrap().open_count >= 2;
-            if opened_retry && *view.state.lock().unwrap() == Snapshot::default() {
+            if opened_retry && is_blank(view) {
                 return;
             }
             assert!(Instant::now() < deadline, "snapshot did not clear");
@@ -1516,7 +1532,7 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(*view.state.lock().unwrap(), Snapshot::default());
+        assert!(is_blank(&view));
         assert!(
             shared.lock().unwrap().inputs.is_empty(),
             "no input may reach a disconnected handle"
@@ -2152,7 +2168,7 @@ mod tests {
         // A session that really ended leaves an empty, error-free placeholder.
         shared.lock().unwrap().restorable = false;
         pump_app(&mut app, &receiver, &mut terminal, "end", |_, text| {
-            text.contains("native session has not started") && !text.contains('漢')
+            text.contains("this session has ended") && !text.contains('漢')
         });
         still_native(&app);
 
@@ -2197,6 +2213,7 @@ mod tests {
             details.native.insert(
                 "worker:t1".into(),
                 Snapshot {
+                    absent: None,
                     screen: Some(screen("native-marker")),
                     error: None,
                 },

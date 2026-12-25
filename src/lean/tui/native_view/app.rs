@@ -139,6 +139,9 @@ impl App {
 
     pub(in crate::lean::tui) fn native_send(&mut self, input: Input) {
         if let Some(role) = self.native_key_role() {
+            if self.check_output_takes(&role, &input) {
+                return;
+            }
             let result = self
                 .native_views
                 .get(&format!("{}:{role}", self.conversation))

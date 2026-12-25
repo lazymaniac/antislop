@@ -260,6 +260,26 @@ fn what_an_agent_does_reaches_its_desk_only_in_its_own_conversation() {
 }
 
 #[test]
+fn a_desk_says_that_project_checks_run_after_its_worker_finished() {
+    use crate::lean::tui::view::{CheckStep, ProjectCheck};
+    let mut view = team();
+    let task = view.tasks.iter_mut().find(|task| task.id == "office");
+    task.unwrap().check = Some(ProjectCheck {
+        step: CheckStep::Running {
+            command: "make test".into(),
+            position: 2,
+            total: 3,
+            at_base: false,
+            log: "check.log".into(),
+        },
+        since_ms: None,
+    });
+    view.agents.get_mut("worker:office").unwrap().running = false;
+    let shown = text(&view, (118, 44), 0);
+    assert!(shown.contains("project checks · check 2/3"), "{shown}");
+}
+
+#[test]
 fn the_app_shows_the_office_in_its_graph_even_in_a_small_terminal() {
     use crate::lean::tui::{App, contracts::Screen};
     use ratatui::{Terminal, backend::TestBackend};

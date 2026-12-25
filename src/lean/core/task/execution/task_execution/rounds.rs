@@ -1,6 +1,6 @@
 use super::{Execution, RoundState};
 use super::{review, worker};
-use crate::lean::core::task::verification::Report;
+use crate::lean::core::task::verification::{Report, Step, Subject};
 use crate::lean::*;
 
 struct FinishedWorker {
@@ -76,11 +76,14 @@ impl Execution<'_> {
             }
             let Some(verified) = self.core.verify_result(
                 &commands,
-                &self.project,
-                worktree,
-                base,
-                result,
+                Subject {
+                    project: &self.project,
+                    worktree,
+                    base,
+                    result,
+                },
                 self.cancel,
+                &|step| self.announce_check(step),
             )?
             else {
                 self.core.stop(
@@ -110,6 +113,20 @@ impl Execution<'_> {
                 ),
             );
             failed = Some(verified);
+        }
+    }
+
+    /// The agents are idle while the checks run, so the screen must say what
+    /// happens. A lost announcement must not fail the checks themselves.
+    fn announce_check(&self, step: Step<'_>) {
+        if let Err(error) = self.core.store.append_event(
+            self.conversation,
+            None,
+            Some(&self.task.plan_id),
+            "project_check",
+            &step.payload(&self.spec.id, &self.task.id),
+        ) {
+            eprintln!("antislop: could not record a project check step: {error}");
         }
     }
 

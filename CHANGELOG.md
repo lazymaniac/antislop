@@ -5,6 +5,13 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- While antislop runs a project's own checks on a finished result, every view
+  says so instead of "working": which command of how many, for how long, and
+  whether it waits for another task's checks or compares with the code before
+  the task. The agent's PTY tab shows the command's live output, read-only;
+  `t` and PgUp scroll back.
+- An empty agent terminal names the real reason, for example that the session
+  ended, instead of always "native session has not started".
 - Code reviews check quality directly: reuse of existing code (H006), structure
   (H007), misuse (H008), simplicity (H009) and readability (H010). Each issue
   must name a better version. Workers get the same rules before they start,

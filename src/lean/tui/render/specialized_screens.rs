@@ -187,16 +187,25 @@ fn draw_workbench(
         }
     }
     let native_input = presentation.native_input && !app.native_input_blocked();
+    let notice = super::super::taskinfo::terminal_notice(&app.view, &terminal_view_role);
+    let check_log = app.check_log(&terminal_view_role);
     if let Some(details) = &mut app.details {
-        draw_workbench_terminal(
-            frame,
-            areas.terminal,
-            details,
-            &terminal_view_role,
-            native_input,
-            historical_terminal,
-            theme,
-        );
+        if historical_terminal {
+            draw_historical_terminal(frame, areas.terminal, details, theme);
+        } else {
+            details.native_focus = native_input;
+            details.draw_workbench_terminal_for(
+                frame,
+                areas.terminal,
+                &terminal_view_role,
+                super::specialized_overview::TerminalStand {
+                    notice: notice.as_deref(),
+                    check_log: check_log.as_deref(),
+                    running: agent_runs(&app.view, &terminal_view_role),
+                },
+                theme,
+            );
+        }
         if presentation.tab == WorkbenchTab::Pty {
             app.text_area = Some(details.native_areas[0]);
             app.text_origin = 0;
@@ -292,31 +301,35 @@ fn details_match_terminal_owner(details: &super::super::Details, owner: &str) ->
         })
 }
 
-fn draw_workbench_terminal(
+fn agent_runs(view: &View, role: &str) -> bool {
+    let role = role.split_once("#r").map_or(role, |(role, _)| role);
+    view.agents.get(role).is_some_and(|agent| agent.running)
+        || view.tasks.iter().any(|row| {
+            row.uuid.as_deref().is_some_and(|uuid| {
+                role.strip_suffix(uuid).is_some_and(|prefix| {
+                    view.agents
+                        .get(&format!("{prefix}{}", row.id))
+                        .is_some_and(|agent| agent.running)
+                })
+            })
+        })
+}
+
+fn draw_historical_terminal(
     frame: &mut Frame,
     area: Rect,
     details: &mut super::super::Details,
-    role: &str,
-    native_input: bool,
-    historical: bool,
     theme: &Theme,
 ) {
-    if historical {
-        details.native_focus = false;
-        details.native_areas = [Rect::default(); 2];
-        frame.render_widget(
-            Paragraph::new(
-                theme.clean(
-                    "Historical PTY is read-only; no retained terminal snapshot is available.",
-                ),
-            )
-            .style(theme.dim()),
-            area,
-        );
-    } else {
-        details.native_focus = native_input;
-        details.draw_workbench_terminal_for(frame, area, role, theme);
-    }
+    details.native_focus = false;
+    details.native_areas = [Rect::default(); 2];
+    frame.render_widget(
+        Paragraph::new(
+            theme.clean("Historical PTY is read-only; no retained terminal snapshot is available."),
+        )
+        .style(theme.dim()),
+        area,
+    );
 }
 
 fn draw_workbench_list(
