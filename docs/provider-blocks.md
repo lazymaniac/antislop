@@ -23,7 +23,12 @@ Detection is off unless the turn has another profile to move to
   starts at the left edge without the mark of a message, tool output or box.
   Wrapped messages and tool output that mention a retry therefore do not count.
   OpenCode's overload line is itself a retry line, so it records no block.
-- `start_failed` is a CLI that exited before it took the prompt.
+- `start_failed` is a CLI that exited before it took the prompt. It is also an
+  Agy or Gemini launch that antislop refused because the CLI's one-time setup
+  (`antislop setup agy`, `sudo antislop setup gemini`) is missing. No CLI runs
+  then, so there is no startup restart. The setup is checked on every turn and
+  the block is not remembered. A CLI whose executable is also missing is
+  `cli_missing`.
 - Pi's screen is never read. Its adapter error counts once Pi reports
   `agent_settled` without an abort and nothing followed the error; a Pi without
   that event counts once it is confirmed idle with the error as its last
@@ -80,8 +85,8 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | cli_missing | Pi | confirmed by looking up the executable, never by text | May switch once the lookup fails | real: `codex/none-real-spawn-error.txt` (also recorded from Pi) |
 | start_failed | Claude | not a message: the CLI ended or never connected before it took a prompt (`Session::failed_before_start`) | May switch | no sample |
 | start_failed | Codex | as for Claude, from the session's state | May switch | no sample |
-| start_failed | Agy | as for Claude, from the session's state | May switch | no sample |
-| start_failed | Gemini | as for Claude, from the session's state | May switch | no sample |
+| start_failed | Agy | as for Claude, from the session's state; also a launch refused because `antislop setup agy` was not run, which is checked on every turn and not remembered | May switch | no sample |
+| start_failed | Gemini | as for Claude, from the session's state; also a launch refused because `sudo antislop setup gemini` was not run, which is checked on every turn and not remembered | May switch | no sample |
 | start_failed | OpenCode | as for Claude, from the session's state | May switch | no sample |
 | start_failed | Pi | as for Claude, from the session's state | May switch | no sample |
 | unavailable | Claude | `⎿ API Error: Repeated 529 Overloaded errors. …`, `⎿ API Error: 500 Internal server error. …`, `⎿ API Error: Server is temporarily limiting requests (not your usage limit)` | May switch | documented: `claude/unavailable-documented-overloaded.txt`, `claude/unavailable-documented-internal.txt`, `claude/unavailable-documented-throttled.txt` (source: errors page, "Server errors") |

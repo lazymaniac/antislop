@@ -1,6 +1,7 @@
 use super::*;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
-use crate::lean::native::blocks::ProviderBlock;
+use crate::lean::launch;
+use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 use crate::lean::native::session::fallback;
 use crate::lean::store::provider_blocks::Learned;
 
@@ -20,7 +21,12 @@ pub(super) struct Attempt {
 }
 
 pub(super) enum Blocked {
-    Now { block: ProviderBlock, at_ms: i64 },
+    Now {
+        block: ProviderBlock,
+        at_ms: i64,
+    },
+    /// Found by a local check that started no CLI; every turn repeats it.
+    Unremembered(ProviderBlock),
     Remembered(ProviderBlock),
 }
 
@@ -28,6 +34,12 @@ pub(super) enum Blocked {
 struct Refusal {
     block: Option<ProviderBlock>,
     launched: bool,
+}
+
+impl Refusal {
+    fn is_missing_setup(&self, block: &ProviderBlock) -> bool {
+        block.cause == BlockCause::StartFailed && !self.launched
+    }
 }
 
 pub(super) fn execute(
@@ -58,21 +70,27 @@ pub(super) fn execute(
             let profile = chain.primary.clone();
             let outcome =
                 execute_profile(core, state, profile, cancel, prompt, events, &mut refusal);
-            if let Some(block) = refusal.block.take() {
-                let at_ms = core.block_clock_ms();
-                let signature = rounds::execution_signature(&chain.primary)?;
-                let learned = Learned {
-                    signature: &signature,
-                    at_ms,
-                };
-                if let Err(error) = core.store.save_provider_block(learned, &block) {
-                    core.native.retire_role(state.conversation, &state.role)?;
-                    return Err(Error::Invalid(format!(
-                        "remembering the provider block failed: {error}; {}",
-                        block.reason
-                    )));
+            match refusal.block.take() {
+                Some(block) if refusal.is_missing_setup(&block) => {
+                    blocked = Some(Blocked::Unremembered(block));
                 }
-                blocked = Some(Blocked::Now { block, at_ms });
+                Some(block) => {
+                    let at_ms = core.block_clock_ms();
+                    let signature = rounds::execution_signature(&chain.primary)?;
+                    let learned = Learned {
+                        signature: &signature,
+                        at_ms,
+                    };
+                    if let Err(error) = core.store.save_provider_block(learned, &block) {
+                        core.native.retire_role(state.conversation, &state.role)?;
+                        return Err(Error::Invalid(format!(
+                            "remembering the provider block failed: {error}; {}",
+                            block.reason
+                        )));
+                    }
+                    blocked = Some(Blocked::Now { block, at_ms });
+                }
+                None => {}
             }
             outcome
         });
@@ -98,10 +116,11 @@ fn execute_profile(
 ) -> Result<agent::Outcome> {
     check_task_inputs(core, &state.role)?;
     check_retained_inputs(core, state)?;
-    let binary = profile.binary.clone();
+    let (provider, binary) = (profile.provider, profile.binary.clone());
     let mut prepared = prepare_agent(core, state, profile).inspect_err(|error| {
         if state.has_fallback() {
-            refusal.block = fallback::spawn_block(&binary, error);
+            let setup = &launch::setup_ready;
+            refusal.block = fallback::spawn_block(provider, &binary, error, setup);
         }
     })?;
     refusal.launched = true;
@@ -527,7 +546,8 @@ fn run_cli(
         }
         restart_native(core, state, prepared, handler).inspect_err(|error| {
             if state.has_fallback() && !cancel.load(Ordering::SeqCst) {
-                refusal.block = Some(fallback::restart_block(&prepared.spec.binary, error));
+                let spec = &prepared.spec;
+                refusal.block = Some(fallback::restart_block(spec.provider, &spec.binary, error));
             }
         })?;
     }

@@ -3077,6 +3077,34 @@ fn a_cli_that_cannot_start_reports_a_login_screen_or_a_failed_start() {
     core.native.shutdown().unwrap();
 }
 
+/// A setup check that finds the setup missing; the test run skips the real one.
+fn no_setup(_: ProviderKind) -> Result<()> {
+    Err(Error::Invalid("run `antislop setup` once".into()))
+}
+
+#[test]
+fn a_missing_setup_is_a_spawn_block_only_when_it_refused_the_launch() {
+    use blocks::BlockCause;
+    let dir = test_tempdir();
+    let absent = dir.path().join("absent/agy");
+    let refused = no_setup(ProviderKind::Agy).unwrap_err();
+    let unrelated = Error::Invalid("task no longer exists".into());
+    for provider in [ProviderKind::Agy, ProviderKind::Gemini] {
+        let block = |binary: &Path, error| {
+            session::fallback::spawn_block(provider, binary, error, &no_setup)
+        };
+        let missing = block(&absent, &refused).unwrap();
+        assert_eq!(missing.cause, BlockCause::CliMissing);
+        assert!(missing.reason.contains("absent/agy"), "{}", missing.reason);
+
+        let unset = block(Path::new("sh"), &refused).unwrap();
+        assert_eq!(unset.cause, BlockCause::StartFailed);
+        assert_eq!(unset.reason, refused.to_string());
+
+        assert_eq!(block(Path::new("sh"), &unrelated), None);
+    }
+}
+
 #[test]
 fn only_a_missing_executable_is_a_spawn_block() {
     let dir = test_tempdir();
@@ -3087,13 +3115,16 @@ fn only_a_missing_executable_is_a_spawn_block() {
         .prepare_scoped(&core, "c", "orchestrator", &spec, "")
         .err()
         .expect("nothing to spawn");
-    let block = session::fallback::spawn_block(&spec.binary, &error).unwrap();
+    let block = |binary: &Path| {
+        let setup = &launch::setup_ready;
+        session::fallback::spawn_block(spec.provider, binary, &error, setup)
+    };
+    let missing = block(&spec.binary);
+    let block_of_sh = block(Path::new("sh"));
+    let block = missing.unwrap();
     assert_eq!(block.cause, blocks::BlockCause::CliMissing);
     assert!(block.reason.contains("absent/claude"), "{}", block.reason);
-    assert_eq!(
-        session::fallback::spawn_block(Path::new("sh"), &error),
-        None
-    );
+    assert_eq!(block_of_sh, None);
 }
 
 #[test]

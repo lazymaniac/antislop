@@ -6,7 +6,6 @@ use crate::{Error, Result};
 use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
 mod agy;
-pub(crate) use agy::agy_ready;
 mod claude;
 mod codex;
 #[path = "../common.rs"]
@@ -26,6 +25,16 @@ const PARENT_SESSION_ENV: [&str; 7] = [
     "CLAUDE_CODE_MESSAGING_TOKEN",
     "CLAUDE_CODE_SESSION_ATTENDED",
 ];
+
+/// Whether the one-time setup of `provider`'s CLI is in place. A launch without
+/// it fails with this error before anything is spawned.
+pub(crate) fn setup_ready(provider: ProviderKind) -> Result<()> {
+    match provider {
+        ProviderKind::Agy => agy::agy_ready(),
+        ProviderKind::Gemini => gemini::gemini_ready(),
+        _ => Ok(()),
+    }
+}
 
 pub(crate) fn command(spec: &Spec, gateway: &Gateway) -> Result<Launch> {
     let mut command = base_command(spec);

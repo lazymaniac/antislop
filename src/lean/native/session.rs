@@ -3,7 +3,8 @@ mod detection;
 
 pub(crate) mod fallback {
     use super::*;
-    use crate::lean::doctor;
+    use crate::config::ProviderKind;
+    use crate::lean::doctor::{self, LaunchObstacle};
     use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 
     impl Session {
@@ -23,17 +24,42 @@ pub(crate) mod fallback {
         }
     }
 
-    /// Why a CLI could not be spawned: only an executable that cannot be found
-    /// is a block.
-    pub(crate) fn spawn_block(binary: &Path, error: &Error) -> Option<ProviderBlock> {
-        doctor::find_executable(binary)
-            .is_none()
-            .then(|| ProviderBlock::new(BlockCause::CliMissing, &error.to_string()))
+    /// Why a CLI could not be spawned: an executable that cannot be found, or a
+    /// missing setup when that is what refused the launch. Any other error is
+    /// not a block. `setup` is [`launch::setup_ready`].
+    pub(crate) fn spawn_block(
+        provider: ProviderKind,
+        binary: &Path,
+        error: &Error,
+        setup: &dyn Fn(ProviderKind) -> Result<()>,
+    ) -> Option<ProviderBlock> {
+        let launch = error.to_string();
+        let refusal = match doctor::launch_obstacle(provider, binary, setup) {
+            Err(LaunchObstacle::Executable(missing)) => {
+                let reason = format!("cannot launch {missing}: {launch}");
+                return Some(ProviderBlock::new(BlockCause::CliMissing, &reason));
+            }
+            Err(LaunchObstacle::Setup(refusal)) => refusal,
+            Ok(_) => setup_outside_launch_check(provider, setup)?,
+        };
+        (refusal.to_string() == launch)
+            .then(|| ProviderBlock::new(BlockCause::StartFailed, &launch))
+    }
+
+    fn setup_outside_launch_check(
+        provider: ProviderKind,
+        setup: &dyn Fn(ProviderKind) -> Result<()>,
+    ) -> Option<Error> {
+        setup(provider).err()
     }
 
     /// Why a CLI that failed at startup could not be started a second time.
-    pub(crate) fn restart_block(binary: &Path, error: &Error) -> ProviderBlock {
-        spawn_block(binary, error)
+    pub(crate) fn restart_block(
+        provider: ProviderKind,
+        binary: &Path,
+        error: &Error,
+    ) -> ProviderBlock {
+        spawn_block(provider, binary, error, &launch::setup_ready)
             .unwrap_or_else(|| ProviderBlock::new(BlockCause::StartFailed, &error.to_string()))
     }
 }

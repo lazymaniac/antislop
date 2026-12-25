@@ -40,7 +40,8 @@ if "OPENCODE_CONFIG_CONTENT" in os.environ:
     server = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])["mcp"]["antislop"]
     url = server["url"]
     token = server["headers"]["Authorization"].split()[1]
-if "GEMINI_CLI_SYSTEM_SETTINGS_PATH" in os.environ:
+# Only Gemini reads it, though every CLI may inherit the variable.
+if "GEMINI_CLI_SYSTEM_SETTINGS_PATH" in os.environ and "--allowed-mcp-server-names" in args:
     with open(os.environ["GEMINI_CLI_SYSTEM_SETTINGS_PATH"]) as settings:
         server = json.load(settings)["mcpServers"]["antislop"]
     url = server["httpUrl"]

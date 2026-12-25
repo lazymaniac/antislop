@@ -112,14 +112,14 @@ fn take_over(
     };
     let from = chain.primary.clone();
     let signature = rounds::execution_signature(&from)?;
-    let (block, learned) = match blocked {
+    let (block, learned, tried) = match blocked {
         Blocked::Now { block, at_ms } => {
             let signature = signature.as_str();
-            (block, Some(Learned { signature, at_ms }))
+            (block, Some(Learned { signature, at_ms }), true)
         }
-        Blocked::Remembered(block) => (block, None),
+        Blocked::Unremembered(block) => (block, None, true),
+        Blocked::Remembered(block) => (block, None, false),
     };
-    let tried = learned.is_some();
     let Some(to) = chain.fallbacks.first().cloned() else {
         state.blocked.push(BlockedProfile {
             profile: from.profile,

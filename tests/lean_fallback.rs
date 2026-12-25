@@ -836,18 +836,22 @@ fn skips_of(fixture: &Fixture, profile: &str) -> i64 {
     ))
 }
 
-/// Sends `message` to a daemon running `toml`, which `chat` starts. The
-/// frontend and daemon stop when the result is dropped.
+/// Sends `message` to a daemon running `toml`, which `chat` starts with the
+/// environment `environment` leaves it. The frontend and daemon stop when the
+/// result is dropped.
 fn start_daemon(
     fixture: &Fixture,
     toml: String,
     message: &str,
+    environment: impl FnOnce(&mut Command),
 ) -> (common::ChildGuard, common::DaemonStateGuard) {
     std::fs::write(fixture.path("antislop.toml"), toml).unwrap();
     let daemon_guard = common::DaemonStateGuard(fixture.state());
     common::runtime_environment(&fixture.project());
     common::assert_test_socket(Path::new("../state"), &fixture.project());
-    let frontend = Command::new(env!("CARGO_BIN_EXE_antislop"))
+    let mut chat = Command::new(env!("CARGO_BIN_EXE_antislop"));
+    environment(&mut chat);
+    let frontend = chat
         .current_dir(fixture.project())
         .arg("chat")
         .arg("--config")
@@ -872,7 +876,7 @@ fn restart_during_the_fallback(
 ) -> (common::ChildGuard, common::DaemonStateGuard) {
     fixture.leave("claude-primary", ".after_prompt", QUOTA);
     fixture.leave("agy-backup", ".hold", "");
-    let daemon = start_daemon(fixture, toml, message);
+    let daemon = start_daemon(fixture, toml, message, |_| {});
     wait_until_holding(fixture, "agy-backup");
     let client = Client::at(&fixture.state());
     let control = |request| client.call(&Request::Control(request));
@@ -905,12 +909,17 @@ fn restart_during_the_fallback(
 
 /// `toml` with claude-primary in place of the profile each setting names.
 fn routed_to_primary(toml: &str, settings: &[(&str, &str)]) -> String {
+    routed(toml, "claude-primary", settings)
+}
+
+/// `toml` with `to` in place of the profile each setting names.
+fn routed(toml: &str, to: &str, settings: &[(&str, &str)]) -> String {
     settings
         .iter()
         .fold(toml.to_owned(), |toml, (setting, profile)| {
             let routed = toml.replace(
                 &format!("{setting} = \"{profile}\""),
-                &format!("{setting} = \"claude-primary\""),
+                &format!("{setting} = \"{to}\""),
             );
             assert_ne!(routed, toml, "{setting}");
             routed
@@ -950,7 +959,7 @@ fn a_main_cli_missing_from_the_start_leaves_the_work_to_the_fallback() {
     let toml = routed_to_primary(&fixture.toml, &ORCHESTRATION);
     let toml = routed_to_primary(&toml, &[IMPLEMENTATION]);
     std::fs::remove_file(fixture.path("claude-primary")).unwrap();
-    let _daemon = start_daemon(&fixture, toml, "message-one");
+    let _daemon = start_daemon(&fixture, toml, "message-one", |_| {});
     let client = Client::at(&fixture.state());
     wait_for("the orchestrator never answered", || {
         client
@@ -963,34 +972,12 @@ fn a_main_cli_missing_from_the_start_leaves_the_work_to_the_fallback() {
         .unwrap();
     assert_eq!(identity["launch_error"], Value::Null, "{identity}");
 
-    let conversation = client
-        .call(&Request::Control(ControlRequest::Conversations))
-        .unwrap()[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    client
-        .call(&Request::Conversation(ConversationRequest::Send {
-            conversation,
-            operation_id: None,
-            text: "/direct Create hello.txt".into(),
-            to: None,
-            images: vec![],
-        }))
-        .unwrap();
+    send(&fixture, "/direct Create hello.txt").unwrap();
     wait_for("the task never ended", || {
         fixture.count("SELECT COUNT(*) FROM tasks WHERE status='approved'") == 1
     });
 
-    let database = fixture.database();
-    let mut statement = database
-        .prepare("SELECT payload FROM events WHERE kind='agent_switched' ORDER BY seq")
-        .unwrap();
-    let switches: Vec<Value> = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .unwrap()
-        .map(|payload| serde_json::from_str(&payload.unwrap()).unwrap())
-        .collect();
+    let switches = recorded_switches(&fixture);
     for role in ["orchestrator", "worker"] {
         assert!(
             switches
@@ -1007,7 +994,40 @@ fn a_main_cli_missing_from_the_start_leaves_the_work_to_the_fallback() {
     assert!(fixture.results("orchestrator") >= 1);
     assert_eq!(fixture.results("worker"), 1);
 
-    let doctor = Command::new(env!("CARGO_BIN_EXE_antislop"))
+    refused_by_doctor(&fixture, "claude-primary", "not an executable file", |_| {});
+}
+
+/// Sends `text` to the conversation a daemon has open.
+fn send(fixture: &Fixture, text: &str) -> antislop::Result<Value> {
+    let client = Client::at(&fixture.state());
+    let conversations = client.call(&Request::Control(ControlRequest::Conversations))?;
+    client.call(&Request::Conversation(ConversationRequest::Send {
+        conversation: conversations[0]["id"].as_str().unwrap().to_owned(),
+        operation_id: None,
+        text: text.into(),
+        to: None,
+        images: vec![],
+    }))
+}
+
+/// Every agent_switched event a daemon recorded, in order.
+fn recorded_switches(fixture: &Fixture) -> Vec<Value> {
+    let database = fixture.database();
+    let mut statement = database
+        .prepare("SELECT payload FROM events WHERE kind='agent_switched' ORDER BY seq")
+        .unwrap();
+    statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|payload| serde_json::from_str(&payload.unwrap()).unwrap())
+        .collect()
+}
+
+/// Whether `antislop doctor` passes, and its report.
+fn run_doctor(fixture: &Fixture, environment: impl FnOnce(&mut Command)) -> (bool, String) {
+    let mut doctor = Command::new(env!("CARGO_BIN_EXE_antislop"));
+    environment(&mut doctor);
+    let doctor = doctor
         .current_dir(fixture.project())
         .arg("doctor")
         .arg("--config")
@@ -1015,14 +1035,268 @@ fn a_main_cli_missing_from_the_start_leaves_the_work_to_the_fallback() {
         .args(["--state", "../state"])
         .output()
         .unwrap();
-    assert!(!doctor.status.success(), "{doctor:?}");
-    let report = String::from_utf8_lossy(&doctor.stdout);
+    let report = String::from_utf8_lossy(&doctor.stdout).into_owned();
+    (doctor.status.success(), report)
+}
+
+/// `antislop doctor` fails, and says `problem` about `profile`.
+fn refused_by_doctor(
+    fixture: &Fixture,
+    profile: &str,
+    problem: &str,
+    environment: impl FnOnce(&mut Command),
+) {
+    let (passed, report) = run_doctor(fixture, environment);
+    assert!(!passed, "{report}");
     assert!(
-        report.lines().any(
-            |line| line.contains("✗ claude-primary") && line.contains("not an executable file")
-        ),
+        report
+            .lines()
+            .any(|line| line.contains(&format!("✗ {profile}")) && line.contains(problem)),
         "{report}"
     );
+}
+
+/// The environment of a process for which no CLI setup was run: a home of its
+/// own without Agy's bridge, and Gemini settings that are not antislop's.
+fn without_setup(fixture: &Fixture, gemini: bool) -> impl Fn(&mut Command) {
+    let home = fixture.path("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = fixture.path("gemini-settings.json");
+    std::fs::write(&settings, "{}").unwrap();
+    move |command| {
+        command
+            .env("HOME", &home)
+            .env_remove("ANTISLOP_SKIP_AGY_BRIDGE_CHECK");
+        if gemini {
+            command
+                .env("GEMINI_CLI_SYSTEM_SETTINGS_PATH", &settings)
+                .env_remove("ANTISLOP_SKIP_GEMINI_SETTINGS_CHECK");
+        }
+    }
+}
+
+/// The fixture's configuration with `worker` as the only worker and every other
+/// role on codex, so that no other route needs a setup.
+fn worker_only(fixture: &Fixture, worker: &str) -> String {
+    let agent = "[profiles.agent]\nprovider = \"agy\"";
+    let toml = fixture
+        .toml
+        .replace(agent, "[profiles.agent]\nprovider = \"codex\"");
+    assert_ne!(toml, fixture.toml);
+    routed(&toml, worker, &[IMPLEMENTATION])
+}
+
+/// Runs one task through a daemon and waits until it has ended in `status`.
+fn daemon_work(
+    fixture: &Fixture,
+    toml: String,
+    status: &str,
+    environment: impl FnOnce(&mut Command),
+) -> (common::ChildGuard, common::DaemonStateGuard) {
+    let daemon = start_daemon(fixture, toml, "/direct Create hello.txt", environment);
+    wait_for_daemon(fixture);
+    wait_for_tasks(fixture, status, 1);
+    daemon
+}
+
+/// Until it answers, the daemon may not have made its database.
+fn wait_for_daemon(fixture: &Fixture) {
+    let client = Client::at(&fixture.state());
+    wait_for("the daemon never answered", || {
+        client
+            .call(&Request::Control(ControlRequest::Identity))
+            .is_ok()
+    });
+}
+
+fn wait_for_tasks(fixture: &Fixture, status: &str, count: i64) {
+    wait_for("the task never ended", || {
+        fixture.count(&format!(
+            "SELECT COUNT(*) FROM tasks WHERE status='{status}'"
+        )) == count
+            && fixture.count("SELECT COUNT(*) FROM turns WHERE status='running'") == 0
+    });
+}
+
+#[test]
+fn an_agy_without_its_bridge_leaves_the_work_to_the_fallback_until_it_is_registered() {
+    let (fixture, _) = Fixture::new(&["agy-primary", "codex-backup"]);
+    let unset = without_setup(&fixture, false);
+    let _daemon = daemon_work(
+        &fixture,
+        worker_only(&fixture, "agy-primary"),
+        "approved",
+        &unset,
+    );
+
+    let switches = recorded_switches(&fixture);
+    assert_eq!(
+        steps(&switches),
+        [step("agy-primary", "codex-backup", "start_failed", false)]
+    );
+    let reason = switches[0]["reason"].as_str().unwrap();
+    assert!(reason.contains("antislop setup agy"), "{reason}");
+    assert_eq!(fixture.results("worker"), 1);
+    assert_eq!(fixture.launches("agy-primary"), 0);
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM provider_blocks"), 0);
+    refused_by_doctor(&fixture, "agy-primary", "antislop setup agy", &unset);
+
+    // The user registers the bridge; the running daemon sees it on the next turn.
+    let config = fixture.path("home").join(".gemini/config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("mcp_config.json"),
+        r#"{"mcpServers":{"antislop":{}}}"#,
+    )
+    .unwrap();
+    // Refused while the first plan is still being closed.
+    wait_for("the second task was never taken", || {
+        send(&fixture, "/direct Create hello.txt again").is_ok()
+    });
+    wait_for_tasks(&fixture, "approved", 2);
+
+    assert_eq!(recorded_switches(&fixture).len(), 1);
+    assert_eq!(fixture.launches("agy-primary"), 1);
+    assert_eq!(fixture.results("worker"), 2);
+}
+
+#[test]
+fn an_agy_without_its_bridge_in_the_middle_of_a_chain_is_passed() {
+    let chain = ["claude-primary", "agy-second", "codex-last"];
+    let (fixture, _) = Fixture::new(&chain);
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    let _daemon = daemon_work(
+        &fixture,
+        worker_only(&fixture, "claude-primary"),
+        "approved",
+        without_setup(&fixture, false),
+    );
+
+    assert_eq!(
+        steps(&recorded_switches(&fixture)),
+        [
+            step("claude-primary", "agy-second", "quota", true),
+            step("agy-second", "codex-last", "start_failed", false),
+        ]
+    );
+    assert_eq!(fixture.launches("agy-second"), 0);
+    assert_eq!(fixture.launches("codex-last"), 1);
+    assert_eq!(fixture.results("worker"), 1);
+}
+
+#[test]
+fn an_agy_without_its_bridge_at_the_end_of_a_chain_stops_the_turn_with_every_reason() {
+    let (fixture, _) = Fixture::new(&["claude-primary", "agy-last"]);
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    let _daemon = daemon_work(
+        &fixture,
+        worker_only(&fixture, "claude-primary"),
+        "waiting",
+        without_setup(&fixture, false),
+    );
+
+    let turns = fixture.turns("worker");
+    assert_eq!(turns.len(), 2, "{turns:?}");
+    let error = &turns[1].1;
+    assert!(error.starts_with("[all_profiles_blocked]"), "{error}");
+    for reason in [
+        "claude-primary (quota)",
+        "5-hour limit",
+        "agy-last (start_failed)",
+        "antislop setup agy",
+    ] {
+        assert!(error.contains(reason), "{reason}: {error}");
+    }
+    assert_eq!(fixture.launches("agy-last"), 0);
+    // Only the provider's refusal is remembered.
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM provider_blocks"), 1);
+}
+
+#[test]
+fn a_gemini_without_its_settings_leaves_the_work_to_the_fallback() {
+    let (fixture, _) = Fixture::new(&["gemini-primary", "codex-backup"]);
+    let unset = without_setup(&fixture, true);
+    let toml = worker_only(&fixture, "gemini-primary");
+    let _daemon = daemon_work(&fixture, toml, "approved", &unset);
+
+    let switches = recorded_switches(&fixture);
+    assert_eq!(
+        steps(&switches),
+        [step(
+            "gemini-primary",
+            "codex-backup",
+            "start_failed",
+            false
+        )]
+    );
+    let reason = switches[0]["reason"].as_str().unwrap();
+    assert!(reason.contains("antislop setup gemini"), "{reason}");
+    assert_eq!(fixture.launches("gemini-primary"), 0);
+    assert_eq!(fixture.results("worker"), 1);
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM provider_blocks"), 0);
+
+    // Neither the launch check nor doctor asks for Gemini's setup.
+    let identity = Client::at(&fixture.state())
+        .call(&Request::Control(ControlRequest::Identity))
+        .unwrap();
+    assert_eq!(identity["launch_error"], Value::Null, "{identity}");
+    let (_, report) = run_doctor(&fixture, &unset);
+    assert!(report.contains("✓ gemini-primary"), "{report}");
+}
+
+/// A chain of one gets no fallback handling.
+fn alone(fixture: &Fixture, worker: &str) -> String {
+    let toml = worker_only(fixture, worker);
+    let single = toml.replace("fallback = []\n", "");
+    assert_ne!(single, toml);
+    single
+}
+
+#[test]
+fn a_lone_agy_without_its_bridge_is_refused_at_plan_start() {
+    let (fixture, _) = Fixture::new(&["agy-primary"]);
+    let _daemon = start_daemon(
+        &fixture,
+        alone(&fixture, "agy-primary"),
+        "message-one",
+        without_setup(&fixture, false),
+    );
+    wait_for_daemon(&fixture);
+    wait_for("the orchestrator never answered", || {
+        fixture.count("SELECT COUNT(*) FROM messages WHERE author='orchestrator'") == 1
+    });
+
+    let refused = send(&fixture, "/direct Create hello.txt")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains(
+            "profile `agy-primary`: agy cannot reach antislop yet: run `antislop setup agy` once"
+        ),
+        "{refused}"
+    );
+    assert_eq!(fixture.turns("worker"), []);
+    assert_eq!(fixture.launches("agy-primary"), 0);
+}
+
+#[test]
+fn a_lone_gemini_without_its_settings_fails_its_turn_as_before() {
+    let (fixture, _) = Fixture::new(&["gemini-primary"]);
+    let _daemon = daemon_work(
+        &fixture,
+        alone(&fixture, "gemini-primary"),
+        "failed",
+        without_setup(&fixture, true),
+    );
+
+    let (status, error) = fixture.turns("worker").remove(0);
+    assert_eq!(status, "failed");
+    assert!(
+        error.contains("gemini cannot reach antislop yet: run `sudo antislop setup gemini` once"),
+        "{error}"
+    );
+    assert!(recorded_switches(&fixture).is_empty());
+    assert_eq!(fixture.launches("gemini-primary"), 0);
 }
 
 /// claude-primary, which falls back to `backup`, runs the orchestrator.
@@ -1432,28 +1706,40 @@ fn parallel_turns_do_not_launch_a_profile_known_to_be_blocked() {
     assert_eq!(fixture.launches("claude-primary"), 2);
 }
 
-#[test]
-fn a_block_without_a_reset_time_is_remembered_for_five_minutes() {
+/// A block that announced no reset time, left by `suffix`, is passed over for
+/// five minutes and no longer.
+fn remembered_for_five_minutes(suffix: &str, text: &str, cause: &str) {
     let (fixture, _, core, clock) = worker_chain(&["claude-primary", "agy-backup"]);
-    fixture.leave("claude-primary", ".after_prompt", LOGIN);
+    fixture.leave("claude-primary", suffix, text);
     let blocked_at = clock.load(Ordering::SeqCst);
     let first = work(&fixture, &core, "approved");
-    fixture.take("claude-primary", ".after_prompt");
+    assert_eq!(first[0]["cause"], cause, "{first:?}");
+    fixture.take("claude-primary", suffix);
 
     clock.store(blocked_at + 5 * 60 * 1000 - 1, Ordering::SeqCst);
     let skipped = work(&fixture, &core, "approved");
     assert_eq!(
         steps(&skipped),
-        [step("claude-primary", "agy-backup", "login", false)]
+        [step("claude-primary", "agy-backup", cause, false)]
     );
     assert_eq!(skipped[0]["reason"], first[0]["reason"]);
     assert_eq!(skipped[0]["resets_at_ms"], Value::Null);
-    assert_eq!(fixture.launches("claude-primary"), 1);
+    let launched = fixture.launches("claude-primary");
 
     // Passing the profile over did not make the block last longer.
     clock.store(blocked_at + 5 * 60 * 1000, Ordering::SeqCst);
     assert!(work(&fixture, &core, "approved").is_empty());
-    assert_eq!(fixture.launches("claude-primary"), 2);
+    assert_eq!(fixture.launches("claude-primary"), launched + 1);
+}
+
+#[test]
+fn a_block_without_a_reset_time_is_remembered_for_five_minutes() {
+    remembered_for_five_minutes(".after_prompt", LOGIN, "login");
+}
+
+#[test]
+fn a_cli_that_exited_at_startup_is_remembered_for_five_minutes() {
+    remembered_for_five_minutes(".exit_at_startup", "2", "start_failed");
 }
 
 #[test]

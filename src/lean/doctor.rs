@@ -2,8 +2,9 @@
 //! and on demand with `antislop doctor`; and `antislop init`, which writes a
 //! first configuration from the CLIs that can.
 
-use crate::Result;
 use crate::config::{Config, ProfileChain, ProviderKind, RoleKind, WorkKind};
+use crate::lean::launch;
+use crate::{Error, Result};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -24,6 +25,39 @@ pub(crate) fn find_executable(binary: &Path) -> Option<PathBuf> {
         .find(|path| executable(path))
 }
 
+/// Why a CLI cannot be launched.
+pub(crate) enum LaunchObstacle {
+    /// The command and what is wrong with it.
+    Executable(String),
+    /// The CLI's one-time setup is missing; its launch fails with this error.
+    Setup(Error),
+}
+
+/// Where `binary` resolves, or why `provider`'s CLI cannot be launched with it.
+/// The launch check and the switch to a fallback both ask this. The executable
+/// comes first: a machine without the CLI usually lacks its setup too. `setup`
+/// is [`launch::setup_ready`], a parameter because tests run with the
+/// real checks skipped.
+///
+/// Gemini's setup is left out, so that single-profile Gemini configurations
+/// which start today are not refused; the switch asks for it on top.
+pub(crate) fn launch_obstacle(
+    provider: ProviderKind,
+    binary: &Path,
+    setup: &dyn Fn(ProviderKind) -> Result<()>,
+) -> std::result::Result<PathBuf, LaunchObstacle> {
+    let resolved = find_executable(binary).ok_or_else(|| {
+        LaunchObstacle::Executable(format!(
+            "`{}`, which is not an executable file or on PATH",
+            binary.display()
+        ))
+    })?;
+    if provider == ProviderKind::Agy {
+        setup(provider).map_err(LaunchObstacle::Setup)?;
+    }
+    Ok(resolved)
+}
+
 /// The command a profile launches, or why it cannot be launched.
 fn profile_command(config: &Config, name: &str) -> std::result::Result<PathBuf, String> {
     let profile = config
@@ -36,16 +70,12 @@ fn profile_command(config: &Config, name: &str) -> std::result::Result<PathBuf, 
         .ok_or_else(|| format!("provider of profile `{name}` is not configured"))?;
     let (binary, _) =
         crate::config::resolve_command(provider, profile).map_err(|error| error.to_string())?;
-    let resolved = find_executable(&binary).ok_or_else(|| {
-        format!(
-            "profile `{name}` launches `{}`, which is not an executable file or on PATH",
-            binary.display()
-        )
-    })?;
-    if profile.provider == ProviderKind::Agy {
-        super::launch::agy_ready().map_err(|error| format!("profile `{name}`: {error}"))?;
-    }
-    Ok(resolved)
+    launch_obstacle(profile.provider, &binary, &launch::setup_ready).map_err(|obstacle| {
+        match obstacle {
+            LaunchObstacle::Executable(missing) => format!("profile `{name}` launches {missing}"),
+            LaunchObstacle::Setup(error) => format!("profile `{name}`: {error}"),
+        }
+    })
 }
 
 fn chain_names(chain: ProfileChain) -> Vec<String> {
@@ -317,7 +347,7 @@ pub fn init(project: &Path, force: bool, out: &mut dyn std::io::Write) -> Result
     std::fs::write(&path, initial_config(worker, reviewer)?)?;
     writeln!(out, "wrote {}", path.display())?;
     writeln!(out, "  {worker} orchestrates and works; {reviewer} reviews")?;
-    if [*worker, *reviewer].contains(&"agy") && super::launch::agy_ready().is_err() {
+    if [*worker, *reviewer].contains(&"agy") && launch::setup_ready(ProviderKind::Agy).is_err() {
         writeln!(
             out,
             "  run `antislop setup agy` once so agy can reach antislop"
@@ -331,6 +361,23 @@ pub fn init(project: &Path, force: bool, out: &mut dyn std::io::Write) -> Result
 mod tests {
     use super::*;
     use std::fs::{self, Permissions};
+
+    #[test]
+    fn only_agy_setup_is_part_of_the_launch_check_and_the_executable_comes_first() {
+        let setup = |_| Err(Error::Invalid("not set up".into()));
+        let absent = Path::new("antislop-no-such-cli");
+        for provider in [ProviderKind::Agy, ProviderKind::Gemini] {
+            let obstacle = launch_obstacle(provider, absent, &setup);
+            assert!(
+                matches!(obstacle, Err(LaunchObstacle::Executable(text)) if text.contains("antislop-no-such-cli"))
+            );
+        }
+        let agy = launch_obstacle(ProviderKind::Agy, Path::new("sh"), &setup);
+        assert!(
+            matches!(agy, Err(LaunchObstacle::Setup(error)) if error.to_string() == "not set up")
+        );
+        assert!(launch_obstacle(ProviderKind::Gemini, Path::new("sh"), &setup).is_ok());
+    }
 
     #[test]
     fn executables_resolve_by_path_or_on_path() {
