@@ -62,7 +62,7 @@ pub(super) fn cause(provider: ProviderKind, text: &str) -> Option<BlockCause> {
 }
 
 #[track_caller]
-fn assert_unrecognized(texts: &[&str]) {
+pub(super) fn assert_unrecognized(texts: &[&str]) {
     for text in texts {
         for (provider, name, _) in PROVIDERS {
             assert_eq!(classify(provider, text), None, "{name}: {text}");
@@ -374,7 +374,7 @@ fn pi_is_never_classified_from_its_screen() {
     }
 }
 
-fn january_2026_local_ms(day: i32, hour: i32, minute: i32) -> i64 {
+pub(super) fn january_2026_local_ms(day: i32, hour: i32, minute: i32) -> i64 {
     // SAFETY: an all-zero tm is a valid value; mktime reads the fields set here.
     let mut calendar: libc::tm = unsafe { mem::zeroed() };
     calendar.tm_year = 126;
@@ -386,7 +386,7 @@ fn january_2026_local_ms(day: i32, hour: i32, minute: i32) -> i64 {
     unsafe { libc::mktime(&mut calendar) as i64 * 1000 }
 }
 
-const ZONE: Option<&str> = Some("Europe/Warsaw");
+pub(super) const ZONE: Option<&str> = Some("Europe/Warsaw");
 
 fn limit(reset: &str) -> String {
     format!("⎿  You've hit your 5-hour limit · resets {reset}")

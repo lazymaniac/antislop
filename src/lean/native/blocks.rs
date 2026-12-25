@@ -1,3 +1,4 @@
+mod claude_quota;
 mod matcher;
 mod reset;
 mod shapes;
@@ -211,5 +212,7 @@ fn collapse_spacing_and_apostrophes(message: &str) -> String {
 
 #[cfg(test)]
 mod limit_tests;
+#[cfg(test)]
+mod spend_tests;
 #[cfg(test)]
 mod tests;

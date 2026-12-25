@@ -98,6 +98,10 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | quota | Claude | `⎿ You've hit your … limit · resets …`; `∷ Usage limit reached · set to continue automatically at …`; `⚠ Usage limit reached · limit resets …` | May switch; reset time read when stated | real: `claude/quota-real-limit-line.txt`, `claude/quota-real-auto-continue.txt`, `claude/quota-real-footer.txt`, `claude/quota-real-footer-upgrade.txt`, `claude/quota-real-screen.txt` |
 | quota | Claude | `∷ Usage limit reached again · set to continue automatically at …` | May switch; reset time read when stated | documented: `claude/quota-documented-again.txt` (source: Claude Code binary; the `∷` mark is assumed from the recorded first-time line) |
 | quota | Claude | `⎿ You've hit your weekly limit · resets Mon …` (also session, usage, Opus, Sonnet) | May switch; a dated reset gives no time | documented: `claude/quota-documented-weekly.txt` (source: errors page, "You've hit your session limit") |
+| quota | Claude | `⎿` or `∷`, then `You've hit your …` for `monthly spend limit`, `individual spend limit`, `org's monthly spend limit`, `team's shared budget` or `channel's monthly spend limit`, where usage-based billing says `usage limit` for `spend limit`; optionally `· raise it at …`, `· ask your admin for a higher limit`, `· visit … to raise it`, `· ask your admin to raise it at …` or `· an org owner or channel manager can raise it in the channel's Claude settings`; optionally then `· your … limit resets …` | May switch; reset time read when stated | documented: `claude/quota-documented-spend-limit-monthly.txt`, `claude/quota-documented-spend-limit-individual.txt`, `claude/quota-documented-spend-limit-org.txt`, `claude/quota-documented-spend-limit-team.txt`, `claude/quota-documented-spend-limit-channel.txt`, `claude/quota-documented-usage-limit-individual.txt`, `claude/quota-documented-spend-limit-session-reset.txt` (source: errors page, "You've hit your monthly spend limit"; it shows no mark, so `⎿` and `∷` are assumed) |
+| quota | Claude | the same messages as Claude Code 2.1.358 draws them: the raise page may be `clau.de/usage-credits`, and a second row may follow: `Your … limit resets …`, `/upgrade to increase your usage limit.`, `Your admin can enable extra usage at ….`, `/usage-credits to adjust your monthly spend limit.` or `/usage-credits to request more usage from your admin.` | May switch; reset time read when stated | real: `claude/quota-real-spend-limit-screen.txt`, `claude/quota-real-org-spend-limit-screen.txt`, `claude/quota-real-org-spend-limit-reset-screen.txt`, `claude/quota-real-channel-spend-limit-screen.txt` (the `429` and its limit headers came from a local fake API, with a fake OAuth token and, for all but the reset screen, a made-up plan in a fake credentials file; the message and the screen are Claude's own). The two `/usage-credits` rows were not observed; their text is from the Claude Code binary |
+| quota | Claude | `⎿` or `∷`, then `Credit balance is too low` or `Credit balance too low · Add funds: https://platform.claude.com/settings/billing` | May switch; no reset time | documented: `claude/quota-documented-credit-balance.txt`, `claude/quota-documented-credit-balance-add-funds.txt` (source: errors page, "Credit balance is too low"; it shows no mark) |
+| quota | Claude | `⎿ Credit balance too low · Add funds: https://platform.claude.com/spending/billing`, the page Claude Code 2.1.358 names on screen | May switch; no reset time | real: `claude/quota-real-credit-balance-screen.txt` (a local fake API answered `400` to a fake API key; the message and the screen are Claude's own) |
 | quota | Codex | `■ You've hit your usage limit.` with its `Upgrade to`, `Visit` or `To get more access now` sentence and `try again …` | May switch; reset time read when it is today | documented: `codex/quota-documented-plus.txt`, `codex/quota-documented-plain.txt` (source: codex-cli binary) |
 | quota | Codex | `■ You've hit your usage limit for …. Switch to another model now, or try again …` | May switch; reset time read when it is today | documented: `codex/quota-documented-model-limit.txt` (source: codex-cli binary) |
 | quota | Agy | `You've reached your quota limit.`, optionally `Resets ….` | May switch; reset time read when it is a clock time | documented: `agy/quota-documented-limit.txt` (source: agy binary) |
@@ -205,6 +209,24 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
 - Claude's `… The response above may be incomplete.` messages are not
   recognised: they report one answer cut off midway.
 - Claude's certificate errors are not recognised.
+- These messages of the errors page's "Usage limits" section are not recognised:
+  the Claude apps gateway's caps (`spend limit reached`, `spend limit
+  unavailable` and `This request exceeds your group's budget`); `Usage credits
+  required for 1M context`; the unanswered usage-credits prompt (`Fable limit
+  reached · continuing on …`, `Fable … now uses usage credits · …` and `Claude
+  stopped here because Fable … now requires usage credits.`); `Could not update
+  your spend limit` and `Could not remove your spend limit`, which report a
+  change you made, not a refused turn; and the warning `You've used …% of your
+  session limit · resets …`, which refuses nothing.
+- Claude Code 2.1.358 also drew these, which the page does not list and which are
+  not recognised: `You're out of usage credits`, `Your group's usage limit is set
+  to $0 · ask your admin for a higher limit`, `Your usage allocation has been
+  disabled by your admin · ask your admin for a higher limit` and `Your seat type
+  doesn't include usage credits`. Where a `Usage limit reached ·` line follows,
+  that line is recognised.
+- A spend-limit message with another second row than the listed ones still
+  matches when the run fails, but does not by itself end a turn that keeps
+  running.
 - Claude's `Please run /login · API Error: …` is recognised only with the two
   `401` messages above. A gateway's own message there is not.
 - A Claude `429` is recognised only with the capacity sentence. One that carries

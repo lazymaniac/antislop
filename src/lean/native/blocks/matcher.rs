@@ -1,3 +1,4 @@
+use super::claude_quota;
 use std::iter;
 
 const MOST_WORDS_IN_A_CLOCK: usize = 2;
@@ -100,7 +101,7 @@ fn hole_accepts(kind: &str, value: &str) -> bool {
         "wait" => only(|c| c.is_ascii_digit() || " dhms".contains(c)),
         "spinner" => only(|c| ('\u{2800}'..='\u{28ff}').contains(&c) || "■⬝".contains(c)),
         "text" => !value.is_empty(),
-        _ => false,
+        _ => claude_quota::accepts(kind, value),
     }
 }
 

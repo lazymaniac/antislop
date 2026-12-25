@@ -60,6 +60,11 @@ const NETWORK_FAILURES: [&str; 2] = [
     include_str!("fixtures/provider_blocks/claude/unavailable-real-rate-limit-screen.txt"),
 ];
 
+const OUT_OF_CREDITS: [&str; 2] = [
+    include_str!("fixtures/provider_blocks/claude/quota-real-spend-limit-screen.txt"),
+    include_str!("fixtures/provider_blocks/claude/quota-real-credit-balance-screen.txt"),
+];
+
 /// Every fixture CLI: it answers each role well enough to finish its turn.
 const AGENT: &str = r#"#!/usr/bin/env python3
 import json, os, sys
@@ -423,6 +428,16 @@ fn an_expired_login_moves_the_worker_to_the_fallback() {
 }
 
 /// A worker without a fallback is shown `screen` and keeps running.
+#[test]
+fn a_spend_limit_or_an_empty_credit_balance_moves_the_worker_to_the_fallback() {
+    for screen in OUT_OF_CREDITS {
+        finishes_on_fallback(
+            |fixture| fixture.leave("claude-primary", ".after_prompt", screen),
+            "quota",
+        );
+    }
+}
+
 fn keeps_running_alone(screen: &str) {
     let (fixture, mut config) = Fixture::new(&["claude-primary"]);
     route_worker(&mut config, "claude-primary");
@@ -445,6 +460,11 @@ fn keeps_running_alone(screen: &str) {
 #[test]
 fn a_network_failure_leaves_a_single_profile_running() {
     NETWORK_FAILURES.into_iter().for_each(keeps_running_alone);
+}
+
+#[test]
+fn a_spend_limit_or_an_empty_credit_balance_leaves_a_single_profile_running() {
+    OUT_OF_CREDITS.into_iter().for_each(keeps_running_alone);
 }
 
 #[test]
