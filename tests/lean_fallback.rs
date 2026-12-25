@@ -3,13 +3,18 @@
 mod common;
 mod support;
 
-use antislop::config::{Config, WorkKind};
+use antislop::config::{Config, Effort, WorkKind};
 use antislop::lean::daemon::{Client, ControlRequest, ConversationRequest, Request};
-use antislop::lean::{Core, store::Task, tasks::Team};
+use antislop::lean::{
+    Core,
+    store::{Task, now_ms},
+    tasks::Team,
+};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 const QUOTA: &str = "⎿  You've hit your 5-hour limit · resets 4pm\n❯";
@@ -248,6 +253,11 @@ fn route_worker(config: &mut Config, profile: &str) {
         .executor = profile.into();
 }
 
+/// Moves `core`'s block clock past everything it remembers.
+fn pass_remembered_blocks(core: &Core) {
+    core.set_block_clock(|| now_ms() + 2 * 24 * 60 * 60 * 1000);
+}
+
 /// One worker turn whose primary is refused as `prepare` sets it up, finishing
 /// on the fallback.
 fn finishes_on_fallback(prepare: impl FnOnce(&Fixture), cause: &str) -> Fixture {
@@ -406,6 +416,59 @@ fn a_result_recorded_before_a_limit_launches_nothing_else() {
     assert!(switches(&core, &conversation).is_empty());
     assert_eq!(fixture.launches("agy-backup"), 0);
     assert_eq!(fixture.results("worker"), 1);
+
+    // The turn succeeded, and the limit it then hit is still remembered.
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM provider_blocks"), 1);
+    fixture.take("claude-primary", ".result_then_limit");
+    assert_eq!(
+        steps(&work(&fixture, &core, "approved")),
+        [step("claude-primary", "agy-backup", "quota", false)]
+    );
+    assert_eq!(fixture.launches("claude-primary"), 1);
+}
+
+#[test]
+fn a_success_keeps_a_block_learned_after_it_started() {
+    let (fixture, _, core, clock) = worker_chain(&["claude-primary", "agy-backup"]);
+    fixture.leave("claude-primary", ".hold", "");
+    let first = conversation(&fixture, &core);
+    execute(&core, &first);
+    wait_until_holding(&fixture, "claude-primary");
+    // A turn running beside it is refused meanwhile.
+    clock.fetch_add(1, Ordering::SeqCst);
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    work(&fixture, &core, "approved");
+    fixture.take("claude-primary", ".after_prompt");
+    fixture.take("claude-primary", ".hold");
+    assert_eq!(settle(&core, &first).status, "approved");
+
+    assert_eq!(
+        steps(&work(&fixture, &core, "approved")),
+        [step("claude-primary", "agy-backup", "quota", false)]
+    );
+}
+
+#[test]
+fn a_block_that_cannot_be_saved_fails_the_turn_with_both_reasons() {
+    let (fixture, _, core, _) = worker_chain(&["claude-primary", "agy-backup"]);
+    fixture
+        .database()
+        .execute_batch(
+            "CREATE TRIGGER refuse_blocks BEFORE INSERT ON provider_blocks
+             BEGIN SELECT RAISE(ABORT,'no room for the block'); END",
+        )
+        .unwrap();
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    assert!(work(&fixture, &core, "waiting").is_empty());
+    let (status, error) = fixture.turns("worker").remove(0);
+    assert_eq!(status, "failed");
+    assert!(error.contains("5-hour limit"), "{error}");
+    assert!(error.contains("no room for the block"), "{error}");
+    assert!(
+        error.find("no room for the block") < error.find("5-hour limit"),
+        "{error}"
+    );
+    assert_eq!(fixture.launches("agy-backup"), 0);
 }
 
 /// A worker turn that ends, or goes on, without its profile being refused.
@@ -737,7 +800,11 @@ fn a_consultant_and_the_plan_reviewer_switch_to_their_fallback() {
         roles.iter().any(|role| role.starts_with("planning-")),
         "{roles:?}"
     );
-    assert_eq!(fixture.launches("claude-primary"), roles.len());
+    let launched = switches(&core, &conversation)
+        .iter()
+        .filter(|event| event["launched"] == true)
+        .count();
+    assert_eq!(fixture.launches("claude-primary"), launched);
 }
 
 /// The session ids a double was launched with or gave itself.
@@ -758,6 +825,15 @@ fn session_ids(fixture: &Fixture, name: &str) -> Vec<String> {
         }
     }
     ids
+}
+
+/// The turns that passed over `profile` for a remembered block.
+fn skips_of(fixture: &Fixture, profile: &str) -> i64 {
+    fixture.count(&format!(
+        "SELECT COUNT(*) FROM events WHERE kind='agent_switched'
+         AND json_extract(payload,'$.from_profile')='{profile}'
+         AND json_extract(payload,'$.launched')=0"
+    ))
 }
 
 /// Sends `message` to a daemon running `toml`, which `chat` starts. The
@@ -859,7 +935,8 @@ fn a_restarted_daemon_resumes_without_a_foreign_session() {
     assert_eq!(fixture.results("worker"), 1);
     let primary = session_ids(&fixture, "claude-primary");
     let backup = session_ids(&fixture, "agy-backup");
-    assert_eq!(fixture.launches("claude-primary"), 2);
+    assert_eq!(fixture.launches("claude-primary"), 1);
+    assert_eq!(skips_of(&fixture, "claude-primary"), 1);
     assert_eq!(fixture.launches("agy-backup"), 2);
     assert!(
         primary.iter().all(|id| !backup.contains(id)),
@@ -1057,6 +1134,7 @@ fn the_fallback_and_then_the_main_agent_get_every_message_they_have_not_seen() {
     wait_until_holding(&fixture, "claude-primary");
     fixture.take("claude-primary", ".hold");
     wait_until_holding(&fixture, "agy-backup");
+    pass_remembered_blocks(&core);
     core.send(&conversation, "message-three").unwrap();
     fixture.take("claude-primary", ".after_hold");
     fixture.take("agy-backup", ".hold");
@@ -1087,10 +1165,8 @@ fn a_restart_during_a_fallback_orchestrator_turn_still_answers_the_question() {
     });
 
     assert_eq!(fixture.results("orchestrator"), 1);
-    assert_eq!(
-        resumed(&fixture, "claude-primary"),
-        [Value::Null, Value::Null]
-    );
+    assert_eq!(resumed(&fixture, "claude-primary"), [Value::Null]);
+    assert_eq!(skips_of(&fixture, "claude-primary"), 1);
     assert_eq!(resumed(&fixture, "agy-backup"), [Value::Null, Value::Null]);
     let primary = session_ids(&fixture, "claude-primary");
     let backup = session_ids(&fixture, "agy-backup");
@@ -1098,10 +1174,8 @@ fn a_restart_during_a_fallback_orchestrator_turn_still_answers_the_question() {
         primary.iter().all(|id| !backup.contains(id)),
         "{primary:?} {backup:?}"
     );
-    for name in ["claude-primary", "agy-backup"] {
-        let prompt = &fixture.prompts(name)[1];
-        assert_eq!(occurrences(prompt), [1, 0, 0], "{name}: {prompt}");
-    }
+    let prompt = &fixture.prompts("agy-backup")[1];
+    assert_eq!(occurrences(prompt), [1, 0, 0], "{prompt}");
 }
 
 /// An interview turn records a reframing, and the primary is refused in the
@@ -1164,6 +1238,7 @@ fn an_interview_handoff_survives_a_block_after_its_session_claim() {
     // interview goes on from the reframed request.
     fixture.take("claude-primary", ".after_prompt");
     fixture.take("claude-primary", ".reframe");
+    pass_remembered_blocks(&core);
     core.send(&conversation, "message-two").unwrap();
     wait_for_answers(&core, &conversation, 2);
     assert_eq!(resumed(&fixture, "claude-primary")[2], Value::Null);
@@ -1250,6 +1325,7 @@ fn a_returning_plan_reviewer_starts_afresh_with_what_its_fallback_answered() {
     assert_eq!(switches(&core, &conversation).len(), 1);
 
     fixture.take("claude-primary", ".after_prompt");
+    pass_remembered_blocks(&core);
     core.send(&conversation, "message-two").unwrap();
     proposed(2);
 
@@ -1262,4 +1338,226 @@ fn a_returning_plan_reviewer_starts_afresh_with_what_its_fallback_answered() {
     let prompt = &fixture.prompts("claude-primary")[1];
     let (_, told) = prompt.split_once("New messages:").expect(prompt);
     assert_eq!(occurrences(told), [1, 1, 0], "{prompt}");
+}
+
+/// A clock for `core`'s block memory that moves only when the test moves it.
+fn stopped_clock(core: &Core) -> Arc<AtomicI64> {
+    let clock = Arc::new(AtomicI64::new(now_ms()));
+    let read = clock.clone();
+    core.set_block_clock(move || read.load(Ordering::SeqCst));
+    clock
+}
+
+/// A core whose worker is `chain`'s first profile, falling back to the others.
+fn worker_chain(chain: &[&str]) -> (Fixture, Config, Arc<Core>, Arc<AtomicI64>) {
+    let (fixture, mut config) = Fixture::new(chain);
+    route_worker(&mut config, chain[0]);
+    let core = fixture.open(config.clone());
+    let clock = stopped_clock(&core);
+    (fixture, config, core, clock)
+}
+
+/// Runs one more task, in its own conversation, and returns its switches.
+fn work(fixture: &Fixture, core: &Arc<Core>, status: &str) -> Vec<Value> {
+    let conversation = conversation(fixture, core);
+    execute(core, &conversation);
+    let task = settle(core, &conversation);
+    assert_eq!(task.status, status, "{:?}", fixture.turns("worker"));
+    switches(core, &conversation)
+}
+
+/// (from, to, cause, launched) of each switch.
+fn steps(switches: &[Value]) -> Vec<(String, String, String, bool)> {
+    let text = |event: &Value, field: &str| event[field].as_str().unwrap().to_owned();
+    switches
+        .iter()
+        .map(|event| {
+            (
+                text(event, "from_profile"),
+                text(event, "to_profile"),
+                text(event, "cause"),
+                event["launched"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn step(from: &str, to: &str, cause: &str, launched: bool) -> (String, String, String, bool) {
+    (from.into(), to.into(), cause.into(), launched)
+}
+
+#[test]
+fn parallel_turns_do_not_launch_a_profile_known_to_be_blocked() {
+    let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
+    route_worker(&mut config, "claude-primary");
+    config.policy.single_agent = true;
+    fixture.leave("claude-primary", ".hold", "");
+    fixture.leave("claude-primary", ".after_hold", QUOTA);
+    let core = fixture.open(config);
+    let clock = stopped_clock(&core);
+    let conversations: Vec<String> = (0..3).map(|_| conversation(&fixture, &core)).collect();
+    for conversation in &conversations {
+        execute(&core, conversation);
+    }
+    // One worker runs; the others queue for the only execution slot.
+    wait_until_holding(&fixture, "claude-primary");
+    wait_for("the other workers never queued", || {
+        fixture.turns("worker").len() == 3
+    });
+    fixture.take("claude-primary", ".hold");
+
+    let mut launched = Vec::new();
+    for conversation in &conversations {
+        assert_eq!(settle(&core, conversation).status, "approved");
+        let switches = switches(&core, conversation);
+        assert_eq!(switches.len(), 1, "{switches:?}");
+        assert_eq!(switches[0]["cause"], "quota", "{switches:?}");
+        let reason = switches[0]["reason"].as_str().unwrap();
+        assert!(reason.contains("5-hour limit"), "{reason}");
+        launched.push(switches[0]["launched"].as_bool().unwrap());
+    }
+    launched.sort();
+    assert_eq!(launched, [false, false, true]);
+    assert_eq!(fixture.launches("claude-primary"), 1);
+    assert_eq!(fixture.launches("agy-backup"), 3);
+    assert_eq!(fixture.results("worker"), 3);
+
+    fixture.take("claude-primary", ".after_hold");
+    assert_eq!(
+        steps(&work(&fixture, &core, "approved")),
+        [step("claude-primary", "agy-backup", "quota", false)]
+    );
+    clock.fetch_add(2 * 24 * 60 * 60 * 1000, Ordering::SeqCst);
+    assert!(work(&fixture, &core, "approved").is_empty());
+    assert_eq!(fixture.launches("claude-primary"), 2);
+}
+
+#[test]
+fn a_block_without_a_reset_time_is_remembered_for_five_minutes() {
+    let (fixture, _, core, clock) = worker_chain(&["claude-primary", "agy-backup"]);
+    fixture.leave("claude-primary", ".after_prompt", LOGIN);
+    let blocked_at = clock.load(Ordering::SeqCst);
+    let first = work(&fixture, &core, "approved");
+    fixture.take("claude-primary", ".after_prompt");
+
+    clock.store(blocked_at + 5 * 60 * 1000 - 1, Ordering::SeqCst);
+    let skipped = work(&fixture, &core, "approved");
+    assert_eq!(
+        steps(&skipped),
+        [step("claude-primary", "agy-backup", "login", false)]
+    );
+    assert_eq!(skipped[0]["reason"], first[0]["reason"]);
+    assert_eq!(skipped[0]["resets_at_ms"], Value::Null);
+    assert_eq!(fixture.launches("claude-primary"), 1);
+
+    // Passing the profile over did not make the block last longer.
+    clock.store(blocked_at + 5 * 60 * 1000, Ordering::SeqCst);
+    assert!(work(&fixture, &core, "approved").is_empty());
+    assert_eq!(fixture.launches("claude-primary"), 2);
+}
+
+#[test]
+fn a_block_is_remembered_until_its_announced_reset() {
+    let (fixture, _, core, clock) = worker_chain(&["codex-primary", "agy-backup"]);
+    let limit = "■ You've hit your usage limit. Try again at 4:00 PM.\n›";
+    fixture.leave("codex-primary", ".after_prompt", limit);
+    let first = work(&fixture, &core, "approved");
+    fixture.take("codex-primary", ".after_prompt");
+    let resets_at = first[0]["resets_at_ms"].as_i64().unwrap();
+
+    clock.store(resets_at - 1, Ordering::SeqCst);
+    let skipped = work(&fixture, &core, "approved");
+    assert_eq!(
+        steps(&skipped),
+        [step("codex-primary", "agy-backup", "quota", false)]
+    );
+    assert_eq!(skipped[0]["resets_at_ms"], resets_at);
+    clock.store(resets_at, Ordering::SeqCst);
+    assert!(work(&fixture, &core, "approved").is_empty());
+    assert_eq!(fixture.launches("codex-primary"), 2);
+}
+
+#[test]
+fn every_remembered_profile_is_tried_once_and_a_success_forgets_its_block() {
+    let (fixture, _, core, clock) = worker_chain(&["claude-primary", "claude-backup"]);
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    fixture.leave("claude-backup", ".after_prompt", LOGIN);
+    let causes = || -> String {
+        let sql = "SELECT group_concat(cause, ' ' ORDER BY cause) FROM provider_blocks";
+        fixture
+            .database()
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap()
+    };
+    let tried = [step("claude-primary", "claude-backup", "quota", true)];
+    assert_eq!(steps(&work(&fixture, &core, "waiting")), tried);
+    // The block of the last profile is remembered too.
+    assert_eq!(causes(), "login quota");
+
+    // The memory does not refuse a user who may have signed in since.
+    assert_eq!(steps(&work(&fixture, &core, "waiting")), tried);
+    assert_eq!(fixture.launches("claude-primary"), 2);
+    assert_eq!(fixture.turns("worker").len(), 4);
+
+    fixture.take("claude-primary", ".after_prompt");
+    clock.fetch_add(1, Ordering::SeqCst);
+    assert!(work(&fixture, &core, "approved").is_empty());
+    assert_eq!(causes(), "login");
+    assert!(work(&fixture, &core, "approved").is_empty());
+    assert_eq!(fixture.launches("claude-primary"), 4);
+    assert_eq!(fixture.launches("claude-backup"), 2);
+}
+
+#[test]
+fn a_profile_passed_over_is_still_tried_when_the_others_are_refused() {
+    let chain = ["claude-primary", "codex-second", "claude-third"];
+    let (fixture, _, core, _) = worker_chain(&chain);
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    fixture.leave("codex-second", ".after_prompt", &long_codex_limit("alpha"));
+    work(&fixture, &core, "approved");
+    fixture.take("claude-primary", ".after_prompt");
+    fixture.leave("claude-third", ".after_prompt", LOGIN);
+
+    assert_eq!(
+        steps(&work(&fixture, &core, "approved")),
+        [
+            step("claude-primary", "codex-second", "quota", false),
+            step("codex-second", "claude-third", "quota", false),
+            step("claude-third", "claude-primary", "login", true),
+        ]
+    );
+    assert_eq!(fixture.launches("claude-primary"), 2);
+    assert_eq!(fixture.launches("codex-second"), 1);
+    assert_eq!(fixture.results("worker"), 2);
+}
+
+#[test]
+fn an_edited_profile_is_not_blocked_and_a_chain_of_one_ignores_the_memory() {
+    let (fixture, config, core, _) = worker_chain(&["claude-primary", "agy-backup"]);
+    fixture.leave("claude-primary", ".after_prompt", QUOTA);
+    work(&fixture, &core, "approved");
+    fixture.take("claude-primary", ".after_prompt");
+
+    let mut alone = config.clone();
+    alone
+        .profiles
+        .get_mut("claude-primary")
+        .unwrap()
+        .fallback
+        .clear();
+    let mut edited = config.clone();
+    edited.profiles.get_mut("claude-primary").unwrap().effort = Effort::Low;
+
+    core.replace_config(edited);
+    assert!(work(&fixture, &core, "approved").is_empty());
+    assert_eq!(fixture.launches("claude-primary"), 2);
+
+    // Unedited, the profile is still remembered as blocked.
+    core.replace_config(config);
+    assert_eq!(work(&fixture, &core, "approved").len(), 1);
+    assert_eq!(fixture.launches("claude-primary"), 2);
+
+    core.replace_config(alone);
+    assert!(work(&fixture, &core, "approved").is_empty());
+    assert_eq!(fixture.launches("claude-primary"), 3);
 }

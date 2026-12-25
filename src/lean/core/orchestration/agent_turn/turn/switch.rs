@@ -1,9 +1,9 @@
 //! Moving a turn whose provider refused its profile to the chain's next one.
-use super::execute::Attempt;
+use super::execute::{Attempt, Blocked};
 use super::*;
 use crate::invalid;
 use crate::lean::native::blocks::ProviderBlock;
-use crate::lean::store::provider_blocks::{SwitchOutcome, SwitchRequest};
+use crate::lean::store::provider_blocks::{Learned, SwitchOutcome, SwitchRequest};
 use crate::lean::turn_result::TurnResult;
 use std::fmt::Write;
 
@@ -21,6 +21,49 @@ pub(super) enum Next {
     AllBlocked(String),
 }
 
+impl Core {
+    pub fn set_block_clock(&self, clock: impl Fn() -> i64 + Send + Sync + 'static) {
+        let _ = self.block_clock.set(Box::new(clock));
+    }
+
+    pub(super) fn block_clock_ms(&self) -> i64 {
+        self.block_clock
+            .get()
+            .map_or_else(store::now_ms, |clock| clock())
+    }
+}
+
+pub(super) fn block_to_pass_over(
+    core: &Core,
+    chain: &ProfileChain,
+) -> Result<Option<ProviderBlock>> {
+    if chain.fallbacks.is_empty() {
+        return Ok(None);
+    }
+    let now = core.block_clock_ms();
+    let remembered = |profile: &ResolvedProfile| {
+        core.store
+            .remembered_block(&rounds::execution_signature(profile)?, now)
+    };
+    let Some(block) = remembered(&chain.primary)? else {
+        return Ok(None);
+    };
+    for other in &chain.fallbacks {
+        if remembered(other)?.is_none() {
+            return Ok(Some(block));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn clear_block_of(core: &Core, state: &TurnState<'_>, started_ms: i64) -> Result<()> {
+    let Ok(chain) = &state.profile else {
+        return Ok(());
+    };
+    core.store
+        .lift_provider_block(&rounds::execution_signature(&chain.primary)?, started_ms)
+}
+
 pub(super) fn settle(
     core: &Core,
     state: &mut TurnState<'_>,
@@ -30,13 +73,14 @@ pub(super) fn settle(
 ) -> Next {
     let Attempt {
         outcome,
-        block,
+        blocked,
         launched,
+        ..
     } = attempt;
-    let (Err(error), Some(block)) = (&outcome, block) else {
+    let (Err(error), Some(blocked)) = (&outcome, blocked) else {
         return Next::Finish(outcome);
     };
-    match take_over(core, state, block, launched, events, cancel) {
+    match take_over(core, state, blocked, launched, events, cancel) {
         Ok(Some(next)) => next,
         Ok(None) => Next::Finish(outcome),
         Err(switching) => Next::Finish(Err(invalid(format!(
@@ -49,7 +93,7 @@ pub(super) fn settle(
 fn take_over(
     core: &Core,
     state: &mut TurnState<'_>,
-    block: ProviderBlock,
+    blocked: Blocked,
     launched: bool,
     events: &TurnEvents<'_>,
     cancel: &AtomicBool,
@@ -67,6 +111,15 @@ fn take_over(
         return Ok(None);
     };
     let from = chain.primary.clone();
+    let signature = rounds::execution_signature(&from)?;
+    let (block, learned) = match blocked {
+        Blocked::Now { block, at_ms } => {
+            let signature = signature.as_str();
+            (block, Some(Learned { signature, at_ms }))
+        }
+        Blocked::Remembered(block) => (block, None),
+    };
+    let tried = learned.is_some();
     let Some(to) = chain.fallbacks.first().cloned() else {
         state.blocked.push(BlockedProfile {
             profile: from.profile,
@@ -87,6 +140,7 @@ fn take_over(
         to_profile: &to.profile,
         to_provider: provider,
         block: &block,
+        learned,
         launched,
         prompt_bytes: events.prompt_bytes.get(),
         upto_message: state.turn.upto_message,
@@ -99,11 +153,16 @@ fn take_over(
     };
     if let Ok(chain) = &mut state.profile {
         chain.primary = chain.fallbacks.remove(0);
+        if !tried {
+            chain.fallbacks.push(from.clone());
+        }
     }
-    state.blocked.push(BlockedProfile {
-        profile: from.profile,
-        block,
-    });
+    if tried {
+        state.blocked.push(BlockedProfile {
+            profile: from.profile,
+            block,
+        });
+    }
     state.turn = successor;
     state.provider = provider.into();
     // Another provider's session id means nothing to this one.

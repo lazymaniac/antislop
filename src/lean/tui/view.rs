@@ -1119,6 +1119,7 @@ mod tests {
                 to_profile: "sonnet",
                 to_provider: "codex",
                 block: &block,
+                learned: None,
                 launched: false,
                 prompt_bytes: None,
                 upto_message: 0,

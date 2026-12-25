@@ -164,6 +164,7 @@ fn make_core(state: &Path, config: Config, store: Store, lock: std::fs::File) ->
         runtime_activation_lock: Mutex::new(()),
         runtime_activation_cancels: Mutex::new(Default::default()),
         opened_ms: store::now_ms(),
+        block_clock: Default::default(),
         activity: Default::default(),
         revisions: Default::default(),
         worktrees: Default::default(),

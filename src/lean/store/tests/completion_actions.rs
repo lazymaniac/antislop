@@ -447,6 +447,7 @@ fn completion_admission_keeps_a_pending_action_through_a_switched_turn() {
                     to_profile: "backup",
                     to_provider: "codex",
                     block: &block,
+                    learned: None,
                     launched: true,
                     prompt_bytes: Some(10),
                     upto_message: action.seq,

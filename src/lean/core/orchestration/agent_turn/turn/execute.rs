@@ -2,6 +2,7 @@ use super::*;
 use crate::lean::agent_tools::turn_inputs::TurnInputs;
 use crate::lean::native::blocks::ProviderBlock;
 use crate::lean::native::session::fallback;
+use crate::lean::store::provider_blocks::Learned;
 
 struct PreparedAgent {
     spec: agent::Spec,
@@ -12,10 +13,15 @@ struct PreparedAgent {
 /// How one profile's run of the turn ended.
 pub(super) struct Attempt {
     pub(super) outcome: Result<agent::Outcome>,
-    /// Why the provider refused the profile; only for a turn that has others.
-    pub(super) block: Option<ProviderBlock>,
+    pub(super) blocked: Option<Blocked>,
     /// Whether a CLI was started.
     pub(super) launched: bool,
+    pub(super) started_ms: i64,
+}
+
+pub(super) enum Blocked {
+    Now { block: ProviderBlock, at_ms: i64 },
+    Remembered(ProviderBlock),
 }
 
 #[derive(Default)]
@@ -35,18 +41,46 @@ pub(super) fn execute(
     events: &TurnEvents<'_>,
 ) -> Attempt {
     let mut refusal = Refusal::default();
+    let mut blocked = None;
+    let mut started_ms = i64::MIN;
     let outcome = state
         .profile
         .as_ref()
         .map_err(clone_error)
         .and_then(|chain| {
+            let _execution = enter_execution(core, state, cancel)?;
+            started_ms = core.block_clock_ms();
+            if let Some(block) = switch::block_to_pass_over(core, chain)? {
+                let reason = block.reason.clone();
+                blocked = Some(Blocked::Remembered(block));
+                return Err(Error::Invalid(reason));
+            }
             let profile = chain.primary.clone();
-            execute_profile(core, state, profile, cancel, prompt, events, &mut refusal)
+            let outcome =
+                execute_profile(core, state, profile, cancel, prompt, events, &mut refusal);
+            if let Some(block) = refusal.block.take() {
+                let at_ms = core.block_clock_ms();
+                let signature = rounds::execution_signature(&chain.primary)?;
+                let learned = Learned {
+                    signature: &signature,
+                    at_ms,
+                };
+                if let Err(error) = core.store.save_provider_block(learned, &block) {
+                    core.native.retire_role(state.conversation, &state.role)?;
+                    return Err(Error::Invalid(format!(
+                        "remembering the provider block failed: {error}; {}",
+                        block.reason
+                    )));
+                }
+                blocked = Some(Blocked::Now { block, at_ms });
+            }
+            outcome
         });
     Attempt {
         outcome,
-        block: refusal.block,
+        blocked,
         launched: refusal.launched,
+        started_ms,
     }
 }
 
@@ -62,7 +96,6 @@ fn execute_profile(
     events: &TurnEvents<'_>,
     refusal: &mut Refusal,
 ) -> Result<agent::Outcome> {
-    let _execution = enter_execution(core, state, cancel)?;
     check_task_inputs(core, &state.role)?;
     check_retained_inputs(core, state)?;
     let binary = profile.binary.clone();

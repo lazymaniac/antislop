@@ -21,6 +21,7 @@ impl Store {
         let migration =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         migration.execute_batch(include_str!("review_risks.sql"))?;
+        migration.execute_batch(include_str!("provider_blocks.sql"))?;
         migration.execute_batch(include_str!("carry_indexes.sql"))?;
         let approval_modes_schema: String = migration.query_row(
             "SELECT sql FROM sqlite_schema WHERE name='approval_modes' AND type='table'",
@@ -81,6 +82,7 @@ impl Store {
         Self::initialize_run_context(&transaction)?;
         transaction.execute_batch(include_str!("agent_runtime.sql"))?;
         transaction.execute_batch(include_str!("review_risks.sql"))?;
+        transaction.execute_batch(include_str!("provider_blocks.sql"))?;
         transaction.pragma_update(None, "user_version", SCHEMA)?;
         transaction.commit()?;
         Ok(())

@@ -4,12 +4,22 @@ use super::review_risks::ReviewPin;
 use super::sessions_and_plans::recovery::close_open_approvals;
 use super::*;
 use crate::lean::agent::persisted_error;
-use crate::lean::native::blocks::ProviderBlock;
+use crate::lean::native::blocks::{BlockCause, ProviderBlock};
 use crate::lean::task_role;
 use crate::require;
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::json;
 use std::collections::HashMap;
+use std::time::Duration;
+
+/// How long a block that announced no reset time is remembered.
+pub(in crate::lean) const UNKNOWN_RESET_WAIT: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Debug, Clone, Copy)]
+pub(in crate::lean) struct Learned<'a> {
+    pub(in crate::lean) signature: &'a str,
+    pub(in crate::lean) at_ms: i64,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::lean) enum SwitchOutcome {
@@ -27,6 +37,7 @@ pub(in crate::lean) struct SwitchRequest<'a> {
     pub(in crate::lean) to_profile: &'a str,
     pub(in crate::lean) to_provider: &'a str,
     pub(in crate::lean) block: &'a ProviderBlock,
+    pub(in crate::lean) learned: Option<Learned<'a>>,
     /// Whether the blocked CLI was started before it was found blocked.
     pub(in crate::lean) launched: bool,
     pub(in crate::lean) prompt_bytes: Option<usize>,
@@ -98,6 +109,9 @@ impl Store {
         invalidate_open_questions_tx(&tx, request.blocked_turn)?;
         close_open_approvals(&tx, Some(request.blocked_turn), "agent_switched")?;
         let successor = Self::successor_turn_tx(&tx, &blocked, &request)?;
+        if let Some(learned) = request.learned {
+            refresh_unlifted_block_on(&tx, learned, request.block)?;
+        }
 
         let event = |kind: &str, payload: Value| {
             log_turn_event(
@@ -144,6 +158,53 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(SwitchOutcome::Switched(successor))
+    }
+
+    pub(in crate::lean) fn save_provider_block(
+        &self,
+        learned: Learned<'_>,
+        block: &ProviderBlock,
+    ) -> Result<()> {
+        save_provider_block_on(&self.db(), learned, block)
+    }
+
+    pub(in crate::lean) fn remembered_block(
+        &self,
+        signature: &str,
+        now_ms: i64,
+    ) -> Result<Option<ProviderBlock>> {
+        let row: Option<(String, String, i64, i64)> = self
+            .db()
+            .query_row(
+                "SELECT cause,reason,blocked_ms,expires_ms FROM provider_blocks
+                 WHERE signature=?1 AND expires_ms>?2",
+                params![signature, now_ms],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        row.map(|(cause, reason, blocked_ms, expires_ms)| {
+            let cause = BlockCause::parse(&cause)
+                .ok_or_else(|| Error::Invalid(format!("unknown block cause {cause}")))?;
+            let announced = expires_ms != unannounced_expiry(blocked_ms);
+            Ok(ProviderBlock {
+                cause,
+                reason,
+                resets_at_ms: announced.then_some(expires_ms),
+            })
+        })
+        .transpose()
+    }
+
+    pub(in crate::lean) fn lift_provider_block(
+        &self,
+        signature: &str,
+        before_ms: i64,
+    ) -> Result<()> {
+        self.db().execute(
+            "DELETE FROM provider_blocks WHERE signature=?1 AND blocked_ms<?2",
+            params![signature, before_ms],
+        )?;
+        Ok(())
     }
 
     pub(in crate::lean) fn is_switch_successor(&self, turn: &str) -> Result<bool> {
@@ -218,6 +279,62 @@ impl Store {
             ReviewPin::RequirePinned,
         )
     }
+}
+
+fn unannounced_expiry(blocked_ms: i64) -> i64 {
+    blocked_ms.saturating_add(UNKNOWN_RESET_WAIT.as_millis() as i64)
+}
+
+fn save_provider_block_on(
+    db: &Connection,
+    learned: Learned<'_>,
+    block: &ProviderBlock,
+) -> Result<()> {
+    write_provider_block_on(
+        db,
+        "INSERT INTO provider_blocks(signature,cause,reason,blocked_ms,expires_ms)
+         VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(signature) DO UPDATE SET cause=excluded.cause,reason=excluded.reason,
+           blocked_ms=excluded.blocked_ms,expires_ms=excluded.expires_ms
+           WHERE excluded.blocked_ms>=provider_blocks.blocked_ms",
+        learned,
+        block,
+    )
+}
+
+fn refresh_unlifted_block_on(
+    db: &Connection,
+    learned: Learned<'_>,
+    block: &ProviderBlock,
+) -> Result<()> {
+    write_provider_block_on(
+        db,
+        "UPDATE provider_blocks SET cause=?2,reason=?3,blocked_ms=?4,expires_ms=?5
+         WHERE signature=?1 AND blocked_ms<=?4",
+        learned,
+        block,
+    )
+}
+
+fn write_provider_block_on(
+    db: &Connection,
+    statement: &str,
+    learned: Learned<'_>,
+    block: &ProviderBlock,
+) -> Result<()> {
+    db.execute(
+        statement,
+        params![
+            learned.signature,
+            block.cause.name(),
+            persisted_error(&block.reason),
+            learned.at_ms,
+            block
+                .resets_at_ms
+                .unwrap_or_else(|| unannounced_expiry(learned.at_ms)),
+        ],
+    )?;
+    Ok(())
 }
 
 #[derive(Default)]

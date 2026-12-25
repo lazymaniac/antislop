@@ -50,7 +50,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use store::{
     Comment, Conversation, Mail, Message, PlanHistory, PlansPage, Store, Task, TurnStatus,
 };
@@ -199,6 +199,7 @@ pub struct Core {
     /// When this process took the state directory; a session last used
     /// before it may hold instructions of an older build.
     opened_ms: i64,
+    block_clock: OnceLock<Box<dyn Fn() -> i64 + Send + Sync>>,
     config: core::state::ConfigState,
     /// Private state directory; session and writer worktrees live under it.
     state: PathBuf,

@@ -104,12 +104,13 @@ impl Core {
         let Some(mut state) = TurnState::begin(self, setup, cancel)? else {
             return Ok(None);
         };
+        let first = state.turn.id.clone();
         loop {
             // A successor takes over the blocked turn's mail and comments.
-            let taken_over = if state.blocked.is_empty() {
-                Ok(())
-            } else {
+            let taken_over = if state.turn.id != first {
                 setup::take_over_pending(self, &mut state)
+            } else {
+                Ok(())
             };
             let events = TurnEvents::new(self, &state);
             if let Err(error) = taken_over {
@@ -120,10 +121,15 @@ impl Core {
                 json!({"role":state.role,"provider":state.provider,"profile":state.profile_name()}),
             );
             let attempt = execute::execute(self, &state, cancel, &prompt, &events);
+            let started_ms = attempt.started_ms;
             match switch::settle(self, &mut state, attempt, &events, cancel) {
                 switch::Next::Attempt => {}
                 switch::Next::Finish(outcome) => {
-                    return finish::finish(self, outcome, events, cancel);
+                    let answer = finish::finish(self, outcome, events, cancel)?;
+                    if answer.is_some() {
+                        switch::clear_block_of(self, &state, started_ms)?;
+                    }
+                    return Ok(answer);
                 }
                 switch::Next::AllBlocked(error) => {
                     return finish::fail(self, &error, events, cancel);

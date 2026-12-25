@@ -1,11 +1,14 @@
 use super::*;
 use crate::lean::native::blocks::{BlockCause, ProviderBlock};
-use crate::lean::store::provider_blocks::{SwitchOutcome, SwitchRequest};
+use crate::lean::store::provider_blocks::{
+    Learned, SwitchOutcome, SwitchRequest, UNKNOWN_RESET_WAIT,
+};
 use crate::lean::store::{
     ApprovalRequest, ReviewRiskBinding, ReviewRiskSelection, ReviewTurnRequest, RunContext,
     SessionInfo,
 };
 use crate::lean::turn_result::TurnResult;
+use crate::lean::{ORCHESTRATOR, PLANNER};
 use serde_json::json;
 use std::slice;
 
@@ -160,6 +163,7 @@ fn request<'a>(turn: &'a Turn, block: &'a ProviderBlock) -> SwitchRequest<'a> {
         to_profile: "backup",
         to_provider: "codex",
         block,
+        learned: None,
         launched: true,
         prompt_bytes: Some(321),
         upto_message: turn.upto_message,
@@ -551,4 +555,124 @@ fn turn_history_names_the_profile_that_ran_even_when_its_cli_never_launched() {
     }))
     .unwrap();
     assert_eq!((older.profile, older.switched_to), (None, None));
+}
+
+#[test]
+fn an_existing_database_gains_the_block_table_on_open() {
+    let Fixture { dir, store, .. } = fixture();
+    store
+        .db()
+        .execute_batch("DROP TABLE provider_blocks")
+        .unwrap();
+    drop(store);
+
+    let reopened = Store::open(&dir.path().join("core.db")).unwrap();
+    assert!(reopened.remembered_block("signature", 0).unwrap().is_none());
+    let version: u32 = reopened
+        .db()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 17);
+}
+
+#[test]
+fn a_later_block_replaces_the_remembered_one_and_an_earlier_one_does_not() {
+    let fixture = fixture();
+    let store = &fixture.store;
+    let learned = |at_ms| Learned {
+        signature: "signature",
+        at_ms,
+    };
+    let login = ProviderBlock {
+        cause: BlockCause::Login,
+        reason: "Not logged in".into(),
+        resets_at_ms: None,
+    };
+    let wait = UNKNOWN_RESET_WAIT.as_millis() as i64;
+
+    store.save_provider_block(learned(1_000), &quota()).unwrap();
+    store.save_provider_block(learned(2_000), &login).unwrap();
+    store.save_provider_block(learned(1_500), &quota()).unwrap();
+
+    assert_eq!(
+        store
+            .remembered_block("signature", 2_000 + wait - 1)
+            .unwrap(),
+        Some(login)
+    );
+    assert_eq!(
+        store.remembered_block("signature", 2_000 + wait).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn a_switch_remembers_only_a_block_it_just_learned_of() {
+    let fixture = fixture();
+    let remembered = |signature| fixture.store.remembered_block(signature, 0).unwrap();
+    let block = quota();
+    let turn = fixture.turn(ORCHESTRATOR, None);
+    let passed_over = request(&turn, &block);
+    fixture.store.switch_turn(passed_over).unwrap();
+    assert_eq!(remembered("signature"), None);
+
+    let turn = fixture.turn(PLANNER, None);
+    let learned = |at_ms| Learned {
+        signature: "signature",
+        at_ms,
+    };
+    let older = ProviderBlock {
+        reason: "an older limit".into(),
+        ..block.clone()
+    };
+    fixture
+        .store
+        .save_provider_block(learned(0), &older)
+        .unwrap();
+    let mut refused = request(&turn, &block);
+    refused.learned = Some(learned(1));
+    fixture.store.switch_turn(refused).unwrap();
+    let redacted = ProviderBlock {
+        reason: "usage limit reached, [REDACTED]".into(),
+        ..block
+    };
+    assert_eq!(remembered("signature"), Some(redacted));
+}
+
+#[test]
+fn a_switch_never_restores_a_lifted_block_or_replaces_a_newer_one() {
+    let fixture = fixture();
+    let store = &fixture.store;
+    let learned = |at_ms| Learned {
+        signature: "signature",
+        at_ms,
+    };
+    let block = quota();
+    let newer = ProviderBlock {
+        cause: BlockCause::Login,
+        reason: "Not logged in".into(),
+        resets_at_ms: None,
+    };
+    let switch_learned_at_1 = |role| {
+        let turn = fixture.turn(role, None);
+        let mut refused = request(&turn, &block);
+        refused.learned = Some(learned(1));
+        store.switch_turn(refused).unwrap();
+    };
+
+    store.save_provider_block(learned(1), &block).unwrap();
+    store.lift_provider_block("signature", 2).unwrap();
+    switch_learned_at_1(ORCHESTRATOR);
+    assert_eq!(store.remembered_block("signature", 0).unwrap(), None);
+    let switched = fixture.kinds("agent_switched");
+    assert_eq!(switched.len(), 1);
+    assert_eq!(switched[0].payload["cause"], "quota");
+    assert_eq!(
+        switched[0].payload["reason"],
+        "usage limit reached, [REDACTED]"
+    );
+
+    store.save_provider_block(learned(5), &newer).unwrap();
+    switch_learned_at_1(PLANNER);
+    assert_eq!(store.remembered_block("signature", 0).unwrap(), Some(newer));
 }
