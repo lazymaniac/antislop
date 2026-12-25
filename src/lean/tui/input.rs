@@ -10,8 +10,6 @@ impl App {
         }
     }
 
-    /// Where an unsent draft is kept: attempts of a planning specialist share
-    /// one slot. Operation ids keep using `comment_key` with the exact target.
     pub(super) fn comment_draft_key(
         conversation: &str,
         plan: Option<&str>,
@@ -349,13 +347,10 @@ impl App {
     }
 }
 
-/// Another attempt's draft may have been written while `sent` was in flight.
 pub(super) fn sent_draft_is_disposable(stored: Option<&String>, sent: &Editor) -> bool {
     view::planning_family(&sent.target).is_none() || stored == Some(&sent.input.text)
 }
 
-/// Attempts share a draft slot, so saving one must keep different text already
-/// stored there by another: the saved text follows it.
 pub(super) fn keep_stored_attempt_draft(stored: Option<&String>, editor: &mut Editor) {
     let Some(stored) = stored.filter(|stored| {
         view::planning_family(&editor.target).is_some()

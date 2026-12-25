@@ -142,7 +142,6 @@ impl Details {
         (self.conversation.clone(), self.draft_owner(key))
     }
 
-    /// Attempts of a planning specialist share one message draft.
     pub(in crate::lean::tui) fn draft_owner(&self, key: &str) -> String {
         let recipient = self.composer_recipient(key);
         planning_family(&recipient)
@@ -150,7 +149,6 @@ impl Details {
             .unwrap_or(recipient)
     }
 
-    /// The exact role of the loaded run, for agents without a task.
     pub(in crate::lean::tui) fn displayed_run_role(&self) -> Option<&str> {
         self.task.as_ref()?["turns"][0]["role"].as_str()
     }

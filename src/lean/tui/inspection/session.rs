@@ -389,6 +389,7 @@ pub(super) mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread::{JoinHandle, sleep, spawn};
     use std::time::{Duration, Instant};
+    use tempfile::tempdir;
 
     const REQUESTS_PER_SELECTION: usize = 4;
 
@@ -439,7 +440,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_family_key_lists_every_attempt_and_reads_only_the_selected_run() {
-        let state = tempfile::tempdir().unwrap();
+        let state = tempdir().unwrap();
         let listener = UnixListener::bind(socket(state.path())).unwrap();
         let runs = json!([
             {"turn_id":"first","role":"planning-analysis:a","status":"failed"},
@@ -531,7 +532,7 @@ pub(super) mod tests {
                 run
             })
             .collect::<Vec<_>>();
-        let state = tempfile::tempdir().unwrap();
+        let state = tempdir().unwrap();
         let listener = UnixListener::bind(socket(state.path())).unwrap();
         let events = json!({"run-0":[{"seq":1,"created_ms":1,"kind":"agent",
             "payload":{"type":"prompt","text":"Assess the café menu"}}]});
@@ -564,7 +565,7 @@ pub(super) mod tests {
 
     #[test]
     fn conversation_loads_the_exact_prompt_and_orchestrator_exchange_for_selected_turn() {
-        let state = tempfile::tempdir().unwrap();
+        let state = tempdir().unwrap();
         let listener = UnixListener::bind(crate::lean::daemon::socket(state.path())).unwrap();
         let server = std::thread::spawn(move || {
             for op in ["session_events", "session_content"] {
@@ -607,7 +608,7 @@ pub(super) mod tests {
     fn planning_specialist_workbench_shows_assignment_and_retained_exchange() {
         use ratatui::{Terminal, backend::TestBackend};
 
-        let state = tempfile::tempdir().unwrap();
+        let state = tempdir().unwrap();
         let listener = UnixListener::bind(crate::lean::daemon::socket(state.path())).unwrap();
         let role = "planning-analysis:consultation";
         let question_label = crate::lean::prompts::PLANNER_QUESTION_LABEL;
@@ -719,7 +720,7 @@ pub(super) mod tests {
 
     #[test]
     fn session_results_are_formatted_and_selected_turns_keep_their_identity() {
-        let state = tempfile::tempdir().unwrap();
+        let state = tempdir().unwrap();
         let client = Client::at(state.path());
         let runs = vec![json!({"turn_id":"earlier"}), json!({"turn_id":"latest"})];
         assert_eq!(
@@ -751,7 +752,7 @@ pub(super) mod tests {
 
     #[test]
     fn session_result_document_names_and_text_are_readable_in_the_document_view() {
-        let state = tempfile::tempdir().unwrap();
+        let state = tempdir().unwrap();
         let mut builder = document::Builder::new(state.path()).unwrap();
         builder.append("Result documents\n\n", |_| Ok(())).unwrap();
         append_result_document_header(&mut builder, "brief.md", "12345678abcdef").unwrap();
@@ -773,7 +774,7 @@ pub(super) mod tests {
 
     #[test]
     fn result_document_cancellation_at_a_chunk_boundary_releases_its_cache_files() {
-        let state = tempfile::tempdir().unwrap();
+        let state = tempdir().unwrap();
         let listener = UnixListener::bind(crate::lean::daemon::socket(state.path())).unwrap();
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();

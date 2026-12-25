@@ -167,7 +167,7 @@ impl App {
             recipient.clone()
         };
         let expected_run = if specialist {
-            self.specialist_run(&addressed)
+            self.specialist_turn(&addressed)
         } else {
             task.and_then(|task| task["_latest_run"].as_str())
                 .map(str::to_owned)

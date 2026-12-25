@@ -60,7 +60,6 @@ pub(in crate::lean::tui) fn planning_family(role: &str) -> Option<&str> {
     (!reference.is_empty() && family_specialist(family).is_some()).then_some(family)
 }
 
-/// Whether `key` names a whole family rather than one of its attempts.
 pub(in crate::lean::tui) fn is_planning_family(key: &str) -> bool {
     family_specialist(key).is_some()
 }

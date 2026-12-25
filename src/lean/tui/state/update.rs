@@ -178,6 +178,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn session(session_id: &str) -> crate::lean::store::SessionInfo {
         crate::lean::store::SessionInfo {
@@ -249,6 +250,48 @@ mod tests {
             Some("fresh")
         );
         assert!(app.workbench_sessions_inflight.is_none());
+    }
+
+    #[test]
+    fn only_the_newest_attempt_invalidates_a_specialist_family_terminal() {
+        const FAMILY: &str = "planning-analysis";
+        let mut app = App::test_app();
+        app.navigation.screen = Screen::Workbench;
+        app.navigation.target = WorkbenchTarget::Agent(FAMILY.into());
+        app.details = Some(Details::new(FAMILY.into()));
+        app.navigation
+            .update_presentation(|state| state.native_input = true);
+        app.workbench_sessions_request_id = 1;
+        app.workbench_sessions_inflight = Some((app.conversation.clone(), app.generation, 1));
+        let apply = |app: &mut App, attempt: &str, kind: &str| {
+            let event = json!({"seq": app.view.after + 1, "turn_id": attempt, "kind": kind,
+                "payload": {"role": format!("{FAMILY}:{attempt}"), "status": "done"}});
+            app.apply_update(Update::Events {
+                conversation: app.conversation.clone(),
+                generation: app.generation,
+                events: vec![event],
+                idle: false,
+                observer: false,
+            });
+        };
+        apply(&mut app, "a", "turn_queued");
+        apply(&mut app, "b", "turn_queued");
+        app.workbench_sessions = vec![session("a")];
+
+        apply(&mut app, "a", "turn_started");
+        apply(&mut app, "a", "turn_finished");
+        assert!(!app.workbench_sessions_pending);
+        assert_eq!(app.workbench_sessions.len(), 1);
+        assert!(app.navigation.presentation().native_input);
+
+        apply(&mut app, "b", "turn_started");
+        assert!(app.workbench_sessions_pending);
+        assert!(app.workbench_sessions.is_empty());
+        assert!(!app.navigation.presentation().native_input);
+
+        app.workbench_sessions_pending = false;
+        apply(&mut app, "b", "turn_finished");
+        assert!(app.workbench_sessions_pending);
     }
 
     #[test]

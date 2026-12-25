@@ -8,7 +8,7 @@ use std::io::BufReader;
 use std::os::unix::net::UnixListener;
 use std::sync::mpsc;
 use std::thread;
-use tempfile::TempDir;
+use tempfile::{TempDir, tempdir};
 
 #[test]
 fn reopening_details_restores_independent_workbench_tab_state() {
@@ -45,7 +45,7 @@ fn reopening_details_restores_independent_workbench_tab_state() {
 
 #[test]
 fn delayed_a_to_b_to_a_reuses_the_active_fetch_and_single_worker() {
-    let state = tempfile::tempdir().unwrap();
+    let state = tempdir().unwrap();
     let listener = UnixListener::bind(crate::lean::daemon::socket(state.path())).unwrap();
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
@@ -108,7 +108,7 @@ fn delayed_a_to_b_to_a_reuses_the_active_fetch_and_single_worker() {
 
 #[test]
 fn changing_conversation_cancels_partial_content_before_fetching_the_new_session() {
-    let state = tempfile::tempdir().unwrap();
+    let state = tempdir().unwrap();
     let listener = UnixListener::bind(crate::lean::daemon::socket(state.path())).unwrap();
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
@@ -180,7 +180,7 @@ fn changing_conversation_cancels_partial_content_before_fetching_the_new_session
 
 #[test]
 fn session_owner_fetch_coalesces_repeated_keys_and_keeps_only_latest_target() {
-    let state = tempfile::tempdir().unwrap();
+    let state = tempdir().unwrap();
     let listener = UnixListener::bind(crate::lean::daemon::socket(state.path())).unwrap();
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
@@ -244,7 +244,7 @@ fn session_owner_fetch_coalesces_repeated_keys_and_keeps_only_latest_target() {
 #[test]
 fn conversation_picker_and_delete_return_before_daemon_reply_and_keep_new_context() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    let state = tempfile::tempdir().unwrap();
+    let state = tempdir().unwrap();
     let listener = UnixListener::bind(crate::lean::daemon::socket(state.path())).unwrap();
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
@@ -441,7 +441,7 @@ fn saved_panels_keep_only_their_own_tab_memory() {
 
 #[test]
 fn round_shortcuts_fetch_each_selected_snapshot_and_scrolling_does_not_refetch_it() {
-    let state = tempfile::tempdir().unwrap();
+    let state = tempdir().unwrap();
     let listener = UnixListener::bind(crate::lean::daemon::socket(state.path())).unwrap();
     let uuid = "550e8400-e29b-41d4-a716-446655440000";
     let server = std::thread::spawn(move || {
@@ -536,7 +536,7 @@ fn apply_model_candidates_drops_stale_generation() {
     use crate::config::ProviderKind;
     use crate::lean::tui::config::ConfigEditor;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir().unwrap();
     let (mut app, _updates) = App::test_app_with_client(Client::at(dir.path()));
     app.config_editor = Some(
         ConfigEditor::new(
@@ -621,7 +621,7 @@ fn failed_run_app(
     UpdateReceiver,
     TempDir,
 ) {
-    let state = tempfile::tempdir().unwrap();
+    let state = tempdir().unwrap();
     let listener = UnixListener::bind(socket(state.path())).unwrap();
     let runs = json!([{
         "turn_id": "turn-1",
@@ -720,7 +720,7 @@ fn planning_family_details_normalizes_exact_role_steps_rounds_and_ignores_stale_
     use std::sync::{Arc, Mutex};
 
     let family = "planning-architecture";
-    let state = tempfile::tempdir().unwrap();
+    let state = tempdir().unwrap();
     let listener = UnixListener::bind(socket(state.path())).unwrap();
     let runs = Arc::new(Mutex::new(json!([
         {"turn_id": "turn-0", "role": format!("{family}:a0"), "status": "failed", "error": "err 0"},

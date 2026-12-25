@@ -84,11 +84,12 @@ impl App {
         self.view.idle = idle;
         self.refetch_stale_details();
         let owner = self.workbench_terminal_owner();
-        let attempt = view::is_planning_family(&owner).then(|| self.newest_attempt_role(&owner));
+        let newest_family_attempt =
+            view::is_planning_family(&owner).then(|| self.newest_attempt_role(&owner));
         let owner_changed = |event: &&Value| {
             let role = event["payload"]["role"].as_str().unwrap_or_default();
-            match &attempt {
-                Some(attempt) => attempt.as_deref() == Some(role),
+            match &newest_family_attempt {
+                Some(newest) => newest.as_deref() == Some(role),
                 None => self.view.agent_key(role) == self.view.agent_key(&owner),
             }
         };

@@ -1,9 +1,6 @@
 use super::super::*;
 
 impl App {
-    /// The role the daemon knows for an agent entry. Only a planning-specialist
-    /// family needs resolving; `None` means no run of it can be addressed, and
-    /// callers must not fall back to the family key.
     pub(in crate::lean::tui) fn runtime_role(&self, key: &str) -> Option<String> {
         if !view::is_planning_family(key) {
             return Some(key.to_owned());
@@ -17,10 +14,9 @@ impl App {
         self.newest_attempt_role(key)
     }
 
-    /// The newest attempt of a family. The fetched sessions can predate it.
     pub(in crate::lean::tui) fn newest_attempt_role(&self, family: &str) -> Option<String> {
         self.view
-            .planning_attempts
+            .newest_planning_attempts
             .get(family)
             .map(|attempt| attempt.role.clone())
             .or_else(|| {
@@ -31,9 +27,7 @@ impl App {
             })
     }
 
-    /// The turn of an exact specialist role, from the displayed run or the
-    /// newest attempt.
-    pub(in crate::lean::tui) fn specialist_run(&self, role: &str) -> Option<String> {
+    pub(in crate::lean::tui) fn specialist_turn(&self, role: &str) -> Option<String> {
         self.details
             .as_ref()
             .filter(|details| details.displayed_run_role() == Some(role))
@@ -41,7 +35,7 @@ impl App {
             .map(str::to_owned)
             .or_else(|| {
                 self.view
-                    .planning_attempts
+                    .newest_planning_attempts
                     .values()
                     .find(|attempt| attempt.role == role)
                     .map(|attempt| attempt.turn.clone())

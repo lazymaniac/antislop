@@ -1,6 +1,5 @@
 use std::time::Instant;
 
-/// One run of a planning specialist, by the exact role the daemon knows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanningAttempt {
     pub role: String,

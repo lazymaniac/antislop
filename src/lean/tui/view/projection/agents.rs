@@ -1,5 +1,5 @@
 use super::*;
-use crate::lean::COMMENT_ORCHESTRATOR;
+use crate::lean::{COMMENT_ORCHESTRATOR, PLANNER};
 use serde_json::Value;
 
 pub(super) fn on_agent_final(
@@ -20,7 +20,7 @@ pub(super) fn on_agent_final(
 
 fn record_newest_attempt(view: &mut View, payload: &Value, turn: &str) {
     if let Some((family, attempt)) = planning_attempt(payload, turn) {
-        view.planning_attempts.insert(family, attempt);
+        view.newest_planning_attempts.insert(family, attempt);
     }
 }
 
@@ -48,10 +48,7 @@ pub(super) fn on_turn_queued(view: &mut View, _: &Value, payload: &Value, _: Str
     agent.last_provider_progress_ms = None;
     agent.provider = payload["provider"].as_str().unwrap_or_default().to_owned();
     agent.activity = "waiting for execution".into();
-    if matches!(
-        key.as_str(),
-        ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
-    ) {
+    if matches!(key.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
         remember_action_turn(view, turn, payload);
         view.activity = Some("orchestrator is waiting for execution…".into());
     }
@@ -72,8 +69,6 @@ fn queue_planning_attempt(view: &mut View, family: &str, role: &str, payload: &V
     upsert_planning_attempt(view, family, attempt);
 }
 
-/// Adds the attempt, or replaces the one of the same turn. A late queue event
-/// never takes back a start.
 fn upsert_planning_attempt(view: &mut View, family: &str, attempt: LivePlanningAttempt) {
     let state = view.planning_families.entry(family.to_owned()).or_default();
     match state.live.iter_mut().find(|live| live.turn == attempt.turn) {
@@ -99,11 +94,7 @@ pub(super) fn on_turn_started(
     }
     let key = view.agent_key(&text("role"));
     let provider = text("provider");
-    if matches!(
-        key.as_str(),
-        ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
-    ) && !turn.is_empty()
-    {
+    if matches!(key.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) && !turn.is_empty() {
         // A start may be the first event for this turn or carry exact membership.
         remember_action_turn(view, turn, payload);
         if view.pr_turn_interruption.is_some_and(|interrupted_at| {
@@ -246,10 +237,7 @@ fn start_role_activity(view: &mut View, key: &str, provider: &str, payload: &Val
     if key == AUDITOR {
         view.audit_error = None;
     }
-    if matches!(
-        key,
-        ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR | crate::lean::PLANNER
-    ) {
+    if matches!(key, ORCHESTRATOR | COMMENT_ORCHESTRATOR | PLANNER) {
         let comments: Vec<_> = payload["comments"]
             .as_array()
             .into_iter()
@@ -257,7 +245,7 @@ fn start_role_activity(view: &mut View, key: &str, provider: &str, payload: &Val
             .filter_map(Value::as_u64)
             .collect();
         for id in &comments {
-            if key == crate::lean::PLANNER
+            if key == PLANNER
                 && view
                     .comment_progress
                     .get(id)
@@ -275,7 +263,7 @@ fn start_role_activity(view: &mut View, key: &str, provider: &str, payload: &Val
         }
         view.comment_turns.insert(turn.to_owned(), comments);
     }
-    if matches!(key, ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR) {
+    if matches!(key, ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
         view.activity = Some(format!("orchestrator ({provider}) is working…"));
         view.advance_messages("sent", "delivered");
     } else if let Some(row) = view.row_of(key) {
@@ -332,7 +320,7 @@ fn start_planning_attempt(
 
 fn sync_planning_agent(view: &mut View, family: &str, fallback_outcome: Option<String>) {
     let newest_turn = view
-        .planning_attempts
+        .newest_planning_attempts
         .get(family)
         .map(|attempt| attempt.turn.clone());
     let state = view.planning_families.entry(family.to_owned()).or_default();
@@ -401,12 +389,9 @@ pub(super) fn on_turn_finished(
                 .unwrap_or_else(|| "final audit interrupted".into()),
         );
     }
-    if matches!(
-        key.as_str(),
-        ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR
-    ) {
+    if matches!(key.as_str(), ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
         finish_orchestrator(view, payload, failed);
-    } else if key == crate::lean::PLANNER && failed {
+    } else if key == PLANNER && failed {
         report_planner_failure(view, payload);
     } else if let Some(row) = view.row_of(&key) {
         row.activity = if failed {
@@ -437,7 +422,7 @@ fn finish_session_action_turn(view: &mut View, payload: &Value, key: &str, turn:
     if exited_before_prompt {
         view.untagged_pr_turns.remove(turn);
     }
-    if !matches!(key, ORCHESTRATOR | crate::lean::COMMENT_ORCHESTRATOR) {
+    if !matches!(key, ORCHESTRATOR | COMMENT_ORCHESTRATOR) {
         return;
     }
     let Some(work) = view.session_action_turns.get_mut(turn) else {
@@ -594,7 +579,7 @@ fn finish_planning_turn(
 ) {
     let outcome = turn_outcome(payload, failed);
     let is_newest = view
-        .planning_attempts
+        .newest_planning_attempts
         .get(family)
         .is_some_and(|attempt| attempt.turn == turn);
     let removed = view.planning_families.get_mut(family).and_then(|state| {

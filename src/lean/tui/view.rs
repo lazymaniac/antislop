@@ -402,9 +402,7 @@ pub struct View {
     /// Source timestamp for cards produced by the event currently being projected.
     event_created_ms: Option<i64>,
     pub agents: HashMap<String, Agent>,
-    /// The newest attempt of each planning-specialist family, kept after it ends.
-    pub planning_attempts: HashMap<String, PlanningAttempt>,
-    /// Live attempt state per recognized planning-specialist family.
+    pub newest_planning_attempts: HashMap<String, PlanningAttempt>,
     planning_families: HashMap<String, PlanningFamilyState>,
     /// Messages between agents by (sender key, recipient key).
     pub links: HashMap<(String, String), Link>,
@@ -675,9 +673,6 @@ impl View {
         super::flow_editor::critical_path_tasks(self)
     }
 
-    /// Queue position shown for `key`, if it is waiting in the execution queue.
-    /// A planning-specialist family is working, not waiting, while any started
-    /// attempt is out of the queue, even if another attempt is queued.
     pub(in crate::lean::tui) fn queued_position(&self, key: &str) -> Option<usize> {
         if !is_planning_family(key) {
             return self.execution_queue.get(key).copied();
@@ -714,8 +709,6 @@ impl View {
             .map_or(0, |state| state.live.len())
     }
 
-    /// The newest run of a planning-specialist family, counting live attempts.
-    /// Other keys give 0, so it never overrides what their loaded run reports.
     pub(in crate::lean::tui) fn latest_family_round(&self, key: &str) -> u64 {
         if !is_planning_family(key) {
             return 0;
@@ -819,7 +812,7 @@ mod tests {
     fn newest_planning_attempt_survives_late_events_of_older_attempts() {
         let family = "planning-analysis";
         let role = |attempt: &str| json!({"role":format!("{family}:{attempt}"),"status":"failed"});
-        let newest = |view: &View| view.planning_attempts[family].clone();
+        let newest = |view: &View| view.newest_planning_attempts[family].clone();
         let attempt = |name: &str| PlanningAttempt {
             role: format!("{family}:{name}"),
             turn: format!("turn-{name}"),
@@ -851,7 +844,7 @@ mod tests {
             "turn_queued",
             json!({"role":"worker:x"}),
         ));
-        assert_eq!(finished.planning_attempts.len(), 1);
+        assert_eq!(finished.newest_planning_attempts.len(), 1);
     }
 
     #[test]

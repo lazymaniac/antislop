@@ -2136,7 +2136,7 @@ fn a_newer_specialist_attempt_seen_only_finishing_shows_its_outcome() {
         "{}",
         view.agents[family].activity
     );
-    assert_eq!(view.planning_attempts[family].turn, "turn-b");
+    assert_eq!(view.newest_planning_attempts[family].turn, "turn-b");
 
     // An unseen finish never displaces a live attempt.
     view.apply(&planning_event(
@@ -2153,6 +2153,6 @@ fn a_newer_specialist_attempt_seen_only_finishing_shows_its_outcome() {
         "turn_finished",
         json!({"role": role("old"), "status": "done"}),
     ));
-    assert_eq!(view.planning_attempts[family].turn, "turn-c");
+    assert_eq!(view.newest_planning_attempts[family].turn, "turn-c");
     assert!(view.agents[family].running);
 }

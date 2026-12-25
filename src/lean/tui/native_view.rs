@@ -78,6 +78,7 @@ mod tests {
     use crate::lean::daemon::{TerminalRequest, socket};
     use crate::lean::store::SessionInfo;
     use crate::test_resources::tempdir;
+    use crossterm::event::KeyEvent;
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::{json, to_value};
     use std::os::unix::net::UnixListener;
@@ -1938,7 +1939,7 @@ mod tests {
         app.details.as_mut().unwrap().resume_round = false;
         app.sync_native_views();
         assert!(app.native_views.is_empty());
-        app.key(event::KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
         app.sync_native_views();
         wait_for("planning-analysis:a");
         let older = format!("{}:planning-analysis:a", app.conversation);

@@ -234,8 +234,6 @@ impl App {
         Some(self.workbench_native_identity(details, &owner))
     }
 
-    /// Every attempt has its own role and therefore its own session, so an
-    /// earlier run is addressed by that role and never by a `#rN` round.
     fn planning_native_binding(&self, details: &Details, family: &str) -> Option<(String, String)> {
         if details_match_terminal_owner(details, family) && details.selected_round.is_some() {
             if !details.resume_round {
