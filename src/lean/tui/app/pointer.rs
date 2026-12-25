@@ -96,22 +96,22 @@ impl App {
     }
 
     pub fn mouse(&mut self, mouse: event::MouseEvent) -> bool {
-        let before = (
-            self.navigation.clone(),
-            self.selected.clone(),
-            self.details.as_ref().map(|details| details.key.clone()),
-        );
+        let snapshot = |app: &Self| {
+            (
+                app.navigation.clone(),
+                app.selected.clone(),
+                app.details.as_ref().map(|details| details.key.clone()),
+                app.open_layers(),
+            )
+        };
+        let before = snapshot(self);
         let revision = self.navigation_revision;
         let result = self.mouse_inner(mouse);
-        let after = (
-            self.navigation.clone(),
-            self.selected.clone(),
-            self.details.as_ref().map(|details| details.key.clone()),
-        );
-        if before != after && self.navigation_revision == revision {
+        if before != snapshot(self) && self.navigation_revision == revision {
             self.navigation_revision = self.navigation_revision.wrapping_add(1);
             self.cancel_superseded_attention_landing();
         }
+        self.settle_attention_landing();
         result
     }
 

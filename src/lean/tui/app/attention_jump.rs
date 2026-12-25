@@ -1,7 +1,5 @@
 use super::super::*;
 use crate::lean::{AttentionItem, AttentionKind, task_role};
-use std::collections::HashMap;
-use std::path::PathBuf;
 
 /// The outcome of landing; the error says why the jump was cancelled.
 type Landing<T = ()> = std::result::Result<T, String>;
@@ -20,19 +18,26 @@ pub(in crate::lean::tui) struct PendingAttentionLanding {
     pub replay_observed: bool,
 }
 
-/// What the latest attention jump left behind, so the user can return to it.
-pub(in crate::lean::tui) struct AttentionReturn {
-    pub conversation: ConversationKey,
-    pub owner: Option<PathBuf>,
-    /// Conversations a landing covered, as they were just before it.
-    pub suspended: HashMap<ConversationKey, ConversationState>,
-    pub plan_history: Option<planhistory::Browser>,
-    pub picker: Option<Picker>,
-    pub help: Option<Help>,
-    pub help_scroll: usize,
-    pub config_editor_visible: bool,
-    pub prompt_focus: decision_queue::PromptFocus,
-    pub selected_decision: Option<decision_queue::QueueId>,
+/// When the user is done with what an attention jump landed on.
+pub(in crate::lean::tui) enum LandingEnd {
+    /// The decision is dismissed or leaves the queue.
+    Decision(decision_queue::QueueId),
+    /// The recovery panel, with the note a choice may ask for, is closed.
+    Recovery,
+    /// The user leaves the Workbench.
+    Workbench,
+}
+
+/// What the unfinished landing closed. It lives only while its conversation
+/// stays open: leaving puts everything back first.
+pub(in crate::lean::tui) struct LandingCover {
+    conversation: ConversationKey,
+    end: LandingEnd,
+    pub(in crate::lean::tui) overlays: ConversationState,
+    /// Settings belong to the project; only their visibility is covered.
+    pub(in crate::lean::tui) settings: bool,
+    /// Where the closed editor saves its text, whatever the plan is later.
+    draft: Option<String>,
 }
 
 impl App {
@@ -54,8 +59,7 @@ impl App {
             return Err(msg);
         };
 
-        let mut origin = self.capture_attention_return();
-        let origin_key = origin.conversation.clone();
+        let origin_key = self.active_conversation_key();
         let target_key = ConversationKey::new(
             &record.key.conversation.daemon,
             &record.key.conversation.conversation,
@@ -83,18 +87,11 @@ impl App {
             }
             Ok(())
         };
-        if let Err(error) = switch_result {
-            self.picker = origin.picker.take();
-            self.plan_history = origin.plan_history.take();
-            return Err(error);
-        }
+        switch_result?;
 
         // Input handlers compare this revision, so the jump is not taken for
         // a later navigation by the very key or click that started it.
         self.navigation_revision = self.navigation_revision.wrapping_add(1);
-        if let Some(previous) = self.attention_return.replace(origin) {
-            self.resume_suspended(previous.suspended);
-        }
         self.pending_attention_landing = Some(PendingAttentionLanding {
             record,
             generation: self.generation,
@@ -108,67 +105,16 @@ impl App {
         Ok(())
     }
 
-    /// Returns to the conversation the latest jump left, with its search
-    /// queries, history/detail state and overlays. The composer and requests
-    /// keep whatever happened to them since.
-    pub fn return_from_attention_jump(&mut self) -> bool {
-        if self.native_focused() {
-            return false;
-        }
-        let Some(mut origin) = self.attention_return.take() else {
-            return false;
-        };
-        self.pending_attention_landing = None;
-        let same_conversation_and_owner = origin.conversation == self.active_conversation_key()
-            && (self.projects.is_empty()
-                || origin
-                    .owner
-                    .as_deref()
-                    .is_none_or(|path| self.project_index(path) == Some(self.active_project)));
-        if !same_conversation_and_owner
-            && self
-                .switch_to_conversation(&origin.conversation, origin.owner.as_deref())
-                .is_err()
-        {
-            self.attention_return = Some(origin);
-            return false;
-        }
-        if let Some(state) = origin.suspended.remove(&origin.conversation) {
-            state.restore_view(self);
-        }
-        self.resume_suspended(origin.suspended);
-        self.plan_history = origin.plan_history;
-        self.picker = origin.picker;
-        self.help = origin.help;
-        self.help_scroll = origin.help_scroll;
-        if let Some(editor) = self.config_editor.as_mut() {
-            editor.visible = origin.config_editor_visible;
-        }
-        self.prompt_focus = origin.prompt_focus;
-        let active = self.active_conversation_key();
-        match origin.selected_decision {
-            Some(id) => {
-                self.selected_decisions.insert(active, id);
-            }
-            None => {
-                self.selected_decisions.remove(&active);
-            }
-        }
-        true
-    }
-
-    pub fn can_return_from_attention_jump(&self) -> bool {
-        self.attention_return.is_some()
-    }
-
     /// Drops what a jump kept about a deleted conversation.
     pub(in crate::lean::tui) fn forget_attention_jump(&mut self, deleted: &ConversationKey) {
         self.pending_attention_landing
             .take_if(|pending| pending.record.key.conversation == *deleted);
-        self.attention_return
-            .take_if(|origin| origin.conversation == *deleted);
-        if let Some(origin) = self.attention_return.as_mut() {
-            origin.suspended.remove(deleted);
+        if let Some(cover) = self
+            .landing_cover
+            .as_mut()
+            .filter(|cover| cover.conversation == *deleted)
+        {
+            cover.overlays = ConversationState::default();
         }
     }
 
@@ -263,20 +209,10 @@ impl App {
         }
     }
 
-    /// Ends a jump that found nothing to land on. Within one conversation it
-    /// covered nothing either, so what it closed at the start reopens at once;
-    /// after a switch it stays with the return.
+    /// Ends a jump that found nothing to land on. It has closed nothing.
     fn cancel_attention_landing(&mut self, notice: String) {
         self.pending_attention_landing = None;
         self.notice = Some(notice);
-        let active = self.active_conversation_key();
-        if let Some(origin) = self
-            .attention_return
-            .take_if(|origin| origin.conversation == active && origin.suspended.is_empty())
-        {
-            self.picker = self.picker.take().or(origin.picker);
-            self.plan_history = self.plan_history.take().or(origin.plan_history);
-        }
     }
 
     /// Keeps the full reasons of the active conversation's stopped tasks and
@@ -300,52 +236,31 @@ impl App {
             .collect();
     }
 
-    fn capture_attention_return(&mut self) -> AttentionReturn {
-        self.remember_workbench();
+    /// Clears the way for a landing, keeping what it covers until `end`.
+    pub(in crate::lean::tui) fn suspend_overlays_for_landing(&mut self, end: LandingEnd) {
         let conversation = self.active_conversation_key();
-        let owner = self
-            .projects
-            .get(self.active_project)
-            .map(|project| project.path.clone())
-            .or_else(|| self.conversation_owner(&conversation));
-        AttentionReturn {
-            conversation: conversation.clone(),
-            owner,
-            suspended: Default::default(),
-            plan_history: self.plan_history.take(),
-            picker: self.picker.take(),
-            help: self.help,
-            help_scroll: self.help_scroll,
-            config_editor_visible: self
+        let mut overlays = ConversationState::capture(self);
+        if let (Some(diff), Some(owner)) = (&overlays.diff, overlays.diff_owner()) {
+            self.diff_states
+                .insert((conversation.clone(), owner.to_owned()), diff.clone());
+        }
+        let mut settings = self.config_opening
+            || self
                 .config_editor
                 .as_ref()
-                .is_some_and(|editor| editor.visible),
-            prompt_focus: self.prompt_focus,
-            selected_decision: self.selected_decisions.get(&conversation).cloned(),
-        }
-    }
-
-    /// Puts overlays a landing closed back into their conversations, unless
-    /// something newer took their place.
-    fn resume_suspended(&mut self, suspended: HashMap<ConversationKey, ConversationState>) {
-        let active = self.active_conversation_key();
-        for (key, saved) in suspended {
-            if key == active {
-                let mut state = ConversationState::capture(self);
-                state.resume_overlays(saved);
-                state.restore(self);
-            } else if let Some(state) = self.conversation_states.get_mut(&key) {
-                state.resume_overlays(saved);
-            }
-        }
-    }
-
-    /// Clears the way for a landing, keeping what it covers for the return.
-    pub(in crate::lean::tui) fn suspend_overlays_for_landing(&mut self) {
-        let active = self.active_conversation_key();
-        let state = ConversationState::capture(self);
-        if let Some(origin) = self.attention_return.as_mut() {
-            origin.suspended.insert(active, state);
+                .is_some_and(|editor| editor.visible);
+        let mut draft = overlays
+            .editor
+            .as_ref()
+            .map(|editor| self.draft_key(editor));
+        if let Some(earlier) = self
+            .landing_cover
+            .take()
+            .filter(|cover| cover.conversation == conversation)
+        {
+            overlays.keep_earlier(earlier.overlays);
+            settings |= earlier.settings;
+            draft = draft.or(earlier.draft);
         }
         if let Some(editor) = self.editor.take().filter(|editor| !editor.input.is_empty()) {
             self.save_comment_editor(editor);
@@ -362,6 +277,88 @@ impl App {
         self.unblock = None;
         self.plan_view = None;
         self.diff = None;
+        self.landing_cover = Some(LandingCover {
+            conversation,
+            end,
+            overlays,
+            settings,
+            draft,
+        });
+    }
+
+    /// Brings back what the landing closed once the user is done with it.
+    pub(in crate::lean::tui) fn settle_attention_landing(&mut self) {
+        let Some(cover) = &self.landing_cover else {
+            return;
+        };
+        if self.native_focused() {
+            return;
+        }
+        let finished = match &cover.end {
+            LandingEnd::Decision(id) => {
+                self.prompt_focus == decision_queue::PromptFocus::Dismissed
+                    || !self
+                        .decision_queue()
+                        .iter()
+                        .any(|decision| decision.id == *id)
+            }
+            LandingEnd::Recovery => {
+                self.unblock.is_none()
+                    && self.recovery_consent.is_none()
+                    && !self
+                        .editor
+                        .as_ref()
+                        .is_some_and(|editor| editor.target.starts_with("unblock:"))
+            }
+            LandingEnd::Workbench => self.navigation.screen != Screen::Workbench,
+        };
+        if finished {
+            self.uncover_landing();
+        }
+    }
+
+    /// Puts what the landing closed back, unless something newer took its
+    /// place. Only overlays return; everything else stays as the user left it.
+    pub(in crate::lean::tui) fn uncover_landing(&mut self) {
+        let Some(cover) = self.landing_cover.take() else {
+            return;
+        };
+        if cover.settings
+            && let Some(editor) = self.config_editor.as_mut()
+        {
+            editor.visible = true;
+        }
+        if cover.conversation != self.active_conversation_key() {
+            return;
+        }
+        let newer_editor = self.editor.is_some();
+        let mut state = ConversationState::capture(self);
+        state.resume_overlays(cover.overlays);
+        state.restore_overlays(self);
+        if !newer_editor {
+            self.editor = state
+                .editor
+                .and_then(|editor| self.reopen_editor(editor, cover.draft.as_deref()));
+        }
+    }
+
+    /// A closed editor left its text as a draft, which holds what happened to
+    /// it since: reopen with the latest one, or not at all once its text is
+    /// sent or removed. An empty editor never reopens over a newer draft.
+    fn reopen_editor(&mut self, mut editor: Editor, closed: Option<&str>) -> Option<Editor> {
+        let mut draft = self.restore_comment_draft(&editor.target);
+        if draft.0.is_empty()
+            && let Some(key) = closed
+        {
+            draft = self.take_comment_draft(key).unwrap_or_default();
+        }
+        let (input, anchor) = draft;
+        if input.is_empty() {
+            return editor.input.is_empty().then_some(editor);
+        }
+        editor.input = input;
+        editor.diff_anchor = anchor.or(editor.diff_anchor);
+        Some(editor)
     }
 
     fn land_attention(&mut self, item: &AttentionItem) -> Landing {
@@ -411,10 +408,10 @@ impl App {
     }
 
     fn land_decision(&mut self, id: decision_queue::QueueId) -> bool {
-        self.suspend_overlays_for_landing();
-        if !self.select_decision(id) {
+        if !self.select_decision(id.clone()) {
             return false;
         }
+        self.suspend_overlays_for_landing(LandingEnd::Decision(id));
         self.prompt_focus = decision_queue::PromptFocus::Focused;
         self.navigation
             .update_presentation(|presentation| presentation.native_input = false);
@@ -499,10 +496,11 @@ impl App {
     /// Opens an agent's current Summary from its top. A search kept on that
     /// tab may hide the stop's reason there, so the notice shows it too.
     pub(in crate::lean::tui) fn open_landed_summary(&mut self, key: String, reason: Option<&str>) {
-        self.suspend_overlays_for_landing();
+        self.suspend_overlays_for_landing(LandingEnd::Workbench);
         if self.prompt_focus == decision_queue::PromptFocus::Focused {
             self.prompt_focus = decision_queue::PromptFocus::Dismissed;
         }
+        self.graph_expanded = None;
         if key != "conversation" {
             self.select_node(key.clone());
         }

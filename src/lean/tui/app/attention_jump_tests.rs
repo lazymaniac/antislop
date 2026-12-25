@@ -11,10 +11,18 @@ use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+
+fn press(app: &mut App, code: KeyCode) {
+    app.key(KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+fn control(app: &mut App, key: char) {
+    app.key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL));
+}
 
 fn frame_text(app: &mut App) -> String {
     let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
@@ -463,13 +471,12 @@ fn attention_jump_preserves_draft_search_overlays_native_input_and_cancels_on_ma
     app.active_project = 0;
     app.conversation = "conv-origin".into();
 
-    // Set up origin draft, details with search query, graph filter overlay, and help overlay.
+    // Set up origin draft, details with search query and graph filter overlay.
     app.input = InputBuffer::with_text("origin draft 👩‍💻");
     app.open_details("worker:t1".into());
     app.details.as_mut().unwrap().query = "origin search".into();
     app.details.as_mut().unwrap().scroll = 9;
     app.graph_filters = Some(Default::default());
-    app.help = Some(Help::Graph);
 
     let items = [
         approval_item("conv-origin", &proj, "req-same", 3),
@@ -482,20 +489,18 @@ fn attention_jump_preserves_draft_search_overlays_native_input_and_cancels_on_ma
         Some(3),
     );
 
-    // Same-conversation jump suspends overlays, preserves draft, and return restores everything.
+    // Same-conversation jump suspends overlays, preserves draft, and finishing
+    // the landing restores them.
     let same_key = AttentionKey {
         conversation: app.active_conversation_key(),
         occurrence: Occurrence::Approval("approval:req-same".into()),
     };
     app.jump_to_attention(&same_key).unwrap();
-    assert!(app.help.is_none());
     assert!(app.graph_filters.is_none());
     assert_eq!(app.input.text, "origin draft 👩‍💻");
-    assert!(app.can_return_from_attention_jump());
 
-    assert!(app.return_from_attention_jump());
+    press(&mut app, KeyCode::Esc);
     assert_eq!(app.input.text, "origin draft 👩‍💻");
-    assert_eq!(app.help, Some(Help::Graph));
     assert!(app.graph_filters.is_some());
     assert_eq!(
         app.details.as_ref().map(|d| (d.query.as_str(), d.scroll)),
@@ -503,7 +508,6 @@ fn attention_jump_preserves_draft_search_overlays_native_input_and_cancels_on_ma
     );
 
     // Native terminal input blocks jump initiation and is untouched by background arrivals.
-    app.help = None;
     app.graph_filters = None;
     app.navigation.screen = Screen::Workbench;
     app.prompt_focus = PromptFocus::Dismissed;
@@ -702,7 +706,7 @@ fn attention_jump_same_id_cross_daemon_and_unregistered_linked_worktree() {
     }
 
     // Return to A and verify its original draft, query, overlay, and decision are still present.
-    assert!(app.return_from_attention_jump());
+    app.switch_to_conversation(&key_a, Some(&path_a)).unwrap();
     assert_eq!(app.active_project, 0);
     assert_eq!(app.active_conversation_key(), key_a);
     assert_eq!(app.input.text, "draft A 👩‍💻");
@@ -751,7 +755,7 @@ fn two_conversations(proj: &Path) -> (App, AttentionKey, AttentionKey) {
 }
 
 #[test]
-fn attention_jump_return_keeps_newer_draft_and_delivery_state() {
+fn attention_jump_finishing_keeps_newer_draft_delivery_state_and_place() {
     let dir = tempfile::tempdir().unwrap();
     let proj = dir.path().canonicalize().unwrap();
     let (mut app, same, _) = two_conversations(&proj);
@@ -768,10 +772,10 @@ fn attention_jump_return_keeps_newer_draft_and_delivery_state() {
     app.input = InputBuffer::with_text("typed after landing");
     app.selected = "reviewer:t1".into();
 
-    assert!(app.return_from_attention_jump());
+    press(&mut app, KeyCode::Esc);
     assert_eq!(app.input.text, "typed after landing");
     assert!(!app.sending && app.pending_send.is_none());
-    assert_eq!(app.selected, "worker:t1");
+    assert_eq!(app.selected, "reviewer:t1");
     assert!(app.graph_filters.is_some());
 }
 
@@ -796,7 +800,7 @@ fn attention_jump_keeps_overlays_of_every_conversation_it_covers() {
     );
     app.editor = Some(comment("unsent A"));
 
-    // Two jumps without a return in between: neither draft may be dropped.
+    // Two jumps without finishing in between: neither draft may be dropped.
     app.jump_to_attention(&same).unwrap();
     assert!(app.editor.is_none());
     app.jump_to_attention(&other).unwrap();
@@ -808,8 +812,7 @@ fn attention_jump_keeps_overlays_of_every_conversation_it_covers() {
     assert!(!app.has_pending_attention_landing());
     assert!(app.editor.is_none() && app.graph_filters.is_none());
 
-    assert!(app.return_from_attention_jump());
-    assert_eq!(app.conversation, "conv-a");
+    app.open("conv-a".into());
     assert_eq!(app.editor, Some(comment("unsent A")));
     app.open("conv-b".into());
     assert_eq!(app.editor, Some(comment("unsent B")));
@@ -845,19 +848,20 @@ fn attention_jump_started_by_a_key_survives_that_key_but_not_the_next_navigation
 }
 
 #[test]
-fn attention_jump_return_is_dropped_with_its_deleted_conversation() {
+fn attention_jump_covered_overlays_are_dropped_with_their_deleted_conversation() {
     let dir = tempfile::tempdir().unwrap();
     let proj = dir.path().canonicalize().unwrap();
-    let (mut app, same, other) = two_conversations(&proj);
-    app.jump_to_attention(&other).unwrap();
+    let (mut app, same, _) = two_conversations(&proj);
+    app.graph_filters = Some(Default::default());
+    app.jump_to_attention(&same).unwrap();
+    assert!(app.graph_filters.is_none());
     app.apply_update(Update::ConversationDeleted {
         conversation: same.conversation,
         project: proj.to_string_lossy().into_owned(),
         result: Ok(json!({})),
     });
-    assert!(!app.can_return_from_attention_jump());
-    assert!(!app.return_from_attention_jump());
-    assert_eq!(app.conversation, "conv-b");
+    press(&mut app, KeyCode::Esc);
+    assert!(app.graph_filters.is_none());
 }
 
 #[test]
@@ -872,7 +876,6 @@ fn attention_jump_refuses_a_session_of_this_daemon_awaiting_deletion() {
     assert!(error.contains("deletion is pending"), "{error}");
     assert_eq!(app.conversation, "conv-a");
     assert!(!app.has_pending_attention_landing());
-    assert!(!app.can_return_from_attention_jump());
 }
 
 #[test]
@@ -1068,11 +1071,8 @@ fn attention_jump_shows_the_current_round_of_a_stop_viewed_at_an_older_one() {
 }
 
 #[test]
-fn attention_jump_tells_an_unknown_task_from_a_resolved_one_and_reopens_the_picker() {
+fn attention_jump_tells_an_unknown_task_from_a_resolved_one() {
     let mut app = stopped_task_app("other");
-    app.open_conversation_picker();
-    let picker = app.picker.is_some();
-    assert!(picker);
     let key = app.attention.records()[0].key.clone();
     app.jump_to_attention(&key).unwrap();
 
@@ -1082,7 +1082,6 @@ fn attention_jump_tells_an_unknown_task_from_a_resolved_one_and_reopens_the_pick
     assert!(notice.contains("still needs attention"), "{notice}");
     assert!(notice.contains("raw crash"), "{notice}");
     assert!(!notice.contains("resolved"), "{notice}");
-    assert!(app.picker.is_some(), "the cancelled jump closed the picker");
 }
 
 /// One conversation with task "t2" stopped, whose queue names `queued`.
@@ -1169,5 +1168,790 @@ fn attention_jump_shows_the_whole_reason_of_every_session_stop() {
                 "{role} {row}"
             );
         }
+    }
+}
+
+/// Moves to the entry of `key` in the open attention list and opens it.
+fn pick(app: &mut App, key: &AttentionKey) {
+    assert!(app.attention_list.is_some(), "the list is open");
+    let index = app
+        .attention
+        .records()
+        .iter()
+        .position(|record| record.key == *key)
+        .expect("listed entry");
+    for _ in 0..index {
+        press(app, KeyCode::Down);
+    }
+    press(app, KeyCode::Enter);
+    assert!(app.attention_list.is_none(), "notice: {:?}", app.notice);
+}
+
+fn jump_by_f9(app: &mut App, key: &AttentionKey) {
+    press(app, KeyCode::F(9));
+    pick(app, key);
+}
+
+/// The palette's Attention command, which also works over settings.
+fn jump_by_palette(app: &mut App, key: &AttentionKey) {
+    control(app, 'p');
+    for letter in "attention".chars() {
+        press(app, KeyCode::Char(letter));
+    }
+    press(app, KeyCode::Enter);
+    pick(app, key);
+}
+
+/// Conversations of one project, each with stopped task t2 beside working t1.
+/// "conv-a" and "conv-b" also wait on an approval, and "conv-a" has a stopped
+/// orchestrator.
+struct Landings {
+    _dir: tempfile::TempDir,
+    project: PathBuf,
+}
+
+impl Landings {
+    fn new() -> (Self, App) {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().canonicalize().unwrap();
+        let mut app = App::test_app();
+        let scope = app.attention.register(app.client.state_dir(), &project);
+        app.projects = vec![ProjectConn::new(project.clone(), app.client.clone())];
+        app.active_project = 0;
+        app.conversation = "conv-a".into();
+        let mut items = vec![session_stop_item(
+            "conv-a",
+            &project,
+            "orchestrator",
+            Some("p1"),
+            3,
+            "failed",
+            "orchestrator 503",
+        )];
+        for conversation in ["conv-a", "conv-b"] {
+            items.push(approval_item(conversation, &project, "req", 4));
+            items.push(task_stop_item(
+                conversation,
+                &project,
+                "p1",
+                "t2",
+                2,
+                "failed",
+                "raw crash",
+            ));
+        }
+        poll_attention(&mut app, &scope, &items, 4);
+        (Self { _dir: dir, project }, app)
+    }
+
+    fn key(app: &App, conversation: &str, occurrence: Occurrence) -> AttentionKey {
+        AttentionKey {
+            conversation: ConversationKey::new(app.client.state_dir(), conversation),
+            occurrence,
+        }
+    }
+
+    fn approval(app: &App, conversation: &str) -> AttentionKey {
+        Self::key(
+            app,
+            conversation,
+            Occurrence::Approval("approval:req".into()),
+        )
+    }
+
+    fn task(app: &App, conversation: &str) -> AttentionKey {
+        let identity = "task:p1:uuid-t2:1:0:2".into();
+        Self::key(app, conversation, Occurrence::Task(identity))
+    }
+
+    fn orchestrator(app: &App) -> AttentionKey {
+        let identity = "session:orchestrator:turn-3".into();
+        Self::key(app, "conv-a", Occurrence::Session(identity))
+    }
+}
+
+/// Replays the conversation on screen: its plan, the orchestrator's failure
+/// and, once `approval` is asked for, the waiting approval.
+fn replay(app: &mut App, approval: bool) {
+    let mut events = plan_and_stopped_task_events("p1", "t2", "failed", "raw crash");
+    // Long enough for the review's cursor to have somewhere to go.
+    events[0]["payload"]["document"] = "# Plan\n\nFirst step\nSecond step\nThird step".into();
+    events.push(json!({
+        "seq": 3,
+        "kind": "turn_finished",
+        "turn_id": "turn-3",
+        "plan_id": "p1",
+        "payload": {"role": "orchestrator", "status": "failed", "error": "orchestrator 503"}
+    }));
+    if approval {
+        events.push(approval_event(4, "req", "Run the tests?"));
+    }
+    deliver_events(app, events, Some(if approval { 4 } else { 3 }));
+}
+
+/// Opens the plan review and moves off its first line, to tell it from a new one.
+fn open_plan(app: &mut App) -> Option<PlanView> {
+    control(app, 'l');
+    assert!(app.plan_view.is_some(), "notice: {:?}", app.notice);
+    press(app, KeyCode::Down);
+    app.plan_view.clone()
+}
+
+/// Leaves the Workbench with Esc, asserting nothing returns before that.
+fn leave_workbench(app: &mut App) {
+    for _ in 0..4 {
+        if app.navigation.screen != Screen::Workbench {
+            return;
+        }
+        assert!(app.plan_view.is_none(), "returned inside the Workbench");
+        press(app, KeyCode::Esc);
+    }
+    assert_eq!(app.navigation.screen, Screen::Graph);
+}
+
+#[test]
+fn attention_jump_decision_landing_returns_the_plan_view_when_dismissed_or_answered() {
+    let (_fixture, mut app) = Landings::new();
+    app.open("conv-b".into());
+    replay(&mut app, false);
+    let plan_b = open_plan(&mut app);
+    app.open("conv-a".into());
+    replay(&mut app, false);
+    let plan_a = open_plan(&mut app);
+
+    // Another conversation with its own plan view open.
+    let target = Landings::approval(&app, "conv-b");
+    jump_by_f9(&mut app, &target);
+    assert!(app.has_pending_attention_landing());
+    replay(&mut app, true);
+    assert!(!app.has_pending_attention_landing());
+    assert!(app.plan_view.is_none());
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.plan_view, plan_b);
+    app.open("conv-a".into());
+    assert_eq!(app.plan_view, plan_a);
+
+    // Within one conversation, dismissed.
+    replay(&mut app, true);
+    let target = Landings::approval(&app, "conv-a");
+    jump_by_f9(&mut app, &target);
+    assert!(app.plan_view.is_none());
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.plan_view, plan_a);
+
+    // And answered: the landing stays open while the answer is pending or
+    // failed, until the decision is resolved.
+    jump_by_f9(&mut app, &target);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    let id = QueueId::Approval("req".into());
+    let answered = |app: &mut App, result: std::result::Result<(), String>| {
+        let operation_id = app.submission(&id).operation().unwrap().to_owned();
+        app.apply_update(Update::ApprovalResult {
+            conversation: app.active_conversation_key(),
+            request: "req".into(),
+            operation_id,
+            result,
+            delivery_uncertain: false,
+        });
+    };
+    assert!(app.submission(&id).pending());
+    assert!(app.plan_view.is_none());
+    answered(&mut app, Err("daemon refused".into()));
+    assert_eq!(app.submission(&id).error(), Some("daemon refused"));
+    assert!(app.plan_view.is_none());
+    press(&mut app, KeyCode::Enter);
+    answered(&mut app, Ok(()));
+    assert!(app.plan_view.is_none());
+    deliver_events(
+        &mut app,
+        vec![json!({"seq": 5, "kind": "approval_resolved", "payload": {"request": "req"}})],
+        Some(5),
+    );
+    assert_eq!(app.plan_view, plan_a);
+}
+
+#[test]
+fn attention_jump_stopped_task_returns_the_overlay_only_on_leaving_the_workbench() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let plan = open_plan(&mut app);
+    let target = Landings::task(&app, "conv-a");
+    jump_by_f9(&mut app, &target);
+    assert!(app.plan_view.is_none());
+
+    press(&mut app, KeyCode::Right);
+    assert_ne!(app.navigation.presentation().tab, WorkbenchTab::Summary);
+    deliver_events(
+        &mut app,
+        vec![json!({
+            "seq": 4,
+            "kind": "task",
+            "plan_id": "p1",
+            "payload": {"id": "t2", "task": "uuid-t2", "status": "failed", "round": 2}
+        })],
+        Some(4),
+    );
+    app.details.as_mut().unwrap().load_task(json!({
+        "id": "uuid-t2",
+        "round": 2,
+        "_rounds": [{"round": 1}, {"round": 2}]
+    }));
+    press(&mut app, KeyCode::Char(','));
+    assert_eq!(app.details.as_ref().unwrap().selected_round, Some(1));
+    assert!(app.plan_view.is_none(), "another round is not leaving");
+    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    assert_ne!(app.details.as_ref().unwrap().key, "worker:t2");
+    deliver_events(
+        &mut app,
+        vec![json!({
+            "seq": 5,
+            "kind": "task",
+            "plan_id": "p1",
+            "payload": {"id": "t2", "task": "uuid-t2", "status": "working", "round": 3}
+        })],
+        Some(5),
+    );
+    assert!(
+        app.plan_view.is_none(),
+        "a resolved stop pulls nothing over"
+    );
+    leave_workbench(&mut app);
+    assert_eq!(app.plan_view, plan);
+}
+
+#[test]
+fn attention_jump_stopped_orchestrator_returns_the_overlay_when_the_panel_closes() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let plan = open_plan(&mut app);
+    let target = Landings::orchestrator(&app);
+    jump_by_f9(&mut app, &target);
+    assert!(app.unblock.is_some() && app.plan_view.is_none());
+    press(&mut app, KeyCode::Down);
+    assert!(app.plan_view.is_none());
+    press(&mut app, KeyCode::Esc);
+    assert!(app.unblock.is_none());
+    assert_eq!(app.plan_view, plan);
+}
+
+#[test]
+fn attention_jump_left_before_finishing_reopens_with_its_overlays() {
+    let targets: [fn(&App) -> AttentionKey; 2] =
+        [|app| Landings::task(app, "conv-a"), Landings::orchestrator];
+    for target in targets {
+        let (_fixture, mut app) = Landings::new();
+        replay(&mut app, false);
+        let plan = open_plan(&mut app);
+        let target = target(&app);
+        jump_by_f9(&mut app, &target);
+        assert!(app.plan_view.is_none());
+        app.open("conv-c".into());
+        assert!(app.plan_view.is_none(), "never in another conversation");
+        app.open("conv-a".into());
+        assert_eq!(app.plan_view, plan);
+    }
+}
+
+#[test]
+fn attention_jump_does_not_replace_a_newer_overlay() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let old = open_plan(&mut app);
+    let target = Landings::task(&app, "conv-a");
+    jump_by_f9(&mut app, &target);
+    control(&mut app, 'l');
+    let newer = app.plan_view.clone();
+    assert!(newer.is_some() && newer != old);
+    app.open("conv-c".into());
+    app.open("conv-a".into());
+    assert_eq!(app.plan_view, newer);
+}
+
+#[test]
+fn attention_jump_second_jump_keeps_the_overlays_of_the_first() {
+    let (_fixture, mut app) = Landings::new();
+    app.open("conv-b".into());
+    replay(&mut app, false);
+    let plan_b = open_plan(&mut app);
+    app.open("conv-a".into());
+    replay(&mut app, false);
+    let plan_a = open_plan(&mut app);
+
+    let task = Landings::task(&app, "conv-a");
+    jump_by_f9(&mut app, &task);
+    // Again within the conversation, then into the other one.
+    let orchestrator = Landings::orchestrator(&app);
+    jump_by_f9(&mut app, &orchestrator);
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.plan_view, plan_a);
+
+    jump_by_f9(&mut app, &task);
+    let other = Landings::task(&app, "conv-b");
+    jump_by_f9(&mut app, &other);
+    replay(&mut app, false);
+    assert!(app.plan_view.is_none());
+    leave_workbench(&mut app);
+    assert_eq!(app.plan_view, plan_b);
+    app.open("conv-a".into());
+    assert_eq!(app.plan_view, plan_a);
+}
+
+#[test]
+fn attention_jump_cancelled_landing_leaves_the_overlays() {
+    let (fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let plan = open_plan(&mut app);
+
+    // Nothing to land on: the plan is not the one of the item.
+    let scope = app
+        .attention
+        .register(app.client.state_dir(), &fixture.project);
+    let unknown = task_stop_item(
+        "conv-a",
+        &fixture.project,
+        "p1",
+        "absent",
+        2,
+        "failed",
+        "raw",
+    );
+    let later = approval_item("conv-a", &fixture.project, "later", 9);
+    poll_attention(&mut app, &scope, &[unknown, later], 9);
+    let key = Landings::key(
+        &app,
+        "conv-a",
+        Occurrence::Task("task:p1:uuid-absent:1:0:2".into()),
+    );
+    jump_by_f9(&mut app, &key);
+    assert!(app.notice.as_deref().unwrap().contains("still needs"));
+    assert_eq!(app.plan_view, plan);
+
+    // Resolved while the landing waited for history.
+    let key = Landings::key(
+        &app,
+        "conv-a",
+        Occurrence::Approval("approval:later".into()),
+    );
+    jump_by_f9(&mut app, &key);
+    assert!(app.has_pending_attention_landing());
+    deliver_events(
+        &mut app,
+        vec![json!({"seq": 9, "kind": "notice", "payload": {"text": "caught up"}})],
+        Some(9),
+    );
+    assert!(!app.has_pending_attention_landing());
+    assert_eq!(app.plan_view, plan);
+}
+
+#[test]
+fn attention_jump_keeps_text_typed_after_the_landing() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let target = "worker:t1";
+    let editor = |text: &str| Editor {
+        diff_anchor: None,
+        target: target.into(),
+        input: InputBuffer::with_text(text),
+    };
+    // A direct jump: F9 is not reachable from an editor.
+    let task = Landings::task(&app, "conv-a");
+    let land_over_editor = |app: &mut App| {
+        app.editor = Some(editor("before"));
+        app.jump_to_attention(&task).unwrap();
+        assert!(app.editor.is_none());
+    };
+
+    land_over_editor(&mut app);
+    let input = app.get_comment_draft(target);
+    app.editor = Some(Editor {
+        input,
+        ..editor("")
+    });
+    press(&mut app, KeyCode::Char('!'));
+    press(&mut app, KeyCode::Esc);
+    app.input = InputBuffer::with_text("chat typed after");
+    leave_workbench(&mut app);
+    assert_eq!(app.editor, Some(editor("before!")));
+    assert_eq!(app.input.text, "chat typed after");
+
+    // Sent or removed since: it does not come back.
+    press(&mut app, KeyCode::Esc);
+    replay(&mut app, false);
+    land_over_editor(&mut app);
+    app.remove_comment_draft(target);
+    leave_workbench(&mut app);
+    assert!(app.editor.is_none());
+}
+
+#[test]
+fn attention_jump_keeps_a_comment_editor_below_an_interview_form() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    deliver_events(
+        &mut app,
+        vec![
+            json!({"seq": 4, "kind": "workflow", "payload": {"phase": "interview"}}),
+            json!({"seq": 5, "kind": "interview_question", "payload": {
+                "id": "q1",
+                "context": "Context",
+                "question": "Which one?",
+                "options": [{"label": "One"}, {"label": "Two"}]
+            }}),
+        ],
+        Some(5),
+    );
+    let editor = Editor {
+        diff_anchor: None,
+        target: "worker:t1".into(),
+        input: InputBuffer::with_text("below the form"),
+    };
+    app.editor = Some(editor.clone());
+    app.prompt_focus = PromptFocus::Dismissed;
+    app.sync_interview();
+    app.interview_forms
+        .get_mut(&app.active_conversation_key())
+        .unwrap()
+        .visible = true;
+    assert!(app.interview_visible());
+
+    let task = Landings::task(&app, "conv-a");
+    jump_by_f9(&mut app, &task);
+    assert!(app.editor.is_none());
+    leave_workbench(&mut app);
+    assert_eq!(app.editor, Some(editor));
+}
+
+#[test]
+fn attention_jump_empty_comment_editor_returns_with_a_newer_draft() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let task = Landings::task(&app, "conv-a");
+    let editor = |text: &str| Editor {
+        diff_anchor: None,
+        target: "worker:t1".into(),
+        input: InputBuffer::with_text(text),
+    };
+
+    app.editor = Some(editor(""));
+    app.jump_to_attention(&task).unwrap();
+    assert!(app.editor.is_none());
+    app.save_comment_draft("worker:t1", InputBuffer::with_text("newer"));
+    leave_workbench(&mut app);
+    assert_eq!(app.editor, Some(editor("newer")));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.get_comment_draft("worker:t1").text, "newer");
+
+    // With nothing newer it comes back as it was.
+    app.editor = Some(editor(""));
+    app.jump_to_attention(&task).unwrap();
+    leave_workbench(&mut app);
+    assert_eq!(app.editor, Some(editor("")));
+}
+
+#[test]
+fn attention_jump_comment_editor_returns_after_the_plan_changes() {
+    // The second jump closes no editor, so the first one's text stays findable.
+    for jumps in [1, 2] {
+        let (_fixture, mut app) = Landings::new();
+        replay(&mut app, false);
+        let editor = Editor {
+            diff_anchor: None,
+            target: "worker:t1".into(),
+            input: InputBuffer::with_text("before the replan"),
+        };
+        app.editor = Some(editor.clone());
+        let task = Landings::task(&app, "conv-a");
+        for _ in 0..jumps {
+            app.jump_to_attention(&task).unwrap();
+        }
+        assert!(app.editor.is_none());
+
+        let mut replan = plan_and_stopped_task_events("p2", "t2", "failed", "raw crash");
+        replan.truncate(1);
+        replan[0]["seq"] = 4.into();
+        deliver_events(&mut app, replan, Some(4));
+        assert_eq!(app.view.plan.as_deref(), Some("p2"));
+        leave_workbench(&mut app);
+        assert_eq!(app.editor, Some(editor), "jumps: {jumps}");
+    }
+}
+
+#[test]
+fn attention_jump_waiting_is_cancelled_by_a_click_that_opens_an_overlay() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let target = Landings::approval(&app, "conv-b");
+    jump_by_f9(&mut app, &target);
+    assert!(app.has_pending_attention_landing());
+
+    frame_text(&mut app);
+    let (area, _) = *app
+        .brand_actions
+        .iter()
+        .find(|(_, command)| *command == Command::SwitchConversation)
+        .expect("conversation switcher in the header");
+    app.mouse(event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: area.x,
+        row: area.y,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert!(app.picker.is_some());
+    assert!(!app.has_pending_attention_landing());
+    replay(&mut app, true);
+    assert!(app.picker.is_some(), "a late replay lands nothing");
+}
+
+/// Settings open with an edited, unsaved field.
+fn edited_settings() -> config::ConfigEditor {
+    let source = include_str!("../../../../examples/antislop.toml");
+    let mut editor = config::ConfigEditor::new(source, "antislop.toml".into()).unwrap();
+    editor.selected = 1;
+    editor.key(KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE));
+    assert!(editor.is_dirty());
+    editor
+}
+
+fn settings(app: &App) -> (bool, usize, String, String) {
+    let editor = app.config_editor.as_ref().expect("settings");
+    (
+        editor.visible,
+        editor.selected,
+        editor.status.clone(),
+        format!("{:?}", editor.fields),
+    )
+}
+
+fn deliver_config(app: &mut App) {
+    app.apply_update(Update::Config {
+        project: app.client.state_dir().to_string_lossy().into_owned(),
+        save: false,
+        reply: Ok(json!({
+            "toml": include_str!("../../../../examples/antislop.toml"),
+            "path": "antislop.toml",
+        })),
+    });
+}
+
+fn settings_visible(app: &App) -> bool {
+    app.config_editor
+        .as_ref()
+        .is_some_and(|editor| editor.visible)
+}
+
+#[test]
+fn attention_jump_settings_return_with_their_edits() {
+    for decision in [true, false] {
+        for conversation in ["conv-a", "conv-b"] {
+            for leave in [false, true] {
+                let (_fixture, mut app) = Landings::new();
+                replay(&mut app, decision);
+                app.config_editor = Some(edited_settings());
+                let before = settings(&app);
+                let target = if decision {
+                    Landings::approval(&app, conversation)
+                } else {
+                    Landings::task(&app, conversation)
+                };
+                jump_by_palette(&mut app, &target);
+                if app.has_pending_attention_landing() {
+                    replay(&mut app, decision);
+                }
+                assert!(!app.has_pending_attention_landing());
+                assert!(!settings_visible(&app), "{decision} {conversation}");
+
+                if leave {
+                    app.open("conv-c".into());
+                } else if decision {
+                    press(&mut app, KeyCode::Esc);
+                } else {
+                    leave_workbench(&mut app);
+                }
+                assert_eq!(settings(&app), before, "{decision} {conversation} {leave}");
+            }
+        }
+    }
+}
+
+#[test]
+fn attention_jump_settings_opened_while_waiting_return_and_later_choices_stand() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let mut editor = edited_settings();
+    editor.visible = false;
+    app.config_editor = Some(editor);
+
+    // Opened while the landing waits for history.
+    let other = Landings::task(&app, "conv-b");
+    jump_by_f9(&mut app, &other);
+    assert!(app.has_pending_attention_landing());
+    press(&mut app, KeyCode::F(8));
+    assert!(settings_visible(&app));
+    replay(&mut app, false);
+    assert!(!settings_visible(&app));
+    leave_workbench(&mut app);
+    assert!(settings_visible(&app));
+
+    // Opened and closed after the landing: closed stays. The editor takes no
+    // key until its reload is answered.
+    deliver_config(&mut app);
+    let task = Landings::task(&app, "conv-b");
+    jump_by_palette(&mut app, &task);
+    assert!(!settings_visible(&app));
+    press(&mut app, KeyCode::F(8));
+    assert!(settings_visible(&app));
+    deliver_config(&mut app);
+    press(&mut app, KeyCode::Esc);
+    assert!(!settings_visible(&app));
+    leave_workbench(&mut app);
+    assert!(!settings_visible(&app));
+}
+
+#[test]
+fn attention_jump_settings_asked_for_before_the_landing_arrive_covered() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let other = Landings::task(&app, "conv-b");
+    jump_by_f9(&mut app, &other);
+    press(&mut app, KeyCode::F(8));
+    replay(&mut app, false);
+    assert!(!app.has_pending_attention_landing());
+
+    deliver_config(&mut app);
+    assert!(!settings_visible(&app));
+    leave_workbench(&mut app);
+    assert!(settings_visible(&app));
+}
+
+#[test]
+fn attention_jump_to_another_project_leaves_settings_closed_with_their_text() {
+    let (_fixture, mut app) = Landings::new();
+    replay(&mut app, false);
+    let state = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let path = elsewhere.path().canonicalize().unwrap();
+    let client = Client::at(state.path());
+    let scope = app.attention.register(state.path(), &path);
+    app.projects
+        .push(ProjectConn::new(path.clone(), client.clone()));
+    poll_attention(
+        &mut app,
+        &scope,
+        &[approval_item("conv-x", &path, "req", 4)],
+        4,
+    );
+    app.config_editor = Some(edited_settings());
+    let (_, _, _, text) = settings(&app);
+    let home = app.client.state_dir().to_string_lossy().into_owned();
+
+    let target = AttentionKey {
+        conversation: ConversationKey::new(state.path(), "conv-x"),
+        occurrence: Occurrence::Approval("approval:req".into()),
+    };
+    jump_by_palette(&mut app, &target);
+    assert_eq!(app.active_project, 1);
+    deliver_events(
+        &mut app,
+        vec![approval_event(4, "req", "Elsewhere?")],
+        Some(4),
+    );
+    assert!(!app.has_pending_attention_landing());
+    press(&mut app, KeyCode::Esc);
+    assert!(!settings_visible(&app));
+    let kept = &app.config_drafts[&home];
+    assert!(!kept.visible);
+    assert_eq!(format!("{:?}", kept.fields), text);
+
+    app.switch_project(0, Some("conv-a".into()));
+    assert!(!settings_visible(&app));
+    assert_eq!(settings(&app).3, text);
+}
+
+/// The Diff of worker t1, loaded and moved off its first file.
+fn read_diff(app: &mut App, card: bool) -> Option<DiffView> {
+    if card {
+        app.set_focus(Focus::Graph);
+        app.selected = "worker:t1".into();
+        app.graph_expanded = Some("worker:t1".into());
+        press(app, KeyCode::Char('3'));
+    } else {
+        app.open_details("worker:t1".into());
+        app.workbench_select_tab(WorkbenchTab::Diff);
+    }
+    let files = ["src/first.rs", "src/second.rs"].map(|path| {
+        json!({
+            "path": path, "old_path": null, "status": "modified", "binary": false,
+            "added": 1, "removed": 0,
+            "lines": [{"kind": "add", "old": null, "new": 1, "text": "new line"}]
+        })
+    });
+    app.apply_update(Update::Diff {
+        conversation: app.active_conversation_key(),
+        plan: Some("p1".into()),
+        generation: app.generation,
+        request_id: app.diff_request_id,
+        task: "t1".into(),
+        reply: Ok(json!({"files": files})),
+    });
+    press(app, KeyCode::Char(']'));
+    let target = app.diff.as_ref().expect("diff").target();
+    assert_eq!(target.as_deref(), Some("diff:t1:src/second.rs:1"));
+    app.diff.clone()
+}
+
+#[test]
+fn attention_jump_to_a_task_leaves_no_hidden_diff() {
+    for (card, leave) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (_fixture, mut app) = Landings::new();
+        replay(&mut app, false);
+        let shown = read_diff(&mut app, card);
+        let task = Landings::task(&app, "conv-a");
+        jump_by_f9(&mut app, &task);
+        assert!(app.graph_expanded.is_none() && app.diff.is_none());
+        assert!(frame_text(&mut app).contains("raw crash"));
+        if leave {
+            app.open("conv-c".into());
+            app.open("conv-a".into());
+            replay(&mut app, false);
+        }
+
+        leave_workbench(&mut app);
+        assert!(app.diff.is_none(), "{card} {leave}");
+        press(&mut app, KeyCode::Char('?'));
+        assert_eq!(app.help, Some(Help::Graph), "{card} {leave}");
+        press(&mut app, KeyCode::Esc);
+        let selected = app.selected.clone();
+        for arrow in [KeyCode::Up, KeyCode::Left, KeyCode::Down, KeyCode::Right] {
+            if app.selected == selected {
+                press(&mut app, arrow);
+            }
+        }
+        assert_ne!(app.selected, selected, "{card} {leave}");
+
+        app.open_diff("worker:t1");
+        assert_eq!(app.diff, shown, "{card} {leave}");
+    }
+}
+
+#[test]
+fn attention_jump_to_a_decision_shows_the_diff_again() {
+    for (card, leave) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (_fixture, mut app) = Landings::new();
+        replay(&mut app, false);
+        let shown = read_diff(&mut app, card);
+        replay(&mut app, true);
+        let approval = Landings::approval(&app, "conv-a");
+        jump_by_f9(&mut app, &approval);
+        assert!(app.diff.is_none(), "{card} {leave}");
+        if leave {
+            app.open("conv-c".into());
+            assert!(app.diff.is_none());
+            app.open("conv-a".into());
+        } else {
+            press(&mut app, KeyCode::Esc);
+        }
+        assert_eq!(app.diff, shown, "{card} {leave}");
+        assert_eq!(app.graph_expanded.is_some(), card);
     }
 }

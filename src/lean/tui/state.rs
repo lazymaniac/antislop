@@ -190,8 +190,10 @@ pub struct App {
     pub(super) selected_decisions: HashMap<ConversationKey, decision_queue::QueueId>,
     /// Pending attention landing waiting for destination history replay.
     pub(super) pending_attention_landing: Option<app::attention_jump::PendingAttentionLanding>,
-    /// Saved origin state for returning from an attention jump.
-    pub(super) attention_return: Option<app::attention_jump::AttentionReturn>,
+    /// What the unfinished attention landing closed.
+    pub(super) landing_cover: Option<app::attention_jump::LandingCover>,
+    /// Settings were asked for and the reply that creates them is not in yet.
+    pub(super) config_opening: bool,
     /// Session action attempts and their RPC results, keyed by conversation
     /// and completion sequence, until history supplies the action outcome.
     pub(super) session_action_submissions:
@@ -357,7 +359,8 @@ macro_rules! initial_app {
             raised_options: Default::default(),
             selected_decisions: Default::default(),
             pending_attention_landing: None,
-            attention_return: None,
+            landing_cover: None,
+            config_opening: false,
             session_action_submissions: Default::default(),
             session_action_acknowledgements: Default::default(),
             graph_filters: None,

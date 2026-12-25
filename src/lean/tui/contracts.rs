@@ -470,33 +470,56 @@ impl ConversationState {
         self.restore_requests(app);
     }
 
-    /// Restores where the user was looking, but neither the composer nor the
-    /// state of requests, which may have moved on since the capture.
-    pub(super) fn restore_view(&self, app: &mut App) {
-        let mut latest = Self::capture(app);
-        latest.details_scroll_memory = self.details_scroll_memory.clone();
-        latest.details_query_memory = self.details_query_memory.clone();
-        latest.workbench_memory = self.workbench_memory.clone();
-        latest.editor = latest.editor.or_else(|| self.editor.clone());
-        latest.flow_editor = latest.flow_editor.or_else(|| self.flow_editor.clone());
-        let mut view = self.clone();
-        view.flow_editor = latest.flow_editor.clone();
-        view.observer = latest.observer;
-        latest.restore_composer(app);
-        latest.restore_requests(app);
-        view.restore_navigation(app);
-        view.restore_overlays(app);
+    /// The agent whose Diff tab this view shows, on the expanded card or in
+    /// the Workbench.
+    pub(super) fn diff_owner(&self) -> Option<&str> {
+        if let Some(card) = &self.graph_expanded {
+            return (self.graph_tab == 2).then_some(card);
+        }
+        match &self.navigation.target {
+            WorkbenchTarget::Agent(key)
+                if self.navigation.screen == Screen::Workbench
+                    && self.navigation.presentation().tab == WorkbenchTab::Diff =>
+            {
+                Some(key)
+            }
+            _ => None,
+        }
     }
 
-    /// Reopens the overlays of `saved` whose place is free.
+    /// Reopens the overlays of `saved` whose place is free. The Diff is the
+    /// content of a tab, so it returns only where this view shows that tab.
+    /// The editors, filters and recovery panels share one place: an older one
+    /// would take the keys from a newer one.
     pub(super) fn resume_overlays(&mut self, saved: Self) {
-        self.editor = self.editor.take().or(saved.editor);
-        self.diff = self.diff.take().or(saved.diff);
+        let shown = self.diff_owner();
+        if shown.is_some() && shown == saved.diff_owner() {
+            self.diff = self.diff.take().or(saved.diff);
+        }
         self.plan_view = self.plan_view.take().or(saved.plan_view);
-        self.flow_editor = self.flow_editor.take().or(saved.flow_editor);
-        self.recovery_consent = self.recovery_consent.take().or(saved.recovery_consent);
-        self.unblock = self.unblock.take().or(saved.unblock);
-        self.graph_filters = self.graph_filters.take().or(saved.graph_filters);
+        if self.editor.is_none()
+            && self.flow_editor.is_none()
+            && self.graph_filters.is_none()
+            && self.recovery_consent.is_none()
+            && self.unblock.is_none()
+        {
+            self.editor = saved.editor;
+            self.flow_editor = saved.flow_editor;
+            self.graph_filters = saved.graph_filters;
+            self.recovery_consent = saved.recovery_consent;
+            self.unblock = saved.unblock;
+        }
+    }
+
+    /// Adds what an earlier landing closed to what this later one is closing.
+    pub(super) fn keep_earlier(&mut self, earlier: Self) {
+        if self.diff.is_none() {
+            self.diff = earlier.diff.clone();
+            self.navigation = earlier.navigation.clone();
+            self.graph_expanded = earlier.graph_expanded.clone();
+            self.graph_tab = earlier.graph_tab;
+        }
+        self.resume_overlays(earlier);
     }
 
     fn restore_composer(&self, app: &mut App) {
@@ -535,7 +558,7 @@ impl ConversationState {
         app.observer = self.observer;
     }
 
-    fn restore_overlays(&self, app: &mut App) {
+    pub(super) fn restore_overlays(&self, app: &mut App) {
         app.details = self.details.clone();
         app.diff = self.diff.clone();
         app.plan_view = self.plan_view.clone();

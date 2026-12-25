@@ -24,7 +24,7 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn take_comment_draft(
+    pub(super) fn take_comment_draft(
         &mut self,
         key: &str,
     ) -> Option<(InputBuffer, Option<DiffCommentAnchor>)> {
@@ -45,13 +45,18 @@ impl App {
         });
     }
 
-    pub(super) fn save_comment_editor(&mut self, editor: Editor) {
+    /// Where `editor` saves its text: under the plan it comments on.
+    pub(super) fn draft_key(&self, editor: &Editor) -> String {
         let plan = editor
             .diff_anchor
             .as_ref()
             .map(|anchor| anchor.plan.as_str())
             .or(self.view.plan.as_deref());
-        let key = Self::comment_key(&self.conversation, plan, &editor.target);
+        Self::comment_key(&self.conversation, plan, &editor.target)
+    }
+
+    pub(super) fn save_comment_editor(&mut self, editor: Editor) {
+        let key = self.draft_key(&editor);
         self.comment_draft_cursors.insert(
             key.clone(),
             (editor.input.cursor, editor.input.preferred_col),

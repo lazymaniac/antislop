@@ -267,6 +267,7 @@ impl App {
         if self.client.state_dir() == conn.client.state_dir() {
             return;
         }
+        self.config_opening = false;
         if let Some(mut editor) = self.config_editor.take() {
             editor.visible = false;
             self.config_drafts.insert(

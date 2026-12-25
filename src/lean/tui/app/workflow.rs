@@ -69,30 +69,28 @@ impl App {
         }
     }
 
-    pub fn key(&mut self, key: event::KeyEvent) -> bool {
-        let before = self.navigation.clone();
-        let overlay_before = (
+    /// The layers whose opening or closing counts as navigation too.
+    pub(in crate::lean::tui) fn open_layers(&self) -> (Option<Help>, bool, bool, bool, bool) {
+        (
             self.help,
             self.picker.is_some(),
             self.plan_view.is_some(),
             self.plan_history.is_some(),
             self.editor.is_some(),
-        );
+        )
+    }
+
+    pub fn key(&mut self, key: event::KeyEvent) -> bool {
+        let before = (self.navigation.clone(), self.open_layers());
         let revision = self.navigation_revision;
         let keep_running = self.key_inner(key);
-        let navigated = self.navigation != before
-            || overlay_before
-                != (
-                    self.help,
-                    self.picker.is_some(),
-                    self.plan_view.is_some(),
-                    self.plan_history.is_some(),
-                    self.editor.is_some(),
-                );
-        if navigated && self.navigation_revision == revision {
+        if before != (self.navigation.clone(), self.open_layers())
+            && self.navigation_revision == revision
+        {
             self.navigation_revision = self.navigation_revision.wrapping_add(1);
             self.cancel_superseded_attention_landing();
         }
+        self.settle_attention_landing();
         self.text_selection
             .invalidate_context(&self.selection_context());
         if self.selection_blocked() {

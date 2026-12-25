@@ -25,6 +25,7 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn prepare_for_project_switch(&mut self) {
+        self.uncover_landing();
         self.result_fetch.cancel_document_fetch();
         if let Some(details) = self.details.as_mut() {
             details.result_loading = None;

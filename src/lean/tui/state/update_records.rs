@@ -100,9 +100,14 @@ impl App {
         mut fresh: config::ConfigEditor,
     ) {
         if active {
+            self.config_opening = false;
             if let Some(editor) = &mut self.config_editor {
                 editor.refresh(fresh);
             } else {
+                fresh.visible = !self
+                    .landing_cover
+                    .as_ref()
+                    .is_some_and(|cover| cover.settings);
                 self.config_editor = Some(fresh);
             }
             return;
@@ -116,6 +121,9 @@ impl App {
     }
 
     fn record_config_error(&mut self, project: &str, active: bool, error: String) {
+        if active {
+            self.config_opening = false;
+        }
         let editor = if active {
             self.config_editor.as_mut()
         } else {

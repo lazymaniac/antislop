@@ -9098,11 +9098,10 @@ fn attention_jump_cross_daemon_same_id_round_trip_and_submit() {
     }
     assert!(app.attention_queue().get(&target_b).is_some());
 
-    // Set disjoint state on A: draft, search query, help overlay.
+    // Set disjoint state on A: draft and search query.
     app.input = InputBuffer::with_text("draft A 👩‍💻");
     app.open_details("worker:t1".into());
     app.details.as_mut().unwrap().query = "search A".into();
-    app.help = Some(Help::Graph);
 
     // Jump from A to B's later decision (req-b2).
     app.jump_to_attention(&target_b).unwrap();
@@ -9142,15 +9141,14 @@ fn attention_jump_cross_daemon_same_id_round_trip_and_submit() {
     assert_eq!(rpc_b["request"]["request"], "req-b2");
     assert!(rpc_a_rx.try_recv().is_err());
 
-    // Return to A and verify original draft, search, overlay, and A's decision remain intact.
-    assert!(app.return_from_attention_jump());
+    // Return to A and verify original draft, search, and A's decision remain intact.
+    app.switch_to_conversation(&key_a, None).unwrap();
     assert_eq!(app.active_conversation_key(), key_a);
     assert_eq!(app.input.text, "draft A 👩‍💻");
     assert_eq!(
         app.details.as_ref().map(|d| d.query.as_str()),
         Some("search A")
     );
-    assert_eq!(app.help, Some(Help::Graph));
     assert!(
         app.attention_queue()
             .get(&AttentionKey {

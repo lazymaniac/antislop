@@ -242,7 +242,16 @@ impl App {
                     && request_id == self.diff_request_id
                     && self.view.plan.as_ref() == plan.as_ref()
                 {
-                    if let Some(diff) = self.diff.as_mut().filter(|diff| diff.task == task) {
+                    let covered = self
+                        .landing_cover
+                        .as_mut()
+                        .and_then(|cover| cover.overlays.diff.as_mut());
+                    if let Some(diff) = self
+                        .diff
+                        .as_mut()
+                        .or(covered)
+                        .filter(|diff| diff.task == task)
+                    {
                         diff.load(reply);
                     }
                 } else if let Some(state) = self.conversation_states.get_mut(&conversation)

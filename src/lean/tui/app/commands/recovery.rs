@@ -1,4 +1,5 @@
 use super::super::super::*;
+use super::super::attention_jump::LandingEnd;
 use crate::lean::{COMMENT_ORCHESTRATOR, PLANNER, RecoveryAction};
 
 impl App {
@@ -70,7 +71,7 @@ impl App {
                     .or(self.view.audit_error.as_deref())
                     .unwrap_or("final audit stopped");
                 let surface = unblock::Unblock::auditor_stop(plan_id, status, reason);
-                self.suspend_overlays_for_landing();
+                self.suspend_overlays_for_landing(LandingEnd::Recovery);
                 self.unblock = Some(surface);
                 true
             }
@@ -85,7 +86,7 @@ impl App {
                     })
                     .unwrap_or("session stopped");
                 let surface = unblock::Unblock::orchestrator_stop(&role, status, reason);
-                self.suspend_overlays_for_landing();
+                self.suspend_overlays_for_landing(LandingEnd::Recovery);
                 self.unblock = Some(surface);
                 true
             }

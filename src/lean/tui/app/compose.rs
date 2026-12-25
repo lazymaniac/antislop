@@ -388,6 +388,7 @@ impl App {
 
     pub fn apply_update(&mut self, update: Update) {
         self.apply_update_inner(update);
+        self.settle_attention_landing();
 
         self.text_selection
             .invalidate_context(&self.selection_context());
