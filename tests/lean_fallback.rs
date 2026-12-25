@@ -35,6 +35,23 @@ const BOXED_OVERLOADS: [(&str, &str); 2] = [
     ),
 ];
 
+/// What Agy, Gemini and OpenCode show once they stop retrying a failed
+/// connection.
+const UNREACHABLE_SCREENS: [(&str, &str); 3] = [
+    (
+        "agy-primary",
+        include_str!("fixtures/provider_blocks/agy/unavailable-real-network-screen.txt"),
+    ),
+    (
+        "gemini-primary",
+        include_str!("fixtures/provider_blocks/gemini/unavailable-real-fetch-failed-screen.txt"),
+    ),
+    (
+        "opencode-primary",
+        include_str!("fixtures/provider_blocks/opencode/unavailable-real-connect-screen.txt"),
+    ),
+];
+
 const EXPIRED_LOGIN: &str =
     include_str!("fixtures/provider_blocks/claude/login-real-expired-screen.txt");
 
@@ -352,6 +369,18 @@ fn a_worker_whose_provider_stays_overloaded_finishes_on_the_fallback() {
 #[test]
 fn an_overload_shown_above_an_input_box_moves_the_worker_to_the_fallback() {
     for (primary, screen) in BOXED_OVERLOADS {
+        let fixture = finishes_on_fallback_from(
+            primary,
+            |fixture| fixture.leave(primary, ".after_prompt", screen),
+            "unavailable",
+        );
+        assert_eq!(fixture.prompts(primary).len(), 1, "{primary}");
+    }
+}
+
+#[test]
+fn a_worker_whose_provider_cannot_be_reached_finishes_on_the_fallback() {
+    for (primary, screen) in UNREACHABLE_SCREENS {
         let fixture = finishes_on_fallback_from(
             primary,
             |fixture| fixture.leave(primary, ".after_prompt", screen),

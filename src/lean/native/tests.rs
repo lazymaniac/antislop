@@ -2941,7 +2941,8 @@ fn retries_prose_and_followed_errors_are_not_blocks() {
 macro_rules! captured {
     ($name:literal) => {
         include_str!(concat!(
-            "../../../tests/fixtures/provider_blocks/",
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/provider_blocks/",
             $name,
             "-screen.txt"
         ))
@@ -3703,3 +3704,6 @@ fn a_pi_error_is_a_block_once_pi_has_given_up() {
         }
     }
 }
+
+#[path = "tests/network.rs"]
+mod network;

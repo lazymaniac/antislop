@@ -165,19 +165,28 @@ fn wrapped_readings_longest_first(provider: ProviderKind, lines: &[&str]) -> Vec
         return Vec::new();
     };
     let mut readings = vec![text(first)];
-    if readings[0].starts_with(['⎿', '■', '∷']) {
-        let unindented = provider == ProviderKind::Codex;
-        for line in lines.iter().skip(1).take(5) {
-            let next = text(line);
-            if !(unindented || line.starts_with(char::is_whitespace)) || ends_wrapped_message(&next)
-            {
-                break;
-            }
-            readings.push(format!("{} {next}", readings[readings.len() - 1]));
-        }
+    for line in lines.iter().skip(1).take(5) {
+        let Some(next) = continuation(provider, &readings[0], line, text(line)) else {
+            break;
+        };
+        readings.push(format!("{} {next}", readings[readings.len() - 1]));
     }
     readings.reverse();
     readings
+}
+
+/// The text a row adds to the message that starts with `first`. A marked message
+/// goes on in indented rows, and OpenCode's in the rows of its bordered box.
+fn continuation(provider: ProviderKind, first: &str, line: &str, text: String) -> Option<String> {
+    if first.starts_with('┃') {
+        let bordered = text.strip_prefix('┃')?.trim();
+        return (!bordered.is_empty()).then(|| bordered.to_owned());
+    }
+    let unindented = provider == ProviderKind::Codex;
+    let goes_on = first.starts_with(['⎿', '■', '∷', 'ℹ'])
+        && (unindented || line.starts_with(char::is_whitespace))
+        && !ends_wrapped_message(&text);
+    goes_on.then_some(text)
 }
 
 fn ends_wrapped_message(line: &str) -> bool {

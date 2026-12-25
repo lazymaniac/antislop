@@ -2,9 +2,11 @@
 //! until the session is told that the turn has another profile to move to.
 
 use super::*;
-use crate::config::ProviderKind;
 use crate::lean::native::blocks::{self, BlockCause, ProviderBlock};
 use crate::lean::native::readiness::{self, ScreenState};
+use layout::{Judged, judge, last_messages};
+
+mod layout;
 
 /// How long a failed run is watched for the CLI to stop working.
 const BUSY_LIMIT: Duration = Duration::from_secs(2);
@@ -278,74 +280,4 @@ fn never_a_block(error: &str) -> bool {
         || stopped_by(error, StopCause::UnexpectedDialog)
         || stopped_by(error, StopCause::Cancelled)
         || error.starts_with("Pi MCP transport")
-}
-
-struct Judged {
-    output: String,
-    screen_end: String,
-    state: ScreenState,
-}
-
-fn judge(provider: ProviderKind, screen: &str) -> Judged {
-    let lines: Vec<&str> = screen.lines().collect();
-    let last_lines = |lines: &[&str]| lines[lines.len().saturating_sub(SCREEN_LINES)..].join("\n");
-    let screen_end = last_lines(&lines);
-    let Some(top) = input_box(provider, &lines) else {
-        return Judged {
-            state: readiness::classify(provider, &screen_end),
-            output: screen_end.clone(),
-            screen_end,
-        };
-    };
-    let output = last_lines(&lines[..top]);
-    let interruptible = lines[top + 3..]
-        .iter()
-        .any(|line| line.to_ascii_lowercase().contains("esc to interrupt"));
-    let above = output.lines().next_back().unwrap_or_default();
-    let state = if interruptible || readiness::classify(provider, above) == ScreenState::Working {
-        ScreenState::Working
-    } else {
-        ScreenState::Ready
-    };
-    Judged {
-        output,
-        screen_end,
-        state,
-    }
-}
-
-fn input_box(provider: ProviderKind, lines: &[&str]) -> Option<usize> {
-    let glyph = match provider {
-        ProviderKind::Claude => '❯',
-        ProviderKind::Codex => '›',
-        _ => return None,
-    };
-    let is_rule = |line: &str| !line.is_empty() && line.chars().all(|c| c == '─');
-    let is_prompt = |line: &str| {
-        line.strip_prefix(glyph).is_some_and(|text| {
-            text.trim_start().split_once('.').is_none_or(|(number, _)| {
-                number.is_empty() || !number.chars().all(|c| c.is_ascii_digit())
-            })
-        })
-    };
-    lines
-        .windows(3)
-        .rposition(|rows| is_rule(rows[0]) && is_prompt(rows[1]) && is_rule(rows[2]))
-}
-
-/// The messages that end the screen's output, ignoring the empty input box and
-/// its ready prompt below them.
-fn last_messages(provider: ProviderKind, screen: &str) -> Vec<String> {
-    let mut lines: Vec<&str> = screen.lines().collect();
-    while lines.last().is_some_and(|line| {
-        line.chars()
-            .all(|c| c.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&c))
-            || readiness::is_ready_prompt(provider, line)
-    }) {
-        lines.pop();
-    }
-    blocks::screen_blocks(provider, &lines.join("\n"))
-        .filter(|(_, end)| end + 1 == lines.len())
-        .map(|(block, _)| block.reason)
-        .collect()
 }

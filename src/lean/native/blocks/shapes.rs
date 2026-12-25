@@ -1,5 +1,8 @@
 use super::BlockCause::{self, Login, Quota, Unavailable};
 use crate::config::ProviderKind;
+pub(super) use pi::{PI, PI_LOCAL_MEMORY};
+
+mod pi;
 
 pub(super) fn rules_for(provider: ProviderKind) -> &'static [Rule] {
     match provider {
@@ -212,6 +215,8 @@ const CODEX: &[Rule] = &[
     ),
 ];
 
+const AGY_NETWORK: &str = "⚠ There was a network issue connecting to the server, please try again.";
+
 const AGY: &[Rule] = &[
     Rule(
         Quota,
@@ -226,7 +231,14 @@ const AGY: &[Rule] = &[
         Unavailable,
         &["Our servers are experiencing high traffic right now, please try again in a minute."],
     ),
+    Rule(Unavailable, &[AGY_NETWORK, "Error ID: {name}"]),
 ];
+
+const GEMINI_FETCH_FAILED: &str =
+    "✕ [API Error: exception TypeError: fetch failed sending request]";
+/// Gemini's note below the first error of a request, unless it shows errors in
+/// full.
+const GEMINI_FAILURE_NOTE: &str = "ℹ This request failed. Press F12 for diagnostics, or run /settings and change \"Error Verbosity\" to full for full details.";
 
 const GEMINI: &[Rule] = &[
     Rule(
@@ -250,6 +262,8 @@ const GEMINI: &[Rule] = &[
             "/model to switch models.",
         ],
     ),
+    Rule(Unavailable, &[GEMINI_FETCH_FAILED]),
+    Rule(Unavailable, &[GEMINI_FETCH_FAILED, GEMINI_FAILURE_NOTE]),
 ];
 
 const OPENCODE: &[Rule] = &[
@@ -265,49 +279,14 @@ const OPENCODE: &[Rule] = &[
             "<{spinner} >Provider is overloaded [retrying <in {wait} >attempt #{num}]< esc interrupt>",
         ],
     ),
-];
-
-pub(super) const PI: &[Rule] = &[
-    Rule(
-        Quota,
-        &["You have hit your ChatGPT usage limit< ({name} plan)>.< Try again in ~{num} min.>"],
-    ),
-    Rule(Login, &["No API key for provider: {name}"]),
     Rule(
         Unavailable,
-        &["Connection error.: connect ECONNREFUSED {name}"],
-    ),
-    Rule(
-        Unavailable,
-        &["terminated: other side closed (UND_ERR_SOCKET)"],
+        &["┃ Cannot connect to API: Unable to connect. Is the computer able to access the url?"],
     ),
     Rule(
         Unavailable,
         &[
-            "Model '{name}' is busy; cannot start work while unload is pending until active requests finish or are aborted",
+            "┃ Cannot connect to API: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()",
         ],
-    ),
-    Rule(
-        Unavailable,
-        &["Request aborted because model '{name}' is being unloaded"],
-    ),
-];
-
-pub(super) const PI_LOCAL_MEMORY: &[Rule] = &[
-    Rule(
-        Unavailable,
-        &[
-            "[METAL] Command buffer execution failed: Insufficient Memory (00000008:kIOGPUCommandBufferCallbackErrorOutOfMemory).",
-        ],
-    ),
-    Rule(
-        Unavailable,
-        &[
-            "oMLX prefill memory guard rejected this prompt: Prefill would require ~{num} GB peak {text}",
-        ],
-    ),
-    Rule(
-        Unavailable,
-        &["oMLX memory guard: Request aborted mid-prefill: process memory limit exceeded {text}"],
     ),
 ];

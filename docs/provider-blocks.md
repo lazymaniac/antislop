@@ -27,12 +27,20 @@ chain, the last one included. While on:
   that is not working, before a reminder would be typed. A login screen shown
   before the CLI connected to the gateway ends it too. A message behind `⎿`,
   `∷` or `■` is no login screen there, as a resumed session replays it.
-- Claude Code and Codex draw an input box over their footer: a rule, the line
-  with the prompt glyph and its placeholder, and a rule. When the screen has one,
-  what the CLI's last output is is judged from above it. The CLI counts as
-  working when the line right above the box is a work signal or the footer has
-  its `esc to interrupt` hint; the footer, which may hold the user's status
-  line, says nothing else. A dialog's numbered choice is not an input box.
+- Every screen CLI draws an input box over its footer. When the screen has one,
+  what the CLI's last output is is judged from above it, and the CLI counts as
+  working when the line right above the box is a work signal. A dialog's
+  numbered choice is not an input box.
+  - Claude Code, Codex and Agy: a rule, the line with the prompt glyph and a
+    rule.
+  - Gemini: the status row ending `? for shortcuts`, a rule, the mode row and
+    the empty `Type your message` prompt.
+  - OpenCode: the `┃` rows and the `╹▀…` edge below them. The `▣` line with the
+    agent and model above the box does not count as output.
+- A footer says nothing but that the CLI is busy, as it may hold the user's
+  status line: `esc to interrupt` for Claude Code and Codex. Agy and Gemini
+  have no box while `esc to cancel` shows on or below it, nor OpenCode while its
+  footer shows `esc interrupt` or `[retrying`.
 - `unavailable` further needs the ready prompt or input box, the message as the
   last output and no visible retry status line. That is a line that ends with the
   attempt or the wait it counts and is a CLI's status row: it has an interrupt key hint,
@@ -57,19 +65,21 @@ chain, the last one included. While on:
 ## How to read the table
 
 - **Recognition** quotes the message shapes. `…` stands for a variable part.
-  A leading `⎿`, `∷`, `⚠` or `■` is part of the shape: the same words without it,
-  quoted, or after other text do not match. Spacing and the form of the
-  apostrophe are ignored, and a message the CLI wrapped below its `⎿`, `∷` or
-  `■` is joined first: indented lines, and for Codex, which does not indent them,
-  unindented ones too.
+  A leading `⎿`, `∷`, `⚠`, `■`, `✕`, `ℹ` or `┃` is part of the shape: the same
+  words without it, quoted, or after other text do not match. Spacing and the
+  form of the apostrophe are ignored, and a message the CLI wrapped below its
+  `⎿`, `∷`, `■` or `ℹ` is joined first: indented lines, and for Codex, which
+  does not indent them, unindented ones too. A message wrapped inside OpenCode's
+  `┃` box is joined with the box's next rows.
 - **Sample** says where the text comes from. Files are under
   `tests/fixtures/provider_blocks/`.
   - `real`: recorded by antislop. In the `…-screen.txt` samples the layout is the
     CLI's own and the provider response came from a local fake API (for a network
     failure: a closed local port, a local fake proxy or a local server that
-    drops the connection), so they show how a CLI
-    renders an error, not what a provider sends. Paths and status lines are
-    redacted.
+    drops the connection), so they show how a CLI renders an error, not what a
+    provider sends. Paths, ids and status lines are redacted. The Agy, Gemini and
+    OpenCode network screens were recorded from the installed CLI in an empty
+    home with a fake key.
   - `documented`: the message is from the CLI's documentation or installed
     source, cited after `source:`. The screen layout around it was not recorded.
   - `synthetic`: built for the test, not observed as a whole.
@@ -101,7 +111,7 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | login | Codex | `■ Your access token could not be refreshed. Please log out and sign in again.` (and the signed-out variant); the two-line onboarding `Sign in with ChatGPT to use Codex …` | May switch | documented: `codex/login-documented-token.txt`, `codex/login-documented-onboarding.txt` (source: codex-cli binary) |
 | login | Agy | `Welcome to the Antigravity CLI. You are currently not signed in.` (or `Welcome back! …`) | May switch | real: `agy/login-real-select-method.txt` |
 | login | Gemini | the sign-in box's foot: `Terms of Services and Privacy Notice for Gemini CLI` together with `(Use Enter to select)` | May switch | real: `gemini/login-real-auth-box.txt` |
-| login | OpenCode | not recognised: its authentication errors vary by provider and wrap inside a box whose layout was not observed | No switch | no sample |
+| login | OpenCode | not recognised: its authentication errors vary by provider and none was recorded | No switch | no sample |
 | login | Pi | adapter error `No API key for provider: …` | May switch | documented: `pi/login-documented-no-key.txt` (source: pi-ai `api/*.js`) |
 | cli_missing | Claude | not a message: the launch error `No such file or directory (os error 2)` alone does not prove it; confirmed by looking up the executable | May switch once the lookup fails | real: `codex/none-real-spawn-error.txt` (recorded from Codex and Pi, none from Claude) |
 | cli_missing | Codex | confirmed by looking up the executable, never by text | May switch once the lookup fails | real: `codex/none-real-spawn-error.txt` |
@@ -126,6 +136,9 @@ Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
 | unavailable | Codex | `■ stream disconnected before completion: idle timeout waiting for websocket` | May switch | documented: `codex/unavailable-documented-idle-timeout-websocket.txt` (source: codex-cli binary) |
 | unavailable | Agy | `Our servers are experiencing high traffic right now, please try again in a minute.` | May switch | documented: `agy/unavailable-documented-traffic.txt` (source: agy binary) |
 | unavailable | Gemini | `We are currently experiencing high demand….` (alone, for a model name, or for `all Pro models`) together with `/model to switch models.` | May switch | documented: `gemini/unavailable-documented-demand.txt`, `gemini/unavailable-documented-demand-pro.txt` (source: gemini-cli bundle) |
+| unavailable | Agy | `⚠ There was a network issue connecting to the server, please try again.` together with `Error ID: …`, after its 9 attempts | May switch | real: `agy/unavailable-real-network-screen.txt`; retrying: `agy/none-real-retrying-screen.txt` |
+| unavailable | Gemini | `✕ [API Error: exception TypeError: fetch failed sending request]`, with or without the `ℹ This request failed. …` note below it, after its last attempt (3 on the default model, 10 on a chosen one) | May switch | real: `gemini/unavailable-real-fetch-failed-screen.txt`; retrying: `gemini/none-real-retrying-screen.txt` |
+| unavailable | OpenCode | `┃ Cannot connect to API: Unable to connect. Is the computer able to access the url?` (refused); `┃ Cannot connect to API: The socket connection was closed unexpectedly. For more information, pass …` (dropped); both after its 5 retries | May switch | real: `opencode/unavailable-real-connect-screen.txt`, `opencode/unavailable-real-socket-screen.txt`; retrying: `opencode/none-real-retrying-screen.txt` |
 | unavailable | OpenCode | `Provider is overloaded [retrying … attempt #…]` | No switch: the line is a retry status | documented: `opencode/unavailable-documented-overloaded.txt` (source: opencode binary) |
 | unavailable | Pi | adapter errors: connection refused, `terminated: other side closed (UND_ERR_SOCKET)`, `409` model busy while unload is pending, model being unloaded | May switch | real: `pi/unavailable-real-connection-refused.txt`, `pi/unavailable-real-socket-closed.txt`, `pi/unavailable-real-model-busy.txt`, `pi/unavailable-real-model-unloading.txt` |
 | unavailable | Pi | **Local-model memory** (separate entry `PI_LOCAL_MEMORY`): Metal out of memory, oMLX prefill guard, oMLX mid-prefill abort | May switch | real: `pi/unavailable-real-metal-memory.txt`, `pi/unavailable-real-prefill-guard.txt`, `pi/unavailable-real-mid-prefill.txt` (the last two are excerpts) |
@@ -178,7 +191,17 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
   `⎿` does not match.
 - Shapes marked `documented` may render differently on screen than assumed. Then
   nothing matches and there is no switch.
-- The screen layouts of Agy and Gemini were not verified.
+- The screen layouts of Agy's and Gemini's quota and overload messages were not
+  verified.
+- Of Agy's, Gemini's and OpenCode's network failures only a refused and a
+  dropped connection were recorded. A CLI that words another one differently,
+  such as a failed name lookup, a TLS error or a stream cut off after it began,
+  is not recognised. Agy was recorded with a Gemini API key, not a signed-in
+  account.
+- Agy's and Gemini's network messages are matched only on the rows shown here:
+  in a terminal narrow enough to wrap them there is no switch.
+- Gemini with its shortcuts hint hidden shows no `? for shortcuts` row; its
+  retry is then told from the spinner right above the input box.
 - Claude's `… The response above may be incomplete.` messages are not
   recognised: they report one answer cut off midway.
 - Claude's certificate errors are not recognised.
@@ -198,8 +221,8 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
   are joined to it and take it past 2,000 characters, which needs a terminal
   wider than about 330 columns.
 - Only the recorded input box is understood. A box holding more than one line, a
-  rule with a title in it, or any line between an error and the box means no
-  switch for `unavailable`.
+  rule with a title in it, or any line between an error and the box other than
+  Gemini's note and OpenCode's `▣` line means no switch for `unavailable`.
 - Codex's `■ stream disconnected before completion: …` is recognised only with
   the reasons in the table. An `unexpected status` other than 503 is not
   recognised.
@@ -210,6 +233,8 @@ there is none (`UNKNOWN_RESET_WAIT`). A missing setup is not remembered.
   `unbounded_connection_retries` is on, which it is by default.
 - Readiness reminders still look for a bare prompt as the last line, so under
   these layouts none is typed.
-- Agy, Gemini and OpenCode messages and the login screens have no leading mark,
-  so agent text that puts such a whole message (both lines, where two are
-  required) alone on a line would match.
+- Agy's quota and overload messages, Gemini's dialogs, OpenCode's retry lines
+  and the login screens have no leading mark, so agent text that puts such a
+  whole message (both lines, where two are required) alone on a line would
+  match. So would agent text or a prompt that repeats a network message with its
+  mark as the whole line.
