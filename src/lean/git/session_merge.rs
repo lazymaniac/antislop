@@ -183,21 +183,7 @@ fn merge_trees(project: &Path, scratch: &Path, ours: &str, theirs: &str) -> Resu
             git_output(&output)
         ),
     )?;
-    close_scratch(project, scratch)?;
-    if let Some(parent) = scratch.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    ok(
-        project,
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            "--detach",
-            &scratch.to_string_lossy(),
-            ours,
-        ],
-    )?;
+    open_scratch(project, scratch, ours)?;
     let merge = git(scratch, &["merge", "--no-ff", "--no-commit", theirs])?;
     let files = unmerged(scratch)?;
     crate::require(
@@ -208,6 +194,16 @@ fn merge_trees(project: &Path, scratch: &Path, ours: &str, theirs: &str) -> Resu
         return resolution(scratch);
     }
     Ok(Merged::Conflicts(files))
+}
+
+fn open_scratch(project: &Path, scratch: &Path, commit: &str) -> Result<()> {
+    close_scratch(project, scratch)?;
+    if let Some(parent) = scratch.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let target = scratch.to_string_lossy();
+    let args = ["worktree", "add", "--quiet", "--detach", &target, commit];
+    entries_ok(project, &args).map(|_| ())
 }
 
 fn holds_merge(scratch: &Path, ours: &str, theirs: &str) -> Result<bool> {
@@ -264,7 +260,7 @@ fn has_conflict_markers(path: &Path) -> bool {
 
 fn close_scratch(project: &Path, scratch: &Path) -> Result<()> {
     if scratch.exists() {
-        ok(
+        entries_ok(
             project,
             &["worktree", "remove", "--force", &scratch.to_string_lossy()],
         )?;
@@ -527,7 +523,7 @@ fn is_ancestor(project: &Path, ancestor: &str, descendant: &str) -> Result<bool>
 }
 
 fn checked_out_worktree(project: &Path, branch_ref: &str) -> Result<Option<PathBuf>> {
-    let output = git(project, &["worktree", "list", "--porcelain"])?;
+    let output = entries_git(project, &["worktree", "list", "--porcelain"])?;
     if !output.status.success() {
         return Err(Error::Invalid(format!(
             "git worktree list --porcelain: {}",

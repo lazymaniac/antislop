@@ -298,7 +298,7 @@ impl Core {
                         &snapshot,
                     ],
                 )?;
-                git::ok(
+                git::entries_ok(
                     project,
                     &["worktree", "remove", "--force", &path.to_string_lossy()],
                 )?;

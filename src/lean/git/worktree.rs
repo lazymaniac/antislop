@@ -41,25 +41,29 @@ pub fn common_base(dir: &Path, left: &str, right: &str) -> Result<String> {
     ok(dir, &["merge-base", left, right])
 }
 
+fn require_same_checkout(project: &Path, path: &Path, branch: &str) -> Result<()> {
+    let expected_project = worktree_project(project)?.canonicalize()?;
+    let actual_project = worktree_project(path)?.canonicalize()?;
+    if actual_project != expected_project {
+        return Err(Error::Invalid(format!(
+            "worktree {} belongs to a different project",
+            path.display()
+        )));
+    }
+    require_worktree_branch(path, branch)
+}
+
 /// A worktree on a new branch `branch` at `base`; reused if it exists.
 pub fn add_worktree(project: &Path, path: &Path, branch: &str, base: &str) -> Result<()> {
     if path.exists() {
-        let expected_project = worktree_project(project)?.canonicalize()?;
-        let actual_project = worktree_project(path)?.canonicalize()?;
-        if actual_project != expected_project {
-            return Err(Error::Invalid(format!(
-                "worktree {} belongs to a different project",
-                path.display()
-            )));
-        }
-        require_worktree_branch(path, branch)?;
-        return Ok(());
+        return require_same_checkout(project, path, branch);
     }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let target = path.to_string_lossy();
     let reference = format!("refs/heads/{branch}");
+    let _held = entries::lock_for_one_command(project)?;
     if git(project, &["show-ref", "--verify", "--quiet", &reference])?
         .status
         .success()
@@ -79,8 +83,8 @@ pub fn add_worktree(project: &Path, path: &Path, branch: &str, base: &str) -> Re
 pub fn remove_worktree(project: &Path, path: &Path, branch: &str) -> Result<()> {
     require_worktree_branch(path, branch)?;
     let target = path.to_string_lossy();
-    ok(project, &["worktree", "remove", "--force", &target])?;
-    let _ = git(project, &["branch", "-D", branch]);
+    entries_ok(project, &["worktree", "remove", "--force", &target])?;
+    let _ = entries_git(project, &["branch", "-D", branch]);
     Ok(())
 }
 
@@ -99,7 +103,7 @@ pub(crate) fn remove_clean_view(project: &Path, path: &Path, branch: &str) -> Re
     let snapshot = view_snapshot_ref(path);
     let commit = head(path)?;
     ok(project, &["update-ref", &snapshot, &commit])?;
-    ok(project, &["worktree", "remove", &path.to_string_lossy()])?;
+    entries_ok(project, &["worktree", "remove", &path.to_string_lossy()])?;
     delete_branch(project, branch)
 }
 
@@ -148,7 +152,7 @@ pub(crate) fn remove_clean_writer(
             )));
         }
     }
-    ok(project, &["worktree", "remove", &path.to_string_lossy()]).map(|_| ())
+    entries_ok(project, &["worktree", "remove", &path.to_string_lossy()]).map(|_| ())
 }
 
 /// The repository a linked worktree belongs to, read from the worktree itself.
@@ -168,7 +172,7 @@ pub fn worktree_project(path: &Path) -> Result<PathBuf> {
 
 /// Forgets worktrees whose directories are gone.
 pub fn prune_worktrees(project: &Path) -> Result<()> {
-    ok(project, &["worktree", "prune"]).map(|_| ())
+    entries_ok(project, &["worktree", "prune"]).map(|_| ())
 }
 
 /// Whether a checkout has no uncommitted change, ignored files aside.
@@ -190,17 +194,17 @@ pub fn branches(project: &Path, prefix: &str) -> Result<Vec<String>> {
 
 /// Deletes a branch no worktree has checked out.
 pub fn delete_branch(project: &Path, branch: &str) -> Result<()> {
-    ok(project, &["branch", "-D", branch]).map(|_| ())
+    entries_ok(project, &["branch", "-D", branch]).map(|_| ())
 }
 
 /// Renames a branch, so the work on it is kept when its name is needed again.
 pub fn rename_branch(project: &Path, from: &str, to: &str) -> Result<()> {
-    ok(project, &["branch", "-m", from, to]).map(|_| ())
+    entries_ok(project, &["branch", "-m", from, to]).map(|_| ())
 }
 
 pub fn remove_worktree_keep_branch(project: &Path, path: &Path) -> Result<()> {
     let target = path.to_string_lossy();
-    let _ = git(project, &["worktree", "remove", "--force", &target]);
+    let _ = entries_git(project, &["worktree", "remove", "--force", &target]);
     Ok(())
 }
 

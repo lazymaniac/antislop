@@ -9,10 +9,14 @@ pub use resources::{
     ChildGuard, TestDir, cleanup_failure, daemon_lock_released_file, retain_resources, tempdir,
 };
 
-pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+pub fn wait_until(what: &str, done: impl FnMut() -> bool) {
+    wait_until_or(done, || what.to_owned());
+}
+
+pub fn wait_until_or(mut done: impl FnMut() -> bool, failure: impl Fn() -> String) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     while !done() {
-        assert!(std::time::Instant::now() < deadline, "{what}");
+        assert!(std::time::Instant::now() < deadline, "{}", failure());
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }

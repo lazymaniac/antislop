@@ -423,16 +423,8 @@ impl Core {
             Err(error) => return self.session_pr_result(conversation, serde_json::json!({"status":"failed","details":format!("failed to allocate isolated PR checkout: {error}")})),
         };
         let checkout_path = checkout.path().join("session");
-        let prepare = std::process::Command::new("git")
-            .args([
-                "worktree",
-                "add",
-                "--quiet",
-                checkout_path.to_str().unwrap_or_default(),
-                branch,
-            ])
-            .current_dir(&project)
-            .output();
+        let target = checkout_path.to_str().unwrap_or_default();
+        let prepare = git::entries_git(&project, &["worktree", "add", "--quiet", target, branch]);
         match prepare {
             Ok(output) if output.status.success() => {}
             Ok(output) => return self.session_pr_result(conversation, serde_json::json!({"status":"failed","details":format!("git worktree add for completed branch {branch} exited {}: {}{}", output.status, String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))})),
@@ -455,15 +447,7 @@ impl Core {
                 serde_json::json!({"status":"failed","details":format!("failed to run gh pr create --head {branch}: {error}")})
             }
         };
-        let cleanup = std::process::Command::new("git")
-            .args([
-                "worktree",
-                "remove",
-                "--force",
-                checkout_path.to_str().unwrap_or_default(),
-            ])
-            .current_dir(&project)
-            .output();
+        let cleanup = git::entries_git(&project, &["worktree", "remove", "--force", target]);
         let result = match cleanup {
             Ok(output) if output.status.success() => result,
             Ok(output) => {

@@ -271,7 +271,7 @@ impl Core {
                     git::worktree_branch(&record.worktree)? == record.branch,
                     "session worktree branch changed; preserved",
                 )?;
-                git::ok(
+                git::entries_ok(
                     &project,
                     &[
                         "worktree",

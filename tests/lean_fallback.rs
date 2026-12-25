@@ -10,7 +10,7 @@ use antislop::lean::{
     store::{Task, now_ms},
     tasks::Team,
 };
-use common::wait_until;
+use common::{wait_until, wait_until_or};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -248,6 +248,23 @@ fn events(core: &Core, conversation: &str, kind: &str) -> Vec<Value> {
         .filter(|event| event.kind == kind)
         .map(|event| event.payload)
         .collect()
+}
+
+fn task_states(core: &Core, conversations: &[String]) -> String {
+    let state = |conversation: &String| {
+        let tasks = core.store.latest_plan(conversation).unwrap();
+        let states: Vec<String> = tasks
+            .iter()
+            .map(|task| {
+                format!(
+                    "status={} report={:?} feedback={:?}",
+                    task.status, task.report, task.feedback
+                )
+            })
+            .collect();
+        format!("\n{conversation}: {states:?}")
+    };
+    conversations.iter().map(state).collect()
 }
 
 fn switches(core: &Core, conversation: &str) -> Vec<Value> {
@@ -1776,6 +1793,42 @@ fn step(from: &str, to: &str, cause: &str, launched: bool) -> (String, String, S
     (from.into(), to.into(), cause.into(), launched)
 }
 
+fn queue_behind_a_held_worker(fixture: &Fixture, core: &Arc<Core>) -> Vec<String> {
+    let conversations: Vec<String> = (0..3).map(|_| conversation(fixture, core)).collect();
+    for conversation in &conversations {
+        execute(core, conversation);
+    }
+    // One worker runs; the others queue for the only execution slot.
+    wait_until_holding(fixture, "claude-primary");
+    wait_until_or(
+        || fixture.turns("worker").len() == 3,
+        || {
+            format!(
+                "the other workers never queued; worker turns: {:?}; tasks: {}",
+                fixture.turns("worker"),
+                task_states(core, &conversations)
+            )
+        },
+    );
+    conversations
+}
+
+fn launches_of_the_switches(core: &Core, conversations: &[String]) -> Vec<bool> {
+    let mut launched = Vec::new();
+    for conversation in conversations {
+        let status = settle(core, conversation).status;
+        assert_eq!(status, "approved", "{}", task_states(core, conversations));
+        let switches = switches(core, conversation);
+        assert_eq!(switches.len(), 1, "{switches:?}");
+        assert_eq!(switches[0]["cause"], "quota", "{switches:?}");
+        let reason = switches[0]["reason"].as_str().unwrap();
+        assert!(reason.contains("5-hour limit"), "{reason}");
+        launched.push(switches[0]["launched"].as_bool().unwrap());
+    }
+    launched.sort();
+    launched
+}
+
 #[test]
 fn parallel_turns_do_not_launch_a_profile_known_to_be_blocked() {
     let (fixture, mut config) = Fixture::new(&["claude-primary", "agy-backup"]);
@@ -1785,28 +1838,10 @@ fn parallel_turns_do_not_launch_a_profile_known_to_be_blocked() {
     fixture.leave("claude-primary", ".after_hold", QUOTA);
     let core = fixture.open(config);
     let clock = stopped_clock(&core);
-    let conversations: Vec<String> = (0..3).map(|_| conversation(&fixture, &core)).collect();
-    for conversation in &conversations {
-        execute(&core, conversation);
-    }
-    // One worker runs; the others queue for the only execution slot.
-    wait_until_holding(&fixture, "claude-primary");
-    wait_until("the other workers never queued", || {
-        fixture.turns("worker").len() == 3
-    });
+    let conversations = queue_behind_a_held_worker(&fixture, &core);
     fixture.take("claude-primary", ".hold");
 
-    let mut launched = Vec::new();
-    for conversation in &conversations {
-        assert_eq!(settle(&core, conversation).status, "approved");
-        let switches = switches(&core, conversation);
-        assert_eq!(switches.len(), 1, "{switches:?}");
-        assert_eq!(switches[0]["cause"], "quota", "{switches:?}");
-        let reason = switches[0]["reason"].as_str().unwrap();
-        assert!(reason.contains("5-hour limit"), "{reason}");
-        launched.push(switches[0]["launched"].as_bool().unwrap());
-    }
-    launched.sort();
+    let launched = launches_of_the_switches(&core, &conversations);
     assert_eq!(launched, [false, false, true]);
     assert_eq!(fixture.launches("claude-primary"), 1);
     assert_eq!(fixture.launches("agy-backup"), 3);
