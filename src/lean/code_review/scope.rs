@@ -58,6 +58,21 @@ pub struct ScopeFile {
     pub path: String,
     pub bytes: u64,
     pub lines: usize,
+    /// Size of each line with its line break, to split a large file.
+    pub line_bytes: Vec<usize>,
+}
+
+impl ScopeFile {
+    /// A file of `bytes` bytes that reads as `text`.
+    pub fn new(path: &str, bytes: u64, text: &str) -> Self {
+        let line_bytes: Vec<usize> = text.split_inclusive('\n').map(str::len).collect();
+        Self {
+            path: path.to_owned(),
+            bytes,
+            lines: line_bytes.len(),
+            line_bytes,
+        }
+    }
 }
 
 /// A file of the scope that is not reviewed.

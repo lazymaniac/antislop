@@ -6,11 +6,13 @@ pub(in crate::lean) mod brief;
 mod inventory;
 mod model;
 mod part;
+mod parts;
 mod scope;
 mod size;
 
 pub use inventory::{Check, Source, inventory};
 pub use model::*;
 pub use part::{CHECK_ROLE, CONFIRM_ROLE, Part, PartFile};
+pub use parts::{Lane, PART_BYTES, PART_CHECKS, lanes};
 pub use scope::*;
 pub use size::{SizeReview, review_sizes};

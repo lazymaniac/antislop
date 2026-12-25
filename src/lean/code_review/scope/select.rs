@@ -239,7 +239,10 @@ fn classify(
         for entry in batch {
             let text = entry.is_file().then(|| texts.next().flatten()).flatten();
             match text_or_reason(entry, text.as_deref()) {
-                Ok(text) => found(Ok((scope_file(entry, text), text))),
+                Ok(text) => {
+                    let file = ScopeFile::new(&entry.path, entry.bytes, text);
+                    found(Ok((file, text)));
+                }
                 Err(reason) => found(Err(Skipped {
                     path: entry.path.clone(),
                     reason: reason.into(),
@@ -268,12 +271,4 @@ fn text_or_reason<'a>(
         return Err("generated file");
     }
     Ok(text)
-}
-
-fn scope_file(entry: &TreeFile, text: &str) -> ScopeFile {
-    ScopeFile {
-        path: entry.path.clone(),
-        bytes: entry.bytes,
-        lines: text.lines().count(),
-    }
 }
