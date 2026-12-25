@@ -336,7 +336,7 @@ fn field_descriptor(field: &Field, index: usize) -> FieldDescriptor<'_> {
         base_label
     };
     let group = if section == "routing"
-        || matches!(leaf, "command" | "model")
+        || matches!(leaf, "command" | "model" | "fallback")
         || section == "profiles" && leaf == "binary"
         || section == "policy" && leaf == "single_agent"
     {
@@ -410,6 +410,7 @@ fn field_label(section: &str, leaf: &str) -> String {
         ("profiles", "command") => "Profile command override".into(),
         ("profiles", "model") => "Model override".into(),
         ("profiles", "effort") => "Reasoning effort".into(),
+        ("profiles", "fallback") => "Fallback profiles".into(),
         ("routing", "executor") => "Executor profile".into(),
         ("routing", "reviewer") => "Reviewer profile".into(),
         _ => friendly_name(leaf),
@@ -437,6 +438,9 @@ fn field_description(section: &str, leaf: &str) -> String {
             "Optional complete command override; empty uses normal resolution."
         }
         ("profiles", "model") => "Optional model override; Ctrl+O discovers provider models.",
+        ("profiles", "fallback") => {
+            r#"JSON array of profile names to try in order, e.g. ["backup"]."#
+        }
         ("profiles", "effort") => "Choose low, medium, high, or xhigh; Enter cycles the choices.",
         ("routing", "executor") => {
             "Choose the profile that executes this work, or type a profile name."

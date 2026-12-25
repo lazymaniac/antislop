@@ -188,7 +188,7 @@ impl ConfigEditor {
         };
         self.append_entry(
             vec!["profiles".into(), name],
-            &serde_json::json!({"provider":provider,"model":null,"effort":"high","binary":null,"args":[],"command":null}),
+            &serde_json::json!({"provider":provider,"model":null,"effort":"high","binary":null,"args":[],"command":null,"fallback":[]}),
         );
     }
 

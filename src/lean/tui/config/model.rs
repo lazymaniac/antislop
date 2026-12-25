@@ -1,5 +1,8 @@
 use super::*;
+use crate::config::ValidationIssue;
+use crate::config::validation::{same_provider_warnings, string_array_from_text};
 use std::cell::Cell;
+use std::collections::HashMap;
 
 /// Maximum distinct raw diagnostics retained per draft. Rendering and
 /// reload/conflict failures keep the current reason actionable without
@@ -200,10 +203,12 @@ impl Field {
 fn value_from_text(path: &[String], text: &str) -> Result<Value, String> {
     let key = path.last().ok_or("Missing field path")?.as_str();
     let value = match key {
-        "args" | "command" if !text.is_empty() => serde_json::from_str::<Vec<String>>(text)
-            .map(|v| serde_json::json!(v))
-            .map_err(|e| format!(r#"JSON array of strings expected, e.g. ["a"]: {e}"#))?,
-        "args" => serde_json::json!([]),
+        "args" | "command" | "fallback" if !text.is_empty() => {
+            serde_json::from_str::<Vec<String>>(text)
+                .map(|v| serde_json::json!(v))
+                .map_err(|e| format!(r#"JSON array of strings expected, e.g. ["a"]: {e}"#))?
+        }
+        "args" | "fallback" => serde_json::json!([]),
         "local_commits" | "single_agent" => text
             .parse::<bool>()
             .map(Value::Bool)
@@ -287,6 +292,9 @@ impl ConfigEditor {
                 table.entry("binary").or_insert(Value::Null);
                 table.entry("args").or_insert(serde_json::json!([]));
                 table.entry("command").or_insert(Value::Null);
+                if section == "profiles" {
+                    table.entry("fallback").or_insert(serde_json::json!([]));
+                }
             }
         }
         let mut editor = Self {
@@ -401,6 +409,32 @@ impl ConfigEditor {
         self.fields
             .iter()
             .map(|f| (f.path.clone(), f.input.text.clone()))
+            .collect()
+    }
+
+    pub(super) fn draft_warnings(&self) -> Vec<ValidationIssue> {
+        let leaves = |wanted: &'static str| {
+            self.fields
+                .iter()
+                .filter_map(move |field| match &field.path[..] {
+                    [section, name, leaf] if section == "profiles" && leaf == wanted => {
+                        Some((name.as_str(), field.input.text.as_str()))
+                    }
+                    _ => None,
+                })
+        };
+        let providers: HashMap<&str, ProviderKind> = leaves("provider")
+            .filter_map(|(name, text)| {
+                serde_json::from_value(Value::String(text.into()))
+                    .ok()
+                    .map(|provider| (name, provider))
+            })
+            .collect();
+        leaves("fallback")
+            .filter_map(|(name, text)| Some((name, string_array_from_text(text)?)))
+            .flat_map(|(name, fallback)| {
+                same_provider_warnings(name, &fallback, |name| providers.get(name).copied())
+            })
             .collect()
     }
 
@@ -791,7 +825,7 @@ fn placeholder_value(path: &[String], choices: &[String]) -> Value {
     let key = path.last().map(String::as_str).unwrap_or_default();
     match key {
         "local_commits" | "single_agent" => Value::Bool(false),
-        "args" => serde_json::json!([]),
+        "args" | "fallback" => serde_json::json!([]),
         "command" | "model" => Value::Null,
         "binary" if path.first().map(String::as_str) == Some("profiles") => Value::Null,
         "binary" if path.len() > 1 => Value::String(path[1].clone()),

@@ -136,6 +136,8 @@ pub struct Profile {
     pub command: Option<CommandLine>,
     pub model: Option<String>,
     pub effort: Effort,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

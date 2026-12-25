@@ -174,10 +174,21 @@ pub fn report(
     let mut versions = std::collections::HashMap::new();
     for name in config.profiles.keys() {
         let provider = super::agent::name(config.profiles[name].provider);
+        let users = config
+            .profiles
+            .iter()
+            .filter(|(_, profile)| profile.fallback.contains(name))
+            .map(|(user, _)| user.as_str())
+            .collect::<Vec<_>>();
+        let role = if users.is_empty() {
+            String::new()
+        } else {
+            format!(" · fallback for {}", users.join(", "))
+        };
         match profile_command(&config, name) {
             Ok(binary) => writeln!(
                 out,
-                "  ✓ {name} ({provider}) {} · {}",
+                "  ✓ {name} ({provider}) {} · {}{role}",
                 binary.display(),
                 versions
                     .entry(binary.clone())
@@ -185,9 +196,12 @@ pub fn report(
             )?,
             Err(problem) => {
                 healthy = false;
-                writeln!(out, "  ✗ {name} ({provider}): {problem}")?;
+                writeln!(out, "  ✗ {name} ({provider}): {problem}{role}")?;
             }
         }
+    }
+    for warning in config.warnings() {
+        writeln!(out, "  ! {warning}")?;
     }
     writeln!(out, "orchestrator: {}", config.orchestrator.profile)?;
     Ok(healthy)
@@ -302,6 +316,7 @@ pub fn init(project: &Path, force: bool, out: &mut dyn std::io::Write) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::{self, Permissions};
 
     #[test]
     fn executables_resolve_by_path_or_on_path() {
@@ -354,6 +369,52 @@ mod tests {
             profile.provider = ProviderKind::Codex;
         }
         assert!(launch_problems(&fixed, [WorkKind::Implementation]).is_empty());
+    }
+
+    #[test]
+    fn doctor_reports_a_missing_fallback_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let codex = dir.path().join("codex");
+        fs::write(&codex, "#!/bin/sh\necho 1.0\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&codex, Permissions::from_mode(0o755)).unwrap();
+        let initial = initial_config("codex", "codex").unwrap().replace(
+            "binary = \"codex\"",
+            &format!("binary = {:?}", codex.display().to_string()),
+        );
+        let initial = initial.replace(
+            "[profiles.agent]\n",
+            "[profiles.agent]\nfallback = [\"backup\"]\n",
+        );
+        let path = dir.path().join("antislop.toml");
+        let report_with_backup = |settings: &str| {
+            let text = format!(
+                "{initial}\n[profiles.backup]\nprovider = \"codex\"\neffort = \"high\"\n{settings}"
+            );
+            fs::write(&path, text).unwrap();
+            let mut out = Vec::new();
+            let healthy = report(dir.path(), &path, dir.path(), &mut out).unwrap();
+            (healthy, String::from_utf8(out).unwrap())
+        };
+
+        let (healthy, text) = report_with_backup("");
+        assert!(healthy, "a warning is not a failure: {text}");
+        assert!(text.contains("1.0 · fallback for agent\n"), "{text}");
+        assert!(
+            text.contains("! profiles.\"agent\".fallback[0]: \"backup\" is also on provider codex"),
+            "{text}"
+        );
+
+        let missing = dir.path().join("antislop-no-such-cli");
+        let (healthy, text) =
+            report_with_backup(&format!("binary = {:?}\n", missing.display().to_string()));
+        assert!(!healthy, "{text}");
+        let problem = text
+            .lines()
+            .find(|line| line.contains("✗ backup"))
+            .unwrap_or_else(|| panic!("{text}"));
+        assert!(problem.contains("antislop-no-such-cli"), "{problem}");
+        assert!(problem.ends_with(" · fallback for agent"), "{problem}");
     }
 
     #[test]

@@ -1638,6 +1638,7 @@ fn draft_discovery_target_matches_command_resolution_precedence() {
         command: None,
         model: None,
         effort: Effort::High,
+        fallback: vec![],
     };
     let target = editor.profile_target("agent").unwrap();
     assert_eq!(
@@ -3216,4 +3217,64 @@ fn conflict_guidance_keeps_its_key_whole_and_is_readable_on_the_detail_page() {
     for word in ["externally.", "Ctrl+R:", "discard"] {
         assert!(has(&page, word), "{word}");
     }
+}
+
+#[test]
+fn saving_keeps_fallback_lists_and_comments_and_warns_about_a_shared_provider() {
+    let source = format!(
+        "{}\n# The first backup.\n[profiles.backup]\nprovider = \"agy\"\neffort = \"high\"\nfallback = [\"last\"] # then this one\n\n[profiles.last]\nprovider = \"codex\"\neffort = \"high\"\n",
+        include_str!("../../../../examples/antislop.toml")
+    );
+    let mut editor = ConfigEditor::new(&source, "antislop.toml".into()).unwrap();
+    assert!(editor.draft_warnings().is_empty());
+
+    set_field(&mut editor, ["profiles", "last", "effort"], "low");
+    let saved = editor.source().unwrap();
+    assert!(saved.contains("# The first backup.\n[profiles.backup]"));
+    assert!(saved.contains("fallback = [\"last\"] # then this one\n"));
+
+    set_field(
+        &mut editor,
+        ["profiles", "agent", "fallback"],
+        r#"["backup"]"#,
+    );
+    let saved = editor.source().unwrap();
+    let config = Config::from_toml(&saved).unwrap();
+    assert_eq!(config.profiles["agent"].fallback, ["backup"]);
+    assert_eq!(config.profiles["backup"].fallback, ["last"]);
+    assert!(config.profiles["last"].fallback.is_empty());
+    assert_eq!(saved.matches("fallback = ").count(), 2, "{saved}");
+    assert!(saved.contains("fallback = [\"last\"] # then this one\n"));
+    assert!(saved.contains("# The first backup."));
+    assert!(saved.contains("# Copy to your project"));
+    assert_eq!(editor.draft_warnings(), config.warnings());
+    assert_eq!(editor.draft_warnings().len(), 1);
+
+    editor.selected = field_index(&editor, ["profiles", "agent", "fallback"]);
+    for (width, height) in [(120, 30), (39, 12)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| editor.draw(frame)).unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains("Warning: profiles."), "{text}");
+    }
+
+    set_field(
+        &mut editor,
+        ["profiles", "last", "fallback"],
+        r#"["agent"]"#,
+    );
+    assert!(editor.source().is_none());
+    let index = field_index(&editor, ["profiles", "last", "fallback"]);
+    assert_eq!(editor.selected, index);
+    let error = editor.fields[index].error.as_deref().unwrap();
+    assert!(
+        error.contains("fallback cycle agent -> backup -> last -> agent"),
+        "{error}"
+    );
 }

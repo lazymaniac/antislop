@@ -51,6 +51,7 @@ impl ConfigEditor {
                     command: Some(crate::config::CommandLine(command)),
                     model: None,
                     effort: crate::config::Effort::High,
+                    fallback: vec![],
                 },
             )
         } else if !profile_binary.is_empty() {
@@ -70,6 +71,7 @@ impl ConfigEditor {
                     command: None,
                     model: None,
                     effort: crate::config::Effort::High,
+                    fallback: vec![],
                 },
             )
         } else {
@@ -90,6 +92,7 @@ impl ConfigEditor {
                         command: None,
                         model: None,
                         effort: crate::config::Effort::High,
+                        fallback: vec![],
                     },
                 )
             } else {
@@ -110,6 +113,7 @@ impl ConfigEditor {
                         command: None,
                         model: None,
                         effort: crate::config::Effort::High,
+                        fallback: vec![],
                     },
                 )
             }

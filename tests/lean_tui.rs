@@ -6493,6 +6493,7 @@ mod config_editor_acceptance {
                             binary: Some("schema-probe".into()),
                             args: vec!["--schema-probe".into()],
                             command: Some(CommandLine(vec!["schema-probe".into()])),
+                            fallback: vec!["schema-probe".into()],
                         },
                     )
                 })
@@ -6620,7 +6621,7 @@ mod config_editor_acceptance {
             let local = project.join("antislop.toml");
             let global = registry.join("antislop.toml");
             let source = format!(
-                "{SOURCE}\n[profiles.secondary]\nprovider = \"codex\"\neffort = \"medium\"\n# populated risk catalog\n[review_risks]\nui_design = []\n[[review_risks.analysis]]\nid = \"R900\"\nproblem = \"Configured analysis\"\ndetect = \"Check the configured analysis\"\n"
+                "{SOURCE}\n[profiles.secondary]\nprovider = \"codex\"\neffort = \"medium\"\n[profiles.sink]\nprovider = \"codex\"\neffort = \"medium\"\nfallback = [\"agent\"]\n# populated risk catalog\n[review_risks]\nui_design = []\n[[review_risks.analysis]]\nid = \"R900\"\nproblem = \"Configured analysis\"\ndetect = \"Check the configured analysis\"\n"
             );
             std::fs::write(&local, &source).unwrap();
             std::fs::write(&global, &source).unwrap();
@@ -6661,6 +6662,8 @@ mod config_editor_acceptance {
                         false,
                     ),
                     "model" => (json!("edited-model"), false),
+                    "fallback" if path[1] == "sink" => (json!([]), false),
+                    "fallback" => (json!(["sink"]), false),
                     _ => (
                         json!(if old == "agent" { "secondary" } else { "agent" }),
                         false,
@@ -6683,7 +6686,11 @@ mod config_editor_acceptance {
             let written = serde_json::to_value(Config::load(target).unwrap()).unwrap();
             for (path, expected) in expected_values {
                 let actual = path.iter().fold(&written, |value, key| &value[key]);
-                assert_eq!(actual, &expected, "written value for {path:?}");
+                if path[2..] == ["fallback"] && expected == json!([]) {
+                    assert!(actual.is_null(), "written value for {path:?}: {actual}");
+                } else {
+                    assert_eq!(actual, &expected, "written value for {path:?}");
+                }
             }
             assert_eq!(std::fs::read_to_string(untouched).unwrap(), source);
             assert!(!state.join("antislop.toml").exists());
@@ -6697,7 +6704,7 @@ mod config_editor_acceptance {
             for index in 0..editor.fields.len() {
                 let field = &editor.fields[index];
                 let key = field.path.last().unwrap().as_str();
-                if matches!(key, "args" | "command")
+                if matches!(key, "args" | "command" | "fallback")
                     || field.path[0] == "profiles" && matches!(key, "binary" | "model")
                 {
                     edit(editor, index, "", false);
@@ -6719,7 +6726,8 @@ mod config_editor_acceptance {
             assert!(cleared.profiles.values().all(|p| p.args.is_empty()
                 && p.command.is_none()
                 && p.binary.is_none()
-                && p.model.is_none()));
+                && p.model.is_none()
+                && p.fallback.is_empty()));
             // Add and remove a profile through actual SetConfig writes.
             let editor = app.config_editor.as_mut().unwrap();
             editor.selected = editor

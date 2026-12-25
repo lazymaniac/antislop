@@ -1,6 +1,7 @@
 use super::super::{palette::wrap_hint, visual_text_lines};
 use super::model::DetailPage;
 use super::*;
+use crate::config::ValidationIssue;
 use ratatui::{layout::Rect, text::Line};
 use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation;
@@ -55,6 +56,7 @@ enum TextTone {
     Error,
     Header,
     Selected,
+    Warning,
 }
 
 const FOOTER_ACTIONS: [&str; 8] = [
@@ -127,6 +129,13 @@ fn hint_rows(
     let mut rows = action_rows(&chrome(priority), width);
     rows.truncate(room);
     rows
+}
+
+fn warning_lines(warnings: &[ValidationIssue], path: &[String]) -> impl Iterator<Item = String> {
+    warnings
+        .iter()
+        .filter(move |warning| warning.path == path)
+        .map(|warning| format!("Warning: {warning}"))
 }
 
 fn fit_status(theme: &Theme, status: &str, width: usize) -> String {
@@ -334,14 +343,14 @@ impl ConfigEditor {
         } else if let Some(active_section) =
             panel.section(&active).or_else(|| panel.sections.first())
         {
-            let plan = self.section_plan(active_section);
+            let width = usize::from(right.width);
+            let plan = self.section_plan(active_section, width);
             let selected_row = plan
                 .iter()
                 .position(
                     |row| matches!(row, PlannedRow::Field { index, .. } if *index == self.selected),
                 )
                 .unwrap_or(0);
-            let width = usize::from(right.width);
             let format = |row| self.format_planned(row, theme, width, false, viewport > 1);
             let row_height = |row| 1 + usize::from(format(row).label_above.is_some());
             let mut start = selected_row;
@@ -401,9 +410,8 @@ impl ConfigEditor {
         }
     }
 
-    /// Cheap row plan for one section: no value formatting or wrapping.
     /// Every descriptor appears exactly once, in grouped presentation order.
-    fn section_plan(&self, section: &Section<'_>) -> Vec<PlannedRow> {
+    fn section_plan(&self, section: &Section<'_>, width: usize) -> Vec<PlannedRow> {
         let mut plan = vec![
             PlannedRow::Text(section.label.clone(), TextTone::Accent),
             PlannedRow::Text(section.description.clone(), TextTone::Dim),
@@ -437,6 +445,11 @@ impl ConfigEditor {
             ));
             return plan;
         }
+        let warnings = if section.key == "profiles" {
+            self.draft_warnings()
+        } else {
+            Vec::new()
+        };
         let mut current_entry = None;
         let mut current_group = None;
         for (entry, group, descriptor, index) in section.grouped_fields() {
@@ -464,6 +477,13 @@ impl ConfigEditor {
                 }
                 current_group = Some(group);
             }
+            for warning in warning_lines(&warnings, descriptor.path()) {
+                plan.extend(
+                    visual_text_lines(&warning, width.max(1))
+                        .into_iter()
+                        .map(|line| PlannedRow::Text(line, TextTone::Warning)),
+                );
+            }
             plan.push(PlannedRow::Field {
                 index,
                 label: descriptor.label.clone(),
@@ -490,6 +510,7 @@ impl ConfigEditor {
                     TextTone::Error => theme.error(),
                     TextTone::Header => theme.card_header(),
                     TextTone::Selected => theme.selected(),
+                    TextTone::Warning => theme.warning(),
                 },
             ))
         };
@@ -745,6 +766,7 @@ impl ConfigEditor {
                     } else {
                         lines.push("No error on this field.".into());
                     }
+                    lines.extend(warning_lines(&self.draft_warnings(), &field.path));
                     lines.extend(status);
                     lines
                 } else {
@@ -1097,7 +1119,7 @@ impl ConfigEditor {
             } else if let Some(active_section) =
                 panel.section(&active).or_else(|| panel.sections.first())
             {
-                let plan = self.section_plan(active_section);
+                let plan = self.section_plan(active_section, width);
                 let selected_row = plan
                     .iter()
                     .position(|row| matches!(row, PlannedRow::Field { index, .. } if *index == self.selected))
