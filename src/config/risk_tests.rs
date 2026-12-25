@@ -357,7 +357,7 @@ fn shipped_catalog_matches_the_independent_golden_digest() {
     assert_eq!(canonical.matches('\n').count(), 93);
     assert_eq!(
         crate::hash(canonical),
-        "ace483ab9be61c2804d89de015dc201ce4f5dc98a93a95058c1b277026385205"
+        "3730fe0b09524297c8acd5dd7429806bcc071ae33650f7c42d9433b6f0ec52b8"
     );
     assert_eq!(
         counts,

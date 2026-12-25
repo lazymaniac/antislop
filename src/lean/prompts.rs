@@ -452,8 +452,7 @@ pub(crate) const LIGHT_CODE_QUALITY_FOCUS: &str = "Zero compiler or linter warni
 
 pub(crate) const REVIEW_TESTING_TITLE: &str = "Regression & Edge-Case Review";
 
-pub(crate) const REVIEW_TESTING_FOCUS: &str =
-    "Real code paths and edge cases exercised by automated tests with green runs observed, including data, configuration and callers from before a change to them";
+pub(crate) const REVIEW_TESTING_FOCUS: &str = "Real code paths and edge cases exercised by automated tests with green runs observed, including data, configuration and callers from before a change to them";
 
 pub(crate) const SECURITY_PERFORMANCE_AUDIT_TITLE: &str = "Security & Performance Audit";
 
