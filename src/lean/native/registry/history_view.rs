@@ -58,7 +58,10 @@ pub(super) fn restore_view_directory(core: &Core, context: &store::RunContext) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lean::Task;
     use crate::lean::store::runtime_names;
+    use std::fs;
+    use std::path::Path;
 
     fn allocate_view(
         store: &store::Store,
@@ -76,27 +79,118 @@ mod tests {
         name
     }
 
-    #[test]
-    fn removed_history_views_restore_only_for_the_recorded_owner_and_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+    fn repository(root: &Path) -> (String, Arc<Core>) {
         assert!(
             std::process::Command::new("git")
                 .args(["init", "--quiet", "-b", "main"])
-                .current_dir(&root)
+                .current_dir(root)
                 .status()
                 .unwrap()
                 .success()
         );
-        std::fs::write(root.join(".gitignore"), ".antislop/\n").unwrap();
-        std::fs::write(root.join("data"), "original").unwrap();
-        let commit = git::commit_all(&root, git::CommitPurpose::TestFixture).unwrap();
+        fs::write(root.join(".gitignore"), ".antislop/\n").unwrap();
+        fs::write(root.join("data"), "original").unwrap();
+        let commit = git::commit_all(root, git::CommitPurpose::TestFixture).unwrap();
+        (commit, open(root))
+    }
+
+    fn open(root: &Path) -> Arc<Core> {
         let config = crate::config::Config::from_toml(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/examples/antislop.toml"
         )))
         .unwrap();
-        let core = Core::open(&root.join(".antislop"), config).unwrap();
+        Core::open(&root.join(".antislop"), config).unwrap()
+    }
+
+    fn record_review(
+        core: &Core,
+        conversation: &str,
+        task: &Task,
+        cwd: &Path,
+    ) -> store::RunContext {
+        let role = format!("reviewer:{}", task.id);
+        let turn = core
+            .store
+            .start_turn(conversation, &role, "codex", 0, Some(&task.plan_id))
+            .unwrap();
+        let context = store::RunContext {
+            turn_id: turn.id.clone(),
+            conversation: conversation.into(),
+            role,
+            provider: "codex".into(),
+            profile: "fixture".into(),
+            cwd: cwd.to_path_buf(),
+            add_dirs: vec![],
+
+            provider_thread_id: Some("fixture-session".into()),
+            provider_session_id: None,
+        };
+        core.store.record_run_context(&context).unwrap();
+        core.store
+            .finish_turn(&turn.id, store::TurnStatus::Done, None)
+            .unwrap();
+        context
+    }
+
+    #[test]
+    fn a_removed_view_is_restored_at_its_new_path_after_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (commit, core) = repository(&root);
+        let conversation = core
+            .store
+            .create_conversation(root.to_str().unwrap())
+            .unwrap();
+        let mut task = core
+            .store
+            .add_plan(
+                &conversation.id,
+                &[serde_json::json!({"id":"analyze","title":"Analyze","acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],"goal":"Report","change_kind": "none", "kind":"analysis"})],
+            )
+            .unwrap()
+            .remove(0);
+        task.status = "approved".into();
+        task.round = 1;
+        core.store.update_task(&task).unwrap();
+        let legacy = format!("{}-review-g0-1", task.id);
+        let former = core.state.join("worktrees").join(&legacy);
+        let branch = format!("antislop/{legacy}");
+        git::add_worktree(&root, &former, &branch, &commit).unwrap();
+        let context = record_review(&core, &conversation.id, &task, &former);
+        git::remove_clean_view(&root, &former, &branch).unwrap();
+        drop(core);
+
+        let core = open(&root);
+
+        let moved = core
+            .store
+            .run_context(&conversation.id, &context.turn_id)
+            .unwrap()
+            .unwrap();
+        assert_ne!(moved.cwd, former);
+        for path in [&former, &moved.cwd] {
+            assert_eq!(
+                git::ok(&root, &["rev-parse", &git::view_snapshot_ref(path)]).unwrap(),
+                commit
+            );
+        }
+        let graph = core.locks.graph();
+        let restored = recorded_context(&core, &conversation.id, &context.turn_id).unwrap();
+        assert_eq!(restored.cwd, moved.cwd);
+        assert_eq!(
+            fs::read_to_string(moved.cwd.join("data")).unwrap(),
+            "original"
+        );
+        assert!(!former.exists());
+        drop(graph);
+    }
+
+    #[test]
+    fn removed_history_views_restore_only_for_the_recorded_owner_and_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (commit, core) = repository(&root);
         let conversation = core
             .store
             .create_conversation(root.to_str().unwrap())
@@ -116,31 +210,11 @@ mod tests {
         task.status = "approved".into();
         task.round = 1;
         core.store.update_task(&task).unwrap();
-        let role = format!("reviewer:{}", task.id);
-        let turn = core
-            .store
-            .start_turn(&conversation.id, &role, "codex", 0, Some(&task.plan_id))
-            .unwrap();
         let name = allocate_view(&core.store, &task.id, "review", 0, 1);
         let path = core.state.join("worktrees").join(&name);
         let branch = format!("antislop/{name}");
         git::add_worktree(&root, &path, &branch, &commit).unwrap();
-        let context = store::RunContext {
-            turn_id: turn.id.clone(),
-            conversation: conversation.id.clone(),
-            role,
-            provider: "codex".into(),
-            profile: "fixture".into(),
-            cwd: path.clone(),
-            add_dirs: vec![],
-
-            provider_thread_id: Some("fixture-session".into()),
-            provider_session_id: None,
-        };
-        core.store.record_run_context(&context).unwrap();
-        core.store
-            .finish_turn(&turn.id, store::TurnStatus::Done, None)
-            .unwrap();
+        let context = record_review(&core, &conversation.id, &task, &path);
         git::remove_clean_view(&root, &path, &branch).unwrap();
 
         // Wrong conversation, wrong parent directory, unregistered legacy-looking
@@ -175,15 +249,12 @@ mod tests {
         }
 
         assert!(!path.exists());
-        std::fs::write(root.join("data"), "new primary data").unwrap();
+        fs::write(root.join("data"), "new primary data").unwrap();
         git::commit_all(&root, git::CommitPurpose::TestFixture).unwrap();
         let graph = core.locks.graph();
-        let restored = recorded_context(&core, &conversation.id, &turn.id).unwrap();
+        let restored = recorded_context(&core, &conversation.id, &context.turn_id).unwrap();
         assert_eq!(restored, context);
-        assert_eq!(
-            std::fs::read_to_string(path.join("data")).unwrap(),
-            "original"
-        );
+        assert_eq!(fs::read_to_string(path.join("data")).unwrap(), "original");
         assert_eq!(git::head(&path).unwrap(), commit);
         drop(graph);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -197,7 +268,7 @@ mod tests {
         }
         assert!(!path.exists());
         assert_eq!(
-            std::fs::read_to_string(root.join("data")).unwrap(),
+            fs::read_to_string(root.join("data")).unwrap(),
             "new primary data"
         );
     }

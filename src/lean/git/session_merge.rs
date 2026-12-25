@@ -51,7 +51,7 @@ pub fn merge_session_into_main(
         return Ok(SessionMergeOutcome::Succeeded { commit: main });
     }
 
-    if let Some(main_worktree) = checked_out_worktree(project, "refs/heads/main")? {
+    if let Some(main_worktree) = checked_out_branches(project)?.remove("refs/heads/main") {
         let status = git(
             &main_worktree,
             &["status", "--porcelain", "--untracked-files=all"],
@@ -126,27 +126,6 @@ fn is_ancestor(project: &Path, ancestor: &str, descendant: &str) -> Result<bool>
             stderr(&output)
         ))),
     }
-}
-
-fn checked_out_worktree(project: &Path, branch_ref: &str) -> Result<Option<PathBuf>> {
-    let output = git(project, &["worktree", "list", "--porcelain"])?;
-    if !output.status.success() {
-        return Err(Error::Invalid(format!(
-            "git worktree list --porcelain: {}",
-            stderr(&output)
-        )));
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    for entry in text.split("\n\n") {
-        let path = entry
-            .lines()
-            .find_map(|line| line.strip_prefix("worktree "));
-        let branch = entry.lines().find_map(|line| line.strip_prefix("branch "));
-        if branch == Some(branch_ref) {
-            return Ok(path.map(PathBuf::from));
-        }
-    }
-    Ok(None)
 }
 
 fn merge_checked_out_main(worktree: &Path, session_branch: &str) -> Result<SessionMergeOutcome> {

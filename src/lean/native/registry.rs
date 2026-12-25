@@ -73,7 +73,11 @@ impl Registry {
         })?;
         drop(_graph);
         let _context = recorded_context(core, conversation, &turn_id)?;
-        self.prepare_scoped(core, conversation, role_key, &spec, &scope)
+        let session = self.prepare_scoped(core, conversation, role_key, &spec, &scope);
+        match core.store.turn_moved_from(&turn_id)? {
+            Some(former) => report_moved(core, conversation, role_key, &former, &spec, session),
+            None => session,
+        }
     }
 
     /// Releases completed, unattached CLIs before their directory is removed.
@@ -303,6 +307,28 @@ impl Registry {
                     .collect()
             },
         )
+    }
+}
+
+fn report_moved(
+    core: &Core,
+    conversation: &str,
+    role_key: &str,
+    former: &str,
+    spec: &agent::Spec,
+    session: Result<Arc<Session>>,
+) -> Result<Arc<Session>> {
+    let text = format!(
+        "the {role_key} session ran in {former}; that directory is now {}, and the provider \
+         may not resume the session from there",
+        spec.cwd.display()
+    );
+    match session {
+        Ok(session) => {
+            core.notice(conversation, &text);
+            Ok(session)
+        }
+        Err(error) => Err(invalid(format!("{error}; {text}"))),
     }
 }
 

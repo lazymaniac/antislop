@@ -287,6 +287,40 @@ impl Store {
     }
 }
 
+/// Gives a pending migration another target: the first width that no row
+/// holds and that `taken` does not report as in use outside the registry.
+pub(in crate::lean) fn retarget(
+    store: &Store,
+    namespace: Namespace,
+    identity: &str,
+    taken: impl Fn(&str) -> Result<bool>,
+) -> Result<String> {
+    let mut db = store.db();
+    let tx = db.transaction()?;
+    let target: String = tx.query_row(
+        "SELECT target FROM runtime_names WHERE namespace=?1 AND identity=?2",
+        params![namespace.as_str(), identity],
+        |row| row.get(0),
+    )?;
+    let label = target.rsplit_once('-').map(|(label, _)| label);
+    for width in names::WIDTHS {
+        let candidate = candidate_name(namespace, identity, label, &|id| hash(id), width);
+        if name_in_use(&tx, namespace, &candidate)? || taken(&candidate)? {
+            continue;
+        }
+        tx.execute(
+            "UPDATE runtime_names SET target=?3 WHERE namespace=?1 AND identity=?2",
+            params![namespace.as_str(), identity, candidate],
+        )?;
+        tx.commit()?;
+        return Ok(candidate);
+    }
+    Err(Error::Invalid(format!(
+        "no free compact name for {} identity {identity}",
+        namespace.as_str()
+    )))
+}
+
 /// Allocates the writer checkout name for a newly inserted task in the same
 /// transaction as the `tasks` row.
 pub(in crate::lean) fn allocate_task(

@@ -5,15 +5,22 @@ use antislop::config::Config;
 use antislop::lean::store::Task;
 use antislop::lean::tasks::Team;
 use antislop::lean::{Core, Startup, names, paths};
+use serde_json::Value;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+fn exclusive() -> MutexGuard<'static, ()> {
+    static ENVIRONMENT: Mutex<()> = Mutex::new(());
+    ENVIRONMENT.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -81,7 +88,7 @@ print(json.dumps({"type": "turn.completed", "usage": {}}))
     fs::write(
         &agy,
         r#"#!/usr/bin/env python3
-import json, re, sys
+import json, os, re, sys
 prompt = sys.argv[-1]
 def cover(answer):
     ids = re.findall(r"^- ([A-Za-z0-9_.-]+): ", prompt, re.M)
@@ -102,6 +109,8 @@ elif "independent Task Reviewer" in prompt:
 else:
     session = "worker"
     filename = "one.txt" if "Task id: t1" in prompt else "two.txt"
+    with open("__RUNS__", "a") as runs:
+        runs.write(json.dumps({"file": filename, "cwd": os.getcwd(), "args": sys.argv[1:-1], "prompt": prompt}) + "\n")
     with open(filename, "w") as f:
         f.write("draft\n")
     _fixture_tool(
@@ -115,7 +124,8 @@ else:
 answer = cover(answer)
 print(json.dumps({"event": "init", "conversation_id": session}))
 print(json.dumps({"event": "result", "result": {"conversation_id": session, "status": "SUCCESS", "response": answer, "usage": {}}}))
-"#,
+"#
+        .replace("__RUNS__", dir.join("runs.jsonl").to_str().unwrap()),
     )
     .unwrap();
 
@@ -147,40 +157,17 @@ fn assert_compact(name: &str, label: &str) {
     );
 }
 
-#[test]
-fn reopening_keeps_every_compact_name() {
-    let dir = tempfile::tempdir().unwrap();
-    let state_root = dir.path().join("state-root");
-    fs::create_dir_all(&state_root).unwrap();
-    let state_root = state_root.canonicalize().unwrap();
-    let long_basename =
-        "very-long-project-directory-basename-that-exceeds-sixty-four-bytes-1234567890";
-    assert!(long_basename.len() > names::MAX);
-    let project = init_project(&dir.path().join(long_basename));
-    let (codex, agy) = fake_clis(dir.path());
-    let config = test_config(&codex, &agy);
+fn is_writer(task: &Task) -> bool {
+    task.spec["change_kind"] == "code" && task.spec["integration_batch"] != true
+}
 
-    // SAFETY: this integration test binary contains only this test.
-    unsafe {
-        env::set_var("ANTISLOP_STATE_ROOT", &state_root);
-    }
-
-    let state = paths::open_project_state(&project).unwrap().path;
-    let project_dir_name = state
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap()
-        .to_owned();
-    assert_compact(&project_dir_name, "project state directory");
-
-    let core = Core::open(&state, config.clone()).unwrap();
-    let conversation = support::fixture_conversation(&core, &project).unwrap().id;
-    support::select_fixture_team(&state, &conversation, Team::NoQualityGates);
+fn blocked_writers(state: &Path, project: &Path, config: Config) -> (Arc<Core>, String, String) {
+    let core = Core::open(state, config).unwrap();
+    let conversation = support::fixture_conversation(&core, project).unwrap().id;
+    support::select_fixture_team(state, &conversation, Team::NoQualityGates);
     core.send(&conversation, "Build two tasks sharing a checkout label")
         .unwrap();
 
-    let is_writer =
-        |t: &Task| t.spec["change_kind"] == "code" && t.spec["integration_batch"] != true;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let tasks = core.store.latest_plan(&conversation).unwrap();
@@ -237,13 +224,59 @@ fn reopening_keeps_every_compact_name() {
         }
         thread::sleep(Duration::from_millis(25));
     }
+    (core, conversation, plan_id)
+}
+
+fn reopen(state: &Path, config: &Config, startup: Startup) -> Arc<Core> {
+    let mut reopened = None;
+    common::wait_until("the state stayed locked", || {
+        match Core::open_with(state, config.clone(), startup) {
+            Ok(core) => reopened = Some(core),
+            Err(error) => assert!(
+                error.to_string().contains("another antislop process"),
+                "{error}"
+            ),
+        }
+        reopened.is_some()
+    });
+    reopened.unwrap()
+}
+
+#[test]
+fn reopening_keeps_every_compact_name() {
+    let _exclusive = exclusive();
+    let dir = tempfile::tempdir().unwrap();
+    let state_root = dir.path().join("state-root");
+    fs::create_dir_all(&state_root).unwrap();
+    let state_root = state_root.canonicalize().unwrap();
+    let long_basename =
+        "very-long-project-directory-basename-that-exceeds-sixty-four-bytes-1234567890";
+    assert!(long_basename.len() > names::MAX);
+    let project = init_project(&dir.path().join(long_basename));
+    let (codex, agy) = fake_clis(dir.path());
+    let config = test_config(&codex, &agy);
+
+    // SAFETY: every test of this binary holds `exclusive`.
+    unsafe {
+        env::set_var("ANTISLOP_STATE_ROOT", &state_root);
+    }
+
+    let state = paths::open_project_state(&project).unwrap().path;
+    let project_dir_name = state
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap()
+        .to_owned();
+    assert_compact(&project_dir_name, "project state directory");
+
+    let (core, _, plan_id) = blocked_writers(&state, &project, config.clone());
 
     let before_tasks: Vec<_> = core
         .store
         .plan(&plan_id)
         .unwrap()
         .into_iter()
-        .filter(|t| is_writer(t))
+        .filter(is_writer)
         .collect();
     assert_eq!(before_tasks.len(), 2);
 
@@ -321,13 +354,13 @@ fn reopening_keeps_every_compact_name() {
     let reopened_state = paths::open_project_state(&project).unwrap().path;
     assert_eq!(reopened_state, state);
 
-    let reopened = Core::open_with(&reopened_state, config, Startup::Hold).unwrap();
+    let reopened = reopen(&reopened_state, &config, Startup::Hold);
     let after_tasks: Vec<_> = reopened
         .store
         .plan(&plan_id)
         .unwrap()
         .into_iter()
-        .filter(|t| is_writer(t))
+        .filter(is_writer)
         .collect();
     let after_checkouts: Vec<(String, String)> = after_tasks
         .iter()
@@ -350,4 +383,118 @@ fn reopening_keeps_every_compact_name() {
         );
         assert!(after_branches.contains(&support::task_branch(task)));
     }
+}
+
+fn make_legacy(state: &Path, project: &Path, task: &Task) {
+    let (compact, legacy) = (&task.checkout, &task.id);
+    let checkout = |name: &str| state.join("worktrees").join(name);
+    git(
+        project,
+        &[
+            "worktree",
+            "move",
+            checkout(compact).to_str().unwrap(),
+            checkout(legacy).to_str().unwrap(),
+        ],
+    );
+    git(
+        project,
+        &[
+            "branch",
+            "-m",
+            &support::task_branch(task),
+            &format!("antislop/{legacy}"),
+        ],
+    );
+    let runtime = |name: &str| state.join("task-state").join(name);
+    fs::rename(runtime(compact), runtime(legacy)).unwrap();
+    let db = rusqlite::Connection::open(state.join("core.db")).unwrap();
+    let cwd = checkout(compact);
+    let cwd = cwd.to_str().unwrap();
+    let recorded = db
+        .execute(
+            "UPDATE turns SET session_id='earlier-session',status='running',finished_ms=NULL,pid=NULL
+             WHERE id IN (SELECT turn_id FROM run_contexts WHERE cwd=?1)",
+            [cwd],
+        )
+        .unwrap();
+    assert_eq!(recorded, 1, "one run of the writer");
+    db.execute(
+        "UPDATE run_contexts SET provider_session_id='earlier-session' WHERE cwd=?1",
+        [cwd],
+    )
+    .unwrap();
+    db.execute("UPDATE tasks SET status='working' WHERE id=?1", [&task.id])
+        .unwrap();
+    db.execute(
+        "UPDATE runtime_names SET target=name,name=?2 WHERE namespace='checkout' AND name=?1",
+        [compact, legacy],
+    )
+    .unwrap();
+    for directory in ["worktrees", "task-state"] {
+        let path = |name: &str| {
+            let path = state.join(directory).join(name);
+            path.to_str().unwrap().to_owned()
+        };
+        db.execute(
+            "UPDATE run_contexts SET cwd=replace(cwd,?1,?2),add_dirs=replace(add_dirs,?1,?2)",
+            [path(compact), path(legacy)],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn an_interrupted_writer_continues_after_migration() {
+    let _exclusive = exclusive();
+    let dir = common::tempdir();
+    let root = dir.path().canonicalize().unwrap();
+    let project = init_project(&root.join("project"));
+    let state = root.join("state");
+    let (codex, agy) = fake_clis(&root);
+    let config = test_config(&codex, &agy);
+    let (core, conversation, plan_id) = blocked_writers(&state, &project, config.clone());
+    let task = core
+        .store
+        .plan(&plan_id)
+        .unwrap()
+        .into_iter()
+        .find(|task| task.spec["goal"] == "Create one.txt")
+        .unwrap();
+    drop(core);
+    let runs = || -> Vec<Value> {
+        fs::read_to_string(root.join("runs.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|run: &Value| run["file"] == "one.txt")
+            .collect()
+    };
+    let earlier = runs().len();
+    make_legacy(&state, &project, &task);
+
+    let core = reopen(&state, &config, Startup::Resume);
+    let migrated = core.store.task_by_id(&task.id).unwrap().unwrap();
+    assert_eq!(migrated.checkout, task.checkout);
+
+    common::wait_until("the writer never continued", || runs().len() > earlier);
+    let continued = runs().remove(earlier);
+    let checkout = state.join("worktrees").join(&task.checkout);
+    assert_eq!(continued["cwd"], checkout.to_str().unwrap());
+    assert!(
+        !continued["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|arg| arg == "--conversation"),
+        "{}",
+        continued["args"]
+    );
+    let prompt = continued["prompt"].as_str().unwrap();
+    assert!(prompt.contains("Round handoff"), "{prompt}");
+    assert!(checkout.join("one.txt").is_file());
+    common::wait_until("the writer never paused again", || {
+        let task = core.store.task_by_id(&task.id).unwrap().unwrap();
+        task.status == "coordinating" && core.is_idle(&conversation)
+    });
 }

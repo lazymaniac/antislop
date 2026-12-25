@@ -34,7 +34,9 @@ impl Core {
         let lock = state_lock(state)?;
         let store = Store::open(&state.join("core.db"))?;
         let interrupted = recover_agents_and_turns(&store, state)?;
+        let reports = core::migration::run(&store, state, Default::default())?;
         let core = make_core(state, config, store, lock)?;
+        core::migration::announce(&core, reports);
         restore_startup(&core, interrupted, startup)?;
         Ok(core)
     }

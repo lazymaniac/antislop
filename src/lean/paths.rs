@@ -193,6 +193,17 @@ pub(in crate::lean) fn present(path: &Path) -> Result<bool> {
     }
 }
 
+/// `path` carried along when `former` moves to `current`; none when it is not
+/// `former` or inside it. Whole components only: `/a/p` does not hold `/a/p-2`.
+pub(in crate::lean) fn relocate(path: &Path, former: &Path, current: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(former).ok()?;
+    Some(if rest.as_os_str().is_empty() {
+        current.to_path_buf()
+    } else {
+        current.join(rest)
+    })
+}
+
 /// Whether anything, even a dangling symlink, has this name.
 fn occupied(path: &Path) -> bool {
     !matches!(present(path), Ok(false))

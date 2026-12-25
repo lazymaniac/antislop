@@ -47,6 +47,8 @@ mod plan_reviews;
 pub(super) mod review_dispositions;
 #[path = "store/revision_jobs.rs"]
 mod revision_jobs;
+#[path = "store/runtime_moves.rs"]
+pub(in crate::lean) mod runtime_moves;
 #[path = "store/runtime_names.rs"]
 pub(in crate::lean) mod runtime_names;
 #[path = "store/task_progress.rs"]

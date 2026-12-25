@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::store::runtime_moves::rewrite_stored_paths;
 
 fn fixture() -> (tempfile::TempDir, Arc<Core>, String, Task) {
     let dir = tempfile::tempdir().unwrap();
@@ -335,25 +336,31 @@ echo '{"type":"turn.completed"}'
     profile.provider = crate::config::ProviderKind::Codex;
     profile.binary = script;
     profile.args = vec!["--fake-cli".into()];
-    for (round, expected) in [(2, true), (3, false)] {
-        assert_eq!(
-            core.session_for_turn(
-                &conversation,
-                &role,
-                "codex",
-                &SessionPolicy::TaskRound {
-                    task: task.id.clone(),
-                    round
-                },
-                Some(&profile),
-                dir.path(),
-                &[]
-            )
-            .unwrap()
-            .is_some(),
-            expected
-        );
+    let resumed = |round, cwd: &Path| {
+        core.session_for_turn(
+            &conversation,
+            &role,
+            "codex",
+            &SessionPolicy::TaskRound {
+                task: task.id.clone(),
+                round,
+            },
+            Some(&profile),
+            cwd,
+            &[],
+        )
+        .unwrap()
+    };
+    assert!(resumed(2, dir.path()).is_some());
+    assert!(resumed(3, dir.path()).is_none());
+    let moved = dir.path().join("moved");
+    {
+        let mut db = core.store.db();
+        let tx = db.transaction().unwrap();
+        rewrite_stored_paths(&tx, dir.path(), &moved).unwrap();
+        tx.commit().unwrap();
     }
+    assert!(resumed(2, &moved).is_none());
 }
 
 #[test]

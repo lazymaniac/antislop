@@ -38,6 +38,9 @@ impl Core {
         cwd: &Path,
         add_dirs: &[PathBuf],
     ) -> Result<Option<String>> {
+        if self.store.turn_moved_from(turn)?.is_some() {
+            return Ok(None);
+        }
         let Some(context) = self.store.run_context(conversation, turn)? else {
             return Ok(None);
         };

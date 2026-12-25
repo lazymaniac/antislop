@@ -14,15 +14,19 @@ pub(in crate::lean) fn writer_base_scratch(
     plan_id: &str,
     spec_id: &str,
 ) -> Result<PathBuf> {
-    let key = format!("{}:{plan_id}{spec_id}", plan_id.len());
     scratch_checkout(
         store,
         state,
         project,
         &CheckoutIdentity::base(plan_id, spec_id),
-        &format!("base-{}", hash(key.as_bytes())),
+        &legacy_base_name(plan_id, spec_id),
         "base",
     )
+}
+
+pub(in crate::lean) fn legacy_base_name(plan_id: &str, spec_id: &str) -> String {
+    let key = format!("{}:{plan_id}{spec_id}", plan_id.len());
+    format!("base-{}", hash(key.as_bytes()))
 }
 
 /// Checkpoint resume scratch checkout for one task generation.

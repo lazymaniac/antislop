@@ -1,6 +1,6 @@
 //! Durable, task-owned runtime files live outside disposable Git checkouts.
 use crate::lean::core::worktree::paths::{checkout_name, task_path_component};
-use crate::lean::paths::present;
+use crate::lean::paths::{present, relocate};
 use crate::lean::store::runtime_names::{CheckoutIdentity, Namespace};
 use crate::lean::*;
 
@@ -117,6 +117,10 @@ pub(in crate::lean) fn sweep_uncited(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(sweep),
         Err(error) => return Err(error.into()),
     };
+    let owner = Owner {
+        former: store.former_paths(&owner)?,
+        current: owner,
+    };
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -130,8 +134,13 @@ pub(in crate::lean) fn sweep_uncited(
     Ok(sweep)
 }
 
+struct Owner {
+    current: PathBuf,
+    former: Vec<PathBuf>,
+}
+
 fn sweep_directory(
-    owner: &Path,
+    owner: &Owner,
     directory: &Path,
     citations: &str,
     cutoff: std::time::SystemTime,
@@ -193,10 +202,17 @@ fn is_path_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '~' | '+' | '=' | '@')
 }
 
-fn cited(owner: &Path, path: &Path, text: &str) -> Citation {
+fn cited(owner: &Owner, path: &Path, text: &str) -> Citation {
     let mut citation = Citation::default();
     let mut needles = vec![path.to_string_lossy().into_owned()];
-    if let Ok(relative) = path.strip_prefix(owner) {
+    needles.extend(
+        owner
+            .former
+            .iter()
+            .filter_map(|former| relocate(path, &owner.current, former))
+            .map(|former| former.to_string_lossy().into_owned()),
+    );
+    if let Ok(relative) = path.strip_prefix(&owner.current) {
         let mut components = relative.components();
         needles.push(relative.to_string_lossy().into_owned());
         components.next();
@@ -293,6 +309,12 @@ pub(in crate::lean) fn citations(
     Ok(text)
 }
 
+fn former_directory(store: &Store, task: &Task, root: &Path) -> Result<Option<PathBuf>> {
+    let mut former = store.former_paths(root)?;
+    former.sort_by_key(|path| path.file_name() != Some(task.id.as_ref()));
+    Ok(former.into_iter().next())
+}
+
 pub(in crate::lean) fn sources(core: &Core, task: &Task) -> Result<Vec<serde_json::Value>> {
     let mut pending = vec![task.clone()];
     let contract: tasks::TaskContract = serde_json::from_value(task.spec.clone())?;
@@ -324,7 +346,11 @@ pub(in crate::lean) fn sources(core: &Core, task: &Task) -> Result<Vec<serde_jso
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
                 Err(error) => return Err(error.into()),
             };
-            sources.push(json!({"task":owner.id,"directory":root,"available":available}));
+            let mut source = json!({"task":owner.id,"directory":root,"available":available});
+            if let Some(former) = former_directory(&core.store, &owner, &root)? {
+                source["former_directory"] = json!(former);
+            }
+            sources.push(source);
         }
         let prior = {
             let db = core.store.db();
@@ -350,6 +376,7 @@ pub(in crate::lean) fn sources(core: &Core, task: &Task) -> Result<Vec<serde_jso
 mod tests {
     use super::*;
     use crate::hash;
+    use crate::lean::core::migration;
     use rusqlite::params;
     use std::fs::read_dir;
     use std::time::{Duration, SystemTime};
@@ -456,6 +483,38 @@ mod tests {
         assert_eq!(sweep, Sweep::default());
         assert!(owner.join("g0/journal").exists());
         assert!(owner.join("g1/journal").exists());
+    }
+
+    #[test]
+    fn a_file_cited_by_its_former_path_survives_the_sweep_after_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().canonicalize().unwrap();
+        let (store, task) = registered(&state);
+        store
+            .db()
+            .execute(
+                "UPDATE runtime_names SET target=name,name=?2 WHERE name=?1",
+                params![task.checkout, task.id],
+            )
+            .unwrap();
+        let former = task_state(&state, &task.id).join("g0");
+        write(&former.join("cited/log"));
+        write(&former.join("uncited/log"));
+        let budget = migration::Budget {
+            limit: Duration::from_secs(600),
+            stop_after: None,
+        };
+        assert!(migration::run(&store, &state, budget).unwrap().is_empty());
+        let current = state.join("task-state").join(&task.checkout).join("g0");
+        assert!(!former.exists());
+
+        let citations = format!("See {}/cited/log", former.display());
+        let cutoff = SystemTime::now() + Duration::from_secs(5);
+        let sweep = sweep_uncited(&store, &state, &task.id, &citations, cutoff).unwrap();
+
+        assert!(sweep.errors.is_empty(), "{:?}", sweep.errors);
+        assert!(current.join("cited/log").exists());
+        assert!(!current.join("uncited").exists());
     }
 
     #[test]

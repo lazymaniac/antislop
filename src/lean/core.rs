@@ -4,6 +4,7 @@ pub(super) mod execution;
 
 pub(in crate::lean) mod integration;
 mod messages;
+pub(in crate::lean) mod migration;
 mod open;
 pub use open::Startup;
 pub(in crate::lean) mod orchestration;

@@ -206,7 +206,24 @@ fn parse_legacy_checkout_name(name: &str) -> Option<LegacyCheckout<'_>> {
 /// left without a directory) before any cleanup uses the registry. Only names
 /// whose task exists in this database are adopted.
 pub(in crate::lean) fn adopt_existing_checkouts(store: &Store, state: &Path) -> Result<()> {
-    let mut candidates = BTreeSet::new();
+    let mut candidates = checkout_directories(state)?;
+    for project in conversation_repositories(store)? {
+        let branches = git::branches(&project, "antislop/").unwrap_or_default();
+        candidates.extend(branch_checkout_names(&branches).map(str::to_owned));
+    }
+    adopt_checkouts(store, candidates)
+}
+
+pub(in crate::lean) fn branch_checkout_names<'a>(
+    branches: impl IntoIterator<Item = &'a String>,
+) -> impl Iterator<Item = &'a str> {
+    branches
+        .into_iter()
+        .filter_map(|branch| branch.strip_prefix("antislop/"))
+}
+
+pub(in crate::lean) fn checkout_directories(state: &Path) -> Result<BTreeSet<String>> {
+    let mut names = BTreeSet::new();
     let directory = worktree_directory(state)?;
     if let Ok(entries) = fs::read_dir(&directory) {
         for entry in entries.flatten() {
@@ -218,17 +235,14 @@ pub(in crate::lean) fn adopt_existing_checkouts(store: &Store, state: &Path) -> 
                 continue;
             }
             if let Some(name) = entry.file_name().to_str() {
-                candidates.insert(name.to_owned());
+                names.insert(name.to_owned());
             }
         }
     }
-    for project in conversation_repositories(store)? {
-        for branch in git::branches(&project, "antislop/").unwrap_or_default() {
-            if let Some(name) = branch.strip_prefix("antislop/") {
-                candidates.insert(name.to_owned());
-            }
-        }
-    }
+    Ok(names)
+}
+
+pub(in crate::lean) fn adopt_checkouts(store: &Store, candidates: BTreeSet<String>) -> Result<()> {
     let parseable: Vec<String> = candidates
         .into_iter()
         .filter(|name| parse_legacy_checkout_name(name).is_some())

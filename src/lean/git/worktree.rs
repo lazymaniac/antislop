@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 pub fn is_repository(dir: &Path) -> bool {
     git(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|output| output.status.success())
 }
@@ -109,7 +110,45 @@ pub(crate) fn restore_clean_view(project: &Path, path: &Path) -> Result<()> {
     add_worktree(project, path, &format!("antislop/{name}"), &commit)
 }
 
-fn view_snapshot_ref(path: &Path) -> String {
+pub(crate) fn view_history_commits(project: &Path) -> Result<BTreeMap<String, String>> {
+    Ok(ok(
+        project,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/antislop/view-history/",
+        ],
+    )?
+    .lines()
+    .filter_map(|line| line.split_once(' '))
+    .map(|(reference, commit)| (reference.to_owned(), commit.to_owned()))
+    .collect())
+}
+
+pub(crate) fn keep_view_history(project: &Path, path: &Path, commit: &str) -> Result<()> {
+    ok(project, &["update-ref", &view_snapshot_ref(path), commit]).map(|_| ())
+}
+
+pub(crate) fn checked_out_branches(project: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    let list = ok(project, &["worktree", "list", "--porcelain"])?;
+    Ok(list
+        .split("\n\n")
+        .filter_map(|entry| {
+            let field = |prefix| entry.lines().find_map(|line| line.strip_prefix(prefix));
+            Some((
+                field("branch ")?.to_owned(),
+                PathBuf::from(field("worktree ")?),
+            ))
+        })
+        .collect())
+}
+
+pub(crate) fn move_worktree(project: &Path, from: &Path, to: &Path) -> Result<()> {
+    let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
+    ok(project, &["worktree", "move", &from, &to]).map(|_| ())
+}
+
+pub(crate) fn view_snapshot_ref(path: &Path) -> String {
     format!(
         "refs/antislop/view-history/{}",
         crate::hash(path.as_os_str().as_encoded_bytes())

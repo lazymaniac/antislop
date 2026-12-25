@@ -142,3 +142,16 @@ CREATE TABLE IF NOT EXISTS runtime_names(
  detail TEXT,             -- last migration error
  PRIMARY KEY(namespace,identity), UNIQUE(namespace,name));
 CREATE UNIQUE INDEX IF NOT EXISTS runtime_names_target ON runtime_names(namespace,target) WHERE target IS NOT NULL;
+
+-- Paths that moved, so that citations of a former path still match.
+-- `done` = 1 is a completed move; writers of a completed move set it
+-- explicitly. 0 means only that the directory has moved but its Git link
+-- still needs repair, which only a rename of the project directory writes.
+CREATE TABLE IF NOT EXISTS runtime_moves(
+ former TEXT PRIMARY KEY, current TEXT NOT NULL, repository TEXT,
+ done INTEGER NOT NULL DEFAULT 0);
+-- Turns that ran in a directory that has since moved. Their provider sessions
+-- are not resumed.
+CREATE TABLE IF NOT EXISTS moved_contexts(
+ turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
+ former_cwd TEXT NOT NULL);
