@@ -1,0 +1,106 @@
+# Provider blocks
+
+Which failures let a turn move to a fallback agent, and how each is recognised.
+The classifier is `src/lean/native/blocks.rs`. It does not decide that a turn
+failed (`stops.rs` and the session do) and it is not yet called in production.
+A message that no shape matches in full is not a block, so no switch.
+
+## How to read the table
+
+- **Recognition** quotes the message shapes. `…` stands for a variable part.
+  A leading `⎿`, `∷`, `⚠` or `■` is part of the shape: the same words without it,
+  quoted, or after other text do not match. Spacing and the form of the
+  apostrophe are ignored, and a message the CLI wrapped below its `⎿` or `■` is
+  joined first.
+- **Sample** says where the text comes from. Files are under
+  `tests/fixtures/provider_blocks/`.
+  - `real`: recorded by antislop.
+  - `documented`: the message is from the CLI's documentation or installed
+    source, cited after `source:`. The screen layout around it was not recorded.
+  - `synthetic`: built for the test, not observed as a whole.
+  - `no sample`: no trustworthy message exists, so nothing is matched.
+- **Action** is what the classifier allows; the switch itself is a later task.
+
+Sources cited below (versions installed on 2026-12-25):
+Claude Code errors page <https://code.claude.com/docs/en/errors>; Claude Code
+2.1.358; codex-cli 0.180.0; agy 1.6.4; gemini-cli 0.74.1; OpenCode 1.19.3;
+Pi (`@earendil-works/pi-ai`) 1.11.0; oMLX 0.8.9.
+
+## Switch causes
+
+| Cause | Provider | Recognition | Action | Sample |
+| --- | --- | --- | --- | --- |
+| quota | Claude | `⎿ You've hit your … limit · resets …`; `∷ Usage limit reached · set to continue automatically at …`; `⚠ Usage limit reached · limit resets …` | May switch; reset time read when stated | real: `claude/quota-real-limit-line.txt`, `claude/quota-real-auto-continue.txt`, `claude/quota-real-footer.txt`, `claude/quota-real-footer-upgrade.txt`, `claude/quota-real-screen.txt` |
+| quota | Claude | `∷ Usage limit reached again · set to continue automatically at …` | May switch; reset time read when stated | documented: `claude/quota-documented-again.txt` (source: Claude Code binary; the `∷` mark is assumed from the recorded first-time line) |
+| quota | Claude | `⎿ You've hit your weekly limit · resets Mon …` (also session, usage, Opus, Sonnet) | May switch; a dated reset gives no time | documented: `claude/quota-documented-weekly.txt` (source: errors page, "You've hit your session limit") |
+| quota | Codex | `■ You've hit your usage limit.` with its `Upgrade to`, `Visit` or `To get more access now` sentence and `try again …` | May switch; reset time read when it is today | documented: `codex/quota-documented-plus.txt`, `codex/quota-documented-plain.txt` (source: codex-cli binary) |
+| quota | Codex | `■ You've hit your usage limit for …. Switch to another model now, or try again …` | May switch; reset time read when it is today | documented: `codex/quota-documented-model-limit.txt` (source: codex-cli binary) |
+| quota | Agy | `You've reached your quota limit.`, optionally `Resets ….` | May switch; reset time read when it is a clock time | documented: `agy/quota-documented-limit.txt` (source: agy binary) |
+| quota | Gemini | `Usage limit reached for ….` (a model name, or `all Pro models`) together with `/model to switch models.` | May switch; no reset time (the dialog states it on another line) | documented: `gemini/quota-documented-dialog.txt` (source: gemini-cli bundle) |
+| quota | OpenCode | `Free usage exceeded, subscribe to Go [retrying … attempt #…]` | May switch; no reset time | documented: `opencode/quota-documented-free-tier.txt` (source: opencode binary) |
+| quota | Pi | adapter error `You have hit your ChatGPT usage limit (… plan). Try again in ~… min.` | May switch; a relative wait gives no time | documented: `pi/quota-documented-chatgpt.txt` (source: pi-ai `openai-codex-responses.js`) |
+| login | Claude | `⎿ Not logged in · Please run /login`, `⎿ Login expired · Please run /login`, `⎿ OAuth token revoked · Please run /login`, `⎿ Invalid API key · Fix external API key` | May switch | documented: `claude/login-documented-not-logged-in.txt`, `claude/login-documented-expired.txt`, `claude/login-documented-token-revoked.txt`, `claude/login-documented-invalid-key.txt` (source: errors page, "Authentication errors") |
+| login | Claude | `Select login method:` together with `1. Claude account with subscription…` | May switch | documented: `claude/login-documented-select-method.txt` (source: Claude Code binary) |
+| login | Codex | `■ Your access token could not be refreshed. Please log out and sign in again.` (and the signed-out variant); the two-line onboarding `Sign in with ChatGPT to use Codex …` | May switch | documented: `codex/login-documented-token.txt`, `codex/login-documented-onboarding.txt` (source: codex-cli binary) |
+| login | Agy | `Welcome to the Antigravity CLI. You are currently not signed in.` (or `Welcome back! …`) | May switch | real: `agy/login-real-select-method.txt` |
+| login | Gemini | the sign-in box's foot: `Terms of Services and Privacy Notice for Gemini CLI` together with `(Use Enter to select)` | May switch | real: `gemini/login-real-auth-box.txt` |
+| login | OpenCode | not recognised: its authentication errors vary by provider and wrap inside a box whose layout was not observed | No switch | no sample |
+| login | Pi | adapter error `No API key for provider: …` | May switch | documented: `pi/login-documented-no-key.txt` (source: pi-ai `api/*.js`) |
+| cli_missing | Claude | not a message: the launch error `No such file or directory (os error 2)` alone does not prove it; confirmed by looking up the executable | May switch once the lookup fails | real: `codex/none-real-spawn-error.txt` (recorded from Codex and Pi, none from Claude) |
+| cli_missing | Codex | confirmed by looking up the executable, never by text | May switch once the lookup fails | real: `codex/none-real-spawn-error.txt` |
+| cli_missing | Agy | confirmed by looking up the executable, never by text | May switch once the lookup fails | real: `codex/none-real-spawn-error.txt` (recorded from Codex and Pi; the text is provider-independent) |
+| cli_missing | Gemini | confirmed by looking up the executable, never by text | May switch once the lookup fails | real: `codex/none-real-spawn-error.txt` (recorded from Codex and Pi; the text is provider-independent) |
+| cli_missing | OpenCode | confirmed by looking up the executable, never by text | May switch once the lookup fails | real: `codex/none-real-spawn-error.txt` (recorded from Codex and Pi; the text is provider-independent) |
+| cli_missing | Pi | confirmed by looking up the executable, never by text | May switch once the lookup fails | real: `codex/none-real-spawn-error.txt` (also recorded from Pi) |
+| start_failed | Claude | not a message: the CLI ended or never connected before it took a prompt (`Session::failed_before_start`) | May switch | no sample |
+| start_failed | Codex | as for Claude, from the session's state | May switch | no sample |
+| start_failed | Agy | as for Claude, from the session's state | May switch | no sample |
+| start_failed | Gemini | as for Claude, from the session's state | May switch | no sample |
+| start_failed | OpenCode | as for Claude, from the session's state | May switch | no sample |
+| start_failed | Pi | as for Claude, from the session's state | May switch | no sample |
+| unavailable | Claude | `⎿ API Error: Repeated 529 Overloaded errors. …`, `⎿ API Error: 500 Internal server error. …`, `⎿ API Error: Server is temporarily limiting requests (not your usage limit)` | May switch | documented: `claude/unavailable-documented-overloaded.txt`, `claude/unavailable-documented-internal.txt`, `claude/unavailable-documented-throttled.txt` (source: errors page, "Server errors") |
+| unavailable | Codex | `■ Selected model is at capacity. Please try a different model.`; `■ exceeded retry limit, last status: 429 …` or `503 …` | May switch | documented: `codex/unavailable-documented-capacity.txt`, `codex/unavailable-documented-retry-limit.txt` (source: codex-cli binary) |
+| unavailable | Agy | `Our servers are experiencing high traffic right now, please try again in a minute.` | May switch | documented: `agy/unavailable-documented-traffic.txt` (source: agy binary) |
+| unavailable | Gemini | `We are currently experiencing high demand….` (alone, for a model name, or for `all Pro models`) together with `/model to switch models.` | May switch | documented: `gemini/unavailable-documented-demand.txt`, `gemini/unavailable-documented-demand-pro.txt` (source: gemini-cli bundle) |
+| unavailable | OpenCode | `Provider is overloaded [retrying … attempt #…]` | May switch | documented: `opencode/unavailable-documented-overloaded.txt` (source: opencode binary) |
+| unavailable | Pi | adapter errors: connection refused, `terminated: other side closed (UND_ERR_SOCKET)`, `409` model busy while unload is pending, model being unloaded | May switch | real: `pi/unavailable-real-connection-refused.txt`, `pi/unavailable-real-socket-closed.txt`, `pi/unavailable-real-model-busy.txt`, `pi/unavailable-real-model-unloading.txt` |
+| unavailable | Pi | **Local-model memory** (separate entry `PI_LOCAL_MEMORY`): Metal out of memory, oMLX prefill guard, oMLX mid-prefill abort | May switch | real: `pi/unavailable-real-metal-memory.txt`, `pi/unavailable-real-prefill-guard.txt`, `pi/unavailable-real-mid-prefill.txt` (the last two are excerpts) |
+| unavailable | Pi | **Local-model memory**: the oMLX prefill guard inside `400: {"message": …}` | May switch | synthetic: `pi/unavailable-synthetic-prefill-guard-http.txt` |
+
+Counting local-model memory errors as `unavailable` is an interpretation of
+"anything on the provider side that blocks progress", not a separate user
+decision. To reverse it, remove `PI_LOCAL_MEMORY` and its samples.
+
+## Never a switch
+
+| Case | What keeps it out |
+| --- | --- |
+| Failed or rejected task result | It is not a provider message; no shape matches it |
+| Approval dialog | No shape matches a dialog; checked against every recorded one in `tests/fixtures/approvals/` |
+| User cancel or pause | No shape matches the runtime's or the CLI's cancellation text |
+| Daemon stop, restart or runtime switch | These are the runtime's own states, never classified |
+| Agent text or code mentioning quota or login | Only complete messages with their mark match; for example `pi/none-real-screen-prose.txt`. Pi's screen is never read |
+| Old limit message replayed by a resumed session | The caller passes only lines printed since the prompt, as `stops.rs` counts them |
+| Pi MCP `needs sign-in` | It reports the antislop gateway, not a provider login; no shape matches it |
+
+## Reset times
+
+`resets …`, `… automatically at …` and `try again at …` are read when they are a
+clock time (`2:30am`, `3:45 PM`), with no zone or with this machine's IANA zone.
+The next occurrence is used. There is no time for another zone, a date or any
+other form, nor for a 5-hour limit whose next occurrence is more than 5 h 10 min
+away: its reset has just passed. A 5-hour limit is one named `5-hour limit` or
+`session limit`, or shown by Claude's `Usage limit reached ·` or
+`Usage limit reached again ·` lines.
+
+## Known limits
+
+- A screen line that repeats a whole message with its mark cannot be told from
+  the CLI's own: for example a tool that prints
+  `Not logged in · Please run /login` behind `⎿`. A bare `Not logged in` behind
+  `⎿` does not match.
+- Shapes marked `documented` may render differently on screen than assumed. Then
+  nothing matches and there is no switch.
+- Agy, Gemini and OpenCode messages and the login screens have no leading mark,
+  so agent text that puts such a whole message (both lines, where two are
+  required) alone on a line would match.

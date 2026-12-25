@@ -1,4 +1,5 @@
 use super::super::{theme::conversation_card, *};
+use crate::lean::local_time::local_datetime;
 use unicode_width::UnicodeWidthStr;
 
 struct CommentCardRef<'a> {
@@ -195,7 +196,7 @@ fn message_heading(msg: &MessageEntry, person: Style, theme: &Theme) -> Vec<Span
 
 fn card_metadata(meta: &str, sent_at: Option<i64>, width: u16, theme: &Theme) -> String {
     let meta = theme.clean(meta);
-    let Some(datetime) = sent_at.and_then(message_datetime) else {
+    let Some(datetime) = sent_at.and_then(local_datetime) else {
         return meta;
     };
     let (_, time) = datetime.rsplit_once(' ').unwrap_or(("", &datetime));
@@ -213,26 +214,6 @@ fn card_metadata(meta: &str, sent_at: Option<i64>, width: u16, theme: &Theme) ->
     } else {
         timestamp.to_owned()
     }
-}
-
-fn message_datetime(milliseconds: i64) -> Option<String> {
-    let seconds = milliseconds.div_euclid(1000) as libc::time_t;
-    let mut calendar = std::mem::MaybeUninit::<libc::tm>::uninit();
-    // SAFETY: localtime_r writes to a valid tm buffer and reads the supplied timestamp.
-    if unsafe { libc::localtime_r(&seconds, calendar.as_mut_ptr()) }.is_null() {
-        return None;
-    }
-    // SAFETY: a successful localtime_r initialized the entire tm structure.
-    let calendar = unsafe { calendar.assume_init() };
-    Some(format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        calendar.tm_year + 1900,
-        calendar.tm_mon + 1,
-        calendar.tm_mday,
-        calendar.tm_hour,
-        calendar.tm_min,
-        calendar.tm_sec
-    ))
 }
 
 fn comment_card(
@@ -405,7 +386,7 @@ mod tests {
         }
         assert_eq!(app.view.cards, replay.cards);
         for card in &app.view.cards {
-            let datetime = message_datetime(card.sent_at().unwrap()).unwrap();
+            let datetime = local_datetime(card.sent_at().unwrap()).unwrap();
             for width in [120, 50, 34, 24, 20, 12] {
                 let rows = app.transcript_card_rows(card, false, width, &Theme::new(false, false));
                 let header = rows[0]
@@ -542,7 +523,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(
-            screen.contains(&message_datetime(sent_at).unwrap()),
+            screen.contains(&local_datetime(sent_at).unwrap()),
             "{screen}"
         );
         assert!(screen.contains("Phase 3/3"), "{screen}");

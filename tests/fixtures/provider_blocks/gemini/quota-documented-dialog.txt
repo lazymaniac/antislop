@@ -1,0 +1,4 @@
+│ Usage limit reached for all Pro models.   │
+│ Access resets at 3:45 PM GMT+1.           │
+│ /stats model for usage details            │
+│ /model to switch models.                  │

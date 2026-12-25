@@ -1,0 +1,478 @@
+use super::*;
+use crate::lean::native::SCREEN_LINES;
+use std::{
+    fs, mem,
+    path::{Path, PathBuf},
+};
+
+const PROVIDERS: [(ProviderKind, &str, &str); 6] = [
+    (ProviderKind::Claude, "claude", "Claude"),
+    (ProviderKind::Codex, "codex", "Codex"),
+    (ProviderKind::Agy, "agy", "Agy"),
+    (ProviderKind::Gemini, "gemini", "Gemini"),
+    (ProviderKind::Opencode, "opencode", "OpenCode"),
+    (ProviderKind::Pi, "pi", "Pi"),
+];
+const MARKS: [&str; 3] = ["real", "documented", "synthetic"];
+const ROOT: &str = "tests/fixtures/provider_blocks";
+
+struct Sample {
+    provider: ProviderKind,
+    path: String,
+    cause: Option<BlockCause>,
+    text: String,
+}
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).to_owned()
+}
+
+fn samples() -> Vec<Sample> {
+    let mut samples = Vec::new();
+    for (provider, directory, _) in PROVIDERS {
+        let directory = format!("{ROOT}/{directory}");
+        for entry in fs::read_dir(repository().join(&directory)).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            let mut parts = name.splitn(3, '-');
+            let cause = parts.next().unwrap();
+            let mark = parts.next().unwrap();
+            assert!(MARKS.contains(&mark), "{name} states no sample source");
+            let path = format!("{directory}/{name}");
+            samples.push(Sample {
+                provider,
+                cause: (cause != "none").then(|| BlockCause::parse(cause).expect(&path)),
+                text: fs::read_to_string(repository().join(&path)).unwrap(),
+                path,
+            });
+        }
+    }
+    samples
+}
+
+fn classify(provider: ProviderKind, text: &str) -> Option<ProviderBlock> {
+    if provider == ProviderKind::Pi {
+        classify_pi(text)
+    } else {
+        classify_screen(provider, text)
+    }
+}
+
+fn cause(provider: ProviderKind, text: &str) -> Option<BlockCause> {
+    classify(provider, text).map(|block| block.cause)
+}
+
+#[track_caller]
+fn assert_unrecognized(texts: &[&str]) {
+    for text in texts {
+        for (provider, name, _) in PROVIDERS {
+            assert_eq!(classify(provider, text), None, "{name}: {text}");
+            assert_eq!(classify_screen(provider, text), None, "{name}: {text}");
+        }
+    }
+}
+
+#[test]
+fn every_sample_classifies_to_the_cause_in_its_name() {
+    let samples = samples();
+    for sample in &samples {
+        assert_eq!(
+            cause(sample.provider, &sample.text),
+            sample.cause,
+            "{}",
+            sample.path
+        );
+        assert!(!sample.text.contains("/Users/"), "{}", sample.path);
+        assert!(!sample.text.contains("/home/"), "{}", sample.path);
+    }
+    for (provider, name, _) in PROVIDERS {
+        assert!(
+            samples
+                .iter()
+                .any(|sample| sample.provider == provider && sample.cause.is_some()),
+            "{name} has no sample"
+        );
+    }
+}
+
+#[test]
+fn a_block_carries_the_redacted_message_of_the_newest_match() {
+    let screen =
+        include_str!("../../../../tests/fixtures/provider_blocks/claude/quota-real-screen.txt");
+    let block = classify_screen(ProviderKind::Claude, screen).unwrap();
+    assert_eq!(
+        block.reason,
+        "⎿  You've hit your 5-hour limit · resets 2:30am (Europe/Warsaw)"
+    );
+    assert_eq!(block.resets_at_ms, None);
+
+    let later = format!("{screen}\n  ⎿  You've hit your 5-hour limit · resets 9:20am\n");
+    let block = classify_screen(ProviderKind::Claude, &later).unwrap();
+    assert_eq!(
+        block.reason,
+        "⎿  You've hit your 5-hour limit · resets 9:20am"
+    );
+
+    let wrapped =
+        include_str!("../../../../tests/fixtures/provider_blocks/codex/quota-documented-plus.txt");
+    let block = classify_screen(ProviderKind::Codex, wrapped).unwrap();
+    assert!(block.reason.ends_with("or try again at 3:45 PM."));
+    assert!(block.reason.contains("[REDACTED]"));
+    assert!(!block.reason.contains("https://"));
+}
+
+#[test]
+fn a_cause_name_parses_back() {
+    for name in [
+        "quota",
+        "login",
+        "cli_missing",
+        "start_failed",
+        "unavailable",
+    ] {
+        assert_eq!(BlockCause::parse(name).map(BlockCause::name), Some(name));
+    }
+    assert_eq!(BlockCause::parse("provider_limit"), None);
+}
+
+#[test]
+fn quoted_or_prefixed_limit_text_is_not_a_block() {
+    assert_unrecognized(&[
+        "error: quota exceeded and",
+        "Error: quota exceeded",
+        " For resumed live startup status before boundary with line\n error: quota exceeded and",
+        "You've hit your 5-hour limit · resets 2:30am (Europe/Warsaw)",
+        "`⎿  You've hit your 5-hour limit · resets 2:30am`",
+        "> ⎿  You've hit your 5-hour limit · resets 2:30am",
+        "  12 +  ⎿  You've hit your 5-hour limit · resets 2:30am",
+        "The error was: You've hit your 5-hour limit · resets 2:30am",
+        "  ⎿  You've hit your 5-hour limit · resets 2:30am, as the log said",
+        "  ⎿  \"You've hit your 5-hour limit · resets 2:30am\"",
+        "⏺ Usage limit reached · set to continue automatically at 2:30am",
+        "Usage limit reached · limit resets 2:30am",
+        "• You've hit your usage limit. Try again later.",
+        "You've hit your usage limit. Try again later.",
+        "> You've reached your quota limit.",
+        "✦ We are currently experiencing high demand.",
+        "The CLI said Connection error.: connect ECONNREFUSED 127.0.0.1:8000",
+        "Error: terminated: other side closed (UND_ERR_SOCKET)",
+        "error: No API key for provider: anthropic in the config",
+    ]);
+}
+
+#[test]
+fn tool_output_saying_not_logged_in_is_not_a_login_block() {
+    assert_unrecognized(&[
+        "  ⎿  Not logged in",
+        "  ⎿  Not logged in. Run gh auth login to authenticate.",
+        "  ⎿  Error: Not logged in",
+        "  ⎿  error: not logged in · please run /login",
+        "⏺ Bash(npm whoami)\n  ⎿  Not logged in\n     Please run npm login",
+        "Not logged in",
+        "Not logged in · Please run /login",
+        "  ⎿  Authentication required",
+        "  ⎿  Select login method:",
+    ]);
+}
+
+#[test]
+fn agent_text_and_code_about_quota_or_login_are_not_blocks() {
+    assert_unrecognized(&[
+        "⏺ The quota is exceeded when a user is not logged in, so I added a login check.",
+        "• Rate limit and usage limit handling now lives in quota.rs.",
+        "✦ Please sign in to continue is the message the login page shows.",
+        "  if error.contains(\"quota\") || error.contains(\"Not logged in\") {",
+        "      line.starts_with(\"you've hit your usage limit\")",
+        "  return Err(\"429 Too Many Requests\");",
+        "Select login method:",
+        "How would you like to authenticate for this project?",
+        "Terms of Services and Privacy Notice for Gemini CLI",
+        "Usage limit reached for gemini-2.5-pro.",
+        "We are currently experiencing high demand.",
+        "Sign in with ChatGPT to use Codex as part of your paid plan",
+    ]);
+}
+
+#[test]
+fn task_results_are_not_blocks() {
+    assert_unrecognized(&[
+        "[review_rejected] The login form ignores the quota.",
+        "result rejected: the task failed",
+    ]);
+}
+
+#[test]
+fn the_text_of_a_missing_cli_launch_error_is_not_a_block() {
+    assert_unrecognized(&["No such file or directory (os error 2)"]);
+}
+
+#[test]
+fn cancellations_and_daemon_stops_are_not_blocks() {
+    assert_unrecognized(&[
+        "agent turn cancelled",
+        "[cancelled] the agent session was stopped",
+        "⎿  Interrupted · What should Claude do instead?",
+    ]);
+}
+
+#[test]
+fn the_gateway_sign_in_is_not_a_provider_login() {
+    assert_unrecognized(&["antislop: needs sign-in", "Pi MCP transport: needs sign-in"]);
+}
+
+#[test]
+fn approval_dialogs_are_not_blocks() {
+    let mut read = 0;
+    for (provider, directory, _) in PROVIDERS {
+        let directory = repository()
+            .join("tests/fixtures/approvals")
+            .join(directory);
+        let Ok(entries) = fs::read_dir(directory) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            let recorded_sign_in = path.ends_with("gemini/auth_live.txt");
+            if recorded_sign_in {
+                assert_eq!(
+                    cause(provider, &fs::read_to_string(&path).unwrap()),
+                    Some(BlockCause::Login)
+                );
+                continue;
+            }
+            read += 1;
+            let screen = fs::read_to_string(&path).unwrap();
+            assert_eq!(classify_screen(provider, &screen), None, "{path:?}");
+        }
+    }
+    assert!(read > 20);
+}
+
+#[test]
+fn the_screen_tail_of_a_gemini_sign_in_box_is_a_login_block() {
+    let screen = include_str!("../../../../tests/fixtures/approvals/gemini/auth_live.txt");
+    let lines: Vec<&str> = screen.lines().collect();
+    let tail = lines[lines.len() - SCREEN_LINES..].join("\n");
+    assert_eq!(cause(ProviderKind::Gemini, &tail), Some(BlockCause::Login));
+}
+
+#[test]
+fn a_gemini_dialog_names_one_model_or_all_pro_models() {
+    for (title, expected) in [
+        ("Usage limit reached", BlockCause::Quota),
+        (
+            "We are currently experiencing high demand",
+            BlockCause::Unavailable,
+        ),
+    ] {
+        let dialog =
+            |model: &str| format!("│ {title} for {model}. │\n│ /model to switch models. │");
+        for model in ["all Pro models", "gemini-2.5-flash"] {
+            assert_eq!(
+                cause(ProviderKind::Gemini, &dialog(model)),
+                Some(expected),
+                "{model}"
+            );
+        }
+        assert_eq!(cause(ProviderKind::Gemini, &dialog("all the models")), None);
+    }
+}
+
+#[test]
+fn pi_is_never_classified_from_its_screen() {
+    for sample in samples() {
+        assert_eq!(classify_screen(ProviderKind::Pi, &sample.text), None);
+    }
+}
+
+fn january_2026_local_ms(day: i32, hour: i32, minute: i32) -> i64 {
+    // SAFETY: an all-zero tm is a valid value; mktime reads the fields set here.
+    let mut calendar: libc::tm = unsafe { mem::zeroed() };
+    calendar.tm_year = 126;
+    calendar.tm_mday = day;
+    calendar.tm_hour = hour;
+    calendar.tm_min = minute;
+    calendar.tm_isdst = -1;
+    // SAFETY: the structure is initialized.
+    unsafe { libc::mktime(&mut calendar) as i64 * 1000 }
+}
+
+const ZONE: Option<&str> = Some("Europe/Warsaw");
+
+fn limit(reset: &str) -> String {
+    format!("⎿  You've hit your 5-hour limit · resets {reset}")
+}
+
+#[test]
+fn a_reset_later_today_is_today_and_one_past_midnight_is_tomorrow() {
+    for (reset, hour, minute) in [
+        ("2:10am", 2, 10),
+        ("2:30am", 2, 30),
+        ("8:30pm", 20, 30),
+        ("2:50pm", 14, 50),
+        ("9:20am", 9, 20),
+        ("10:20am", 10, 20),
+        ("12am", 0, 0),
+        ("12:05pm", 12, 5),
+    ] {
+        let at = january_2026_local_ms(15, hour, minute);
+        let now = at - 3 * 3_600_000;
+        assert_eq!(reset_in_zone(&limit(reset), now, ZONE), Some(at), "{reset}");
+    }
+    assert_eq!(
+        reset_in_zone(&limit("2:30am"), january_2026_local_ms(14, 23, 0), ZONE),
+        Some(january_2026_local_ms(15, 2, 30))
+    );
+}
+
+#[test]
+fn a_reset_without_a_zone_or_in_the_local_zone_is_read() {
+    let now = january_2026_local_ms(15, 1, 0);
+    let expected = Some(january_2026_local_ms(15, 2, 30));
+    for message in [
+        "⎿  You've hit your 5-hour limit · resets 2:30am",
+        "⎿  You've hit your 5-hour limit · resets 2:30am (Europe/Warsaw)",
+        "∷ Usage limit reached · set to continue automatically at 2:30am",
+        "⚠ Usage limit reached · limit resets 2:30am",
+        "⚠ Usage limit reached · limit resets 2:30am · /upgrade for higher limits",
+        "■ You’ve hit your usage limit. Upgrade to Plus, or try again at 2:30 AM.",
+    ] {
+        assert_eq!(reset_in_zone(message, now, ZONE), expected, "{message}");
+    }
+    assert_eq!(reset_at_ms(&limit("2:30am"), now), expected);
+    if let Some(zone) = machine_iana_zone() {
+        assert_eq!(
+            reset_at_ms(&limit(&format!("2:30am ({zone})")), now),
+            expected
+        );
+    }
+    let block = classify_screen(ProviderKind::Claude, &limit("2:30am")).unwrap();
+    assert_eq!(block.with_reset_as_of(now).resets_at_ms, expected);
+}
+
+#[test]
+fn a_foreign_zone_or_an_unparsed_reset_gives_no_time() {
+    let now = january_2026_local_ms(15, 1, 0);
+    assert_eq!(
+        reset_in_zone(&limit("2:30am (America/New_York)"), now, ZONE),
+        None
+    );
+    assert_eq!(
+        reset_in_zone(&limit("2:30am (Europe/Warsaw)"), now, None),
+        None
+    );
+    for reset in [
+        "soon",
+        "Mon 12:00am",
+        "Oct 12, 9am",
+        "Jan 3rd, 2027 3:45 PM.",
+        "14:30",
+        "13pm",
+        "2:75am",
+        "2:5am",
+        "3:45 PM CET.",
+        "2:30am (Europe/Warsaw",
+        "2:30am tomorrow",
+    ] {
+        assert_eq!(reset_in_zone(&limit(reset), now, ZONE), None, "{reset}");
+    }
+    assert_eq!(reset_in_zone("Try again in ~180 min.", now, ZONE), None);
+}
+
+#[test]
+fn a_five_hour_reset_read_just_after_it_passed_gives_no_time() {
+    let now = january_2026_local_ms(15, 2, 31);
+    for message in [
+        "⎿  You've hit your 5-hour limit · resets 2:30am",
+        "⎿  You've hit your session limit · resets 2:30am",
+        "∷ Usage limit reached · set to continue automatically at 2:30am",
+        "∷ Usage limit reached again · set to continue automatically at 2:30am",
+        "  ⚠ Usage limit reached · limit resets 2:30am",
+        "  ⚠ Usage limit reached · limit resets 2:30am · /upgrade for higher limits",
+    ] {
+        assert_eq!(reset_in_zone(message, now, ZONE), None, "{message}");
+        let block = classify_screen(ProviderKind::Claude, message).unwrap();
+        assert_eq!(block.with_reset_as_of(now).resets_at_ms, None, "{message}");
+    }
+}
+
+#[test]
+fn a_five_hour_reset_is_read_up_to_five_hours_ten_minutes_ahead() {
+    let at = january_2026_local_ms(15, 8, 0);
+    let five_hours_ten_before = at - (5 * 60 + 10) * 60_000;
+    assert_eq!(
+        reset_in_zone(&limit("8am"), five_hours_ten_before, ZONE),
+        Some(at)
+    );
+    assert_eq!(
+        reset_in_zone(&limit("8am"), five_hours_ten_before - 60_000, ZONE),
+        None
+    );
+}
+
+#[test]
+fn a_weekly_reset_has_no_five_hour_bound() {
+    assert_eq!(
+        reset_in_zone(
+            "⎿  You've hit your weekly limit · resets 2:30am",
+            january_2026_local_ms(15, 2, 31),
+            ZONE
+        ),
+        Some(january_2026_local_ms(16, 2, 30))
+    );
+}
+
+#[test]
+fn block_table_covers_every_provider_and_marks_sources() {
+    let table = fs::read_to_string(repository().join("docs/provider-blocks.md")).unwrap();
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .filter_map(|line| line.strip_prefix('|')?.strip_suffix('|'))
+        .map(|line| line.split('|').map(str::trim).collect())
+        .collect();
+    for cause in [
+        "quota",
+        "login",
+        "cli_missing",
+        "start_failed",
+        "unavailable",
+    ] {
+        for (_, _, provider) in PROVIDERS {
+            let matching: Vec<_> = rows
+                .iter()
+                .filter(|row| row.len() == 5 && row[0] == cause && row[1] == provider)
+                .collect();
+            assert!(!matching.is_empty(), "no row for {cause} {provider}");
+            for row in matching {
+                assert!(
+                    MARKS
+                        .iter()
+                        .chain(&["no sample"])
+                        .any(|mark| row[4].starts_with(mark)),
+                    "{cause} {provider} marks no sample source"
+                );
+                assert!(
+                    !row[4].starts_with("documented") || row[4].contains("source:"),
+                    "{cause} {provider} cites no source"
+                );
+            }
+        }
+    }
+    for sample in samples() {
+        let name = sample.path.strip_prefix(ROOT).unwrap();
+        assert!(table.contains(&name[1..]), "the table omits {name}");
+    }
+    for row in [
+        "Failed or rejected task result",
+        "Approval dialog",
+        "User cancel or pause",
+        "Daemon stop, restart or runtime switch",
+        "Agent text or code mentioning quota or login",
+        "Old limit message replayed by a resumed session",
+        "Pi MCP `needs sign-in`",
+    ] {
+        assert!(
+            rows.iter().any(|cells| cells[0] == row),
+            "no no-switch row: {row}"
+        );
+    }
+}

@@ -15,6 +15,9 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) mod approvals;
+// Unused outside tests until task live-detection, which removes this attribute.
+#[cfg_attr(not(test), expect(dead_code))]
+mod blocks;
 mod doing;
 mod readiness;
 mod registry;
