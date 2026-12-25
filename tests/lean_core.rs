@@ -2219,7 +2219,8 @@ fn single_agent_serializes_conversations_before_starting_another_cli_turn() {
 #[test]
 fn attention_covers_every_linked_worktree_through_either_daemon_connection() {
     use antislop::lean::daemon::{Client, ControlRequest, Request};
-    use antislop::lean::{AttentionKind, AttentionSnapshot};
+    use antislop::lean::{AttentionKind, AttentionSnapshot, store::Store};
+    use std::{path::Path, process::Command};
 
     let dir = common::tempdir();
     let dir = dir.path();
@@ -2228,7 +2229,7 @@ fn attention_covers_every_linked_worktree_through_either_daemon_connection() {
     let project = dir.join("project");
     init_project(&project);
     let linked = dir.join("linked");
-    let added = std::process::Command::new("git")
+    let added = Command::new("git")
         .args(["worktree", "add", "-q", "-b", "linked"])
         .arg(&linked)
         .current_dir(&project)
@@ -2238,18 +2239,18 @@ fn attention_covers_every_linked_worktree_through_either_daemon_connection() {
     let codex = fake_codex(dir);
     let config = dir.join("antislop.toml");
     std::fs::write(&config, common::fixture_config_toml(&codex, None)).unwrap();
-    let connect = |project: &std::path::Path| {
+    let connect = |project: &Path| {
         Client::connect(
             project,
             &config,
             &state,
-            std::path::Path::new(env!("CARGO_BIN_EXE_antislop")),
+            Path::new(env!("CARGO_BIN_EXE_antislop")),
         )
         .unwrap()
     };
     let primary = connect(&project);
     let secondary = connect(&linked);
-    let start = |path: &std::path::Path| {
+    let start = |path: &Path| {
         primary
             .call(&Request::Control(ControlRequest::StartIn {
                 project: path.to_string_lossy().into_owned(),
@@ -2260,7 +2261,7 @@ fn attention_covers_every_linked_worktree_through_either_daemon_connection() {
             .to_owned()
     };
     let conversations = [start(&project), start(&linked)];
-    let store = antislop::lean::store::Store::open(&state.join("core.db")).unwrap();
+    let store = Store::open(&state.join("core.db")).unwrap();
     let mut tasks = Vec::new();
     for conversation in &conversations {
         let mut task = store
@@ -2321,7 +2322,7 @@ fn attention_covers_every_linked_worktree_through_either_daemon_connection() {
 #[test]
 fn attention_resolves_and_restops_one_occurrence_at_a_time() {
     use antislop::lean::AttentionKind;
-    use antislop::lean::store::TurnStatus;
+    use antislop::lean::store::Task;
 
     let dir = common::tempdir();
     init_project(dir.path());
@@ -2345,7 +2346,7 @@ fn attention_resolves_and_restops_one_occurrence_at_a_time() {
         .store
         .add_plan(&conversation, &[spec("a"), spec("b")])
         .unwrap();
-    let publish = |task: &mut antislop::lean::store::Task, status: &str| {
+    let publish = |task: &mut Task, status: &str| {
         task.status = status.into();
         let event = serde_json::json!({"task":task.id,"status":status,"round":task.round});
         core.store

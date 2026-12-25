@@ -162,7 +162,7 @@ impl App {
                 .projects
                 .iter()
                 .find(|project| project.path.to_string_lossy() == target.project)
-                .map(|project| attention::daemon_key(project.client.state_dir()))
+                .map(|project| project.daemon_key())
                 .unwrap_or_else(|| self.daemon_key());
             self.conversation_deletions.contains(&ConversationKey {
                 daemon,
@@ -270,9 +270,7 @@ impl App {
                 .or_else(|| {
                     self.projects
                         .iter()
-                        .find(|project| {
-                            attention::daemon_key(project.client.state_dir()) == key.daemon
-                        })
+                        .find(|project| project.daemon_key() == key.daemon)
                         .map(|project| project.path.to_string_lossy().into_owned())
                 })
                 .unwrap_or_else(|| self.project.clone());

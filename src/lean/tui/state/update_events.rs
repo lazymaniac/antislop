@@ -17,6 +17,7 @@ impl App {
         if conversation == self.active_conversation_key() && generation == self.generation {
             self.observer = observer;
             self.apply_active_event_batch(&events, idle);
+            self.record_replay_catch_up();
             self.sync_stop_reasons();
             self.mark_attention_replay_observed(&conversation, generation);
             self.try_complete_attention_landing();
@@ -127,11 +128,7 @@ impl App {
 
         let mut manual_plan = false;
         let conversation = self.active_conversation_key();
-        let active_completion = |view: &View| match view.active_completion() {
-            Some(TranscriptCard::Completion { seq, .. }) => Some(*seq),
-            _ => None,
-        };
-        let previous_completion = active_completion(&self.view);
+        let previous_completion = self.view.active_completion_seq();
         for event in events {
             manual_plan |=
                 event["kind"] == "plan_proposed" && event["payload"]["automatic"] != true;
@@ -141,7 +138,7 @@ impl App {
                 self.retire_decision(&conversation, QueueId::Approval(request.to_owned()));
             }
             let previous_question = self.view.interview_question.as_ref().map(|(seq, _)| *seq);
-            let shown_completion = active_completion(&self.view);
+            let shown_completion = self.view.active_completion_seq();
             let origin = self.action_message_origin(event);
             if let Some(settlement) = self.view.project_event(event, origin) {
                 self.retire_session_action(&conversation, settlement);
@@ -155,7 +152,7 @@ impl App {
         }
         self.restore_session_action_status();
         if let Some(seq) = previous_completion
-            && active_completion(&self.view) != Some(seq)
+            && self.view.active_completion_seq() != Some(seq)
         {
             self.retire_decision(&conversation, QueueId::Completion(seq));
         }
@@ -173,10 +170,7 @@ impl App {
             return;
         };
         let question = self.view.interview_question.as_ref().map(|(seq, _)| *seq);
-        let completion = match self.view.active_completion() {
-            Some(TranscriptCard::Completion { seq, .. }) => Some(*seq),
-            _ => None,
-        };
+        let completion = self.view.active_completion_seq();
         let mut resolutions = attention::Resolution::from_event(
             event,
             (previous_question, question),

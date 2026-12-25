@@ -1,8 +1,9 @@
 //! The way out for a step that stopped: what happened, and what the user can
 //! do about it. The choices are the recovery actions the daemon offers.
 
-use super::super::RecoveryAction;
+use super::theme::Theme;
 use super::view::{TaskRow, clean, fit_hint, truncate, wrap};
+use crate::lean::{COMMENT_ORCHESTRATOR, ORCHESTRATOR, PLANNER, RecoveryAction};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
@@ -118,11 +119,7 @@ impl Unblock {
             plan: plan.into(),
             task: super::view::AUDITOR.into(),
             title: "End-to-End & Final Audit".into(),
-            status: if status.trim().is_empty() {
-                "stopped".into()
-            } else {
-                status.into()
-            },
+            status: stop_status(status),
             reason: reason.into(),
             choices: vec![choice(
                 RecoveryAction::RestartAgent,
@@ -138,7 +135,7 @@ impl Unblock {
 
     pub fn orchestrator() -> Self {
         Self::orchestrator_stop(
-            super::super::ORCHESTRATOR,
+            ORCHESTRATOR,
             "working",
             "Restart orchestration while preserving conversation history and task work.",
         )
@@ -146,21 +143,17 @@ impl Unblock {
 
     pub fn orchestrator_stop(role: &str, status: &str, reason: &str) -> Self {
         let title = match role {
-            super::super::ORCHESTRATOR => "Orchestrator",
-            crate::lean::PLANNER => "Planner",
-            crate::lean::COMMENT_ORCHESTRATOR => "Comment Orchestrator",
+            ORCHESTRATOR => "Orchestrator",
+            PLANNER => "Planner",
+            COMMENT_ORCHESTRATOR => "Comment Orchestrator",
             other => other,
         };
         let mut modal = Self::new(
             "",
             &TaskRow {
-                id: super::super::ORCHESTRATOR.into(),
+                id: ORCHESTRATOR.into(),
                 title: title.into(),
-                status: if status.trim().is_empty() {
-                    "stopped".into()
-                } else {
-                    status.into()
-                },
+                status: stop_status(status),
                 reason: Some(reason.into()),
                 ..TaskRow::default()
             },
@@ -253,7 +246,7 @@ impl Unblock {
     }
 
     pub fn draw(&mut self, frame: &mut Frame) {
-        let theme = super::theme::Theme::from_env();
+        let theme = Theme::from_env();
         let separator = theme.chrome("·");
         let area = frame.area();
         let width = box_width(area);
@@ -311,6 +304,14 @@ impl Unblock {
     }
 }
 
+fn stop_status(status: &str) -> String {
+    if status.trim().is_empty() {
+        "stopped".into()
+    } else {
+        status.into()
+    }
+}
+
 fn box_width(area: Rect) -> u16 {
     area.width.saturating_sub(4).clamp(12, 78)
 }
@@ -326,7 +327,7 @@ fn centered_box(area: Rect, width: u16, choices: usize, reason_rows: usize) -> R
 }
 
 fn title_lines(title: &str, reason: &[String], width: usize) -> Vec<Line<'static>> {
-    let error = super::theme::Theme::from_env().error();
+    let error = Theme::from_env().error();
     let mut lines = vec![Line::from(Span::styled(
         truncate(&clean(title), width),
         Style::default().add_modifier(Modifier::BOLD),
@@ -390,8 +391,8 @@ fn append_footer(lines: &mut Vec<Line<'static>>, height: u16, width: usize, hint
         let gap = height - 1 - lines.len() as u16;
         lines.extend((0..gap).map(|_| Line::raw("")));
         lines.push(Line::from(Span::styled(
-            truncate(&super::theme::Theme::from_env().chrome(hint), width),
-            super::theme::Theme::from_env().dim(),
+            truncate(&Theme::from_env().chrome(hint), width),
+            Theme::from_env().dim(),
         )));
     }
 }

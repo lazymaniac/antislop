@@ -8771,6 +8771,7 @@ fn observer_badge_respects_no_color_and_ascii_modes() {
 #[test]
 fn attention_is_polled_once_per_daemon_by_the_project_pollers() {
     use antislop::lean::tui::{Update, workspace::ProjectConn};
+    use std::path::Path;
     let dir = test_tempdir();
     let listener = UnixListener::bind(test_socket(dir.path())).unwrap();
     let (asked, requests) = mpsc::channel();
@@ -8821,12 +8822,13 @@ fn attention_is_polled_once_per_daemon_by_the_project_pollers() {
     );
     let records = app.attention_queue().records();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].owner, std::path::Path::new(owner));
+    assert_eq!(records[0].owner, Path::new(owner));
     assert_eq!(app.conversation, "test-conv");
 }
 
 #[test]
 fn daemon_isolated_same_id_conversations_round_trip_without_crosstalk() {
+    use antislop::lean::tui::ConversationKey;
     let state_a = test_tempdir();
     let state_b = test_tempdir();
     let proj_a = test_tempdir();
@@ -8845,8 +8847,8 @@ fn daemon_isolated_same_id_conversations_round_trip_without_crosstalk() {
     app.project = app.projects[0].name.clone();
     app.conversation = "same-id".into();
 
-    let key_a = antislop::lean::tui::ConversationKey::new(state_a.path(), "same-id");
-    let key_b = antislop::lean::tui::ConversationKey::new(state_b.path(), "same-id");
+    let key_a = ConversationKey::new(state_a.path(), "same-id");
+    let key_b = ConversationKey::new(state_b.path(), "same-id");
 
     app.input = InputBuffer::with_text("daemon A draft 👩‍💻");
     app.open_details("worker:t1".into());

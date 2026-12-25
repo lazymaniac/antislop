@@ -1655,6 +1655,16 @@ fn apply_attention_fixture(app: &mut App, id: &str) {
         "status": "interrupted",
         "reason": "raw socket EOF from provider"
     });
+    let poll = |app: &mut App, serial, reply: std::result::Result<(Value, u64), String>| {
+        app.apply_update(Update::Attention {
+            daemon: daemon.clone(),
+            generation: 1,
+            serial,
+            reply: reply.map(|(items, watermark)| {
+                json!({"items": items, "watermark": watermark, "complete": true})
+            }),
+        });
+    };
     match id {
         "attention-badge-decision" => {
             apply_fixture(app, "graph-ordinary");
@@ -1667,73 +1677,39 @@ fn apply_attention_fixture(app: &mut App, id: &str) {
                 orchestrator: true,
                 options: vec![("allow".into(), "Allow".into(), "allow".into())],
             });
-            app.apply_update(Update::Attention {
-                daemon,
-                generation: 1,
-                serial: 1,
-                reply: Ok(json!({
-                    "items": [bg_decision, task_failed],
-                    "watermark": 12,
-                    "complete": true
-                })),
-            });
+            poll(app, 1, Ok((json!([bg_decision, task_failed]), 12)));
         }
         "attention-list-mixed" => {
             apply_fixture(app, "graph-ordinary");
-            app.apply_update(Update::Attention {
-                daemon,
-                generation: 1,
-                serial: 1,
-                reply: Ok(json!({
-                    "items": [bg_decision, task_failed, task_needs_user, session_interrupted],
-                    "watermark": 14,
-                    "complete": true
-                })),
-            });
+            poll(
+                app,
+                1,
+                Ok((
+                    json!([
+                        bg_decision,
+                        task_failed,
+                        task_needs_user,
+                        session_interrupted
+                    ]),
+                    14,
+                )),
+            );
             app.toggle_attention();
         }
         "attention-list-empty" => {
             apply_fixture(app, "graph-ordinary");
-            app.apply_update(Update::Attention {
-                daemon,
-                generation: 1,
-                serial: 1,
-                reply: Ok(json!({"items": [], "watermark": 1, "complete": true})),
-            });
+            poll(app, 1, Ok((json!([]), 1)));
             app.toggle_attention();
         }
         "attention-list-error" => {
             apply_fixture(app, "graph-ordinary");
-            app.apply_update(Update::Attention {
-                daemon: daemon.clone(),
-                generation: 1,
-                serial: 1,
-                reply: Ok(json!({
-                    "items": [task_failed, session_interrupted],
-                    "watermark": 14,
-                    "complete": true
-                })),
-            });
-            app.apply_update(Update::Attention {
-                daemon,
-                generation: 1,
-                serial: 2,
-                reply: Err("connection refused".into()),
-            });
+            poll(app, 1, Ok((json!([task_failed, session_interrupted]), 14)));
+            poll(app, 2, Err("connection refused".into()));
             app.toggle_attention();
         }
         "attention-list-compact" => {
             apply_fixture(app, "graph-ordinary");
-            app.apply_update(Update::Attention {
-                daemon,
-                generation: 1,
-                serial: 1,
-                reply: Ok(json!({
-                    "items": [task_failed, session_interrupted],
-                    "watermark": 14,
-                    "complete": true
-                })),
-            });
+            poll(app, 1, Ok((json!([task_failed, session_interrupted]), 14)));
             app.toggle_attention();
         }
         "attention-stopped-workbench" => {
@@ -1742,16 +1718,7 @@ fn apply_attention_fixture(app: &mut App, id: &str) {
                 task.status = "failed".into();
                 task.reason = Some("raw socket EOF from provider".into());
             }
-            app.apply_update(Update::Attention {
-                daemon,
-                generation: 1,
-                serial: 1,
-                reply: Ok(json!({
-                    "items": [task_failed],
-                    "watermark": 14,
-                    "complete": true
-                })),
-            });
+            poll(app, 1, Ok((json!([task_failed]), 14)));
             app.workbench_select_tab(WorkbenchTab::Summary);
         }
         _ => unreachable!("registered attention fixture {id}"),

@@ -235,7 +235,7 @@ impl Core {
         Ok(snapshot)
     }
 
-    fn liveness(&self) -> Result<std::collections::HashMap<String, Liveness>> {
+    fn liveness(&self) -> Result<HashMap<String, Liveness>> {
         Ok(self
             .store
             .conversations()?

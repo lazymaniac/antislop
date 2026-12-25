@@ -240,9 +240,17 @@ pub mod status {
     pub const REVIEWING: &str = "reviewing";
     pub const APPROVED: &str = "approved";
     pub const COORDINATING: &str = "coordinating";
+    pub const NEEDS_USER: &str = "needs_user";
+    pub const FAILED: &str = "failed";
+    pub const SKIPPED: &str = "skipped";
+    pub const CANCELLED: &str = "cancelled";
+    /// A plan the plan reviewer sent back; the planner corrects it.
+    pub const REVISED: &str = "revised";
+    /// The agent's CLI needs the user: a login, or a usage limit to reset.
+    pub const WAITING: &str = "waiting";
 
     /// Statuses in which a task's work has ended without a successor.
-    pub(in crate::lean) fn stops(status: &str) -> bool {
+    fn stops(status: &str) -> bool {
         matches!(status, FAILED | NEEDS_USER | COORDINATING | WAITING)
     }
 
@@ -252,14 +260,6 @@ pub mod status {
     pub(in crate::lean) fn holds_stop(status: &str, reason: Option<&str>) -> bool {
         stops(status) && (status != WAITING || reason.is_some_and(super::needs_user_action))
     }
-    pub const NEEDS_USER: &str = "needs_user";
-    pub const FAILED: &str = "failed";
-    pub const SKIPPED: &str = "skipped";
-    pub const CANCELLED: &str = "cancelled";
-    /// A plan the plan reviewer sent back; the planner corrects it.
-    pub const REVISED: &str = "revised";
-    /// The agent's CLI needs the user: a login, or a usage limit to reset.
-    pub const WAITING: &str = "waiting";
 
     pub fn finished(status: &str) -> bool {
         matches!(

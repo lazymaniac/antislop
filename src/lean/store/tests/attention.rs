@@ -1,6 +1,8 @@
 use super::*;
+use crate::lean::daemon::SessionActionKind;
+use crate::lean::interview::Choice;
 use crate::lean::store::{ApprovalRequest, Task, TurnStatus};
-use crate::lean::{Config, Core, ORCHESTRATOR, PLANNER};
+use crate::lean::{AUDITOR, Config, Core, ORCHESTRATOR, PLANNER};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -174,7 +176,7 @@ fn attention_publication_is_one_transaction_and_reads_one_view() {
 
     // Held between row update and event insert, another reader sees the old
     // state; once committed it sees the stop at its own event.
-    let writer = rusqlite::Connection::open(dir.path().join("state/core.db")).unwrap();
+    let writer = Connection::open(dir.path().join("state/core.db")).unwrap();
     writer
         .execute_batch("BEGIN IMMEDIATE; UPDATE tasks SET status='failed'")
         .unwrap();
@@ -300,12 +302,7 @@ fn attention_restart_interruption_stays_stopped_until_a_turn_resumes() {
 fn attention_session_stops_name_their_role_and_clear_when_superseded() {
     let (_dir, core, conversation) = core();
     let planner = ended_turn(&core.store, &conversation, PLANNER, TurnStatus::Failed);
-    let audit = ended_turn(
-        &core.store,
-        &conversation,
-        crate::lean::AUDITOR,
-        TurnStatus::Interrupted,
-    );
+    let audit = ended_turn(&core.store, &conversation, AUDITOR, TurnStatus::Interrupted);
     let stops = of(&core, AttentionKind::SessionStop);
     assert_eq!(stops.len(), 2);
     assert_eq!(stops[0].arrival_seq, planner);
@@ -371,7 +368,7 @@ fn attention_approvals_arrive_when_the_user_owns_them() {
 }
 
 fn question(id: &str) -> Question {
-    let choice = |label: &str| crate::lean::interview::Choice {
+    let choice = |label: &str| Choice {
         label: label.into(),
         description: "d".into(),
     };
@@ -452,7 +449,7 @@ fn attention_completion_matches_action_admission() {
         .queue_completion_action(
             &conversation,
             first,
-            crate::lean::daemon::SessionActionKind::ContinueWork,
+            SessionActionKind::ContinueWork,
             &crate::id(),
         )
         .unwrap();

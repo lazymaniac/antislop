@@ -6,8 +6,11 @@
 
 use super::*;
 use crate::lean::interview::Question;
-use crate::lean::{AttentionItem, AttentionKind, AttentionSnapshot, tasks::status};
-use rusqlite::params;
+use crate::lean::{
+    AUDITOR, AttentionItem, AttentionKind, AttentionSnapshot, ORCHESTRATION_ROLES, PLAN_REVIEWER,
+    PLANNER, PLANNER_BLOCKER, tasks::status,
+};
+use rusqlite::{Transaction, params};
 
 /// The `events.seq` and time at which an item became actionable.
 #[derive(Clone, Copy)]
@@ -37,7 +40,7 @@ struct LastTurn {
 
 /// What every item of one conversation shares.
 struct Scope<'a> {
-    db: &'a rusqlite::Transaction<'a>,
+    db: &'a Transaction<'a>,
     conversation: &'a Conversation,
     label: String,
 }
@@ -83,7 +86,7 @@ impl Scope<'_> {
                     self.conversation.id,
                     ended.seq as i64,
                     turn.ended_ms,
-                    crate::lean::PLANNER_BLOCKER
+                    PLANNER_BLOCKER
                 ],
                 |row| {
                     let at = Arrival {
@@ -121,7 +124,8 @@ impl Store {
                 label: self.attention_label(&db, &conversation.id)?,
             };
             attention_approvals(&scope, &mut items)?;
-            attention_agent_questions(&scope, &mut items)?;
+            let plan = latest_plan_id(&scope)?;
+            attention_agent_questions(&scope, plan.as_deref(), &mut items)?;
             self.attention_question(&scope, &mut items)?;
             self.attention_completion(&scope, &mut items)?;
             let paused: bool = db.query_row(
@@ -130,7 +134,6 @@ impl Store {
                 |row| row.get(0),
             )?;
             if !paused {
-                let plan = latest_plan_id(&scope)?;
                 if let Some(plan) = &plan {
                     attention_tasks(&scope, plan, &mut items)?;
                 }
@@ -144,13 +147,7 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
-        items.sort_by(|a, b| {
-            (a.arrival_seq, &a.conversation, &a.identity).cmp(&(
-                b.arrival_seq,
-                &b.conversation,
-                &b.identity,
-            ))
-        });
+        items.sort_by(|a, b| a.arrival_order().cmp(&b.arrival_order()));
         Ok(AttentionSnapshot {
             items,
             watermark: watermark.max(0) as u64,
@@ -158,7 +155,7 @@ impl Store {
         })
     }
 
-    fn attention_label(&self, db: &rusqlite::Connection, id: &str) -> Result<String> {
+    fn attention_label(&self, db: &Connection, id: &str) -> Result<String> {
         let title: Option<String> = db
             .query_row(
                 "SELECT title FROM session_titles WHERE conversation=?1",
@@ -332,8 +329,11 @@ fn attention_approvals(scope: &Scope<'_>, items: &mut Vec<AttentionItem>) -> Res
 
 /// Task agents' questions the orchestrator handed to the user. A question
 /// deferred before its event existed has no arrival sequence.
-fn attention_agent_questions(scope: &Scope<'_>, items: &mut Vec<AttentionItem>) -> Result<()> {
-    let latest = latest_plan_id(scope)?;
+fn attention_agent_questions(
+    scope: &Scope<'_>,
+    latest: Option<&str>,
+    items: &mut Vec<AttentionItem>,
+) -> Result<()> {
     let mut statement = scope.db.prepare(
         "SELECT q.id,q.question,q.answer,old.role,k.id,k.plan_id,old.started_ms,e.seq,e.created_ms
          FROM agent_questions q
@@ -350,7 +350,7 @@ fn attention_agent_questions(scope: &Scope<'_>, items: &mut Vec<AttentionItem>) 
     let mut rows = statement.query([&scope.conversation.id])?;
     while let Some(row) = rows.next()? {
         let plan: Option<String> = row.get(5)?;
-        if plan.is_some() && plan != latest {
+        if plan.is_some() && plan.as_deref() != latest {
             continue;
         }
         let id: String = row.get(0)?;
@@ -612,9 +612,9 @@ impl Store {
         items: &mut Vec<AttentionItem>,
     ) -> Result<()> {
         let lanes = [
-            (crate::lean::ORCHESTRATION_ROLES, false),
-            ([crate::lean::AUDITOR; 3], true),
-            ([crate::lean::PLAN_REVIEWER; 3], true),
+            (ORCHESTRATION_ROLES, false),
+            ([AUDITOR; 3], true),
+            ([PLAN_REVIEWER; 3], true),
         ];
         for (roles, plan_bound) in lanes {
             let Some(turn) = last_turn(scope, roles)? else {
@@ -628,7 +628,7 @@ impl Store {
                     let (at, reason) = turn_end(scope, &turn)?;
                     (at, reason, turn.status.clone())
                 }
-                "done" if turn.role == crate::lean::PLANNER => {
+                "done" if turn.role == PLANNER => {
                     let Some((at, payload)) = scope.planner_blocker(&turn)? else {
                         continue;
                     };

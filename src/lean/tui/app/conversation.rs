@@ -205,6 +205,16 @@ impl App {
             .is_some_and(|bound| self.view.after < bound.load(Ordering::SeqCst))
     }
 
+    pub(in crate::lean::tui) fn record_replay_catch_up(&mut self) {
+        if self.view.after > 0 && !self.history_replay_pending() {
+            self.caught_up_generation = Some(self.generation);
+        }
+    }
+
+    pub(in crate::lean::tui) fn opening_replay_pending(&self) -> bool {
+        self.caught_up_generation != Some(self.generation) && self.history_replay_pending()
+    }
+
     pub(in crate::lean::tui) fn new_conversation(&mut self) {
         let Some(request_id) = self.new_conversation_request_id.checked_add(1) else {
             self.notice = Some("✗ too many session creation requests in this window".into());
@@ -258,6 +268,7 @@ mod tests {
     use serde_json::json;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
+    use std::time::Instant;
 
     #[test]
     fn same_id_conversations_across_daemons_preserve_isolated_state_and_submissions() {
@@ -286,14 +297,14 @@ mod tests {
             }
         });
 
-        let (seen_b_tx, seen_b_rx) = std::sync::mpsc::channel::<serde_json::Value>();
+        let (seen_b_tx, seen_b_rx) = std::sync::mpsc::channel::<Value>();
         let listener_b = UnixListener::bind(crate::lean::daemon::socket(state_b.path())).unwrap();
         std::thread::spawn(move || {
             for stream in listener_b.incoming().flatten() {
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap_or(0) > 0 {
-                    let parsed: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+                    let parsed: Value = serde_json::from_str(&line).unwrap_or_default();
                     let op = parsed["request"]["op"].as_str().unwrap_or_default();
                     let data = if op == "events" {
                         json!({"events": [], "idle": true})
@@ -449,7 +460,7 @@ mod tests {
         app.set_focus(Focus::Chat);
         app.confirm_head_option(0);
         let rpc_b = seen_b_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(5))
             .expect("B client must receive approval answer");
         assert_eq!(rpc_b["request"]["op"], "answer_approval");
         assert_eq!(rpc_b["request"]["conversation"], "shared-conv");
@@ -462,15 +473,15 @@ mod tests {
         }
         app.view.apply(&session_completed(6));
         assert!(app.select_session_action(0));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline
             && !(app.session_action_acknowledgements.len() == 2
                 && matches!(
                     app.submission(&QueueId::Approval("req-1".into())),
                     Submit::Accepted { .. }
                 ))
         {
-            if let Ok(update) = updates.recv_timeout(std::time::Duration::from_millis(50)) {
+            if let Ok(update) = updates.recv_timeout(Duration::from_millis(50)) {
                 app.apply_update(update);
             }
         }
@@ -610,11 +621,11 @@ mod tests {
         assert_eq!(app.interview_forms[&key_a].input.text, "interview answer A");
     }
 
-    fn queued_reply() -> serde_json::Value {
+    fn queued_reply() -> Value {
         serde_json::to_value(SessionActionResult::Queued { message: 7 }).unwrap()
     }
 
-    fn session_completed(seq: u64) -> serde_json::Value {
+    fn session_completed(seq: u64) -> Value {
         json!({
             "seq": seq,
             "kind": "session_completed",

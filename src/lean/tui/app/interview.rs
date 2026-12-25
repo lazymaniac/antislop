@@ -45,9 +45,10 @@ impl App {
             .approvals
             .iter()
             .any(|approval| approval.awaits_user() && approval.seq <= event);
-        let earlier_completion = self.view.active_completion().is_some_and(
-            |card| matches!(card, view::TranscriptCard::Completion { seq, .. } if *seq < event),
-        );
+        let earlier_completion = self
+            .view
+            .active_completion_seq()
+            .is_some_and(|seq| seq < event);
         !earlier_approval && !earlier_completion
     }
 
@@ -66,7 +67,7 @@ impl App {
     }
 
     pub(in crate::lean::tui) fn send_interview_answer(&mut self, text: String) {
-        if self.history_replay_pending() {
+        if self.opening_replay_pending() {
             self.notice =
                 Some("Wait for session history to catch up before answering a question.".into());
             return;

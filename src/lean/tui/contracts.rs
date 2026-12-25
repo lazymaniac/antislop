@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 
 pub enum Update {
     Conversations {
@@ -99,8 +100,8 @@ pub enum Update {
     },
     Conversation(ConversationKey),
     ConversationCreated {
-        project: std::path::PathBuf,
-        state_dir: std::path::PathBuf,
+        project: PathBuf,
+        state_dir: PathBuf,
         request_id: u64,
         generation: u64,
         result: std::result::Result<String, String>,
@@ -121,14 +122,14 @@ pub enum Update {
     /// The directory must be trusted before it is opened.
     /// The conversations of a connected project, as it last listed them.
     ProjectStatus {
-        daemon: std::path::PathBuf,
-        path: std::path::PathBuf,
+        daemon: PathBuf,
+        path: PathBuf,
         conversations: Vec<Value>,
     },
     /// A daemon's reply to one attention poll. `generation` names the choice
     /// of polling connection and `serial` the order of its requests.
     Attention {
-        daemon: std::path::PathBuf,
+        daemon: PathBuf,
         generation: u64,
         serial: u64,
         reply: std::result::Result<Value, String>,

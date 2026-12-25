@@ -245,6 +245,7 @@ pub(in crate::lean::tui) fn formatted_card(
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+    use std::path::Path;
     #[test]
     fn full_markdown_messages_scroll_to_their_end_and_keep_graphemes() {
         let mut view = View::default();
@@ -254,7 +255,7 @@ mod tests {
         });
         let mut inspector = MessageInspector::default();
         let theme = Theme::new(true, false);
-        let conversation = ConversationKey::new(std::path::Path::new("/dev/null"), "c");
+        let conversation = ConversationKey::new(Path::new("/dev/null"), "c");
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
         terminal
             .draw(|frame| {

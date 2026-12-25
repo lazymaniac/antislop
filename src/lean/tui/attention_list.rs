@@ -6,6 +6,7 @@ use super::attention::{AttentionKey, AttentionRecord};
 use super::input_owner::{InputKind, InputOwner};
 use super::*;
 use crossterm::event::{KeyEvent, MouseEvent};
+use ratatui::layout::Margin;
 
 #[derive(Default)]
 pub(super) struct AttentionList {
@@ -49,7 +50,7 @@ impl AttentionList {
         frame.render_widget(Clear, area);
         frame.render_widget(Block::default().style(theme.card()), area);
         let inner = if area.width >= 40 && area.height >= 10 {
-            area.inner(ratatui::layout::Margin::new(2, 1))
+            area.inner(Margin::new(2, 1))
         } else {
             area
         };

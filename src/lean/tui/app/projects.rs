@@ -1,6 +1,7 @@
 use super::super::*;
 use crate::lean::daemon::ControlRequest;
 use crate::lean::paths::project_state;
+use std::path::{Path, PathBuf};
 
 impl App {
     /// Adds a connected project to the screen, once; its conversations are
@@ -51,17 +52,17 @@ impl App {
         self.activate_and_restore(conversation);
     }
 
-    pub fn conversation_owner(&self, key: &ConversationKey) -> Option<std::path::PathBuf> {
+    pub fn conversation_owner(&self, key: &ConversationKey) -> Option<PathBuf> {
         let key = ConversationKey::new(&key.daemon, &key.conversation);
         self.conversation_projects
             .get(&key)
             .cloned()
-            .or_else(|| self.attention.owner(&key).map(std::path::Path::to_path_buf))
+            .or_else(|| self.attention.owner(&key).map(Path::to_path_buf))
             .or_else(|| {
                 self.projects
                     .iter()
                     .find(|project| {
-                        attention::daemon_key(project.client.state_dir()) == key.daemon
+                        project.daemon_key() == key.daemon
                             && project
                                 .conversations
                                 .iter()
@@ -74,23 +75,18 @@ impl App {
     pub fn switch_to_conversation(
         &mut self,
         key: &ConversationKey,
-        owner: Option<&std::path::Path>,
+        owner: Option<&Path>,
     ) -> std::result::Result<(), String> {
         let target = ConversationKey::new(&key.daemon, &key.conversation);
         if self.refuse_pending_deletion(&target) {
-            return Err(self
-                .notice
-                .clone()
-                .unwrap_or_else(|| "Session deletion is pending".into()));
+            return Err(self.notice.clone().unwrap_or_default());
         }
         if self.projects.is_empty() {
             if target.daemon != self.daemon_key() {
-                let msg = format!(
+                return Err(self.refuse_switch(format!(
                     "Daemon {} is not connected; session was not opened",
                     target.daemon.display()
-                );
-                self.notice = Some(format!("✗ {msg}"));
-                return Err(msg);
+                )));
             }
             if target != self.active_conversation_key() {
                 self.open(target.conversation);
@@ -98,12 +94,12 @@ impl App {
             return Ok(());
         }
         let owner_path = owner
-            .map(std::path::Path::to_path_buf)
+            .map(Path::to_path_buf)
             .or_else(|| self.conversation_owner(&target));
         let Some(owner_path) = owner_path else {
-            let msg = "Session project is unknown; session was not opened".to_owned();
-            self.notice = Some(format!("✗ {msg}"));
-            return Err(msg);
+            return Err(
+                self.refuse_switch("Session project is unknown; session was not opened".to_owned())
+            );
         };
         let Some(index) = self.project_index(&owner_path) else {
             return Err(self.reject_unavailable_project(&owner_path));
@@ -114,10 +110,10 @@ impl App {
     pub(in crate::lean::tui) fn switch_within_project(
         &mut self,
         index: usize,
-        owner: &std::path::Path,
+        owner: &Path,
         target: ConversationKey,
     ) -> std::result::Result<(), String> {
-        let project_daemon = attention::daemon_key(self.projects[index].client.state_dir());
+        let project_daemon = self.projects[index].daemon_key();
         if project_daemon != target.daemon {
             return Err(self.reject_foreign_owner(owner, &project_daemon, &target));
         }
@@ -129,32 +125,30 @@ impl App {
         Ok(())
     }
 
-    pub(in crate::lean::tui) fn reject_unavailable_project(
-        &mut self,
-        owner: &std::path::Path,
-    ) -> String {
-        let msg = format!(
+    fn refuse_switch(&mut self, reason: String) -> String {
+        self.notice = Some(format!("✗ {reason}"));
+        reason
+    }
+
+    pub(in crate::lean::tui) fn reject_unavailable_project(&mut self, owner: &Path) -> String {
+        self.refuse_switch(format!(
             "Project connection for {} is unavailable; session was not opened",
             owner.display()
-        );
-        self.notice = Some(format!("✗ {msg}"));
-        msg
+        ))
     }
 
     fn reject_foreign_owner(
         &mut self,
-        owner: &std::path::Path,
-        owner_daemon: &std::path::Path,
+        owner: &Path,
+        owner_daemon: &Path,
         target: &ConversationKey,
     ) -> String {
-        let msg = format!(
+        self.refuse_switch(format!(
             "Owner worktree {} belongs to daemon {}, not {}; session was not opened",
             owner.display(),
             owner_daemon.display(),
             target.daemon.display()
-        );
-        self.notice = Some(format!("✗ {msg}"));
-        msg
+        ))
     }
 
     pub fn switch_to_attention(
@@ -166,51 +160,43 @@ impl App {
             &record.key.conversation.conversation,
         );
         if self.refuse_pending_deletion(&target) {
-            return Err(self
-                .notice
-                .clone()
-                .unwrap_or_else(|| "Session deletion is pending".into()));
+            return Err(self.notice.clone().unwrap_or_default());
         }
         if let Some(index) = self.project_index(&record.owner) {
             return self.switch_within_project(index, &record.owner, target);
         }
         let canonical = record.owner.canonicalize().map_err(|error| {
-            let msg = format!(
+            self.refuse_switch(format!(
                 "Owner worktree {} is unavailable: {error}",
                 record.owner.display()
-            );
-            self.notice = Some(format!("✗ {msg}"));
-            msg
+            ))
         })?;
         if !canonical.is_dir() {
-            let msg = format!("Owner worktree {} is not a directory", canonical.display());
-            self.notice = Some(format!("✗ {msg}"));
-            return Err(msg);
+            return Err(self.refuse_switch(format!(
+                "Owner worktree {} is not a directory",
+                canonical.display()
+            )));
         }
         let existing_client = self
             .projects
             .iter()
-            .find(|project| attention::daemon_key(project.client.state_dir()) == target.daemon)
+            .find(|project| project.daemon_key() == target.daemon)
             .map(|project| project.client.clone())
             .or_else(|| {
                 (self.projects.is_empty() && self.daemon_key() == target.daemon)
                     .then(|| self.client.clone())
             });
         let Some(existing_client) = existing_client else {
-            let msg = format!(
+            return Err(self.refuse_switch(format!(
                 "Daemon {} is not connected; session was not opened",
                 target.daemon.display()
-            );
-            self.notice = Some(format!("✗ {msg}"));
-            return Err(msg);
+            )));
         };
         let owner_state = project_state(&canonical).map_err(|error| {
-            let msg = format!(
+            self.refuse_switch(format!(
                 "Could not resolve daemon for {}: {error}",
                 canonical.display()
-            );
-            self.notice = Some(format!("✗ {msg}"));
-            msg
+            ))
         })?;
         let owner_daemon = attention::daemon_key(&owner_state);
         if owner_daemon != target.daemon {
@@ -221,22 +207,7 @@ impl App {
         Ok(())
     }
 
-    pub fn switch_to_attention_key(
-        &mut self,
-        key: &attention::AttentionKey,
-    ) -> std::result::Result<(), String> {
-        let Some(record) = self.attention.get(key) else {
-            let msg = format!(
-                "Attention entry for {} is no longer present",
-                key.conversation.conversation
-            );
-            self.notice = Some(format!("✗ {msg}"));
-            return Err(msg);
-        };
-        self.switch_to_attention(&record)
-    }
-
-    pub(in crate::lean::tui) fn project_index(&self, path: &std::path::Path) -> Option<usize> {
+    pub(in crate::lean::tui) fn project_index(&self, path: &Path) -> Option<usize> {
         if let Some(index) = self.projects.iter().position(|p| p.path == path) {
             return Some(index);
         }
@@ -332,8 +303,8 @@ impl App {
 /// daemon's polling connection, what needs the user across the daemon.
 fn spawn_project_poller(
     client: Client,
-    path: std::path::PathBuf,
-    scope: std::sync::Arc<attention::DaemonScope>,
+    path: PathBuf,
+    scope: Arc<attention::DaemonScope>,
     updates: UpdateSender,
 ) {
     std::thread::spawn(move || {
@@ -394,7 +365,7 @@ fn project_item(project: &workspace::ProjectConn, current: bool) -> palette::Pro
     }
 }
 
-fn remembered_project_item(path: std::path::PathBuf) -> palette::ProjectItem {
+fn remembered_project_item(path: PathBuf) -> palette::ProjectItem {
     palette::ProjectItem {
         title: format!(
             "{} · {} (not open)",

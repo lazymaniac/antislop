@@ -1,5 +1,5 @@
 use super::super::super::*;
-use crate::lean::RecoveryAction;
+use crate::lean::{COMMENT_ORCHESTRATOR, PLANNER, RecoveryAction};
 
 impl App {
     /// Opens actions for the named or selected step, falling back to a
@@ -56,18 +56,17 @@ impl App {
         if running {
             return false;
         }
+        let other_plan = plan
+            .zip(self.view.plan.as_deref())
+            .is_some_and(|(stopped, active)| stopped != active);
+        let recorded = raw_reason.filter(|text| !text.trim().is_empty());
         match role.as_str() {
+            view::AUDITOR | view::PLAN_REVIEWER if other_plan => false,
             view::AUDITOR => {
-                if let (Some(expected), Some(active)) = (plan, self.view.plan.as_deref())
-                    && expected != active
-                {
-                    return false;
-                }
                 let Some(plan_id) = self.view.plan.as_deref().or(plan) else {
                     return false;
                 };
-                let reason = raw_reason
-                    .filter(|text| !text.trim().is_empty())
+                let reason = recorded
                     .or(self.view.audit_error.as_deref())
                     .unwrap_or("final audit stopped");
                 let surface = unblock::Unblock::auditor_stop(plan_id, status, reason);
@@ -75,9 +74,8 @@ impl App {
                 self.unblock = Some(surface);
                 true
             }
-            ORCHESTRATOR | crate::lean::PLANNER | crate::lean::COMMENT_ORCHESTRATOR => {
-                let reason = raw_reason
-                    .filter(|text| !text.trim().is_empty())
+            ORCHESTRATOR | PLANNER | COMMENT_ORCHESTRATOR => {
+                let reason = recorded
                     .or_else(|| {
                         self.view
                             .agents
@@ -92,11 +90,6 @@ impl App {
                 true
             }
             view::PLAN_REVIEWER => {
-                if let (Some(expected), Some(active)) = (plan, self.view.plan.as_deref())
-                    && expected != active
-                {
-                    return false;
-                }
                 self.open_landed_summary(role, raw_reason);
                 true
             }
@@ -107,7 +100,7 @@ impl App {
     fn targets_orchestrator(&self, named: &Option<String>) -> bool {
         matches!(
             named.as_deref(),
-            Some(ORCHESTRATOR | crate::lean::PLANNER | crate::lean::COMMENT_ORCHESTRATOR)
+            Some(ORCHESTRATOR | PLANNER | COMMENT_ORCHESTRATOR)
         ) || (named.is_none() && self.selected == ORCHESTRATOR)
             || self.view.plan.is_none()
     }

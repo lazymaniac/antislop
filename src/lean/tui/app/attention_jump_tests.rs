@@ -4,7 +4,7 @@ use crate::lean::store::Task;
 use crate::lean::tui::attention::{AttentionKey, ConversationKey, Occurrence, daemon_key};
 use crate::lean::tui::decision_queue::{PromptFocus, QueueId};
 use crate::lean::tui::workspace::ProjectConn;
-use crate::lean::{Config, Core};
+use crate::lean::{COMMENT_ORCHESTRATOR, Config, Core, PLANNER};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
@@ -1094,8 +1094,8 @@ fn attention_jump_shows_the_whole_reason_of_every_session_stop() {
     );
     for role in [
         ORCHESTRATOR,
-        crate::lean::PLANNER,
-        crate::lean::COMMENT_ORCHESTRATOR,
+        PLANNER,
+        COMMENT_ORCHESTRATOR,
         view::AUDITOR,
         view::PLAN_REVIEWER,
     ] {

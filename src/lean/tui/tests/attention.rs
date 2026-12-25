@@ -1,5 +1,10 @@
 use super::*;
-use crate::lean::tui::{App, InputBuffer, Kind, Picker, Update, workspace::ProjectConn};
+use crate::lean::daemon::Client;
+use crate::lean::terminal::Input;
+use crate::lean::tui::{
+    App, InputBuffer, Kind, Picker, Update, details::Composer, workspace::ProjectConn,
+};
+use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 
 const A: &str = "/dev/null";
@@ -454,7 +459,7 @@ fn late_updates_from_inactive_daemon_same_id_never_mutate_active_conversation() 
     );
     app.agent_drafts.borrow_mut().insert(
         (key_a.clone(), "orchestrator".into()),
-        crate::lean::tui::details::Composer {
+        Composer {
             sending: true,
             operation: Some("mail-op-a".into()),
             address: Some("orchestrator".into()),
@@ -571,7 +576,7 @@ fn late_updates_from_inactive_daemon_same_id_never_mutate_active_conversation() 
     app.apply_update(Update::NativeInputRejected {
         conversation: key_a.clone(),
         role: "orchestrator".into(),
-        input: crate::lean::terminal::Input::Paste {
+        input: Input::Paste {
             text: "recovered A".into(),
         },
         error: "pty closed".into(),
@@ -813,7 +818,8 @@ fn linked_worktree_attention_switch_registers_recorded_owner_and_rejects_mismatc
         },
         occurrence: Occurrence::Approval("approval:1".into()),
     };
-    assert!(app.switch_to_attention_key(&wt2_key).is_ok());
+    let record = app.attention_queue().get(&wt2_key).unwrap();
+    assert!(app.switch_to_attention(&record).is_ok());
     assert_eq!(app.projects.len(), 3);
     assert_eq!(app.projects[app.active_project].path, wt2_canon);
     assert_eq!(app.conversation, "shared-id");
@@ -859,7 +865,7 @@ fn sent_clipboard_images_are_removed_through_a_symlinked_state_root() {
     let links = tempfile::tempdir().unwrap();
     let link = links.path().join("state");
     std::os::unix::fs::symlink(state.path(), &link).unwrap();
-    let (mut app, _updates) = App::test_app_with_client(crate::lean::daemon::Client::at(&link));
+    let (mut app, _updates) = App::test_app_with_client(Client::at(&link));
     let key = app.active_conversation_key();
     std::fs::create_dir(link.join("clipboard-images")).unwrap();
     let path = link.join("clipboard-images/x.png");
@@ -880,8 +886,7 @@ fn composer_capture_fixtures_render_their_draft() {
     for fixture in ["composer-broadcast", "composer-steer", "composer-interrupt"] {
         let mut app = App::test_app();
         crate::lean::tui::capture::apply_fixture(&mut app, fixture);
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
         let text: String = terminal
             .backend()

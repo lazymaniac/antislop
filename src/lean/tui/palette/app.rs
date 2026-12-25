@@ -2,6 +2,7 @@ use super::super::{App, Focus};
 use super::{Action, Command, Help, Kind, Picker};
 use crate::lean::tui::{ConversationKey, InputBuffer, NavigationFocus};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::path::PathBuf;
 use unicode_segmentation::UnicodeSegmentation;
 
 impl App {
@@ -229,7 +230,7 @@ impl App {
                     .borrow_mut()
                     .retain(|(owner, _), _| owner != &conversation);
                 self.deleted_conversations
-                    .insert(conversation, std::path::PathBuf::from(&selected.project));
+                    .insert(conversation, PathBuf::from(&selected.project));
                 if let Some(project) = self
                     .projects
                     .iter_mut()
@@ -350,7 +351,7 @@ impl App {
             return;
         }
         let selected_path = project_path
-            .map(std::path::PathBuf::from)
+            .map(PathBuf::from)
             .or_else(|| self.conversation_owner(&self.conversation_key(&id)));
         let Some(selected_path) = selected_path else {
             self.notice = Some("✗ Session project is unknown; session was not opened".into());

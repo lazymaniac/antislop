@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn attention_takes_no_control_or_follow_lease() {
-        let request = Request::Control(super::super::ControlRequest::Attention);
+        let request = Request::Control(ControlRequest::Attention);
         assert!(scope(&request).is_none());
     }
 

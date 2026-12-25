@@ -1,5 +1,6 @@
 use super::*;
 use crate::lean::daemon::{Client, SessionActionKind, SessionActionResult, socket};
+use crate::lean::tui::render::direction::Action;
 use crate::lean::tui::{App, InputBuffer, Theme, Update, UpdateReceiver, tests::terminal_text};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
@@ -133,7 +134,9 @@ fn dispatch_reply(updates: &UpdateReceiver, timeout: Duration) -> Option<Update>
             .ok()?;
         if matches!(
             update,
-            Update::ApprovalResult { .. } | Update::SessionAction { .. }
+            Update::ApprovalResult { .. }
+                | Update::SessionAction { .. }
+                | Update::InterviewResult { .. }
         ) {
             return Some(update);
         }
@@ -4230,13 +4233,7 @@ fn selecting_non_head_decision_renders_and_acts_only_on_it_then_restores_oldest(
     let highlight_rect = app
         .direction_choices
         .iter()
-        .find_map(|(rect, action)| {
-            matches!(
-                action,
-                crate::lean::tui::render::direction::Action::Highlight(1)
-            )
-            .then_some(*rect)
-        })
+        .find_map(|(rect, action)| matches!(action, Action::Highlight(1)).then_some(*rect))
         .expect("second option highlight rect");
     app.mouse(MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
@@ -4326,10 +4323,9 @@ fn stale_or_unseen_decision_submission_is_guarded() {
     );
 
     // Question submission is guarded while history replay is pending.
-    app.history_bounds
-        .entry(app.active_conversation_key())
-        .or_default()
-        .store(20, Ordering::SeqCst);
+    switched(&mut app, "session-b");
+    switched(&mut app, "session-a");
+    apply_history_page(&mut app, vec![question_requested(5)], true);
     assert!(app.history_replay_pending());
     app.send_interview_answer("Interview answer (scope)\nQueue only".into());
     assert_no_dispatch(&updates);
@@ -4338,4 +4334,55 @@ fn stale_or_unseen_decision_submission_is_guarded() {
             .as_deref()
             .is_some_and(|n| n.contains("catch up"))
     );
+}
+
+#[test]
+fn a_later_live_page_does_not_block_a_question_answer() {
+    let (mut app, updates) = replay_app();
+    apply_history_page(
+        &mut app,
+        vec![event(3, "message", json!({"author": "user", "text": "go"}))],
+        true,
+    );
+    apply_page(&mut app, vec![question_requested(5)]);
+    app.history_bounds[&app.active_conversation_key()].store(7, Ordering::SeqCst);
+    assert!(app.history_replay_pending());
+
+    assert!(app.key(key(KeyCode::Enter)));
+    assert!(app.key(key(KeyCode::Enter)));
+
+    assert!(matches!(
+        dispatched(&updates),
+        Update::InterviewResult { question: 5, .. }
+    ));
+    assert_no_dispatch(&updates);
+}
+
+#[test]
+fn a_reopened_conversation_blocks_question_answers_until_its_replay_catches_up() {
+    let (mut app, updates) = replay_app();
+    apply_page(&mut app, vec![question_requested(5)]);
+    switched(&mut app, "session-b");
+    switched(&mut app, "session-a");
+    apply_page(&mut app, vec![]);
+    apply_history_page(&mut app, vec![question_requested(5)], true);
+
+    assert!(app.key(key(KeyCode::Enter)));
+    assert_no_dispatch(&updates);
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("catch up"))
+    );
+
+    apply_page(
+        &mut app,
+        vec![event(6, "message", json!({"author": "user", "text": "go"}))],
+    );
+    assert!(app.key(key(KeyCode::Enter)));
+    assert!(matches!(
+        dispatched(&updates),
+        Update::InterviewResult { question: 5, .. }
+    ));
+    assert_no_dispatch(&updates);
 }

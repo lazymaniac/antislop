@@ -1,4 +1,5 @@
 use crate::lean::*;
+use serde_json::Value;
 
 impl Core {
     /// The task's state for frontends; `reason` says why it stopped.
@@ -70,7 +71,7 @@ impl Core {
     }
 }
 
-fn task_event_payload(task: &Task, reason: Option<&str>) -> serde_json::Value {
+fn task_event_payload(task: &Task, reason: Option<&str>) -> Value {
     // The event's reason is the card's bounded line; the whole reason is
     // already in the task's report or in the conversation, so a cut here
     // never loses evidence the user or the orchestrator can read.

@@ -285,13 +285,9 @@ impl AttentionQueue {
             !daemon.resolved.iter().any(|known| known.settles(item))
                 && seen.insert((item.conversation.clone(), Occurrence::of(item)))
         });
-        daemon.items.sort_by(|a, b| {
-            (a.arrival_seq, &a.conversation, &a.identity).cmp(&(
-                b.arrival_seq,
-                &b.conversation,
-                &b.identity,
-            ))
-        });
+        daemon
+            .items
+            .sort_by(|a, b| a.arrival_order().cmp(&b.arrival_order()));
     }
 
     /// Drops what an event at `seq` settled, and keeps older replies from
