@@ -29,9 +29,6 @@ impl<'a> Builder<'a> {
         graph.work = super::super::super::work_units::WorkUnits::new(view);
         let expanded = expanded.map(|key| graph.work.card_key(&key));
         graph.office = scope.office && office::fits(viewport);
-        if graph.office {
-            graph.wall = office::wall_rows(viewport.map(|(_, height)| height));
-        }
         let size = Size::fit(viewport, expanded, graph.office).animated(step);
         let index = task_index(view);
         let extra_agents = extra_agents(view, &graph.work);
@@ -79,7 +76,7 @@ fn empty_graph(
         expanded: None,
         expanded_tab: 0,
         office: false,
-        wall: 0,
+        building: Default::default(),
     }
 }
 

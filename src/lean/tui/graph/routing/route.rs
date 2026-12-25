@@ -173,7 +173,7 @@ impl Graph {
             return None;
         }
         let beside = |left: &Node, right: &Node| {
-            [GAP_X, CARD_GAP].contains(&right.x.saturating_sub(left.right()))
+            [GAP_X, CARD_GAP, office::SHAFT].contains(&right.x.saturating_sub(left.right()))
         };
         if beside(from, to) {
             return Some(vec![(from.right(), from.mid_y()), (to.x - 1, to.mid_y())]);

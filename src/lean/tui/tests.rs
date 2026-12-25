@@ -5500,7 +5500,7 @@ fn modal_input_help_is_visible_over_flow_and_configuration() {
 
 #[test]
 fn modal_input_filter_and_recovery_isolate_search_and_drafts() {
-    for layer in 0..2 {
+    for layer in 0..3 {
         let mut app = test_app();
         app.open_details("worker:t1".into());
         app.details.as_mut().unwrap().searching = true;
@@ -5508,6 +5508,7 @@ fn modal_input_filter_and_recovery_isolate_search_and_drafts() {
         app.input = InputBuffer::with_text("saved draft");
         match layer {
             0 => app.graph_filters = Some(Default::default()),
+            1 => app.open_agent_menu(),
             _ => app.unblock = Some(unblock::Unblock::orchestrator()),
         }
         let navigation = app.navigation.clone();
@@ -5524,7 +5525,7 @@ fn modal_input_filter_and_recovery_isolate_search_and_drafts() {
         assert_eq!(app.input.text, "saved draft");
         assert!(app.native_input_blocked());
         app.key(key_press(KeyCode::Esc));
-        assert!(app.graph_filters.is_none());
+        assert!(app.graph_filters.is_none() && app.agent_menu.is_none());
         assert!(app.unblock.is_none());
         assert!(app.details.as_ref().unwrap().searching);
     }

@@ -1,0 +1,101 @@
+//! The person behind a card, close up, for the menu of what can be done.
+
+use super::art::{Art, Paint, dither, mix};
+use super::brief::Brief;
+use super::people::{Person, Pose};
+use super::pixmap::dot;
+use super::*;
+
+/// Who works on a card and how they are doing.
+pub(in crate::lean::tui) struct Resident {
+    pub(in crate::lean::tui) role: &'static str,
+    pub(in crate::lean::tui) model: Option<String>,
+    pub(in crate::lean::tui) state: String,
+    pub(in crate::lean::tui) progress: String,
+    pub(in crate::lean::tui) speech: Vec<String>,
+    /// The signal color of the state.
+    pub(in crate::lean::tui) signal: Color,
+    condition: State,
+    look: &'static cast::Look,
+}
+
+/// The person working on `unit`, with what they say at `tick`.
+pub(in crate::lean::tui) fn resident(
+    view: &View,
+    units: &[WorkUnit],
+    unit: &WorkUnit,
+    theme: &Theme,
+    tick: u64,
+) -> Resident {
+    let brief = Brief::new(view, unit);
+    let tenants = jobs::tenants(view, units, house_seed(view) as usize % 10);
+    let look = tenants
+        .get(unit.card.as_str())
+        .map_or(&cast::LEAD, |(_, look)| *look);
+    Resident {
+        role: brief.job.title(),
+        model: brief.model(),
+        state: brief.state_text(theme),
+        progress: brief.progress(),
+        speech: talk::speech(&brief, theme, tick, 60),
+        signal: color(colors::signal(brief.state)),
+        condition: brief.state,
+        look,
+    }
+}
+
+impl Resident {
+    /// The size of the picture in cells.
+    pub(in crate::lean::tui) const SIZE: (u16, u16) = (30, 14);
+
+    /// Paints the person at twice the size they have in their room.
+    pub(in crate::lean::tui) fn draw(&self, area: Rect, buffer: &mut Buffer, tick: u64) {
+        let (width, height) = (i32::from(Self::SIZE.0) * 2, i32::from(Self::SIZE.1) * 4);
+        let tick = (tick % 10_000_000) as i32;
+        let mut picture = Art::new(width, height);
+        let signal = colors::signal(self.condition);
+        let wall = match self.condition {
+            State::Asking => 0x7a5a2c,
+            State::Failed => 0x6a2434,
+            State::Done => 0x2c5a4a,
+            State::Waiting | State::Planned => 0x2c3458,
+            State::Working | State::Reviewing | State::Shared => 0x3a4a86,
+        };
+        let glare = mix(signal, 0xffffff, 0.2);
+        for y in 0..height {
+            for x in 0..width {
+                let far = ((x - 24) as f32 / 44.0).hypot((y - 22) as f32 / 40.0);
+                let step = ((1.0 - far) * 4.0 + dither(x, y) * 0.5).floor().max(0.0) / 4.0;
+                picture.set(x, y, mix(wall, glare, step * 0.38));
+            }
+        }
+        let pose = match self.condition {
+            State::Asking => Pose::Wave,
+            State::Failed => Pose::Panic,
+            State::Working | State::Reviewing if tick % 60 < 40 => Pose::Talk,
+            State::Done => Pose::Sip,
+            _ => Pose::Stand,
+        };
+        let mut person = Art::window((-9, 0), (width / 2, height / 2));
+        Person::new(self.look, pose, tick).stand(&mut person, 0, 36);
+        for y in 0..height / 2 {
+            for x in 0..width / 2 {
+                if let Some(color) = person.get(x - 9, y) {
+                    picture.rect(x * 2, y * 2, 2, 2, color);
+                }
+            }
+        }
+        let pixels = Pixels::detect(|name| rendering_variable(name)?.into_string().ok());
+        for y in 0..area.height.min(Self::SIZE.1) {
+            for x in 0..area.width.min(Self::SIZE.0) {
+                let cell = (usize::from(x), usize::from(y));
+                let dot = dot(cell, pixels, |x, y| {
+                    picture.get(x as i32, y as i32).unwrap_or(colors::NIGHT)
+                });
+                if let Some(cell) = buffer.cell_mut((area.x + x, area.y + y)) {
+                    cell.set_char(dot.glyph).set_style(style(dot.fg, dot.bg));
+                }
+            }
+        }
+    }
+}

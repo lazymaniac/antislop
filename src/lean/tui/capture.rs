@@ -175,6 +175,7 @@ const SECTION_2_CATALOG: &[(&str, &[&str])] = &[
             "office-focus",
             "office-navigated",
             "office-expanded",
+            "office-menu",
             "office-transition",
             "office-resize",
             "office-octant",
@@ -641,6 +642,11 @@ const FIXTURES: &[Fixture] = &[
     },
     Fixture {
         id: "office-expanded",
+        view: "graph",
+        state: "ordinary",
+    },
+    Fixture {
+        id: "office-menu",
         view: "graph",
         state: "ordinary",
     },
@@ -1256,7 +1262,7 @@ fn apply_office_fixture(app: &mut App, id: &str) {
                 "claude",
             );
             // A paused live turn is the office's intervention pose; keeping
-            // the agent live lets the desk render "paused" rather than idle.
+            // the agent live lets the room render "paused" rather than idle.
             office_agent(
                 app,
                 "worker:held",
@@ -1385,6 +1391,12 @@ fn apply_office_fixture(app: &mut App, id: &str) {
             app.graph_expanded = Some("worker:office".into());
             app.details = Some(Details::new("worker:office".into()));
             app.graph_tab = 0;
+        }
+        "office-menu" => {
+            apply_office_team(app);
+            app.select_node("worker:office".into());
+            app.set_focus(Focus::Graph);
+            office_key(app, crossterm::event::KeyCode::Char('m'));
         }
         // The arrow keys are sent between frames, once a draw has laid out
         // the graph they move over.
@@ -2553,7 +2565,6 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         // Idle and initial share the manager's "done" row; the header tells
         // them apart, and only wide rooms reach the queued task.
         "office-idle" if geometry.width >= 40 => "ready ·",
-        "office-initial" if geometry.width >= 120 && geometry.height >= 40 => "First task",
         "office-initial" if geometry.width >= 40 => "running ·",
         "office-idle" | "office-initial" => "done",
         "office-crowded" if geometry.width >= 40 => "Crowded task 5",
@@ -2569,13 +2580,14 @@ fn state_marker(id: &str, geometry: Geometry) -> Option<&'static str> {
         "office-failed" if geometry.width < 40 => "fai",
         "office-failed" if geometry.width < 120 => "Fixture worker process fail",
         "office-focus" if geometry.width >= 80 => "enter send",
-        // Below this, desks have no room (54x14) and the classic cards carry
+        "office-menu" if geometry.width >= 40 && geometry.height >= 12 => "Draw the office",
+        // Below this, the rooms do not fit (54x14) and the classic cards carry
         // the same View, so the remaining markers start where the room fits.
         "office-team" | "office-resize" | "office-octant" | "office-selected"
         | "office-complex"
             if geometry.width >= 54 && geometry.height >= 14 =>
         {
-            "Developer"
+            "Engineer"
         }
         "office-single" | "office-sparse" if geometry.width >= 54 && geometry.height >= 14 => {
             if id == "office-sparse" {
@@ -3344,6 +3356,7 @@ fn office_reached_state(app: &App, id: &str) -> bool {
                     .as_ref()
                     .is_some_and(|details| details.key == "worker:office")
         }
+        "office-menu" => app.agent_menu.is_some() && app.selected == "worker:office",
         "office-navigated" => {
             app.selected == "worker:map" && app.navigation.focus == NavigationFocus::Graph
         }
@@ -4331,7 +4344,7 @@ fn office_capture_sequences_are_reproducible_and_resize() {
                 .collect::<String>();
             assert!(
                 painted.contains("Draw the office"),
-                "selected desk left the restored view at {}",
+                "selected room left the restored view at {}",
                 geometry.id
             );
         }

@@ -293,6 +293,55 @@ pub struct TaskRow {
     pub integration: Option<Value>,
 }
 
+/// The checks of a task's latest reviewed round, as they are settled. They
+/// stay while the next round repairs what was found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReviewChecks {
+    pub round: u64,
+    /// The status of each check the reviewer reached; `None` while it looks.
+    pub states: BTreeMap<String, Option<String>>,
+    /// The most checks any round of the task had.
+    pub known: usize,
+}
+
+impl ReviewChecks {
+    fn record(&mut self, round: u64, check: String, status: Option<String>) {
+        if round > self.round {
+            self.round = round;
+            self.states.clear();
+        }
+        if round == self.round {
+            self.states.insert(check, status);
+            self.known = self.known.max(self.states.len());
+        }
+    }
+
+    pub fn ok(&self) -> usize {
+        let settled = self.states.values().flatten();
+        settled
+            .filter(|state| matches!(state.as_str(), "ok" | "n/a"))
+            .count()
+    }
+
+    /// The checks that did not hold.
+    pub fn rejected(&self) -> impl Iterator<Item = &str> {
+        self.states
+            .iter()
+            .filter(|(_, state)| {
+                state
+                    .as_deref()
+                    .is_some_and(|state| matches!(state, "issue" | "blocked"))
+            })
+            .map(|(id, _)| id.as_str())
+    }
+
+    /// The check the reviewer looks at right now.
+    pub fn current(&self) -> Option<&str> {
+        let mut open = self.states.iter().filter(|(_, state)| state.is_none());
+        open.next().map(|(id, _)| id.as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectCheck {
     pub step: CheckStep,
@@ -426,6 +475,8 @@ pub struct View {
     /// Latest check event for each plan-local task id; unrelated tasks do not
     /// invalidate an open inspector. Entries are bounded by task count.
     pub task_check_events: HashMap<String, u64>,
+    /// What the reviewer said about each check, by plan-local task id.
+    pub review_checks: HashMap<String, ReviewChecks>,
     pub transcript: Vec<Entry>,
     pub tasks: Vec<TaskRow>,
     /// The plan the task rows show.

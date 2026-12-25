@@ -14,6 +14,9 @@ pub(super) struct Placed {
     pub(super) x: u16,
     pub(super) width: u16,
     pub(super) height: u16,
+    /// The columns its row takes up, from the first card to the last; on a
+    /// floor of the office from wall to wall.
+    pub(super) band: (u16, u16),
 }
 
 /// One dependency between two visible units.

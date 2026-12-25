@@ -87,6 +87,7 @@ impl App {
             self.draw_expanded_entry_arrows(frame, inner, &graph, theme);
         }
         self.draw_progress(frame, now_area, &progress, theme);
+        self.draw_agent_menu(frame, inner, theme);
     }
 
     /// Restore incoming arrows after the expanded title has painted its row.
@@ -519,7 +520,7 @@ impl App {
             ));
         }
         lines.push(Line::styled(
-            theme.chrome("Enter Workbench · Tab stage"),
+            theme.chrome("m menu · Enter Workbench · Tab stage"),
             theme.dim(),
         ));
         if decisions > 0 {
@@ -758,6 +759,7 @@ impl App {
         let Some((width, height)) = self.graph_viewport else {
             return;
         };
+        let height = height - self.rows_under_menu(height);
         self.offset.0 = self.offset.0.min(graph.width.saturating_sub(width));
         self.offset.1 = self.offset.1.min(graph.height.saturating_sub(height));
     }
@@ -790,12 +792,11 @@ impl App {
             self.graph_viewport.map_or(0, |v| v.0),
             3,
         );
-        reveal_tall_axis(
-            top,
-            node.y,
-            node.height,
-            self.graph_viewport.map_or(0, |v| v.1),
-        );
+        let rows = self.graph_viewport.map_or(0, |v| v.1);
+        let menu = self.agent_menu.as_ref();
+        let rows = rows - menu.map_or(0, |menu| menu.rows_over(rows));
+        let (y, height) = graph.shown_around(node, rows);
+        reveal_tall_axis(top, y, height, rows);
     }
 
     fn draw_progress(

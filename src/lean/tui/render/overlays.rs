@@ -10,6 +10,9 @@ pub(super) fn draw_remaining(
     head: Option<&super::direction::Head>,
 ) {
     draw_selection(app, frame);
+    if app.graph_area.is_none() {
+        app.agent_menu = None;
+    }
     if editor::draw_editor(app, frame, theme, head) {
         return;
     }

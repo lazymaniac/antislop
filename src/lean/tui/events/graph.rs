@@ -240,6 +240,7 @@ impl App {
             KeyCode::Char('z') => self.toggle_selected_collapse(),
             KeyCode::Char('g') => self.graph_grouping = self.graph_grouping.next(),
             KeyCode::Char('f') => self.open_graph_filters(),
+            KeyCode::Char('m') => self.open_agent_menu(),
             KeyCode::Char(digit @ '1'..='3') if self.graph_expanded.is_some() => {
                 self.set_graph_tab(usize::from(digit as u8 - b'1'));
             }

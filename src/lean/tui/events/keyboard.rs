@@ -52,6 +52,10 @@ impl App {
                 self.route_graph_filters(key);
                 return true;
             }
+            InputOwner::AgentMenu => {
+                self.route_agent_menu(key);
+                return true;
+            }
             InputOwner::Consent | InputOwner::Recovery => {
                 self.route_unblock(key);
                 return true;

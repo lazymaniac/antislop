@@ -1,6 +1,5 @@
 use super::links::gap_height;
 use super::*;
-use std::collections::BTreeMap;
 
 /// Preparation and final review occupy separate rows, in workflow order.
 pub(super) fn admin_rows<'a>(builder: &Builder<'a>) -> Vec<Vec<&'a str>> {
@@ -10,14 +9,19 @@ pub(super) fn admin_rows<'a>(builder: &Builder<'a>) -> Vec<Vec<&'a str>> {
         .filter(|(_, visible)| *visible)
         .map(|(key, _)| *key)
         .collect();
+    let expanded = builder.size.expanded_key.as_deref();
+    let expands = visible.iter().any(|key| expanded == Some(*key));
     let max_width = visible
         .iter()
         .map(|key| builder.size.width(key, true))
         .max()
         .unwrap_or(builder.size.admin_w);
-    let across = builder.viewport.map_or(visible.len().max(1), |(width, _)| {
-        usize::from(width.saturating_sub(MARGIN) / (max_width + GAP_X)).max(1)
-    });
+    let across = match builder.size.across {
+        Some(rooms) if !expands => rooms,
+        _ => builder.viewport.map_or(visible.len().max(1), |(width, _)| {
+            usize::from(width.saturating_sub(MARGIN) / (max_width + GAP_X)).max(1)
+        }),
+    };
     let mut rows: Vec<Vec<&str>> = Vec::new();
     for key in visible {
         if let Some(row) = rows.last_mut()
@@ -39,13 +43,10 @@ pub(super) fn admin_width(size: &Size, row: &[&str]) -> u16 {
 
 /// Centre every row across `width`.
 pub(super) fn center_rows(placed: &mut [Placed], width: u16) {
-    let mut widths = BTreeMap::<usize, u16>::new();
-    for spot in placed.iter() {
-        let right = widths.entry(spot.row).or_default();
-        *right = (*right).max(spot.x + spot.width);
-    }
     for spot in placed.iter_mut() {
-        spot.x += width.saturating_sub(widths[&spot.row]) / 2;
+        let left = width.saturating_sub(spot.band.1) / 2;
+        spot.x += left;
+        spot.band = (left, left + spot.band.1);
     }
 }
 
@@ -65,7 +66,7 @@ pub(super) fn row_tops(
     let (mut admin_tops, y) = admin_row_tops(
         builder,
         &admin[..split],
-        desks_top(builder) + u16::from(expanded_admin),
+        builder.graph.building.roof + u16::from(expanded_admin),
     );
     let heights = row_heights(placed, rows);
     let (unit_tops, gap_tops, mut bottom) = content_tops(&heights, gaps, split == 0, y);
@@ -82,17 +83,9 @@ pub(super) fn row_tops(
     }
 }
 
-/// The first row below the office's back wall, if there is one.
-fn desks_top(builder: &Builder<'_>) -> u16 {
-    match builder.graph.wall {
-        0 => 0,
-        wall => wall + 1,
-    }
-}
-
 pub(super) fn admin_height(builder: &Builder<'_>, key: &str) -> u16 {
     let compact = if builder.graph.office {
-        office::DESK_HEIGHT
+        office::ROOM_HEIGHT
     } else {
         8
     };

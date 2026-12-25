@@ -62,10 +62,12 @@ impl Graph {
         let critical_path: std::collections::HashSet<String> =
             view.critical_path_chain().into_iter().collect();
         self.render_frames(view, canvas, &selected, &critical_path, theme);
-        self.render_edges(canvas, relations, &selected, &nodes, theme);
         // A graph laid out for the office still needs a theme that can draw it.
         let room = (self.office && theme.office_cards())
             .then(|| super::super::office::Room::new(self, view, theme, tick, &selected));
+        if room.is_none() {
+            self.render_edges(canvas, relations, &selected, &nodes, theme);
+        }
         self.render_nodes(
             view,
             canvas,
@@ -75,7 +77,7 @@ impl Graph {
             room.is_some(),
         );
         if let Some(room) = room {
-            room.draw(canvas);
+            room.draw(canvas, relations);
         }
         self.render_expanded_frame_overlay(view, canvas, &nodes, theme);
     }
@@ -290,8 +292,19 @@ impl Graph {
         path: &[(u16, u16)],
         theme: &Theme,
     ) {
+        if let (Some(label), Some((x, y))) = (&edge.label, self.label_cell(edge, path)) {
+            canvas.text(x, y, label, theme.style(edge.kind.style()));
+        }
+    }
+
+    /// Where the label of an edge begins, if it has one.
+    pub(in crate::lean::tui::graph) fn label_cell(
+        &self,
+        edge: &Edge,
+        path: &[(u16, u16)],
+    ) -> Option<(u16, u16)> {
         let (Some(label), [(x, y), (next_x, next_y), ..]) = (&edge.label, path) else {
-            return;
+            return None;
         };
         let lx = if next_x == x {
             x + 1
@@ -332,12 +345,12 @@ impl Graph {
             let xs = x0.min(x1)..=x0.max(x1);
             xs.flat_map(move |x| (y0.min(y1)..=y0.max(y1)).map(move |y| (x + 1, y)))
         });
-        let (lx, ly) = [(lx, ly), other_side]
-            .into_iter()
-            .chain(further)
-            .find(|&(lx, ly)| !covered(lx, ly))
-            .unwrap_or(other_side);
-        canvas.text(lx, ly, label, theme.style(edge.kind.style()));
+        let mut places = [(lx, ly), other_side].into_iter().chain(further);
+        Some(
+            places
+                .find(|&(lx, ly)| !covered(lx, ly))
+                .unwrap_or(other_side),
+        )
     }
 
     fn render_nodes(
@@ -365,7 +378,7 @@ impl Graph {
                 && let Some(unit) = self.work.for_stage(&node.key)
             {
                 let selected = node.key == selected;
-                // The office draws its desks itself, all at once.
+                // The office draws its rooms itself, all at once.
                 if !in_office {
                     super::super::grouped::draw(view, canvas, node, unit, selected, theme);
                 }

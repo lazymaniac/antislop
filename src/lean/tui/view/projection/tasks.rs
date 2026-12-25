@@ -110,6 +110,11 @@ fn update_task_row(
         view.conversation_revision_token = Some(scope.to_owned());
     }
     clear_finished_activity(row);
+    // A task that starts over counts its rounds from the beginning.
+    let checks = view.review_checks.get(&row.id);
+    if checks.is_some_and(|checks| checks.round > row.round) {
+        view.review_checks.remove(&row.id);
+    }
     TaskProgress {
         title: row.title.clone(),
         previous_status,
@@ -191,6 +196,13 @@ pub(super) fn on_check(view: &mut View, event: &Value, payload: &Value, key: Str
     {
         view.task_check_events
             .insert(row.id.clone(), view.check_events);
+        let check = clean_line(&text("check"));
+        if !check.is_empty() {
+            let status = payload["status"].as_str().map(str::to_ascii_lowercase);
+            let round = payload["round"].as_u64().unwrap_or(row.round);
+            let checks = view.review_checks.entry(row.id.clone()).or_default();
+            checks.record(round, check, status);
+        }
     }
 }
 

@@ -1,0 +1,289 @@
+//! The pictures: rooms, people and things, and the colors with a meaning.
+
+use super::pixmap::Rgb;
+use super::props::{Board, Note};
+use super::*;
+use crate::lean::tui::graph::office::art::Art;
+
+fn scene(suite: Suite, state: State, act: Act) -> Scene {
+    Scene {
+        suite,
+        state,
+        act,
+        agent: &cast::LEAD,
+        board: Board {
+            notes: vec![Note::Passed, Note::Open],
+            round: 2,
+            tasks: (3, 7),
+        },
+        seed: 77,
+        height: 40,
+    }
+}
+
+fn pixels(art: &Art) -> Vec<Option<Rgb>> {
+    (0..art.height())
+        .flat_map(|y| (0..rooms::WIDTH).map(move |x| (x, y)))
+        .map(|(x, y)| art.get(x, y))
+        .collect()
+}
+
+fn light(pixels: &[Option<Rgb>]) -> f64 {
+    let sum: f64 = pixels
+        .iter()
+        .flatten()
+        .map(|&color| luminance(linear(color)))
+        .sum();
+    sum / pixels.len() as f64
+}
+
+#[test]
+fn no_two_rooms_look_alike_and_every_one_is_alive() {
+    let mut seen = std::collections::HashSet::new();
+    for suite in Suite::ALL {
+        let scene = scene(suite, State::Working, Act::Edit);
+        let still = pixels(&scene.paint(0).art);
+        assert!(still.iter().all(Option::is_some), "{suite:?} has holes");
+        let moves = (1..12).filter(|frame| pixels(&scene.paint(frame * 4).art) != still);
+        assert!(moves.count() > 5, "{suite:?} stands still");
+        assert!(seen.insert(still), "{suite:?} looks like another room");
+    }
+}
+
+#[test]
+fn what_somebody_does_is_seen_in_the_room() {
+    let mut seen = std::collections::HashSet::new();
+    for act in Act::ALL {
+        let scene = scene(Suite::ALL[0], State::Working, act);
+        assert!(
+            seen.insert(pixels(&scene.paint(8).art)),
+            "{act:?} looks like another act"
+        );
+    }
+    for state in [
+        State::Asking,
+        State::Failed,
+        State::Reviewing,
+        State::Waiting,
+        State::Done,
+    ] {
+        let scene = scene(Suite::ALL[0], state, Act::Edit);
+        assert!(
+            seen.insert(pixels(&scene.paint(8).art)),
+            "{state:?} looks like another state"
+        );
+    }
+}
+
+#[test]
+fn lights_are_on_where_people_work_and_off_where_nobody_does() {
+    for suite in jobs::OFFICES.iter().map(|(suite, _)| *suite) {
+        let shown = |state| light(&pixels(&scene(suite, state, Act::Edit).paint(8).art));
+        let dark = shown(State::Done).max(shown(State::Waiting));
+        for state in [State::Working, State::Reviewing, State::Asking] {
+            let bright = shown(state);
+            assert!(
+                bright > dark * 1.3,
+                "{suite:?} {state:?}: {bright:.3} and {dark:.3}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_pose_is_a_whole_person_of_its_own() {
+    use super::people::{Person, Pose};
+    let mut seen = std::collections::HashSet::new();
+    for pose in Pose::ALL {
+        for tick in 0..60 {
+            let mut art = Art::new(80, 60);
+            Person::new(&cast::LEAD, pose, tick).stand(&mut art, 30, 50);
+            let painted: Vec<_> = (0..60)
+                .flat_map(|y| (0..80).map(move |x| (x, y)))
+                .filter(|&(x, y)| art.get(x, y).is_some())
+                .collect();
+            assert!(painted.len() > 250, "{pose:?} is hardly there");
+            // Nobody stands out of the box a person has.
+            let inside = |&(x, y): &(i32, i32)| (14..66).contains(&x) && (8..52).contains(&y);
+            assert!(
+                painted.iter().all(inside),
+                "{pose:?} at {tick}: {painted:?}"
+            );
+            if tick == 0 {
+                seen.insert(painted);
+            }
+        }
+    }
+    assert!(
+        seen.len() * 4 > Pose::ALL.len() * 3,
+        "{} of {}",
+        seen.len(),
+        Pose::ALL.len()
+    );
+}
+
+#[test]
+fn engineers_differ_and_a_plan_gives_neighbours_different_people() {
+    let view = team();
+    let units = crate::lean::tui::work_units::WorkUnits::new(&view);
+    let tenants = jobs::tenants(&view, &units.units, 0);
+    let rooms: std::collections::HashSet<_> = tenants
+        .values()
+        .map(|(suite, _)| format!("{suite:?}"))
+        .collect();
+    assert_eq!(
+        rooms.len(),
+        tenants.len(),
+        "everybody has a room of their own"
+    );
+    let mut looks = std::collections::HashSet::new();
+    for look in cast::ENGINEERS.iter() {
+        let mut art = Art::new(80, 60);
+        super::people::Person::new(look, super::people::Pose::Stand, 0).stand(&mut art, 30, 50);
+        let shown: Vec<_> = (0..60 * 80).map(|at| art.get(at % 80, at / 80)).collect();
+        assert!(looks.insert(shown), "two engineers look the same");
+    }
+}
+
+#[test]
+fn quadrants_show_the_office_where_octants_are_missing() {
+    use crate::lean::tui::theme::PINNED_VARIABLES;
+    let glyphs = |pixels: &'static str| {
+        PINNED_VARIABLES.set(vec![("ANTISLOP_PIXELS", Some(pixels))]);
+        let shown = text(&team(), (118, 44), 0);
+        PINNED_VARIABLES.take();
+        shown
+    };
+    let octant = |ch: char| ('\u{1cd00}'..='\u{1cde5}').contains(&ch);
+    assert!(glyphs("octant").chars().any(octant));
+    assert!(!glyphs("quadrant").chars().any(octant));
+}
+
+fn linear(rgb: Rgb) -> [f64; 3] {
+    [16, 8, 0].map(|shift| {
+        let part = f64::from((rgb >> shift) & 0xff) / 255.0;
+        if part <= 0.04045 {
+            part / 12.92
+        } else {
+            ((part + 0.055) / 1.055).powf(2.4)
+        }
+    })
+}
+
+fn luminance([r, g, b]: [f64; 3]) -> f64 {
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// WCAG contrast.
+fn contrast(a: Rgb, b: Rgb) -> f64 {
+    let (a, b) = (luminance(linear(a)), luminance(linear(b)));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// CIE L*a*b* of a linear color.
+fn lab([r, g, b]: [f64; 3]) -> [f64; 3] {
+    let curve = |part: f64| {
+        if part > 0.008856 {
+            part.cbrt()
+        } else {
+            7.787 * part + 16.0 / 116.0
+        }
+    };
+    let x = curve((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
+    let y = curve(luminance([r, g, b]));
+    let z = curve((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+    [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let squares = a.into_iter().zip(b).map(|(a, b)| (a - b).powi(2));
+    squares.sum::<f64>().sqrt()
+}
+
+/// What people without one kind of cone see (Machado et al. 2009).
+fn simulated(rgb: Rgb, kind: usize) -> [f64; 3] {
+    const MATRIX: [[[f64; 3]; 3]; 3] = [
+        [
+            [0.152286, 1.052583, -0.204868],
+            [0.114503, 0.786281, 0.099216],
+            [-0.003882, -0.048116, 1.051998],
+        ],
+        [
+            [0.367322, 0.860646, -0.227968],
+            [0.280085, 0.672501, 0.047413],
+            [-0.011820, 0.042940, 0.968881],
+        ],
+        [
+            [1.255528, -0.076749, -0.178779],
+            [-0.078411, 0.930809, 0.147602],
+            [0.004733, 0.691367, 0.303900],
+        ],
+    ];
+    let color = linear(rgb);
+    MATRIX[kind].map(|row| {
+        let parts = row.into_iter().zip(color);
+        parts.map(|(a, b)| a * b).sum::<f64>().clamp(0.0, 1.0)
+    })
+}
+
+const STATES: [State; 7] = [
+    State::Asking,
+    State::Failed,
+    State::Working,
+    State::Reviewing,
+    State::Waiting,
+    State::Planned,
+    State::Done,
+];
+
+#[test]
+fn everything_written_below_a_room_is_readable() {
+    for state in STATES {
+        for selected in [false, true] {
+            let strip = colors::strip(state, selected);
+            for (ink, paper) in [
+                (strip.title, strip.paper),
+                (strip.dim, strip.paper),
+                (strip.state, strip.paper),
+                strip.plate,
+                (0x1c2040, colors::bubble_paper(state)),
+            ] {
+                let contrast = contrast(ink, paper);
+                assert!(contrast >= 4.5, "{state:?}: {ink:06x} has {contrast:.1}");
+            }
+        }
+    }
+}
+
+#[test]
+fn states_differ_without_color_and_for_color_blind_eyes() {
+    // In words and signs.
+    let mut asking = team();
+    ask(&mut asking);
+    let shown = text(&asking, (170, 60), 0) + &text(&team(), (170, 60), 0);
+    let theme = office();
+    let states = [
+        ("!", "needs your decision"),
+        (theme.status_glyph(Health::Working.name()), "editing files"),
+        (theme.status_glyph(Health::Problem.name()), "failed"),
+        (theme.status_glyph(Health::Idle.name()), "queued"),
+        (theme.status_glyph(Health::Done.name()), "done"),
+    ];
+    let signs: std::collections::HashSet<_> = states.iter().map(|(sign, _)| *sign).collect();
+    assert_eq!(signs.len(), states.len(), "{states:?}");
+    for (sign, words) in states {
+        let state = format!("{sign} {words}");
+        assert!(shown.contains(&state), "{state}: {shown}");
+    }
+    // And in color, for people without one kind of cone. Done and waiting
+    // have the same plate: there the light, the sign and the word count.
+    for kind in 0..3 {
+        for (index, state) in STATES[..5].iter().enumerate() {
+            for other in &STATES[index + 1..5] {
+                let seen = |state: State| lab(simulated(colors::strip(state, false).plate.1, kind));
+                let apart = distance(seen(*state), seen(*other));
+                assert!(apart >= 15.0, "{state:?}, {other:?}: {apart:.0}");
+            }
+        }
+    }
+}
