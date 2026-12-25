@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod cli;
+pub mod code_review;
 pub mod code_size;
 pub mod content;
 mod core;

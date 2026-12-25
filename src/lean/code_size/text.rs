@@ -35,7 +35,7 @@ impl Exception {
 }
 
 impl Rule {
-    fn name(self) -> &'static str {
+    pub(in crate::lean) fn name(self) -> &'static str {
         match self {
             Self::FunctionLines => "function_lines",
             Self::FileLines => "file_lines",

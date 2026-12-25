@@ -77,6 +77,16 @@ pub enum Rule {
     TrailingSpaces,
 }
 
+impl Rule {
+    pub const ALL: [Rule; 5] = [
+        Self::FunctionLines,
+        Self::FileLines,
+        Self::Nesting,
+        Self::Parameters,
+        Self::TrailingSpaces,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     /// The change brought this over the limit.

@@ -703,6 +703,9 @@ pub(crate) const INTEGRATION_TASK_GOAL: &str = "Integrate every accepted code ch
 pub(crate) const INTEGRATION_TASK_SUMMARY: &str =
     "Integrate accepted code changes after all producers finish.";
 
+// code_review/inventory.rs
+pub(crate) const CHECK_TRAILING_SPACES: &str = "No line ends in spaces or tabs";
+
 // tasks/validation.rs
 pub(crate) const RISK_CATALOG_RULES: &str = "The catalog risks are ways this kind of work goes wrong, not extra deliverables. A risk is n/a when it does not bear on the goal, ok when the work shows no sign of it, and an issue only when the work exhibits that failure in something the goal needs. Its \"How to check\" says how to look for the failure; it never asks for an exhaustive graph, matrix, table or reconciliation.";
 
@@ -959,6 +962,12 @@ macro_rules! template {
     (SIZE_UNMEASURED) => { "Not measured, look at the size of these files yourself:\n{files}\n" };
     (CHANGES_TEXT) => { "The worker's changes are recorded as commits in this repository. \
          Inspect them with `git diff {base} {result}`.\nSummary:\n{stat}" };
+    // code_review
+    (CHECK_FUNCTION_LINES) => { "A function has at most {limit} lines of code" };
+    (CHECK_FILE_LINES) => { "A file has at most {limit} lines of code" };
+    (CHECK_NESTING) => { "Code nests at most {limit} levels deep" };
+    (CHECK_PARAMETERS) => { "A function takes at most {limit} parameters" };
+    (CHECK_PARTS_NOT_REACHED) => { "{unreached} of {parts} parts not reached" };
     // tasks/templates.rs
     (TEAM_SUMMARY) => { "`{}`: {use_for}; gates: {gates}; options: {}" };
     // tasks/validation.rs
