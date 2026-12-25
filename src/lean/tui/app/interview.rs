@@ -21,6 +21,21 @@ impl App {
                 self.view.after,
             );
         }
+        self.mark_resolved_question();
+    }
+
+    fn mark_resolved_question(&mut self) {
+        if self.view.after == 0 || self.history_replay_pending() {
+            return;
+        }
+        let asked = self
+            .view
+            .interview_question
+            .as_ref()
+            .map(|(event, _)| *event);
+        if let Some(form) = self.interview_forms.get_mut(&self.conversation) {
+            form.resolved = asked != Some(form.event);
+        }
     }
 
     fn should_autofocus_question(&self, event: u64) -> bool {

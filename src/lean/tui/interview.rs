@@ -51,6 +51,7 @@ pub struct Form {
     pub(in crate::lean::tui) summoned: bool,
     pub sending: bool,
     pub sent: bool,
+    pub(in crate::lean::tui) resolved: bool,
     pub error: Option<String>,
     pub(in crate::lean::tui) choice_areas: Vec<(ratatui::layout::Rect, usize)>,
     /// How far this body is scrolled down. `Form` moves it itself, and the
@@ -77,6 +78,7 @@ impl Form {
             summoned: false,
             sending: false,
             sent: false,
+            resolved: false,
             error: None,
             choice_areas: Vec::new(),
             scroll: 0,

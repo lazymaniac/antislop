@@ -1,12 +1,13 @@
 use super::*;
 use crate::lean::daemon::{Client, socket};
+use crate::lean::tui::config::ConfigEditor;
 use crate::lean::tui::decision_queue::PromptFocus;
 use crate::lean::tui::input_owner::{InputKind, InputOwner, Mode};
 use crate::lean::tui::view::Comment;
 use crate::lean::tui::{Kind, WorkbenchTab};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
-use serde_json::{Value, from_str, json};
+use serde_json::{Value, from_str, from_value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::sync::mpsc::{Receiver, channel};
@@ -273,9 +274,102 @@ fn a_decision_arriving_waits_behind_the_modal() {
     nothing_sent(&requests);
 }
 
+fn typed(app: &mut App, text: &str) {
+    for ch in text.chars() {
+        press(app, KeyCode::Char(ch));
+    }
+}
+
+fn with_question(app: &mut App) {
+    app.view.workflow_phase = Some("interview".into());
+    app.view.interview_question = Some((
+        1,
+        from_value(json!({
+            "id": "scope", "context": "Scope.", "question": "Which scope?",
+            "options": [
+                {"label": "Small", "description": "Earlier delivery"},
+                {"label": "Full", "description": "More complete"}
+            ]
+        }))
+        .unwrap(),
+    ));
+    app.sync_interview();
+}
+
+fn config_editor() -> ConfigEditor {
+    ConfigEditor::new(
+        include_str!("../../../../../examples/antislop.toml"),
+        "project.toml".into(),
+    )
+    .unwrap()
+}
+
+fn typed_answer(app: &mut App) {
+    press(app, KeyCode::Down);
+    press(app, KeyCode::Down);
+    typed(app, "both");
+    press(app, KeyCode::Esc);
+}
+
+fn send_chat(app: &mut App) {
+    app.input = InputBuffer::with_text("sent");
+    app.submit();
+    assert!(app.sending && app.input.is_empty());
+}
+
+fn send_comment(app: &mut App) {
+    app.editor = Some(Editor {
+        diff_anchor: None,
+        target: "plan".into(),
+        input: InputBuffer::with_text("remark"),
+    });
+    app.submit_comment();
+    assert!(app.sending_comment && app.editor.is_none());
+}
+
+fn receive(app: &mut App, event: Value) {
+    app.apply_update(Update::Events {
+        conversation: app.conversation.clone(),
+        generation: app.generation,
+        events: vec![event],
+        idle: true,
+        observer: false,
+    });
+}
+
+#[test]
+fn quit_ignores_a_typed_answer_once_its_question_is_resolved_elsewhere() {
+    for switched_away in [false, true] {
+        let mut app = App::test_app();
+        receive(
+            &mut app,
+            json!({"seq": 1, "kind": "interview_question", "payload": {
+                "id": "scope", "context": "Scope.", "question": "Which scope?",
+                "options": [
+                    {"label": "Small", "description": "Earlier delivery"},
+                    {"label": "Full", "description": "More complete"}
+                ]
+            }}),
+        );
+        typed_answer(&mut app);
+        assert_eq!(app.interview_forms["test-conv"].input.text, "both");
+        receive(
+            &mut app,
+            json!({"seq": 2, "kind": "workflow", "payload": {"phase": "planning"}}),
+        );
+        assert!(app.view.interview_question.is_none());
+        if switched_away {
+            app.open("other".into());
+        }
+        app.set_focus(Focus::Graph);
+        assert!(!press(&mut app, KeyCode::Char('q')), "{switched_away}");
+        assert!(app.confirm.is_none());
+    }
+}
+
 #[test]
 fn quit_asks_when_anything_is_unsent() {
-    let unsent: [fn(&mut App); 6] = [
+    let unsent: [fn(&mut App); 14] = [
         |app| app.input = InputBuffer::with_text("draft"),
         |app| {
             app.agent_drafts
@@ -301,6 +395,41 @@ fn quit_asks_when_anything_is_unsent() {
             app.comment_drafts.insert("key".into(), "draft".into());
             app.open("c1".into());
         },
+        |app| {
+            with_question(app);
+            typed_answer(app);
+            assert_eq!(app.interview_forms["c1"].input.text, "both");
+            assert!(!app.interview_visible());
+        },
+        |app| {
+            app.config_editor = Some(config_editor());
+            typed(app, "x");
+            press(app, KeyCode::Esc);
+            assert!(app.config_editor.as_ref().unwrap().is_dirty());
+            assert_eq!(app.input_owner(InputKind::Key), InputOwner::Navigation);
+        },
+        |app| {
+            app.config_editor = Some(config_editor());
+            typed(app, "x");
+            press(app, KeyCode::Esc);
+            let draft = app.config_editor.take().unwrap();
+            app.config_drafts.insert("other project".into(), draft);
+        },
+        send_chat,
+        |app| {
+            send_chat(app);
+            app.open("other".into());
+        },
+        send_comment,
+        |app| {
+            send_comment(app);
+            app.open("other".into());
+        },
+        |app| {
+            with_question(app);
+            typed_answer(app);
+            app.open("other".into());
+        },
     ];
     for (index, write) in unsent.into_iter().enumerate() {
         let (mut app, _requests, _directory) = daemon_app();
@@ -312,6 +441,21 @@ fn quit_asks_when_anything_is_unsent() {
         press(&mut app, KeyCode::Char('q'));
         assert!(!press(&mut app, KeyCode::Char('y')), "case {index}");
     }
+}
+
+#[test]
+fn quit_ignores_a_sent_answer_and_an_unchanged_configuration() {
+    let mut app = App::test_app();
+    with_question(&mut app);
+    let conversation = app.conversation.clone();
+    let form = app.interview_forms.get_mut(&conversation).unwrap();
+    form.input = InputBuffer::with_text("delivered");
+    form.sent = true;
+    app.config_editor = Some(config_editor());
+    press(&mut app, KeyCode::Esc);
+    app.set_focus(Focus::Graph);
+    assert!(!press(&mut app, KeyCode::Char('q')));
+    assert!(app.confirm.is_none());
 }
 
 #[test]

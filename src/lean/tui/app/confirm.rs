@@ -69,14 +69,13 @@ fn written(text: &str) -> bool {
 
 fn holds_unsent(
     input: &InputBuffer,
-    failed_send: &Option<String>,
-    editor: &Option<Editor>,
-    failed_comment: &Option<Editor>,
+    sends: [&Option<String>; 2],
+    editors: [&Option<Editor>; 3],
     comment_drafts: &HashMap<String, String>,
 ) -> bool {
     written(&input.text)
-        || failed_send.as_deref().is_some_and(written)
-        || [editor, failed_comment]
+        || sends.into_iter().flatten().any(|text| written(text))
+        || editors
             .into_iter()
             .flatten()
             .any(|editor| written(&editor.input.text))
@@ -150,9 +149,8 @@ impl App {
     fn has_unsent_drafts(&self) -> bool {
         let active = holds_unsent(
             &self.input,
-            &self.failed_send,
-            &self.editor,
-            &self.failed_comment,
+            [&self.failed_send, &self.pending_send],
+            [&self.editor, &self.failed_comment, &self.pending_comment],
             &self.comment_drafts,
         ) || (self.history_index.is_some() && written(&self.history_draft));
         let other_saved = self
@@ -162,9 +160,8 @@ impl App {
             .any(|(_, state)| {
                 holds_unsent(
                     &state.input,
-                    &state.failed_send,
-                    &state.editor,
-                    &state.failed_comment,
+                    [&state.failed_send, &state.pending_send],
+                    [&state.editor, &state.failed_comment, &state.pending_comment],
                     &state.comment_drafts,
                 )
             });
@@ -180,6 +177,16 @@ impl App {
                 .values()
                 .any(|composer| written(&composer.input.text))
             || self.image_drafts.values().any(|images| !images.is_empty())
+            // `resolved` updates only for the open conversation, so elsewhere this may ask needlessly.
+            || self
+                .interview_forms
+                .values()
+                .any(|form| !form.sent && !form.resolved && written(&form.input.text))
+            || self
+                .config_editor
+                .iter()
+                .chain(self.config_drafts.values())
+                .any(|editor| editor.is_dirty())
     }
 
     pub(in crate::lean::tui) fn draw_confirm(&self, frame: &mut Frame, theme: &Theme) {

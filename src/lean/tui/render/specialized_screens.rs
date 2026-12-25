@@ -206,15 +206,18 @@ fn draw_workbench(
         }
     }
     if let Some(notice) = &app.notice {
-        frame.render_widget(
-            Paragraph::new(theme.clean(notice)).style(theme.warning()),
-            Rect::new(
-                areas.footer.x,
-                areas.footer.bottom().saturating_sub(1),
-                areas.footer.width,
-                1,
-            ),
+        let row = Rect::new(
+            areas.footer.x,
+            areas.footer.bottom().saturating_sub(1),
+            areas.footer.width,
+            1,
         );
+        frame.render_widget(Clear, row);
+        frame.render_widget(
+            Paragraph::new(theme.clean(notice)).style(theme.card().patch(theme.warning())),
+            row,
+        );
+        app.chrome_keys.retain(|(hit, _, _)| !hit.intersects(row));
     }
     app.sync_native_views();
     true

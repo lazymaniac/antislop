@@ -137,12 +137,36 @@ impl App {
 
     pub(in crate::lean::tui) fn submit_agent_message(&mut self) {
         let Some(target) = self.agent_message_target() else {
+            self.report_unloaded_task();
             return;
         };
         let Some(send) = self.prepare_agent_message(target) else {
             return;
         };
         send.spawn();
+    }
+
+    fn report_unloaded_task(&mut self) {
+        let Some(details) = self
+            .details
+            .as_ref()
+            .filter(|details| details.selected_round.is_none())
+        else {
+            return;
+        };
+        let written = details
+            .drafts
+            .borrow()
+            .get(&details.composer_key())
+            .is_some_and(|composer| !composer.input.text.trim().is_empty());
+        if !written {
+            return;
+        }
+        let reason = details
+            .fetch_error
+            .as_deref()
+            .unwrap_or("the task is still loading");
+        self.notice = Some(format!("✗ {reason}; the message is kept"));
     }
 
     fn agent_message_target(&self) -> Option<AgentMessageTarget> {

@@ -10,6 +10,8 @@ use crate::lean::tui::tests::{
     chat_app_with_a_queued_approval, chat_app_with_a_queued_completion,
     chat_app_with_a_queued_question, interview_question_event, key_press, raised, test_app,
 };
+use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 
 #[test]
@@ -588,6 +590,66 @@ fn composer_returns_to_previous_surface() {
     );
     assert!(!app.details.as_ref().unwrap().editing);
     assert_eq!(app.navigation.focus, NavigationFocus::WorkbenchList);
+}
+
+#[test]
+fn sending_before_the_task_loads_says_so_and_keeps_the_message() {
+    let mut app = App::test_app();
+    app.open("loading".into());
+    app.open_details("worker:t1".into());
+
+    app.key(key_press(KeyCode::Char('i')));
+    app.key(key_press(KeyCode::Enter));
+    assert_eq!(app.notice, None);
+
+    app.key(key_press(KeyCode::Char('x')));
+    app.key(key_press(KeyCode::Enter));
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("✗ the task is still loading; the message is kept")
+    );
+    for (width, height) in [(100, 30), (80, 24)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let (y, row) = (0..height)
+            .map(|y| {
+                let cells = (0..width).map(|x| buffer[(x, y)].symbol());
+                (y, cells.collect::<String>())
+            })
+            .find(|(_, row)| row.contains("✗ the task is still loading"))
+            .unwrap();
+        let shown = row.trim_end().trim_end_matches("TXT").trim();
+        assert_eq!(shown, "✗ the task is still loading; the message is kept");
+        for column in 0..width {
+            app.mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            });
+            let details = app.details.as_ref().unwrap();
+            assert!(
+                details.editing
+                    && app.picker.is_none()
+                    && details.drafts.borrow()[&details.composer_key()].input.text == "x",
+                "a click at {column} under the notice sent a hidden key at {width}x{height}"
+            );
+        }
+    }
+
+    app.details.as_mut().unwrap().fetch_failed("disk is gone");
+    app.key(key_press(KeyCode::Enter));
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("✗ disk is gone; the message is kept")
+    );
+    let details = app.details.as_ref().unwrap();
+    assert!(details.editing);
+    assert_eq!(
+        details.drafts.borrow()[&details.composer_key()].input.text,
+        "x"
+    );
 }
 
 #[test]
