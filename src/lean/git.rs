@@ -29,6 +29,8 @@ use crate::{Error, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const KEEP_STALE_WORKTREES_THROUGH_AUTO_GC: &str = "gc.worktreePruneExpire=never";
+
 pub(super) fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
     #[cfg(test)]
     test_observation::arguments(args);
@@ -42,6 +44,7 @@ pub(super) fn command(dir: &Path) -> Command {
     command
         .arg("-C")
         .arg(dir)
+        .args(["-c", KEEP_STALE_WORKTREES_THROUGH_AUTO_GC])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0");
     command

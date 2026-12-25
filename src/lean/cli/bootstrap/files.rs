@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::paths::sync_directory;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::os::fd::AsRawFd;
@@ -117,7 +118,7 @@ pub(super) fn sync_file(path: &Path) -> Result<()> {
 pub(super) fn directory_sync(directory: &Path) -> Result<()> {
     #[cfg(test)]
     super::tests::fail("sync", directory)?;
-    File::open(directory)?.sync_all().map_err(Into::into)
+    sync_directory(directory)
 }
 
 pub(super) fn lock(parent: &Path) -> Result<File> {

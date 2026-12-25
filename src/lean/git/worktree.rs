@@ -201,9 +201,17 @@ pub fn worktree_project(path: &Path) -> Result<PathBuf> {
     }
 }
 
-/// Forgets worktrees whose directories are gone.
-pub fn prune_worktrees(project: &Path) -> Result<()> {
-    ok(project, &["worktree", "prune"]).map(|_| ())
+pub(crate) fn is_registered_worktree(project: &Path, path: &Path) -> Result<bool> {
+    let resolved = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => parent.canonicalize().ok().map(|parent| parent.join(name)),
+        _ => None,
+    };
+    let list = ok(project, &["worktree", "list", "--porcelain"])?;
+    Ok(list
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .map(Path::new)
+        .any(|listed| listed == path || resolved.as_deref() == Some(listed)))
 }
 
 /// Whether a checkout has no uncommitted change, ignored files aside.

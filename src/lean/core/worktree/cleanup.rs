@@ -268,6 +268,9 @@ impl Core {
                     _ => continue,
                 };
                 let path = entry.path();
+                if self.store.repair_pending(&path) {
+                    continue;
+                }
                 let Some(_lease) = self.try_lease_worktree(&path) else {
                     return Ok(false);
                 };
@@ -308,7 +311,18 @@ impl Core {
                 )?;
             }
         }
+        let checked_out = if self.store.pending_repairs()?.is_empty() {
+            Default::default()
+        } else {
+            git::checked_out_branches(project)?
+        };
         for branch in git::branches(project, "antislop/")? {
+            if checked_out
+                .get(&format!("refs/heads/{branch}"))
+                .is_some_and(|at| self.store.repair_pending(at))
+            {
+                continue;
+            }
             require(
                 !self.store.paused(conversation)?,
                 "session cleanup is paused; continue to resume cleanup",
@@ -375,7 +389,7 @@ impl Core {
                 let Some(kind) = checkout_kind_for_task(&self.store, &name, &task)? else {
                     continue;
                 };
-                if !eligible(&task, kind) {
+                if !eligible(&task, kind) || self.store.repair_pending(&path) {
                     continue;
                 }
                 let Some(lease) = self.try_lease_worktree(&path) else {

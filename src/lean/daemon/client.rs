@@ -174,7 +174,7 @@ impl Client {
     /// reads. Every request still carries this client's identity and is
     /// authorized by the daemon independently.
     pub(crate) fn open_reusable_connection(&self) -> Result<SessionConnection> {
-        let stream = UnixStream::connect(&self.socket)?;
+        let stream = self.dial().map_err(|failure| failure.error)?;
         stream.set_read_timeout(Some(Duration::from_secs(10)))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         Ok(SessionConnection {
@@ -183,8 +183,23 @@ impl Client {
         })
     }
 
+    fn dial(&self) -> std::result::Result<UnixStream, RequestFailure> {
+        UnixStream::connect(&self.socket).map_err(|error| {
+            let gone = !self.state.join("core.db").exists()
+                && (self.origin.is_some() || !self.state.exists());
+            if gone {
+                RequestFailure {
+                    error: moved(&self.state),
+                    delivery_uncertain: false,
+                }
+            } else {
+                error.into()
+            }
+        })
+    }
+
     fn call_once(&self, request: &Request) -> std::result::Result<Value, RequestFailure> {
-        let mut stream = UnixStream::connect(&self.socket)?;
+        let mut stream = self.dial()?;
         let timeout = match request {
             // Accepting/resuming can prepare and revalidate retained Git inputs.
             // A local read timeout cannot cancel that operation: it only loses
@@ -311,6 +326,9 @@ fn prepare_client(
     executable: &Path,
 ) -> Result<(Client, PathBuf, PathBuf)> {
     let executable = executable.canonicalize()?;
+    if !state.is_dir() {
+        return Err(moved(state));
+    }
     super::super::Store::check_runtime_repository(
         &state.join("core.db"),
         &super::super::paths::project_identity(project)?,
@@ -325,7 +343,11 @@ fn prepare_client(
         executable.clone(),
     ));
     if let Some(parent) = client.socket.parent() {
-        private_directory(parent)?;
+        if parent == state {
+            check_private_directory(parent)?;
+        } else {
+            private_directory(parent)?;
+        }
     }
     Ok((client, config, executable))
 }

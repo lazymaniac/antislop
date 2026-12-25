@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::core::worktree::paths::prune_worktrees;
 
 struct FinishLease<'a> {
     core: &'a Core,
@@ -14,6 +15,10 @@ impl Drop for FinishLease<'_> {
             .expect("session finish mutex")
             .remove(self.conversation);
     }
+}
+
+fn cleanup_pending_text(error: &Error) -> String {
+    format!("Session cleanup is pending: {error}")
 }
 
 impl Core {
@@ -69,13 +74,54 @@ impl Core {
     }
 
     /// Streaming clients stay until the final branch and cleanup summary are recorded.
-    pub(in crate::lean) fn frontend_idle(&self, conversation: &str) -> Result<bool> {
+    pub(in crate::lean) fn frontend_idle(
+        &self,
+        conversation: &str,
+        delivered: u64,
+    ) -> Result<bool> {
         if !self.is_idle(conversation) {
             return Ok(false);
         }
-        Ok(self
+        if self
             .pending_session_completion(&self.store.conversation(conversation)?)?
-            .is_none())
+            .is_none()
+        {
+            return Ok(true);
+        }
+        let Err(wait) = self.require_repaired_session_checkout(conversation) else {
+            return Ok(false);
+        };
+        let wait = cleanup_pending_text(&wait);
+        Ok(self
+            .last_cleanup_pending(conversation)?
+            .is_some_and(|(seq, text)| seq <= delivered && text == wait))
+    }
+
+    fn last_cleanup_pending(&self, conversation: &str) -> Result<Option<(u64, String)>> {
+        Ok(self
+            .store
+            .db()
+            .query_row(
+                "SELECT seq,json_extract(payload,'$.text') FROM events WHERE conversation_id=?1 AND kind='session_cleanup_pending'
+                 AND seq>coalesce((SELECT max(seq) FROM events WHERE conversation_id=?1 AND kind IN (SELECT value FROM json_each(?2))),0)
+                 ORDER BY seq DESC LIMIT 1",
+                [conversation, &json!(CLEANUP_NOTICE_ENDS).to_string()],
+                |row| Ok((row.get::<_, i64>(0)? as u64, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub(in crate::lean) fn require_repaired_session_checkout(
+        &self,
+        conversation: &str,
+    ) -> Result<()> {
+        if !self.session_branch_path(conversation).try_exists()? {
+            return Ok(());
+        }
+        self.store.require_repaired(
+            "session checkout",
+            &self.load_session_branch(conversation)?.worktree,
+        )
     }
 
     pub(in crate::lean) fn finish_idle_sessions(self: &Arc<Self>) {
@@ -98,38 +144,39 @@ impl Core {
                     continue;
                 }
             }
-            let result = {
-                // Match plan publication and deletion: plans precede the lifecycle fence.
-                let plans = self.activity.plans.lock().expect("plans mutex");
-                let lifecycle = self
-                    .locks
-                    .session_lifecycle
-                    .lock()
-                    .expect("session lifecycle mutex");
-                if !self.is_idle_with_plans(&conversation.id, &plans) {
-                    continue;
+            let result = match self.require_repaired_session_checkout(&conversation.id) {
+                Err(wait) => Err(wait),
+                Ok(()) => {
+                    // Match plan publication and deletion: plans precede the lifecycle fence.
+                    let plans = self.activity.plans.lock().expect("plans mutex");
+                    let lifecycle = self
+                        .locks
+                        .session_lifecycle
+                        .lock()
+                        .expect("session lifecycle mutex");
+                    if !self.is_idle_with_plans(&conversation.id, &plans) {
+                        continue;
+                    }
+                    self.activity
+                        .finishing
+                        .lock()
+                        .expect("session finish mutex")
+                        .insert(conversation.id.clone());
+                    let lease = FinishLease {
+                        core: self,
+                        conversation: &conversation.id,
+                    };
+                    drop(lifecycle);
+                    drop(plans);
+                    let result = self.finish_session_result(&conversation);
+                    drop(lease);
+                    result
                 }
-                self.activity
-                    .finishing
-                    .lock()
-                    .expect("session finish mutex")
-                    .insert(conversation.id.clone());
-                let lease = FinishLease {
-                    core: self,
-                    conversation: &conversation.id,
-                };
-                drop(lifecycle);
-                drop(plans);
-                let result = self.finish_session_result(&conversation);
-                drop(lease);
-                result
             };
             if let Err(error) = result {
-                let text = format!("Session cleanup is pending: {error}");
-                let previous: Option<String> = self.store.db().query_row(
-                    "SELECT json_extract(payload,'$.text') FROM events WHERE conversation_id=?1 AND kind='session_cleanup_pending' ORDER BY seq DESC LIMIT 1",
-                    [&conversation.id], |row| row.get(0)).optional().ok().flatten();
-                if previous.as_deref() != Some(&text) {
+                let text = cleanup_pending_text(&error);
+                let previous = self.last_cleanup_pending(&conversation.id).ok().flatten();
+                if previous.is_none_or(|(_, previous)| previous != text) {
                     let _ = self.store.append_event(
                         &conversation.id,
                         None,
@@ -281,7 +328,7 @@ impl Core {
                     ],
                 )?;
             }
-            git::prune_worktrees(&project)?;
+            prune_worktrees(&self.store, &project)?;
             (Some(record.branch), Some(commit))
         } else {
             (None, None)
@@ -317,6 +364,24 @@ impl Core {
             summaries.push(format!("{title}: {summary}"));
         }
         Ok(crate::lean::tasks::bound(&summaries.join("\n"), 2_000))
+    }
+
+    /// Commit result files the session checkout still holds, so a merge before
+    /// the session is finalized delivers all of them.
+    pub(in crate::lean) fn preserve_session_result(&self, conversation: &str) -> Result<()> {
+        if self.persisted_session_branch(conversation)?.is_none() {
+            return Ok(());
+        }
+        let record = self.load_session_branch(conversation)?;
+        if !record.worktree.exists() {
+            return Ok(());
+        }
+        let tasks = self.store.latest_plan(conversation)?;
+        let before = git::head(&record.worktree)?;
+        if self.preserve_final_result(&record, &tasks)? != before {
+            git::ok(&record.worktree, &["reset", "--quiet"])?;
+        }
+        Ok(())
     }
 
     fn preserve_final_result(&self, record: &SessionBranch, tasks: &[Task]) -> Result<String> {
@@ -626,7 +691,7 @@ mod tests {
             .unwrap()
             .remove(&conversation.id);
         assert!(
-            core.frontend_idle(&conversation.id).unwrap(),
+            core.frontend_idle(&conversation.id, 0).unwrap(),
             "streaming clients can exit after the completion summary"
         );
 

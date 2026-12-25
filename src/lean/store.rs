@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 
 #[path = "store/agent_exchange.rs"]
 mod agent_exchange;
@@ -63,6 +64,7 @@ pub struct Store {
     // Serializes idempotent requests so a concurrent retry waits for the
     // first attempt's recorded result.
     operations: Mutex<()>,
+    prune_blocked: AtomicBool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

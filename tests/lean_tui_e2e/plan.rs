@@ -411,8 +411,9 @@ fn pl_002_comments_and_accept_guard() {
 
     // Switch back to the original conversation.
     tui.key(CTRL_O);
-    tui.wait_text("Plan fixture scope");
-    tui.paste("Plan fixture scope");
+    // The picker titles a session by its branch, which slugs the scope.
+    tui.wait_text("plan fixture scope");
+    tui.paste("plan fixture scope");
     tui.key(ENTER);
     tui.wait_text("Commentable Plan");
 
@@ -710,17 +711,14 @@ fn pl_004_rejection_cancel_vs_submit() {
         plan_statuses(&fixture, &plan_id) == vec!["cancelled"]
     });
     let db = fixture.db();
-    let reason_recorded: bool = db
-        .query_row(
+    crate::common::wait_until("plan_rejected event with the user's reason", || {
+        db.query_row(
             "SELECT COUNT(*) > 0 FROM events WHERE conversation_id = ?1 AND kind = 'plan_rejected' AND payload LIKE '%Do not use this approach%'",
             [&fixture.conversation],
             |row| row.get(0),
         )
-        .unwrap();
-    assert!(
-        reason_recorded,
-        "plan_rejected event must record the user's rejection reason"
-    );
+        .unwrap()
+    });
 
     helpers::quit(tui, &mut fixture);
 }

@@ -195,7 +195,7 @@ fn ui_cf_002() {
     // Adding a profile with Ctrl+N appends the entry immediately.
     fg.key(SHIFT_RIGHT);
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("> profiles (24)");
+    fg.wait_text("> profiles (6)");
     fg.key(CTRL_N_BYTE);
     fg.wait_text("new-profile-1");
     fg.key(CTRL_S);
@@ -211,18 +211,18 @@ fn ui_cf_002() {
     fg.wait_text("Saved and applied live.");
 
     // Navigate to the baseline routing.orchestration entry: from the routing
-    // section start (alphabetical), orchestration is the eighth table.
+    // section start (alphabetical), orchestration is the seventh table.
     fg.key(SHIFT_RIGHT);
     fg.key(SHIFT_RIGHT);
-    fg.wait_text("> routing (30)");
-    for _ in 0..14 {
+    fg.wait_text("> routing (26)");
+    for _ in 0..12 {
         fg.key(DOWN);
     }
     fg.wait_text("routing.orchestration.executor");
 
     // Deleting the entry removes it from the field list...
     fg.key(CTRL_D_BYTE);
-    fg.wait_text("> routing (28)");
+    fg.wait_text("> routing (24)");
 
     // ...but saving is rejected by the baseline routing.orchestration guard,
     // and the file on disk keeps the entry.

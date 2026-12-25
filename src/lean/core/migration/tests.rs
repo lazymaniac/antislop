@@ -1,3 +1,5 @@
+mod relocation;
+
 use super::*;
 use crate::config::Config;
 use crate::lean::core::task::runtime;
@@ -6,6 +8,7 @@ use crate::lean::store::{RunContext, TurnStatus};
 use rusqlite::params;
 use serde_json::Value;
 use std::cmp::Reverse;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::symlink;
 use tempfile::TempDir;
 

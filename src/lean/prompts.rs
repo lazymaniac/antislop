@@ -155,6 +155,8 @@ pub(crate) const COORDINATION_GUIDANCE: &str = "\nCoordinate execution of the ac
 pub(crate) const ORCHESTRATOR_EXECUTION_RULES: &str =
     "Inspect project files read-only. Coordinate through MCP.";
 
+pub(crate) const RESOLVE_MERGE_CONFLICTS: &str = "main has not moved. Resolve the listed files in `checkout`, a separate checkout that is yours to edit: keep the intent of both sides and leave no conflict markers. Read both histories when the intent is unclear, and use ask_user only if the two sides want different behavior. Stage each file there with `git add` or `git rm`, but do not commit. Then call merge_session_with_main again. Do not edit the user's checkout and do not plan tasks for this.";
+
 pub(crate) const CURRENT_TASK_STATES_LABEL: &str = "Task states for this turn";
 
 pub(crate) const OPEN_AGENT_QUESTIONS_LABEL: &str = "Pending agent questions";

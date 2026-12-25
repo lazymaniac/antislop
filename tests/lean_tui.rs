@@ -6367,6 +6367,7 @@ mod config_editor_acceptance {
     impl Daemon {
         fn start(project: &Path, config: &Path, state: &Path, registry: &Path) -> Self {
             test_socket(state);
+            antislop::lean::daemon::private_directory(state).unwrap();
             let child = Command::new(env!("CARGO_BIN_EXE_antislop"))
                 .args(["__core"])
                 .arg(project)

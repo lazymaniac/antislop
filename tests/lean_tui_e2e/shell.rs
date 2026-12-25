@@ -163,7 +163,7 @@ fn branch_and_clock() {
     }
     fixture.restart_daemon();
     clear_stopped_sentinel(&fixture);
-    let mut tui = fixture.foreground(100, 26, Keyboard::Enhanced);
+    let mut tui = fixture.foreground(180, 26, Keyboard::Enhanced);
     tui.wait_for("project branch and unioned 00:10 clock in header", |d| {
         let text = d.text();
         let first_line = text.lines().next().unwrap_or("");
@@ -360,8 +360,7 @@ fn min_viewport_guard() {
     tui.key(helpers::CTRL_T);
     tui.wait_text("Summary");
     tui.key(b"3");
-    tui.wait_text("guard-select-witness");
-    let (ox, oy) = tui.wait_text("guard-select-witness");
+    let (ox, oy) = tui.wait_body_text("guard-select-witness");
     // SGR tracking reports movement under a held button as a fresh press.
     tui.mouse(0, ox, oy, true);
     tui.mouse(0, ox + 5, oy, true);

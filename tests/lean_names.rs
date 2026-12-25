@@ -2,16 +2,20 @@ mod common;
 mod support;
 
 use antislop::config::Config;
+use antislop::lean::daemon::{Client, ControlRequest, Request};
 use antislop::lean::store::Task;
 use antislop::lean::tasks::Team;
+use antislop::lean::tui::{App, InputBuffer, update_channel};
 use antislop::lean::{Core, Startup, names, paths};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Terminal, backend::TestBackend};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -497,4 +501,395 @@ fn an_interrupted_writer_continues_after_migration() {
         let task = core.store.task_by_id(&task.id).unwrap().unwrap();
         task.status == "coordinating" && core.is_idle(&conversation)
     });
+}
+
+struct Renaming {
+    _daemon_stopped_before_removal: common::DaemonStateGuard,
+    _directory: common::TestDir,
+    project: PathBuf,
+    projects: PathBuf,
+    config_path: PathBuf,
+    config: Config,
+}
+
+impl Renaming {
+    fn new(project_name: &str) -> Self {
+        let directory = common::tempdir();
+        let root = directory.path().canonicalize().unwrap();
+        let state_root = root.join("s");
+        // SAFETY: every test of this binary holds `exclusive`.
+        unsafe {
+            env::set_var("ANTISLOP_STATE_ROOT", &state_root);
+        }
+        let project = init_project(&root.join(project_name));
+        let (codex, agy) = fake_clis(&root);
+        let config = test_config(&codex, &agy);
+        let config_path = root.join("antislop.toml");
+        let text = common::fixture_config_toml(&codex, Some(&agy))
+            .replace("local_commits = true", "local_commits = false");
+        fs::write(&config_path, text).unwrap();
+        let projects = state_root.join("projects");
+        fs::create_dir_all(&projects).unwrap();
+        Self {
+            _daemon_stopped_before_removal: common::DaemonStateGuard(projects.join("project")),
+            _directory: directory,
+            project,
+            projects,
+            config_path,
+            config,
+        }
+    }
+
+    fn former_state(&self, name: &str) -> PathBuf {
+        let identity = paths::project_identity(&self.project).unwrap();
+        let state = self.projects.join(name);
+        fs::create_dir(&state).unwrap();
+        fs::set_permissions(&state, PermissionsExt::from_mode(0o700)).unwrap();
+        if name != identity {
+            fs::write(state.join(".project-id"), identity).unwrap();
+        }
+        state
+    }
+
+    fn legacy_state(&self) -> PathBuf {
+        self.former_state(&paths::project_identity(&self.project).unwrap())
+    }
+
+    fn connect(&self, state: &Path) -> Client {
+        Client::connect(
+            &self.project,
+            &self.config_path,
+            state,
+            Path::new(env!("CARGO_BIN_EXE_antislop")),
+        )
+        .unwrap()
+    }
+
+    fn cli(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_antislop"))
+            .current_dir(&self.project)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    fn databases(&self) -> Vec<PathBuf> {
+        fs::read_dir(&self.projects)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.join("core.db").exists())
+            .collect()
+    }
+}
+
+fn released(state: &Path) {
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(state.join("core.lock"))
+        .unwrap();
+    common::wait_until("the state stayed locked", || {
+        common::daemon_lock_released_file(&lock).is_ok()
+    });
+}
+
+fn daemon_pid(client: &Client) -> i64 {
+    client
+        .call(&Request::Control(ControlRequest::Identity))
+        .unwrap()["pid"]
+        .as_i64()
+        .unwrap()
+}
+
+fn query(state: &Path, sql: &str) -> Vec<String> {
+    let db = rusqlite::Connection::open(state.join("core.db")).unwrap();
+    let mut statement = db.prepare(sql).unwrap();
+    statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn durable_rows(state: &Path) -> Vec<String> {
+    [
+        "SELECT id||' '||project FROM conversations ORDER BY id",
+        "SELECT id||' '||plan_id||' '||spec FROM tasks ORDER BY id",
+        "SELECT seq||' '||author||' '||text FROM messages ORDER BY seq",
+    ]
+    .iter()
+    .flat_map(|sql| query(state, sql))
+    .collect()
+}
+
+fn repository_work(project: &Path, state: &Path) -> Vec<String> {
+    let mut work = vec![git(
+        project,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/heads",
+        ],
+    )];
+    let mut checkouts: Vec<_> = fs::read_dir(state.join("worktrees"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    checkouts.sort();
+    for checkout in checkouts {
+        work.push(format!(
+            "{:?}: {}",
+            checkout.file_name().unwrap(),
+            git(&checkout, &["status", "--porcelain"])
+        ));
+        work.push(git(&checkout, &["diff", "--cached"]));
+    }
+    work
+}
+
+fn dirty(checkout: &Path) {
+    fs::write(checkout.join("staged"), "staged\n").unwrap();
+    git(checkout, &["add", "staged"]);
+    fs::write(checkout.join("README.md"), "unstaged\n").unwrap();
+    fs::write(checkout.join("untracked"), "untracked\n").unwrap();
+}
+
+#[test]
+fn legacy_state_migrates_with_work_intact() {
+    let _exclusive = exclusive();
+    let fixture = Renaming::new("project");
+    let legacy = fixture.legacy_state();
+    let (core, _, _) = blocked_writers(&legacy, &fixture.project, fixture.config.clone());
+    drop(core);
+    released(&legacy);
+    for entry in fs::read_dir(legacy.join("worktrees")).unwrap() {
+        dirty(&entry.unwrap().path());
+    }
+    let log = legacy.join("activation-logs/a");
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, "log").unwrap();
+    rusqlite::Connection::open(legacy.join("core.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO runtime_activations(id,executable,build,project,config,launch_path,
+             state,signature,generation,config_revision,log,created_ms)
+             VALUES('a','a','a','a','a','a','applied','a',0,'a',?1,0)",
+            [log.to_str().unwrap()],
+        )
+        .unwrap();
+    let rows = durable_rows(&legacy);
+    let work = repository_work(&fixture.project, &legacy);
+    assert!(work.len() > 1, "the writers left worktrees");
+
+    let opened = paths::open_project_state(&fixture.project).unwrap();
+
+    let state = opened.path;
+    assert_eq!(opened.notice, None);
+    assert_eq!(state, fixture.projects.join("project"));
+    assert!(!legacy.exists());
+    let client = fixture.connect(&state);
+    daemon_pid(&client);
+    assert_eq!(client.state_dir(), state);
+    let migrated = |state: &Path| {
+        let now = durable_rows(state);
+        for row in &rows {
+            assert!(now.contains(row), "{row} is gone from {now:#?}");
+        }
+        assert_eq!(repository_work(&fixture.project, state), work);
+        assert!(!state.join(".renamed-from").exists());
+        assert_eq!(
+            query(state, "SELECT log FROM runtime_activations"),
+            [state.join("activation-logs/a").to_str().unwrap()]
+        );
+        let former = legacy.to_str().unwrap();
+        for stored in [
+            "SELECT cwd||add_dirs FROM run_contexts",
+            "SELECT log FROM runtime_activations",
+            "SELECT current FROM runtime_moves",
+        ] {
+            let paths = query(state, stored);
+            assert!(!paths.is_empty(), "{stored}");
+            assert!(paths.iter().all(|path| !path.contains(former)), "{paths:?}");
+        }
+        assert!(query(state, "SELECT current FROM runtime_moves WHERE done=0").is_empty());
+        assert_eq!(
+            git(&fixture.project, &["worktree", "list", "--porcelain"]).find(former),
+            None
+        );
+    };
+    migrated(&state);
+    let stopped = fixture.cli(&["stop", "--force"]);
+    assert!(
+        String::from_utf8_lossy(&stopped.stdout).contains("daemon stopped"),
+        "{stopped:?}"
+    );
+
+    let rows_after = durable_rows(&state);
+    let moves = query(
+        &state,
+        "SELECT former||' '||current||' '||done FROM runtime_moves ORDER BY former",
+    );
+    let again = paths::open_project_state(&fixture.project).unwrap();
+    assert_eq!(
+        (again.path.as_path(), again.notice),
+        (state.as_path(), None)
+    );
+    let client = fixture.connect(&state);
+    daemon_pid(&client);
+    migrated(&state);
+    assert_eq!(durable_rows(&state), rows_after);
+    assert_eq!(
+        query(
+            &state,
+            "SELECT former||' '||current||' '||done FROM runtime_moves ORDER BY former"
+        ),
+        moves
+    );
+    assert_eq!(fixture.databases(), [state]);
+}
+
+#[test]
+fn over_bound_state_is_renamed_keeping_its_database_and_work() {
+    let _exclusive = exclusive();
+    let long = "very-long-project-directory-basename-that-exceeds-the-bound";
+    for name in [long, "0190f3a0-1c2b-4d5e-8f90-123456789abc"] {
+        let fixture = Renaming::new(name);
+        let former = fixture.former_state(name);
+        let core = Core::open(&former, fixture.config.clone()).unwrap();
+        let conversation = core.start(&fixture.project).unwrap().id;
+        drop(core);
+        released(&former);
+        let checkout = former.join("worktrees/work");
+        git(
+            &fixture.project,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "work",
+                checkout.to_str().unwrap(),
+            ],
+        );
+        dirty(&checkout);
+        let work = repository_work(&fixture.project, &former);
+
+        let opened = paths::open_project_state(&fixture.project).unwrap();
+
+        let state = opened.path;
+        assert_eq!(opened.notice, None);
+        assert_compact(
+            state.file_name().unwrap().to_str().unwrap(),
+            "renamed state",
+        );
+        assert!(!former.exists());
+        let core = reopen(&state, &fixture.config, Startup::Hold);
+        assert_eq!(
+            core.store.conversation(&conversation).unwrap().id,
+            conversation
+        );
+        assert_eq!(repository_work(&fixture.project, &state), work);
+        drop(core);
+        assert_eq!(fixture.databases(), [state]);
+    }
+}
+
+#[test]
+fn a_running_daemon_defers_the_project_rename() {
+    let _exclusive = exclusive();
+    let fixture = Renaming::new("project");
+    let legacy = fixture.legacy_state();
+    let _daemon = common::DaemonStateGuard(legacy.clone());
+    let client = fixture.connect(&legacy);
+    let pid = daemon_pid(&client);
+    let compact = fixture.projects.join("project");
+
+    let opened = paths::open_project_state(&fixture.project).unwrap();
+
+    assert_eq!(opened.path, legacy);
+    let notice = opened.notice.unwrap();
+    assert!(notice.contains(&format!("pid {pid}")), "{notice}");
+    assert!(notice.contains("reopening antislop"), "{notice}");
+    let chat = fixture.cli(&[
+        "chat",
+        "--config",
+        fixture.config_path.to_str().unwrap(),
+        "hi",
+    ]);
+    let shown = String::from_utf8_lossy(&chat.stderr);
+    assert!(shown.contains(&notice), "{shown}");
+    assert!(!compact.exists());
+    assert_eq!(daemon_pid(&client), pid);
+
+    assert!(Client::stop(&legacy, true).unwrap());
+    let opened = paths::open_project_state(&fixture.project).unwrap();
+    assert_eq!(
+        (opened.path.as_path(), opened.notice),
+        (compact.as_path(), None)
+    );
+    assert!(!legacy.exists());
+}
+
+#[test]
+fn a_stale_client_cannot_recreate_the_old_state() {
+    let _exclusive = exclusive();
+    let fixture = Renaming::new("project");
+    let legacy = fixture.legacy_state();
+    let _daemon = common::DaemonStateGuard(legacy.clone());
+    let client = fixture.connect(&legacy);
+    let (updates, received) = update_channel(256);
+    let mut app = App::test_app_with_client_and_updates(client.clone(), updates);
+    app.conversation = client
+        .call(&Request::Control(ControlRequest::StartIn {
+            project: fixture.project.to_string_lossy().into_owned(),
+        }))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(Client::stop(&legacy, true).unwrap());
+    let state = paths::open_project_state(&fixture.project).unwrap().path;
+    assert!(!legacy.exists());
+    let moved = |error: String| assert!(error.contains("state moved; reopen"), "{error}");
+    let identity = Request::Control(ControlRequest::Identity);
+
+    for started in [false, true] {
+        let daemon = started.then(|| fixture.connect(&state));
+        moved(client.call(&identity).unwrap_err().to_string());
+        let stale = fixture.cli(&[
+            "__core",
+            fixture.project.to_str().unwrap(),
+            fixture.config_path.to_str().unwrap(),
+            legacy.to_str().unwrap(),
+        ]);
+        assert!(!stale.status.success());
+        moved(String::from_utf8_lossy(&stale.stderr).into_owned());
+        let connect = Client::connect(
+            &fixture.project,
+            &fixture.config_path,
+            &legacy,
+            Path::new(env!("CARGO_BIN_EXE_antislop")),
+        );
+        moved(connect.err().unwrap().to_string());
+        if let Some(daemon) = daemon {
+            daemon_pid(&daemon);
+        }
+    }
+
+    app.input = InputBuffer::with_text("unsent words");
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let mut terminal = Terminal::new(TestBackend::new(200, 40)).unwrap();
+    common::wait_until("the send never failed", || {
+        if let Ok(update) = received.recv_timeout(Duration::from_millis(20)) {
+            app.apply_update(update);
+        }
+        app.input.text == "unsent words"
+            && app
+                .notice
+                .as_ref()
+                .is_some_and(|notice| notice.contains("state moved"))
+    });
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    assert!(!legacy.exists(), "nothing recreated the former directory");
+    assert_eq!(fixture.databases(), [state]);
 }

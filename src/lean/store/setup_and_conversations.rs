@@ -49,6 +49,7 @@ impl Store {
             content,
             content_write: Mutex::new(()),
             operations: Mutex::new(()),
+            prune_blocked: Default::default(),
         })
     }
 

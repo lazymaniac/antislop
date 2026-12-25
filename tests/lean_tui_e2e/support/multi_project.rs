@@ -292,14 +292,17 @@ impl Drop for MultiProjectFixture {
 }
 
 fn state_in_root(state_root: &Path, project: &Path) -> PathBuf {
-    let identity = paths::project_identity(project).unwrap();
-    state_root.join("projects").join(identity)
+    state_root
+        .join("projects")
+        .join(project.file_name().unwrap())
 }
 
 fn prepare_slot(state_root: &Path, dir: PathBuf, seed: impl FnOnce(&Store, &str)) -> ProjectSlot {
     let state = state_in_root(state_root, &dir);
     private_directory(&state).unwrap();
     let state = state.canonicalize().unwrap();
+    let identity = paths::project_identity(&dir).unwrap();
+    std::fs::write(state.join(".project-id"), identity).unwrap();
     let config_path = dir.join("antislop.toml");
     let core = Core::open(&state, Config::load(&config_path).unwrap()).unwrap();
     let conversation = core.start(&dir).unwrap().id;

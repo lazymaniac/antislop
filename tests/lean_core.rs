@@ -1944,6 +1944,7 @@ fn runtime_activation_checks_environment_drains_work_and_confirms_the_successor(
     common::runtime_environment(&project);
     common::assert_test_socket(std::path::Path::new("../state"), &project);
     let executable = std::path::Path::new(env!("CARGO_BIN_EXE_antislop"));
+    antislop::lean::daemon::private_directory(&state).unwrap();
     let mut daemon = std::process::Command::new(executable)
         .arg("__core")
         .arg(&project)

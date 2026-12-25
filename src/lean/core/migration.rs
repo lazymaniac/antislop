@@ -13,6 +13,7 @@ use std::fs;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+mod relocation;
 #[cfg(test)]
 mod tests;
 
@@ -62,9 +63,20 @@ pub(in crate::lean) fn run(store: &Store, state: &Path, budget: Budget) -> Resul
         repositories: BTreeMap::new(),
         steps_left: budget.stop_after,
     };
-    let mut reports: Vec<Report> = migration.adopt().into_iter().map(unadopted).collect();
-    let mut queue: Vec<(bool, PendingName)> = store
-        .pending_runtime_names()?
+    let mut reports = Vec::new();
+    match migration.relocate(&mut reports) {
+        Ok(()) => {}
+        Err(Failure::Interrupted) => return Err(interrupted()),
+        Err(Failure::Refused(error)) => {
+            store.block_prune();
+            reports.push(migration.relocation_failure(&error));
+            return Ok(reports);
+        }
+    }
+    reports.extend(migration.adopt().into_iter().map(unadopted));
+    let mut pending = store.pending_runtime_names()?;
+    pending.retain(|resource| !migration.waits_for_repair(resource));
+    let mut queue: Vec<(bool, PendingName)> = pending
         .into_iter()
         .map(|resource| (migration.half_moved(&resource).unwrap_or(false), resource))
         .collect();
@@ -77,9 +89,7 @@ pub(in crate::lean) fn run(store: &Store, state: &Path, budget: Budget) -> Resul
         }
         match migration.migrate(resource) {
             Ok(()) => {}
-            Err(Failure::Interrupted) => {
-                return Err(Error::Invalid("migration interrupted".into()));
-            }
+            Err(Failure::Interrupted) => return Err(interrupted()),
             Err(Failure::Refused(error)) => {
                 let detail = error.to_string();
                 store.set_runtime_name_detail(resource, &detail)?;
@@ -93,6 +103,10 @@ pub(in crate::lean) fn run(store: &Store, state: &Path, budget: Budget) -> Resul
     }
     reports.extend(refusals.into_iter().map(refused));
     Ok(reports)
+}
+
+fn interrupted() -> Error {
+    Error::Invalid("migration interrupted".into())
 }
 
 type Refusals = BTreeMap<(Option<String>, String), Vec<String>>;

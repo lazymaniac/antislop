@@ -1,6 +1,10 @@
 //! Durable user-owned locations, independent of disposable worktrees.
-use crate::{Error, Result};
-use std::io::ErrorKind;
+use super::daemon::state_lock_owner;
+use super::process_tree::{kill_leftovers, terminate_validation_leftovers};
+use crate::{Error, Result, require};
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 fn environment_path(name: &str) -> Option<PathBuf> {
@@ -91,6 +95,10 @@ fn claim_directory(path: &Path) -> Result<()> {
 /// Records which project owns a readable state directory.
 const MARKER: &str = ".project-id";
 
+pub(in crate::lean) const RENAMED_FROM: &str = ".renamed-from";
+
+const NAMES_LOCK: &str = ".names.lock";
+
 /// Hex digits of the identity in a suffixed directory name, widened only when
 /// the shorter name is taken.
 const SUFFIXES: [usize; 4] = [8, 12, 16, 24];
@@ -106,32 +114,231 @@ fn find_in_root(root: &Path, project: &Path) -> Result<Option<PathBuf>> {
 fn open_in_root(root: &Path, project: &Path) -> Result<ProjectState> {
     let (identity, name) = identity_and_name(project)?;
     let projects = root.join("projects");
-    let path = loop {
-        if let Some(path) = existing_state(&projects, &identity, &name) {
-            claim_directory(&path)?;
-            // A directory keyed by the hash may not have a marker yet.
-            let marker = path.join(MARKER);
-            if !marker.exists() {
-                std::fs::write(marker, &identity)?;
-            }
-            break path;
-        }
-        let path = bounded_names(&name, &identity)
-            .into_iter()
-            .map(|name| projects.join(name))
-            .find(|path| !occupied(path))
-            .ok_or_else(|| {
-                Error::Invalid(format!(
-                    "every state directory name for project {name} is taken in {}",
-                    projects.display()
-                ))
-            })?;
-        if create_state(&projects, &path, &identity)? {
-            break path;
-        }
-        // Another process took the name first, perhaps for this project.
+    let _names = lock_names(&projects)?;
+    let Some(path) = existing_state(&projects, &identity, &name) else {
+        return Ok(ProjectState {
+            path: new_state(&projects, &identity, &name)?,
+            notice: None,
+        });
     };
-    Ok(ProjectState { path, notice: None })
+    require_real_directory(&path)?;
+    claim_directory(&path)?;
+    let (path, notice) = settle_name(&projects, path, &identity, &name);
+    // A directory keyed by the hash may not have a marker yet.
+    let marker = path.join(MARKER);
+    if !marker.exists() {
+        fs::write(marker, &identity)?;
+    }
+    Ok(ProjectState { path, notice })
+}
+
+fn new_state(projects: &Path, identity: &str, name: &str) -> Result<PathBuf> {
+    loop {
+        let path = free_name(projects, identity, name).ok_or_else(|| {
+            Error::Invalid(format!(
+                "every state directory name for project {name} is taken in {}",
+                projects.display()
+            ))
+        })?;
+        if create_state(projects, &path, identity)? {
+            return Ok(path);
+        }
+        if let Some(path) = existing_state(projects, identity, name) {
+            claim_directory(&path)?;
+            return Ok(path);
+        }
+    }
+}
+
+fn free_name(projects: &Path, identity: &str, name: &str) -> Option<PathBuf> {
+    bounded_names(name, identity)
+        .into_iter()
+        .map(|name| projects.join(name))
+        .find(|path| !occupied(path))
+}
+
+fn lock_names(projects: &Path) -> Result<File> {
+    use std::os::unix::fs::DirBuilderExt;
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(projects)?;
+    let lock = open_lock(&projects.join(NAMES_LOCK))?;
+    loop {
+        // SAFETY: flock on a descriptor owned by this frame.
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(lock);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != ErrorKind::Interrupted {
+            return Err(error.into());
+        }
+    }
+}
+
+pub(in crate::lean) fn open_lock(path: &Path) -> Result<File> {
+    Ok(OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?)
+}
+
+pub(in crate::lean) fn try_lock(lock: &File) -> bool {
+    // SAFETY: flock on a descriptor the caller owns.
+    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+pub(in crate::lean) fn moved(state: &Path) -> Error {
+    Error::Invalid(format!(
+        "state moved; reopen antislop (the project state is no longer at {})",
+        state.display()
+    ))
+}
+
+fn require_real_directory(path: &Path) -> Result<()> {
+    require(
+        !path.symlink_metadata()?.file_type().is_symlink(),
+        &format!(
+            "{} is a symlink, which antislop neither follows nor renames; move the directory \
+             it points to there, or pass --state to use it where it is",
+            path.display()
+        ),
+    )
+}
+
+fn settle_name(
+    projects: &Path,
+    selected: PathBuf,
+    identity: &str,
+    name: &str,
+) -> (PathBuf, Option<String>) {
+    let breaks = breaks_bounds(&selected, identity, name);
+    let held = if breaks {
+        match hold(&selected) {
+            Ok(lock) => Some(lock),
+            Err(notice) => return (selected, Some(notice)),
+        }
+    } else {
+        None
+    };
+    if let Some(notice) = second_database(projects, &selected, identity, name) {
+        return (selected, Some(notice));
+    }
+    if held.is_none() {
+        return (selected, None);
+    }
+    match rename_state(projects, &selected, identity, name) {
+        Ok(renamed) => renamed,
+        Err(error) => {
+            let notice = format!(
+                "could not give the project state directory {} a compact name: {error}; it \
+                 keeps its name and the next start retries",
+                selected.display()
+            );
+            (selected, Some(notice))
+        }
+    }
+}
+
+fn breaks_bounds(directory: &Path, identity: &str, name: &str) -> bool {
+    let Some(directory) = directory.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    directory == identity
+        || (!is_plain(name)
+            && (directory == name || directory == suffixed(name, identity, SUFFIXES[0])))
+}
+
+fn hold(directory: &Path) -> std::result::Result<File, String> {
+    let shown = directory.display();
+    let lock = open_lock(&directory.join("core.lock")).map_err(|error| {
+        format!("could not lock {shown}: {error}; it keeps its name and the next start retries")
+    })?;
+    if try_lock(&lock) {
+        return Ok(lock);
+    }
+    let daemon = match state_lock_owner(directory) {
+        Some(pid) => format!("the antislop daemon (pid {pid})"),
+        None => "another antislop process".into(),
+    };
+    Err(format!(
+        "the compact name of the project state directory {shown} is pending while {daemon} \
+         runs on it; reopening antislop after it stops completes the rename"
+    ))
+}
+
+fn second_database(projects: &Path, selected: &Path, identity: &str, name: &str) -> Option<String> {
+    let mut others = marked_directories(projects, identity, name);
+    others.push(projects.join(identity));
+    others.retain(|path| path != selected && path.join("core.db").exists());
+    others.sort();
+    others.dedup();
+    let others: Vec<_> = others
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    (!others.is_empty()).then(|| {
+        format!(
+            "{} and {} both hold a database for this project; antislop uses {} and neither \
+             renames, merges nor removes either. Move the one you do not need out of {}, then \
+             reopen antislop",
+            selected.display(),
+            others.join(" and "),
+            selected.display(),
+            projects.display()
+        )
+    })
+}
+
+fn rename_state(
+    projects: &Path,
+    selected: &Path,
+    identity: &str,
+    name: &str,
+) -> Result<(PathBuf, Option<String>)> {
+    let former = selected.canonicalize()?;
+    match fs::read(former.join(RENAMED_FROM)) {
+        Ok(earlier) => require(
+            earlier == former.as_os_str().as_encoded_bytes(),
+            "the daemon has not finished an earlier rename yet",
+        )?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    kill_leftovers(&former);
+    terminate_validation_leftovers(&former);
+    write_synced(&former, MARKER, identity.as_bytes())?;
+    write_synced(&former, RENAMED_FROM, former.as_os_str().as_encoded_bytes())?;
+    sync_directory(&former)?;
+    let target = free_name(projects, identity, name).ok_or_else(|| {
+        Error::Invalid(format!(
+            "every compact name for project {name} is taken in {}",
+            projects.display()
+        ))
+    })?;
+    fs::rename(&former, &target)?;
+    let unsynced = sync_directory(projects).err().map(|error| {
+        format!(
+            "renamed the project state directory to {}, but could not sync {}: {error}",
+            target.display(),
+            projects.display()
+        )
+    });
+    Ok((target, unsynced))
+}
+
+pub(in crate::lean) fn write_synced(directory: &Path, name: &str, contents: &[u8]) -> Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(contents)?;
+    file.as_file().sync_all()?;
+    file.persist(directory.join(name))
+        .map_err(|error| error.error)?;
+    Ok(())
+}
+
+pub(in crate::lean) fn sync_directory(directory: &Path) -> Result<()> {
+    Ok(File::open(directory)?.sync_all()?)
 }
 
 /// The directory that already belongs to the project. A database always wins
@@ -143,16 +350,7 @@ fn existing_state(projects: &Path, identity: &str, name: &str) -> Option<PathBuf
     if has_database(&legacy) {
         return Some(legacy);
     }
-    let mut names = bounded_names(name, identity);
-    // Earlier versions used the project name whatever its length or form.
-    names.extend([name.to_owned(), suffixed(name, identity, SUFFIXES[0])]);
-    let owned: Vec<_> = names
-        .into_iter()
-        .map(|name| projects.join(name))
-        .filter(|path| {
-            std::fs::read_to_string(path.join(MARKER)).is_ok_and(|text| text.trim() == identity)
-        })
-        .collect();
+    let owned = marked_directories(projects, identity, name);
     owned
         .iter()
         .find(|path| has_database(path))
@@ -161,10 +359,26 @@ fn existing_state(projects: &Path, identity: &str, name: &str) -> Option<PathBuf
         .or_else(|| legacy.exists().then_some(legacy))
 }
 
+fn marked_directories(projects: &Path, identity: &str, name: &str) -> Vec<PathBuf> {
+    let mut names = bounded_names(name, identity);
+    // Earlier versions used the project name whatever its length or form.
+    names.extend([name.to_owned(), suffixed(name, identity, SUFFIXES[0])]);
+    names
+        .into_iter()
+        .map(|name| projects.join(name))
+        .filter(|path| {
+            fs::read_to_string(path.join(MARKER)).is_ok_and(|text| text.trim() == identity)
+        })
+        .collect()
+}
+
+fn is_plain(name: &str) -> bool {
+    let digest = name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit());
+    name.len() <= PLAIN_NAME && !digest && uuid::Uuid::try_parse(name).is_err()
+}
+
 /// Names for a new directory, in order of preference.
 fn bounded_names(name: &str, identity: &str) -> Vec<String> {
-    let digest = name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let plain = name.len() <= PLAIN_NAME && !digest && uuid::Uuid::try_parse(name).is_err();
     let cut = super::names::readable_label(name).unwrap_or_else(|| {
         // The start of a UUID or digest still helps to recognize the project.
         match name[..name.len().min(8)].trim_end_matches('-') {
@@ -172,7 +386,7 @@ fn bounded_names(name: &str, identity: &str) -> Vec<String> {
             start => start,
         }
     });
-    plain
+    is_plain(name)
         .then(|| name.to_owned())
         .into_iter()
         .chain(SUFFIXES.map(|width| suffixed(cut, identity, width)))
@@ -215,8 +429,8 @@ fn create_state(projects: &Path, path: &Path, identity: &str) -> Result<bool> {
     let staged = projects.join(format!(".new-{}", crate::id()));
     let publish = || -> Result<()> {
         claim_directory(&staged)?;
-        std::fs::write(staged.join(MARKER), identity)?;
-        Ok(std::fs::rename(&staged, path)?)
+        fs::write(staged.join(MARKER), identity)?;
+        Ok(fs::rename(&staged, path)?)
     };
     match publish() {
         Ok(()) => Ok(true),
@@ -443,6 +657,7 @@ mod tests {
         let mut names: Vec<_> = std::fs::read_dir(root.join("projects"))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name != NAMES_LOCK)
             .collect();
         names.sort();
         names
@@ -530,28 +745,222 @@ mod tests {
     }
 
     #[test]
-    fn directories_with_earlier_unbounded_names_stay_in_use() {
+    fn directories_whose_names_break_the_bounds_are_renamed_to_compact_ones() {
         let long = "long-project-name-".repeat(6);
         let digest = crate::hash("name");
-        for name in [long.as_str(), UUID, &digest] {
-            for with_suffix in [false, true] {
-                let temp = tempfile::tempdir().unwrap();
-                let root = temp.path().join("durable");
-                let mine = project(temp.path(), "a", name);
-                let directory = if with_suffix {
-                    suffixed(name, &project_identity(&mine).unwrap(), 8)
-                } else {
-                    name.to_owned()
-                };
-                let existing = state(&root, &directory, Some(&mine), true);
-                assert_eq!(
-                    find_in_root(&root, &mine).unwrap().as_ref(),
-                    Some(&existing)
-                );
-                assert_eq!(open(&root, &mine), existing);
-                assert_eq!(entries(&root), [directory]);
+        let cases = ["app", &long, UUID, &digest];
+        for (name, form) in cases
+            .iter()
+            .flat_map(|name| [0, 1, 2].map(|form| (*name, form)))
+        {
+            if name == "app" && form != 2 {
+                continue;
             }
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("durable");
+            let mine = project(temp.path(), "a", name);
+            let identity = project_identity(&mine).unwrap();
+            let directory = match form {
+                0 => name.to_owned(),
+                1 => suffixed(name, &identity, 8),
+                _ => identity.clone(),
+            };
+            let owner = (form != 2).then_some(mine.as_path());
+            let former = state(&root, &directory, owner, true)
+                .canonicalize()
+                .unwrap();
+            std::fs::write(former.join("core.db"), "data").unwrap();
+            assert_eq!(
+                find_in_root(&root, &mine)
+                    .unwrap()
+                    .unwrap()
+                    .canonicalize()
+                    .unwrap(),
+                former,
+                "finding the state renames nothing"
+            );
+            let mut leftovers = [
+                (
+                    super::super::process_tree::MARKER,
+                    format!("{}#1-0", former.display()),
+                ),
+                (
+                    super::super::process_tree::VALIDATOR_MARKER,
+                    super::super::process_tree::validator_marker(&former, "op"),
+                ),
+            ]
+            .map(|(variable, marker)| {
+                std::process::Command::new("python3")
+                    .args(["-c", "import time;time.sleep(60)"])
+                    .env(variable, marker)
+                    .spawn()
+                    .unwrap()
+            });
+
+            let opened = open_in_root(&root, &mine).unwrap();
+
+            assert_eq!(opened.notice, None);
+            assert_eq!(name_of(&opened.path), bounded_names(name, &identity)[0]);
+            assert!(super::super::names::is_compact(name_of(&opened.path)));
+            assert_eq!(entries(&root), [name_of(&opened.path)]);
+            let read = |file| std::fs::read_to_string(opened.path.join(file)).unwrap();
+            assert_eq!(read("core.db"), "data");
+            assert_eq!(read(MARKER), identity);
+            assert_eq!(read(RENAMED_FROM), former.to_str().unwrap());
+            for leftover in &mut leftovers {
+                assert!(!leftover.wait().unwrap().success(), "leftover was stopped");
+            }
+            assert_eq!(open(&root, &mine), opened.path);
+            assert_eq!(read(RENAMED_FROM), former.to_str().unwrap());
         }
+    }
+
+    #[test]
+    fn two_owned_databases_are_kept_apart_and_reported() {
+        let long = "long-project-name-".repeat(6);
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("durable");
+        let mine = project(temp.path(), "a", &long);
+        let identity = project_identity(&mine).unwrap();
+        let legacy = state(&root, &identity, None, true);
+        let other = state(&root, &long, Some(&mine), true);
+        std::fs::write(legacy.join("core.db"), "legacy").unwrap();
+        std::fs::write(other.join("core.db"), "other").unwrap();
+
+        let opened = open_in_root(&root, &mine).unwrap();
+
+        assert_eq!(opened.path, legacy, "the resolver's choice is kept");
+        let notice = opened.notice.unwrap();
+        for path in [&legacy, &other] {
+            assert!(notice.contains(path.to_str().unwrap()), "{notice}");
+        }
+        assert!(notice.contains("Move the one you do not need"), "{notice}");
+        let read = |path: &Path| std::fs::read_to_string(path.join("core.db")).unwrap();
+        assert_eq!(
+            (read(&legacy), read(&other)),
+            ("legacy".into(), "other".into())
+        );
+        let mut expected = [identity, long];
+        expected.sort();
+        assert_eq!(entries(&root), expected);
+        assert!(!legacy.join(RENAMED_FROM).exists());
+    }
+
+    #[test]
+    fn an_occupied_target_is_never_overwritten() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("durable");
+        let mine = project(temp.path(), "a", "app");
+        let identity = project_identity(&mine).unwrap();
+        let other = project(temp.path(), "b", "app");
+        let names = bounded_names("app", &identity);
+        let taken = state(&root, &names[0], Some(&other), false);
+        std::os::unix::fs::symlink("missing", root.join("projects").join(&names[1])).unwrap();
+        std::fs::write(root.join("projects").join(&names[2]), "a file").unwrap();
+        let legacy = state(&root, &identity, None, true);
+        for name in &names[3..] {
+            std::fs::create_dir(root.join("projects").join(name)).unwrap();
+        }
+
+        let full = open_in_root(&root, &mine).unwrap();
+        assert_eq!(full.path, legacy);
+        let notice = full.notice.unwrap();
+        assert!(
+            notice.contains("is taken") && notice.contains("retries"),
+            "{notice}"
+        );
+
+        std::fs::remove_dir(root.join("projects").join(&names[3])).unwrap();
+        let opened = open_in_root(&root, &mine).unwrap();
+        assert_eq!(
+            (name_of(&opened.path), opened.notice),
+            (names[3].as_str(), None)
+        );
+        assert!(!legacy.exists());
+        assert_eq!(
+            std::fs::read_to_string(taken.join(MARKER)).unwrap(),
+            project_identity(&other).unwrap()
+        );
+        assert!(!taken.join("core.db").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join("projects").join(&names[2])).unwrap(),
+            "a file"
+        );
+    }
+
+    #[test]
+    fn a_failed_rename_keeps_the_directory_usable_and_is_retried() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("durable");
+        let mine = project(temp.path(), "a", "app");
+        let identity = project_identity(&mine).unwrap();
+        let legacy = state(&root, &identity, None, true);
+        let projects = root.join("projects");
+        std::fs::write(projects.join(NAMES_LOCK), "").unwrap();
+        let mode =
+            |mode| std::fs::set_permissions(&projects, std::fs::Permissions::from_mode(mode));
+        mode(0o500).unwrap();
+
+        let failed = open_in_root(&root, &mine);
+        mode(0o700).unwrap();
+        let failed = failed.unwrap();
+
+        assert_eq!(failed.path, legacy);
+        let notice = failed.notice.unwrap();
+        assert!(
+            notice.contains("could not give") && notice.contains("retries"),
+            "{notice}"
+        );
+        assert_eq!(name_of(&open(&root, &mine)), "app");
+        assert_eq!(entries(&root), ["app"]);
+    }
+
+    #[test]
+    fn a_symlinked_state_directory_is_neither_followed_nor_renamed() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("durable");
+        let mine = project(temp.path(), "a", "app");
+        let identity = project_identity(&mine).unwrap();
+        let elsewhere = temp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("core.db"), "data").unwrap();
+        std::fs::create_dir_all(root.join("projects")).unwrap();
+        let link = root.join("projects").join(&identity);
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+
+        let error = open_in_root(&root, &mine).unwrap_err().to_string();
+
+        assert!(error.contains("is a symlink"), "{error}");
+        assert!(error.contains(link.to_str().unwrap()), "{error}");
+        assert!(error.contains("--state"), "{error}");
+        assert_eq!(entries(&root), [identity]);
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        let kept: Vec<_> = std::fs::read_dir(&elsewhere).unwrap().collect();
+        assert_eq!(kept.len(), 1, "nothing is written through the link");
+    }
+
+    #[test]
+    fn an_explicit_state_directory_is_never_renamed() {
+        let temp = tempfile::tempdir().unwrap();
+        let mine = project(temp.path(), "a", "app");
+        let explicit = state(temp.path(), &project_identity(&mine).unwrap(), None, true);
+        claim_directory(&explicit).unwrap();
+        let options = crate::lean::cli::Options {
+            project: mine,
+            config: temp.path().join("antislop.toml"),
+            state: Some(explicit.clone()),
+            conversation: None,
+            new: false,
+            message: None,
+        };
+
+        let prepared = options.prepare().unwrap();
+
+        assert_eq!(prepared.path, explicit.canonicalize().unwrap());
+        assert_eq!(prepared.notice, None);
+        assert!(!explicit.join(RENAMED_FROM).exists());
+        assert_eq!(entries(temp.path()), [name_of(&explicit)]);
     }
 
     #[test]

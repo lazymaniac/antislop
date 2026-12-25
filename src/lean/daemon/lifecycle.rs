@@ -60,7 +60,7 @@ fn warn_on_config_cleanup(config_path: &Path) {
 fn open_core(state: &Path, config: &Path, loaded: u64) -> Result<Arc<Core>> {
     // Work the previous daemon left in flight waits for the user, who may
     // change the configuration before continuing it.
-    let core = Core::open_with(
+    let core = Core::open_served(
         state,
         Config::load(config)?,
         crate::lean::core::Startup::Hold,

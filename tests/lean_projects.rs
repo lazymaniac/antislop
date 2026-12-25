@@ -278,10 +278,13 @@ fn configuration_precedence_and_errors_without_creating_state() {
     let global_file = global.join("antislop.toml");
     let valid = include_str!("../examples/antislop.toml");
     let runtime = root.path().join("runtime");
-    let state = runtime
-        .join("projects")
-        .join(antislop::lean::paths::project_identity(&project).unwrap());
+    let state = runtime.join("projects").join("project");
     std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join(".project-id"),
+        antislop::lean::paths::project_identity(&project).unwrap(),
+    )
+    .unwrap();
     let shadow = state.join("antislop.toml");
     std::fs::write(&shadow, "invalid stale runtime configuration").unwrap();
     let run = |args: &[&str]| {

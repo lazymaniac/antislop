@@ -339,6 +339,7 @@ fn release_settled_view_checkouts(store: &Store, state: &Path) -> Result<BTreeSe
             if fs::symlink_metadata(&path)
                 .map(|meta| meta.file_type().is_symlink())
                 .unwrap_or(true)
+                || store.repair_pending(&path)
             {
                 continue;
             }
@@ -369,9 +370,16 @@ fn release_settled_view_checkouts(store: &Store, state: &Path) -> Result<BTreeSe
     Ok(projects)
 }
 
+pub(in crate::lean) fn prune_worktrees(store: &Store, project: &Path) -> Result<()> {
+    if !store.may_prune(project) {
+        return Ok(());
+    }
+    git::ok(project, &["worktree", "prune"]).map(|_| ())
+}
+
 fn prune_settled_view_branches(store: &Store, projects: BTreeSet<PathBuf>) -> Result<()> {
     for project in projects {
-        let _ = git::prune_worktrees(&project);
+        let _ = prune_worktrees(store, &project);
         for branch in git::branches(&project, "antislop/").unwrap_or_default() {
             let Some(name) = branch.strip_prefix("antislop/") else {
                 continue;
@@ -448,7 +456,7 @@ fn release_writer_checkout(store: &Store, path: PathBuf) -> Result<()> {
     let Ok(metadata) = fs::symlink_metadata(&path) else {
         return Ok(());
     };
-    if metadata.file_type().is_symlink() {
+    if metadata.file_type().is_symlink() || store.repair_pending(&path) {
         return Ok(());
     }
     let Some(name) = path.file_name().and_then(|s| s.to_str()) else {

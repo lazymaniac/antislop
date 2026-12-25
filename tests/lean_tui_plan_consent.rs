@@ -29,6 +29,7 @@ struct Daemon {
 
 impl Daemon {
     fn start(project: &Path, config: &Path, state: &Path, registry: &Path) -> Self {
+        antislop::lean::daemon::private_directory(state).unwrap();
         let mut child = ProcessCommand::new(env!("CARGO_BIN_EXE_antislop"))
             .args(["__core"])
             .arg(project)

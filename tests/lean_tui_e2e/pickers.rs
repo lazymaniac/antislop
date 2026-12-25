@@ -453,6 +453,7 @@ fn ui_pk_004() {
     // Switch to the second live daemon by typing its path.
     fg.key(b"/p1");
     fg.key(ENTER);
+    fg.wait_text("antislop  p1");
     settle(&mut fg);
     fg.wait_for("p1 composer is clean", |display| {
         display.find("p0-draft").is_none()
@@ -476,6 +477,7 @@ fn ui_pk_004() {
     // Switching back restores project 0 and its own draft.
     fg.key(b"/p0");
     fg.key(ENTER);
+    fg.wait_text("antislop  p0");
     settle(&mut fg);
     fg.key(CTRL_K);
     fg.wait_text("p0-draft");
@@ -488,7 +490,7 @@ fn ui_pk_004() {
     fg.key(unopened.as_bytes());
     fg.wait_text("Open /");
     fg.key(ENTER);
-    settle(&mut fg);
+    fg.wait_text("antislop  unopened");
     fg.key(CTRL_G);
     fg.wait_text("projects · Enter open · type a path");
     fg.key(b"/unopened");

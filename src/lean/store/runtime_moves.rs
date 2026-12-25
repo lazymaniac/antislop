@@ -1,10 +1,11 @@
 use super::runtime_names::Namespace;
 use super::*;
-use crate::lean::paths::relocate;
+use crate::lean::paths::{project_identity, relocate};
 use crate::require;
 use rusqlite::Transaction;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 #[derive(Clone, Debug)]
 pub(in crate::lean) struct PendingName {
@@ -21,7 +22,167 @@ pub(in crate::lean) struct RuntimeMove<'a> {
     pub repository: Option<&'a str>,
 }
 
+#[derive(Debug)]
+pub(in crate::lean) struct PendingRepair {
+    pub former: PathBuf,
+    pub current: PathBuf,
+}
+
+pub(in crate::lean) struct Relocation<'a> {
+    pub former: &'a Path,
+    pub current: &'a Path,
+    pub repairs: &'a [(PathBuf, Option<String>)],
+    pub moved: &'a [PathBuf],
+}
+
 impl Store {
+    pub(in crate::lean) fn record_relocation(&self, record: &Relocation<'_>) -> Result<()> {
+        let Relocation {
+            former,
+            current,
+            repairs,
+            moved: directories,
+        } = record;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        rewrite_stored_paths(&tx, former, current)?;
+        rewrite_column(&tx, "runtime_activations", "log", former, current)?;
+        rewrite_column(&tx, "runtime_moves", "current", former, current)?;
+        let was = |path: &Path| {
+            relocate(path, current, former)
+                .ok_or_else(|| Error::Invalid(format!("{} did not move", path.display())))
+        };
+        for path in *directories {
+            tx.execute(
+                "INSERT OR IGNORE INTO runtime_moves(former,current,done) VALUES(?1,?2,1)",
+                params![utf8(&was(path)?)?, utf8(path)?],
+            )?;
+        }
+        for (path, repository) in *repairs {
+            tx.execute(
+                "INSERT OR REPLACE INTO runtime_moves(former,current,repository,done)
+                 VALUES(?1,?2,?3,0)",
+                params![utf8(&was(path)?)?, utf8(path)?, repository],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn checkout_names(&self) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT name FROM runtime_names WHERE namespace='checkout'
+             UNION SELECT legacy FROM runtime_names
+             WHERE namespace='checkout' AND legacy IS NOT NULL
+             UNION SELECT target FROM runtime_names
+             WHERE namespace='checkout' AND target IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub(in crate::lean) fn pending_repairs(&self) -> Result<Vec<PendingRepair>> {
+        let db = self.db();
+        let mut statement =
+            db.prepare("SELECT former,current FROM runtime_moves WHERE done=0 ORDER BY current")?;
+        let rows = statement.query_map([], |row| {
+            Ok(PendingRepair {
+                former: row.get::<_, String>(0)?.into(),
+                current: row.get::<_, String>(1)?.into(),
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub(in crate::lean) fn repair_pending(&self, path: &Path) -> bool {
+        let Ok(path) = utf8(path) else {
+            return false;
+        };
+        self.db()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM runtime_moves
+                 WHERE done=0 AND (former=?1 OR current=?1))",
+                [path],
+                |row| row.get(0),
+            )
+            .unwrap_or(true)
+    }
+
+    pub(in crate::lean) fn require_repaired(&self, kind: &str, checkout: &Path) -> Result<()> {
+        require(
+            !self.repair_pending(checkout),
+            &format!(
+                "the {kind} {path} still waits for its Git link to be repaired and was not \
+                 touched: restore its repository or fix the cause reported for it, or remove \
+                 {path} if the uncommitted work in it is not needed, then restart antislop",
+                path = checkout.display()
+            ),
+        )
+    }
+
+    pub(in crate::lean) fn set_repair_repository(
+        &self,
+        repair: &PendingRepair,
+        repository: &str,
+    ) -> Result<()> {
+        self.db().execute(
+            "UPDATE runtime_moves SET repository=?2 WHERE former=?1",
+            params![utf8(&repair.former)?, repository],
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn finish_repair(&self, repair: &PendingRepair) -> Result<()> {
+        self.db().execute(
+            "UPDATE runtime_moves SET done=1 WHERE former=?1",
+            [utf8(&repair.former)?],
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn forget_repair(&self, repair: &PendingRepair) -> Result<()> {
+        self.db().execute(
+            "DELETE FROM runtime_moves WHERE former=?1 AND done=0",
+            [utf8(&repair.former)?],
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::lean) fn block_prune(&self) {
+        self.prune_blocked.store(true, Ordering::SeqCst);
+    }
+
+    pub(in crate::lean) fn may_prune(&self, project: &Path) -> bool {
+        if self.prune_blocked.load(Ordering::SeqCst) {
+            return false;
+        }
+        let repositories = self
+            .db()
+            .prepare("SELECT DISTINCT repository FROM runtime_moves WHERE done=0")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| row.get::<_, Option<String>>(0))?
+                    .collect::<std::result::Result<Vec<_>, _>>()
+            });
+        let repositories = match repositories {
+            Ok(repositories) => repositories,
+            Err(error) => {
+                eprintln!("antislop: pruning is stopped, pending repairs are unreadable: {error}");
+                self.block_prune();
+                return false;
+            }
+        };
+        if repositories.is_empty() {
+            return true;
+        }
+        project_identity(project).is_ok_and(|identity| {
+            repositories
+                .iter()
+                .all(|pending| pending.as_ref().is_some_and(|pending| *pending != identity))
+        })
+    }
+
     pub(in crate::lean) fn pending_runtime_names(&self) -> Result<Vec<PendingName>> {
         let db = self.db();
         let mut statement = db.prepare(
@@ -192,6 +353,34 @@ fn moved(value: &str, former: &Path, current: &Path) -> Result<Option<String>> {
     relocate(Path::new(value), former, current)
         .map(|path| Ok(utf8(&path)?.to_owned()))
         .transpose()
+}
+
+fn rewrite_column(
+    tx: &Transaction<'_>,
+    table: &str,
+    column: &str,
+    former: &Path,
+    current: &Path,
+) -> Result<()> {
+    let rows = {
+        let mut statement = tx.prepare(&format!(
+            "SELECT rowid,{column} FROM {table} WHERE instr({column},?1)>0"
+        ))?;
+        statement
+            .query_map([utf8(former)?], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?
+    };
+    for (row, value) in rows {
+        if let Some(value) = moved(&value, former, current)? {
+            tx.execute(
+                &format!("UPDATE {table} SET {column}=?2 WHERE rowid=?1"),
+                params![row, value],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn mark_moved(tx: &Transaction<'_>, turn: &str, former_cwd: &str) -> Result<()> {

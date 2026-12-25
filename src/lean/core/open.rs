@@ -1,4 +1,5 @@
 use super::*;
+use std::fs::{self, File};
 
 /// Work the previous process left in flight.
 struct InterruptedWork {
@@ -31,6 +32,23 @@ impl Core {
     }
 
     pub fn open_with(state: &Path, config: Config, startup: Startup) -> Result<Arc<Self>> {
+        daemon::private_directory(state)?;
+        Self::open_in(state, config, startup)
+    }
+
+    pub(in crate::lean) fn open_served(
+        state: &Path,
+        config: Config,
+        startup: Startup,
+    ) -> Result<Arc<Self>> {
+        if !state.is_dir() {
+            return Err(paths::moved(state));
+        }
+        daemon::check_private_directory(state)?;
+        Self::open_in(state, config, startup)
+    }
+
+    fn open_in(state: &Path, config: Config, startup: Startup) -> Result<Arc<Self>> {
         let lock = state_lock(state)?;
         let store = Store::open(&state.join("core.db"))?;
         let interrupted = recover_agents_and_turns(&store, state)?;
@@ -70,10 +88,10 @@ impl Core {
 }
 
 fn state_lock(state: &Path) -> Result<std::fs::File> {
-    daemon::private_directory(state)?;
     write_state_gitignore(state)?;
-    let lock = open_lock_file(state)?;
+    let lock = paths::open_lock(&state.join("core.lock"))?;
     acquire_lock(&lock, state)?;
+    confirm_location(&lock, state)?;
     record_lock_owner(&lock)?;
     Ok(lock)
 }
@@ -94,17 +112,20 @@ fn write_state_gitignore(state: &Path) -> Result<()> {
     Ok(())
 }
 
-fn open_lock_file(state: &Path) -> Result<std::fs::File> {
-    Ok(std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(state.join("core.lock"))?)
+fn confirm_location(lock: &File, state: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let held = lock.metadata()?;
+    let found = fs::metadata(state.join("core.lock"));
+    if found.is_ok_and(|found| (found.dev(), found.ino()) == (held.dev(), held.ino())) {
+        Ok(())
+    } else {
+        Err(paths::moved(state))
+    }
 }
 
 fn acquire_lock(lock: &std::fs::File, state: &Path) -> Result<()> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while !try_lock(lock) {
+    while !paths::try_lock(lock) {
         require(
             std::time::Instant::now() < deadline,
             &match daemon::state_lock_owner(state) {
@@ -118,16 +139,6 @@ fn acquire_lock(lock: &std::fs::File, state: &Path) -> Result<()> {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     Ok(())
-}
-
-fn try_lock(lock: &std::fs::File) -> bool {
-    // SAFETY: the descriptor remains owned by Core for the lock's lifetime.
-    unsafe {
-        libc::flock(
-            std::os::fd::AsRawFd::as_raw_fd(lock),
-            libc::LOCK_EX | libc::LOCK_NB,
-        ) == 0
-    }
 }
 
 fn recover_agents_and_turns(store: &Store, state: &Path) -> Result<InterruptedWork> {
