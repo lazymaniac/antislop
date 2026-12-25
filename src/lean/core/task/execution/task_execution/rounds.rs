@@ -1,6 +1,8 @@
-use super::{Execution, RoundState};
+use super::{ContinuationPhase, Execution, RoundState};
 use super::{review, worker};
+use crate::lean::daemon::activation::gate_approval;
 use crate::lean::*;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 struct FinishedWorker {
     report: String,
@@ -12,24 +14,31 @@ impl Execution<'_> {
     pub(super) fn run_round(&mut self, round: u32, state: &mut RoundState) -> Result<bool> {
         self.task.round = round;
         self.task.verdict = None;
-        let started = std::time::SystemTime::now();
-        let unapplied = self.task.feedback.as_ref().is_some_and(|feedback| {
-            feedback["resume_role"] == "reviewer" && feedback.get("coverage").is_none()
-        });
+        let started = SystemTime::now();
         let recheck = self.prepare_round(state)?;
-        let committed = if unapplied && recheck {
-            self.core.store.unapplied_task_review(self.task)?
-        } else {
-            None
-        };
-        let Some(report) = self.worker_or_stop(round, state, recheck)? else {
+        let Some(report) = self.worker_or_stop(round, state, recheck, None)? else {
             return Ok(false);
         };
         let Some(finished) = self.finish_worker_report(round, report)? else {
             return Ok(false);
         };
-        if crate::lean::daemon::activation::gate_approval(self.core, self.task)? {
+        self.review_and_settle(round, state, finished, None, None, started)
+    }
+
+    fn review_and_settle(
+        &mut self,
+        round: u32,
+        state: &mut RoundState,
+        finished: FinishedWorker,
+        committed: Option<(String, String)>,
+        reviewer_origin: Option<String>,
+        started: SystemTime,
+    ) -> Result<bool> {
+        if gate_approval(self.core, self.task)? {
             return Ok(false);
+        }
+        if committed.is_some() {
+            self.task.remove_feedback("unsettled_review");
         }
         let Some(verdict) = self.review_round(
             round,
@@ -37,11 +46,130 @@ impl Execution<'_> {
             &finished.report,
             finished.changes.as_deref(),
             committed,
+            reviewer_origin,
         )?
         else {
             return Ok(false);
         };
         self.settle_round(state, verdict, finished, started)
+    }
+
+    pub(super) fn consume_interruption_marker_as(&mut self, running_status: &str) -> Result<()> {
+        self.task.remove_feedback("interrupted_result");
+        self.core
+            .set_status(self.conversation, self.task, running_status)
+    }
+
+    pub(super) fn continue_round(
+        &mut self,
+        phase: ContinuationPhase,
+        state: &mut RoundState,
+    ) -> Result<bool> {
+        let started = self
+            .core
+            .store
+            .round_started_ms(self.task)?
+            .and_then(|ms| u64::try_from(ms).ok())
+            .map_or_else(SystemTime::now, |ms| UNIX_EPOCH + Duration::from_millis(ms));
+        self.consume_interruption_marker_as(phase.running_status())?;
+        state.dependents_invalidated |= !matches!(
+            phase,
+            ContinuationPhase::SettleVerdict {
+                worker_result: None,
+                ..
+            } | ContinuationPhase::ContinueReviewer {
+                worker_result: None,
+                ..
+            }
+        );
+        match phase {
+            ContinuationPhase::SettleVerdict {
+                round,
+                worker_result,
+                review: committed_review,
+            } => {
+                self.task.round = round;
+                let Some(finished) = self.reconcile_reviewed_worker(worker_result)? else {
+                    return Ok(false);
+                };
+                self.review_and_settle(
+                    round,
+                    state,
+                    finished,
+                    Some((committed_review.turn_id, committed_review.result)),
+                    None,
+                    started,
+                )
+            }
+            ContinuationPhase::ContinueReviewer {
+                round,
+                origin,
+                worker_result,
+            } => {
+                self.task.round = round;
+                let Some(finished) = self.reconcile_reviewed_worker(worker_result)? else {
+                    return Ok(false);
+                };
+                self.review_and_settle(round, state, finished, None, Some(origin), started)
+            }
+            ContinuationPhase::ContinueWorker { round, origin } => {
+                self.task.round = round;
+                let Some(report) = self.worker_or_stop(round, state, false, Some(origin))? else {
+                    return Ok(false);
+                };
+                let Some(finished) = self.finish_worker_report(round, report)? else {
+                    return Ok(false);
+                };
+                self.review_and_settle(round, state, finished, None, None, started)
+            }
+            ContinuationPhase::FinishWorkerResult {
+                round,
+                worker_result,
+            } => {
+                self.task.round = round;
+                let Some(finished) = self.finish_worker_report(round, worker_result.result)? else {
+                    return Ok(false);
+                };
+                self.review_and_settle(round, state, finished, None, None, started)
+            }
+            ContinuationPhase::ApprovedIntegration
+            | ContinuationPhase::NewRound
+            | ContinuationPhase::Repair(_) => {
+                unreachable!("handled before continue_round")
+            }
+        }
+    }
+
+    fn reconcile_reviewed_worker(
+        &mut self,
+        worker_result: Option<store::TaskTurnResult>,
+    ) -> Result<Option<FinishedWorker>> {
+        let raw = match worker_result {
+            Some(result) => result.result,
+            None => self
+                .core
+                .store
+                .completed_task_output(self.task)?
+                .to_string(),
+        };
+        let Some(completed) = worker::complete_report(
+            self.core,
+            self.conversation,
+            self.task,
+            &self.spec,
+            self.worktree.as_deref(),
+            raw,
+        )?
+        else {
+            return Ok(None);
+        };
+        self.task.report = Some(completed.report.clone());
+        let changes = worker::committed_changes(self.task, self.worktree.as_deref())?;
+        Ok(Some(FinishedWorker {
+            report: completed.report,
+            summary: completed.effect,
+            changes,
+        }))
     }
 
     fn finish_worker_report(&mut self, round: u32, raw: String) -> Result<Option<FinishedWorker>> {
@@ -84,8 +212,9 @@ impl Execution<'_> {
         round: u32,
         state: &RoundState,
         recheck: bool,
+        recovery_origin: Option<String>,
     ) -> Result<Option<String>> {
-        let report = self.worker_report(round, state, recheck)?;
+        let report = self.worker_report(round, state, recheck, recovery_origin)?;
         if report.is_none() {
             self.core
                 .stop_task(self.conversation, self.task, &self.worker, self.cancel)?;
@@ -135,6 +264,7 @@ impl Execution<'_> {
         round: u32,
         state: &RoundState,
         recheck: bool,
+        recovery_origin: Option<String>,
     ) -> Result<Option<String>> {
         worker::run(worker::WorkerRound {
             core: self.core,
@@ -150,6 +280,7 @@ impl Execution<'_> {
             round,
             state,
             recheck,
+            recovery_origin,
         })
     }
 
@@ -160,6 +291,7 @@ impl Execution<'_> {
         report: &str,
         changes: Option<&str>,
         committed: Option<(String, String)>,
+        recovery_origin: Option<String>,
     ) -> Result<Option<Verdict>> {
         review::run(review::ReviewRound {
             core: self.core,
@@ -176,6 +308,7 @@ impl Execution<'_> {
             report,
             changes,
             committed,
+            recovery_origin,
         })
     }
 
@@ -184,7 +317,7 @@ impl Execution<'_> {
         state: &mut RoundState,
         mut verdict: Verdict,
         finished: FinishedWorker,
-        started: std::time::SystemTime,
+        started: SystemTime,
     ) -> Result<bool> {
         let obligations = tasks::obligations(&self.spec);
         let incomplete = !tasks::unaccounted(&verdict, &obligations).is_empty();
@@ -222,7 +355,7 @@ impl Execution<'_> {
 
     /// Removes runtime entries the settled round no longer cites. A sweep
     /// failure is reported and never stops the task.
-    fn sweep_runtime(&self, report: &str, verdict: &Verdict, started: std::time::SystemTime) {
+    fn sweep_runtime(&self, report: &str, verdict: &Verdict, started: SystemTime) {
         use crate::lean::core::task::runtime;
         let swept = serde_json::to_string(verdict)
             .map_err(Error::from)
@@ -261,13 +394,21 @@ impl Execution<'_> {
         Ok(false)
     }
 
-    fn approve_round(&mut self) -> Result<()> {
+    pub(super) fn approve_round(&mut self) -> Result<()> {
+        if self.task.status == status::APPROVED {
+            return Ok(());
+        }
         if self.spec.changes_code()
             && !self.spec.integration_batch
             && self.core.store.team(self.conversation)? == tasks::Team::NoQualityGates
         {
-            if let Some(report) = &mut self.task.report {
-                report.push_str("\n\nAccepted; final branch integration is queued after all code producers finish.");
+            const NOTICE: &str =
+                "Accepted; final branch integration is queued after all code producers finish.";
+            if let Some(report) = &mut self.task.report
+                && !report.contains(NOTICE)
+            {
+                report.push_str("\n\n");
+                report.push_str(NOTICE);
             }
             self.core.store.update_task(self.task)?;
             return self
@@ -294,15 +435,23 @@ impl Execution<'_> {
         if self.core.defer_agent_work(self.conversation, self.task)? {
             return Ok(());
         }
-        crate::lean::core::task::feedback_helpers::land(
-            self.task,
-            Outcome::NotApplicable,
-            "run",
-            "read-only task; nothing needs to land",
-            None,
-            None,
-            &[],
-        );
+        if self
+            .task
+            .feedback
+            .as_ref()
+            .and_then(|f| f.get("integration"))
+            .is_none()
+        {
+            crate::lean::core::task::feedback_helpers::land(
+                self.task,
+                Outcome::NotApplicable,
+                "run",
+                "read-only task; nothing needs to land",
+                None,
+                None,
+                &[],
+            );
+        }
         self.core
             .set_status(self.conversation, self.task, status::APPROVED)
     }

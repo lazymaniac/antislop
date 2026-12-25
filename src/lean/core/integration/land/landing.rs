@@ -74,6 +74,11 @@ fn append_event(
     spec: &TaskContract,
     landing: &Landing,
 ) {
+    if landing.status == status::APPROVED
+        && core.store.landing_reported(task, &spec.id).unwrap_or(false)
+    {
+        return;
+    }
     let _ = core.store.append_event(
         conversation,
         None,
@@ -83,6 +88,7 @@ fn append_event(
             "id": spec.id,
             "title": spec.title,
             "status": landing.status,
+            "result": task.result,
             "detail": tasks::bound(&landing.text, tasks::DETAIL_LIMIT),
             "commit_message": task.feedback.as_ref().map(|feedback| &feedback["integration"]["commit_message"])
         }),

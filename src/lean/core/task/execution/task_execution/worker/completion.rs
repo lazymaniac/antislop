@@ -108,11 +108,21 @@ pub(in crate::lean) fn commit_round(
         git::commit_all_with_message(path, commit_message)?
     };
     task.result = Some(result.clone());
-    let stat = git::diff_stat(path, base, &result)?;
     let files = git::changed_files(path, base, &result)?;
     let _effect = tasks::bound_cut(summary, tasks::EFFECT_LIMIT);
     spec.validate_change_paths(&files)?;
-    Ok(Some(tasks::changes_text(base, &result, &stat)))
+    committed_changes(task, worktree)
+}
+
+pub(in crate::lean) fn committed_changes(
+    task: &Task,
+    worktree: Option<&Path>,
+) -> Result<Option<String>> {
+    let (Some(path), Some(base), Some(result)) = (worktree, &task.base, &task.result) else {
+        return Ok(None);
+    };
+    let stat = git::diff_stat(path, base, result)?;
+    Ok(Some(tasks::changes_text(base, result, &stat)))
 }
 
 fn commit_worker_files(

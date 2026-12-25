@@ -6,6 +6,7 @@ pub(in crate::lean::store) mod carry;
 mod recovery;
 pub use recovery::InterruptionClaim;
 pub(super) use recovery::turn_interrupted;
+pub(in crate::lean) use recovery::{RepairRecovery, TaskTurnResult};
 #[path = "sessions_and_plans/retained.rs"]
 mod retained;
 
@@ -168,7 +169,7 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let conversations = recovery::running_orchestrators(&tx)?;
-        recovery::record_turn_interruptions(self, &tx)?;
+        recovery::record_turn_interruptions(&tx)?;
         recovery::close_open_approvals(&tx)?;
         tx.commit()?;
         Ok(conversations)

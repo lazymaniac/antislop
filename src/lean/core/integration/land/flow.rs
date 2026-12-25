@@ -1,3 +1,4 @@
+use crate::lean::core::integration::conflicts::conflict_basis;
 use crate::lean::core::task::feedback_helpers::land;
 use crate::lean::*;
 
@@ -43,17 +44,38 @@ impl<'a> Integration<'a> {
         if result == base {
             return self.finish_no_changes();
         }
+        if let Some((landed, commit)) = self.core.task_landing(self.task)?
+            && git::tree_identity(self.worktree, &landed).ok()
+                == git::tree_identity(self.worktree, &result).ok()
+        {
+            let outcome = commit.map_or(git::Integration::Applied, git::Integration::Committed);
+            self.task.result = Some(landed.clone());
+            return self.finish_outcome(&base, &landed, outcome);
+        }
         let change = self.create_change(&base)?;
         let outcome = self.apply_change(&base, &change)?;
-        if matches!(
-            outcome,
-            git::Integration::Committed(_) | git::Integration::Applied
-        ) {
+        let landed = match &outcome {
+            git::Integration::Committed(commit) => Some(Some(commit.as_str())),
+            git::Integration::Applied => Some(None),
+            _ => None,
+        };
+        if let Some(commit) = landed {
             self.core
-                .record_plan_landing(&self.task.plan_id, &self.task.id, &change)?;
+                .record_plan_landing_as(self.task, &change, commit)?;
         }
-        if self.repair_conflict(lock, &change, &outcome)? {
-            return Ok(());
+        if let Some((kind, files, onto)) = self.register_conflict_repair(&change, &outcome)? {
+            drop(lock);
+            return self.core.repair_integration(
+                self.conversation,
+                self.task,
+                self.spec,
+                self.worktree,
+                &onto,
+                &change,
+                kind,
+                &files,
+                self.cancel,
+            );
         }
         self.finish_outcome(&base, &change, outcome)
     }
@@ -109,30 +131,6 @@ impl<'a> Integration<'a> {
         )
     }
 
-    fn repair_conflict(
-        &mut self,
-        lock: std::sync::MutexGuard<'_, ()>,
-        change: &str,
-        outcome: &git::Integration,
-    ) -> Result<bool> {
-        let Some((kind, files, onto)) = self.register_conflict_repair(change, outcome)? else {
-            return Ok(false);
-        };
-        drop(lock);
-        self.core.repair_integration(
-            self.conversation,
-            self.task,
-            self.spec,
-            self.worktree,
-            &onto,
-            change,
-            kind,
-            &files,
-            self.cancel,
-        )?;
-        Ok(true)
-    }
-
     fn register_conflict_repair(
         &self,
         change: &str,
@@ -148,16 +146,25 @@ impl<'a> Integration<'a> {
             .core
             .session_worktree(self.conversation, self.project)?;
         let onto = git::snapshot(&session_tree, git::CommitPurpose::ConflictSnapshot)?;
-        let basis = crate::hash(serde_json::to_vec(&(
-            git::tree_identity(&session_tree, self.task.base.as_deref().unwrap_or(change))?,
-            git::tree_identity(&session_tree, change)?,
-            git::tree_identity(&session_tree, &onto)?,
-        ))?);
-        let fresh = self.core.store.db().execute(
-            "INSERT OR IGNORE INTO integration_attempts(task_id,generation,basis) VALUES(?1,?2,?3)",
-            rusqlite::params![self.task.id, self.task.input_generation, basis],
+        let basis = conflict_basis(
+            &session_tree,
+            self.task.base.as_deref().unwrap_or(change),
+            change,
+            &onto,
         )?;
-        if fresh == 0 {
+        let attempted: bool = self.core.store.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM integration_attempts
+             WHERE task_id=?1 AND generation=?2 AND basis=?3)",
+            rusqlite::params![self.task.id, self.task.input_generation, basis],
+            |row| row.get(0),
+        )?;
+        if attempted
+            && self
+                .core
+                .store
+                .pending_repair_recovery(self.task)?
+                .is_none()
+        {
             return Ok(None);
         }
         Ok(Some((kind, files.to_vec(), onto)))
@@ -219,9 +226,13 @@ impl<'a> Integration<'a> {
             &landing.text,
         );
         if landing.status == status::APPROVED {
-            return self
-                .core
-                .set_status(self.conversation, self.task, landing.status);
+            self.core
+                .set_status(self.conversation, self.task, landing.status)?;
+            let approval_took_effect = self.task.status == status::APPROVED;
+            if approval_took_effect && self.spec.integration_batch {
+                self.core.forget_task_landing(self.task)?;
+            }
+            return Ok(());
         }
         self.core.stop(
             self.conversation,
@@ -243,6 +254,7 @@ fn conflict_with_files(outcome: &git::Integration) -> Option<(Outcome, &[String]
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn successful_output_selection_uses_only_landed_declared_text_files() {
@@ -251,7 +263,7 @@ mod tests {
         let state = directory.path().join("state");
         std::fs::create_dir_all(&project).unwrap();
         assert!(
-            std::process::Command::new("git")
+            Command::new("git")
                 .args(["init", "-q"])
                 .current_dir(&project)
                 .status()
@@ -398,5 +410,154 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    struct GreetingWriter {
+        _directory: tempfile::TempDir,
+        project: PathBuf,
+        worktree: PathBuf,
+        base: String,
+        config: Config,
+        core: Arc<Core>,
+        conversation: String,
+        task: Task,
+        spec: TaskContract,
+    }
+
+    impl GreetingWriter {
+        fn new() -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let project = directory.path().join("project");
+            let state = directory.path().join("state");
+            std::fs::create_dir_all(&project).unwrap();
+            assert!(
+                Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(&project)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            std::fs::write(project.join("hello.txt"), "base\n").unwrap();
+            let base = git::commit_all(&project, git::CommitPurpose::TestFixture).unwrap();
+            let mut config =
+                Config::from_toml(include_str!("../../../../../examples/antislop.toml")).unwrap();
+            config.policy.local_commits = true;
+            let core = Core::open(&state, config.clone()).unwrap();
+            let conversation = core
+                .store
+                .create_conversation(project.to_str().unwrap())
+                .unwrap()
+                .id;
+            core.create_session_branch(&conversation, &project).unwrap();
+            let mut task = core
+                .store
+                .add_plan(
+                    &conversation,
+                    &[json!({
+                        "id":"writer",
+                        "title":"Write greeting",
+                        "acceptance_criteria":[{"id":"C1","text":"The task goal is verified"}],
+                        "goal":"Create hello.txt",
+                        "kind":"implementation",
+                        "change_kind":"code",
+                        "reviewer":{"summary":"Check greeting"}
+                    })],
+                )
+                .unwrap()
+                .remove(0);
+            task.base = Some(base.clone());
+            let spec = serde_json::from_value(task.spec.clone()).unwrap();
+            let worktree = directory.path().join("writer");
+            git::add_worktree(&project, &worktree, "test-writer", &base).unwrap();
+            Self {
+                _directory: directory,
+                project,
+                worktree,
+                base,
+                config,
+                core,
+                conversation,
+                task,
+                spec,
+            }
+        }
+
+        fn write_greeting(&mut self, text: &str) {
+            std::fs::write(self.worktree.join("hello.txt"), text).unwrap();
+            self.task.status = status::WORKING.into();
+            self.task.result =
+                Some(git::commit_all(&self.worktree, git::CommitPurpose::TestFixture).unwrap());
+            self.core.store.update_task(&self.task).unwrap();
+        }
+
+        fn commit_in_session(&self, path: &str, text: &str) {
+            let session = self
+                .core
+                .session_worktree(&self.conversation, &self.project)
+                .unwrap();
+            std::fs::write(session.join(path), text).unwrap();
+            git::commit_all(&session, git::CommitPurpose::TestFixture).unwrap();
+        }
+
+        fn integrate(&mut self) {
+            self.core
+                .integrate(
+                    &self.conversation,
+                    &mut self.task,
+                    &self.spec,
+                    &self.project,
+                    &self.worktree,
+                    &self.config,
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_repair_stopped_before_its_turn_is_requested_again_and_counted_once() {
+        let mut writer = GreetingWriter::new();
+        writer.write_greeting("task\n");
+        writer.commit_in_session("hello.txt", "concurrent\n");
+
+        // A stop that arrives after landing started, before the repair turn.
+        let (cancel, landing) = (AtomicBool::new(true), Mutex::new(()));
+        for _ in 0..2 {
+            Integration::new(
+                &writer.core,
+                &writer.conversation,
+                &mut writer.task,
+                &writer.spec,
+                &writer.project,
+                &writer.worktree,
+                &writer.config,
+                &cancel,
+            )
+            .run(landing.lock().unwrap())
+            .unwrap();
+            assert_eq!(writer.task.status, status::QUEUED);
+            let feedback = writer.task.feedback.as_ref().unwrap();
+            assert_eq!(feedback["repair"]["base"], json!(writer.base), "{feedback}");
+            assert_eq!(feedback["integration_repairs"], json!(1), "{feedback}");
+        }
+    }
+
+    #[test]
+    fn resumed_landing_reports_its_own_commit_after_a_later_landing() {
+        let mut writer = GreetingWriter::new();
+        writer.write_greeting("hello");
+        writer.integrate();
+        let first = writer.task.feedback.as_ref().unwrap()["integration"].clone();
+        assert_eq!(first["outcome"], "committed", "{first}");
+
+        // Another task lands, then the stop before APPROVED is resumed.
+        writer.commit_in_session("other.txt", "other");
+        writer.task.status = status::WORKING.into();
+        writer.task.feedback = None;
+        writer.core.store.update_task(&writer.task).unwrap();
+        writer.integrate();
+
+        assert_eq!(writer.task.feedback.as_ref().unwrap()["integration"], first);
     }
 }

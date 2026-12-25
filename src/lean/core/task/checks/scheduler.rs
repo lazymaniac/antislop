@@ -154,6 +154,13 @@ impl<'a> Scheduler<'a> {
             .lock()
             .expect("revision mutex")
             .contains(&task.id)
+            && !self
+                .core
+                .activity
+                .task_cancels
+                .lock()
+                .expect("task cancel mutex")
+                .contains_key(&task.id)
             && !self.core.store.scope_holds_task(&task.id).unwrap_or(true)
             && self.is_runnable(task, id)
     }

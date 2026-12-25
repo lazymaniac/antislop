@@ -228,6 +228,7 @@ fn reviewer_setup<'a>(
         work.config.resolve(work.spec.kind, RoleKind::Reviewer),
         &reviewdir,
         vec![],
+        None,
     );
     Ok((setup, project))
 }

@@ -45,6 +45,7 @@ fn retry(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     let notice = "retrying task with guidance".to_string();
     work.task.feedback = None;
     core.store.update_task(&work.task)?;
+    core.store.settle_task_interruptions(&work.task.id)?;
     core.announce_task(&work.req.conversation, &work.task, None);
     retry_event(core, work)?;
     core.maybe_continue_plan(&work.req.conversation, &work.req.plan)?;
@@ -63,6 +64,7 @@ fn restart(core: &Arc<Core>, work: &mut RecoveryWork) -> Result<()> {
     work.task.feedback = None;
     let notice = "restarting the task's agent in a fresh session".to_string();
     core.store.update_task(&work.task)?;
+    core.store.settle_task_interruptions(&work.task.id)?;
     core.announce_task(&work.req.conversation, &work.task, None);
     restart_event(core, work)?;
     core.maybe_continue_plan(&work.req.conversation, &work.req.plan)?;

@@ -106,10 +106,7 @@ pub(super) fn running_orchestrators(tx: &rusqlite::Transaction<'_>) -> Result<Ve
         .collect::<std::result::Result<_, _>>()?)
 }
 
-pub(super) fn record_turn_interruptions(
-    store: &Store,
-    tx: &rusqlite::Transaction<'_>,
-) -> Result<()> {
+pub(super) fn record_turn_interruptions(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     reconcile_receipts(tx)?;
     for turn in running_turn_rows(tx)? {
         if Store::cancellation_exists_tx(tx, "turn", &turn)? {
@@ -144,7 +141,7 @@ pub(super) fn record_turn_interruptions(
             )?;
         }
     }
-    record_completed_workflow_assignments(store, tx)?;
+    record_completed_workflow_assignments(tx)?;
     tx.execute(
         "UPDATE turns SET status='interrupted',finished_ms=?1
          WHERE status='running' AND NOT EXISTS(
@@ -270,10 +267,7 @@ fn infer_workflow_assignment(
     Ok(task_role(role).map(|(task, _)| owner("task", task)))
 }
 
-fn record_completed_workflow_assignments(
-    store: &Store,
-    tx: &rusqlite::Transaction<'_>,
-) -> Result<()> {
+fn record_completed_workflow_assignments(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     let assignments: Vec<(WorkflowAssignmentRow, i64)> = {
         let mut statement = tx.prepare(
             "SELECT a.owner_kind,a.owner_id,a.turn_id,a.payload,a.request_key,a.binding,a.event_floor
@@ -326,7 +320,7 @@ fn record_completed_workflow_assignments(
                 params![owner_id, turn, floor],
                 |row| row.get(0),
             )?,
-            _ => repair_persisted(store, tx, &owner_id, &turn)?,
+            _ => repair_persisted(tx, &owner_id, &turn)?,
         };
         if terminal {
             continue;
@@ -352,41 +346,16 @@ fn record_completed_workflow_assignments(
     Ok(())
 }
 
-fn repair_persisted(
-    store: &Store,
-    tx: &rusqlite::Transaction<'_>,
-    task: &str,
-    turn: &str,
-) -> Result<bool> {
-    let receipt: Option<(String, bool)> = tx
-        .query_row(
-            "SELECT r.result,
-                    coalesce((SELECT round FROM tasks WHERE id=?2)>(SELECT round FROM turn_scopes WHERE turn_id=?1),0)
-             FROM agent_results r WHERE r.turn_id=?1",
-            params![turn, task],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((receipt, later_round)) = receipt else {
-        return Ok(true);
-    };
-    let row: Option<Option<String>> = tx
-        .query_row("SELECT report FROM tasks WHERE id=?1", [task], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    let Some(report) = row else {
-        return Ok(true);
-    };
-    let report = report
-        .map(|report| store.content.decode(&report))
-        .transpose()?
-        .unwrap_or_default();
-    let receipt: Value = serde_json::from_str(&receipt)?;
-    let reported = ["report", "checkpoint"]
-        .iter()
-        .find_map(|key| receipt[*key].as_str());
-    Ok(later_round || reported.is_some_and(|text| report.contains(text)))
+fn repair_persisted(tx: &rusqlite::Transaction<'_>, task: &str, turn: &str) -> Result<bool> {
+    let unapplied: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tasks k JOIN turns t ON t.id=?2
+         JOIN turn_scopes s ON s.turn_id=t.id
+         WHERE k.id=?1 AND k.round=s.round
+           AND t.rowid>json_extract(k.feedback,'$.repair.after'))",
+        params![task, turn],
+        |row| row.get(0),
+    )?;
+    Ok(!unapplied)
 }
 
 fn running_turn_rows(tx: &rusqlite::Transaction<'_>) -> Result<Vec<String>> {
@@ -434,14 +403,24 @@ impl Store {
         report: Option<&str>,
         was_running: bool,
     ) -> Result<()> {
-        let durable: Option<String> = tx.query_row("SELECT r.result FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id LEFT JOIN agent_results r ON r.turn_id=t.id WHERE s.task_id=?1 AND t.role='worker:'||?1 AND s.round=(SELECT round FROM tasks WHERE id=?1) AND x.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0) ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",[id],|r|r.get(0)).optional()?.flatten();
-        let completed = durable
+        let durable: Option<(String, Option<String>)> = tx.query_row("SELECT t.id,r.result FROM turns t JOIN turn_scopes s ON s.turn_id=t.id JOIN turn_inputs x ON x.turn_id=t.id LEFT JOIN agent_results r ON r.turn_id=t.id WHERE s.task_id=?1 AND t.role='worker:'||?1 AND s.round=(SELECT round FROM tasks WHERE id=?1) AND x.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=?1),0) AND NOT EXISTS(SELECT 1 FROM turn_assignments a WHERE a.turn_id=t.id AND a.owner_kind='repair') ORDER BY t.started_ms DESC,t.rowid DESC LIMIT 1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let (durable_turn, durable) = durable.unzip();
+        let durable = durable.flatten();
+        let durable_type = durable
             .as_ref()
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .is_some_and(|r| r["type"] == "completed");
+            .and_then(|r| r["type"].as_str().map(str::to_owned));
+        let completed = durable_type.as_deref() == Some("completed");
         let correction: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM mail WHERE conversation_id=(SELECT conversation_id FROM tasks WHERE id=?1) AND recipient='worker:'||?1 AND delivered_turn IS NULL)",[id],|r|r.get(0))?;
-        if completed && !correction {
+        let blocked = matches!(durable_type.as_deref(), Some("blocked" | "needs_input"));
+        if was_running && completed && !correction {
             tx.execute("UPDATE tasks SET feedback=json_set(coalesce(feedback,'{}'),'$.resume_role','reviewer') WHERE id=?1",[id])?;
+        }
+        if was_running && (completed || blocked) {
+            tx.execute("UPDATE tasks SET feedback=json_set(coalesce(feedback,'{}'),'$.interrupted_result',?2) WHERE id=?1",params![id,durable_turn])?;
+        }
+        if was_running && let Some(review) = unsettled_review(tx, id)? {
+            tx.execute("UPDATE tasks SET feedback=json_set(coalesce(feedback,'{}'),'$.unsettled_review',?2) WHERE id=?1",params![id,review.turn_id])?;
         }
         let mut text = interrupted_report(self, report, was_running)?;
         if text.is_none() && completed {
@@ -459,6 +438,39 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+fn unsettled_review(db: &Connection, task: &str) -> Result<Option<TaskTurnResult>> {
+    Ok(db
+        .query_row(
+            "SELECT t.id,r.result FROM turns t
+             JOIN agent_results r ON r.turn_id=t.id
+             JOIN turn_scopes s ON s.turn_id=t.id
+             JOIN turn_inputs x ON x.turn_id=t.id
+             JOIN tasks k ON k.id=s.task_id
+             WHERE k.id=?1 AND s.round=k.round
+               AND x.generation=coalesce((SELECT generation FROM task_inputs WHERE task_id=k.id),0)
+               AND t.role='reviewer:'||?1
+               AND NOT EXISTS(SELECT 1 FROM turn_assignments a
+                              WHERE a.turn_id=t.id AND a.owner_kind='repair')
+               AND json_extract(r.result,'$.type') IN ('review','needs_input')
+               AND json_extract(k.feedback,'$.coverage') IS NULL
+               AND t.rowid=(SELECT max(l.rowid) FROM turns l
+                   JOIN turn_scopes ls ON ls.turn_id=l.id
+                   JOIN turn_inputs lx ON lx.turn_id=l.id
+                   WHERE ls.task_id=?1 AND ls.round=k.round AND lx.generation=x.generation
+                     AND l.role IN ('worker:'||?1,'reviewer:'||?1)
+                     AND NOT EXISTS(SELECT 1 FROM turn_assignments la
+                                    WHERE la.turn_id=l.id AND la.owner_kind='repair'))",
+            [task],
+            |row| {
+                Ok(TaskTurnResult {
+                    turn_id: row.get(0)?,
+                    result: row.get(1)?,
+                })
+            },
+        )
+        .optional()?)
 }
 
 fn unfinished_task_rows(
@@ -597,6 +609,26 @@ pub(in crate::lean) struct CommittedReply {
     pub upto: u64,
     pub result: String,
     pub current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::lean) struct TaskTurnResult {
+    pub turn_id: String,
+    pub result: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::lean) struct TaskRecovery {
+    pub worker_origin: Option<String>,
+    pub reviewer_origin: Option<String>,
+    pub worker_result: Option<TaskTurnResult>,
+    pub reviewer_result: Option<TaskTurnResult>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::lean) struct RepairRecovery {
+    pub origin_turn_id: String,
+    pub result: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -891,6 +923,100 @@ impl Store {
             .optional()?)
     }
 
+    pub(in crate::lean) fn load_attempt_recovery(&self, task: &Task) -> Result<TaskRecovery> {
+        let db = self.db();
+        let worker_role = format!("worker:{}", task.id);
+        let reviewer_role = format!("reviewer:{}", task.id);
+        let round = i64::from(task.round);
+        let generation = task.input_generation;
+        let pending_origin = |role: &str| {
+            db.query_row(
+                "SELECT c.origin_turn_id FROM interruption_claims c
+                 WHERE c.owner_kind='turn' AND c.task_id=?1 AND c.role=?2
+                   AND c.disposition='pending' AND c.origin_turn_id IS NOT NULL
+                   AND coalesce(c.round,?3)=?3 AND coalesce(c.generation,?4)=?4
+                   AND NOT EXISTS(SELECT 1 FROM agent_results r WHERE r.turn_id=c.origin_turn_id)
+                   AND NOT EXISTS(SELECT 1 FROM interruption_claims rc
+                                  WHERE rc.origin_turn_id=c.origin_turn_id AND rc.owner_kind='repair')
+                 ORDER BY c.created_ms DESC LIMIT 1",
+                params![task.id, role, round, generation],
+                |row| row.get(0),
+            )
+            .optional()
+        };
+        let worker_origin = pending_origin(&worker_role)?;
+        let reviewer_origin = pending_origin(&reviewer_role)?;
+        let worker_result = db
+            .query_row(
+                "SELECT t.id,r.result FROM turns t
+                 JOIN agent_results r ON r.turn_id=t.id
+                 JOIN turn_scopes s ON s.turn_id=t.id
+                 JOIN turn_inputs i ON i.turn_id=t.id
+                 WHERE s.task_id=?1 AND s.round=?2 AND i.generation=?3
+                   AND t.role=?4 AND t.status IN ('done','interrupted')
+                   AND NOT EXISTS(SELECT 1 FROM turn_assignments a
+                                  WHERE a.turn_id=t.id AND a.owner_kind='repair')
+                 ORDER BY t.rowid DESC LIMIT 1",
+                params![task.id, round, generation, worker_role],
+                |row| {
+                    Ok(TaskTurnResult {
+                        turn_id: row.get(0)?,
+                        result: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?;
+        let marked = task
+            .feedback
+            .as_ref()
+            .and_then(|feedback| feedback["unsettled_review"].as_str());
+        let reviewer_result = unsettled_review(&db, &task.id)?
+            .filter(|review| Some(review.turn_id.as_str()) == marked);
+        Ok(TaskRecovery {
+            worker_origin,
+            reviewer_origin,
+            worker_result,
+            reviewer_result,
+        })
+    }
+
+    pub(in crate::lean) fn round_started_ms(&self, task: &Task) -> Result<Option<i64>> {
+        Ok(self.db().query_row(
+            "SELECT min(t.started_ms) FROM turns t
+             JOIN turn_scopes s ON s.turn_id=t.id
+             JOIN turn_inputs i ON i.turn_id=t.id
+             WHERE s.task_id=?1 AND s.round=?2 AND i.generation=?3",
+            params![task.id, i64::from(task.round), task.input_generation],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(in crate::lean) fn pending_repair_recovery(
+        &self,
+        task: &Task,
+    ) -> Result<Option<RepairRecovery>> {
+        let round = i64::from(task.round);
+        let generation = task.input_generation;
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT c.origin_turn_id,r.result FROM interruption_claims c
+                 LEFT JOIN agent_results r ON r.turn_id=c.origin_turn_id
+                 WHERE c.owner_kind='repair' AND c.owner_id=?1
+                   AND c.disposition='pending' AND c.origin_turn_id IS NOT NULL
+                   AND coalesce(c.round,?2)=?2 AND coalesce(c.generation,?3)=?3
+                 ORDER BY c.created_ms DESC LIMIT 1",
+                params![task.id, round, generation],
+                |row| {
+                    Ok(RepairRecovery {
+                        origin_turn_id: row.get(0)?,
+                        result: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
     pub fn claim_interruption_successor(&self, origin: &str, successor: &str) -> Result<bool> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -1130,29 +1256,6 @@ impl Store {
             reply.current &= latest.is_some_and(|turn| turn.id == reply.turn);
             reply
         }))
-    }
-
-    pub(in crate::lean) fn unapplied_task_review(
-        &self,
-        task: &Task,
-    ) -> Result<Option<(String, String)>> {
-        Ok(self
-            .db()
-            .query_row(
-                "SELECT t.id,r.result FROM turns t
-                 JOIN agent_results r ON r.turn_id=t.id
-                 JOIN turn_scopes s ON s.turn_id=t.id
-                 JOIN turn_inputs i ON i.turn_id=t.id
-                 WHERE s.task_id=?1 AND i.generation=?2 AND t.role='reviewer:'||?1
-                   AND t.status IN ('done','interrupted') AND json_extract(r.result,'$.type')='review'
-                   AND t.rowid>coalesce((SELECT max(w.rowid) FROM turns w
-                       JOIN turn_scopes ws ON ws.turn_id=w.id
-                       WHERE ws.task_id=?1 AND w.role='worker:'||?1),0)
-                 ORDER BY t.rowid DESC LIMIT 1",
-                params![task.id, task.input_generation],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?)
     }
 
     pub(in crate::lean) fn complete_committed_turn(&self, turn: &str, applied: bool) -> Result<()> {

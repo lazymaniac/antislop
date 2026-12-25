@@ -1,8 +1,10 @@
 use super::RoundState;
+use super::{ContinuationPhase, continuation_phase};
 use crate::lean::core::worktree::paths::{task_path_component, worktree_branch, worktree_path};
 use crate::lean::*;
 mod completion;
 pub(in crate::lean) use completion::commit_round;
+pub(in crate::lean) use completion::committed_changes;
 pub(in crate::lean) use completion::complete_report;
 
 pub(in crate::lean) fn writer_worktree(
@@ -36,23 +38,68 @@ pub(in crate::lean) fn writer_worktree(
         task.base = Some(base);
         return Ok(Some(path));
     }
+    let path = worktree_path(&core.state, task)?;
+    let continuation_review = task
+        .feedback
+        .as_ref()
+        .is_some_and(|f| f["continuation_review"] == true);
+    let saved_delta_valid = if spec.change_kind() == tasks::ChangeKind::Artifact
+        && task.base.is_some()
+        && task.result.is_some()
+    {
+        git::changed_files(
+            project,
+            task.base.as_deref().expect("checked task base"),
+            task.result.as_deref().expect("checked task result"),
+        )
+        .map(|files| spec.validate_change_paths(&files).is_ok())
+        .unwrap_or(false)
+    } else {
+        true
+    };
+    let phase = if !continuation_review && task.base.is_some() && path.exists() && saved_delta_valid
+    {
+        continuation_phase(core, &core.store.plan_conversation(&task.plan_id)?, task)?
+    } else {
+        ContinuationPhase::NewRound
+    };
+    if matches!(phase, ContinuationPhase::Repair(_)) {
+        return Ok(Some(path));
+    }
+    if !matches!(phase, ContinuationPhase::NewRound) {
+        let branch = worktree_branch(&core.state, task)?;
+        let start = task
+            .result
+            .clone()
+            .or_else(|| task.base.clone())
+            .expect("checked task base");
+        let tip = git::ok(
+            project,
+            &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
+        )
+        .ok();
+        let compatible = tip.as_deref() == Some(start.as_str())
+            || tip.as_deref().is_some_and(|tip| {
+                git::tree_identity(project, tip).ok() == git::tree_identity(project, &start).ok()
+            });
+        if compatible {
+            git::add_worktree(project, &path, &branch, &start)?;
+            return Ok(Some(path));
+        }
+    }
     let artifacts = if spec.delivery == Some(tasks::DeliveryMode::Untracked) {
         core.prepare_artifact_outputs(task, spec, project)?
     } else {
         Default::default()
     };
     let continuation = (spec.change_kind() == tasks::ChangeKind::Artifact && task.base.is_some())
-        || task
-            .feedback
-            .as_ref()
-            .is_some_and(|f| f["continuation_review"] == true);
+        || continuation_review;
     let base = if continuation || task.base.is_none() {
         core.writer_base(&task.plan_id, spec, project)?
     } else {
         task.base.clone().expect("checked task base")
     };
     let base = git::base_with_artifacts(project, &base, &artifacts)?;
-    let path = worktree_path(&core.state, task)?;
     if continuation {
         // A retired checkout leaves its branch intact. Reattach it before
         // reconciling, since add_worktree deliberately preserves that tip.
@@ -78,13 +125,7 @@ pub(in crate::lean) fn writer_worktree(
                     core.store.update_task(task)?;
                     return Ok(Some(path));
                 }
-                if let Some(fields) = task
-                    .feedback
-                    .as_mut()
-                    .and_then(serde_json::Value::as_object_mut)
-                {
-                    fields.remove("checkpoint_merge");
-                }
+                task.remove_feedback("checkpoint_merge");
                 task.base = Some(base.clone());
                 task.result = Some(combined);
                 // Make the checkpoint pair durable before preparation is
@@ -409,6 +450,10 @@ pub(super) fn is_recheck(
     if !completed {
         return Ok(false);
     }
+    let worker_empty = core.store.pending_mail(conversation, worker)?.is_empty();
+    if !worker_empty {
+        return Ok(false);
+    }
     if task
         .feedback
         .as_ref()
@@ -421,8 +466,7 @@ pub(super) fn is_recheck(
         .pending_mail(conversation, reviewer)?
         .iter()
         .any(|mail| mail.kind == "agent_work");
-    let worker_empty = core.store.pending_mail(conversation, worker)?.is_empty();
-    Ok(reviewer_work && worker_empty)
+    Ok(reviewer_work)
 }
 
 pub(super) struct WorkerRound<'a> {
@@ -439,6 +483,7 @@ pub(super) struct WorkerRound<'a> {
     pub round: u32,
     pub state: &'a RoundState,
     pub recheck: bool,
+    pub recovery_origin: Option<String>,
 }
 
 pub(super) fn run(input: WorkerRound<'_>) -> Result<Option<String>> {
@@ -498,7 +543,7 @@ fn worker_setup<'a>(input: &WorkerRound<'a>) -> Result<TurnSetup<'a>> {
         cwd: input.workdir.to_path_buf(),
         add_dirs: worker_dirs(input.spec, input.add_dirs),
         upto_message: 0,
-        recovery_origin: None,
+        recovery_origin: input.recovery_origin.clone(),
         assignment: Some(store::WorkflowAssignment::for_task(
             "task",
             &input.task.id,

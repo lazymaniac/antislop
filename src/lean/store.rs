@@ -289,6 +289,12 @@ pub struct Task {
 }
 
 impl Task {
+    pub(in crate::lean) fn remove_feedback(&mut self, key: &str) {
+        if let Some(fields) = self.feedback.as_mut().and_then(Value::as_object_mut) {
+            fields.remove(key);
+        }
+    }
+
     pub(in crate::lean) fn current_reason(&self) -> Option<&str> {
         self.feedback
             .as_ref()
@@ -341,6 +347,7 @@ mod plan_tasks;
 mod sessions_and_plans;
 pub use sessions_and_plans::InterruptionClaim;
 use sessions_and_plans::turn_interrupted;
+pub(in crate::lean) use sessions_and_plans::{RepairRecovery, TaskTurnResult};
 #[path = "store/setup_and_conversations.rs"]
 mod setup_and_conversations;
 #[path = "store/turn_status.rs"]

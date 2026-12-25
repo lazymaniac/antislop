@@ -1,4 +1,5 @@
 use super::*;
+use crate::lean::tasks::status;
 
 #[path = "mail_and_events/event_encoding.rs"]
 mod event_encoding;
@@ -192,6 +193,15 @@ impl Store {
             params![conversation, turn, resolved_plan, kind, payload.to_string()],
         )?;
         Ok(db.last_insert_rowid() as u64)
+    }
+
+    pub(in crate::lean) fn landing_reported(&self, task: &Task, id: &str) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE plan_id=?1 AND kind='integration'
+             AND json_extract(payload,'$.id')=?2 AND json_extract(payload,'$.status')=?3 AND json_extract(payload,'$.result')=?4)",
+            params![task.plan_id, id, status::APPROVED, task.result],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn events_since(&self, conversation: &str, after: u64, limit: usize) -> Result<Vec<Event>> {

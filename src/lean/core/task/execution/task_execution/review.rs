@@ -16,6 +16,7 @@ pub(super) struct ReviewRound<'a> {
     pub report: &'a str,
     pub changes: Option<&'a str>,
     pub committed: Option<(String, String)>,
+    pub recovery_origin: Option<String>,
 }
 
 struct ReviewTurn<'a> {
@@ -61,13 +62,16 @@ pub(super) fn run(mut input: ReviewRound<'_>) -> Result<Option<Verdict>> {
 }
 
 fn request_review(input: &mut ReviewRound<'_>) -> Result<Option<String>> {
+    if let Some((turn, result)) = input.committed.take() {
+        input.core.store.complete_committed_turn(&turn, true)?;
+        input
+            .core
+            .set_status(input.conversation, input.task, status::REVIEWING)?;
+        return Ok(Some(result));
+    }
     input
         .core
         .set_status(input.conversation, input.task, status::REVIEWING)?;
-    if let Some((turn, result)) = input.committed.take() {
-        input.core.store.complete_committed_turn(&turn, true)?;
-        return Ok(Some(result));
-    }
     let setup = reviewer_setup::build(
         input.conversation,
         input.task,
@@ -78,6 +82,7 @@ fn request_review(input: &mut ReviewRound<'_>) -> Result<Option<String>> {
             .resolve(input.spec.kind, RoleKind::Reviewer),
         input.workdir,
         input.add_dirs.to_vec(),
+        input.recovery_origin.take(),
     );
     let checks = input
         .core
@@ -121,7 +126,7 @@ fn run_review_turn(input: ReviewTurn<'_>) -> Result<Option<String>> {
         })
 }
 
-fn parse_verdict(
+pub(super) fn parse_verdict(
     core: &Core,
     conversation: &str,
     task: &mut Task,

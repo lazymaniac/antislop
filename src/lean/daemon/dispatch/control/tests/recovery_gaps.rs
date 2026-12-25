@@ -180,13 +180,28 @@ fn a_committed_task_review_is_reused_by_the_held_task() {
     }))
     .unwrap();
     core.store.save_turn_result(&reviewed.id, &review).unwrap();
+    core.store
+        .db()
+        .execute("UPDATE tasks SET status='reviewing' WHERE id=?1", [&task])
+        .unwrap();
     force_stop(&fixture);
+    core.store.interrupt_unfinished_tasks().unwrap();
     let task = core.store.task_by_id(&task).unwrap().unwrap();
-    let (turn, result) = core.store.unapplied_task_review(&task).unwrap().unwrap();
-    assert_eq!(turn, reviewed.id);
-    assert_eq!(serde_json::from_str::<TurnResult>(&result).unwrap(), review);
+    let committed = core
+        .store
+        .load_attempt_recovery(&task)
+        .unwrap()
+        .reviewer_result
+        .unwrap();
+    assert_eq!(committed.turn_id, reviewed.id);
+    assert_eq!(
+        serde_json::from_str::<TurnResult>(&committed.result).unwrap(),
+        review
+    );
     assert_eq!(pending(&fixture).len(), 1);
-    core.store.complete_committed_turn(&turn, true).unwrap();
+    core.store
+        .complete_committed_turn(&committed.turn_id, true)
+        .unwrap();
     assert!(pending(&fixture).is_empty());
 }
 
