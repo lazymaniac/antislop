@@ -141,7 +141,8 @@ mod tests {
             "H001": {"status": "ok", "note": "imports checked"},
             "H002": {"status": "ok", "note": "whitespace checked"},
             "H003": {"status": "ok", "note": "cleanup checked"},
-            "H004": {"status": "ok", "note": "clarity checked"}
+            "H004": {"status": "ok", "note": "clarity checked"},
+            "H005": {"status": "ok", "note": "sizes checked"}
         }});
         let result: TurnResult = serde_json::from_value(json!({
             "type": "review", "report": "Reviewed", "verdict": verdict
@@ -169,7 +170,8 @@ mod tests {
             "H001": {"status": "ok", "note": "imports checked"},
             "H002": {"status": "ok", "note": "whitespace checked"},
             "H003": {"status": "ok", "note": "cleanup checked"},
-            "H004": {"status": "ok", "note": "clarity checked"}
+            "H004": {"status": "ok", "note": "clarity checked"},
+            "H005": {"status": "ok", "note": "sizes checked"}
         }});
         let result: TurnResult = serde_json::from_value(json!({
             "type": "review", "report": "Reviewed", "verdict": verdict
@@ -198,7 +200,8 @@ mod tests {
                 "H001": {"status": "ok", "note": "imports checked"},
                 "H002": {"status": "ok", "note": "whitespace checked"},
                 "H003": {"status": "ok", "note": "cleanup checked"},
-                "H004": {"status": "ok", "note": "clarity checked"}
+                "H004": {"status": "ok", "note": "clarity checked"},
+                "H005": {"status": "ok", "note": "sizes checked"}
             }}
         }))
         .unwrap();

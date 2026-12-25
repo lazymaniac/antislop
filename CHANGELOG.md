@@ -5,11 +5,14 @@ from the commits since the last tag with `packaging/changelog.sh`.
 
 ## Unreleased
 
+- Task reviews check size (H005): functions and methods stay under 30 lines of
+  code and source files under 300. Code already over a limit is reported only
+  when the change makes it longer.
 - The model picker's built-in lists match the current CLIs, including Claude
   Opus 5.6 and Sonnet 5.6.
 - Reviewer risk checks can be replaced or disabled per work kind in
   `[review_risks]` of `antislop.toml`. A task keeps the checks its review
-  started with. The goal, acceptance criteria and H001-H004 always stay.
+  started with. The goal, acceptance criteria and H001-H005 always stay.
 - A code review asked for while a finished session cleans up is refused with
   that reason instead of failing in a checkout that is being removed.
 - The orchestrator merges a finished session into `main` itself, on request or

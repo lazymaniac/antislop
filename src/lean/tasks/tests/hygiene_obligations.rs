@@ -351,6 +351,7 @@ fn independent_code_review_appends_h001_to_h004_exactly_once_after_authored_chec
         "H002".to_owned(),
         "H003".to_owned(),
         "H004".to_owned(),
+        "H005".to_owned(),
     ]);
     assert_eq!(
         reviewed
@@ -362,6 +363,7 @@ fn independent_code_review_appends_h001_to_h004_exactly_once_after_authored_chec
     assert!(task_review_applies(&task, "reviewer:t1"));
     let risks = crate::lean::risks::default_for_task(&task);
     assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H001"));
+    assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H005"));
     assert!(reviewer_prompt("/p", &task, "report", None, &risks).contains("H004"));
     assert!(reviewer_followup(&task, "report", None, &risks).contains("H002"));
     // The plain, user-requested review keeps the authored list only.
@@ -619,6 +621,24 @@ fn h004_comment_dependent_new_code_is_an_issue_but_clear_code_approves() {
         ),
     );
     assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H004", "src/lib.rs:6");
+    assert_clean_approves(&task, role);
+}
+
+// --- H005 size limits ---------------------------------------------------------
+
+#[test]
+fn a_size_violation_blocks_and_the_writer_knows_the_limits() {
+    let task = code_task("t1");
+    let role = "reviewer:t1";
+    let (_, text) = hygiene_obligations().pop().unwrap();
+    for part in ["fewer than 30 lines", "fewer than 300", "makes it longer"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let writer = worker_prompt("/p", &task);
+    assert!(writer.contains("under 30 lines of code and every source file under 300"));
+    let note = format!("{SOURCE_PATH}:6 parse has 34 lines of code, 21 in the base");
+    let verdict = issue_verdict(&task, role, "H005", note);
+    assert_settle_blocks_with_ordinary_finding(&task, role, verdict, "H005", "src/lib.rs:6");
     assert_clean_approves(&task, role);
 }
 
