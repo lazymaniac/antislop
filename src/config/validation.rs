@@ -113,6 +113,12 @@ pub(crate) fn collect_with_counts(
     {
         collector.push(vec!["review_risks".into()], error.to_string());
     }
+    if let Some((key, message)) = config.code_size.problem() {
+        collector.push(
+            vec!["code_size".into(), key.into()],
+            format!("code_size.{key} {message}"),
+        );
+    }
     (collector.issues, collector.counts)
 }
 

@@ -156,3 +156,14 @@ reviewer = "agent"
 # id = "R900"
 # problem = "A new failure mode to rule out for implementation tasks."
 # detect = "How the reviewer should check for it."
+
+# Largest values accepted in the code a task writes. A task that goes over
+# one is sent back before review. These are the defaults.
+#
+# [code_size]
+# enabled = true
+# max_function_lines = 29
+# max_file_lines = 299
+# max_nesting = 3
+# max_parameters = 5
+# exclude = ["vendor/**"]

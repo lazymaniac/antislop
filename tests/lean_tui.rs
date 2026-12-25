@@ -6514,6 +6514,7 @@ mod config_editor_acceptance {
                 })
                 .collect(),
             review_risks: config.review_risks,
+            code_size: config.code_size,
         };
         fn leaves(value: &Value, path: Vec<String>, output: &mut BTreeSet<Vec<String>>) {
             if let Some(table) = value.as_object() {
@@ -6531,14 +6532,19 @@ mod config_editor_acceptance {
         // Schema version is a protocol constant, not a user-editable option.
         assert!(paths.remove(&vec!["schema_version".into()]));
         // Risk checks are edited as TOML, not exposed as generic fields.
-        paths.retain(|path| path.first().map(String::as_str) != Some("review_risks"));
+        paths.retain(|path| {
+            !matches!(
+                path.first().map(String::as_str),
+                Some("review_risks" | "code_size")
+            )
+        });
         paths
     }
 
     #[test]
     fn configuration_unrelated_edit_preserves_review_risks() {
         let source = format!(
-            "{SOURCE}\n# Risk catalog stays verbatim.\n[review_risks]\nanalysis = [] # disable analysis\nui_design = []\n\n[[review_risks.implementation]]\nid = \"R900\"\nproblem = \"Custom problem\" # keep problem comment\ndetect = \"Custom detect\"\n"
+            "{SOURCE}\n# Risk catalog stays verbatim.\n[review_risks]\nanalysis = [] # disable analysis\nui_design = []\n\n[code_size]\nmax_nesting = 4 # keep\n\n[[review_risks.implementation]]\nid = \"R900\"\nproblem = \"Custom problem\" # keep problem comment\ndetect = \"Custom detect\"\n"
         );
         let catalog_marker = "# Risk catalog stays verbatim.";
         let original_catalog = source.split(catalog_marker).nth(1).unwrap();
@@ -6571,6 +6577,7 @@ mod config_editor_acceptance {
         let before = Config::from_toml(&source).unwrap();
         let after = Config::from_toml(&saved).unwrap();
         assert_eq!(after.review_risks, before.review_risks);
+        assert_eq!(after.code_size.max_nesting, 4);
         assert!(!after.policy.local_commits);
         assert_eq!(
             after.profiles["agent"].model.as_deref(),
