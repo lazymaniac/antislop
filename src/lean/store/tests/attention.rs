@@ -2,8 +2,12 @@ use super::*;
 use crate::lean::daemon::SessionActionKind;
 use crate::lean::interview::Choice;
 use crate::lean::store::{ApprovalRequest, Task, TurnStatus};
-use crate::lean::{AUDITOR, Config, Core, ORCHESTRATOR, PLANNER};
+use crate::lean::{
+    AUDITOR, Config, Core, ORCHESTRATOR, PLAN_REVIEWER, PLANNER, RecoveryAction,
+    TaskRecoveryRequest, git,
+};
 use serde_json::json;
+use std::fs;
 use std::sync::Arc;
 
 fn core() -> (tempfile::TempDir, Arc<Core>, String) {
@@ -41,8 +45,18 @@ fn last_seq(store: &Store) -> u64 {
 
 /// A turn that ended and was published the way the runtime publishes it.
 fn ended_turn(store: &Store, conversation: &str, role: &str, status: TurnStatus) -> u64 {
+    ended_plan_turn(store, conversation, role, status, None)
+}
+
+fn ended_plan_turn(
+    store: &Store,
+    conversation: &str,
+    role: &str,
+    status: TurnStatus,
+    plan: Option<&str>,
+) -> u64 {
     let turn = store
-        .start_turn(conversation, role, "codex", 0, None)
+        .start_turn(conversation, role, "codex", 0, plan)
         .unwrap();
     let error = (status != TurnStatus::Done).then_some("raw: exit 7");
     store.finish_turn(&turn.id, status, error).unwrap();
@@ -281,6 +295,11 @@ fn attention_restart_interruption_stays_stopped_until_a_turn_resumes() {
     core.store.interrupt_unfinished_tasks().unwrap();
 
     let stopped = items(&core);
+    core.activity.set_plan_running_for_test(&conversation, true);
+    assert!(items(&core).is_empty(), "busy work may still resume it");
+    core.activity
+        .set_plan_running_for_test(&conversation, false);
+    assert_eq!(items(&core), stopped);
     assert_eq!(stopped.len(), 1);
     assert_eq!(stopped[0].status, "interrupted");
     assert_eq!(stopped[0].arrival_seq, last_seq(&core.store));
@@ -507,6 +526,163 @@ fn attention_deferred_question_and_later_failure_are_both_visible() {
     let stop = of(&core, AttentionKind::TaskStop);
     assert!(stop[0].identity.starts_with("task:"), "{stop:?}");
     assert!(stop[0].arrival_seq > deferred);
+
+    assert_eq!(of(&core, AttentionKind::AgentQuestion), open);
+    plan(&core.store, &conversation, &["b"]);
+    assert!(of(&core, AttentionKind::AgentQuestion).is_empty());
+}
+
+#[test]
+fn attention_deferred_question_leaves_with_its_settled_task() {
+    let (dir, core, _) = core();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    git::ok(&project, &["init", "-q"]).unwrap();
+    let conversation = core
+        .store
+        .create_conversation(project.to_str().unwrap())
+        .unwrap()
+        .id;
+    let mut task = plan(&core.store, &conversation, &["a"]).remove(0);
+    let turn = core
+        .store
+        .start_turn(
+            &conversation,
+            &format!("worker:{}", task.id),
+            "codex",
+            0,
+            Some(&task.plan_id),
+        )
+        .unwrap();
+    let request = core
+        .store
+        .ask_agent_question(&conversation, &turn.id, "format", "Which format?")
+        .unwrap();
+    core.wait_for_question(&conversation, &mut task, &request, false)
+        .unwrap();
+    core.store
+        .finish_turn(&turn.id, TurnStatus::Done, None)
+        .unwrap();
+    core.store
+        .defer_question_to_user(&conversation, &request, "Your call")
+        .unwrap();
+    let listed = || of(&core, AttentionKind::AgentQuestion).len();
+
+    for settled in [status::APPROVED, status::SKIPPED, "superseded"] {
+        core.set_status(&conversation, &mut task, status::WAITING)
+            .unwrap();
+        assert_eq!(listed(), 1);
+        core.set_status(&conversation, &mut task, settled).unwrap();
+        assert_eq!(listed(), 0, "{settled}");
+    }
+
+    core.set_status(&conversation, &mut task, status::WAITING)
+        .unwrap();
+    assert_eq!(listed(), 1);
+    core.recover_task(TaskRecoveryRequest {
+        conversation: conversation.clone(),
+        plan: task.plan_id.clone(),
+        task: task.id.clone(),
+        action: RecoveryAction::CancelTask,
+        consent_files: None,
+        freshness_token: core
+            .task_freshness_token(&conversation, &task.plan_id, &task.id)
+            .unwrap(),
+        message: None,
+    })
+    .unwrap();
+    assert_eq!(listed(), 0, "cancelled");
+}
+
+#[test]
+fn attention_liveness_is_sampled_before_and_after_the_snapshot_read() {
+    let (_dir, core, conversation) = core();
+    ended_turn(&core.store, &conversation, AUDITOR, TurnStatus::Failed);
+    let read_while_plan_becomes = |running: bool| {
+        core.attention_reading(|| {
+            let snapshot = core.store.attention_snapshot();
+            core.activity
+                .set_plan_running_for_test(&conversation, running);
+            snapshot
+        })
+        .unwrap()
+        .items
+    };
+    assert!(read_while_plan_becomes(true).is_empty(), "work started");
+    assert!(read_while_plan_becomes(false).is_empty(), "work ended");
+    assert_eq!(items(&core).len(), 1);
+}
+
+#[test]
+fn attention_liveness_covers_more_conversations_than_are_listed() {
+    let (_dir, core, oldest) = core();
+    core.store
+        .db()
+        .execute("UPDATE conversations SET created_ms=0", [])
+        .unwrap();
+    for _ in 0..200 {
+        core.store.create_conversation("/worktree-b").unwrap();
+    }
+    assert!(
+        core.store
+            .conversations()
+            .unwrap()
+            .iter()
+            .all(|conversation| conversation.id != oldest)
+    );
+    ended_turn(&core.store, &oldest, AUDITOR, TurnStatus::Failed);
+    assert_eq!(items(&core).len(), 1);
+    core.activity.set_plan_running_for_test(&oldest, true);
+    assert!(items(&core).is_empty());
+}
+
+#[test]
+fn attention_session_stops_hide_while_their_role_may_still_act() {
+    let (_dir, core, conversation) = core();
+    let activity = &core.activity;
+    let roles = || -> Vec<String> {
+        of(&core, AttentionKind::SessionStop)
+            .into_iter()
+            .filter_map(|item| item.role)
+            .collect()
+    };
+    ended_turn(&core.store, &conversation, PLANNER, TurnStatus::Failed);
+    ended_turn(&core.store, &conversation, AUDITOR, TurnStatus::Failed);
+    assert_eq!(roles(), [PLANNER, AUDITOR]);
+
+    activity.set_orchestrator_running_for_test(&conversation, true);
+    assert_eq!(roles(), [AUDITOR], "a retry may be on its way");
+    activity.set_orchestrator_running_for_test(&conversation, false);
+    assert_eq!(roles(), [PLANNER, AUDITOR]);
+
+    activity.set_plan_running_for_test(&conversation, true);
+    assert_eq!(roles(), [PLANNER]);
+    activity.set_plan_running_for_test(&conversation, false);
+    assert_eq!(roles(), [PLANNER, AUDITOR]);
+
+    activity.set_agent_review_running_for_test(&conversation, true);
+    assert!(roles().is_empty());
+    activity.set_agent_review_running_for_test(&conversation, false);
+    assert_eq!(roles(), [PLANNER, AUDITOR]);
+}
+
+#[test]
+fn attention_reviewing_role_stops_leave_with_their_plan() {
+    let (_dir, core, conversation) = core();
+    let old = plan(&core.store, &conversation, &["a"]).remove(0).plan_id;
+    for role in [AUDITOR, PLAN_REVIEWER] {
+        ended_plan_turn(
+            &core.store,
+            &conversation,
+            role,
+            TurnStatus::Failed,
+            Some(&old),
+        );
+    }
+    assert_eq!(of(&core, AttentionKind::SessionStop).len(), 2);
+
+    plan(&core.store, &conversation, &["b"]);
+    assert!(of(&core, AttentionKind::SessionStop).is_empty());
 }
 
 #[test]

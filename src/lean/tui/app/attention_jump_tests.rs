@@ -860,6 +860,55 @@ fn attention_jump_return_is_dropped_with_its_deleted_conversation() {
     assert_eq!(app.conversation, "conv-b");
 }
 
+#[test]
+fn attention_jump_refuses_a_session_of_this_daemon_awaiting_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().canonicalize().unwrap();
+    let (mut app, _, other) = two_conversations(&proj);
+    app.projects.clear();
+    app.conversation_deletions
+        .insert(other.conversation.clone());
+    let error = app.jump_to_attention(&other).unwrap_err();
+    assert!(error.contains("deletion is pending"), "{error}");
+    assert_eq!(app.conversation, "conv-a");
+    assert!(!app.has_pending_attention_landing());
+    assert!(!app.can_return_from_attention_jump());
+}
+
+#[test]
+fn attention_entries_leave_with_their_deleted_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().canonicalize().unwrap();
+    let (mut app, same, other) = two_conversations(&proj);
+    let scope = app.attention.register(app.client.state_dir(), &proj);
+    let delete = |app: &mut App, result: std::result::Result<Value, String>| {
+        app.apply_update(Update::ConversationDeleted {
+            conversation: other.conversation.clone(),
+            project: proj.to_string_lossy().into_owned(),
+            result,
+        });
+    };
+    delete(&mut app, Err("busy".into()));
+    assert_eq!(app.attention.count(), 2, "a failed delete keeps them");
+
+    delete(&mut app, Ok(json!({})));
+    assert_eq!(app.attention.count(), 1);
+    assert!(app.jump_to_attention(&other).is_err());
+    assert_eq!(app.conversation, "conv-a");
+
+    poll_attention(
+        &mut app,
+        &scope,
+        &[
+            approval_item("conv-a", &proj, "req-a", 3),
+            approval_item("conv-b", &proj, "req-b", 4),
+        ],
+        4,
+    );
+    assert_eq!(app.attention.count(), 1);
+    assert!(app.attention.get(&same).is_some());
+}
+
 /// A real daemon core whose plan has task "a" working after a long goal.
 struct RealTask {
     _dir: tempfile::TempDir,

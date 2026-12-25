@@ -205,6 +205,7 @@ struct Daemon {
     /// In the daemon's arrival order.
     items: Vec<AttentionItem>,
     resolved: Vec<Evidence>,
+    deleted: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -235,6 +236,7 @@ impl AttentionQueue {
                 error: None,
                 items: Vec::new(),
                 resolved: Vec::new(),
+                deleted: BTreeSet::new(),
             })
             .scope
             .clone()
@@ -282,7 +284,8 @@ impl AttentionQueue {
         let mut seen = BTreeSet::new();
         daemon.items = snapshot.items;
         daemon.items.retain(|item| {
-            !daemon.resolved.iter().any(|known| known.settles(item))
+            !daemon.deleted.contains(&item.conversation)
+                && !daemon.resolved.iter().any(|known| known.settles(item))
                 && seen.insert((item.conversation.clone(), Occurrence::of(item)))
         });
         daemon
@@ -312,6 +315,15 @@ impl AttentionQueue {
         };
         daemon.items.retain(|item| !evidence.settles(item));
         daemon.resolved.push(evidence);
+    }
+
+    pub(super) fn forget(&mut self, key: &ConversationKey) {
+        if let Some(daemon) = self.daemons.get_mut(&key.daemon) {
+            daemon
+                .items
+                .retain(|item| item.conversation != key.conversation);
+            daemon.deleted.insert(key.conversation.clone());
+        }
     }
 
     /// How many entries [`Self::records`] lists.

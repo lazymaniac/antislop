@@ -222,8 +222,15 @@ impl Core {
     /// work is still live, never the watermark. Liveness is sampled on both
     /// sides of the read so work ending during it cannot surface as stopped.
     pub fn attention(&self) -> Result<AttentionSnapshot> {
+        self.attention_reading(|| self.store.attention_snapshot())
+    }
+
+    pub(in crate::lean) fn attention_reading(
+        &self,
+        read: impl FnOnce() -> Result<AttentionSnapshot>,
+    ) -> Result<AttentionSnapshot> {
         let before = self.liveness()?;
-        let mut snapshot = self.store.attention_snapshot()?;
+        let mut snapshot = read()?;
         let after = self.liveness()?;
         snapshot.items.retain(|item| {
             ![&before, &after].into_iter().any(|sample| {
@@ -238,10 +245,9 @@ impl Core {
     fn liveness(&self) -> Result<HashMap<String, Liveness>> {
         Ok(self
             .store
-            .conversations()?
+            .conversation_ids()?
             .into_iter()
-            .map(|conversation| {
-                let id = conversation.id;
+            .map(|id| {
                 let orchestrating = self
                     .activity
                     .running

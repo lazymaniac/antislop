@@ -176,6 +176,12 @@ fn attention_events_settle_one_occurrence_and_older_replies_cannot_restore_it() 
 
     events(
         &mut app,
+        vec![event(7, "approval_resolved", json!({"request":"y"}))],
+    );
+    assert_eq!(identities(&app).len(), 7, "the snapshot covers seq 7");
+
+    events(
+        &mut app,
         vec![event(10, "approval_resolved", json!({"request":"x"}))],
     );
     events(
