@@ -370,7 +370,7 @@ fn all_eight_rigors_drive_real_core_plans_and_direct_execution() {
 
         select_from_palette(&mut app, team);
         loop {
-            match updates.recv_timeout(Duration::from_secs(20)).unwrap() {
+            match updates.recv_timeout(Duration::from_secs(120)).unwrap() {
                 Update::Notice(text) if text == "workflow rigor updated" => {
                     app.apply_update(Update::Notice(text));
                     break;

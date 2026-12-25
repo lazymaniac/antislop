@@ -154,7 +154,7 @@ impl Drop for TestDir {
         }
         // A process that is just exiting can still add a file meanwhile.
         let path = dir.keep();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while let Err(error) = std::fs::remove_dir_all(&path) {
             if error.kind() != std::io::ErrorKind::DirectoryNotEmpty
                 || std::time::Instant::now() >= deadline

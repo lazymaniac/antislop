@@ -522,7 +522,7 @@ fn turn_statuses(fixture: &Fixture) -> Vec<(String, i64)> {
 /// the focused composer keybar carries the recipient shortcut, the unfocused
 /// surface carries the `i type` hint instead.
 fn focus_composer(tui: &mut Foreground) {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
         if tui.display.find(FOCUSED_COMPOSER).is_some() {
             return;

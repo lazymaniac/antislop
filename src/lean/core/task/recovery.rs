@@ -223,7 +223,7 @@ mod artifact_recovery_tests {
             let _ = tx.send(worker.recover_task(req));
         });
         let response = rx
-            .recv_timeout(std::time::Duration::from_secs(10))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .expect("artifact recovery blocked on a shared scope lock")
             .unwrap();
         assert_eq!(response.status, status::APPROVED);

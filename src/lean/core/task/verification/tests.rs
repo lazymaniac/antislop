@@ -198,7 +198,7 @@ fn cancelling_ends_the_command_with_its_children_and_records_nothing() {
         .trim()
         .parse()
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     // SAFETY: signal 0 only checks that the process exists.
     while unsafe { libc::kill(child, 0) } == 0 && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));

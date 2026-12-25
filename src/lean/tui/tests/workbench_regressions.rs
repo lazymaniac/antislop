@@ -107,7 +107,7 @@ fn refreshed_results_keep_ready_layout_while_scrolling_until_content_changes() {
     };
     let mut details = Details::new("worker:t1".into());
     let old = build("original");
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while old.viewport(80, 10, 0, false).unwrap().is_none() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();

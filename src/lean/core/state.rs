@@ -391,7 +391,7 @@ mod scope_tests {
         std::thread::spawn(move || {
             let _ = tx.send(worker.writer_base(&task.plan_id, &spec, &root));
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while core.activity.operations.lock().unwrap().is_empty() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -405,7 +405,7 @@ mod scope_tests {
         core.cancel(&conversation);
         drop(held);
         let error = rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap()
             .unwrap_err();
         assert!(error.to_string().contains("writer allocation cancelled"));

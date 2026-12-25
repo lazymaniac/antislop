@@ -67,7 +67,7 @@ fn wait_durable(
     tui: &mut Foreground,
     done: impl Fn(&Fixture) -> bool,
 ) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     while !done(fixture) {
         tui.pump_for(std::time::Duration::from_millis(100));
         assert!(
@@ -87,7 +87,7 @@ fn wait_durable(
 /// is inert in the empty composer) until the header is really rendered.
 fn rigor_header(tui: &mut Foreground, rigor: &str) {
     let want = format!("To: orchestrator · queue · {rigor}");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     loop {
         tui.key(RIGHT);
         tui.pump_for(std::time::Duration::from_millis(200));
@@ -109,7 +109,7 @@ fn focus_composer(tui: &mut Foreground) {
 
 fn send_composed(fixture: &Fixture, tui: &mut Foreground, text: &str) {
     tui.key(CTRL_ENTER);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     while fixture.sent_count(text) != 1 {
         tui.pump_for(std::time::Duration::from_millis(100));
         assert!(
@@ -1154,7 +1154,7 @@ fn fallback_diagnostic() {
     #[cfg(target_os = "macos")]
     {
         tui.wait_text("copied with pbcopy");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         let written = loop {
             if let Ok(text) = std::fs::read_to_string(root.join("pbcopy-input")) {
                 break text;

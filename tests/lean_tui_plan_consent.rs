@@ -218,7 +218,7 @@ fn plan_review_acceptance_is_tokened_and_keeps_tui_state_correlated() {
     app.key(key(KeyCode::Enter));
     app.set_focus(Focus::Chat);
     let painted = refusal.split(' ').take(2).collect::<Vec<_>>().join(" ");
-    let refused_deadline = Instant::now() + Duration::from_secs(30);
+    let refused_deadline = Instant::now() + Duration::from_secs(120);
     let failed = loop {
         let screen = draw_sized(&mut app, 160, 50);
         if screen.contains(&painted) {

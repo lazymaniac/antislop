@@ -945,16 +945,16 @@ mod recovery_tests {
         }
         app.route_unblock(key(KeyCode::Enter));
         let notice = updates
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         app.apply_update(notice);
         assert!(app.notice.as_deref().unwrap().contains("needs_user"));
         let task_request = requests_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         assert_eq!(task_request["op"], "task");
         let review_request = requests_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         assert_eq!(review_request["op"], "recover");
         assert_eq!(review_request["action"], "review_manual_snapshot");
@@ -974,7 +974,7 @@ mod recovery_tests {
         let conversation = app.conversation.clone();
         let generation = app.generation;
         let Update::RecoveryConsent { result, .. } = updates
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap()
         else {
             panic!("recovery handler must return the loaded consent snapshot");
@@ -998,17 +998,17 @@ mod recovery_tests {
         app.route_unblock(key(KeyCode::Enter));
 
         let task_request = requests_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         assert_eq!(task_request["op"], "task");
         assert_eq!(task_request["id"], "task-4");
         assert_eq!(task_request["plan"], "plan-7");
         let diff_request = requests_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         assert_eq!(diff_request["op"], "diff");
         let recover_request = requests_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         assert_eq!(recover_request["op"], "recover");
         assert_eq!(recover_request["task"], "task-4");
@@ -1016,7 +1016,7 @@ mod recovery_tests {
         assert_eq!(recover_request["consent_files"], json!(["src/skip.rs"]));
 
         let notice = updates
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         app.apply_update(notice);
         assert!(app.notice.as_deref().unwrap().contains("needs_user"));

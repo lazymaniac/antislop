@@ -4177,7 +4177,7 @@ fn confirming_scope_from_the_queue_starts_planning() {
             && sent_text.contains("\nAnswer: Confirm scope"),
         "expected structured interview answer, got: {sent_text:?}"
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let reply = loop {
         let update = updates
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))

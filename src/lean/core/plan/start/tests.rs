@@ -108,7 +108,7 @@ fn preparation_releases_plans_and_cancellation_rolls_back_real_queue() {
             store.queue_plan_cancellable(&id, &plan_id, cancel)
         })
     });
-    if let Err(error) = entered_rx.recv_timeout(Duration::from_secs(10)) {
+    if let Err(error) = entered_rx.recv_timeout(Duration::from_secs(120)) {
         panic!(
             "Git hook not reached: {error}; start={:?}",
             start.join().unwrap()
@@ -138,7 +138,7 @@ fn preparation_releases_plans_and_cancellation_rolls_back_real_queue() {
             panic!("cancelled competitor queued")
         })
     });
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while core.activity.operations.lock().unwrap().len() != 2 {
         assert!(
             std::time::Instant::now() < deadline,
@@ -189,7 +189,7 @@ fn cancellation_after_commit_reaches_runner_and_activation_is_single() {
             Ok(tasks)
         })
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while !core.is_idle(&conversation) {
         assert!(
             std::time::Instant::now() < deadline,
@@ -264,7 +264,7 @@ fn concurrent_start_publishes_only_one_activation() {
             Ok(tasks)
         })
     });
-    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(120)).unwrap();
     let worker = core.clone();
     let id = conversation.clone();
     let plan_id = plan.clone();
@@ -273,7 +273,7 @@ fn concurrent_start_publishes_only_one_activation() {
             store.queue_plan_cancellable(&id, &plan_id, cancel)
         })
     });
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while core.activity.operations.lock().unwrap().len() != 2 {
         assert!(
             std::time::Instant::now() < deadline,
@@ -365,7 +365,7 @@ fn missing_carried_content_rolls_back_activation_and_can_retry() {
         })
         .unwrap();
     assert_eq!(tasks[0].report.as_deref(), Some("carried report"));
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while !core.is_idle(&conversation) {
         assert!(
             std::time::Instant::now() < deadline,

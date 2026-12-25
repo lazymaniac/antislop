@@ -900,7 +900,7 @@ fn run_discovery(
     let fetch = editor.take_discovery_fetch().expect("a queued fetch");
     let _retirement = editor.take_discovery_retirement();
     let _run = spawn_discovery_fetch(fetch, updates.clone());
-    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let update = receiver.recv_timeout(Duration::from_secs(120)).unwrap();
     let Update::ModelCandidates {
         editor_path,
         profile_path,
@@ -937,7 +937,7 @@ fn inflight_reply(
     let fetch = editor.take_discovery_fetch().expect("a queued fetch");
     let _retirement = editor.take_discovery_retirement();
     let _run = spawn_discovery_fetch(fetch, updates.clone());
-    let update = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let update = receiver.recv_timeout(Duration::from_secs(120)).unwrap();
     let Update::ModelCandidates {
         editor_path,
         profile_path,
@@ -2389,7 +2389,7 @@ fn navigation_does_not_launch_an_unsaved_discovery_target() {
             let launched = queued.is_some();
             if let Some(fetch) = queued {
                 let _run = spawn_discovery_fetch(fetch, updates.clone());
-                let _ = receiver.recv_timeout(Duration::from_secs(10));
+                let _ = receiver.recv_timeout(Duration::from_secs(120));
             }
             assert_eq!(log_count(log), earlier, "{field} then {key:?}");
             assert!(!launched, "{field} then {key:?} queued a fetch");

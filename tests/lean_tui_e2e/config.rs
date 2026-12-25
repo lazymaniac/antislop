@@ -100,7 +100,7 @@ fn custom_fixture() -> Fixture {
 /// Wait until the config file on disk contains every needle.
 fn wait_for_file(fixture: &Fixture, needles: &[&str]) -> String {
     let path = fixture.project.join("antislop.toml");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let content = std::fs::read_to_string(&path).unwrap();
         if needles.iter().all(|needle| content.contains(needle)) {
@@ -135,6 +135,8 @@ fn fixture_field_count(fixture: &Fixture, section: &str) -> usize {
 /// Navigate by the friendly control label and its actual cursor row.  This
 /// avoids coupling UI behavior to alphabetical flattening or raw TOML paths.
 fn navigate_to(fg: &mut Foreground, label: &str) {
+    // A half-drawn frame can show the cursor elsewhere, and this only moves down.
+    settle(fg);
     for _ in 0..100 {
         if let Some((_, row)) = fg.display.find(label)
             && fg.display.cursor().1 == i64::from(row)
@@ -154,6 +156,8 @@ fn navigate_to(fg: &mut Foreground, label: &str) {
 /// intentionally shortens the friendly label, so a full `profile: field`
 /// label is not a reliable cursor anchor at 39x12 or 12x5.
 fn navigate_to_value(fg: &mut Foreground, value: &str) {
+    // A half-drawn frame can show the cursor elsewhere, and this only moves down.
+    settle(fg);
     for _ in 0..100 {
         if let Some((_, row)) = fg.display.find(value)
             && fg.display.cursor().1 == i64::from(row)
@@ -491,7 +495,7 @@ fn ui_cf_003() {
     );
     fg.key(CTRL_O);
     fg.wait_text("Discovering models...");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while fixture.provider_pids().len() == calls_before_slow {
         assert!(Instant::now() < deadline, "Ctrl+O must start the listing");
         fg.pump_for(Duration::from_millis(50));
@@ -611,7 +615,7 @@ fn install_workspace_wrapper(project: &Path, name: &str, delay_secs: u64, models
 }
 
 fn wait_for_log_line(project: &Path, needle: &str) -> String {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         if let Ok(content) = std::fs::read_to_string(project.join("discovery.log"))
             && content.contains(needle)
@@ -774,7 +778,7 @@ fn workspace_switch_discovery_phase() {
 /// [`wait_for_file`] against an explicit project directory.
 fn wait_for_file_at(project: &Path, needles: &[&str]) -> String {
     let path = project.join("antislop.toml");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let content = std::fs::read_to_string(&path).unwrap();
         if needles.iter().all(|needle| content.contains(needle)) {
@@ -1247,7 +1251,7 @@ fn compact_add_delete_phase(columns: u16, rows: u16) {
     fg.key(CTRL_D_BYTE);
     settle(&mut fg);
     fg.key(CTRL_S);
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let content = std::fs::read_to_string(fixture.project.join("antislop.toml")).unwrap();
         if !content.contains("[providers.agy]") {

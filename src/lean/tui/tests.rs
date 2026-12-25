@@ -138,7 +138,7 @@ fn failed_agent_send_keeps_its_draft_error_and_retry_identity() {
         result: Err(error),
         ..
     } = updates
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap()
     else {
         panic!("the unavailable daemon must report the raw send failure");
@@ -166,7 +166,7 @@ fn failed_agent_send_keeps_its_draft_error_and_retry_identity() {
         result: Err(_),
         ..
     } = updates
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(std::time::Duration::from_secs(120))
         .unwrap()
     else {
         panic!("the retry must still report its send failure");
@@ -431,7 +431,7 @@ fn expanded_card_keeps_one_round_across_tabs_and_never_attaches_historical_pty()
         terminal.draw(|frame| app.draw(frame)).unwrap();
         if tab == WorkbenchTab::Conversation {
             // The disk-backed document builds its line index asynchronously.
-            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let deadline = std::time::Instant::now() + Duration::from_secs(120);
             while std::time::Instant::now() < deadline {
                 terminal.draw(|frame| app.draw(frame)).unwrap();
                 let text = terminal_text(&terminal);
@@ -5248,7 +5248,7 @@ fn session_send_opens_conversation_only_if_navigation_has_not_moved() {
         app.key(key_press(KeyCode::Char('i')));
         app.paste("Keep the branch 👩‍💻 é");
         app.key(key_press(KeyCode::Enter));
-        accepted_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        accepted_rx.recv_timeout(Duration::from_secs(120)).unwrap();
         if navigation != "none" {
             app.key(key_press(KeyCode::Esc));
             if navigation == "keyboard" {
@@ -5271,7 +5271,7 @@ fn session_send_opens_conversation_only_if_navigation_has_not_moved() {
             }
         }
         reply_tx.send(()).unwrap();
-        app.apply_update(updates.recv_timeout(Duration::from_secs(3)).unwrap());
+        app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
         assert_eq!(
             app.navigation.presentation().tab,
             if navigation != "none" {

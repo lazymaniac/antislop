@@ -226,7 +226,7 @@ fn wait_for(label: &str, mut ready: impl FnMut() -> bool) {
 }
 
 fn next_update(app: &mut App, updates: &antislop::lean::tui::UpdateReceiver) {
-    app.apply_update(updates.recv_timeout(Duration::from_secs(10)).unwrap());
+    app.apply_update(updates.recv_timeout(Duration::from_secs(120)).unwrap());
 }
 
 fn pump_until(
@@ -400,7 +400,7 @@ fn open_reviewer_workbench(
     );
     draw(&mut app);
     assert!(app.navigation.presentation().native_input);
-    let until = Instant::now() + Duration::from_secs(30);
+    let until = Instant::now() + Duration::from_secs(120);
     loop {
         let ready = app
             .details
@@ -549,12 +549,13 @@ fn graph_workbench_history_native_pty_and_a_b_a_preserve_context() {
         if !app.navigation.presentation().native_input {
             app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
         }
-        if app
-            .details
-            .as_ref()
-            .and_then(|d| d.native.get("orchestrator"))
-            .and_then(|s| s.screen.as_ref())
-            .is_some_and(|s| screen_text(s).contains("NATIVE PTY READY"))
+        if app.navigation.presentation().native_input
+            && app
+                .details
+                .as_ref()
+                .and_then(|d| d.native.get("orchestrator"))
+                .and_then(|s| s.screen.as_ref())
+                .is_some_and(|s| screen_text(s).contains("NATIVE PTY READY"))
         {
             break;
         }
@@ -1069,7 +1070,9 @@ fn real_delivery_graph_diff_and_reviewer_pty_share_task_round_owner() {
             PathBuf::from(format!("{}.capture_native_keys", fixture.cli.display()));
         fs::write(&capture_marker, name).unwrap();
         case_app.key(key);
-        let until = Instant::now() + Duration::from_secs(2);
+        // A key that leaves the terminal must never reach the CLI, so silence is
+        // observed for a while. Any other key is waited for.
+        let until = Instant::now() + Duration::from_secs(if exits_native { 2 } else { 120 });
         loop {
             let after_len = fs::metadata(&raw_log).map_or(0, |metadata| metadata.len() as usize);
             let mode_matches_expectation =

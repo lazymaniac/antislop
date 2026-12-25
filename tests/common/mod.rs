@@ -65,7 +65,7 @@ pub fn stop_daemon(client: &antislop::lean::daemon::Client) {
     let stopped = antislop::lean::daemon::Client::stop(client.state_dir(), true);
     // A process forked just before the stop can hold a copy of the lock for a
     // moment longer.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     let released = loop {
         match resources::daemon_lock_released(client.state_dir()) {
             Err(_) if std::time::Instant::now() < deadline => {

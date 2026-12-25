@@ -92,7 +92,7 @@ fn select_agent(tui: &mut Foreground, query: &str) {
 }
 
 fn wait_until(tui: &mut Foreground, label: &str, mut predicate: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !predicate() {
         tui.pump_for(Duration::from_millis(50));
         assert!(

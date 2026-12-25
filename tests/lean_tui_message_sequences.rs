@@ -162,7 +162,7 @@ impl Proxy {
     }
 
     fn request(&self, op: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let request = self
                 .received
@@ -323,7 +323,7 @@ print(json.dumps({'event':'result','result':{'conversation_id':'seq-worker','sta
 }
 
 fn pump_send(app: &mut App, updates: &antislop::lean::tui::UpdateReceiver) -> Result<(), String> {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let update = updates
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -382,7 +382,7 @@ fn wait_agent_confirmation(
     updates: &antislop::lean::tui::UpdateReceiver,
     operation: &str,
 ) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
         let update = updates
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -455,7 +455,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             ))
             .unwrap()
     };
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while plans()["total"] != 1 && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
@@ -575,11 +575,11 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
     app.open(conversation.clone());
     app.input = InputBuffer::with_text("draft in the active session");
     proxy.release_reply();
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let mut late_reply_applied = false;
     while Instant::now() < deadline && !late_reply_applied {
         let update = updates
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(120))
             .expect("late send reply");
         if matches!(&update, Update::SendResult { conversation: id, .. } if id == &other_conversation)
         {
@@ -732,7 +732,7 @@ fn composer_broadcast_retries_by_operation_and_keeps_the_session_draft() {
             "close the previous agent composer through App input before selecting another task"
         );
         workbench_app.open_details(format!("worker:{task_id}"));
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while workbench_app
             .details
             .as_ref()

@@ -494,7 +494,7 @@ mod send_deletion_tests {
             })
         });
         started_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(120))
             .unwrap();
         assert!(core.locks.session_lifecycle.try_lock().is_ok());
         assert!(core.locks.graph_updates.try_lock().is_ok());

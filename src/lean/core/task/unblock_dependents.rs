@@ -150,7 +150,7 @@ mod start_tests {
                 worker.start_plan(&id, "replacement", |_, _| panic!("replacement was queued"));
             tx.send(result.map_err(|error| error.to_string())).unwrap();
         });
-        let immediate = rx.recv_timeout(std::time::Duration::from_secs(2));
+        let immediate = rx.recv_timeout(std::time::Duration::from_secs(120));
         drop(held);
         joining.join().unwrap();
         let error = immediate

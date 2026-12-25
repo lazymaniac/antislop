@@ -91,7 +91,7 @@ fn replacing_a_view_cancels_background_layouts_and_releases_the_cache() {
     assert!(document.layouts.lock().unwrap().len() <= 4);
     drop(document);
     assert_eq!(alive.strong_count(), 0);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     while path.exists() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }

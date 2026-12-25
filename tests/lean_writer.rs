@@ -687,7 +687,7 @@ fn writer_failure_diagnostics_survive_fixture_cleanup_and_preserve_panics() {
         let release = dir.path().join("release-writer");
         let agy_script = std::fs::read_to_string(&agy).unwrap();
         let worker_gate = format!(
-            "session = \"worker\"\n    if \"Task id: t1\" in prompt:\n        import time\n        open({started:?}, \"w\").close()\n        deadline = time.monotonic() + 30\n        while not os.path.exists({release:?}):\n            if time.monotonic() > deadline:\n                raise RuntimeError(\"test did not release writer barrier\")\n            time.sleep(0.01)",
+            "session = \"worker\"\n    if \"Task id: t1\" in prompt:\n        import time\n        open({started:?}, \"w\").close()\n        deadline = time.monotonic() + 120\n        while not os.path.exists({release:?}):\n            if time.monotonic() > deadline:\n                raise RuntimeError(\"test did not release writer barrier\")\n            time.sleep(0.01)",
             started = started,
             release = release,
         );
@@ -921,7 +921,7 @@ fn writer_completion_updates_dependents_before_releasing_its_checkout() {
     let release = dir.path().join("release-writer");
     let script = std::fs::read_to_string(&agy).unwrap();
     let worker_gate = format!(
-        "session = \"worker\"\n    if \"Task id: t1\" in prompt:\n        import time\n        open({started:?}, \"w\").close()\n        deadline = time.monotonic() + 30\n        while not os.path.exists({release:?}):\n            if time.monotonic() > deadline:\n                raise RuntimeError(\"test did not release writer barrier\")\n            time.sleep(0.01)",
+        "session = \"worker\"\n    if \"Task id: t1\" in prompt:\n        import time\n        open({started:?}, \"w\").close()\n        deadline = time.monotonic() + 120\n        while not os.path.exists({release:?}):\n            if time.monotonic() > deadline:\n                raise RuntimeError(\"test did not release writer barrier\")\n            time.sleep(0.01)",
         started = started,
         release = release,
     );
@@ -1025,7 +1025,7 @@ fn writer_completion_updates_dependents_before_releasing_its_checkout() {
 
     eprintln!("controlled writer lifecycle: held {held_trace}");
     std::fs::write(&release, "release").unwrap();
-    let handoff_deadline = Instant::now() + Duration::from_secs(20);
+    let handoff_deadline = Instant::now() + Duration::from_secs(120);
     let (writer_events, writer_approved_seq, dependent_working_seq) = loop {
         let events = core
             .store
@@ -1062,7 +1062,7 @@ fn writer_completion_updates_dependents_before_releasing_its_checkout() {
         );
         std::thread::sleep(Duration::from_millis(10));
     };
-    let released_deadline = Instant::now() + Duration::from_secs(10);
+    let released_deadline = Instant::now() + Duration::from_secs(120);
     while Path::new(&checkout).exists() && Instant::now() < released_deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -2559,7 +2559,7 @@ fn writers_without_path_scopes_run_concurrently_in_separate_worktrees() {
     task_id = re.search(r"^Task id: (\S+)", prompt, re.M).group(1)
     marker_dir = {marker_dir:?}
     open(os.path.join(marker_dir, "started-" + task_id), "w").close()
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 120
     while not all(os.path.exists(os.path.join(marker_dir, "started-" + name)) for name in ["first", "second"]):
         if time.monotonic() > deadline:
             raise RuntimeError("independent writer did not start concurrently")

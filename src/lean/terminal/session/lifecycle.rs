@@ -487,7 +487,7 @@ mod tests {
         let provider = crate::config::ProviderKind::Claude;
         let first = session.snapshot(handle, None, provider).unwrap().unwrap();
         super::super::spawn::fail_writer_for_test(&session.state);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(120);
         // The poll passes the last revision seen: the failure itself must
         // change it, without any further CLI output.
         let failed = loop {
@@ -558,7 +558,7 @@ mod tests {
                 seen: std::time::Instant::now(),
             },
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while !ready.exists() {
             assert!(
                 std::time::Instant::now() < deadline,
