@@ -4,89 +4,13 @@ use crate::lean::store::runtime_moves::{PendingRepair, Relocation};
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStringExt;
-use std::path::Component;
+
+mod histories;
+mod link;
+use histories::keep_history_at;
+use link::{Link, examine};
 
 const CHECKOUTS: [&str; 3] = ["worktrees", "session-worktrees", "session-merges"];
-
-enum Link {
-    Current,
-    Former(PathBuf),
-    Unreachable,
-    Foreign(String),
-}
-
-fn examine(checkout: &Path, former: &Path) -> Link {
-    linked(checkout, former).unwrap_or_else(Link::Foreign)
-}
-
-fn linked(checkout: &Path, former: &Path) -> std::result::Result<Link, String> {
-    let metadata = fs::symlink_metadata(checkout).map_err(|error| error.to_string())?;
-    if metadata.file_type().is_symlink() {
-        return Err("it is a symlink".into());
-    }
-    if !metadata.is_dir() {
-        return Err("it is not a directory".into());
-    }
-    let dot_git = checkout.join(".git");
-    match fs::symlink_metadata(&dot_git) {
-        Ok(metadata) if metadata.is_file() => {}
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
-            return Ok(Link::Unreachable);
-        }
-        _ => return Err("it has no .git file".into()),
-    }
-    let text = match fs::read_to_string(&dot_git) {
-        Ok(text) => text,
-        Err(error) if error.kind() == ErrorKind::InvalidData => {
-            return Err("its .git file is broken".into());
-        }
-        Err(_) => return Ok(Link::Unreachable),
-    };
-    let admin = text
-        .trim_end()
-        .strip_prefix("gitdir: ")
-        .ok_or("its .git file is broken")?;
-    let admin = resolve(checkout, admin);
-    let common = admin
-        .parent()
-        .filter(|directory| directory.ends_with("worktrees"))
-        .and_then(Path::parent)
-        .ok_or("its .git file does not lead to a linked worktree")?;
-    if !common.join("HEAD").is_file() {
-        return Ok(Link::Unreachable);
-    }
-    let registered = match fs::read_to_string(admin.join("gitdir")) {
-        Ok(registered) => resolve(&admin, registered.trim_end()),
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Err("Git no longer registers it".into());
-        }
-        Err(_) => return Ok(Link::Unreachable),
-    };
-    if registered == dot_git {
-        Ok(Link::Current)
-    } else if registered == former.join(".git") {
-        Ok(Link::Former(common.to_path_buf()))
-    } else {
-        Err(format!(
-            "Git registers its worktree at {}",
-            registered.display()
-        ))
-    }
-}
-
-fn resolve(base: &Path, link: &str) -> PathBuf {
-    let mut path = PathBuf::new();
-    for component in base.join(link).components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                path.pop();
-            }
-            component => path.push(component),
-        }
-    }
-    path
-}
 
 fn entries(directory: &Path) -> Result<Vec<OsString>> {
     let listed = match fs::read_dir(directory) {
@@ -110,20 +34,6 @@ fn removed(directory: &Path) -> bool {
         && directory
             .parent()
             .is_some_and(|parent| matches!(present(parent), Ok(true)))
-}
-
-fn keep_history_at(
-    project: &Path,
-    histories: &BTreeMap<String, String>,
-    former: &Path,
-    current: &Path,
-) -> Result<()> {
-    if let Some(commit) = histories.get(&git::view_snapshot_ref(former))
-        && !histories.contains_key(&git::view_snapshot_ref(current))
-    {
-        git::keep_view_history(project, current, commit)?;
-    }
-    Ok(())
 }
 
 impl Migration<'_> {
@@ -288,61 +198,6 @@ impl Migration<'_> {
         }
         if present(&directory)? {
             sync_directory(&directory)?;
-        }
-        Ok(())
-    }
-
-    fn copy_view_histories(&mut self, former: &Path) -> Result<()> {
-        let directory = self.state.join("worktrees");
-        let mut names: BTreeSet<String> = self.store.checkout_names()?.into_iter().collect();
-        names.extend(
-            entries(&directory)?
-                .into_iter()
-                .filter_map(|name| name.into_string().ok()),
-        );
-        for (_, cwd) in self.store.run_directories()? {
-            if cwd.parent() == Some(directory.as_path())
-                && let Some(name) = cwd.file_name().and_then(|name| name.to_str())
-            {
-                names.insert(name.to_owned());
-            }
-        }
-        let mut projects: BTreeSet<String> =
-            self.store.conversation_projects()?.into_iter().collect();
-        projects.extend(self.store.recorded_projects()?.into_keys());
-        let mut failed = None;
-        for project in projects {
-            if let Err(error) = self.copy_project_histories(&project, former, &names)
-                && !matches!(present(Path::new(&project)), Ok(false))
-            {
-                failed = Some(Error::Invalid(format!(
-                    "the view histories of {project} could not be copied: {error}"
-                )));
-            }
-        }
-        self.repositories.clear();
-        failed.map_or(Ok(()), Err)
-    }
-
-    fn copy_project_histories(
-        &mut self,
-        project: &str,
-        former: &Path,
-        names: &BTreeSet<String>,
-    ) -> Result<()> {
-        let repository = self.project_repository(project)?;
-        let Some(root) = &repository.root else {
-            return Ok(());
-        };
-        let directory = self.state.join("worktrees");
-        let branches = branch_checkout_names(&repository.branches);
-        for name in names.iter().map(String::as_str).chain(branches) {
-            keep_history_at(
-                root,
-                &repository.histories,
-                &former.join("worktrees").join(name),
-                &directory.join(name),
-            )?;
         }
         Ok(())
     }

@@ -1,6 +1,6 @@
 use crate::hash;
 use crate::lean::paths::present;
-use crate::lean::store::runtime_names::{self, Namespace};
+use crate::lean::store::runtime_names::{self, NameRequest, Namespace};
 use crate::lean::*;
 use rusqlite::OptionalExtension;
 
@@ -26,14 +26,8 @@ pub(in crate::lean::core) fn session_name(
     }
     let legacy = hash(conversation.as_bytes());
     let found = has_session_resources(state, &legacy)?;
-    runtime_names::register(
-        store,
-        Namespace::Session,
-        conversation,
-        &legacy,
-        found,
-        None,
-    )
+    let request = NameRequest::new(Namespace::Session, conversation, None);
+    runtime_names::register(store, &request, &legacy, found)
 }
 
 pub(in crate::lean::core) fn has_session_resources(state: &Path, name: &str) -> Result<bool> {

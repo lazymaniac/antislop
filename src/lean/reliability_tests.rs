@@ -3,7 +3,7 @@ use crate::lean::core::plan::helpers::{resume_scratch, writer_base_scratch};
 use crate::lean::core::task::runtime;
 use crate::lean::core::worktree::paths::*;
 use crate::lean::names::is_compact;
-use crate::lean::store::runtime_names::{self, CheckoutIdentity, Namespace};
+use crate::lean::store::runtime_names::{self, CheckoutIdentity, NameRequest, Namespace};
 use rusqlite::params;
 use std::collections::BTreeSet;
 use std::fs;
@@ -418,8 +418,11 @@ fn a_task_keeps_only_its_current_view_and_settling_removes_the_rest() {
             let mut db = store.db();
             let tx = db.transaction().unwrap();
             let identity = CheckoutIdentity::view(owner, kind, generation, round);
-            let name =
-                runtime_names::allocate(&tx, Namespace::Checkout, &identity, Some(kind)).unwrap();
+            let name = runtime_names::allocate(
+                &tx,
+                &NameRequest::new(Namespace::Checkout, &identity, Some(kind)),
+            )
+            .unwrap();
             tx.commit().unwrap();
             name
         };

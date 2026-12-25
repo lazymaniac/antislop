@@ -1,7 +1,7 @@
 use crate::hash;
 use crate::lean::core::plan::helpers::writer_base_scratch;
 use crate::lean::paths::present;
-use crate::lean::store::runtime_names::{self, Namespace};
+use crate::lean::store::runtime_names::{self, NameRequest, Namespace};
 use crate::lean::*;
 
 impl Core {
@@ -117,11 +117,9 @@ impl Core {
         let legacy = hash(plan_id.as_bytes());
         let name = runtime_names::register(
             &self.store,
-            Namespace::Plan,
-            plan_id,
+            &NameRequest::new(Namespace::Plan, plan_id, None),
             &legacy,
             present(&directory.join(&legacy))?,
-            None,
         )?;
         Ok(directory.join(name))
     }

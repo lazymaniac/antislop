@@ -1,6 +1,6 @@
-use super::{Namespace, Owner};
+use super::{Namespace, Owner, owner_by_identity};
 use crate::lean::*;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 pub(in crate::lean) fn session_branch_identity(conversation: &str) -> String {
     format!("branch:{conversation}")
@@ -12,23 +12,7 @@ impl Store {
         namespace: Namespace,
         identity: &str,
     ) -> Result<Option<Owner>> {
-        Ok(self
-            .db()
-            .query_row(
-                "SELECT name,target,legacy FROM runtime_names
-                 WHERE namespace=?1 AND identity=?2",
-                params![namespace.as_str(), identity],
-                |row| {
-                    Ok(Owner {
-                        namespace,
-                        identity: identity.to_owned(),
-                        name: row.get(0)?,
-                        target: row.get(1)?,
-                        legacy: row.get(2)?,
-                    })
-                },
-            )
-            .optional()?)
+        owner_by_identity(&self.db(), namespace, identity)
     }
 
     pub(in crate::lean) fn plan_runtime_rename(

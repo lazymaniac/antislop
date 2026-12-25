@@ -1,6 +1,6 @@
 use super::*;
 use crate::lean::git;
-use crate::lean::store::runtime_names::{CheckoutIdentity, Namespace};
+use crate::lean::store::runtime_names::CheckoutIdentity;
 
 /// A removed read-only view can be reconstructed from its exact retained Git
 /// commit. Ownership comes from the recorded turn and the durable name
@@ -29,8 +29,7 @@ pub(super) fn restore_view_directory(core: &Core, context: &store::RunContext) -
     let directory = crate::lean::core::worktree::paths::worktree_directory(&core.state)?;
     let matches_view = core
         .store
-        .runtime_name_owner(Namespace::Checkout, name)?
-        .and_then(|record| CheckoutIdentity::decode(&record.identity))
+        .checkout_identity(name)?
         .is_some_and(|identity| match identity {
             CheckoutIdentity::View {
                 task: view_task,
@@ -59,7 +58,7 @@ pub(super) fn restore_view_directory(core: &Core, context: &store::RunContext) -
 mod tests {
     use super::*;
     use crate::lean::Task;
-    use crate::lean::store::runtime_names;
+    use crate::lean::store::runtime_names::{self, NameRequest, Namespace};
     use std::fs;
     use std::path::Path;
 
@@ -73,8 +72,11 @@ mod tests {
         let mut db = store.db();
         let tx = db.transaction().unwrap();
         let identity = CheckoutIdentity::view(task_id, kind, generation, round);
-        let name =
-            runtime_names::allocate(&tx, Namespace::Checkout, &identity, Some(kind)).unwrap();
+        let name = runtime_names::allocate(
+            &tx,
+            &NameRequest::new(Namespace::Checkout, &identity, Some(kind)),
+        )
+        .unwrap();
         tx.commit().unwrap();
         name
     }

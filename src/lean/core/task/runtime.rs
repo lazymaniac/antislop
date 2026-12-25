@@ -1,7 +1,7 @@
 //! Durable, task-owned runtime files live outside disposable Git checkouts.
 use crate::lean::core::worktree::paths::{checkout_name, task_path_component};
 use crate::lean::paths::{present, relocate};
-use crate::lean::store::runtime_names::{CheckoutIdentity, Namespace};
+use crate::lean::store::runtime_names::CheckoutIdentity;
 use crate::lean::*;
 
 /// Resolves a task's durable runtime root (`task-state/<owner>`) through the
@@ -14,14 +14,11 @@ fn owner_directory(store: &Store, state: &Path, task: &Task) -> Result<Option<Pa
     let Ok(checkout) = checkout_name(task) else {
         return Ok(None);
     };
-    let Some(owner) = store.runtime_name_owner(Namespace::Checkout, checkout)? else {
-        return Ok(None);
-    };
     let expected = CheckoutIdentity::Task {
         plan: task.plan_id.clone(),
         task: task.id.clone(),
     };
-    if CheckoutIdentity::decode(&owner.identity) != Some(expected) {
+    if store.checkout_identity(checkout)? != Some(expected) {
         return Ok(None);
     }
     let root = state.join("task-state");

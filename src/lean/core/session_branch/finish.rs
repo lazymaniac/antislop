@@ -462,7 +462,7 @@ mod tests {
     use crate::lean::core::plan::helpers::writer_base_scratch;
     use crate::lean::core::task::runtime;
     use crate::lean::core::worktree::paths::{branch, worktree_path};
-    use crate::lean::store::runtime_names::{CheckoutIdentity, Namespace, allocate};
+    use crate::lean::store::runtime_names::{CheckoutIdentity, NameRequest, Namespace, allocate};
 
     #[test]
     fn completion_preserves_the_final_branch_and_releases_only_its_owned_resources() {
@@ -520,7 +520,11 @@ mod tests {
             let mut db = core.store.db();
             let tx = db.transaction().unwrap();
             let identity = CheckoutIdentity::view(&retired.id, "observation", 0, 0);
-            let name = allocate(&tx, Namespace::Checkout, &identity, Some("observation")).unwrap();
+            let name = allocate(
+                &tx,
+                &NameRequest::new(Namespace::Checkout, &identity, Some("observation")),
+            )
+            .unwrap();
             tx.commit().unwrap();
             name
         };

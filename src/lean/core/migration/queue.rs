@@ -5,7 +5,7 @@ pub(super) enum Resource {
     Session(String),
 }
 
-pub(super) fn resources(pending: Vec<PendingName>) -> Vec<Resource> {
+fn resources(pending: Vec<PendingName>) -> Vec<Resource> {
     let mut sessions = BTreeSet::new();
     let mut resources = Vec::new();
     for pending in pending {
@@ -43,7 +43,33 @@ impl Migration<'_> {
         Ok(())
     }
 
-    pub(super) fn attempt(&mut self, resource: &Resource, refusals: &mut Refusals) -> Result<()> {
+    fn half_moved_first(&mut self) -> Result<Vec<(bool, Resource)>> {
+        let mut pending = resources(self.store.pending_runtime_names()?);
+        pending.retain(|resource| !self.waits_for_repair(resource));
+        let mut queue: Vec<_> = pending
+            .into_iter()
+            .map(|resource| (self.half_moved(&resource).unwrap_or(false), resource))
+            .collect();
+        queue.sort_by_key(|(half_moved, _)| !half_moved);
+        Ok(queue)
+    }
+
+    pub(super) fn attempt_all(
+        &mut self,
+        deadline: Instant,
+        refusals: &mut Refusals,
+    ) -> Result<Vec<Report>> {
+        let queue = self.half_moved_first()?;
+        for (index, (half_moved, resource)) in queue.iter().enumerate() {
+            if !half_moved && Instant::now() >= deadline {
+                return self.remaining(&queue[index..]);
+            }
+            self.attempt(resource, refusals)?;
+        }
+        Ok(Vec::new())
+    }
+
+    fn attempt(&mut self, resource: &Resource, refusals: &mut Refusals) -> Result<()> {
         let outcome = match resource {
             Resource::Name(pending) => self
                 .migrate(pending)

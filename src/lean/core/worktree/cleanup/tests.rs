@@ -1,9 +1,8 @@
 use super::*;
 use crate::lean::core::task::runtime;
-use crate::lean::core::worktree::paths::{
-    adopt_existing_checkouts, branch, release_settled_views, worktree_path,
-};
-use crate::lean::store::runtime_names;
+use crate::lean::core::worktree::legacy::adopt_existing_checkouts;
+use crate::lean::core::worktree::paths::{branch, release_settled_views, worktree_path};
+use crate::lean::store::runtime_names::{self, NameRequest, Namespace};
 use rusqlite::params;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -80,8 +79,11 @@ fn allocate_view(
         let mut db = core.store.db();
         let tx = db.transaction().unwrap();
         let identity = CheckoutIdentity::view(&task.id, kind, generation, round);
-        let name =
-            runtime_names::allocate(&tx, Namespace::Checkout, &identity, Some(kind)).unwrap();
+        let name = runtime_names::allocate(
+            &tx,
+            &NameRequest::new(Namespace::Checkout, &identity, Some(kind)),
+        )
+        .unwrap();
         tx.commit().unwrap();
         name
     };
@@ -580,9 +582,11 @@ fn registry_cleanup_handles_compact_and_legacy_names_and_leaves_unregistered_for
         let mut db = core.store.db();
         let tx = db.transaction().unwrap();
         let identity = CheckoutIdentity::view(&compact_task.id, "observation", 5, 0);
-        let name =
-            runtime_names::allocate(&tx, Namespace::Checkout, &identity, Some("observation"))
-                .unwrap();
+        let name = runtime_names::allocate(
+            &tx,
+            &NameRequest::new(Namespace::Checkout, &identity, Some("observation")),
+        )
+        .unwrap();
         tx.commit().unwrap();
         name
     };
@@ -606,9 +610,11 @@ fn registry_cleanup_handles_compact_and_legacy_names_and_leaves_unregistered_for
         let mut db = core.store.db();
         let tx = db.transaction().unwrap();
         let identity = CheckoutIdentity::view(&compact_task.id, "observation", 6, 0);
-        let name =
-            runtime_names::allocate(&tx, Namespace::Checkout, &identity, Some("observation"))
-                .unwrap();
+        let name = runtime_names::allocate(
+            &tx,
+            &NameRequest::new(Namespace::Checkout, &identity, Some("observation")),
+        )
+        .unwrap();
         tx.commit().unwrap();
         name
     };

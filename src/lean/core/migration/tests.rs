@@ -211,11 +211,13 @@ impl Fixture {
     fn register_view(&self) {
         runtime_names::register(
             &self.store(),
-            Namespace::Checkout,
-            &CheckoutIdentity::view(&self.tasks[0], "review", 0, 1),
+            &NameRequest::new(
+                Namespace::Checkout,
+                &CheckoutIdentity::view(&self.tasks[0], "review", 0, 1),
+                Some("review"),
+            ),
             &self.view_name(),
             true,
-            Some("review"),
         )
         .unwrap();
     }
@@ -384,11 +386,13 @@ fn legacy_checkouts_move_to_compact_names_with_their_work() {
     let store = fixture.store();
     runtime_names::register(
         &store,
-        Namespace::Checkout,
-        &CheckoutIdentity::writer(&fixture.tasks[1], 1),
+        &NameRequest::new(
+            Namespace::Checkout,
+            &CheckoutIdentity::writer(&fixture.tasks[1], 1),
+            Some("work-2"),
+        ),
         &format!("{}-g1", fixture.tasks[1]),
         true,
-        Some("work-2"),
     )
     .unwrap();
     let before = fixture.statuses();

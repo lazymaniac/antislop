@@ -1,7 +1,7 @@
 use crate::hash;
 use crate::lean::core::worktree::paths::task_path_component;
 use crate::lean::paths::present;
-use crate::lean::store::runtime_names::{self, CheckoutIdentity, Namespace};
+use crate::lean::store::runtime_names::{self, CheckoutIdentity, NameRequest, Namespace};
 use crate::lean::*;
 
 /// Combine scratch checkout for one plan and spec (`worktrees/base-<digest>`).
@@ -61,14 +61,8 @@ fn scratch_checkout(
     let worktrees = state.join("worktrees");
     let exists = present(&worktrees.join(legacy))?
         || git::branch_exists(project, &format!("antislop/combine-{legacy}"))?;
-    let name = runtime_names::register(
-        store,
-        Namespace::Checkout,
-        identity,
-        legacy,
-        exists,
-        Some(label),
-    )?;
+    let request = NameRequest::new(Namespace::Checkout, identity, Some(label));
+    let name = runtime_names::register(store, &request, legacy, exists)?;
     Ok(worktrees.join(name))
 }
 

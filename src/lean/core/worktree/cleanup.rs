@@ -4,7 +4,7 @@ use crate::lean::core::task::runtime;
 #[cfg(test)]
 use crate::lean::core::worktree::paths::task_view_paths;
 use crate::lean::core::worktree::paths::{is_foreign_checkout, release_view, task_path_component};
-use crate::lean::store::runtime_names::{CheckoutIdentity, Namespace};
+use crate::lean::store::runtime_names::CheckoutIdentity;
 use crate::lean::*;
 
 /// A checkout lease excludes cleanup from every in-flight checkout user.
@@ -532,13 +532,8 @@ fn checkout_kind(identity: &CheckoutIdentity, task: &Task) -> Option<CheckoutKin
 }
 
 fn checkout_kind_for_task(store: &Store, name: &str, task: &Task) -> Result<Option<CheckoutKind>> {
-    let Some(owner) = store.runtime_name_owner(Namespace::Checkout, name)? else {
-        return Ok(None);
-    };
-    let Some(identity) = CheckoutIdentity::decode(&owner.identity) else {
-        return Ok(None);
-    };
-    Ok(checkout_kind(&identity, task))
+    let identity = store.checkout_identity(name)?;
+    Ok(identity.and_then(|identity| checkout_kind(&identity, task)))
 }
 
 fn eligible(task: &Task, checkout: CheckoutKind) -> bool {

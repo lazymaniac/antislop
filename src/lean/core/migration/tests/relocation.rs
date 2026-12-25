@@ -122,11 +122,13 @@ impl Renamed {
             .unwrap();
         runtime_names::register(
             &fixture.store(),
-            Namespace::Checkout,
-            &CheckoutIdentity::view(&fixture.tasks[0], "audit", 0, 1),
+            &NameRequest::new(
+                Namespace::Checkout,
+                &CheckoutIdentity::view(&fixture.tasks[0], "audit", 0, 1),
+                Some("audit"),
+            ),
             "gone",
             true,
-            Some("audit"),
         )
         .unwrap();
         fixture.removed_view();
@@ -674,11 +676,9 @@ fn a_pending_task_checkout_is_kept_while_its_session_finishes() {
     let identity = CheckoutIdentity::view(&task.id, "review", 0, 1);
     runtime_names::register(
         &core.store,
-        Namespace::Checkout,
-        &identity,
+        &NameRequest::new(Namespace::Checkout, &identity, Some("review")),
         view_name,
         true,
-        Some("review"),
     )
     .unwrap();
     let view = core.state.join("worktrees").join(view_name);

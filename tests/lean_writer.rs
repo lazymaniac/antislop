@@ -1728,19 +1728,13 @@ fn repair_rounds_reuse_one_task_branch_and_keep_earlier_changes_visible() {
 
     assert_eq!(task.status, "approved", "{:?}", task.report);
     assert_eq!(task.round, 2, "review finding caused a worker repair round");
-    let branch = support::task_branch(&task);
+    let commit = support::retained_task_commit(&project, &conversation, &task);
     assert_eq!(
-        git(&project, &["branch", "--list", &branch])
-            .lines()
-            .count(),
-        1
-    );
-    assert_eq!(
-        git(&project, &["show", &format!("{branch}:first-round.txt")]),
+        git(&project, &["show", &format!("{commit}:first-round.txt")]),
         "kept from round one"
     );
     assert_eq!(
-        git(&project, &["show", &format!("{branch}:second-round.txt")]),
+        git(&project, &["show", &format!("{commit}:second-round.txt")]),
         "written in round two"
     );
 
@@ -1871,15 +1865,9 @@ fn separate_writer_tasks_keep_separate_branches_and_checkouts() {
         "tasks use isolated checkouts"
     );
     for task in &tasks {
-        let branch = support::task_branch(task);
+        let commit = support::retained_task_commit(&project, &conversation, task);
         assert_eq!(
-            git(&project, &["branch", "--list", &branch])
-                .lines()
-                .count(),
-            1
-        );
-        assert_eq!(
-            git(&project, &["show", &format!("{branch}:hello.txt")]),
+            git(&project, &["show", &format!("{commit}:hello.txt")]),
             "from worker"
         );
     }
@@ -2021,11 +2009,14 @@ fn a_retry_invalidates_the_earlier_rounds_card_result() {
     assert_eq!(task.status, "approved", "{:?}", task.report);
     assert!(task.round >= 2, "the retry ran a later round");
     assert_eq!(
-        git(&project, &["branch", "--list", &branch])
-            .lines()
-            .count(),
-        1,
+        support::task_branch(&task),
+        branch,
         "recovery continued the same task branch"
+    );
+    let commit = support::retained_task_commit(&project, &conversation, &task);
+    assert_eq!(
+        git(&project, &["show", &format!("{commit}:hello.txt")]),
+        "from worker"
     );
     let events: Vec<Value> = core
         .store
